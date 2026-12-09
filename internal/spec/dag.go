@@ -1009,7 +1009,16 @@ func (s *dagBuildState) resolveQueue() {
 		s.setQueue(raw, raw)
 		return
 	}
-	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferQueue) {
+	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		return
+	}
+	// A name no run can pass leaves every run's queue unresolved, so the
+	// DAG is invalid also when the load resolves no value.
+	if name, ok := s.undeclaredQueueParam(raw); ok {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, fmt.Errorf("%w: params.%s", ir.ErrQueueNameUndeclaredParam, name)))
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) {
 		return
 	}
 
@@ -1025,6 +1034,30 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	s.setQueue(raw, resolved)
+}
+
+// undeclaredQueueParam returns a param that the queue raw reads and that no
+// run of the DAG can pass.
+func (s *dagBuildState) undeclaredQueueParam(raw string) (string, bool) {
+	names := cmnvalue.ParamReferenceNames(raw)
+	if len(names) == 0 {
+		return "", false
+	}
+	// An external schema decides which params a run takes as the run starts.
+	if _, ok := extractParamsSchemaDeclaration(s.spec.Params); ok {
+		return "", false
+	}
+	plan, err := buildDAGParamPlan(s.ctx, s.spec)
+	if err != nil {
+		return "", false // The params transformer reports an invalid declaration.
+	}
+	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
+	for _, name := range names {
+		if !plan.acceptsParam(name) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // setQueue makes name, which the queue field raw gave, the DAG's queue once

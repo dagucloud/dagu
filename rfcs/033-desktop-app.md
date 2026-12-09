@@ -251,7 +251,7 @@ per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 
 | OS | Registration | Restart of the host |
 | --- | --- | --- |
-| macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
+| macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure, `ProcessType` `Interactive` | launchd |
 | Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `WantedBy=default.target`, `KillMode=process`, `Restart=on-failure`, with lingering on | systemd |
 | Windows | Task Scheduler task for the current user: logon trigger plus a one-minute repetition, `IgnoreNew`, no time limit | the task's process, which waits on the host; the repetition trigger if that process dies |
 | Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |

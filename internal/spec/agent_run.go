@@ -170,7 +170,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, agentRunRefusals("", run, s.OutputSchema != nil, agentRunHarnesses(ctx))...)
+		return nil, nil, append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
 	}
 
 	compiled := *s
@@ -189,9 +189,9 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
 // step that this version checks and does not run yet: a provider other than
-// the built-in claude, and the keys dags, skills, max_tool_calls and
-// output_schema of a claude step. The field of each error starts with at.
-func agentRunRefusals(at string, run *ir.AgentRun, outputSchema bool, defs ir.HarnessDefinitions) ir.ErrorList {
+// the built-in claude, and the keys dags, skills and max_tool_calls of a
+// claude step. The field of each error starts with at.
+func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
 	if run.Provider == "" {
 		return nil
 	}
@@ -212,7 +212,6 @@ func agentRunRefusals(at string, run *ir.AgentRun, outputSchema bool, defs ir.Ha
 		{"with.dags", "dags", len(cli.Tools) > 0},
 		{"with.skills", "skills", len(cli.Skills) > 0},
 		{"with.max_tool_calls", "max_tool_calls", run.MaxToolCalls > 0},
-		{"output_schema", "output_schema", outputSchema},
 	} {
 		if later.used {
 			errs = append(errs, agentRunNotYet(at+later.field, later.key))
@@ -224,11 +223,11 @@ func agentRunRefusals(at string, run *ir.AgentRun, outputSchema bool, defs ir.Ha
 // refuseFailedAgentRun appends the refusals of a compiled agent.run step that
 // fails a later check of the step. The errors of another step stay as they
 // are.
-func refuseFailedAgentRun(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun, s *step) ir.ErrorList {
+func refuseFailedAgentRun(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunRefusals("", run, s.OutputSchema != nil, agentRunHarnesses(ctx))...)
+	return append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
 }
 
 // validateAgentRunSteps refuses each agent.run step of the DAG, at any depth,
@@ -238,14 +237,30 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
 		if step.AgentRun != nil {
-			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, step.OutputSchema != nil, dag.Harnesses)...)
+			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, dag.Harnesses)...)
 			if declaresToolCalls(step) {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
 			}
+			if step.HasOutputSchema() && publishesBesideSchema(step) {
+				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
+					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
+			}
 		}
 	})
 	return errs
+}
+
+// publishesBesideSchema reports whether a step has a form of outputs that
+// would replace the properties that its output_schema publishes: stdout.outputs,
+// the object form of output, or an authored output named as a property.
+func publishesBesideSchema(step ir.Step) bool {
+	properties, _ := step.OutputSchema["properties"].(map[string]any)
+	return step.HasStdoutOutputs() || step.HasStructuredOutput() ||
+		slices.ContainsFunc(step.Outputs, func(output ir.StepOutputDeclaration) bool {
+			_, named := properties[output.Name]
+			return named && output.Source != ir.StepDeclaredOutputSourceCapture
+		})
 }
 
 // declaresToolCalls reports whether a form of the step's outputs, each

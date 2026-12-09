@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package agentrun holds the parts of an agent.run step that do not depend on
-// the CLI: the strict decoder of the typed result, the check of the result
-// against a closed schema, the normalization of the names of tool calls, and
-// the records of an attempt.
+// the CLI: the strict decoder of the typed result and the check of the result
+// against a closed schema.
 package agentrun
 
 import (
@@ -17,19 +16,29 @@ import (
 	"unicode/utf8"
 )
 
-// DecodeStrict decodes one JSON value. Unlike encoding/json it fails on an
+// errDuplicateField is the error of an object that has the same key two
+// times.
+var errDuplicateField = errors.New("the result has a duplicate field")
+
+// decodeStrict decodes one JSON value. Unlike encoding/json it fails on an
 // object that has the same key two times and on text that is not valid UTF-8.
 // It also fails on data after the value. Numbers stay json.Number, so an
 // integer keeps all its digits.
 //
-// The error names the path of the duplicate key.
-func DecodeStrict(data []byte) (any, error) {
+// No error quotes a key or a value of the text, since either can hold a
+// secret.
+func decodeStrict(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("the JSON text is not valid UTF-8")
 	}
+	// The token decoder below has no nesting limit. The syntax check of
+	// encoding/json has one, so the recursion stays bounded.
+	if err := json.Unmarshal(data, new(json.RawMessage)); err != nil {
+		return nil, err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	value, err := decodeValue(decoder, "$")
+	value, err := decodeValue(decoder)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +48,7 @@ func DecodeStrict(data []byte) (any, error) {
 	return value, nil
 }
 
-func decodeValue(decoder *json.Decoder, path string) (any, error) {
+func decodeValue(decoder *json.Decoder) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -58,12 +67,12 @@ func decodeValue(decoder *json.Decoder, path string) (any, error) {
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return nil, fmt.Errorf("at %s: an object key must be a string", path)
+				return nil, errors.New("an object key must be a string")
 			}
 			if _, duplicate := object[key]; duplicate {
-				return nil, fmt.Errorf("duplicate field %q at %s", key, path)
+				return nil, errDuplicateField
 			}
-			value, err := decodeValue(decoder, path+"."+key)
+			value, err := decodeValue(decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -75,8 +84,8 @@ func decodeValue(decoder *json.Decoder, path string) (any, error) {
 		return object, nil
 	case '[':
 		list := []any{}
-		for i := 0; decoder.More(); i++ {
-			value, err := decodeValue(decoder, fmt.Sprintf("%s[%d]", path, i))
+		for decoder.More() {
+			value, err := decodeValue(decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -87,13 +96,13 @@ func decodeValue(decoder *json.Decoder, path string) (any, error) {
 		}
 		return list, nil
 	default:
-		return nil, fmt.Errorf("unexpected delimiter %v at %s", delim, path)
+		return nil, fmt.Errorf("unexpected delimiter %v", delim)
 	}
 }
 
-// CutBytes cuts text to at most limit bytes, keeping valid UTF-8, and marks the
+// cutBytes cuts text to at most limit bytes, keeping valid UTF-8, and marks the
 // cut with an ellipsis.
-func CutBytes(text string, limit int) string {
+func cutBytes(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}

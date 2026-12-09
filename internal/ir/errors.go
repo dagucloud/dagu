@@ -16,6 +16,7 @@ var (
 	ErrNameInvalidChars                    = errors.New("name must only contain alphanumeric characters, dashes, dots, and underscores")
 	ErrQueueNameInvalidChars               = errors.New("queue name must not be '.' or '..', or contain path separators or control characters")
 	ErrQueueNameUnresolved                 = errors.New("queue name must not contain an unresolved ${...} reference")
+	ErrQueueNameUndeclaredParam            = errors.New("queue name reads a param the DAG does not declare")
 	ErrInvalidSchedule                     = errors.New("invalid schedule")
 	ErrScheduleMustBeStringOrArray         = errors.New("schedule must be a string or an array of strings")
 	ErrInvalidScheduleType                 = errors.New("invalid schedule type")
