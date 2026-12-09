@@ -451,8 +451,7 @@ Rules:
 - The dedup key that Dagu sends a provider for a DAG's incident names the
   DAG's project by ID, unless that is the default project, so DAGs of one
   name in two projects open two incidents, and renaming a project keeps
-  its keys. The default project's keys are those that the DAG had while
-  projects were off.
+  its keys. The default project's keys are those that the DAG had in v2.
 - A project's users see a channel's or a provider's name and type, never its
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
@@ -617,8 +616,7 @@ Rules:
 
 - The event stream `/events/stream` takes `project`, as the API does, with
   the default project as the default. Every topic of a stream belongs to
-  its project, except the connection attention topic, which shows
-  server-wide state.
+  its project.
 - `/events/stream/topics` adds and removes topics in the project of the
   session's stream. A request that names another project gets `400`.
 - A stream whose project the caller cannot see, or that does not exist,
