@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
@@ -57,6 +58,12 @@ func (p fakePause) Get(context.Context) (schedulerstate.Pause, error) {
 func (fakePause) Set(context.Context, bool, string, string) error { return nil }
 
 func (fakePause) SetHold(context.Context, bool, string) (bool, error) { return false, nil }
+
+// schedulesOf lists the DAGs of state that the scheduler will start as of
+// now, as reports order and limit them.
+func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
+	return listSchedules(scheduledIn(state, reportedProject{}, now))
+}
 
 // scheduled is a DAG's watermark with its next run and, unless outcome is
 // empty, its latest slot.
@@ -168,7 +175,8 @@ func TestSchedulesStayWithinTheirLimits(t *testing.T) {
 
 // Every report says when it was built and how the scheduler is. Only a
 // report at runs, from the process that holds the event lease, lists the
-// schedules; an unreadable state leaves both out.
+// schedules; an unreadable state leaves both out. The scheduler's state is
+// the default project's, as on a server.
 func TestReportCarriesTheSchedules(t *testing.T) {
 	t.Parallel()
 
@@ -181,8 +189,11 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		dir := newEventDir(t)
 		console := newFakeConsole(t)
 		r := newReporter(console.credentials, nil, fixedLevel(level))
+		proj := testProject(project.DefaultName, dir)
+		proj.Schedules = scheduler.State
+		r.projects = listedProjects(proj)
 		if events {
-			r.events = newEventFeed(dir.events(), nil)
+			r.events = newEventFeed(dir.events(), r.projects)
 		}
 		r.scheduler = scheduler
 		clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
@@ -197,8 +208,8 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		assert.NotEmpty(t, got.SentAt)
 		assert.Equal(t, &schedulerHealth{LastTick: "2026-10-10T09:29:00Z", Paused: true}, got.Health.Scheduler)
 		require.NotNil(t, got.Schedules)
-		assert.Equal(t, []schedule{{Workflow: "etl", NextRun: "2026-10-10T10:30:00Z", LastSlot: "2026-10-10T09:29:00Z",
-			LastOutcome: "dispatched"}}, *got.Schedules)
+		assert.Equal(t, []schedule{{Project: inDefault, Workflow: "etl", NextRun: "2026-10-10T10:30:00Z",
+			LastSlot: "2026-10-10T09:29:00Z", LastOutcome: "dispatched"}}, *got.Schedules)
 		assert.Equal(t, 1, *got.SchedulesTotal)
 	})
 	t.Run("none scheduled", func(t *testing.T) {
@@ -230,7 +241,8 @@ func TestReportCarriesTheSchedules(t *testing.T) {
 		t.Parallel()
 		got := report(t, config.ReportRuns, true, Scheduler{})
 		assert.Nil(t, got.Health.Scheduler)
-		assert.Nil(t, got.Schedules)
+		require.NotNil(t, got.Schedules, "a project without its scheduler's state lists none")
+		assert.Empty(t, *got.Schedules)
 	})
 }
 
@@ -245,7 +257,7 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	t.Cleanup(func() { _ = holder.Unlock() })
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events(), nil)
+	r.events = dir.feed()
 	r.scheduler = Scheduler{State: fakeSchedulerState{state: &schedulerstate.State{}}}
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
@@ -335,49 +347,17 @@ func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
 		Schedules: countedSchedulerState{fakeSchedulerState{state: &schedulerstate.State{}}, &loads}, Queues: queues})
 	r.queues = Queues{Store: &fakeQueueStore{}}
 
-	_, schedules := r.readSchedules(ctx, nil, false, testClockStart)
+	_, schedules := r.readSchedules(ctx, testClockStart)
 	listed, _ := r.readQueues(ctx, testClockStart)
-	r.readSchedules(ctx, nil, false, testClockStart.Add(time.Minute/2))
+	r.readSchedules(ctx, testClockStart.Add(time.Minute/2))
 	r.readQueues(ctx, testClockStart.Add(time.Minute/2))
 	assert.Equal(t, 0, *schedules)
 	assert.Equal(t, []string{"sales"}, []string{listed[0].Project.Name})
 	assert.Equal(t, 1, loads)
 	assert.Equal(t, 1, queues.reads)
 
-	r.readSchedules(ctx, nil, false, testClockStart.Add(time.Minute))
+	r.readSchedules(ctx, testClockStart.Add(time.Minute))
 	r.readQueues(ctx, testClockStart.Add(time.Minute))
 	assert.Equal(t, 2, loads)
 	assert.Equal(t, 2, queues.reads)
-}
-
-// Without projects, a report speaks protocol 2 and lists the server's
-// schedules and queues, naming no project.
-func TestReportWithoutProjects(t *testing.T) {
-	t.Parallel()
-
-	tick := testClockStart.Add(-time.Minute)
-	console := newFakeConsole(t)
-	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(newEventDir(t).events(), nil)
-	r.scheduler = Scheduler{State: fakeSchedulerState{state: &schedulerstate.State{LastTick: tick,
-		DAGs: map[string]schedulerstate.DAGWatermark{
-			"etl": scheduled(testClockStart.Add(time.Hour), tick, schedulerstate.SlotDispatched),
-		}}}}
-	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}}
-	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
-	clock.wait()
-
-	var body struct {
-		Protocol  int             `json:"protocol"`
-		Schedules json.RawMessage `json:"schedules"`
-		Health    struct {
-			Queues json.RawMessage `json:"queues"`
-		} `json:"health"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(nextReport(t, clock, console).body), &body))
-	assert.Equal(t, 2, body.Protocol)
-	assert.JSONEq(t, `[{"workflow": "etl", "next_run": "2026-10-10T10:30:00Z", "last_slot": "2026-10-10T09:29:00Z",
-		"last_outcome": "dispatched"}]`, string(body.Schedules))
-	assert.JSONEq(t, `[{"name": "etl", "queued": 3, "running": 0, "max_active": 1,
-		"next_queued_at": "2026-10-10T09:29:00Z"}]`, string(body.Health.Queues))
 }

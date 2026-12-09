@@ -21,11 +21,8 @@ import (
 
 // cloudReportProjects lists the projects for reports to Dagu Console: every
 // registered project, with the stores of each one whose stores are open and
-// that is not marked deleting. It returns nil on a nil cache.
+// that is not marked deleting.
 func cloudReportProjects(ctx *Context, cache *persisfile.ProjectStoreCache) func() ([]cloudreport.Project, bool) {
-	if cache == nil {
-		return nil
-	}
 	p := &reportedProjects{
 		ctx:     ctx,
 		cache:   cache,

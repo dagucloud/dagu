@@ -688,8 +688,6 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		State:         filemonitor.NewStateStore(stateFile),
 		Stale:         filemonitor.NewStateStore(stateFile + ".stale"),
 		Lease:         cloudReportLease(ctx.Config),
-		Statuses:      ctx.Persistence.DAGRunRepository,
-		Runs:          ctx.Persistence.DAGRunRepository,
 		Services: cloudReportServices{
 			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
 			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,

@@ -9,10 +9,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
-// projectsProtocolVersion is the report protocol of a server with projects,
-// whose runs name their project.
-const projectsProtocolVersion = 3
-
 // Project is a project as reports read it.
 type Project struct {
 	ID          string
@@ -46,10 +42,8 @@ type reportedProject struct {
 	DisplayName string `json:"display_name"`
 }
 
-// eventSource is an event store whose runs reports carry: one project's,
-// or the server's in a report of protocol 2.
+// eventSource is the event store of a project whose runs reports carry.
 type eventSource struct {
-	// project is zero for the server's store.
 	project reportedProject
 	// reader is nil while the store cannot be read.
 	reader   eventstore.DAGRunReader

@@ -66,7 +66,7 @@ func TestReportPayload(t *testing.T) {
 	assert.Equal(t, "Bearer hb-secret", report.header.Get("Authorization"))
 	assert.Equal(t, "dagu-oss/"+config.Version, report.header.Get("User-Agent"))
 	assert.JSONEq(t, fmt.Sprintf(`{
-		"protocol": 2,
+		"protocol": 3,
 		"license_id": "lic-1",
 		"server_id": "srv-1",
 		"level": "runs",
@@ -763,6 +763,11 @@ func startReporterSpawning(
 	if r.events != nil {
 		r.events.now = clock.now
 		r.events.spawn = spawn
+		// As Start does, reports list the projects whose events the feed
+		// reads.
+		if r.projects == nil {
+			r.projects = r.events.projects
+		}
 	}
 	r.start(ctx)
 	t.Cleanup(r.Stop)
