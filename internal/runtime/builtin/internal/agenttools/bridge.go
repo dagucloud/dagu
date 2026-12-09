@@ -251,7 +251,7 @@ func (b *Bridge) trackConn(conn net.Conn, state http.ConnState) {
 	switch state {
 	case http.StateClosed, http.StateHijacked:
 		delete(b.conns, conn)
-	default:
+	case http.StateNew, http.StateActive, http.StateIdle:
 		b.conns[conn] = state
 	}
 }
