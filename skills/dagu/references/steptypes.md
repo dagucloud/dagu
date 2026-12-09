@@ -62,8 +62,6 @@ steps:
 Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. A script or CLI that takes a bearer token can get a connection's access token (an OAuth sign-in such as a Google Workspace account, or an `oauth2` connection to any OAuth 2.0 server, including one with the `client_credentials` grant) from the `connection` secret provider:
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection
@@ -75,7 +73,7 @@ steps:
 ```
 
 - It works only when an admin has set `allow_token_export` on the connection; otherwise the run fails before its first step, naming the connection. Prefer a connection-aware step such as `mcp.call`, which needs no export.
-- `key` is a literal connection name in the DAG's workspace, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
+- `key` is a literal connection name in the DAG's project, and the run checks it before its first step. `options.service`, the only option, must name one of the connection's services; an `oauth2` connection has none, so leave it out.
 - The token is fetched once, at run start, and stays valid for at least 50 minutes, or half the provider's token lifetime when that is shorter. A longer step should use a connection-aware step.
 - The value is masked in logs and run status like any secret, but the script can still send or print it, so pass it only to the provider's own hosts.
 
@@ -615,7 +613,6 @@ Do not set the multipart `Content-Type` header manually. `body` cannot be combin
 Call an API with a connection's token by naming the connection, a literal name, in place of an `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step.
 
 ```yaml
-labels: [workspace=ops]
 steps:
   - id: messages
     action: http.request
@@ -664,11 +661,9 @@ Image, audio, and blob resource data is base64 in the output by default. With `s
 
 Put credentials in `headers`, never in the URL. Values of headers and URL query parameters whose name contains `auth`, `key`, `token`, `secret`, `cookie`, or `password` are masked in the output. Redirects are not followed.
 
-A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a workspace's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
+A connection (an OAuth sign-in such as a Google Workspace account, set up by an admin or manager through the REST API) takes the place of `url` and the `Authorization` header. Connections are experimental and off by default: they need `experimental_connections: true` in the Dagu configuration. While they are off, a run that declares a connection fails before its first step. `server` names the connection's service, such as `gmail`, whose MCP server the call uses; `url` is still allowed, but only on the connection's bound hosts over HTTPS. An `mcp` connection (`dagu connection add mcp`, any remote MCP server that follows the MCP authorization spec) calls its own server and takes no `server`; a run that names one beside it fails before its first step. Both names are literals, and the run checks them before its first step. Dagu sends the token, refreshes it once when the server refuses it unless it was obtained less than a minute earlier, and masks it in the step's logs and output. `headers` may not set `Authorization` beside `connection`. With the switch on, `dagu_read` `target=connections` lists a project's connections and `target=connection` adds the tools each MCP service last listed, without a secret; `dagu example` ends with `connection-mcp-call`, a starter DAG that names the connection given with `--connection`; and `GET /api/v1/connection-templates?connection=<name>` serves the same DAG.
 
 ```yaml
-labels:
-  - workspace=ops
 steps:
   - id: unread
     action: mcp.call
@@ -1101,7 +1096,7 @@ the Gmail API enabled.
 
 Instead of `password` or `oauth`, `connection` names a connection (experimental:
 it needs `experimental_connections: true`, otherwise a step that uses the account
-fails) in the DAG's workspace, a literal name. Its token signs in with `XOAUTH2`
+fails) in the DAG's project, a literal name. Its token signs in with `XOAUTH2`
 over IMAP and SMTP, also for `provider: google`, and goes only to servers on the
 connection's bound hosts with a verified certificate, so the server blocks take no
 `skip_tls_verify` or `tls_cert_sha256`. The connection is checked when a step uses
