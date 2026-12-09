@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -221,4 +222,27 @@ func TestClaudeArgsSystem(t *testing.T) {
 	i := slices.Index(args, "--append-system-prompt")
 	require.GreaterOrEqual(t, i, 0)
 	assert.Equal(t, " Be brief.\n\n", args[i+1])
+}
+
+// Each attempt's stream ends with a line end in the stream file, and the
+// line end that Dagu adds passes through the masker, so it completes no
+// secret that ends with one.
+func TestSaveStream(t *testing.T) {
+	t.Parallel()
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	masker := masking.NewValueMasker([]string{"s3cr3t\n"})
+	for _, stream := range []string{"{\"type\":\"system\"}\nlast s3cr3t", "{\"type\":\"result\"}\n"} {
+		spool, err := os.CreateTemp(t.TempDir(), "spool")
+		require.NoError(t, err)
+		_, err = spool.WriteString(stream)
+		require.NoError(t, err)
+		require.NoError(t, saveStream(context.Background(), stdoutLog, spool, masker))
+		_ = spool.Close()
+	}
+	data, err := os.ReadFile(stdoutLog + agentStreamSuffix)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "s3cr3t")
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	require.Len(t, lines, 3, "%q", data)
+	assert.Equal(t, `{"type":"result"}`, lines[2], "the next attempt starts a new record")
 }

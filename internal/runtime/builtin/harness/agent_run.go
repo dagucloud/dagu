@@ -291,9 +291,10 @@ func parseStream(spool *os.File) (*claudeStream, error) {
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream
 // file next to stdout, the stdout log of the step, so the file keeps the
-// stream of each retry, each ending with a line end. It opens the file as
-// Dagu opens the stdout log, so it passes no link that an untrusted step
-// made. A step with no stdout log keeps no stream file.
+// stream of each retry, each ending with a line end. A failed append leaves
+// the file as it was, so the next retry starts a new record. It opens the
+// file as Dagu opens the stdout log, so it passes no link that an untrusted
+// step made. A step with no stdout log keeps no stream file.
 func saveStream(ctx context.Context, stdout string, spool *os.File, masker *masking.Masker) error {
 	info, err := spool.Stat()
 	if err != nil || stdout == "" || info.Size() == 0 {
@@ -302,24 +303,56 @@ func saveStream(ctx context.Context, stdout string, spool *os.File, masker *mask
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("open the stream file: %w", err)
 	}
-	masked := masking.NewMaskingWriter(file, masker)
-	_, err = io.Copy(masked, spool)
-	err = errors.Join(err, masked.Flush())
-	last := make([]byte, 1)
-	if _, readErr := spool.ReadAt(last, info.Size()-1); readErr != nil {
-		err = errors.Join(err, readErr)
-	} else if last[0] != '\n' {
-		_, writeErr := file.WriteString("\n")
-		err = errors.Join(err, writeErr)
+	start, err := file.Seek(0, io.SeekEnd)
+	if err == nil {
+		err = appendMasked(file, spool, masker)
+	}
+	if err != nil {
+		err = errors.Join(err, file.Truncate(start))
 	}
 	if err = errors.Join(err, file.Close()); err != nil {
 		return fmt.Errorf("write the stream file: %w", err)
 	}
 	return nil
+}
+
+// appendMasked appends spool to file through masker, and ends it with a
+// line end. The line end that spool lacks passes through masker, so it
+// completes no secret that ends with one.
+func appendMasked(file, spool *os.File, masker *masking.Masker) error {
+	masked := masking.NewMaskingWriter(file, masker)
+	if _, err := io.Copy(masked, spool); err != nil {
+		return err
+	}
+	ended, err := endsWithLineEnd(spool)
+	if err == nil && !ended {
+		_, err = masked.Write([]byte("\n"))
+	}
+	if err = errors.Join(err, masked.Flush()); err != nil {
+		return err
+	}
+	// A mask can take the line end with the secret.
+	if ended, err = endsWithLineEnd(file); err == nil && !ended {
+		_, err = file.WriteString("\n")
+	}
+	return err
+}
+
+// endsWithLineEnd reports whether file is empty or ends with a line end.
+func endsWithLineEnd(file *os.File) (bool, error) {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return true, err
+	}
+	last := make([]byte, 1)
+	if _, err := file.ReadAt(last, info.Size()-1); err != nil {
+		return false, err
+	}
+	return last[0] == '\n', nil
 }
 
 // writeMCPConfig writes the MCP config of an attempt, which has no server,
