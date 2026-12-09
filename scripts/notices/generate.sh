@@ -8,8 +8,9 @@
 # go-pdfium embeds as WebAssembly, the Zig standard library in its
 # keepalive programs, and the npm packages that its web UI is built from.
 # A Go module or npm package under a license that GO_ACCEPTED or
-# UI_ACCEPTED does not accept fails it, so that none ships unnoticed, and
-# so does a dagu that embeds other Go modules than ./cmd builds here, which
+# UI_ACCEPTED does not accept fails it, as does a package that ships no
+# license text and is not checked, so that none ships unnoticed, and so
+# does a dagu that embeds other Go modules than ./cmd builds here, which
 # the notices would not describe. The web UI part needs the dependencies of
 # the UI installed, so it is written first, apart:
 #
@@ -58,6 +59,48 @@ UI_ACCEPTED=0BSD,Apache-2.0,BSD-2-Clause,BSD-3-Clause,CC0-1.0,ISC,MIT,MPL-2.0,OF
 UI_UNDECLARED="
 khroma 2.1.0 MIT
 "
+# Packages that ship no license file, at the versions checked, with the
+# repository, ref and path of the license file that covers them there,
+# vendored as licenses/npm/<repository name>.txt. Another version fails
+# until it is checked too.
+UI_VENDORED="
+@headlessui/vue 1.7.23 tailwindlabs/headlessui @headlessui/vue@v1.7.23 LICENSE
+@radix-ui/number 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-compose-refs 1.1.2 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-context 1.1.2 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-direction 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-id 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-callback-ref 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-escape-keydown 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-layout-effect 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-previous 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-rect 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/react-use-size 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@radix-ui/rect 1.1.1 radix-ui/primitives 46235ece7893 LICENSE
+@redocly/openapi-core 1.34.3 Redocly/redocly-cli @redocly/openapi-core@1.34.3 LICENSE.md
+@rjsf/core 6.5.1 rjsf-team/react-jsonschema-form v6.5.1 LICENSE.md
+@rjsf/shadcn 6.5.1 rjsf-team/react-jsonschema-form v6.5.1 LICENSE.md
+@rjsf/utils 6.5.1 rjsf-team/react-jsonschema-form v6.5.1 LICENSE.md
+@rjsf/validator-ajv8 6.5.1 rjsf-team/react-jsonschema-form v6.5.1 LICENSE.md
+@scalar/openapi-types 0.2.3 scalar/scalar 4c2e2c98303d LICENSE
+@scalar/postman-to-openapi 0.2.17 scalar/scalar 8c0bc8b98f01 LICENSE
+@vue/devtools-api 6.6.4 vuejs/devtools-v6 v6.6.4 LICENSE
+change-case 5.4.4 blakeembrey/change-case change-case@5.4.4 LICENSE
+react-arborist 3.5.0 jameskerr/react-arborist v3.5.0 LICENSE
+victory-vendor 37.3.6 FormidableLabs/victory v37.3.6 LICENSE.txt
+"
+# Packages that ship no license file and whose repositories held none at the
+# versions checked; the notices name the licenses that they declare. Another
+# version fails until it is checked too.
+UI_UNLICENSED="
+@replit/codemirror-css-color-picker 6.3.0
+highlightjs-vue 1.0.0
+packrup 0.1.2
+react-remove-scroll-bar 2.3.8
+ts-deepmerge 7.0.3
+uri-js-replace 1.0.1
+zhead 2.2.4
+"
 # The build tools whose own code the webpack build puts into the bundle: the
 # webpack runtime, the runtimes of the CSS loaders, the helpers of esbuild,
 # the base styles of Tailwind and the worker setup of Monaco.
@@ -94,6 +137,16 @@ is_notice() {
 	[Ll][Ii][Cc][Ee][Nn][CcSs][Ee]* | [Cc][Oo][Pp][Yy][Ii][Nn][Gg]* | \
 		[Cc][Oo][Pp][Yy][Rr][Ii][Gg][Hh][Tt]* | *[Nn][Oo][Tt][Ii][Cc][Ee]*) return 0 ;;
 	esac
+	return 1
+}
+
+# Tells whether the directory $1 holds a license, copyright or notice file.
+has_notice() {
+	for file in "$1"/*; do
+		if [ -f "$file" ] && is_notice "${file##*/}"; then
+			return 0
+		fi
+	done
 	return 1
 }
 
@@ -163,21 +216,51 @@ write_ui() {
 		}
 		END { exit failed }
 	' "$tmp/undeclared" "$tmp/listed" >"$tmp/packages"
+	# A package that ships no license file must be checked in UI_VENDORED or
+	# UI_UNLICENSED.
+	while IFS=$tab read -r name version license dir; do
+		has_notice "$dir" || printf '%s %s %s\n' "$name" "$version" "$license"
+	done <"$tmp/packages" >"$tmp/bare"
+	printf '%s\n' "$UI_VENDORED" | awk NF >"$tmp/vendored"
+	printf '%s\n' "$UI_UNLICENSED" | awk NF >"$tmp/unlicensed"
+	awk '
+		FILENAME != ARGV[3] { textless[$1 " " $2] = (FILENAME == ARGV[2]); next }
+		!(($1 " " $2) in textless) {
+			print "generate.sh: " $1 " " $2 " ships no license file; check its repository for UI_VENDORED" >"/dev/stderr"
+			failed = 1
+		}
+		textless[$1 " " $2] { print }
+		END { exit failed }
+	' "$tmp/vendored" "$tmp/unlicensed" "$tmp/bare" >"$tmp/textless"
 
 	{
 		part "npm packages of the web UI of dagu"
-		printf '\n%s\n%s\n%s\n%s\n\n' "The web UI of dagu holds code of these npm packages, its production" \
+		printf '\n%s\n%s\n%s\n%s\n%s\n\n' "The web UI of dagu holds code of these npm packages, its production" \
 			"dependencies and the build tools whose code the bundle carries, under the" \
-			"licenses named. The license, copyright and notice files that they ship" \
-			"follow the list, and the license of PrismJS, whose theme it adapts, last."
+			"licenses named. The license, copyright and notice files that they ship, or" \
+			"those of their repositories where a package ships none, follow the list," \
+			"and the license of PrismJS, whose theme the web UI adapts, comes last."
 		awk -F "$tab" '{ print $1, $2, $3 }' "$tmp/packages"
 		while IFS=$tab read -r name version _ dir; do
+			shipped=
 			for file in "$dir"/*; do
 				if [ -f "$file" ] && is_notice "${file##*/}"; then
 					entry "$name $version, ${file##*/}" "$file"
+					shipped=1
 				fi
 			done
+			[ -n "$shipped" ] && continue
+			awk -v name="$name" -v version="$version" '$1 == name && $2 == version { print $3, $4, $5 }' \
+				"$tmp/vendored" | while read -r repo ref path; do
+				entry "$name $version, $path of $repo at $ref" "$here/licenses/npm/${repo##*/}.txt"
+			done
 		done <"$tmp/packages"
+		if [ -s "$tmp/textless" ]; then
+			printf '\n%s\n' "$line"
+			cat "$tmp/textless"
+			printf '\n%s\n%s\n' "These packages ship no license file, and their repositories held none at" \
+				"these versions. They are under the licenses named, as they declare."
+		fi
 		# The LICENSE of PrismJS 1.29.0
 		# (https://github.com/PrismJS/prism/blob/v1.29.0/LICENSE), whose
 		# prism-tomorrow theme ui/src/styles/prism.css adapts.
