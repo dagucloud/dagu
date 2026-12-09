@@ -811,6 +811,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			TriggerActor:             opts.triggerActor,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
 			ArtifactDir:              artifactDir,
+			SkillsDir:                ctx.projectSkillsDir(),
 			DAGRunLogDir:             ctx.projectPaths().LogDir,
 			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		}),

@@ -264,6 +264,51 @@ mv "$DIR" "$DIR.moved" 2>/dev/null && echo rename:allowed || echo rename:denied`
 	assert.NoDirExists(t, dir)
 }
 
+// A tree that the worker shares read-only in a read-only folder gives each
+// folder the mode 0750 and each file 0440, with the group of the restricted
+// user. The restricted user's process reads a file deep in the tree and cannot
+// write, add, remove, run or rename an entry. A link in the tree fails the
+// share.
+func TestIsolatedStepShareReadOnlyTree(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.ReadOnlyDir("dagu-test-")
+	require.NoError(t, err)
+	sub := filepath.Join(dir, ".claude", "skills", "guide")
+	require.NoError(t, os.MkdirAll(filepath.Join(sub, "scripts"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "SKILL.md"), []byte("guide\n"), 0o400))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "scripts", "run.sh"), []byte("echo hi\n"), 0o400))
+	require.NoError(t, step.ShareReadOnlyTree(dir))
+	for _, path := range []string{filepath.Join(dir, ".claude"), sub, filepath.Join(sub, "SKILL.md"), filepath.Join(sub, "scripts", "run.sh")} {
+		info, err := os.Lstat(path)
+		require.NoError(t, err)
+		want := fs.FileMode(0o440)
+		if info.IsDir() {
+			want = 0o750
+		}
+		assert.Equal(t, want, info.Mode().Perm(), path)
+		uid, gid := ownerOf(info)
+		assert.Equal(t, []int{os.Geteuid(), testGID}, []int{uid, gid}, path)
+	}
+	out := runAs(t, WithStep(ctx, step), workDir, `cat "$DIR/SKILL.md"
+(echo x >> "$DIR/SKILL.md") 2>/dev/null && echo write:allowed || echo write:denied
+(echo x > "$DIR/other.md") 2>/dev/null && echo add:allowed || echo add:denied
+rm -f "$DIR/SKILL.md" 2>/dev/null; [ -f "$DIR/SKILL.md" ] && echo remove:denied || echo remove:allowed
+"$DIR/scripts/run.sh" 2>/dev/null && echo run:allowed || echo run:denied
+mv "$DIR" "$DIR.moved" 2>/dev/null && echo rename:allowed || echo rename:denied`, "DIR="+sub)
+	assert.Equal(t, "guide\nwrite:denied\nadd:denied\nremove:denied\nrun:denied\nrename:denied\n", out)
+
+	require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(sub, "link.md")))
+	require.Error(t, step.ShareReadOnlyTree(dir))
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
 // A command that does not exist exits with 127, as in a shell, and says why on
 // stderr.
 func TestIsolatedStepCommandNotFound(t *testing.T) {
