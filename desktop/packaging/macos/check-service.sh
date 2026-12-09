@@ -2,20 +2,20 @@
 # Copyright (C) 2026 Yota Hamada
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Checks the background service of a built Dagu Desktop on a hosted macOS
-# runner: opening the app copies the service and registers it, the app
-# lives in the menu bar, Cmd+Q and the quit Apple Event only close its
-# windows, a window opens in front, the Edit and Window menus handle their
-# keys, Pause Schedules and Resume Schedules set the scheduler pause, Quit
-# stops Dagu until the app opens again also when launchd
-# restarts the host, launchd restarts the host after kill -9 also once the
-# app is gone, and unregistering stops it. Given a second build of the same
-# version, both signed with a Developer ID, it also checks that the service
-# keeps running when an update replaces the app and the copy. It registers
-# a login item, so it never runs on a developer's Mac. It drives the app
-# through System Events, which the runner lets osascript control, clicks
-# the menu bar icon with a posted mouse event, and reads the active app
-# from LaunchServices.
+# Checks the background service of a built Dagu Desktop on a hosted
+# macOS runner: opening the app copies the service, registers it and
+# adds a login item, the app lives in the menu bar, Cmd+Q and the quit
+# Apple Event only close its windows, a window opens in front, the Edit
+# and Window menus handle their keys, Pause Schedules and Resume
+# Schedules set the scheduler pause, Quit stops Dagu until the app opens
+# again also when launchd restarts the host, launchd restarts the host
+# after kill -9 also once the app is gone, and unregistering stops it.
+# Given a second build of the same version, both signed with a Developer
+# ID, it also checks that the service keeps running when an update
+# replaces the app and the copy. It registers a login item, so it never
+# runs on a developer's Mac. It drives the app through System Events,
+# which the runner lets osascript control, clicks the menu bar icon with
+# a posted mouse event, and reads the active app from LaunchServices.
 #
 #   check-service.sh <Dagu Desktop.app> [<second build of Dagu Desktop.app>]
 set -eu
@@ -27,6 +27,7 @@ app="$RUNNER_TEMP/Dagu Desktop.app"
 version=$(plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist")
 copy="$desktop/versions/$version"
 host="$copy/Dagu Desktop Service.app/Contents/MacOS/dagu-desktop"
+login_item="$HOME/Library/LaunchAgents/sh.dagu.desktop.plist"
 
 report() {
   launchctl print "$job" 2>&1 || true
@@ -201,6 +202,7 @@ cmp -s "$copy/dagu" "$1/Contents/MacOS/dagu" || fail "the copied dagu differs fr
 [ "$(plutil -extract activeVersion raw "$desktop/settings.json")" = "$version" ] ||
   fail "settings.json does not name $version as active"
 wait_for 90 service_runs || fail "the host did not report Dagu running"
+wait_for 30 test -f "$login_item" || fail "the app added no login item once it registered the service"
 launchctl print "$job" | grep -E '^[[:space:]]*(state|program|path) =' || true
 
 # An app of the menu bar has no Dock tile and no place in the app switcher.
@@ -254,8 +256,12 @@ kill -9 "$pid"
 wait_for 40 host_moved_from "$pid" || fail "launchd did not restart the host after Quit"
 # A host that wants Dagu running reports it starting from the outset.
 wait_for 30 service_stopped || fail "the restarted host started Dagu after Quit"
+# Each start that registers the service rewrites the login item, so that
+# the item follows an app that moved.
+rm "$login_item"
 open "$app"
 wait_for 90 service_runs || fail "opening the app did not start Dagu again"
+wait_for 30 test -f "$login_item" || fail "opening the app again did not add the login item again"
 echo "Quit stopped Dagu until the app opened again"
 
 pkill -f "$app/Contents/MacOS/dagu-desktop" || true

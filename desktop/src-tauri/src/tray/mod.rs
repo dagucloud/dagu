@@ -28,7 +28,7 @@ use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -134,19 +134,7 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
     quit_event::route(app);
     let poller = app.clone();
     thread::spawn(move || run_poller(&poller, &polls));
-    thread::spawn(apply_login_item);
     shown
-}
-
-/// Makes the login item start the app, hidden in the tray.
-fn apply_login_item() {
-    // Each update writes what it found then, so that the last one, after
-    // registering, names the link.
-    static UPDATES: Mutex<()> = Mutex::new(());
-    let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Err(err) = login::apply(true) {
-        eprintln!("Dagu Desktop: cannot update the login item: {err}");
-    }
 }
 
 /// Reports whether the tray icon of app shows.
@@ -163,12 +151,15 @@ pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: 
     poll_now(app);
 }
 
-/// Shows how the OS service manager runs the host for this app. The login
-/// item then starts an AppImage from the link that registering made, so
-/// that deleting the downloaded image leaves it working.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// Shows how the OS service manager runs the host for this app, once the
+/// app registered the service, and makes the app start at login, hidden in
+/// the tray, until removing the service removes the login item. The login
+/// item starts an AppImage from the link that registering made, so that
+/// deleting the downloaded image leaves it working.
 pub(crate) fn show_registration(app: &AppHandle, registration: Registration) {
-    apply_login_item();
+    if let Err(err) = login::apply(true) {
+        eprintln!("Dagu Desktop: cannot update the login item: {err}");
+    }
     *app.state::<Tray>().registration.lock().unwrap() = registration;
     poll_now(app);
 }
