@@ -14,7 +14,6 @@ import {
   ConnectionAttentionNotificationConnection,
   ViewSpecType,
 } from '@/api/v1/schema';
-import { VIEW_SCOPE, viewMatchesScope } from '@/features/views/viewScope';
 import {
   Globe,
   GripVertical,
@@ -458,15 +457,9 @@ export const mainListItems = React.forwardRef<
   const { views: runViews } = useViews(ViewSpecType.run);
   const { views: artifactViews } = useViews(ViewSpecType.artifact);
   const pinnedKanbanViews = kanbanViews.filter((view) => view.pinned);
-  const pinnedRunViews = runViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, VIEW_SCOPE)
-  );
-  const pinnedWorkflowViews = workflowViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, VIEW_SCOPE)
-  );
-  const pinnedArtifactViews = artifactViews.filter(
-    (view) => view.pinned && viewMatchesScope(view, VIEW_SCOPE)
-  );
+  const pinnedRunViews = runViews.filter((view) => view.pinned);
+  const pinnedWorkflowViews = workflowViews.filter((view) => view.pinned);
+  const pinnedArtifactViews = artifactViews.filter((view) => view.pinned);
   const activeViewId = new URLSearchParams(location.search).get('view');
   const isPinnedWorkflowViewActive =
     location.pathname === '/dags' &&

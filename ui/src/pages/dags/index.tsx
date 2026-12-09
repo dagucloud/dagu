@@ -34,7 +34,7 @@ import {
   type WorkflowFilterSet,
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
-import { VIEW_SCOPE, viewMatchesScope } from '../../features/views/viewScope';
+import { VIEW_SCOPE } from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
@@ -289,16 +289,11 @@ function DAGsContent() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.workflow);
-  const scopedWorkflowViews = React.useMemo(
-    () =>
-      sharedWorkflowViews.filter((view) => viewMatchesScope(view, VIEW_SCOPE)),
+  const workflowViews = React.useMemo(
+    () => sharedWorkflowViews.map(workflowFilterViewFromView),
     [sharedWorkflowViews]
   );
-  const workflowViews = React.useMemo(
-    () => scopedWorkflowViews.map(workflowFilterViewFromView),
-    [scopedWorkflowViews]
-  );
-  const defaultWorkflowViewId = scopedWorkflowViews.find(
+  const defaultWorkflowViewId = sharedWorkflowViews.find(
     (view) => view.isDefault
   )?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
@@ -892,7 +887,7 @@ function DAGsContent() {
   };
 
   const handleUpdateWorkflowView = async (): Promise<void> => {
-    const view = scopedWorkflowViews.find(
+    const view = sharedWorkflowViews.find(
       (item) => item.id === activeWorkflowViewId
     );
     if (!view) {
@@ -928,7 +923,7 @@ function DAGsContent() {
   const handleSetDefaultWorkflowView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find(
+    const target = sharedWorkflowViews.find(
       (view) => view.id === (viewId ?? defaultWorkflowViewId)
     );
     if (!target) {
@@ -959,7 +954,7 @@ function DAGsContent() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find((view) => view.id === viewId);
+    const target = sharedWorkflowViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -988,7 +983,7 @@ function DAGsContent() {
     viewId: string,
     name: string
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find((view) => view.id === viewId);
+    const target = sharedWorkflowViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }

@@ -48,7 +48,7 @@ import {
 } from '../../features/dag-runs/lib/runViews';
 import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
-import { VIEW_SCOPE, viewMatchesScope } from '../../features/views/viewScope';
+import { VIEW_SCOPE } from '../../features/views/viewScope';
 import { useViews, type View } from '../../hooks/useViews';
 import { useQuery } from '../../hooks/api';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -228,15 +228,11 @@ function DAGRuns() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.run);
-  const scopedRunViews = React.useMemo(
-    () => sharedRunViews.filter((view) => viewMatchesScope(view, VIEW_SCOPE)),
+  const runViews = React.useMemo(
+    () => sharedRunViews.map(dagRunsFilterViewFromView),
     [sharedRunViews]
   );
-  const runViews = React.useMemo(
-    () => scopedRunViews.map(dagRunsFilterViewFromView),
-    [scopedRunViews]
-  );
-  const defaultRunViewId = scopedRunViews.find((view) => view.isDefault)?.id;
+  const defaultRunViewId = sharedRunViews.find((view) => view.isDefault)?.id;
   const [activeRunViewId, setActiveRunViewId] = React.useState<string | null>(
     null
   );
@@ -1134,7 +1130,7 @@ function DAGRuns() {
   };
 
   const handleUpdateRunView = async (): Promise<void> => {
-    const view = scopedRunViews.find((item) => item.id === activeRunViewId);
+    const view = sharedRunViews.find((item) => item.id === activeRunViewId);
     if (!view) {
       return;
     }
@@ -1163,7 +1159,7 @@ function DAGRuns() {
   const handleSetDefaultRunView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedRunViews.find(
+    const target = sharedRunViews.find(
       (view) => view.id === (viewId ?? defaultRunViewId)
     );
     if (!target) {
@@ -1195,7 +1191,7 @@ function DAGRuns() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedRunViews.find((view) => view.id === viewId);
+    const target = sharedRunViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -1225,7 +1221,7 @@ function DAGRuns() {
     viewId: string,
     name: string
   ): Promise<void> => {
-    const target = scopedRunViews.find((view) => view.id === viewId);
+    const target = sharedRunViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }

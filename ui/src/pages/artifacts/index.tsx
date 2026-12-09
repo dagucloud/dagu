@@ -28,7 +28,7 @@ import {
   type ArtifactsFilterView,
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
-import { VIEW_SCOPE, viewMatchesScope } from '@/features/views/viewScope';
+import { VIEW_SCOPE } from '@/features/views/viewScope';
 import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -244,16 +244,11 @@ function Artifacts() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.artifact);
-  const scopedArtifactViews = React.useMemo(
-    () =>
-      sharedArtifactViews.filter((view) => viewMatchesScope(view, VIEW_SCOPE)),
+  const artifactViews = React.useMemo(
+    () => sharedArtifactViews.map(artifactsFilterViewFromView),
     [sharedArtifactViews]
   );
-  const artifactViews = React.useMemo(
-    () => scopedArtifactViews.map(artifactsFilterViewFromView),
-    [scopedArtifactViews]
-  );
-  const defaultArtifactViewId = scopedArtifactViews.find(
+  const defaultArtifactViewId = sharedArtifactViews.find(
     (view) => view.isDefault
   )?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
@@ -675,7 +670,7 @@ function Artifacts() {
   };
 
   const handleUpdateArtifactView = async (): Promise<void> => {
-    const view = scopedArtifactViews.find(
+    const view = sharedArtifactViews.find(
       (item) => item.id === activeArtifactViewId
     );
     if (!view) {
@@ -707,7 +702,7 @@ function Artifacts() {
   const handleSetDefaultArtifactView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedArtifactViews.find(
+    const target = sharedArtifactViews.find(
       (view) => view.id === (viewId ?? defaultArtifactViewId)
     );
     if (!target) {
@@ -739,7 +734,7 @@ function Artifacts() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedArtifactViews.find((view) => view.id === viewId);
+    const target = sharedArtifactViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
