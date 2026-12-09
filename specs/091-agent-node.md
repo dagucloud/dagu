@@ -60,10 +60,11 @@ The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, addr
 authentication, list and call, names and limits, with the default of 100 calls in an attempt. Each
 DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
 the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
-decides how a tool DAG reads the inputs that the agent sets, the step also fails when it starts if a
-tool DAG reads such an input in an env value, a working directory, the artifact directory or a
-stdin, stdout or stderr path, has a human task or a step that runs another DAG or runs on nodes, or
-would send its child run to a worker. A child run of a call runs in a work directory of its own.
+(#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
+the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent, and a
+call with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
+is not a command step that runs on this host, or if the child run would go to a worker. A child run
+of a call runs the definition that the step checked, in a work directory of its own.
 
 Not implemented: the key `max_tool_calls`, the check at start and the record of the tool bridge; the
 MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the

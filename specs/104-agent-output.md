@@ -13,9 +13,8 @@ output, except `$NAME` in a `run` or `script` that a POSIX shell runs as a comma
 Dagu leaves the name to the shell. It rejects such a reference in any form in `prompt` and `system`
 of an `agent.run` step, and in a fixed input of a DAG tool in its `with.dags`. When an `agent.run`
 step starts, each DAG of its `with.dags` gets the check of a tool DAG of [Spec
-059](059-chat-completion.md#tool-calling) instead of the rule of this spec, and an input that the
-agent sets must not appear in an env value, a working directory, the artifact directory or a
-stdin, stdout or stderr path of the DAG. D03 may relax this. The other rules are
+059](059-chat-completion.md#tool-calling) instead of the rule of this spec, and its tool takes no
+input that the agent sets until D03 (#4189) decides how a tool DAG reads one. The other rules are
 not implemented yet: the references in other fields, such as other keys of `with`, `params` or
 `working_dir`, and in other forms, the outputs of a `foreach` step or of a sub-DAG step as agent
 data, and the checks of each DAG of `with.dags` and of a tool call.
