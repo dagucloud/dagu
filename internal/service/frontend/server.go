@@ -1138,7 +1138,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 	}
 
 	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	var opts []gitsync.ServiceOption
+	opts := []gitsync.ServiceOption{gitsync.WithA2ADir(cfg.Paths.A2ADir)}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}

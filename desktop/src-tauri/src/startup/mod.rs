@@ -22,7 +22,8 @@
 //!     v
 //!   records an imported profile; the background service runs it, once
 //!   registered with the OS service manager (Linux: service::systemd,
-//!   macOS: service::agent, Windows: service::task)
+//!   macOS: service::agent, Windows: service::task), and starts again
+//!   when Quit stopped it
 //!     |
 //!     v
 //!   once it is ready, binds the desktop user (setup); the welcome panel
@@ -138,6 +139,8 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         let decision = decide(&desktop, &candidate, &locator)?;
         match decision {
             Decision::Open => {
+                // The service may still be stopping after a Quit.
+                start_after_quit(app);
                 window::reload(app);
                 tray::poll_now(app);
                 return Ok(());
@@ -162,6 +165,7 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
     if let Candidate::Imported { report, .. } = &candidate {
         import::record(&desktop, report)?;
     }
+    start_after_quit(app);
     // The background service runs the recorded profile once the OS service
     // manager starts its host.
     #[cfg(target_os = "linux")]
@@ -194,6 +198,13 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         );
     }
     Ok(())
+}
+
+/// Starts Dagu again when Quit stopped it.
+fn start_after_quit(app: &AppHandle) {
+    if let Err(err) = tray::start_after_quit() {
+        tell(app, format!("Cannot start Dagu again. {err}"));
+    }
 }
 
 /// Binds the desktop user of the profile that locator finds in the Desktop

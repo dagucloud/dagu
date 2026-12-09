@@ -33430,7 +33430,8 @@ export enum SyncItemKind {
     doc = "doc",
     doc_asset = "doc-asset",
     file = "file",
-    calendar = "calendar"
+    calendar = "calendar",
+    a2a_publishing = "a2a-publishing"
 }
 export enum SyncAuthConfigType {
     token = "token",

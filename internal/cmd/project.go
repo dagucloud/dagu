@@ -343,6 +343,15 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 			return nil, err
 		}
 	}
+	return c.inProject(p)
+}
+
+// inProject returns c, or a copy of c that addresses p when that is another
+// project.
+func (c *Context) inProject(p project.Project) (*Context, error) {
+	if c.projectStores == nil || strings.EqualFold(p.Name, c.project.Name) {
+		return c, nil
+	}
 	stores, err := openProject(c.Context, c.Config, c.serverStores, p, c.storeOptions)
 	if err != nil {
 		return nil, err

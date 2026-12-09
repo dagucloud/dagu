@@ -286,6 +286,9 @@
     "sse": {
       "$ref": "#/definitions/SSEDef"
     },
+    "a2a": {
+      "$ref": "#/definitions/A2ADef"
+    },
     "git_sync": {
       "$ref": "#/definitions/GitSyncDef"
     },
@@ -893,6 +896,10 @@
         "calendars_dir": {
           "type": "string",
           "description": "Directory of the business calendar files that schedules name."
+        },
+        "a2a_dir": {
+          "type": "string",
+          "description": "Directory of the A2A publishing files, one per published DAG. Default: <dags_dir>/a2a."
         },
         "dag_runs_dir": {
           "type": "string",
@@ -1645,6 +1652,23 @@
         "interval": {
           "type": "string",
           "description": "Monitoring data collection interval. Default: '5s'."
+        }
+      }
+    },
+    "A2ADef": {
+      "type": "object",
+      "description": "Publishing workflows as A2A agents (RFC 023). Requires public_url when enabled.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Reserved for the A2A server, which serves no endpoint yet. Requires public_url. Default: false.",
+          "default": false
+        },
+        "max_wait": {
+          "type": "string",
+          "description": "Longest wait of a blocking SendMessage, as a duration such as 30s. Default: 30s.",
+          "default": "30s"
         }
       }
     },
