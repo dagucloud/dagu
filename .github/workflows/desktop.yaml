@@ -25,6 +25,7 @@ on:
       - internal/launcher/job_*.go
       - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
+      - .github/actions/desktop-notices/**
       - .github/actions/macos-signing/**
   push:
     branches:
@@ -36,6 +37,7 @@ on:
       - internal/launcher/job_*.go
       - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
+      - .github/actions/desktop-notices/**
       - .github/actions/macos-signing/**
   workflow_dispatch:
 
@@ -165,6 +167,11 @@ jobs:
             CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
           fi
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      # The Windows installer carries no notices yet.
+      - name: Write the third-party notices
+        if: runner.os != 'Windows'
+        uses: ./.github/actions/desktop-notices
 
       - name: Set up Go
         if: runner.os == 'Windows'
@@ -358,6 +365,9 @@ jobs:
           done
           lipo -create -output "$RUNNER_TEMP/dagu" "$RUNNER_TEMP/dagu-arm64" "$RUNNER_TEMP/dagu-amd64"
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Write the third-party notices
+        uses: ./.github/actions/desktop-notices
 
       - name: Prepare signing
         uses: ./.github/actions/macos-signing
