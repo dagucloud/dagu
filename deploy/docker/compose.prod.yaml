@@ -47,6 +47,7 @@ services:
       - DAGU_COORDINATOR_HOST=0.0.0.0
       - DAGU_COORDINATOR_ADVERTISE=dagu-coordinator
       - DAGU_COORDINATOR_PORT=50055
+      - DAGU_PROJECTS_DIR=/var/lib/dagu/projects
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
