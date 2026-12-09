@@ -232,7 +232,7 @@ func writeDryDates(out io.Writer, dates []ir.DateValue) {
 
 // loadDAGForDryRun loads the DAG with parameters from flags or command-line arguments.
 func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
-	loadOpts := ctx.projectLoadOptions()
+	var loadOpts []spec.LoadOption
 
 	nameOverride, err := ctx.StringParam("name")
 	if err != nil {
@@ -252,7 +252,7 @@ func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
 		loadOpts = append(loadOpts, spec.WithParams(stringutil.RemoveQuotes(params)))
 	}
 
-	dag, err := spec.Load(ctx, args[0], loadOpts...)
+	dag, err := ctx.loadDAGArg(args[0], loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 	}
