@@ -5,6 +5,8 @@ package spec102_projects_test
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -138,4 +140,117 @@ func TestRunUsesProjectBaseConfig(t *testing.T) {
 	require.Empty(t, recorded("report"))
 	in.run(nil, "start", labelled).ExpectExitCode(0)
 	require.Equal(t, "default+server", recorded("labelled"))
+}
+
+// TestProjectSecretUsesServerKey proves RFC 003 criterion 18 and Spec 102
+// "Encryption". A secret saved through project weather's API decrypts for
+// weather's run with the server's key, and not with another key, though
+// the run starts with it. No directory of weather holds a key file.
+func TestProjectSecretUsesServerKey(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := filepath.Join(t.TempDir(), "token")
+	in.write(t, "projects/weather/plain.yaml", "steps:\n  - run: \"true\"\n")
+	in.write(t, "projects/weather/reader.yaml", fmt.Sprintf(
+		"secrets:\n  - name: TOKEN\n    ref: api/token\nsteps:\n  - run: printf '%%s' \"$TOKEN\" > '%s'\n",
+		filepath.ToSlash(out)))
+	in.serve(t, nil, func(base string) {
+		// The server opens weather's stores after it reports healthy.
+		var code int
+		var body string
+		require.Eventually(t, func() bool {
+			code, body = post(t, base+"/secrets?project=weather", "",
+				`{"ref":"api/token","providerType":"dagu-managed","value":"weather-token"}`)
+			return code != http.StatusServiceUnavailable
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		require.Equal(t, http.StatusCreated, code, body)
+	})
+
+	in.run(nil, "start", "--project", "weather", "reader").ExpectExitCode(0)
+	data, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, "weather-token", string(data))
+
+	require.NoError(t, os.Remove(out))
+	otherKey := []string{"DAGU_ENCRYPTION_KEY=" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))}
+	in.run(otherKey, "start", "--project", "weather", "plain").ExpectExitCode(0)
+	refused := in.run(otherKey, "start", "--project", "weather", "reader")
+	refused.ExpectNonZeroExitCode()
+	requireOutput(t, refused, `registry ref "api/token": secret store: decrypt`)
+	require.NoFileExists(t, out)
+
+	for _, dir := range []string{
+		filepath.Join(in.home, "projects", "weather"),
+		filepath.Join(in.home, "data", "projects", "weather"),
+	} {
+		require.NoError(t, filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			require.NotEqual(t, "encryption_key", entry.Name(), path)
+			return nil
+		}))
+	}
+}
+
+// TestChannelsAreServerWide proves RFC 003 criterion 48 and Spec 102
+// "Settings" for notification channels and settings. Only an admin
+// creates or changes a channel or the SMTP settings. A manager of project
+// weather lists the channel through weather by its name and type alone,
+// sees no SMTP host, account, or sender, and names the channel in
+// weather's routes.
+func TestChannelsAreServerWide(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	auth := []string{
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass",
+	}
+	const (
+		channel = `{"name":"ops-hook","type":"webhook","enabled":true,` +
+			`"webhook":{"url":"https://hooks.example.com/services/hook-s3cret","hmacSecret":"hmac-s3cret"}}`
+		smtp = `{"smtp":{"host":"smtp.example.com","port":"587","username":"mailer",` +
+			`"password":"smtp-s3cret","from":"sender@example.com"}}`
+	)
+
+	in.serve(t, auth, func(base string) {
+		admin := login(t, base)
+		manager := createProjectAPIKey(t, base, admin, "weather", "manager")
+
+		code, body := post(t, base+"/notification-channels", manager, channel)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = post(t, base+"/notification-channels", admin, channel)
+		require.Equal(t, http.StatusCreated, code, body)
+		var created struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &created))
+		code, body = authorized(t, http.MethodPut, base+"/notification-channels/"+created.ID, manager, channel)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = authorized(t, http.MethodPut, base+"/notification-settings", manager, smtp)
+		require.Equal(t, http.StatusForbidden, code, body)
+		code, body = authorized(t, http.MethodPut, base+"/notification-settings", admin, smtp)
+		require.Equal(t, http.StatusOK, code, body)
+
+		code, body = authorized(t, http.MethodGet, base+"/notification-channels?project=weather", manager, "")
+		require.Equal(t, http.StatusOK, code, body)
+		require.Contains(t, body, `"name":"ops-hook"`)
+		require.Contains(t, body, `"type":"webhook"`)
+		code, settings := authorized(t, http.MethodGet, base+"/notification-settings?project=weather", manager, "")
+		require.Equal(t, http.StatusOK, code, settings)
+		for _, hidden := range []string{"hooks.example.com", "s3cret", "smtp.example.com", "mailer", "sender@example.com"} {
+			require.NotContains(t, body+settings, hidden)
+		}
+
+		code, body = authorized(t, http.MethodPut, base+"/notification-routes/global?project=weather", manager, fmt.Sprintf(
+			`{"enabled":true,"inheritGlobal":false,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
+			created.ID))
+		require.Equal(t, http.StatusOK, code, body)
+		code, body = authorized(t, http.MethodGet, base+"/notification-routes/global", admin, "")
+		require.Equal(t, http.StatusOK, code, body)
+		require.NotContains(t, body, created.ID, "the default project's routes changed")
+	})
 }
