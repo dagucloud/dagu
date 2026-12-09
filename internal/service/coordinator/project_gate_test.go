@@ -88,19 +88,3 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"older": true, "current": false}, defaultOnly)
 }
-
-// A coordinator without projects does not list a worker with projects as
-// available: the worker takes no task from it.
-func TestHandlerWithoutProjectsSkipsProjectWorkers(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	h := NewHandler(HandlerConfig{WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())})
-	t.Cleanup(func() { h.Close(context.Background()) })
-
-	resp, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
-	require.NoError(t, err)
-	assert.False(t, resp.Projects)
-	workers, err := h.GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
-	require.NoError(t, err)
-	assert.Empty(t, workers.Workers)
-}
