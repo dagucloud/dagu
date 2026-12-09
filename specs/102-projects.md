@@ -447,6 +447,11 @@ Rules:
   channels.
 - Incident providers, such as PagerDuty, are server-wide, and only admins
   change them. A project's incident policies name providers.
+- The dedup key that Dagu sends a provider for a DAG's incident names the
+  DAG's project by ID, unless that is the default project, so DAGs of one
+  name in two projects open two incidents, and renaming a project keeps
+  its keys. The default project's keys are those that the DAG had while
+  projects were off.
 - A project's users see a channel's or a provider's name and type, never its
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
