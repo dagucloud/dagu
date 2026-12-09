@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"golang.org/x/sync/singleflight"
@@ -81,10 +82,8 @@ func (p *coordinatorProjects) Stores(ctx context.Context, scope dispatch.Project
 	// Stores open without the lock, so a slow open delays no other project,
 	// and once per scope however many calls wait for them.
 	stores, _, _ := p.opening.Do(fmt.Sprintf("%s\x00%t", scope.ID, scope.Library), func() (any, error) {
-		name := p.projectName(scope.ID)
+		name := p.projectName(ctx, scope.ID)
 		stores, complete := openCoordinatorStores(ctx, p.cfg, name, project, runs)
-		// The cache serves a project's stores just before it lists the
-		// project, so stores opened in between open again for its name.
 		complete = complete && name != ""
 		opened := openedProjectStores{source: runs, stores: stores}
 		if !complete {
@@ -120,8 +119,8 @@ func (p *coordinatorProjects) Projects() []dispatch.ProjectScope {
 }
 
 // projectName returns the name of the registered project with id, the
-// default project's for the empty ID, or "" when the cache lists none.
-func (p *coordinatorProjects) projectName(id string) string {
+// default project's for the empty ID, or "" when the registry has none.
+func (p *coordinatorProjects) projectName(ctx context.Context, id string) string {
 	if id == "" {
 		return projectpkg.DefaultName
 	}
@@ -131,7 +130,12 @@ func (p *coordinatorProjects) projectName(id string) string {
 			return registered.Name
 		}
 	}
-	return ""
+	// The cache serves a project's stores just before it lists the project.
+	registered, err := projectregistry.New(p.cfg.Paths.DataDir).GetByID(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return registered.Name
 }
 
 // openCoordinatorStores returns the coordinator stores of the runs that
