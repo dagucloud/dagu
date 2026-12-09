@@ -51,7 +51,7 @@ tokens, the two copies can break each other.`,
 		Args: cobra.ExactArgs(1),
 	}, []commandLineFlag{
 		connectionAppFlag, connectionScopesFlag, connectionBoundHostFlag, connectionImportDeviceCodeFlag,
-		connectionRefreshTokenStdinFlag, connectionWorkspaceFlag,
+		connectionRefreshTokenStdinFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := importRequestOf(ctx, args[0])
 		if err != nil {
@@ -153,11 +153,7 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 		c.term.printf("Imported connection %s. The server names no account; ask for the openid scope to see it.\n", conn.Name)
 	}
 	if len(imported.Duplicates) > 0 {
-		owner := "workspace"
-		if c.owner.project != "" {
-			owner = "project"
-		}
-		c.term.printf("Warning: %s in this %s hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "), owner)
+		c.term.printf("Warning: %s in this project hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "))
 	}
 	c.term.printf(`Replace every oauth block that holds this refresh token with:
   connection: %s

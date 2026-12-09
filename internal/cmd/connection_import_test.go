@@ -39,7 +39,7 @@ func TestConnectionImport(t *testing.T) {
 	assert.Equal(t, refreshToken, *sent.RefreshToken)
 	assert.Equal(t, []string{"openid", "mail"}, sent.Scopes)
 	assert.Equal(t, []string{"imap.example.com"}, sent.BoundHosts)
-	assert.Contains(t, fake.sent(), "POST /connections/ops-mail/import?workspace=ops")
+	assert.Contains(t, fake.sent(), "POST /connections/ops-mail/import?project=ops")
 	assert.Contains(t, out.String(), "signed in as ops@example.com")
 	assert.Contains(t, out.String(), "Replace every oauth block that holds this refresh token with:\n  connection: ops-mail")
 	assert.NotContains(t, out.String(), refreshToken)
