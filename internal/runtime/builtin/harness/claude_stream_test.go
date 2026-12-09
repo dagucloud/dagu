@@ -95,3 +95,13 @@ func TestClaudeFailureKinds(t *testing.T) {
 		assert.Equal(t, tc.reason, outcome.reason, name)
 	}
 }
+
+// The last result message is the result of the attempt, also when a field
+// of it has an unexpected type.
+func TestClaudeStreamLastResult(t *testing.T) {
+	t.Parallel()
+	stream := readStream(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"accept"}}
+{"type":"result","subtype":"success","is_error":false,"result":{"not":"text"},"structured_output":{"verdict":"maybe"}}`)
+	require.NotNil(t, stream.result)
+	assert.JSONEq(t, `{"verdict":"maybe"}`, string(stream.result.StructuredOutput))
+}

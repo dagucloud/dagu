@@ -6,6 +6,7 @@ package harness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,10 @@ type claudeEvent struct {
 	IsError        bool    `json:"is_error"`
 	Result         *string `json:"result"`
 	APIErrorStatus *int    `json:"api_error_status"`
+
+	// StructuredOutput is the typed result of a step with output_schema,
+	// as the CLI wrote it.
+	StructuredOutput json.RawMessage `json:"structured_output"`
 }
 
 // claudeStream collects what Dagu needs from the lines that the CLI wrote.
@@ -92,8 +97,11 @@ func (s *claudeStream) readLine(line []byte) {
 	if len(line) == 0 || line[0] != '{' {
 		return
 	}
+	// A field of an unexpected type stays at its zero value and the other
+	// fields are read, so a later result message always replaces an earlier
+	// one.
 	var event claudeEvent
-	if err := json.Unmarshal(line, &event); err != nil {
+	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
 		return
 	}
 	switch event.Type {

@@ -11,13 +11,20 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,6 +58,80 @@ func TestRuntimeStoresResolveInProject(t *testing.T) {
 		assert.Equal(t, map[string]string{"TIER": name}, resolved.Defaults.Variables)
 		assert.Equal(t, map[string]string{"PROFILE_TOKEN": name + "-profile"}, resolved.Selected.Secrets)
 	}
+}
+
+// The status change of a connection of project ops is recorded in ops's
+// event store, so ops's notification monitor sends it through ops's routes
+// and the default project's routes never see it. The notification
+// connection's change stays in the default project's store and goes
+// through its routes.
+func TestConnectionEventsInProject(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	cfg := runtimeStoresConfig(t)
+	cfg.EventStore.Enabled = true
+	server := file.NewServerStores(cfg)
+	eventDir := func(name string) string {
+		paths, err := file.ProjectStorePaths(cfg, name)
+		require.NoError(t, err)
+		return paths.EventStoreDir
+	}
+	c := &Context{Context: ctx, Config: cfg, serverStores: server, project: project.Project{Name: project.DefaultName},
+		connectionEvents: newEventService(ctx, cfg, eventDir(project.DefaultName))}
+	recorder := c.connectionStatusRecorder(eventstore.SourceServiceCoordinator)
+	for _, key := range []connection.Key{{Workspace: "ops", Name: "mail"}, {Name: "notify"}} {
+		recorder.Record(ctx, broker.StatusChange{Connection: key, ConnectionID: key.Name,
+			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
+	}
+
+	// Each project routes connection events to a webhook of its own.
+	routed := map[string][]string{}
+	for _, name := range []string{project.DefaultName, "ops"} {
+		settings, err := file.NewProjectSettings(cfg, server, name)
+		require.NoError(t, err)
+		store, err := settings.NotificationStore()
+		require.NoError(t, err)
+		channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
+			ID: name + "-hook", Name: name + " hook", Type: notificationmodel.ProviderWebhook, Enabled: true,
+			Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/" + name},
+		}, "tester")
+		require.NoError(t, err)
+		require.NoError(t, store.SaveChannel(ctx, channel))
+		svc := notificationservice.New(store, nil, notificationservice.WithProject(name))
+		_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{Scope: notificationmodel.RouteScopeGlobal, Enabled: true,
+			Routes: []notificationmodel.Route{{ID: name + "-route", ChannelID: name + "-hook", Enabled: true,
+				Events: []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}}}}, "tester")
+		require.NoError(t, err)
+		for _, change := range recordedConnectionChanges(t, eventDir(name)) {
+			event := chatbridge.NotificationEvent{Key: change.Connections[0].Key(), Type: eventstore.TypeConnectionNeedsAttention, Connection: change}
+			if len(svc.NotificationDestinationsForEvent(event)) > 0 {
+				routed[name] = append(routed[name], event.Key)
+			}
+		}
+	}
+	assert.Equal(t, map[string][]string{project.DefaultName: {".notification/notify"}, "ops": {"ops/mail"}}, routed)
+}
+
+// recordedConnectionChanges commits the events in the event store at dir
+// and returns the connection changes it holds.
+func recordedConnectionChanges(t *testing.T, dir string) []*eventstore.ConnectionChange {
+	t.Helper()
+	ctx := context.Background()
+	collector, err := fileeventstore.NewCollector(dir, 0)
+	require.NoError(t, err)
+	require.NoError(t, collector.DrainOnce(ctx))
+	store, err := fileeventstore.New(dir)
+	require.NoError(t, err)
+	result, err := store.Query(ctx, eventstore.QueryFilter{Kind: eventstore.KindConnection})
+	require.NoError(t, err)
+	changes := make([]*eventstore.ConnectionChange, 0, len(result.Entries))
+	for _, event := range result.Entries {
+		change, err := eventstore.ConnectionChangeFromEvent(event)
+		require.NoError(t, err)
+		changes = append(changes, change)
+	}
+	return changes
 }
 
 // runtimeStoresConfig returns a config with its paths in a temporary

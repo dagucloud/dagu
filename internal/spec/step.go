@@ -672,7 +672,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	actionErrs, stop := runStepActionStages(ctx, s, result)
 	errs = append(errs, actionErrs...)
 	if stop {
-		return nil, refuseFailedAgentRun(ctx, errs, agentRun, s)
+		return nil, refuseFailedAgentRun(ctx, errs, agentRun)
 	}
 
 	// Final validators run after the executor type is determined
@@ -697,7 +697,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	deriveCapturedStepOutputs(result)
 
 	if len(errs) > 0 {
-		return nil, refuseFailedAgentRun(ctx, errs, agentRun, s)
+		return nil, refuseFailedAgentRun(ctx, errs, agentRun)
 	}
 
 	return result, nil

@@ -75,7 +75,7 @@ func (c *Context) runtimeStores() executionStores {
 func (c *Context) connectionStatusRecorder(service string) *statusevent.Recorder {
 	cfg := statusevent.Config{
 		Store:  c.serverStores.ConnectionStore,
-		Events: c.connectionEvents,
+		Events: c.connectionEventsOf,
 		Source: eventstore.Source{Service: service, Instance: c.EventSourceInstance},
 	}
 	if c.Config.Server.Audit.Enabled {
