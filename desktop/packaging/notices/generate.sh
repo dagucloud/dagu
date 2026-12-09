@@ -3,29 +3,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Writes the third-party notices that the bundles of Dagu Desktop carry and
-# Settings opens: the licenses of the Rust crates that the app links, of its
-# Lucide menu icons, and of the Go modules and standard library of the dagu
-# that it ships, as ../cmd builds for this system. A crate or module under a
-# license that about.toml or GO_ACCEPTED does not accept fails it, so that
-# none ships unnoticed. Runs from desktop/ with cargo-about on PATH;
-# tauri.macos.conf.json, tauri.linux.conf.json and packaging/linux/nfpm.yaml
-# put the file into the bundles.
+# Settings opens: the licenses of the Rust crates and standard library that
+# the app links, of its Lucide menu icons, and of the Go modules and
+# standard library of the dagu that it ships, as ../cmd builds for this
+# system. A crate or module under a license that about.toml or GO_ACCEPTED
+# does not accept fails it, so that none ships unnoticed. Runs from
+# desktop/ with cargo-about on PATH; tauri.macos.conf.json,
+# tauri.linux.conf.json and packaging/linux/nfpm.yaml put the file into the
+# bundles.
 set -eu
 
 GO_LICENSES=github.com/google/go-licenses/v2@v2.0.1
 # The licenses that the Go modules may use, as go-licenses names them
 # (LICENSING.md, Dependencies).
-GO_ACCEPTED=Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MIT,MPL-2.0
-# Modules that ship no license file. Their repositories license them under
-# Apache-2.0.
+GO_ACCEPTED=Apache-2.0,BSD-0-Clause,BSD-2-Clause,BSD-3-Clause,ISC,LicenseRef-MIT-Lucent,MIT,MPL-2.0
+# Modules that ship no license file, at the versions checked: Alibaba Cloud
+# publishes their repositories under Apache-2.0. Another version fails until
+# it is checked too.
 GO_UNLICENSED="
-github.com/alibabacloud-go/alibabacloud-gateway-pop
-github.com/alibabacloud-go/darabonba-array
-github.com/alibabacloud-go/darabonba-encode-util
-github.com/alibabacloud-go/darabonba-map
-github.com/alibabacloud-go/darabonba-signature-util
-github.com/alibabacloud-go/darabonba-string
-github.com/alibabacloud-go/endpoint-util
+github.com/alibabacloud-go/alibabacloud-gateway-pop v0.0.8
+github.com/alibabacloud-go/darabonba-array v0.1.0
+github.com/alibabacloud-go/darabonba-encode-util v0.0.2
+github.com/alibabacloud-go/darabonba-map v0.0.2
+github.com/alibabacloud-go/darabonba-signature-util v0.0.7
+github.com/alibabacloud-go/darabonba-string v1.0.2
+github.com/alibabacloud-go/endpoint-util v1.1.0
 "
 
 notices=src-tauri/gen/notices/THIRD-PARTY-NOTICES.txt
@@ -35,10 +37,8 @@ double=$(printf '%80s' '' | tr ' ' =)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-ignored=github.com/dagucloud/dagu/v2
-for module in $GO_UNLICENSED; do
-	ignored="$ignored,$module"
-done
+printf '%s\n' "$GO_UNLICENSED" | awk NF >"$tmp/checked"
+ignored=github.com/dagucloud/dagu/v2$(awk '{ printf ",%s", $1 }' "$tmp/checked")
 
 # Runs go-licenses on the packages that dagu links when built without cgo,
 # as releases build it. go-licenses tells the standard library by GOROOT.
@@ -51,13 +51,35 @@ part() {
 	printf '\n%s\n%s\n%s\n' "$double" "$1" "$double"
 }
 
+# Prints the file $2 under the heading $1.
+entry() {
+	printf '\n%s\n%s\n\n' "$line" "$1"
+	cat "$2"
+}
+
 go_licenses check --allowed_licenses "$GO_ACCEPTED"
+go_licenses report --template "desktop/$config/go.tpl" >"$tmp/libraries"
+cut -d ' ' -f 3 "$tmp/libraries" >"$tmp/printed"
 (cd .. && CGO_ENABLED=0 go list -deps \
 	-f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd) >"$tmp/packages"
 sort -u "$tmp/packages" >"$tmp/modules"
-for module in $GO_UNLICENSED; do
-	awk -v module="$module" '$1 == module { print $1, $2 }' "$tmp/modules"
-done >"$tmp/unlicensed"
+# go-licenses ignores every package whose path starts with an ignored one,
+# so each module that it ignored must be one of those checked.
+awk '
+	NR == FNR { checked[$1 " " $2] = 1; paths[$1] = 1; next }
+	{
+		for (path in paths) {
+			if (index($1, path) != 1) continue
+			if (($1 " " $2) in checked) {
+				print $1, $2
+			} else {
+				print "generate.sh: check the license of " $1 " " $2 " for GO_UNLICENSED" >"/dev/stderr"
+				failed = 1
+			}
+		}
+	}
+	END { exit failed }
+' "$tmp/checked" "$tmp/modules" >"$tmp/unlicensed"
 
 {
 	cat <<'EOF'
@@ -73,25 +95,36 @@ EOF
 	cargo about generate --locked --fail --manifest-path src-tauri/Cargo.toml \
 		--config "$config/about.toml" "$config/about.hbs"
 
+	part "Rust standard library in Dagu Desktop"
+	printf '\n%s\n%s\n\n' "The standard library of Rust $(rustc --version | cut -d ' ' -f 2) is licensed under the" \
+		"Apache License 2.0 below, or the MIT license."
+	cat "$(rustc --print sysroot)/share/doc/rust/licenses/Apache-2.0.txt"
+
 	part "Lucide icons (https://lucide.dev) in the menus of Dagu Desktop"
 	cat src-tauri/icons/menu/LICENSE
 
 	part "Go modules of dagu"
-	go_licenses report --template "desktop/$config/go.tpl"
-	# Apache-2.0 asks that a NOTICE file go with the module's copies.
+	while read -r path version license; do
+		entry "$path $version" "$license"
+	done <"$tmp/libraries"
+	# A module may keep more licenses and a NOTICE file, which Apache-2.0
+	# asks to pass on, beside the license file that go-licenses read.
 	while read -r path version dir; do
-		for notice in "$dir"/NOTICE*; do
-			if [ -f "$notice" ]; then
-				printf '\n%s\n%s %s, %s\n\n' "$line" "$path" "$version" "${notice##*/}"
-				cat "$notice"
+		for file in "$dir"/*; do
+			case ${file##*/} in
+			[Ll][Ii][Cc][Ee][Nn][CcSs][Ee]* | [Cc][Oo][Pp][Yy][Ii][Nn][Gg]* | [Nn][Oo][Tt][Ii][Cc][Ee]*) ;;
+			*) continue ;;
+			esac
+			if [ -f "$file" ] && ! grep -qxF "$file" "$tmp/printed"; then
+				entry "$path $version, ${file##*/}" "$file"
 			fi
 		done
 	done <"$tmp/modules"
 	if [ -s "$tmp/unlicensed" ]; then
 		printf '\n%s\n' "$line"
 		cat "$tmp/unlicensed"
-		printf '\n%s\n%s\n' "These modules ship no license file. Their repositories license them" \
-			"under the Apache License 2.0, whose text appears above."
+		printf '\n%s\n%s\n' "These modules ship no license file. Alibaba Cloud publishes their" \
+			"repositories under the Apache License 2.0, whose text appears above."
 	fi
 
 	part "Go standard library in dagu"

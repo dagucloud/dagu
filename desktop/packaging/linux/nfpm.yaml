@@ -45,8 +45,9 @@ contents:
     dst: /usr/lib/dagu-desktop/package-service.sh
     file_info:
       mode: 0755
-  - src: src-tauri/gen/notices/THIRD-PARTY-NOTICES.txt
+  - src: ${DAGU_DESKTOP_NOTICES}
     dst: /usr/lib/dagu-desktop/THIRD-PARTY-NOTICES.txt
+    expand: true
     file_info:
       mode: 0644
   - src: /usr/lib/dagu-desktop/dagu-desktop
