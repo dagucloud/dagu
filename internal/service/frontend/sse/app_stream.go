@@ -735,7 +735,9 @@ func snapshotMarkdownFiles(root string) (map[string]markdownFileState, error) {
 // watchPathsForScope calls watch with root and each directory below it that
 // scope covers. It watches each directory before listing it, so a directory
 // made in it meanwhile is listed or raises an event; listing first would miss
-// one made between the listing and the watch.
+// one made between the listing and the watch. A directory below root that is
+// removed after it is listed, as a queue's directory is when the queue
+// drains, is skipped; a missing root still fails.
 func watchPathsForScope(root string, scope watchScope, skipDirName string, watch func(string) error) error {
 	if scope == watchScopeRecursive {
 		return recursiveWatchPaths(root, skipDirName, watch)
@@ -755,7 +757,8 @@ func oneLevelWatchPaths(root string, watch func(string) error) error {
 		if !entry.IsDir() {
 			continue
 		}
-		if err := watch(filepath.Join(root, entry.Name())); err != nil {
+		path := filepath.Join(root, entry.Name())
+		if err := unlessVanished(root, path, watch(path)); err != nil {
 			return err
 		}
 	}
@@ -767,7 +770,7 @@ func oneLevelWatchPaths(root string, watch func(string) error) error {
 func recursiveWatchPaths(root string, skipDirName string, watch func(string) error) error {
 	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return unlessVanished(root, path, err)
 		}
 		if !entry.IsDir() {
 			return nil
@@ -777,13 +780,22 @@ func recursiveWatchPaths(root string, skipDirName string, watch func(string) err
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			return unlessVanished(root, path, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
-		return watch(path)
+		return unlessVanished(root, path, watch(path))
 	})
+}
+
+// unlessVanished returns err, or nil when err tells that path, a directory
+// below root, no longer exists.
+func unlessVanished(root, path string, err error) error {
+	if path != root && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func prepareWatchRoot(root string, createRoot bool) (bool, error) {
