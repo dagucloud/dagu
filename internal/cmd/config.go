@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -89,6 +90,11 @@ func runConfig(ctx *Context, _ []string) error {
 
 func renderConfigPaths(ctx *Context) error {
 	paths := ctx.Config.Paths
+	// Runs, logs, and the other run state are the default project's.
+	state, err := ctx.Config.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return err
+	}
 
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 0, 3, ' ', 0)
 
@@ -100,15 +106,15 @@ func renderConfigPaths(ctx *Context) error {
 		{"Base config", paths.BaseConfig},
 		{"DAGs directory", paths.DAGsDir},
 		{"Wiki directory", paths.WikiDir},
-		{"DAG runs", paths.DAGRunsDir},
-		{"DAG-run work directory", paths.DAGRunWorkDir},
+		{"DAG runs", state.DAGRunsDir},
+		{"DAG-run work directory", state.DAGRunWorkDir},
 		{"Data directory", paths.DataDir},
 		{"Tools directory", paths.ToolsDir},
-		{"Log directory", paths.LogDir},
+		{"Log directory", state.LogDir},
 		{"Admin logs", paths.AdminLogsDir},
-		{"Suspend flags", paths.SuspendFlagsDir},
-		{"Queue", paths.QueueDir},
-		{"Processes", paths.ProcDir},
+		{"Suspend flags", state.SuspendFlagsDir},
+		{"Queue", state.QueueDir},
+		{"Processes", state.ProcDir},
 		{"Service registry", paths.ServiceRegistryDir},
 		{"Executable", paths.Executable},
 	}

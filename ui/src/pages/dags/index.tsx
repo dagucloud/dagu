@@ -34,7 +34,7 @@ import {
   type WorkflowFilterSet,
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
-import { VIEW_SCOPE } from '../../features/views/viewScope';
+import { findDefaultView, VIEW_SCOPE } from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
@@ -293,9 +293,7 @@ function DAGsContent() {
     () => sharedWorkflowViews.map(workflowFilterViewFromView),
     [sharedWorkflowViews]
   );
-  const defaultWorkflowViewId = sharedWorkflowViews.find(
-    (view) => view.isDefault
-  )?.id;
+  const defaultWorkflowViewId = findDefaultView(sharedWorkflowViews)?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]
   >([]);

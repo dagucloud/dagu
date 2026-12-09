@@ -28,7 +28,7 @@ import {
   type ArtifactsFilterView,
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
-import { VIEW_SCOPE } from '@/features/views/viewScope';
+import { findDefaultView, VIEW_SCOPE } from '@/features/views/viewScope';
 import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -248,9 +248,7 @@ function Artifacts() {
     () => sharedArtifactViews.map(artifactsFilterViewFromView),
     [sharedArtifactViews]
   );
-  const defaultArtifactViewId = sharedArtifactViews.find(
-    (view) => view.isDefault
-  )?.id;
+  const defaultArtifactViewId = findDefaultView(sharedArtifactViews)?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
     string | null
   >(null);
