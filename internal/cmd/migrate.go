@@ -184,11 +184,11 @@ type bareCollection struct {
 // does, or did once done, then each item that needs attention and what to
 // do.
 func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Report, done bool) {
-	moves := "State that moves into the default project"
+	moves := "State that moves into projects"
 	if done {
 		_, _ = fmt.Fprintf(w, "The state in %s is already migrated to projects. Report of the migration:\n",
 			cfg.Paths.DataDir)
-		moves = "State that moved into the default project"
+		moves = "State that moved into projects"
 	} else {
 		_, _ = fmt.Fprintln(w, "Preview of the migration to projects. Nothing was changed.")
 	}
