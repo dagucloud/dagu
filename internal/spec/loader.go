@@ -145,7 +145,8 @@ func DeferAllParamEvals() LoadOption {
 }
 
 // DeferQueue leaves a queue that reads values as written, for a load that
-// lacks the run's values. The other fields resolve as usual.
+// lacks the run's values or of a run that already holds its queue. The other
+// fields resolve as usual.
 func DeferQueue() LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagDeferQueue
