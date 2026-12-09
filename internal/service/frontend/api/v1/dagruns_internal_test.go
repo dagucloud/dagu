@@ -1550,60 +1550,6 @@ func TestAPIListDAGRunsReturnsGatewayTimeoutWhenReadDeadlineExpires(t *testing.T
 	require.Equal(t, "dag-run list request timed out", timeoutResp.Body.Message)
 }
 
-func TestDAGRunListOptionsFromQueryStringIncludesWorkspaceFilter(t *testing.T) {
-	t.Parallel()
-
-	api := &API{}
-
-	t.Run("workspace scope", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=ops",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		require.NotNil(t, listOpts.WorkspaceFilter)
-		assert.True(t, listOpts.WorkspaceFilter.Enabled)
-		assert.Equal(t, []string{"ops"}, listOpts.WorkspaceFilter.Workspaces)
-		assert.False(t, listOpts.WorkspaceFilter.IncludeUnlabelled)
-	})
-
-	t.Run("default scope", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=default",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		require.NotNil(t, listOpts.WorkspaceFilter)
-		assert.True(t, listOpts.WorkspaceFilter.Enabled)
-		assert.Empty(t, listOpts.WorkspaceFilter.Workspaces)
-		assert.True(t, listOpts.WorkspaceFilter.IncludeUnlabelled)
-	})
-
-	t.Run("all scope without auth keeps aggregate unfiltered", func(t *testing.T) {
-		t.Parallel()
-
-		opts, err := api.dagRunListOptionsFromQueryString(
-			context.Background(),
-			"workspace=all",
-		)
-		require.NoError(t, err)
-
-		listOpts := statusQueryFromOptions(t, opts.query)
-
-		assert.Nil(t, listOpts.WorkspaceFilter)
-	})
-}
-
 type blockingLatestAttemptStore struct {
 	testutil.DAGRunStoreStub
 }

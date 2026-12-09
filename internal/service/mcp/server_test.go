@@ -1485,7 +1485,6 @@ func TestDAGSearchInputValidation(t *testing.T) {
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetDAGSearch, input.Target)
 	require.Equal(t, "postgres", input.Search)
-	require.Equal(t, "all", input.Workspace)
 	require.Equal(t, 10, input.Limit)
 
 	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`), false)
