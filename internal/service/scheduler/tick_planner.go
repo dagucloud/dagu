@@ -74,8 +74,9 @@ type EnqueueFunc func(ctx context.Context, entry DAGEntry, runID string, trigger
 // IsQueuedFunc checks if a DAG has any pending queued items.
 type IsQueuedFunc func(ctx context.Context, dag *ir.DAG) (bool, error)
 
-// HasGlobalQueueFunc reports whether a DAG names a configured queue.
-type HasGlobalQueueFunc func(dag *ir.DAG) bool
+// HasGlobalQueueFunc reports whether a run of a DAG with params is admitted
+// to a configured queue.
+type HasGlobalQueueFunc func(ctx context.Context, dag *ir.DAG, params string) (bool, error)
 
 // RunExistsFunc checks whether a durable dag-run record already exists.
 type RunExistsFunc func(ctx context.Context, dag *ir.DAG, runID string) (bool, error)
@@ -111,8 +112,8 @@ type TickPlannerConfig struct {
 	Enqueue EnqueueFunc
 	// IsQueued checks if a DAG has any pending queued items.
 	IsQueued IsQueuedFunc
-	// HasGlobalQueue reports a DAG whose queue is configured. Its scheduled
-	// runs wait for queue capacity instead of starting as the schedule fires.
+	// HasGlobalQueue reports a scheduled run whose queue is configured. The
+	// run waits for queue capacity instead of starting as its schedule fires.
 	HasGlobalQueue HasGlobalQueueFunc
 	// RunExists checks whether a durable dag-run record already exists.
 	RunExists RunExistsFunc
@@ -2110,11 +2111,11 @@ func (tp *TickPlanner) recomputeBuffer(ctx context.Context, entry DAGEntry, acti
 // queuesRun reports a scheduled run the queue admits rather than one the
 // scheduler starts as its schedule fires, so the queue's capacity paces every
 // run of the DAGs that share it.
-func (tp *TickPlanner) queuesRun(dag *ir.DAG) bool {
-	return tp.cfg.QueuesEnabled &&
-		tp.cfg.Enqueue != nil &&
-		tp.cfg.HasGlobalQueue != nil &&
-		tp.cfg.HasGlobalQueue(dag)
+func (tp *TickPlanner) queuesRun(ctx context.Context, run PlannedRun) (bool, error) {
+	if !tp.cfg.QueuesEnabled || tp.cfg.Enqueue == nil || tp.cfg.HasGlobalQueue == nil {
+		return false, nil
+	}
+	return tp.cfg.HasGlobalQueue(ctx, run.DAG, string(run.Schedule.Params))
 }
 
 // DispatchRun dispatches a PlannedRun using the configured dispatch functions.
@@ -2235,7 +2236,9 @@ func (tp *TickPlanner) DispatchRun(ctx context.Context, run PlannedRun) {
 					return
 				}
 			}
-		} else if tp.queuesRun(run.DAG) {
+		} else if queued, queueErr := tp.queuesRun(ctx, run); queueErr != nil {
+			err = queueErr
+		} else if queued {
 			err = tp.cfg.Enqueue(ctx, run.DAGEntry, run.RunID, run.TriggerType, run.ScheduledTime, string(run.Schedule.Params))
 		} else {
 			err = tp.cfg.Dispatch(ctx, run.DAGEntry, run.RunID, run.TriggerType, run.ScheduledTime, string(run.Schedule.Params))
