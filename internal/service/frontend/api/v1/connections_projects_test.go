@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
 // While projects are on, the connections API addresses the connections of
@@ -23,18 +24,11 @@ func TestConnectionsInProjects(t *testing.T) {
 	t.Parallel()
 	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
 	token := getAdminToken(t, server)
-	resp := server.Client().Post("/api/v1/oauth-apps", googleAppRequest()).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
-	var app api.OAuthApp
-	resp.Unmarshal(t, &app)
-	body := api.CreateConnectionRequest{
-		Name: "work", App: &app.Id,
-		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
-	}
+	body := gmailConnectionRequest(t, server, token, "work")
 
 	server.Client().Post("/api/v1/connections?project=weather&workspace=ops", body).
 		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	resp = server.Client().Post("/api/v1/connections?project=weather", body).
+	resp := server.Client().Post("/api/v1/connections?project=weather", body).
 		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	var created api.Connection
 	resp.Unmarshal(t, &created)
@@ -57,6 +51,48 @@ func TestConnectionsInProjects(t *testing.T) {
 	assert.Empty(t, list("default"))
 	server.Client().Get("/api/v1/connections/work?project=default").
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+}
+
+// While projects are on, dagu_read reads the connections of the project it
+// names, and refuses a workspace.
+func TestMCPReadsProjectConnections(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
+	token := getAdminToken(t, server)
+	server.Client().Post("/api/v1/connections?project=weather", gmailConnectionRequest(t, server, token, "work")).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	session := connectMCP(t, server, token)
+
+	items := func(project string) []any {
+		t.Helper()
+		output := readMCP(t, session, map[string]any{"target": "connections", "project": project})
+		listed, _ := output["data"].(map[string]any)["items"].([]any)
+		return listed
+	}
+	listed := items("weather")
+	require.Len(t, listed, 1)
+	assert.Equal(t, "work", listed[0].(map[string]any)["name"])
+	assert.Empty(t, items("default"))
+	read := readMCP(t, session, map[string]any{"target": "connection", "name": "work", "project": "weather"})
+	assert.Equal(t, "work", read["data"].(map[string]any)["name"])
+
+	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "connections", "project": "weather", "workspace": "ops"})
+	assert.True(t, failed, output)
+	assert.Equal(t, "workspace", output["field"])
+}
+
+// gmailConnectionRequest creates an OAuth app as the holder of token, and
+// returns a request for a connection called name that uses it.
+func gmailConnectionRequest(t *testing.T, server test.Server, token, name string) api.CreateConnectionRequest {
+	t.Helper()
+	resp := server.Client().Post("/api/v1/oauth-apps", googleAppRequest()).
+		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	var app api.OAuthApp
+	resp.Unmarshal(t, &app)
+	return api.CreateConnectionRequest{
+		Name: name, App: &app.Id,
+		Services: []api.ConnectionServiceRequest{{Name: "gmail", Access: api.ConnectionAccessRead}},
+	}
 }
 
 // While projects are on, a manager of some project reads the OAuth apps
