@@ -38,16 +38,21 @@ func testedDAGFile(path string) string {
 
 // projectFile returns the file whose project the selected file at path runs
 // in: the DAG file a test file tests, or the DAG file itself. A test file
-// whose DAG file does not exist stays in the project of its own directory,
-// which reports it as invalid.
-func projectFile(path string) string {
-	if !spec.IsTestFile(path) {
-		return path
+// whose DAG file does not exist, or belongs to no project, stays in the
+// project of its own directory, which runs it or reports it as invalid.
+func (c *Context) projectFile(path string) (string, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || !spec.IsTestFile(path) {
+		return path, nil
 	}
-	if dag := testedDAGFile(path); fileutil.IsFile(dag) {
-		return dag
+	dag := testedDAGFile(path)
+	if !fileutil.IsFile(dag) {
+		return path, nil
 	}
-	return path
+	owner, err := c.projectOf(dag)
+	if err != nil || owner == "" {
+		return path, err
+	}
+	return dag, nil
 }
 
 // checkDAGsWithoutTests loads each DAG file of s that no selected test

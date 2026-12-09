@@ -269,6 +269,38 @@ func TestCLIFileOutsideDAGs(t *testing.T) {
 	require.Contains(t, restart.Stderr(), "DAG greeting is not running")
 }
 
+// TestCLIFilesOutsideProjects proves Spec 102 for DAG files that belong to
+// no project, which run as in v2: a dag.run child beside its caller resolves
+// in the caller's directory, dagu validate of such a directory checks the
+// children its DAGs call, and dagu test runs a test file of the DAGs
+// directory whose DAG lies outside every project.
+func TestCLIFilesOutsideProjects(t *testing.T) {
+	t.Parallel()
+	work := t.TempDir()
+	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	write := func(rel, content string) {
+		path := filepath.Join(work, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	write("calls/parent.yaml", "steps:\n  - id: call\n    action: dag.run\n    with:\n      dag: child\n")
+	write("calls/child.yaml", "steps:\n  - id: work\n    run: echo child\n")
+	write("checks/release.yaml", "steps:\n  - id: run_etl\n    action: dag.run\n    with:\n      dag: etl/daily\n")
+	write("checks/etl/daily.yaml", "steps:\n  - id: load\n    run: echo load\n    depends: [transform]\n")
+	write("suite/child.test.yaml", "dag: ../calls/child.yaml\ndefault_mock: {}\ncases:\n  - name: runs\n    expect:\n      status: succeeded\n")
+	dagu := harness.NewRunner(t).InDir(work)
+
+	dagu.RunWithEnv(env, "start", "calls/parent.yaml").ExpectExitCode(0)
+
+	validate := dagu.RunWithEnv(env, "validate", "checks")
+	validate.ExpectExitCode(1)
+	require.Contains(t, validate.Stderr(), filepath.FromSlash("checks/etl/daily.yaml")+": field 'depends'")
+
+	test := dagu.RunWithEnv(append(env, "DAGU_DAGS_DIR="+filepath.Join(work, "suite")), "test")
+	test.ExpectExitCode(0)
+	require.Contains(t, test.Stdout(), "PASS   suite/child.test.yaml: runs")
+}
+
 // TestCLIProjectsOff proves that with projects off the CLI is as before:
 // --project is an unknown flag and DAGU_PROJECT changes nothing.
 func TestCLIProjectsOff(t *testing.T) {
