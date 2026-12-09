@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -340,6 +341,7 @@ func TestReportCarriesQueuesAtRuns(t *testing.T) {
 			queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 			r := newReporter(console.credentials, nil, fixedLevel(tc.level))
 			r.queues = Queues{Store: queues}
+			r.projects = listedProjects()
 			clock := startReporter(t.Context(), t, r, noJitter)
 
 			clock.wait()
@@ -366,7 +368,8 @@ func TestReportLeavesQueuesOutWhenRunsInProgressAreUnread(t *testing.T) {
 	t.Parallel()
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}, Procs: failingProcs{}}
+	r.queues = Queues{Store: &fakeQueueStore{queues: []queue.Summary{etlQueue}}}
+	r.projects = listedProjects(Project{ID: "id-default", Name: project.DefaultName, Procs: failingProcs{}})
 	clock := startReporter(t.Context(), t, r, noJitter)
 
 	clock.wait()
@@ -387,6 +390,7 @@ func TestReportReadsQueuesAtMostEveryMinute(t *testing.T) {
 	queues := &fakeQueueStore{queues: []queue.Summary{etlQueue}}
 	r := newReporter(nil, nil, fixedLevel(config.ReportRuns))
 	r.queues = Queues{Store: queues}
+	r.projects = listedProjects()
 
 	_, first := r.readQueues(t.Context(), testClockStart)
 	r.readQueues(t.Context(), testClockStart.Add(queuesEvery/2))

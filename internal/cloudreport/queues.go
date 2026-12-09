@@ -35,33 +35,27 @@ const (
 )
 
 // Queues is what reports read of the server's queues. A nil Store leaves
-// queues out of reports; a nil Procs, Leases, or Runs leaves out what it
-// tells. A report whose read of the queues or of the runs in progress
-// fails leaves the queues out, rather than send counts that are short.
+// queues out of reports; a nil Leases leaves out what it tells. A report
+// whose read of the queues or of the runs in progress fails leaves the
+// queues out, rather than send counts that are short.
 //
-// When the reporter lists projects, Store holds the queues config.yaml
-// defines, which every project shares, and Shared names them. Each
-// project's own queues and its runs on the server's processes come from the
-// project (Project.Queues and Project.Procs), and its queued runs are read
-// through Project.Runs; Procs and Runs are not used.
+// Store holds the queues config.yaml defines, which every project shares,
+// and Shared names them. Each project's own queues and its runs on the
+// server's processes come from the project (Project.Queues and
+// Project.Procs), and its queued runs are read through Project.Runs.
 type Queues struct {
 	// Store sums up the queues that hold queued runs, and reads a queue's
 	// next run in line.
 	Store QueueStore
-	// Procs lists the runs in progress on the server's own processes, by
-	// queue, and Leases those on distributed workers.
-	Procs  ProcLister
+	// Leases lists the runs in progress on distributed workers.
 	Leases LeaseLister
-	// Runs opens a queued run's attempt, to read why it cannot start.
-	Runs RunFinder
 	// Capacity is how many runs of the queue may run at once; a queue runs
 	// at least one, as the scheduler does.
 	Capacity func(queue string) int
 	// Shared names the queues config.yaml defines.
 	Shared []string
 
-	// projects lists the projects, or is nil for reports of protocol 2.
-	// Reports set it from the reporter.
+	// projects lists the projects. Reports set it from the reporter.
 	projects func() ([]Project, bool)
 }
 
@@ -93,7 +87,7 @@ type RunFinder interface {
 // when the server knows, why it cannot start.
 type queueHealth struct {
 	// Project is the project whose own queue it is, and zero for a queue
-	// config.yaml defines or in a report of protocol 2.
+	// config.yaml defines.
 	Project       reportedProject `json:"project,omitzero"`
 	Name          string          `json:"name"`
 	Queued        int             `json:"queued"`
@@ -195,12 +189,11 @@ func (q Queues) read(ctx context.Context, now time.Time, checks reasonChecks) (q
 }
 
 // queueLines is what one read lists: the queues every project shares and
-// each project's own, or the server's queues when projects is nil.
+// each project's own.
 type queueLines struct {
 	Queues
 	// projects are the projects by ID, and scopes their IDs by the project
-	// ID their runs' leases and queued items carry. Both are nil while
-	// Queues.projects is.
+	// ID their runs' leases and queued items carry.
 	projects map[string]Project
 	scopes   map[string]string
 	shared   map[string]struct{}
@@ -224,9 +217,6 @@ type procSource struct {
 // known.
 func (q Queues) lines() (queueLines, bool) {
 	lines := queueLines{Queues: q}
-	if q.projects == nil {
-		return lines, true
-	}
 	projects, ok := q.projects()
 	if !ok {
 		return queueLines{}, false
@@ -279,12 +269,6 @@ func (l queueLines) stores() []queueSource {
 }
 
 func (l queueLines) procs() []procSource {
-	if l.projects == nil {
-		if l.Procs == nil {
-			return nil
-		}
-		return []procSource{{procs: l.Procs}}
-	}
 	var procs []procSource
 	for _, p := range l.projects {
 		if p.Procs != nil {
@@ -295,10 +279,10 @@ func (l queueLines) procs() []procSource {
 }
 
 // owner returns the ID of the project whose own queue name is, for a run of
-// the project that scope names: empty without projects or for a queue
-// every project shares, and false for a project not listed.
+// the project that scope names: empty for a queue every project shares, and
+// false for a project not listed.
 func (l queueLines) owner(scope, name string) (string, bool) {
-	if l.projects == nil || l.shares(name) {
+	if l.shares(name) {
 		return "", true
 	}
 	id, ok := l.scopes[scope]
@@ -360,9 +344,6 @@ func (l queueLines) running(ctx context.Context, now time.Time) (map[queueKey]in
 // earlier reads asked of the queues still waiting.
 func (l queueLines) explain(ctx context.Context, queues []queueHealth, now time.Time, prev reasonChecks) reasonChecks {
 	checks := make(reasonChecks)
-	if l.projects == nil && l.Runs == nil {
-		return checks
-	}
 	var waiting []*queueHealth
 	for i := range queues {
 		h := &queues[i]
@@ -437,9 +418,6 @@ func (l queueLines) readBlockedReason(ctx context.Context, h *queueHealth) (stri
 // project with the given ID or, when it is empty, in a queue no single
 // project owns. It returns nil when nothing does.
 func (l queueLines) runsOf(projectID string, item queue.QueuedItemData) RunFinder {
-	if l.projects == nil {
-		return l.Runs
-	}
 	if projectID == "" {
 		scoped, ok := item.(queue.ProjectItem)
 		if !ok {

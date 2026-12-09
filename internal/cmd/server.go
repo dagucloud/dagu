@@ -445,7 +445,7 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
 	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
 		cloudReportProjects(ctx, projects), scheduler,
-		cloudReportQueues(ctx, projects), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -532,8 +532,8 @@ func closedOnce() (<-chan struct{}, func()) {
 // runs in each, on the server and on distributed workers, and how many may
 // run at once. A queue store that cannot sum up its queues leaves them out.
 // The store holds the queues config.yaml defines, and each project's own
-// queues come with the project. A nil projects reads the command's queues.
-func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
+// queues come with the project.
+func cloudReportQueues(ctx *Context) cloudreport.Queues {
 	capacity := func(name string) int {
 		// A DAG's own queue runs one at a time; a global queue as
 		// configured.
@@ -542,27 +542,14 @@ func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) clo
 		}
 		return 1
 	}
-	if projects != nil {
-		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
-			return cloudreport.Queues{}
-		}
-		return cloudreport.Queues{
-			Store:    ctx.serverStores.QueueStore,
-			Leases:   ctx.Persistence.DAGRunLeaseStore,
-			Capacity: capacity,
-			Shared:   sharedQueueNames(ctx.Config),
-		}
-	}
-	store, ok := ctx.Persistence.QueueStore.(cloudreport.QueueStore)
-	if !ok {
+	if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
 		return cloudreport.Queues{}
 	}
 	return cloudreport.Queues{
-		Store:    store,
-		Procs:    ctx.Persistence.ProcRepository,
+		Store:    ctx.serverStores.QueueStore,
 		Leases:   ctx.Persistence.DAGRunLeaseStore,
-		Runs:     ctx.Persistence.DAGRunRepository,
 		Capacity: capacity,
+		Shared:   sharedQueueNames(ctx.Config),
 	}
 }
 
