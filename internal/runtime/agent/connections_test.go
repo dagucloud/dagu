@@ -32,24 +32,23 @@ type missingConnections struct {
 	checks []string
 }
 
-func (c *missingConnections) CheckConnection(_ context.Context, workspace string, ref ir.ConnectionRef) error {
+func (c *missingConnections) CheckConnection(_ context.Context, project string, ref ir.ConnectionRef) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", workspace, ref.Name, ref.Servers))
+	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", project, ref.Name, ref.Servers))
 	return fmt.Errorf("connection %q not found", ref.Name)
 }
 
 func (c *missingConnections) Connections(string) runtime.Connections { return nil }
 
-// Every declared connection is checked in the run's workspace, and a failed
+// Every declared connection is checked in the run's project, and a failed
 // check fails the run before its first step, naming each connection.
 func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 steps:
   - name: local
     run: echo started
@@ -87,12 +86,10 @@ func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		labels  string
 		checker agent.ConnectionChecker
 		wantErr string
 	}{
-		{name: "SwitchOff", labels: "[workspace=ops]", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
-		{name: "NoWorkspace", labels: "[workspace=ops, workspace=sales]", checker: &missingConnections{}, wantErr: "the DAG's workspace labels name no single valid workspace"},
+		{name: "SwitchOff", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -100,7 +97,6 @@ func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
 
 			th := test.Setup(t)
 			dag := th.DAG(t, `
-labels: `+tt.labels+`
 mail_accounts:
   ops@example.com:
     imap: {host: imap.example.com}
@@ -155,27 +151,6 @@ steps:
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
 	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
 	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
-}
-
-// Two workspace labels name no workspace, so the run is not checked against
-// the .global connections, which serve only DAGs without the label.
-func TestAgent_ConnectionCheckRejectsInvalidWorkspaceLabel(t *testing.T) {
-	t.Parallel()
-
-	th := test.Setup(t)
-	dag := th.DAG(t, `
-labels:
-  - workspace=ops
-  - workspace=sales
-steps:
-  - name: unread
-    action: mcp.call
-    with: {connection: work-google, server: gmail, tool: search_threads}
-`)
-	checker := &missingConnections{}
-	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	dagAgent.RunCheckErr(t, `connection "work-google": the DAG's workspace labels name no single valid workspace`)
-	require.Empty(t, checker.checks)
 }
 
 // projectStores returns the server stores of a new data directory in which

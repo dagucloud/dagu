@@ -86,8 +86,8 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 
 // ResolveConnectionToken answers a connection that the DAG of an attempt
 // dispatched to the calling worker declares, resolved in the attempt's
-// project while projects are on, and otherwise in the DAG's workspace. The
-// notification connection, which belongs to neither, never resolves.
+// project. The notification connection, which belongs to no project, never
+// resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	// Only the coordinator's switch counts for a run on a worker, so the
 	// refusal names the coordinator.
@@ -116,14 +116,12 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if byReference {
 		ref = ir.ConnectionRef{Name: req.GetConnection()}
 	}
-	owner, ok := h.connectionOwner(ctx)
-	if !ok {
-		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
-	}
-	key := connection.Key{Project: owner, Name: ref.Name}
+	project := h.connectionProject(ctx)
+	key := connection.Key{Project: project, Name: ref.Name}
 
 	if req.GetCheckOnly() && !byReference {
-		if err := h.admitConnection(ctx, owner, ref); err != nil {
+		err := connection.Admit(ctx, h.connectionStore, project, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+		if err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
@@ -174,25 +172,13 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	return resp, nil
 }
 
-// connectionOwner returns the owner of the connections of a run in the
-// project ctx addresses: that project. It reports false when the run has no
-// owner.
-func (h *Handler) connectionOwner(ctx context.Context) (string, bool) {
-	name := h.stores(ctx).Name
+// connectionProject returns the project whose connections a run in the
+// project ctx addresses uses: that project.
+func (h *Handler) connectionProject(ctx context.Context) string {
 	if scopeOf(ctx) == (dispatch.ProjectScope{}) {
-		name = project.DefaultName
+		return project.DefaultName
 	}
-	return name, name != ""
-}
-
-// admitConnection admits ref among the connections of owner, as
-// connectionOwner returns it.
-func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
-	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
-	if errors.Is(err, connection.ErrNotFound) {
-		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, owner)
-	}
-	return err
+	return h.stores(ctx).Name
 }
 
 // connectionAccount returns the account that conn acts as. A token state

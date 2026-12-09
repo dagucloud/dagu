@@ -2126,15 +2126,12 @@ type runLinks struct {
 	publicURL string
 	// project names the project of the runs, or is empty to name none.
 	project string
-	// projects reports that projects are on, so a connection's owner is
-	// its project.
-	projects bool
 }
 
 // runLinks returns the links of the service's runs, which name their
 // project.
 func (s *Service) runLinks() runLinks {
-	return runLinks{publicURL: s.publicURL(), project: s.project, projects: true}
+	return runLinks{publicURL: s.publicURL(), project: s.project}
 }
 
 // run returns the path of the page of the run status reports, or "" when
