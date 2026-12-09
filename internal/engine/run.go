@@ -469,7 +469,7 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
 			SecretReferenceResolver:  stores.secretResolver,
-			ConnectionChecker:        stores.connectionChecker,
+			ConnectionChecker:        stores.connectionCheckerOf(dag),
 			ProfileStore:             stores.ProfileStore,
 			ProfileResolver:          stores.profileResolver,
 			ServiceRegistry:          e.serviceRegistry,
@@ -725,11 +725,12 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	switch {
 	case !e.cfg.ConnectionsEnabled:
-		stores.connectionChecker = rtagent.NewDisabledConnectionChecker()
+		disabled := rtagent.NewDisabledConnectionChecker()
+		stores.connectionChecker = func(*ir.DAG) rtagent.ConnectionChecker { return disabled }
 	case stores.OpenConnectionStore != nil:
-		// The embedded engine has no event store, so its status changes
-		// record no event, as its runs record none.
-		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, nil)
+		stores.connectionChecker = func(dag *ir.DAG) rtagent.ConnectionChecker {
+			return newV2ConnectionChecker(dag, stores.OpenConnectionStore, stores.ConnectionLocks)
+		}
 	}
 	if stores.SecretStore != nil {
 		stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)

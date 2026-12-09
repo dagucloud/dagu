@@ -15,10 +15,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/stretchr/testify/require"
 )
@@ -163,6 +165,87 @@ steps:
 			require.NoFileExists(t, marker)
 		})
 	}
+}
+
+// The engine keeps v2's layout, so an embedded run finds connections as a
+// v2 run does: a DAG without a workspace label those of .global, and a DAG
+// labelled with a workspace that workspace's own, with no fallback to
+// .global.
+func TestEngineRunResolvesV2Connections(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		label      string
+		connection string
+		wantErr    string
+	}{
+		{name: "Global", connection: "shared"},
+		{name: "Workspace", label: "labels: [workspace=ops]\n", connection: "work"},
+		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared" in workspace "ops"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+			defer cancel()
+
+			home := t.TempDir()
+			dataDir := filepath.Join(home, "data")
+			seedEngineConnection(t, dataDir, secret.GlobalWorkspace, "shared")
+			seedEngineConnection(t, dataDir, "ops", "work")
+			configFile := filepath.Join(home, "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte("experimental_connections: true\n"), 0o600))
+			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir, ConfigFile: configFile})
+			require.NoError(t, err, "New()")
+			defer func() {
+				require.NoError(t, engine.Close(context.Background()))
+			}()
+
+			marker := filepath.Join(home, "executed.txt")
+			run, err := engine.RunYAML(ctx, []byte(fmt.Sprintf(`
+name: embedded-connection
+%ssteps:
+  - name: first
+    action: file.write
+    with: {path: %q, content: executed}
+  - name: call
+    action: mcp.call
+    with: {connection: %s, server: gmail, tool: search_threads}
+`, tc.label, marker, tc.connection)))
+			require.NoError(t, err, "RunYAML()")
+			_, err = run.Wait(ctx)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr, "Wait()")
+				require.NoFileExists(t, marker)
+				return
+			}
+			// The connection is admitted, so the run starts; the call fails
+			// later, as the connection has no token.
+			require.FileExists(t, marker)
+			if err != nil {
+				require.NotContains(t, err.Error(), "not found")
+			}
+		})
+	}
+}
+
+// seedEngineConnection creates the Google connection name of workspace, on
+// an app that MCP steps may use, in the connection store of dataDir as v2
+// keeps it.
+func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
+	t.Helper()
+	ctx := context.Background()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	store, err := file.V2ConnectionStore(cfg, workspace)
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "google-" + name, Provider: connection.ProviderGoogle, Kind: connection.AppKindBYO,
+		ClientID: name + "-client", ClientType: connection.ClientTypeWeb, Agent: true,
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Project: project.DefaultName, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
 }
 
 // An embedded run reads the secret and profile default of the engine's own
