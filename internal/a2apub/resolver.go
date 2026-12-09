@@ -9,14 +9,13 @@ import (
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-// RepositoryResolver resolves the DAG of a publishing file as the DAG
-// repository finds a DAG by name, and requires it to be valid.
-func RepositoryResolver(repo *persis.DAGRepository) Resolver {
+// ValidatingResolver resolves the DAG of a publishing file with load, and
+// requires it to be valid.
+func ValidatingResolver(load Resolver) Resolver {
 	return func(ctx context.Context, name string) (*ir.DAG, error) {
-		dag, err := repo.GetDetails(ctx, name, persis.DAGLoadOptions{})
+		dag, err := load(ctx, name)
 		if err != nil {
 			return nil, err
 		}

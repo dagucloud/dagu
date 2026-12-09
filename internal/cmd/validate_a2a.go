@@ -5,12 +5,15 @@ package cmd
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/a2apub"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
 // splitA2AArgs separates the arguments that name the publishing directory
@@ -56,7 +59,11 @@ type publishingFile struct {
 // in lexicographic order of their paths. An argument that is no publishing
 // file, or a directory with none, is an error.
 func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
-	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.RepositoryResolver(ctx.Persistence.DAGRepository))
+	dags := ctx.Persistence.DAGRepository
+	load := func(ctx context.Context, name string) (*ir.DAG, error) {
+		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
+	}
+	registry := a2apub.New(ctx.Config.Paths.A2ADir, a2apub.ValidatingResolver(load))
 	result, err := registry.Load(ctx)
 	if err != nil {
 		return nil, err
