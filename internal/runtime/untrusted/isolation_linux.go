@@ -1092,42 +1092,6 @@ func (iso *isolation) shareReadOnly(path string) error {
 	return nil
 }
 
-// shareReadOnlyCopy copies the regular file at path into the private folder of
-// the step and returns the copy. The copy keeps the worker as owner and gets
-// the group of the restricted user with the mode 0440, so that the restricted
-// user reads it and can neither write it nor change its mode. The folder of
-// path stays closed to the restricted user, and the copy goes with the private
-// folder at the end of the step.
-func (iso *isolation) shareReadOnlyCopy(path string) (string, error) {
-	// O_NOFOLLOW and O_NONBLOCK: the copy is of the file itself, and the open
-	// of a FIFO does not wait.
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return "", stepError(iso.step, "open", path, err)
-	}
-	src, err := regularWorkFile(fd, path)
-	if err != nil {
-		return "", stepError(iso.step, "share", path, err)
-	}
-	defer func() { _ = src.Close() }()
-
-	dst, err := os.CreateTemp(iso.privateDir, "shared-")
-	if err != nil {
-		return "", stepError(iso.step, "make a file in", iso.privateDir, err)
-	}
-	_, copyErr := io.Copy(dst, src)
-	// The owner and the mode change through the descriptor: a link that
-	// replaces the path cannot redirect them.
-	chownErr := dst.Chown(iso.workerUID, int(iso.gid))
-	chmodErr := dst.Chmod(0o440)
-	closeErr := dst.Close()
-	if err := errors.Join(copyErr, chownErr, chmodErr, closeErr); err != nil {
-		_ = os.Remove(dst.Name())
-		return "", stepError(iso.step, "write the file", dst.Name(), err)
-	}
-	return dst.Name(), nil
-}
-
 func ownerOf(info fs.FileInfo) (uid, gid int) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

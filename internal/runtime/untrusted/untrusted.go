@@ -389,17 +389,6 @@ func (s *Step) ShareReadOnly(path string) error {
 	return s.iso.shareReadOnly(path)
 }
 
-// ShareReadOnlyCopy returns a copy of the regular file at path that the
-// restricted user can read and not write, for a file in a folder that the
-// restricted user cannot enter. The file at path does not change, and the copy
-// exists until the step ends. Without isolation, it returns path.
-func (s *Step) ShareReadOnlyCopy(path string) (string, error) {
-	if !s.Isolated() {
-		return path, nil
-	}
-	return s.iso.shareReadOnlyCopy(path)
-}
-
 func writeLine(w io.Writer, line string) {
 	if w == nil {
 		return

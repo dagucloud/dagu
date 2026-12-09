@@ -4,9 +4,13 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -329,4 +333,34 @@ func TestShareWebhookPayload(t *testing.T) {
 		})
 		require.ErrorIs(t, err, copyErr)
 	})
+}
+
+// The copy holds the bytes of the payload file, and the file stays as it is.
+func TestCopyWebhookPayload(t *testing.T) {
+	t.Parallel()
+
+	session, err := untrusted.Begin(context.Background(), untrusted.Request{
+		StepName: "verify",
+		Config:   config.UntrustedConfig{IsolationOff: true},
+		Log:      io.Discard,
+	})
+	require.NoError(t, err)
+	// A payload over 128 KiB does not fit in one environment variable.
+	payload := bytes.Repeat([]byte("A\x00B"), 90_000)
+	payloadFile := filepath.Join(t.TempDir(), "payload")
+	require.NoError(t, os.WriteFile(payloadFile, payload, 0o600))
+
+	shared, err := copyWebhookPayload(session, payloadFile)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(shared)) })
+
+	require.NotEqual(t, payloadFile, shared)
+	for _, path := range []string{shared, payloadFile} {
+		got, err := os.ReadFile(path) //nolint:gosec // A file of the test.
+		require.NoError(t, err)
+		require.Equal(t, payload, got)
+	}
+
+	_, err = copyWebhookPayload(session, filepath.Join(t.TempDir(), "missing"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
