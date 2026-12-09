@@ -15,7 +15,9 @@
 //! ```
 //!
 //! An exit that the host did not ask for, from `starting` or `running`,
-//! counts as a failure. `start` clears the failures and leaves `failed`.
+//! counts as a failure, unless the service of an earlier host still runs:
+//! that one keeps the profile lock until it exits, so the host waits for it
+//! again. `start` clears the failures and leaves `failed`.
 //! `restart` stops the service and starts it again, so that it reads the
 //! settings again, and leaves the desired state as it is. A service that
 //! started without credentials that the keychain could not give restarts,
@@ -37,8 +39,20 @@ use super::credentials::Credentials;
 use super::launch::{self, Launch, Predecessor, Report};
 use super::settings::{self, DesiredState};
 
-/// How long a new host waits for the service of an earlier host to stop.
-const PREDECESSOR_WAIT: Duration = Duration::from_secs(30);
+/// How long `dagu start-all` waits, as it stops, for each of the start
+/// lock, its web server, and its services: serviceStopTimeout in
+/// internal/cmd/startall.go.
+const SERVICE_STOP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `dagu start-all` waits for its agent sessions as it stops:
+/// localAgentSessionShutdownTimeout in internal/cmd/server.go.
+const AGENT_SESSIONS_STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a new host waits for the service of an earlier host to stop:
+/// the time limits of the waits of `dagu start-all` as it stops once its
+/// lifeline closes, all the while keeping the profile lock. A service that
+/// takes longer makes the host wait again.
+const PREDECESSOR_WAIT: Duration = SERVICE_STOP_TIMEOUT
+    .saturating_mul(3)
+    .saturating_add(AGENT_SESSIONS_STOP_TIMEOUT);
 const PREDECESSOR_POLL: Duration = Duration::from_millis(200);
 /// Failures within FAILURE_WINDOW that mark the service failed.
 const MAX_FAILURES: usize = 3;
@@ -282,17 +296,20 @@ impl Supervisor {
         }
     }
 
-    /// Starts the service once the service of an earlier host stopped.
+    /// Starts the service once the service of an earlier host stopped, or
+    /// the wait for it ended. The earlier one is kept while it runs, since
+    /// the service then exits on the profile lock that it keeps.
     fn start(&mut self) {
         if self.desired != DesiredState::Running || self.service.is_some() {
             return;
         }
         if let Some(predecessor) = &self.predecessor {
-            if predecessor.waits() {
+            if !predecessor.runs() {
+                self.predecessor = None;
+            } else if predecessor.waits() {
                 self.start_at = Some(Instant::now() + PREDECESSOR_POLL);
                 return;
             }
-            self.predecessor = None;
         }
         if let Err(err) = self.launch() {
             self.failed(format!("Cannot start Dagu: {err}"));
@@ -470,7 +487,19 @@ impl Supervisor {
                 Ok(status) => format!("Dagu exited ({status})"),
                 Err(err) => format!("Cannot wait for Dagu: {err}"),
             };
-            self.failed(message);
+            match &mut self.predecessor {
+                // The service of an earlier host keeps the profile lock
+                // until it exits, so this one could not take it.
+                Some(predecessor) if predecessor.runs() => {
+                    eprintln!(
+                        "Dagu Desktop service: {message} while the service of an earlier host still runs; Dagu starts once it stops"
+                    );
+                    predecessor.wait_again(PREDECESSOR_WAIT);
+                    self.status = Status::default();
+                    self.schedule_start(Instant::now());
+                }
+                _ => self.failed(message),
+            }
         } else if self.desired == DesiredState::Running {
             self.status = Status::default();
             self.schedule_start(Instant::now());
@@ -586,6 +615,18 @@ exit 1
         settings: &str,
         credentials: Box<dyn Credentials>,
     ) -> PathBuf {
+        start_host_waiting(dir, dagu, settings, credentials, PREDECESSOR_WAIT)
+    }
+
+    /// Starts a host as start_host_with does, whose first wait for the
+    /// service of an earlier host ends after predecessor_wait.
+    fn start_host_waiting(
+        dir: &Path,
+        dagu: &str,
+        settings: &str,
+        credentials: Box<dyn Credentials>,
+        predecessor_wait: Duration,
+    ) -> PathBuf {
         let executable = dir.join("bin").join("dagu");
         fs::create_dir(dir.join("bin")).unwrap();
         fs::write(&executable, dagu).unwrap();
@@ -598,7 +639,10 @@ exit 1
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("DAGU_PORT".into(), "1".into()),
         ];
-        let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
+        let (mut supervisor, requests) = Supervisor::new(paths, inherited, credentials);
+        if let Some(predecessor) = &mut supervisor.predecessor {
+            predecessor.wait_again(predecessor_wait);
+        }
         ipc::serve(listener, move |command, _| requests.send(command));
         thread::spawn(move || supervisor.run());
         run
@@ -745,29 +789,68 @@ exit 1
         assert_eq!(started["status"]["state"], "starting");
     }
 
-    #[test]
-    fn waits_for_the_service_of_an_earlier_host() {
-        let dir = TestDir::new();
+    /// Leaves in the Desktop folder dir the records of an earlier host whose
+    /// service runs for seconds, and returns the launch record of that
+    /// service and the thread that reaps it: once reaped, it no longer runs.
+    fn earlier_service(
+        dir: &Path,
+        seconds: u32,
+    ) -> (PathBuf, thread::JoinHandle<io::Result<ExitStatus>>) {
         let mut earlier = std::process::Command::new("sleep")
-            .arg("1")
+            .arg(seconds.to_string())
             .spawn()
             .unwrap();
-        os::create_private_dir(&dir.0.join("run")).unwrap();
-        let record = dir
-            .0
-            .join("run")
-            .join("0123456789abcdef.earlier.launch.json");
+        os::create_private_dir(&dir.join("run")).unwrap();
+        let record = dir.join("run").join("0123456789abcdef.earlier.launch.json");
         let service_record = format!(r#"{{"launchId": "earlier", "pid": {}}}"#, earlier.id());
         fs::write(&record, service_record).unwrap();
         let host_record = r#"{"launchId": "earlier"}"#;
-        fs::write(dir.0.join("service-launch.json"), host_record).unwrap();
-        // Once reaped, the earlier service no longer runs.
-        let reaper = thread::spawn(move || earlier.wait());
+        fs::write(dir.join("service-launch.json"), host_record).unwrap();
+        (record, thread::spawn(move || earlier.wait()))
+    }
+
+    #[test]
+    fn waits_for_the_service_of_an_earlier_host() {
+        let dir = TestDir::new();
+        let (record, reaper) = earlier_service(&dir.0, 1);
 
         let run = start_host(&dir.0, SERVING_DAGU, "{}");
 
         wait_for(&run, "running");
         assert!(reaper.is_finished(), "the host did not wait");
         assert!(!record.exists());
+    }
+
+    // The service of an earlier host that stops more slowly than the host
+    // waits keeps the profile lock, so Dagu exits: the host waits for that
+    // service again rather than count failures, and starts Dagu once it
+    // stops, which the removal of its launch record stands for.
+    #[test]
+    fn waits_again_for_a_slow_service_of_an_earlier_host() {
+        let dir = TestDir::new();
+        let (record, _reaper) = earlier_service(&dir.0, 10);
+        let starts = dir.0.join("bin").join("starts");
+        let locked = format!(
+            "\necho start >> '{}'\n[ -e '{}' ] && exit 1\n",
+            starts.display(),
+            record.display()
+        );
+        let dagu = SERVING_DAGU.replacen('\n', &locked, 1);
+        let run = start_host_waiting(&dir.0, &dagu, "{}", Box::new(Secret), Duration::ZERO);
+        let count = || fs::read_to_string(&starts).map_or(0, |starts| starts.lines().count());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while count() == 0 {
+            assert!(Instant::now() < deadline, "Dagu did not start");
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // Restarts after 1 s and 2 s would have made three exits by now.
+        thread::sleep(RESTART_DELAY * 4);
+
+        assert_eq!(count(), 1);
+        let status = ipc::request(&run, r#"{"command": "status"}"#)["status"].clone();
+        assert_eq!(status["state"], "starting");
+        fs::remove_file(&record).unwrap();
+        wait_for(&run, "running");
     }
 }
