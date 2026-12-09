@@ -35,12 +35,14 @@ const (
 
 // fakeCLI is a CLI that writes its arguments, the listing of the config
 // directory that $CONFIG_ENV names, and its environment to $OUT, then waits
-// until $OUT/exit holds its exit code.
+// until $OUT/exit holds its exit code. It prints $OUT/stream, when there is
+// one, before it exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
+if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
 exit "$(cat "$OUT/exit")"
 `
 
@@ -141,6 +143,16 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 // returns the error of the step's set-up.
 func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
 	t.Helper()
+	return setUpStep(t, name, ir.Step{
+		Name:           "review",
+		Commands:       []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
+	}, allowedModels, opts...)
+}
+
+// setUpStep is setUpCLI for step.
+func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
+	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
@@ -168,11 +180,6 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 	binDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(fakeCLI), 0o755))
 
-	step := ir.Step{
-		Name:           "review",
-		Commands:       []ir.CommandEntry{{Command: "Review."}},
-		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
-	}
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
