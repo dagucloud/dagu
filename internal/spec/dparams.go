@@ -28,7 +28,10 @@ type dagParamPlan struct {
 	schema           *jsonschema.Resolved
 	schemaOrder      []string
 	schemaProperties map[string]*jsonschema.Schema
-	schemaClosed     bool
+	// schemaPatterns holds the patternProperties patterns of an inline
+	// schema, also when the load skips schema validation.
+	schemaPatterns []string
+	schemaClosed   bool
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
@@ -44,12 +47,12 @@ type dagParamEntry struct {
 }
 
 func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
-	// A map-form worker selector resolves as the DAG loads and routes the
-	// run, so it needs the params' values: a load that would defer every eval
-	// keeps evaluating when the selector reads a value, unless it leaves the
-	// selector unresolved.
+	// A map-form worker selector or top-level queue resolves as the DAG loads
+	// and routes the run, so it needs the params' values: a load that would
+	// defer every eval keeps evaluating when either field reads a value, unless
+	// it leaves those fields unresolved.
 	if ctx.opts.Has(buildFlagDeferParamEval) && !ctx.opts.Has(buildFlagDeferAllParamEvals) &&
-		workerSelectorReadsValues(ctx, d) {
+		(workerSelectorReadsValues(ctx, d) || dagQueueReadsValues(ctx, d)) {
 		opts := ctx.opts
 		opts.Flags &^= buildFlagDeferParamEval
 		ctx = ctx.WithOpts(opts)
@@ -178,6 +181,33 @@ func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
 		return true
 	}
 	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
+}
+
+// dagQueueReadsValues reports whether the queue the DAG resolves as it loads,
+// its own or its base config's, reads any value. The build of a base config
+// leaves the answer to buildBaseDAG, which knows the DAG the base merges into.
+func dagQueueReadsValues(ctx buildContext, d *dag) bool {
+	if ctx.opts.Has(buildFlagBaseDefinition) {
+		return false
+	}
+	var inherited *string
+	if ctx.baseDAG != nil {
+		inherited = &ctx.baseDAG.Queue
+	}
+	return queueReadsValues(ctx, d.Queue, inherited)
+}
+
+// queueReadsValues reports whether the queue a load resolves reads any value:
+// the DAG's own queue when it sets one, else the inherited one. An explicit
+// queue override replaces both.
+func queueReadsValues(ctx buildContext, own, inherited *string) bool {
+	if ctx.opts.QueueOverride != "" {
+		return false
+	}
+	if own != nil {
+		return cmnvalue.HasAnyReference(*own)
+	}
+	return inherited != nil && cmnvalue.HasAnyReference(*inherited)
 }
 
 func deferredParamNames(entries []dagParamEntry) []string {

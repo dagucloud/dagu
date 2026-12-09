@@ -213,6 +213,52 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: the prompt holds the value of a secret of the run, which never goes in the arguments of the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// A shell pattern passes as written, so it cannot hold a secret either.
+	shell := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"git diff *"}, Deny: []string{"git push s3cr3t-value"}}},
+	}})
+	run, err = setUpStep(t, "claude", shell, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: the tools.builtin.shell.deny[0] holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// The builtin tools of a step become --tools, --allowedTools and
+// --disallowedTools, right before the MCP flags (Spec 091, "Flags of the
+// claude provider").
+func TestClaudeArgsTools(t *testing.T) {
+	t.Parallel()
+	shell := &ir.BuiltinShell{Allow: []string{"git diff *", "go test"}, Deny: []string{"git push *"}}
+	for _, tc := range []struct {
+		name  string
+		tools *ir.AgentCLIConfig
+		want  []string
+	}{
+		{"none", nil, []string{"--tools", ""}},
+		{"no builtin", &ir.AgentCLIConfig{}, []string{"--tools", ""}},
+		{"read", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
+			[]string{"--tools", "Read", "--allowedTools", "Read"}},
+		{"search", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Search: true}},
+			[]string{"--tools", "Grep,Glob", "--allowedTools", "Grep", "Glob"}},
+		{"shell", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"ls"}}}},
+			[]string{"--tools", "Bash", "--allowedTools", "Bash(ls)"}},
+		{"all", &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true, Write: true, Edit: true, Search: true, Shell: shell}},
+			[]string{
+				"--tools", "Read,Write,Edit,Grep,Glob,Bash",
+				"--allowedTools", "Read", "Write", "Edit", "Grep", "Glob", "Bash(git diff *)", "Bash(go test)",
+				"--disallowedTools", "Bash(git push *)",
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			args := claudeInvocation{prompt: "Review.", system: "Be brief.", tools: tc.tools, mcpConfig: "/tmp/mcp.json"}.args()
+			start := slices.Index(args, "--append-system-prompt") + 2
+			end := slices.Index(args, "--strict-mcp-config")
+			assert.Equal(t, tc.want, args[start:end])
+		})
+	}
 }
 
 // The system text passes as written, its white space included.
