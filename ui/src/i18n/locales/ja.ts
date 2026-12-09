@@ -78,6 +78,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
+  'Set the rules of the selected project.':
+    '選択したプロジェクトのルールを設定します。',
   'Set Global defaults and workspace overrides.':
     'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -110,6 +112,8 @@ export const baseJapanese = {
     'このサーバーがワークフローの通知を送る先とタイミングを設定します。',
   'Applies to': '適用範囲',
   'Global defaults': 'グローバルのデフォルト',
+  'Used unless a workflow has its own rules.':
+    'ワークフローに個別のルールがない場合に適用されます。',
   'Used unless a workspace or workflow has its own rules.':
     'ワークスペースやワークフローに個別のルールがない場合に適用されます。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -159,6 +163,7 @@ export const baseJapanese = {
     'チャネルごとに1つのルールを設定できます。通知先ごとに複数のイベントを選択できます。',
   'All changes saved': 'すべての変更を保存済み',
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
+  'Project rules saved': 'プロジェクトのルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
@@ -591,6 +596,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Default route for workflows without workflow overrides.':
+    'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
     'ワークスペースまたはワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default sender': 'デフォルトの送信者',
@@ -694,6 +701,8 @@ export const baseJapanese = {
   'Edit workflow': 'ワークフローを編集',
   Edited: '編集済み',
   'Effective Inherited Routes': '有効な継承ルート',
+  'Effective order is workflow, then project.':
+    '有効な順序はワークフロー、プロジェクトの順です。',
   'Effective order is workflow, workspace, then Global.':
     '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -2449,6 +2458,7 @@ export const baseJapanese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} の上書き設定をグローバル既定値に重ねて適用',
+  '{project} project': '{project} プロジェクト',
   '{workspace} workspace': '{workspace} ワークスペース',
   '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',

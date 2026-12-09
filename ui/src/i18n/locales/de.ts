@@ -80,6 +80,8 @@ export const baseGerman = {
     'Nur Admins können Kanäle für lokale Befehle ändern oder testen.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
+  'Set the rules of the selected project.':
+    'Regeln des ausgewählten Projekts festlegen.',
   'Set Global defaults and workspace overrides.':
     'Globale Vorgaben und Abweichungen für Arbeitsbereiche festlegen.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -112,6 +114,8 @@ export const baseGerman = {
     'Wählen, wohin dieser Server Ablauf-Meldungen sendet und wann.',
   'Applies to': 'Gilt für',
   'Global defaults': 'Globale Vorgaben',
+  'Used unless a workflow has its own rules.':
+    'Gilt, sofern der Ablauf keine eigenen Regeln hat.',
   'Used unless a workspace or workflow has its own rules.':
     'Gilt, sofern Arbeitsbereich oder Ablauf keine eigenen Regeln haben.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -161,6 +165,7 @@ export const baseGerman = {
     'Eine Regel je Kanal. Für jedes Ziel mehrere Ereignisse wählbar.',
   'All changes saved': 'Alle Änderungen gespeichert',
   'Rules take effect after saving.': 'Regeln gelten nach dem Speichern.',
+  'Project rules saved': 'Regeln des Projekts gespeichert',
   'Global rules saved': 'Globale Regeln gespeichert',
   'Workspace rules saved': 'Regeln des Arbeitsbereichs gespeichert',
   'Workspace now inherits Global rules':
@@ -596,6 +601,8 @@ export const baseGerman = {
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Default route for workflows without workflow overrides.':
+    'Standardweg für Abläufe ohne eigene Abweichung.',
   'Default route for workflows without workspace or workflow overrides.':
     'Standardweg für Abläufe ohne Abweichung für Arbeitsbereich oder Ablauf.',
   'Default sender': 'Standardabsender',
@@ -701,6 +708,8 @@ export const baseGerman = {
   'Edit workflow': 'Ablauf bearbeiten',
   Edited: 'Bearbeitet',
   'Effective Inherited Routes': 'Wirksame geerbte Wege',
+  'Effective order is workflow, then project.':
+    'Reihenfolge: Ablauf, dann Projekt.',
   'Effective order is workflow, workspace, then Global.':
     'Reihenfolge: Ablauf, Arbeitsbereich, dann Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -2450,6 +2459,7 @@ export const baseGerman = {
   '{title} column': 'Spalte {title}',
   '{workspace} overrides layered on top of global defaults':
     'Abweichungen von {workspace} über den globalen Vorgaben',
+  '{project} project': 'Projekt {project}',
   '{workspace} workspace': 'Arbeitsbereich {workspace}',
   '{workspace} override': 'Abweichung {workspace}',
   'Actions for {name}': 'Aktionen für {name}',
