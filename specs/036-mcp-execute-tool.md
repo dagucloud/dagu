@@ -88,8 +88,8 @@ Rules:
   `reject`, and `push_back`; `subDAGRunId` and `attemptId` are valid only for
   `approve`, `reject`, and `push_back`; `inputs` is valid only for `approve`
   and `push_back`; and `reason` is valid only for `reject`.
-- The backfill actions take only `action`, `name`, and their own fields above;
-  `backfill` also takes `params` and `profile`. Any other field fails with
+- The backfill actions take only `action`, `name`, `project`, and their own
+  fields above; `backfill` also takes `params` and `profile`. Any other field fails with
   `invalid_tool_input`, and a backfill field fails with `invalid_tool_input`
   for any other action.
 - `add_worker` takes only `action`, `address`, `reusable`, `expiresIn`, and

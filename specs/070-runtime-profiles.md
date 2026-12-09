@@ -53,8 +53,8 @@ earlier ones with the same name):
 A DAG's own `secrets:` field is therefore the final, highest-precedence
 layer: it overrides a same-named entry from any profile layer. The selected
 profile overrides the DAG's own `env:` field. Project defaults are managed
-only through the HTTP API (`/profiles/_global/...` with the `project`
-parameter); no CLI command reaches them.
+only through the HTTP API, with the `project` parameter
+([Spec 102](102-projects.md#api)); no CLI command reaches them.
 
 A DAG `secrets:` entry with the `env` provider resolves its `key` against
 layers 1 through 5 in the same order, so it can read any profile variable or
