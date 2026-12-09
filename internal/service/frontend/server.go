@@ -1798,10 +1798,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		return
 	}
 	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
-	callback := oauthCallbackHandler(srv.connectEngine, func() {
-		srv.connectionsChanged()
-		srv.wakeConnectionAttention()
-	})
+	callback := oauthCallbackHandler(srv.connectEngine, srv.wakeConnectionAttention)
 	r.Get(callbackPath, callback)
 	// A callback-only listener checks requests as the main listener does,
 	// such as against the IP allowlist.
@@ -2053,7 +2050,7 @@ func (srv *Server) wikiMutationWakes(scope string) func() {
 }
 
 // connectionsChanged tells the API of each project that a connection's
-// status may have changed, after a change that no API made.
+// status may have changed.
 func (srv *Server) connectionsChanged() {
 	if srv.projectAPIs != nil {
 		srv.projectAPIs.connectionsChanged()
@@ -2063,8 +2060,10 @@ func (srv *Server) connectionsChanged() {
 }
 
 // wakeConnectionAttention refreshes the attention topic after a change that
-// records no connection event.
+// records no connection event. Each project counts again, since every
+// count includes the server-wide notification connection.
 func (srv *Server) wakeConnectionAttention() {
+	srv.connectionsChanged()
 	if srv.sseMultiplexer == nil {
 		return
 	}
