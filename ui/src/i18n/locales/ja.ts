@@ -492,6 +492,8 @@ export const baseJapanese = {
   Connection: '接続',
   'Connection disabled': '接続が無効',
   Connections: '接続',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -512,6 +514,8 @@ export const baseJapanese = {
   Create: '作成',
   'Create a channel before adding notification routes.':
     '通知ルートを追加する前にチャネルを作成します。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -843,6 +847,8 @@ export const baseJapanese = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
+  '{project} project defaults inherited by its workflows':
+    '{project} プロジェクトのワークフローに継承されるデフォルト',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1708,6 +1714,8 @@ export const baseJapanese = {
     '同期トラッキングから欠落項目を削除',
   'Remove the license from this machine and return to community mode.':
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
+  'Remove this workflow override and inherit the project notification rules?':
+    'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
@@ -2106,6 +2114,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
@@ -2714,6 +2724,7 @@ export const baseJapanese = {
   'Retrying steps': '再試行中のステップ',
   'Failed steps': '失敗したステップ',
   'Partial Success': '一部成功',
+  '{project} project rules': '{project} プロジェクトのルール',
   'Global rules': 'グローバルルール',
   '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',

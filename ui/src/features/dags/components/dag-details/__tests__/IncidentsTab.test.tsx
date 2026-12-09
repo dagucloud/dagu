@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WithProjectsOn } from '@/test/projects';
 import IncidentsTab from '../IncidentsTab';
 
 const state = vi.hoisted(() => ({
@@ -110,6 +111,21 @@ describe('IncidentsTab', () => {
     expect(row.className).not.toMatch(/(^|\s)(sm|md|lg|xl):/);
     expect(container.firstElementChild).toHaveClass('@container');
     expect(row.children[1]).toHaveClass('flex-wrap', 'min-w-0');
+  });
+
+  // While projects are on, the project's routing stands in for Global.
+  it('names the project whose routing it inherits while projects are on', () => {
+    render(
+      <MemoryRouter>
+        <WithProjectsOn>
+          <IncidentsTab fileName="example" />
+        </WithProjectsOn>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(/uses Payments project routing unless you set/)
+    ).toBeVisible();
   });
 
   it('inherits the workspace routing until an override is configured', async () => {
