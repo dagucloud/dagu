@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -102,6 +103,23 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	assert.Contains(t, result.Stdout(), "Succeeded")
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
+}
+
+// TestDesktopCLIMigratesWhereDesktopCannotRun shows the desktop CLI on a
+// Desktop folder whose socket path is longer than any OS allows. Dagu
+// Desktop runs no profile there, so the CLI migrates the profile's state
+// itself rather than waiting for a desktop service.
+func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
+	t.Parallel()
+	install := newDesktopInstall(t)
+	install.useFolder(t, filepath.Join(shortTempDir(t), strings.Repeat("d", 110)))
+	p := install.writeServerProfile(t)
+
+	result := install.run(t, projectsEnv, "history")
+
+	result.ExpectExitCode(0)
+	result.ExpectStderrNotContains("needs an update that Dagu Desktop runs")
+	assert.DirExists(t, filepath.Join(p.dataDir, "projects"))
 }
 
 // migrationEnv is the environment of a desktop service with projects on,

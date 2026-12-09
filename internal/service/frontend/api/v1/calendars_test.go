@@ -219,6 +219,53 @@ func TestCalendarUsageIncludesSearchPaths(t *testing.T) {
 	assert.ErrorContains(t, err, "used by DAG alt-dag")
 }
 
+// While projects are on, calendars are server-wide: a DAG of any project
+// that uses one keeps it from being deleted, and a caller sees by name only
+// the DAGs of the projects it has a role in (Spec 102 "Server-Wide and
+// Project State").
+func TestCalendarUsageAcrossProjects(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	require.NoError(t, os.MkdirAll(server.Config.Paths.CalendarsDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.CalendarsDir, "ops.yaml"), []byte("holidays: []\n"), 0o600))
+	infra, err := server.Config.ProjectPaths("infra")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(infra.DAGsDir, "nightly.yaml"),
+		[]byte("calendar: ops\nschedule: \"0 9 * * *\"\n"+projectTestDAG), 0o600))
+	paymentsViewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+
+	usedBy := func(token string) []api.CalendarUser {
+		var details api.GetCalendar200JSONResponse
+		server.Client().Get("/api/v1/calendars/ops").WithBearerToken(token).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+		return details.UsedBy
+	}
+	assert.Equal(t, []api.CalendarUser{{FileName: "nightly", Name: "nightly", Project: new("infra")}}, usedBy(adminToken))
+	assert.Empty(t, usedBy(paymentsViewer.Key))
+
+	var list api.ListCalendars200JSONResponse
+	server.Client().Get("/api/v1/calendars?includeUsage=true").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &list)
+	for _, calendar := range list.Calendars {
+		if calendar.Name == "ops" {
+			require.NotNil(t, calendar.DagCount)
+			assert.Equal(t, 1, *calendar.DagCount)
+		}
+	}
+
+	resp := server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).Send(t)
+	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
+	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (project infra)`, errorMessage(t, resp))
+
+	// A missing project, whose DAG directory is gone, has no DAG to use the
+	// calendar.
+	require.NoError(t, os.RemoveAll(infra.DAGsDir))
+	assert.Empty(t, usedBy(adminToken))
+	server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNoContent).Send(t)
+}
+
 func TestCalendarWritePermissions(t *testing.T) {
 	t.Parallel()
 

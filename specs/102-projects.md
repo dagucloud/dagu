@@ -413,6 +413,9 @@ Rules:
   workers that serve every project.
 - A setting a workflow runs with belongs to a project. Business calendars
   are the one exception: the server keeps one set.
+- A calendar that a DAG of any project uses is not deleted (Spec 084).
+  A calendar's page and a refused delete name, with their project, only
+  the DAGs of the projects the caller has a role in.
 
 ### Settings
 
@@ -447,6 +450,11 @@ Rules:
   channels.
 - Incident providers, such as PagerDuty, are server-wide, and only admins
   change them. A project's incident policies name providers.
+- The dedup key that Dagu sends a provider for a DAG's incident names the
+  DAG's project by ID, unless that is the default project, so DAGs of one
+  name in two projects open two incidents, and renaming a project keeps
+  its keys. The default project's keys are those that the DAG had while
+  projects were off.
 - A project's users see a channel's or a provider's name and type, never its
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
@@ -543,8 +551,15 @@ Rules:
 - Every step that runs on the server runs with `DAGU_PROJECT` set to the name
   of its run's project. A `dagu` command in the step addresses that project
   from any working directory.
+- Every step that runs on the server gets `DAG_WIKI_DIR` set to the folder
+  named after its DAG in its run's project's wiki: `wiki/` in the
+  project's DAG directory, or for a project that migration made, `<wiki>/X/`
+  until that `wiki/` exists (see
+  [Wiki of Migrated Projects](#wiki-of-migrated-projects)). A step of the
+  default project gets the folder v2 gave it.
 - A step on a worker does not get `DAGU_PROJECT`. Its `dagu` commands read
-  the worker's own Dagu home.
+  the worker's own Dagu home, and its `DAG_WIKI_DIR` is under the worker's
+  own wiki directory.
 
 #### API
 
@@ -1134,7 +1149,8 @@ Rules:
 ### Audit
 
 - An audit entry for an action in a project records the project's ID in
-  `project_id` and its name at the time in `project`.
+  `project_id` and its name at the time in `project`. `GET /api/v1/audit`
+  returns them as `projectId` and `project`.
 - An entry for a server-wide action records neither.
 - Entries written before v3.0 keep their `workspace`.
 
@@ -1287,7 +1303,8 @@ the default project's state moves too.
 - The first v3.0 process to start for a `DAGU_HOME` migrates under a lock
   in `<data_dir>`. Other v3.0 processes wait for it. A worker, which keeps
   no state of its own, and a command that reads no state, such as
-  `dagu version`, neither migrate nor wait.
+  `dagu version` or a command group such as `dagu nodes` run without a
+  subcommand, which prints its help, neither migrate nor wait.
 - Migration waits while a v2 scheduler or coordinator is in the service
   registry, and logs what it waits for. A v2 server has no service registry
   entry, so migration cannot detect one; stopping it is the operator's

@@ -76,6 +76,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
+  'Set the rules of the selected project.':
+    'Set the rules of the selected project.',
   'Set Global defaults and workspace overrides.':
     'Set Global defaults and workspace overrides.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -107,6 +109,8 @@ export const baseEnglish = {
     'Choose where this server sends workflow updates, and when.',
   'Applies to': 'Applies to',
   'Global defaults': 'Global defaults',
+  'Used unless a workflow has its own rules.':
+    'Used unless a workflow has its own rules.',
   'Used unless a workspace or workflow has its own rules.':
     'Used unless a workspace or workflow has its own rules.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -155,6 +159,7 @@ export const baseEnglish = {
     'One rule per channel. Select multiple events for each destination.',
   'All changes saved': 'All changes saved',
   'Rules take effect after saving.': 'Rules take effect after saving.',
+  'Project rules saved': 'Project rules saved',
   'Global rules saved': 'Global rules saved',
   'Workspace rules saved': 'Workspace rules saved',
   'Workspace now inherits Global rules': 'Workspace now inherits Global rules',
@@ -581,6 +586,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Default route for workflows without workflow overrides.':
+    'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
     'Default route for workflows without workspace or workflow overrides.',
   'Default sender': 'Default sender',
@@ -686,6 +693,8 @@ export const baseEnglish = {
   'Edit workflow': 'Edit workflow',
   Edited: 'Edited',
   'Effective Inherited Routes': 'Effective Inherited Routes',
+  'Effective order is workflow, then project.':
+    'Effective order is workflow, then project.',
   'Effective order is workflow, workspace, then Global.':
     'Effective order is workflow, workspace, then Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -2422,6 +2431,7 @@ export const baseEnglish = {
   '{title} column': '{title} column',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} overrides layered on top of global defaults',
+  '{project} project': '{project} project',
   '{workspace} workspace': '{workspace} workspace',
   '{workspace} override': '{workspace} override',
   'Actions for {name}': 'Actions for {name}',

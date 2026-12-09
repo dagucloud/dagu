@@ -29,7 +29,7 @@ func buildManagedDAGRunEnvs(
 		runenv.EnvKeyDAGRunID:      dagRunID,
 		runenv.EnvKeyDAGName:       dag.Name,
 	}
-	if wikiDir := dagWikiDir(ctx, dag); wikiDir != "" {
+	if wikiDir := dagWikiDir(ctx, dag, options.wikiDir); wikiDir != "" {
 		envs[runenv.EnvKeyDAGWikiDir] = wikiDir
 		envs[runenv.EnvKeyDAGDocsDir] = wikiDir
 	}
@@ -53,16 +53,20 @@ func buildManagedDAGRunEnvs(
 	return envs
 }
 
-// dagWikiDir returns the Wiki directory for the DAG, or an empty string
-// when no Wiki root is configured.
-func dagWikiDir(ctx context.Context, dag *ir.DAG) string {
-	cfg := config.GetConfig(ctx)
-	if cfg.Paths.WikiDir == "" {
-		return ""
-	}
-	dir := cfg.Paths.WikiDir
-	if workspaceName, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
-		dir = filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(workspaceName), workspaceName))
+// dagWikiDir returns the Wiki directory for the DAG in projectWikiDir, the
+// wiki directory of the run's project when set, or else under the
+// configured Wiki root. It is empty when neither is set.
+func dagWikiDir(ctx context.Context, dag *ir.DAG, projectWikiDir string) string {
+	dir := projectWikiDir
+	if dir == "" {
+		cfg := config.GetConfig(ctx)
+		if cfg.Paths.WikiDir == "" {
+			return ""
+		}
+		dir = cfg.Paths.WikiDir
+		if workspaceName, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
+			dir = filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(workspaceName), workspaceName))
+		}
 	}
 	return filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(dag.Name), dag.Name))
 }

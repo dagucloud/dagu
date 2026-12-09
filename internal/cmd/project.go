@@ -153,12 +153,21 @@ func defaultProject() project.Project {
 }
 
 // projectManagerOptions binds a Manager to the project p while projects are
-// on.
-func projectManagerOptions(cfg *config.Config, p project.Project) []runtime.ManagerOption {
+// on. The runs of a project other than the default one get its wiki
+// directory; the default project's runs keep the configured one.
+func projectManagerOptions(cfg *config.Config, p project.Project) ([]runtime.ManagerOption, error) {
 	if !cfg.ProjectsEnabled {
-		return nil
+		return nil, nil
 	}
-	return []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if !strings.EqualFold(p.Name, project.DefaultName) {
+		dir, _, err := file.ProjectWikiDir(cfg, p)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, runtime.WithManagerWikiDir(dir))
+	}
+	return opts, nil
 }
 
 // takesDAGFile reports whether the first argument of the command names a
@@ -368,14 +377,17 @@ func (c *Context) inProject(p project.Project) (*Context, error) {
 	if err != nil {
 		return nil, err
 	}
+	managerOpts, err := projectManagerOptions(c.Config, p)
+	if err != nil {
+		return nil, err
+	}
 	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.project = p
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, p)...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config, managerOpts...)
 	return &clone, nil
 }
 

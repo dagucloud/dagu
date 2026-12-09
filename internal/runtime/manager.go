@@ -75,6 +75,15 @@ func WithManagerProject(name string) ManagerOption {
 	}
 }
 
+// WithManagerWikiDir sets the wiki directory of the Manager's project. Each
+// run the Manager executes gives its steps their DAG's directory there as
+// DAG_WIKI_DIR.
+func WithManagerWikiDir(dir string) ManagerOption {
+	return func(m *Manager) {
+		m.wikiDir = dir
+	}
+}
+
 // WithManagerLibrary binds the Manager to the runs of the library DAGs of
 // its project, whose control sockets are apart from those of the project's
 // own runs of the same names.
@@ -119,6 +128,9 @@ type Manager struct {
 	// project names the project whose runs the Manager handles. It is
 	// empty while projects are off.
 	project string
+	// wikiDir is the wiki directory of the project, or empty when the runs
+	// use the configured one.
+	wikiDir string
 	// library reports that the Manager handles the runs of the library DAGs
 	// of its project.
 	library bool
@@ -131,6 +143,12 @@ type Manager struct {
 // or "" when it is bound to none.
 func (m Manager) Project() string {
 	return m.project
+}
+
+// WikiDir returns the wiki directory of the project whose runs the Manager
+// handles, or "" when its runs use the configured one.
+func (m Manager) WikiDir() string {
+	return m.wikiDir
 }
 
 // SocketAddr returns the address at which a run that the Manager handles

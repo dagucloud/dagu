@@ -348,11 +348,9 @@ func toolErrors(resp *api.ConnectionToolsResponse) error {
 }
 
 func connectionAppsCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "apps",
 		Short: "List and remove the OAuth apps that connections use",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(connectionCommand(&cobra.Command{
 		Use:   "list",

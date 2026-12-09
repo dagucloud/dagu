@@ -95,14 +95,12 @@ var (
 
 // Backfill creates the 'backfill' command group.
 func Backfill() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "backfill",
 		Short: "Run a scheduled DAG for past schedule slots",
 		Long: `A backfill runs a DAG once for each past slot of its schedule that needs
 a run, oldest first. Each run gets its slot's scheduled time and window.
 The scheduler starts the runs through the DAG's queue.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(backfillStartCommand())
 	cmd.AddCommand(backfillLsCommand())

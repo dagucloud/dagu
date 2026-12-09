@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -74,6 +75,43 @@ func TestDefaultWikiLeavesOutMigratedProject(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, "%s", body)
 		require.Contains(t, body, `"id":"ops/runbook"`)
 	})
+}
+
+// TestStepWritesProjectWiki proves Spec 102 "Steps": a step's DAG_WIKI_DIR
+// is its DAG's folder in the wiki that the server serves for its run's
+// project. Project ops, which migration made, has no wiki/ of its own, so
+// its wiki is ops/ of the default project's wiki directory.
+func TestStepWritesProjectWiki(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the step is a POSIX command")
+	}
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	note := "steps:\n  - run: mkdir -p \"$DAG_WIKI_DIR\" && echo note > \"$DAG_WIKI_DIR/note.md\"\n"
+	write := func(rel, content string) {
+		path := filepath.Join(home, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	// The registry is written as migration would write it.
+	write("data/projects.json", `{"schema_version":1,"projects":[`+
+		`{"id":"7f3e9a1c-2b4d-4e6f-8a0b-1c2d3e4f5a6b","name":"ops","display_name":"ops",`+
+		`"created_at":"2026-01-01T00:00:00Z","migrated_from":"ops","slot_seed":"data"}]}`)
+	write("projects/ops/report.yaml", note)
+	dagu.RunWithEnv(env, "project", "create", "weather").ExpectExitCode(0)
+	write("projects/weather/forecast.yaml", note)
+	dagu.RunWithEnv(env, "start", "--project", "weather", "forecast").ExpectExitCode(0)
+	dagu.RunWithEnv(env, "start", "--project", "ops", "report").ExpectExitCode(0)
+
+	base := startWikiServer(t, dagu, env)
+	for _, page := range []string{"path=forecast/note&project=weather", "path=report/note&project=ops"} {
+		code, body := get(t, base+"/wiki/page?"+page)
+		require.Equal(t, http.StatusOK, code, "%s: %s", page, body)
+	}
+	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "report", "note.md"))
 }
 
 // startWikiServer starts a server with env and returns the base URL of its
