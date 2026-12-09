@@ -184,7 +184,10 @@ Implemented so far:
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
-  `<public URL>/connections/<name>?workspace=<project>`. A channel that
+  `<public URL>/connections/<name>?workspace=<workspace>`, and
+  `<public URL>/connections/<name>?project=<project>` while projects are
+  on, where the CLI command it offers without a public URL takes
+  `--project` in place of `--workspace`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
   that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
@@ -1687,6 +1690,10 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- While projects are on, a command in the local context acts in the
+  project that `--project`, `DAGU_PROJECT`, or the current directory
+  addresses, as other commands do, and refuses `--workspace`. A command
+  in a remote context acts in the server's default project.
 - `--scopes` separates scopes with commas or spaces, and repeats; empty
   and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
@@ -1766,7 +1773,10 @@ dagu connection apps remove APP
 ### User Interface
 
 - A Connections page lists each connection the user can see in the current
-  project, with its name, provider, account, and status.
+  project, with its name, provider, account, and status. While projects
+  are on, the Connections page and the connection page read the page's
+  project, offer no workspace, and ignore a `workspace` an older link
+  names.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
 - The New connection gallery shows one tile per provider that
@@ -1787,7 +1797,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
   that expires within two days or has expired. Its dot is a warning when
-  no connection needs reconnecting.
+  no connection needs reconnecting. While projects are on, it counts the
+  connections of the page's project.
 - For a connected connection whose refresh token expiry the provider
   reported, of any provider, the Connections page and the connection page
   show the time left, as a warning within the same two days.
