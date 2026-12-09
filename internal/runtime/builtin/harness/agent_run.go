@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -50,6 +52,10 @@ const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
 	// of the CLI, next to the stdout log of the step.
 	agentStreamSuffix = ".stream.jsonl"
+	// cliOutputDrain bounds the read of the output of the CLI after it
+	// exits. A process that the CLI left can hold its pipes open; the
+	// bound leaves room to parse the last line of the stream.
+	cliOutputDrain = 5 * time.Second
 )
 
 // Reasons of a failed attempt of Spec 091, "Failure kinds".
@@ -436,6 +442,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		return 0, nil, err
 	}
 	cmd.Stdout = io.MultiWriter(stream, spool)
+	cmd.WaitDelay = cliOutputDrain
 	cmd.Env = conn.environ(cmd.Env)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -470,6 +477,10 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 			unreached = nil
 			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
+			// The CLI exited with 0; only a process it left held a pipe.
+			if errors.Is(waitErr, exec.ErrWaitDelay) {
+				waitErr = nil
+			}
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}
