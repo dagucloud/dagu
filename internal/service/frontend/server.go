@@ -79,7 +79,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -575,24 +574,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithCalendarStore(stores.Calendar))
 	}
 
-	// Initialize the workspace store before OIDC provisioning so login-time
-	// mapping can report dormant grants without making workspace existence a
-	// prerequisite for authentication.
 	wsStore := stores.Workspace
-	var workspaceExists func(context.Context, string) (bool, error)
 	if wsStore != nil {
 		apiOpts = append(apiOpts, apiv1.WithWorkspaceStore(wsStore))
-		workspaceExists = func(ctx context.Context, name string) (bool, error) {
-			_, err := wsStore.GetByName(ctx, name)
-			switch {
-			case err == nil:
-				return true, nil
-			case errors.Is(err, workspacepkg.ErrWorkspaceNotFound):
-				return false, nil
-			default:
-				return false, err
-			}
-		}
 	}
 
 	if stores.Projects == nil {
@@ -629,7 +613,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
 				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
 				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess:        trustedProxy.RoleMapping.DefaultWorkspaceAccess,
 				Strict:                        trustedProxy.RoleMapping.RequireMapping,
 				Projects:                      stores.Projects,
 				ProjectMappings:               toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings),
@@ -641,7 +624,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				Source:          trustedProxy.Source,
 				AutoSignup:      trustedProxy.AutoSignup,
 				SkipOrgRoleSync: trustedProxy.RoleMapping.SkipOrgRoleSync,
-				WorkspaceExists: workspaceExists,
 				RoleMapping:     roleMapping,
 			})
 			if err != nil {
@@ -698,7 +680,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 					return toOIDCPolicy(policy, stores.Projects), nil
 				},
 			}
-			provisionCfg.WorkspaceExists = workspaceExists
 			provisionSvc, err := oidcprovision.New(stores.UserStore, provisionCfg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to create OIDC provisioning service: %w", err)
