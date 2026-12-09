@@ -1072,6 +1072,13 @@ function NotificationRulesContent() {
   const savedDraft = routeSetDraftFromAPI(routesData);
   const hasUnsavedChanges = !sameRouteSet(draft, savedDraft);
   useHoldUnsavedEdits(hasUnsavedChanges);
+  // The save bar appears with the first edit and then keeps reporting state.
+  const [hasEdited, setHasEdited] = useState(false);
+  useEffect(() => {
+    if (hasUnsavedChanges) {
+      setHasEdited(true);
+    }
+  }, [hasUnsavedChanges]);
 
   if (loadError && !isLoading) {
     return <StatusCard error={loadError} notice={null} />;
@@ -1108,13 +1115,6 @@ function NotificationRulesContent() {
     }
   };
 
-  // The save bar appears with the first edit and then keeps reporting state.
-  const [hasEdited, setHasEdited] = useState(false);
-  useEffect(() => {
-    if (hasUnsavedChanges) {
-      setHasEdited(true);
-    }
-  }, [hasUnsavedChanges]);
   const canSave =
     hasUnsavedChanges &&
     !isLoading &&

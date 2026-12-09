@@ -19,14 +19,12 @@ import (
 const projectCommandName = "project"
 
 // Project returns the command group that creates, lists, and deletes
-// projects. Run without a subcommand, it prints its help and reads no
-// state.
+// projects.
 func Project() *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   projectCommandName,
 		Short: "Create, list, and delete projects",
-	}
-	initFlags(cmd)
+	})
 	cmd.AddCommand(projectCreateCommand(), projectListCommand(), projectDeleteCommand())
 	return cmd
 }

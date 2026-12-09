@@ -1080,6 +1080,24 @@ describe('NotificationRulesPage', () => {
     ).not.toBeChecked();
   });
 
+  // A refetch that fails replaces the rules with its error, and one that
+  // succeeds brings them back.
+  it('shows a load error after the rules loaded and recovers', () => {
+    const { changeNode } = renderRulesPage();
+    const loaded = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string, init: object) =>
+      path === '/notification-routes/project'
+        ? { error: { message: 'Rules are unavailable' }, isLoading: false }
+        : loaded(path, init)
+    );
+    changeNode('local');
+    expect(screen.getByText('Rules are unavailable')).toBeInTheDocument();
+
+    mocks.useQuery.mockImplementation(loaded);
+    changeNode('local');
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+  });
+
   it('loads operational defaults for saved routes without events', () => {
     renderRulesPage([], []);
 

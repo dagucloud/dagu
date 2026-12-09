@@ -26,11 +26,9 @@ var (
 )
 
 func Profile() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "profile",
 		Short: "Manage runtime profiles",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(profileListCommand())
