@@ -36,7 +36,6 @@ import (
 
 // Stores contains the persistence dependencies used by the frontend server.
 type Stores struct {
-	WorkspaceBaseConfig  dagsettings.BaseConfigProvider
 	BaseConfig           dagsettings.BaseConfigStore
 	Calendar             persis.CalendarStore
 	AuthService          *authservice.Service

@@ -29,7 +29,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
@@ -44,7 +43,6 @@ import (
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 // NewStores creates the file-backed stores used by the frontend service from
@@ -90,13 +88,6 @@ func initStores(
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
 	changeMarker := filedag.NewChangeMarker(project.DAGChangeMarkerPath())
-	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
-		return filebaseconfig.New(
-			workspace.BaseConfigPath(project.Paths.DAGsDir, workspaceName),
-			filebaseconfig.WithSkipDefault(true),
-			filebaseconfig.WithOnChange(changeMarker.Bump),
-		)
-	}
 	// Calendar edits change the business days of the DAGs that use them.
 	if cfg.Paths.CalendarsDir != "" {
 		calendarStore, err := server.CalendarStore(filecalendar.WithOnChange(changeMarker.Bump))

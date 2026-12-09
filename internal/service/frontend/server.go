@@ -543,9 +543,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		return nil, err
 	}
 	apiOpts = append(apiOpts, apiv1.WithRunDirs(defaultPaths.LogDir, defaultPaths.ArtifactDir))
-	if stores.WorkspaceBaseConfig != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkspaceBaseConfigProvider(stores.WorkspaceBaseConfig))
-	}
 	if stores.PublicWebhooks != nil {
 		apiOpts = append(apiOpts, apiv1.WithPublicWebhookStore(stores.PublicWebhooks))
 	}

@@ -103,7 +103,7 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 }
 
 func (a *API) requireBaseConfigManagement() error {
-	if a.baseConfigStore == nil || a.baseConfigProvider == nil {
+	if a.baseConfigStore == nil {
 		return ErrBaseConfigNotAvailable
 	}
 	return nil

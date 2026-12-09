@@ -160,7 +160,6 @@ type API struct {
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
 	connectionChanged    func()
-	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	// admission refuses the requests that would admit a run while it is
@@ -365,12 +364,6 @@ func WithBaseConfigStore(store dagsettings.BaseConfigStore) APIOption {
 func WithCalendarStore(store persis.CalendarStore) APIOption {
 	return func(a *API) {
 		a.calendarStore = store
-	}
-}
-
-func WithWorkspaceBaseConfigProvider(provider dagsettings.BaseConfigProvider) APIOption {
-	return func(a *API) {
-		a.baseConfigProvider = provider
 	}
 }
 
@@ -701,19 +694,12 @@ func New(
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.requireValidBaseConfigWiring()
 
 	// Set read-only mode flag based on git sync config
 	// When enabled with push disabled, DAG write operations are blocked
 	a.dagWritesDisabled = cfg.GitSync.Enabled && !cfg.GitSync.PushEnabled
 
 	return a
-}
-
-func (a *API) requireValidBaseConfigWiring() {
-	if a.baseConfigStore != nil && a.baseConfigProvider == nil {
-		panic("api: workspace base config provider must be configured when base config store is configured")
-	}
 }
 
 // runDirs returns the log and artifact directories of the runs that the API

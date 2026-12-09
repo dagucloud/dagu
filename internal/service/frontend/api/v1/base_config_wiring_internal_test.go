@@ -15,9 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
 func TestRestoreSnapshotSMTP(t *testing.T) {
@@ -77,42 +75,6 @@ func (stubBaseConfigStore) UpdateSpec(context.Context, []byte) error {
 	return nil
 }
 
-func TestRequireBaseConfigManagementRequiresWorkspaceProvider(t *testing.T) {
-	t.Parallel()
-
-	a := &API{baseConfigStore: stubBaseConfigStore{}}
-
-	assert.ErrorIs(t, a.requireBaseConfigManagement(), ErrBaseConfigNotAvailable)
-
-	a.baseConfigProvider = func(string) (dagsettings.BaseConfigStore, error) {
-		return stubBaseConfigStore{}, nil
-	}
-	require.NoError(t, a.requireBaseConfigManagement())
-}
-
-func TestNewPanicsWhenBaseConfigStoreHasNoWorkspaceProvider(t *testing.T) {
-	t.Parallel()
-
-	require.PanicsWithValue(t,
-		"api: workspace base config provider must be configured when base config store is configured",
-		func() {
-			New(
-				nil,
-				nil,
-				nil,
-				nil,
-				runtime.Manager{},
-				&config.Config{},
-				nil,
-				nil,
-				nil,
-				nil,
-				WithBaseConfigStore(stubBaseConfigStore{}),
-			)
-		},
-	)
-}
-
 // The llm block of a base config can list skills, which the validation reads
 // from the skills directory of the DAGs directory.
 func TestBaseConfigValidationFindsTheSkills(t *testing.T) {
@@ -126,9 +88,6 @@ func TestBaseConfigValidationFindsTheSkills(t *testing.T) {
 		a := &API{
 			config:          &config.Config{Paths: config.PathsConfig{DAGsDir: dagsDir}},
 			baseConfigStore: stubBaseConfigStore{spec: spec},
-			baseConfigProvider: func(string) (dagsettings.BaseConfigStore, error) {
-				return stubBaseConfigStore{}, nil
-			},
 		}
 		response, err := a.GetBaseConfig(context.Background(), generated.GetBaseConfigRequestObject{})
 		require.NoError(t, err)
