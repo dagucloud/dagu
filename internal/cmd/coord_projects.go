@@ -81,7 +81,11 @@ func (p *coordinatorProjects) Stores(ctx context.Context, scope dispatch.Project
 	// Stores open without the lock, so a slow open delays no other project,
 	// and once per scope however many calls wait for them.
 	stores, _, _ := p.opening.Do(fmt.Sprintf("%s\x00%t", scope.ID, scope.Library), func() (any, error) {
-		stores, complete := openCoordinatorStores(ctx, p.cfg, p.projectName(scope.ID), project, runs)
+		name := p.projectName(scope.ID)
+		stores, complete := openCoordinatorStores(ctx, p.cfg, name, project, runs)
+		// The cache serves a project's stores just before it lists the
+		// project, so stores opened in between open again for its name.
+		complete = complete && name != ""
 		opened := openedProjectStores{source: runs, stores: stores}
 		if !complete {
 			opened.retryAt = time.Now().Add(projectStoreRetryDelay)
