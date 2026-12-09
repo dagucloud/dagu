@@ -14,10 +14,18 @@ export const VIEW_SCOPE: ViewScope = {
   workspaceScope: ViewWorkspaceScope.all,
 };
 
+/**
+ * Reports whether the view belongs to the scope. The all scope holds every
+ * view, whatever workspace scope it was saved with: projects replace
+ * workspace scopes, so each view of a project stays listed.
+ */
 export function viewMatchesScope(
   view: { workspace?: string; workspaceScope?: ViewWorkspaceScope },
   scope: ViewScope
 ): boolean {
+  if (scope.workspaceScope === ViewWorkspaceScope.all) {
+    return true;
+  }
   const workspaceScope =
     view.workspaceScope ||
     (view.workspace ? ViewWorkspaceScope.workspace : ViewWorkspaceScope.all);
