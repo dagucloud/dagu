@@ -43,11 +43,9 @@ var (
 )
 
 func connectionAddCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "add",
 		Short: "Add a connection and sign in its account",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(connectionCommand(&cobra.Command{
 		Use:   "google [name]",
