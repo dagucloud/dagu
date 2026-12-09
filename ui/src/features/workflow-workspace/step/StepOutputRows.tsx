@@ -27,10 +27,7 @@ function OutputRow({ value, prefix }: { value: OutputValue; prefix?: string }) {
           </span>
         )}
       </div>
-      <JsonValue
-        value={value.value}
-        href={prefix ? undefined : stepOutputHref(value)}
-      />
+      <JsonValue value={value.value} href={stepOutputHref(value)} />
     </li>
   );
 }

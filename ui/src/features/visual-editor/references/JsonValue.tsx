@@ -139,9 +139,10 @@ const BUTTON =
 /**
  * The value of a step output. A JSON object or array shows prettified, in
  * monospace, with colours; a Raw button shows the original text. Any other
- * text shows as it is. A long value folds, with a Show more button, and
- * scrolls when open. The Raw and Copy buttons float on the top right corner
- * of the box of the value; the copy button copies the prettified text.
+ * text shows as it is, or as a link that opens in a new tab when `href` is
+ * given. A long value folds, with a Show more button, and scrolls when open.
+ * The Raw and Copy buttons float on the top right corner of the box of the
+ * value; the copy button copies the prettified text.
  */
 export function JsonValue({
   value,
