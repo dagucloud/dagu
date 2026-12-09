@@ -830,7 +830,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectID, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
@@ -838,7 +838,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
 			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-			incidentservice.WithProject(projectName),
+			incidentservice.WithProject(projectID, projectName),
 		)
 	}
 
@@ -852,7 +852,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
+		incidentSvc = newIncidentService(stores.Incident, "", project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 

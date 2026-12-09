@@ -30,6 +30,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -46,6 +47,8 @@ type Service struct {
 	projectsEnabled bool
 	// project names the project whose runs the service reports.
 	project string
+	// projectID is the ID of that project.
+	projectID string
 }
 
 type DeliveryRetryConfig struct {
@@ -123,10 +126,13 @@ func WithProjectsEnabled(enabled bool) Option {
 	}
 }
 
-// WithProject names the project whose runs the service reports. While
-// projects are on, links to a run's page name it, so that they open there.
-func WithProject(name string) Option {
+// WithProject names the project whose runs the service reports, by its ID
+// and name. While projects are on, links to a run's page name it, so that
+// they open there, and the incidents of a project other than the default
+// one are kept apart from other projects' by its ID.
+func WithProject(id, name string) Option {
 	return func(s *Service) {
+		s.projectID = id
 		s.project = name
 	}
 }
@@ -605,7 +611,7 @@ func (s *Service) deliverIncidentEvent(
 	if effective := s.effectivePolicySetForEvent(ctx, event); policySetID(effective) != policySetID(policySet) {
 		return true
 	}
-	dedupKey := systemDedupKey(provider.ID, event)
+	dedupKey := s.dedupKey(provider.ID, event)
 	if dedupKey == "" {
 		s.logger.Warn("Incident dedup key is empty",
 			slog.String("policy_id", policy.ID),
@@ -955,15 +961,30 @@ func parseStateDestinationID(value string) parsedStateDestination {
 	}
 }
 
-func systemDedupKey(providerID string, event chatbridge.NotificationEvent) string {
+// dedupKey returns the key that identifies the incident of event's DAG at
+// the provider of providerID. DAG names repeat across projects, so while
+// projects are on, the key of a project other than the default one names
+// the project's ID. The default project's keys, and every key while
+// projects are off, name no project, so they equal the keys sent before
+// projects were turned on.
+func (s *Service) dedupKey(providerID string, event chatbridge.NotificationEvent) string {
+	var projectID string
+	if s.projectsEnabled && !strings.EqualFold(s.project, project.DefaultName) {
+		projectID = s.projectID
+	}
+	return systemDedupKey(providerID, projectID, event)
+}
+
+func systemDedupKey(providerID, projectID string, event chatbridge.NotificationEvent) string {
 	if providerID == "" || event.Status == nil || event.Status.Name == "" {
 		return ""
 	}
-	canonical := strings.Join([]string{
-		"provider", providerID,
-		"workspace", eventWorkspaceName(event),
-		"dag", event.Status.Name,
-	}, "\x00")
+	parts := []string{"provider", providerID}
+	if projectID != "" {
+		parts = append(parts, "project", projectID)
+	}
+	parts = append(parts, "workspace", eventWorkspaceName(event), "dag", event.Status.Name)
+	canonical := strings.Join(parts, "\x00")
 	sum := sha256.Sum256([]byte(canonical))
 	return "dagu:v1:" + hex.EncodeToString(sum[:16])
 }
