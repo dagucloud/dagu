@@ -59,7 +59,11 @@ there with `skills_mount` before its CLI starts.
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
 authentication, list and call, names and limits, with the default of 100 calls in an attempt. Each
 DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
-the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks).
+the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
+decides how a tool DAG reads the inputs that the agent sets, the step also fails when it starts if a
+tool DAG reads such an input in an env value, a working directory, the artifact directory or a
+stdin, stdout or stderr path, has a human task or a step that runs another DAG or runs on nodes, or
+would send its child run to a worker. A child run of a call runs in a work directory of its own.
 
 Not implemented: the key `max_tool_calls`, the check at start and the record of the tool bridge; the
 MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
@@ -354,7 +358,8 @@ server of Dagu. It is not the endpoint of [Spec 020](020-mcp-server.md). A serve
 **Lifetime.** Dagu builds the effective catalog of the Dagu tools as in Spec 090 when the step
 starts. Then it starts the bridge. The bridge exists for one attempt. Dagu stops it when the attempt
 ends, also when the attempt fails or Dagu stops the step. After this, no listener remains. A request
-that is open at that time gets the status 401.
+that is open at that time gets the status 401, unless its response has already started: that
+response ends with its connection.
 
 A step with no entry of `dags` starts no bridge. The bridge runs in the process that
 executes the step. A tool call starts a child run in the normal way. The child run is trusted: it
