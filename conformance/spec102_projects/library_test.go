@@ -6,11 +6,13 @@ package spec102_projects_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/require"
@@ -156,6 +158,45 @@ func TestLibraryScheduleWarning(t *testing.T) {
 	result := in.run(nil, "validate", nightly)
 	result.ExpectExitCode(0)
 	requireOutput(t, result, warning)
+}
+
+// TestLibraryNotListedOrScheduled proves Spec 102 "Library Definitions": a
+// library DAG scheduled every minute is listed among the library's DAGs and
+// among no project's, and the scheduler does not run it in the minute that
+// it runs a project DAG of the same schedule.
+func TestLibraryNotListedOrScheduled(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	out := t.TempDir()
+	everyMinute := func(marker string) string {
+		return fmt.Sprintf("schedule: \"* * * * *\"\nsteps:\n  - id: mark\n    run: printf ran > '%s'\n",
+			filepath.ToSlash(filepath.Join(out, marker)))
+	}
+	in.write(t, "dags/tick.yaml", everyMinute("tick"))
+	in.write(t, "library/nightly.yaml", everyMinute("nightly"))
+	in.write(t, "projects/weather/forecast.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+
+	in.serve(t, nil, func(base string) {
+		require.Eventually(t, func() bool {
+			code, _ := get(t, base+"/dags?project=weather")
+			return code == http.StatusOK
+		}, harness.WaitTimeout(t), 50*time.Millisecond)
+		require.Equal(t, []string{"nightly"}, listedDAGs(t, base+"/dags?library=true"))
+		require.Equal(t, []string{"tick"}, listedDAGs(t, base+"/dags"))
+		require.Equal(t, []string{"forecast"}, listedDAGs(t, base+"/dags?project=weather"))
+	})
+
+	// The scheduler starts scheduled runs on the minute.
+	startScheduler(t, in.dagu, in.env)
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(out, "tick"))
+		return err == nil
+	}, 70*time.Second, 200*time.Millisecond, "the project DAG did not run on its schedule")
+	require.Never(t, func() bool {
+		_, err := os.Stat(filepath.Join(out, "nightly"))
+		return err == nil
+	}, 3*time.Second, 200*time.Millisecond, "the library DAG ran on its schedule")
 }
 
 // stateDAG returns a DAG that writes the results of a state.get of key in
