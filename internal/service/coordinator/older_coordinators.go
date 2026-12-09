@@ -28,8 +28,8 @@ const olderCoordinatorRecheck = 5 * time.Minute
 var errNoCoordinatorServesProjects = fmt.Errorf("no coordinator serves projects: every coordinator answers without projects, so it runs a Dagu version older than this worker's %s; upgrade the coordinators to %s",
 	daguVersion(config.Version), daguVersion(config.Version))
 
-// olderCoordinators holds the coordinators a worker takes no task from, each until its recheck. They are as many as the
-// coordinators.
+// olderCoordinators holds the coordinators a worker takes no task from,
+// each until its recheck. They are as many as the coordinators.
 type olderCoordinators struct {
 	mu    sync.Mutex
 	until map[string]time.Time

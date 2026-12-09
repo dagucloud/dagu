@@ -33,7 +33,8 @@ func libraryConfig(t *testing.T) (*config.Config, string) {
 }
 
 // A project records the runs, queue items, and DAG state of the library DAG
-// etl in its library, so its own DAG etl reads none of them. Each project's library is in its state directory.
+// etl in its library, so its own DAG etl reads none of them. Each project's
+// library is in its state directory.
 func TestLibraryStoresKeepRunsApart(t *testing.T) {
 	ctx := context.Background()
 	cfg, libraryDAG := libraryConfig(t)

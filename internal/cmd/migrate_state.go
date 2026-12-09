@@ -48,11 +48,12 @@ type migrationServer struct {
 // migrateState moves v2 state into the state directories of projects before
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
-// that reads no state. In desktop mode only the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
-// a server, scheduler, or coordinator answers its health endpoint with the
-// progress and the identity of the server's instance, and every other
-// request with 503; a socket server answers on its local socket too, and
-// the desktop service's health reports admission closed.
+// that reads no state. In desktop mode only the desktop service migrates,
+// and it cancels no run (Spec 110). Meanwhile a server, scheduler, or
+// coordinator answers its health endpoint with the progress and the
+// identity of the server's instance, and every other request with 503; a
+// socket server answers on its local socket too, and the desktop service's
+// health reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
