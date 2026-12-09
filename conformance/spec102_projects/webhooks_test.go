@@ -5,7 +5,6 @@ package spec102_projects_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -68,13 +67,7 @@ func (in *libraryInstall) serve(t *testing.T, extraEnv []string, use func(base s
 // login returns a session token of the initial admin.
 func login(t *testing.T, base string) string {
 	t.Helper()
-	code, body := post(t, base+"/auth/login", "", `{"username":"admin","password":"adminpass"}`)
-	require.Equal(t, http.StatusOK, code, body)
-	var answer struct {
-		Token string `json:"token"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &answer))
-	return answer.Token
+	return loginAs(t, base, "admin", "adminpass")
 }
 
 // requireTrigger posts to the webhook URL /webhooks/<path> with token and

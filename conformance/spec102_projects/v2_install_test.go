@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -65,6 +67,52 @@ func (v *v2Install) workspace(t *testing.T, name string) {
 	workspaces, err := persisfile.NewServerStores(v.cfg).WorkspaceStore()
 	require.NoError(t, err)
 	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace(name, "")))
+}
+
+// apiKey creates an API key whose only role is role in workspace ws, and
+// returns the key.
+func (v *v2Install) apiKey(t *testing.T, ws string, role auth.Role) string {
+	t.Helper()
+	keys, err := persisfile.NewServerStores(v.cfg).APIKeyStore()
+	require.NoError(t, err)
+	created, err := authservice.New(nil, authservice.Config{}, authservice.WithAPIKeyStore(keys)).
+		CreateAPIKey(t.Context(), authservice.CreateAPIKeyInput{
+			Name:            ws + "-" + string(role),
+			Role:            auth.RoleViewer,
+			WorkspaceAccess: workspaceGrant(ws, role),
+			AllowedSurfaces: auth.DefaultAPIKeySurfaces(),
+		}, "admin")
+	require.NoError(t, err)
+	return created.FullKey
+}
+
+// user creates the user name with password, whose only role is role in
+// workspace ws.
+func (v *v2Install) user(t *testing.T, name, password, ws string, role auth.Role) {
+	t.Helper()
+	users, err := persisfile.NewServerStores(v.cfg).UserStore()
+	require.NoError(t, err)
+	_, err = authservice.New(users, authservice.Config{}).CreateUser(t.Context(), authservice.CreateUserInput{
+		Username:        name,
+		Password:        password,
+		Role:            auth.RoleViewer,
+		WorkspaceAccess: workspaceGrant(ws, role),
+	})
+	require.NoError(t, err)
+}
+
+// workspaceGrant is the v2 access limited to role in workspace ws.
+func workspaceGrant(ws string, role auth.Role) *auth.WorkspaceAccess {
+	return &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: ws, Role: role}}}
+}
+
+// gitSyncPull pulls git_sync of config.yaml into the DAG directory.
+func (v *v2Install) gitSyncPull(t *testing.T) {
+	t.Helper()
+	paths := v.cfg.Paths
+	_, err := gitsync.NewService(gitsync.NewConfigFromGlobal(v.cfg.GitSync),
+		paths.DAGsDir, paths.WikiDir, paths.CalendarsDir, paths.DataDir).Pull(t.Context())
+	require.NoError(t, err)
 }
 
 // secret stores the Dagu-managed secret ref of ws, or a global one when ws

@@ -5,14 +5,17 @@ package spec102_projects_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/stretchr/testify/require"
 )
 
@@ -155,4 +158,144 @@ func TestFirstStartKeepsWorkspaceDefaultProfile(t *testing.T) {
 		}, harness.WaitTimeout(t), 100*time.Millisecond)
 		require.Contains(t, final, `"statusLabel":"succeeded"`)
 	})
+}
+
+// TestFirstStartKeepsAccess proves RFC 003 criterion 3 and Spec 102 "Access
+// After Migration". On v2, an API key had operator in workspace billing and
+// a user had developer in workspace ops, and each saw the DAGs without a
+// workspace. After the first start, each reads and starts its project's
+// DAG, reads the default project's DAG but cannot start it, and gets 404
+// for the other project's DAG, which its project list omits.
+func TestFirstStartKeepsAccess(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: echo invoices\n")
+	in.write(t, "dags/deploy.yaml", "labels: [workspace=ops]\nsteps:\n  - run: echo deploy\n")
+	in.write(t, "dags/cleanup.yaml", "steps:\n  - run: echo cleanup\n")
+	const password = "ops-dev-pass"
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.workspace(t, "ops")
+	key := v2.apiKey(t, "billing", auth.RoleOperator)
+	v2.user(t, "ops-dev", password, "ops", auth.RoleDeveloper)
+
+	in.serve(t, []string{"DAGU_AUTH_MODE=builtin"}, func(base string) {
+		user := loginAs(t, base, "ops-dev", password)
+		tests := []struct {
+			caller  string
+			project string
+			own     string
+			other   string
+		}{
+			{caller: key, project: "billing", own: "invoices", other: "ops/deploy"},
+			{caller: user, project: "ops", own: "deploy", other: "billing/invoices"},
+		}
+		for _, tt := range tests {
+			// The server opens the project's stores after it reports healthy.
+			require.Eventually(t, func() bool {
+				code, _ := authorized(t, http.MethodGet, base+"/dags/"+tt.own+"?project="+tt.project, tt.caller, "")
+				return code == http.StatusOK
+			}, harness.WaitTimeout(t), 100*time.Millisecond, "%s cannot read %s", tt.project, tt.own)
+			code, body := post(t, base+"/dags/"+tt.own+"/start?project="+tt.project, tt.caller, "{}")
+			require.Equal(t, http.StatusOK, code, body)
+
+			code, body = authorized(t, http.MethodGet, base+"/dags/cleanup", tt.caller, "")
+			require.Equal(t, http.StatusOK, code, body)
+			code, body = post(t, base+"/dags/cleanup/start", tt.caller, "{}")
+			require.Equal(t, http.StatusForbidden, code, body)
+
+			other, name, _ := strings.Cut(tt.other, "/")
+			code, body = authorized(t, http.MethodGet, base+"/dags/"+name+"?project="+other, tt.caller, "")
+			require.Equal(t, http.StatusNotFound, code, body)
+			require.ElementsMatch(t, []string{"default", tt.project}, projectNames(t, base, tt.caller))
+		}
+	})
+}
+
+// loginAs returns a session token of the builtin user name.
+func loginAs(t *testing.T, base, name, password string) string {
+	t.Helper()
+	code, body := post(t, base+"/auth/login", "", fmt.Sprintf(`{"username":%q,"password":%q}`, name, password))
+	require.Equal(t, http.StatusOK, code, body)
+	var answer struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &answer))
+	return answer.Token
+}
+
+// listedProject is a project as /projects lists it.
+type listedProject struct {
+	Name         string    `json:"name"`
+	InPlaceFiles *[]string `json:"inPlaceFiles"`
+}
+
+// listProjects returns the projects that the caller with token lists.
+func listProjects(t *testing.T, base, token string) []listedProject {
+	t.Helper()
+	code, body := authorized(t, http.MethodGet, base+"/projects", token, "")
+	require.Equal(t, http.StatusOK, code, body)
+	var list struct {
+		Projects []listedProject `json:"projects"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	return list.Projects
+}
+
+// projectNames returns the names of the projects that the caller with token
+// lists.
+func projectNames(t *testing.T, base, token string) []string {
+	t.Helper()
+	var names []string
+	for _, p := range listProjects(t, base, token) {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// TestMovedInPlaceFileKeepsHistory proves RFC 003 criterion 35 and Spec 102
+// "Files That Run in Place". After the first start, workspace billing's DAG
+// invoices runs in place with its v2 run. Once the file is moved into
+// billing's DAG directory, billing lists it under the same name with that
+// run, and its record ends: the projects page no longer lists the file.
+func TestMovedInPlaceFileKeepsHistory(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	invoices := in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: echo invoices\n")
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.run(t, invoices)
+
+	in.serve(t, nil, func(base string) {
+		// The caller of a server without authentication is an admin, who
+		// sees the files that run in place.
+		inPlace := func() []string {
+			for _, p := range listProjects(t, base, "") {
+				if p.Name == "billing" && p.InPlaceFiles != nil {
+					return *p.InPlaceFiles
+				}
+			}
+			return nil
+		}
+		recorded := inPlace()
+		require.Len(t, recorded, 1)
+		require.Equal(t, "invoices.yaml", filepath.Base(recorded[0]))
+
+		moved := filepath.Join(in.home, "projects", "billing", "invoices.yaml")
+		require.NoError(t, os.MkdirAll(filepath.Dir(moved), 0o750))
+		require.NoError(t, os.Rename(invoices, moved))
+		// A listing of billing's DAGs that finds the moved file ends the
+		// record.
+		require.Eventually(t, func() bool {
+			code, _ := get(t, base+"/dags?project=billing")
+			return code == http.StatusOK && slices.Equal([]string{"invoices"}, listedDAGs(t, base+"/dags?project=billing"))
+		}, harness.WaitTimeout(t), 100*time.Millisecond, "billing does not list the moved file")
+		require.Empty(t, inPlace())
+	})
+
+	history := in.run(nil, "history", "--project", "billing", "invoices")
+	history.ExpectExitCode(0)
+	require.Contains(t, history.Stdout(), "Succeeded")
 }
