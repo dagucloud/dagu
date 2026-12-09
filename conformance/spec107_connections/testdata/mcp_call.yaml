@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 env:
   - MCP_URL: ${MCP_URL}
 steps:

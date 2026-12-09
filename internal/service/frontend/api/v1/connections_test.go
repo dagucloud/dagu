@@ -33,6 +33,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
@@ -116,12 +118,15 @@ func TestConnectionsRoles(t *testing.T) {
 	admin := f.admin()
 	app := f.createApp(t, admin)
 	f.createConnection(t, admin, "ops", "work", app.Id)
-	f.createConnection(t, admin, "global", "work", app.Id)
 	opsRole := func(role auth.Role) context.Context {
 		return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: role}}})
 	}
 	viewer, developer, manager := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper), opsRole(auth.RoleManager)
 	globalDeveloper := asConnectionUser(auth.RoleDeveloper, auth.AllWorkspaceAccess())
+	projectManager := auth.WithUser(context.Background(), &auth.User{
+		ID: "cloud:project-manager", Username: "project-manager", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
+		ProjectGrants: []auth.ProjectGrant{{ProjectID: "ops-id", Role: auth.RoleManager}},
+	})
 
 	create := func(ctx context.Context, ws, name string, export bool) error {
 		resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{
@@ -154,15 +159,10 @@ func TestConnectionsRoles(t *testing.T) {
 	require.NoError(t, create(admin, "ops", "export", true))
 	requireStatus(t, http.StatusNotFound, create(manager, "billing", "other", false))
 	requireStatus(t, http.StatusNotFound, get(viewerIn("billing"), "ops"))
-	// No grant names the global workspace, so a user scoped to workspaces
-	// never reaches its connections.
-	requireStatus(t, http.StatusNotFound, get(manager, "global"))
-	requireStatus(t, http.StatusNotFound, create(manager, "global", "scoped", false))
-	require.NoError(t, get(globalDeveloper, "global"))
 
 	requireForbidden(t, createApp(manager))
 	require.NoError(t, createApp(admin))
-	require.NoError(t, listApps(manager), "a manager in a workspace picks an app")
+	require.NoError(t, listApps(projectManager), "a manager in a project picks an app")
 	require.NoError(t, listApps(globalDeveloper), "a developer may change the notification settings")
 	requireForbidden(t, listApps(viewer))
 
@@ -357,7 +357,6 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 // the store would hold a host it must not: a workspace name with uppercase
 // letters, a workspace that does not exist and whose later namesake would
 // inherit it, a service the provider lacks, or a bound host with a scheme.
-// Omitting the workspace selects the connections of DAGs without a label.
 func TestCreateConnectionValidation(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
@@ -377,15 +376,15 @@ func TestCreateConnectionValidation(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, create(new("Ops"), "gmail", nil))
 	requireStatus(t, http.StatusBadRequest, create(new("default"), "gmail", nil))
 	requireStatus(t, http.StatusNotFound, create(new("gone"), "gmail", nil))
-	requireStatus(t, http.StatusBadRequest, create(nil, "tasks", nil))
-	requireStatus(t, http.StatusBadRequest, create(nil, "gmail", []string{"https://api.example.com"}))
-	requireStatus(t, http.StatusBadRequest, create(nil, "gmail", []string{"*.example.com"}))
-	require.NoError(t, create(nil, "gmail", []string{"api.example.com:8443"}))
+	requireStatus(t, http.StatusBadRequest, create(new("ops"), "tasks", nil))
+	requireStatus(t, http.StatusBadRequest, create(new("ops"), "gmail", []string{"https://api.example.com"}))
+	requireStatus(t, http.StatusBadRequest, create(new("ops"), "gmail", []string{"*.example.com"}))
+	require.NoError(t, create(new("ops"), "gmail", []string{"api.example.com:8443"}))
 
-	resp, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: new("global")}})
+	resp, err := f.api.GetConnection(admin, apigen.GetConnectionRequestObject{Name: "work", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, err)
-	assert.Equal(t, "global", resp.(apigen.GetConnection200JSONResponse).Workspace)
-	requireStatus(t, http.StatusConflict, create(nil, "gmail", nil))
+	assert.Equal(t, "ops", resp.(apigen.GetConnection200JSONResponse).Workspace)
+	requireStatus(t, http.StatusConflict, create(new("ops"), "gmail", nil))
 }
 
 type connectionsFixture struct {
@@ -408,6 +407,7 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 		// The handlers run as they do behind experimental_connections.
 		ConnectionsEnabled: true,
 	}
+	registerProject(t, dataDir, "ops")
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -449,6 +449,14 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	f.api = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, opts...)
 	require.NoError(t, workspaces.Create(t.Context(), workspace.NewWorkspace("ops", "")))
 	return f
+}
+
+// registerProject registers the project name in dataDir, so the connection
+// store holds connections whose owner is name.
+func registerProject(t *testing.T, dataDir, name string) {
+	t.Helper()
+	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: name})
+	require.NoError(t, err)
 }
 
 func (f *connectionsFixture) admin() context.Context {
@@ -494,10 +502,12 @@ func (f *connectionsFixture) connect(t *testing.T, ws, name string) {
 	require.NoError(t, err)
 }
 
+// tokenFiles returns the token state files of the connections of project
+// ops.
 func (f *connectionsFixture) tokenFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	err := filepath.WalkDir(filepath.Join(f.dataDir, "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(f.dataDir, "projects", "ops", "settings", "connection-tokens"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
 			files = append(files, path)
 		}
@@ -622,6 +632,7 @@ func TestConnectionAttention(t *testing.T) {
 	removed := 0
 	f := newConnectionsFixture(t, apiv1.WithConnectionChangedNotifier(func() { removed++ }))
 	admin := f.admin()
+	registerProject(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
 	for _, c := range []struct{ ws, name string }{{"ops", "work"}, {"ops", "fine"}, {"dev", "other"}} {
@@ -721,6 +732,7 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 	now := start
 	f := newConnectionsFixture(t, apiv1.WithConnectionAttentionClockForTest(func() time.Time { return now }))
 	admin := f.admin()
+	registerProject(t, f.dataDir, "dev")
 	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 	app := f.createApp(t, admin)
 	for _, c := range []struct {
