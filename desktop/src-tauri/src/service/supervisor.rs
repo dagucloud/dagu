@@ -15,9 +15,10 @@
 //! ```
 //!
 //! An exit that the host did not ask for, from `starting` or `running`,
-//! counts as a failure, unless the service of an earlier host still runs:
-//! that one keeps the profile lock until it exits, so the host waits for it
-//! again. `start` clears the failures and leaves `failed`.
+//! counts as a failure, unless the service of an earlier host still runs
+//! and no service of this host has reported: the earlier one keeps the
+//! profile lock until it exits, so the host waits for it again. `start`
+//! clears the failures and leaves `failed`.
 //! `restart` stops the service and starts it again, so that it reads the
 //! settings again, and leaves the desired state as it is. A service that
 //! started without credentials that the keychain could not give restarts,
@@ -297,8 +298,9 @@ impl Supervisor {
     }
 
     /// Starts the service once the service of an earlier host stopped, or
-    /// the wait for it ended. The earlier one is kept while it runs, since
-    /// the service then exits on the profile lock that it keeps.
+    /// the wait for it ended. The earlier one is kept while it runs, until
+    /// a service reports, since the service exits on the profile lock that
+    /// the earlier one keeps.
     fn start(&mut self) {
         if self.desired != DesiredState::Running || self.service.is_some() {
             return;
@@ -434,6 +436,10 @@ impl Supervisor {
         let Some(report) = report.filter(|_| self.is_current(launch_id)) else {
             return;
         };
+        // A service that reports holds the profile lock, so an earlier
+        // service no longer does, and its later exits are failures, even
+        // when the recorded process ID of the earlier one was reused.
+        self.predecessor = None;
         self.keep_report(&report);
         let state = match self.status.state {
             State::Starting => State::Running,
