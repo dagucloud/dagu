@@ -1845,6 +1845,9 @@ func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, ex
 		return err
 	}
 	defer func() { _ = node.Teardown() }()
+	// A handler names its log files to its action as a step does, such as
+	// for the stream file of an agent.run step next to its stdout log.
+	ctx = node.SetupEnv(ctx)
 
 	if err := node.evalPreconditions(ctx, r.scriptedPrecondition(ctx, node)); err != nil {
 		if errors.Is(err, ErrConditionNotMet) {

@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -75,4 +78,34 @@ func TestAgentRunFailureKinds(t *testing.T) {
 			assert.Equal(t, tc.calls, calls.Load())
 		})
 	}
+}
+
+// envProbe records the stdout log that the environment of its run names.
+type envProbe struct{ stdout *atomic.Value }
+
+func (envProbe) SetStdout(io.Writer)  {}
+func (envProbe) SetStderr(io.Writer)  {}
+func (envProbe) Kill(os.Signal) error { return nil }
+
+func (p envProbe) Run(ctx context.Context) error {
+	p.stdout.Store(runtime.AllEnvsMap(ctx)[runenv.EnvKeyDAGRunStepStdoutFile])
+	return nil
+}
+
+// A handler names its stdout log to its action, as a step does, so an
+// agent.run handler keeps its stream file next to it.
+func TestHandlerNamesItsStdoutLog(t *testing.T) {
+	t.Parallel()
+	stdout := &atomic.Value{}
+	executorType := "test-env-probe-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return envProbe{stdout: stdout}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	r := setupRunner(t, withOnExit(newStep("onExit", withExecutorType(executorType))))
+	result := r.newPlan(t, successStep("step")).assertRun(t, ir.Succeeded)
+	handler := result.nodeByName(t, "onExit")
+	require.NotEmpty(t, handler.State().Stdout)
+	assert.Equal(t, handler.State().Stdout, stdout.Load())
 }
