@@ -180,6 +180,20 @@ func TestNodeRequired(t *testing.T) {
 	}
 }
 
+// A DAG with a workspace label may target nodes; it reads its project's
+// inventory.
+func TestNodesWithWorkspaceLabel(t *testing.T) {
+	t.Parallel()
+
+	for _, yaml := range []string{
+		"labels: [workspace=ops]\nsteps:\n  - id: clean\n    run: \"true\"\n    nodes: web\n",
+		"labels: [workspace=ops]\nnode: required\nsteps:\n  - run: \"true\"\n",
+	} {
+		_, err := spec.LoadYAML(context.Background(), []byte(yaml))
+		require.NoError(t, err)
+	}
+}
+
 // Each node's child run of a command step finds the step by name among the
 // DAG's steps and handlers, so such a step is one of them, by a name no other
 // such step has.
