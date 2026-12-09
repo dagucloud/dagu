@@ -79,6 +79,8 @@ Some cases need a step, and the preview lists each before the upgrade:
 | --- | --- | --- |
 | GI | 2026-11-24 | Incident providers stay server-wide, and only admins change them, as with notification channels. A project's incident policies name providers. See [Settings](#settings). |
 | GL | 2026-11-24 | The behavior of this spec landed on `main` behind an undocumented switch that was off by default. v3.0 turned projects on and removed the switch. |
+| GP | 2026-12-09 | A project's profile defaults keep v2's default profile, so a migrated DAG runs with the profile it ran with on v2. See [Settings](#settings). |
+| GR | 2026-12-09 | The project's routes, policies, and profile defaults move to `/notification-routes/project`, `/incident-policies/project`, and `/profiles/_defaults`. The v2 paths answer `404`, with no aliases. See [API](#api). |
 
 ## Related Specs
 
@@ -432,6 +434,8 @@ Rules:
   incident policies in its project, whether it is started, retried, queued,
   or a sub-DAG run. A DAG's `workspace` label adds no layer of any of them,
   and chooses no default profile for its runs.
+- A project's profile defaults may select a default profile. A run that
+  selects no profile uses its DAG's default profile, else the project's.
 - A change to one project's settings never changes what another project's
   DAGs run with, except as
   [Base Config of Migrated Projects](#base-config-of-migrated-projects)
@@ -552,6 +556,14 @@ Rules:
   notification routes, or incident policies addresses one project. No path
   addresses them outside a project, so a client that writes v2's global
   entries gets an error and writes nothing.
+- A project's notification routes are at `/notification-routes/project`,
+  its incident policies at `/incident-policies/project`, and its profile
+  defaults at `/profiles/_defaults`. They replace
+  `/notification-routes/global`, `/incident-policies/global`, and
+  `/profiles/_global`. These v2 paths, `/workspaces*`,
+  `/settings/workspaces/*`, `/notification-routes/workspaces/*`,
+  `/incident-policies/workspaces/*`, and `/profiles/_workspaces/*` answer
+  `404`, and the `workspace` parameter is not read.
 - `/projects` lists the projects the caller can see, the default project
   first, then by name, each with the caller's role in it and its state:
   `active`, `missing`, or `deleting`. For an admin, it also lists the
@@ -1440,6 +1452,8 @@ Rules:
 - An entry of `X`'s own with the same name stays as it is: a secret of the
   same ref, a profile of the same name, or a profile default of the same
   key.
+- `X`'s profile defaults select the default profile that workspace `X`
+  selected on v2.
 - v2 chose a whole route set and a whole policy set. When `X`'s set
   inherited the global one, or `X` had none, `X` gets the global routes or
   policies; `X`'s own routes and policies, which v2 never applied, are
