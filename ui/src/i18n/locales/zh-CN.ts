@@ -76,6 +76,7 @@ export const baseChinese = {
     '只有管理员可以更改或测试本地命令通道。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     '此服务器不运行本地命令。启用 permissions.write_dags 和 permissions.run_dags 后才能向此通道发送通知。',
+  'Set the rules of the selected project.': '设置所选项目的规则。',
   'Set Global defaults and workspace overrides.':
     '设置全局默认规则和工作区覆盖规则。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -107,6 +108,7 @@ export const baseChinese = {
     '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
+  'Used unless a workflow has its own rules.': '工作流未配置独立规则时使用。',
   'Used unless a workspace or workflow has its own rules.':
     '工作区或工作流未配置独立规则时使用。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -155,6 +157,7 @@ export const baseChinese = {
     '每个通道一条规则，可为每个目标选择多个事件。',
   'All changes saved': '所有更改已保存',
   'Rules take effect after saving.': '规则将在保存后生效。',
+  'Project rules saved': '项目规则已保存',
   'Global rules saved': '全局规则已保存',
   'Workspace rules saved': '工作区规则已保存',
   'Workspace now inherits Global rules': '工作区现已继承全局规则',
@@ -575,6 +578,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Default route for workflows without workflow overrides.':
+    '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
     '没有工作区或工作流覆盖的工作流的默认路由。',
   'Default sender': '默认发件人',
@@ -673,6 +678,8 @@ export const baseChinese = {
   'Edit workflow': '编辑工作流',
   Edited: '已编辑',
   'Effective Inherited Routes': '生效的继承路由',
+  'Effective order is workflow, then project.':
+    '生效顺序为工作流，然后是项目。',
   'Effective order is workflow, workspace, then Global.':
     '生效顺序为工作流、工作区，然后是全局。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -2359,6 +2366,7 @@ export const baseChinese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} 的覆盖配置叠加在全局默认值之上',
+  '{project} project': '{project} 项目',
   '{workspace} workspace': '{workspace} 工作区',
   '{workspace} override': '{workspace} 覆盖配置',
   'Actions for {name}': '{name} 的操作',

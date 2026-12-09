@@ -78,6 +78,8 @@ export const baseFrench = {
     'Seuls les administrateurs peuvent modifier ou tester les canaux de commande locale.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Ce serveur n’exécute pas de commandes locales. Activez permissions.write_dags et permissions.run_dags pour envoyer vers ce canal.',
+  'Set the rules of the selected project.':
+    'Définir les règles du projet sélectionné.',
   'Set Global defaults and workspace overrides.':
     'Définir les valeurs par défaut globales et les surcharges par espace de travail.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -110,6 +112,8 @@ export const baseFrench = {
     'Choisir où ce serveur envoie les notifications des workflows, et à quel moment.',
   'Applies to': 'S’applique à',
   'Global defaults': 'Valeurs par défaut globales',
+  'Used unless a workflow has its own rules.':
+    'Utilisées sauf si un workflow a ses propres règles.',
   'Used unless a workspace or workflow has its own rules.':
     'Utilisées sauf si un espace de travail ou un workflow a ses propres règles.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -161,6 +165,7 @@ export const baseFrench = {
   'All changes saved': 'Toutes les modifications sont enregistrées',
   'Rules take effect after saving.':
     'Les règles s’appliquent après l’enregistrement.',
+  'Project rules saved': 'Règles du projet enregistrées',
   'Global rules saved': 'Règles globales enregistrées',
   'Workspace rules saved': 'Règles de l’espace de travail enregistrées',
   'Workspace now inherits Global rules':
@@ -599,6 +604,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Default route for workflows without workflow overrides.':
+    'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
     'Route par défaut des workflows sans surcharge d’espace de travail ni de workflow.',
   'Default sender': 'Expéditeur par défaut',
@@ -708,6 +715,8 @@ export const baseFrench = {
   'Edit workflow': 'Modifier le workflow',
   Edited: 'Modifié',
   'Effective Inherited Routes': 'Routes héritées effectives',
+  'Effective order is workflow, then project.':
+    'Ordre appliqué\u00a0: workflow, puis projet.',
   'Effective order is workflow, workspace, then Global.':
     'Ordre appliqué\u00a0: workflow, puis espace de travail, puis Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -2488,6 +2497,7 @@ export const baseFrench = {
   '{title} column': 'Colonne {title}',
   '{workspace} overrides layered on top of global defaults':
     'Surcharges de l’espace de travail {workspace} appliquées par-dessus les valeurs par défaut globales',
+  '{project} project': 'Projet {project}',
   '{workspace} workspace': 'Espace de travail {workspace}',
   '{workspace} override': 'Surcharge de l’espace de travail {workspace}',
   'Actions for {name}': 'Actions pour {name}',
