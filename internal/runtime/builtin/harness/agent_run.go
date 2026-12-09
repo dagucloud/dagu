@@ -156,6 +156,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	model, _ := cfg.flags["model"].(string)
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
+		tools:     run.CLI,
 		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations,
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
