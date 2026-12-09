@@ -73,6 +73,19 @@ func (p *projectAPIs) forget(proj project.Project) {
 	p.forgets[proj.ID]++
 }
 
+// connectionsChanged tells the default project's API, and each project's
+// API kept, that a connection's status may have changed.
+func (p *projectAPIs) connectionsChanged() {
+	p.root().ConnectionsChanged()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, kept := range p.apis {
+		if !key.library {
+			kept.api.ConnectionsChanged()
+		}
+	}
+}
+
 // projectAPIKey names the API of a project, or its library API.
 type projectAPIKey struct {
 	id      string

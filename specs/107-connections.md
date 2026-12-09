@@ -1794,7 +1794,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
   that expires within two days or has expired. Its dot is a warning when
-  no connection needs reconnecting.
+  no connection needs reconnecting. While projects are on, it counts the
+  connections of the page's project.
 - For a connected connection whose refresh token expiry the provider
   reported, of any provider, the Connections page and the connection page
   show the time left, as a warning within the same two days.

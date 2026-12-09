@@ -249,7 +249,7 @@ func wakeForConnectionEvents(w runWakes, events []*eventstore.Event, changed fun
 			if changed != nil {
 				changed()
 			}
-			w.mux.WakeTopicType(w.scope, TopicTypeConnectionAttention)
+			w.mux.WakeTopicTypeInEveryScope(TopicTypeConnectionAttention)
 			woken = true
 		}
 	}
