@@ -191,6 +191,23 @@ func TestRestartCommand_NotRunningWithoutSnapshot(t *testing.T) {
 	require.ErrorContains(t, err, "is not running")
 }
 
+// A DAG file that is gone still names its runs, so restart given its path
+// reaches the run and its snapshot.
+func TestRestartCommand_DefinitionGone(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `steps:
+  - name: "1"
+    run: "echo ok"
+`)
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", dag.Location}})
+	require.NoError(t, os.Remove(dag.Location))
+
+	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", dag.Location}})
+	require.ErrorContains(t, err, "is not running")
+}
+
 // With a run key, a restarted run reports its trigger: manual for a slot
 // named with --scheduled-at, which dagu start would leave out. Not parallel:
 // the run key comes from the environment.

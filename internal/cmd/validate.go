@@ -206,8 +206,13 @@ func selectValidateFiles(ctx *Context, args []string) ([]validateFile, selectedF
 		if spec.IsTestFile(arg) {
 			return nil, nil, fmt.Errorf("%s: %w", arg, spec.ErrTestFile)
 		}
-		// A file argument, or a DAG name, is validated as given.
-		file, err := fileAt(arg)
+		// A file argument, or a DAG name, is validated as given. The name of
+		// a file that runs in place is validated by that file.
+		target, err := ctx.dagTarget(arg)
+		if err != nil {
+			return nil, nil, err
+		}
+		file, err := fileAt(target)
 		if err != nil {
 			return nil, nil, err
 		}
