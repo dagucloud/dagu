@@ -1068,7 +1068,7 @@ The auth, remote node, Git sync and Vault secrets can also be read from files, s
 
 ### Git Sync
 
-Git Sync copies Git-tracked supporting files into the DAGs directory. Workflow and Wiki files retain their existing handling, and each `calendars/<name>.yaml` file syncs with `paths.calendars_dir` as a calendar, including one synced as a DAG before (deeper paths and other extensions keep their handling), and each `a2a/<agent-id>.yaml` file syncs with `paths.a2a_dir` as an A2A publishing file, never as a DAG, whatever `paths.a2a_dir` is set to, so a DAG kept at that path in the repository must be renamed there before upgrading; supporting file IDs include their extension and preserve the executable bit. On Windows, Git Sync retains the repository mode when publishing because local execute-bit changes cannot be detected.
+Git Sync copies Git-tracked supporting files into the DAGs directory. Workflow and Wiki files retain their existing handling, and each `calendars/<name>.yaml` file syncs with `paths.calendars_dir` as a calendar, including one synced as a DAG before (deeper paths and other extensions keep their handling), and each `a2a/<agent-id>.yaml` file syncs with `paths.a2a_dir` as an A2A publishing file, never as a DAG, whatever `paths.a2a_dir` is set to, so a DAG kept directly in the repository's `a2a/` folder, as `.yaml` or `.yml`, must be renamed there before upgrading; supporting file IDs include their extension and preserve the executable bit. On Windows, Git Sync retains the repository mode when publishing because local execute-bit changes cannot be detected.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
