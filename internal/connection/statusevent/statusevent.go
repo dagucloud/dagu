@@ -42,8 +42,11 @@ type Config struct {
 	// Store opens the connection store, which names an app and its
 	// connections.
 	Store func() (connection.Store, error)
-	// Events receives the connection events. Nil records none.
-	Events *eventstore.Service
+	// Events returns the service that receives the event of a change made
+	// to the connections that owner holds: owner is the workspace of the
+	// changed connection's key, or "" for the change of an app or of the
+	// notification connection. Nil, or a nil service, records no event.
+	Events func(owner string) *eventstore.Service
 	// Audit opens the audit log. Nil writes no audit entry.
 	Audit  func() (audit.Store, error)
 	Source eventstore.Source
@@ -69,14 +72,18 @@ func New(cfg Config) *Recorder {
 func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 	occurredAt := time.Now().UTC()
 	eventType, reported := eventTypeOf(change)
-	reported = reported && r.cfg.Events != nil
+	var events *eventstore.Service
+	if reported {
+		events = r.events(change)
+	}
+	reported = reported && events != nil
 	if !reported && r.cfg.Audit == nil {
 		return
 	}
 	eventChange := r.eventChange(ctx, change, reported)
 	if reported {
 		event := eventstore.NewConnectionEvent(r.cfg.Source, eventType, *eventChange, occurredAt)
-		if err := r.cfg.Events.Emit(ctx, event); err != nil {
+		if err := events.Emit(ctx, event); err != nil {
 			logger.Warn(ctx, "Failed to record a connection event", tag.Error(err), slog.String("type", string(eventType)))
 		}
 	}
@@ -85,6 +92,18 @@ func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 			logger.Warn(ctx, "Failed to audit a connection status change", tag.Error(err))
 		}
 	}
+}
+
+// events returns the service that receives the event of change, or nil.
+func (r *Recorder) events(change broker.StatusChange) *eventstore.Service {
+	if r.cfg.Events == nil {
+		return nil
+	}
+	owner := change.Connection.Workspace
+	if change.AppTo != "" {
+		owner = ""
+	}
+	return r.cfg.Events(owner)
 }
 
 // eventTypeOf returns the event type that reports change.

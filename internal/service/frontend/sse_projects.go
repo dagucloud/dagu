@@ -500,8 +500,10 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 		feed := &runEventFeed{api: api}
 		changed, stop = feed.changed, feed.stop
 	}
+	// The project's connection events, which its store records while
+	// projects are on, change what the badge counts.
 	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
-		stores.DAGRepository.SavedServiceDAGNames, changed, nil, slog.Default(), time.Second)
+		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop
 }
 
