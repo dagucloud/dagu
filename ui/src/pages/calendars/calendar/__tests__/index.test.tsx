@@ -154,7 +154,7 @@ describe('CalendarPage', () => {
     renderPage(
       calendar({
         usedBy: [
-          { fileName: 'payroll', name: 'payroll', workspace: 'finance' },
+          { fileName: 'payroll', name: 'payroll', project: 'finance' },
         ],
         includes: ['jp-national'],
       }),
@@ -170,7 +170,7 @@ describe('CalendarPage', () => {
     );
     expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
       'href',
-      '/dags/payroll?remoteNode=production&workspace=finance'
+      '/dags/payroll?remoteNode=production&project=finance'
     );
     expect(screen.getByRole('link', { name: 'jp-national' })).toHaveAttribute(
       'href',
