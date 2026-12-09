@@ -1305,10 +1305,10 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 		var display string
 		if rawDisplay, ok := obj["display"]; ok {
 			str, ok := rawDisplay.(string)
-			if !ok || str != "link" {
-				return nil, fmt.Errorf("outputs[%d]: display must be \"link\"", idx)
+			if !ok || str != ir.StepDeclaredOutputDisplayLink {
+				return nil, fmt.Errorf("outputs[%d]: display must be %q", idx, ir.StepDeclaredOutputDisplayLink)
 			}
-			if outputType != ir.StepDeclaredOutputTypeString || outputPath != "" {
+			if outputType != ir.StepDeclaredOutputTypeString {
 				return nil, fmt.Errorf("outputs[%d]: display requires a string value output", idx)
 			}
 			display = str

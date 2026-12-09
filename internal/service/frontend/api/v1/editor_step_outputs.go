@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"net/url"
-	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -117,22 +116,10 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 	}
 	sort.Strings(names)
 	outputs := make([]api.StepOutputValue, 0, len(names))
-	// Use the executed node's declarations, not the current DAG. Only
-	// successfully published, declared file outputs can opt into links.
-	links := make(map[string]bool)
-	if node.Status == ir.NodeSucceeded && node.StepOutputsValue != nil {
-		for _, declaration := range node.Step.ValueOutputs() {
-			if declaration.Display == "link" && declaration.Type == ir.StepDeclaredOutputTypeString {
-				links[declaration.Name] = true
-			}
-		}
-	}
+	links := linkOutputNames(node)
 	for _, name := range names {
 		output := toStepOutputValue(name, values[name])
-		masked := node.MaskedOutputs
-		if links[name] && !output.Truncated &&
-			(masked == nil || (!masked.AllPublished && !slices.Contains(masked.Published, name))) &&
-			!strings.Contains(output.Value, masking.DefaultMaskString) && safeStepOutputURL(output.Value) {
+		if links[name] && isLinkValue(output) {
 			output.Link = ptrOf(true)
 		}
 		outputs = append(outputs, output)
@@ -152,6 +139,32 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 		result.OutputVariable = &v
 	}
 	return result
+}
+
+// linkOutputNames names the outputs that the step declared with display: link
+// when it ran, rather than in the current DAG, and that secret masking left
+// unchanged. A step publishes its declared outputs only when it succeeds.
+func linkOutputNames(node *ir.Node) map[string]bool {
+	links := make(map[string]bool)
+	if node.Status != ir.NodeSucceeded || node.StepOutputsValue == nil {
+		return links
+	}
+	for _, declaration := range node.Step.ValueOutputs() {
+		if declaration.Display == ir.StepDeclaredOutputDisplayLink && !node.MaskedOutputs.HasPublished(declaration.Name) {
+			links[declaration.Name] = true
+		}
+	}
+	return links
+}
+
+// isLinkValue reports whether the value shown is the complete value and a URL
+// that is safe to open.
+func isLinkValue(output api.StepOutputValue) bool {
+	// Runs stored before masking was recorded per output hold masked text
+	// without a record.
+	return !output.Truncated &&
+		!strings.Contains(output.Value, masking.DefaultMaskString) &&
+		safeStepOutputURL(output.Value)
 }
 
 // safeStepOutputURL refuses values that browsers could reinterpret as URLs,

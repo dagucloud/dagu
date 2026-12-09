@@ -253,6 +253,12 @@ func (m *MaskedOutputs) HasCaptured() bool {
 	return m != nil && m.Captured
 }
 
+// HasPublished reports whether the published output is masked. Every name is
+// masked when the published names cannot be trusted.
+func (m *MaskedOutputs) HasPublished(name string) bool {
+	return m != nil && (m.AllPublished || slices.Contains(m.Published, name))
+}
+
 // Clone returns a copy of m.
 func (m *MaskedOutputs) Clone() *MaskedOutputs {
 	if m == nil {
