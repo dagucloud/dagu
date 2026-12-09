@@ -64,6 +64,9 @@ func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.Qu
 	if name == "" {
 		return fmt.Errorf("queue store: queue name is required")
 	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return fmt.Errorf("queue store: %w", err)
+	}
 	if dagRun.Name == "" || dagRun.ID == "" {
 		return fmt.Errorf("queue store: dag-run reference is required")
 	}
@@ -95,6 +98,9 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity, project string) (bool, error) {
 	if name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
 		return false, errors.New("queue store: incomplete retry admission identity")
+	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return false, fmt.Errorf("queue store: %w", err)
 	}
 	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
 		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)

@@ -1543,6 +1543,10 @@ an event, so a first connect from `pending` sends none.
 - A connection's event goes through its project's notification routes. An
   app's event goes through the routes of each project with a connection on
   the app.
+- While projects are on, the event of a project's connection is recorded
+  in that project's event store and goes through that project's routes
+  alone, never the default project's. An app's event and the notification
+  connection's are recorded in the default project's store.
 - A channel gets at most one message per event, also when several routes
   reach it. A connection that stays broken while many runs fail sends one
   message per channel.

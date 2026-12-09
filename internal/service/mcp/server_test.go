@@ -949,7 +949,7 @@ func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		newHTTPHandler(server, sseHeartbeatInterval).ServeHTTP(httptest.NewRecorder(), req)
+		newHTTPHandler(server, sseHeartbeatInterval, sessionIdleTimeout).ServeHTTP(httptest.NewRecorder(), req)
 	}()
 
 	select {

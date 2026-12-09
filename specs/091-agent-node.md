@@ -7,8 +7,8 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `dags`, `tools`, `skills`, `max_tool_calls`, `mcp_servers` and
-`output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs it.
+built-in `claude`, and the keys `dags`, `skills`, `max_tool_calls` and `mcp_servers`. A DAG with
+such a step does not load, so Dagu never saves, queues or runs it.
 
 The checks are:
 
@@ -38,17 +38,18 @@ A step with `container` is refused. An agent node in the body of a `foreach` ste
 then the refusals of the step, such as
 `key "dags" of agent.run is not supported by this version of Dagu yet`.
 
-The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with an MCP config that
-has no server, the adapter of `claude` of [Spec 093](093-model-connections.md#adapters) on the relay
-of the attempt, the text result, `tool_calls`, the stream file, and the
-[failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A
-step with no model connection fails before its CLI starts with `connection_required`. A step on a
-worker fails before its CLI starts, since an agent worker of [Spec 092](092-agent-workers.md) runs
-it.
+The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
+of `tools.builtin` and an MCP config that has no server, the adapter of `claude` of
+[Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
+[typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
+file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
+`auth_required`. A step with no model connection fails before its CLI starts with
+`connection_required`. A step on a worker fails before its CLI starts, since an agent worker of
+[Spec 092](092-agent-workers.md) runs it.
 
-Not implemented: the tool bridge, the mount of the skills, the typed result, the built-in tools and
-the MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
-conformance tests in `conformance/spec091_agent_node/`.
+Not implemented: the tool bridge, the mount of the skills and the MCP gateway of the step; the other
+admission errors of Spec 093; the UI contract; and the conformance tests in
+`conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -393,6 +394,11 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
 - Each object schema in it has `additionalProperties: false`.
 - Each name in `required` is in `properties`.
 - No property is named `tool_calls`.
+- Each top-level property has a name that an output reference can name: a letter, then letters,
+  digits or `_`. The top level has no `patternProperties`, `$ref`, `$dynamicRef` or
+  `$recursiveRef`.
+- The step has no other form of named outputs that would replace a property: no `stdout.outputs`,
+  no object form of `output`, and no entry of `outputs` named as a property.
 - The schema uses the keywords of JSON Schema draft 07 or draft 2020-12, such as `definitions` or
   `$defs`. Each object schema under any of them follows these rules. `format` is a note and is not
   enforced.
@@ -405,7 +411,16 @@ reads JSON from the free text field `result`.
 **Validation.** Dagu validates the value against the schema. An unknown field or a duplicate field
 is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
 an integer with all its digits; an integer outside the 64-bit range is a `schema_mismatch`, because
-it cannot be checked exactly. Text that is not valid UTF-8 is `invalid_json`.
+it cannot be checked exactly. Dagu publishes each number in the form that it checked, as the step
+stores outputs: an integer in plain digits, a number with a fraction as the nearest 64-bit float. A
+number with a fraction whose nearest 64-bit float is an integer above 2^53 is a `schema_mismatch`,
+because no text of that float denotes it exactly. Text that is not valid UTF-8 is `invalid_json`.
+Dagu masks the secrets of the run in each decoded key and string before the check, and in the whole
+error text; an error quotes no key of a duplicate field. A result whose stdout text, line end
+included, still holds a secret, such as in a number, fails with the reason `stdout`, and so does a
+result above `max_output_size`, or whose stdout text or outputs with `tool_calls` are above it,
+before Dagu writes it. The schema argument holds no secret of the run in any spelling, or the step
+fails before its CLI starts.
 
 | Reason | Case |
 | --- | --- |
@@ -547,7 +562,8 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
   See [Spec 090](090-agent-tools.md).
 - the key `skills` with a CLI provider other than `claude`
 - a `shell` entry with no `allow`, or a pattern that matches all commands
-- an `output_schema` that is not closed, above 100000 bytes, or with a property named `tool_calls`
+- an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
+  property name that an output reference cannot name, or beside another form of named outputs
 - a secret reference in `prompt` or `system`
 - a `secrets` list on an agent node ([Spec 103](103-untrusted-steps.md#the-key))
 

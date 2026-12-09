@@ -334,6 +334,10 @@ func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
 		{"open array item", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: array, items: { type: object, properties: { b: { type: string } } } }", "additionalProperties"},
 		{"required not listed", "type: object\n      additionalProperties: false\n      properties: { a: { type: string } }\n      required: [b]", "required"},
 		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
+		// A later step reads each property by name, and only by name.
+		{"name not addressable", "type: object\n      additionalProperties: false\n      properties: { release-id: { type: string } }", `property "release-id" must match`},
+		{"top-level $ref", "type: object\n      additionalProperties: false\n      properties: { verdict: { type: string } }\n      $ref: \"#/definitions/other\"\n      definitions: { other: { type: object, additionalProperties: false, properties: { tool_calls: { type: array } } } }", "$ref at the top level"},
+		{"top-level patternProperties", "type: object\n      additionalProperties: false\n      properties: {}\n      patternProperties: { \"^t\": { type: array } }", "patternProperties"},
 		{"not an object", "type: string", "type: object"},
 		// A schema with no type but a keyword of objects describes an object.
 		{"open map", "type: object\n      additionalProperties: false\n      properties:\n        a: { additionalProperties: { type: string } }", "output_schema.properties.a is an object schema"},
@@ -357,7 +361,7 @@ steps:
 }
 
 // A closed schema passes the checks, with no property, with nested objects and
-// with a $ref to a closed definition. The step is still refused.
+// with a $ref to a closed definition, and the step loads with its schema.
 func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
 	t.Parallel()
 
@@ -370,9 +374,10 @@ func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
 		"{ type: object, additionalProperties: false, properties: { email: { type: string }, phone: { type: string } }, " +
 			"anyOf: [{ required: [email] }, { required: [phone] }] }",
 	} {
-		_, err := loadAgentRun(t, t.TempDir(),
+		dag, err := loadAgentRun(t, t.TempDir(),
 			"steps:\n  - action: agent.run\n    output_schema: "+schema+"\n    with: { provider: claude, prompt: hello }\n")
-		requireRefusedOnly(t, err, schema)
+		require.NoError(t, err, schema)
+		assert.Equal(t, "object", dag.Steps[0].OutputSchema["type"], schema)
 	}
 }
 
@@ -755,9 +760,7 @@ steps:
 	assert.Equal(t, []string{"git push *"}, builtin.Shell.Deny)
 }
 
-// Each rule of the tool map reports its own error. Every agent.run step is
-// refused at load, so a test that checks only for an error would pass even
-// when the loader accepted the map.
+// Each rule of the tool map reports its own error.
 func TestAgentRunToolMapErrors(t *testing.T) {
 	t.Parallel()
 
@@ -816,7 +819,8 @@ steps:
 	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
-// A step of the built-in claude loads, in the steps and in a handler. A step
+// A step of the built-in claude loads, in the steps and in a handler, also
+// with builtin tools. A step
 // with another provider, or with a key whose runtime comes later, is refused
 // with an error that names the provider or the key, in the steps and in a
 // handler. A step with other errors gets its refusals after them.
@@ -831,7 +835,13 @@ handler_on:
 steps:
   - id: review
     action: agent.run
-    with: { provider: claude, prompt: review, system: be brief, effort: high, max_tool_iterations: 3 }
+    with:
+      provider: claude
+      prompt: review
+      system: be brief
+      effort: high
+      max_tool_iterations: 3
+      tools: { builtin: { read: true, shell: { allow: ['git diff *'] } } }
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
@@ -840,7 +850,6 @@ steps:
 		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
 		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
 		{"", "provider: claude\n      dags: [{ name: lookup }]", `field 'steps.s.with.dags': key "dags" ` + agentRunNotYet},
-		{"", "provider: claude\n      tools: { builtin: { read: true } }", `field 'steps.s.with.tools': key "tools" ` + agentRunNotYet},
 		{"", "provider: claude\n      max_tool_calls: 100", `field 'steps.s.with.max_tool_calls': key "max_tool_calls" ` + agentRunNotYet},
 	} {
 		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
@@ -848,19 +857,10 @@ steps:
 		require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
 	}
 
-	_, err = loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: s
-    action: agent.run
-    output_schema: { type: object, additionalProperties: false, properties: { v: { type: string } } }
-    with: { provider: claude, prompt: hello }
-`)
-	require.EqualError(t, err, `field 'steps.s.output_schema': key "output_schema" `+agentRunNotYet)
-
 	// A key refuses by its presence, also with a value that compiles to
 	// nothing.
 	for _, tc := range []struct{ with, key string }{
-		{"dags: []", "dags"}, {"skills: []", "skills"}, {"tools: {}", "tools"},
+		{"dags: []", "dags"}, {"skills: []", "skills"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+tc.with+" }")
 		require.ErrorContains(t, err, `field 'with.`+tc.key+`': key "`+tc.key+`" `+agentRunNotYet, tc.with)
@@ -898,5 +898,21 @@ func TestAgentRunReservesToolCalls(t *testing.T) {
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+"\n    with: { provider: claude, prompt: hello }\n")
 		require.ErrorContains(t, err, `field 'steps.s.outputs': the output "tool_calls" of an agent.run step lists the tool calls of its agent`, outputs)
+	}
+}
+
+// The properties of output_schema are the named outputs of the step, so no
+// other form of named outputs can replace them.
+func TestAgentRunSchemaOwnsOutputs(t *testing.T) {
+	t.Parallel()
+	for _, outputs := range []string{
+		"stdout:\n      outputs: verdict",
+		"output:\n      verdict:\n        value: accept",
+		"outputs:\n      - name: verdict",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+
+			"\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"+
+			"\n    with: { provider: claude, prompt: hello }\n")
+		require.ErrorContains(t, err, `field 'steps.s.outputs': an agent.run step with output_schema publishes each property of its result`, outputs)
 	}
 }

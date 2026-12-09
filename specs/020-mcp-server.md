@@ -41,6 +41,10 @@ Rules:
   in `supportedVersions`, and responses carry no `Mcp-Session-Id`.
 - A client on an earlier revision initializes a session, and its later
   requests carry the session's `Mcp-Session-Id`.
+- A session ends once none of its requests has been in flight for one hour. An
+  open standalone event stream (`GET`) is a request in flight. A request that
+  carries the `Mcp-Session-Id` of an ended session receives `404 Not Found`, and
+  the client initializes a new session.
 - A client gets the same tools, resources, prompts, and resource update
   notifications on every revision. On `2026-07-28` it receives the
   notifications on a `subscriptions/listen` stream.

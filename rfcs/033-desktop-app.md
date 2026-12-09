@@ -113,10 +113,18 @@ dismisses the error.
 
 ### Everyday use
 
-- The tray shows the web UI state (ready, starting, stopped, failed) and
-  the scheduler state (starting, active, standby, not running). Its menu
-  has Open Dagu, Open in Browser, Stop or Start Dagu, Open Data Folder,
-  Show Logs, Check for Updates, Settings and Quit Dagu Desktop.
+- The tray menu opens with a status line whose dot is green while Dagu
+  runs, yellow while it starts or stops or its schedules are paused, gray
+  while it is stopped and red when it failed. A second line shows a
+  scheduler that is not active while Dagu runs, such as one on standby.
+  The menu has Open Dagu, Open in Browser, Pause or Resume Schedules, Stop
+  or Start Dagu, Open Data Folder, Show Logs, Check for Updates, Settings
+  and Quit Dagu Desktop. On macOS, the main actions have icons in the
+  colors of the menu.
+- Pause Schedules pauses the scheduler as the desktop user, with the
+  reason "Paused from Dagu Desktop" that the web UI shows: schedules start
+  no runs, while runs started by hand or by webhook still start. Resume
+  Schedules resumes it.
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
   keep running. Dagu stays stopped across logins and restarts until Start
   Dagu.
@@ -243,7 +251,7 @@ per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
 
 | OS | Registration | Restart of the host |
 | --- | --- | --- |
-| macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
+| macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure, `ProcessType` `Interactive` | launchd |
 | Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `WantedBy=default.target`, `KillMode=process`, `Restart=on-failure`, with lingering on | systemd |
 | Windows | Task Scheduler task for the current user: logon trigger plus a one-minute repetition, `IgnoreNew`, no time limit | the task's process, which waits on the host; the repetition trigger if that process dies |
 | Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
@@ -755,7 +763,9 @@ instruction.
   request reads the user store once; open streams re-check every 30
   seconds while the window is open.
 - The host sleeps on its child and its IPC. The app polls one health
-  endpoint every 10 seconds while open and reads no run or DAG folders.
+  endpoint every 10 seconds while open, and while Dagu runs also reads the
+  scheduler pause state, one more local GET. It reads no run or DAG
+  folders.
 - On Linux, lingering keeps the user's systemd manager running with no
   session, a few megabytes of memory and no CPU while idle. The host and
   `start-all` keep running after logout as they do while the user is

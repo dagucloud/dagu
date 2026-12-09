@@ -1475,6 +1475,10 @@ func (p *checkpointProcesses) ListAlive(context.Context, string) ([]ir.DAGRunRef
 	return nil, nil
 }
 
+func (p *checkpointProcesses) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
+	return nil, nil
+}
+
 func (p *checkpointProcesses) FreshEntriesByDAGName(context.Context, string, string) ([]procctrl.ProcEntry, error) {
 	return nil, nil
 }
@@ -1612,6 +1616,10 @@ type managerProcessRepository struct {
 }
 
 func (*managerProcessRepository) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) {
+	return nil, nil
+}
+
+func (*managerProcessRepository) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
 	return nil, nil
 }
 

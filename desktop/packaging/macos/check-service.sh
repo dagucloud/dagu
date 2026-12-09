@@ -2,19 +2,20 @@
 # Copyright (C) 2026 Yota Hamada
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Checks the background service of a built Dagu Desktop on a hosted macOS
-# runner: opening the app copies the service and registers it, the app
-# lives in the menu bar, Cmd+Q and the quit Apple Event only close its
-# windows, a window opens in front, the Edit and Window menus handle their
-# keys, Quit stops Dagu until the app opens again also when launchd
-# restarts the host, launchd restarts the host after kill -9 also once the
-# app is gone, and unregistering stops it. Given a second build of the same
-# version, both signed with a Developer ID, it also checks that the service
-# keeps running when an update replaces the app and the copy. It registers
-# a login item, so it never runs on a developer's Mac. It drives the app
-# through System Events, which the runner lets osascript control, clicks
-# the menu bar icon with a posted mouse event, and reads the active app
-# from LaunchServices.
+# Checks the background service of a built Dagu Desktop on a hosted
+# macOS runner: opening the app copies the service, registers it and
+# adds a login item, the app lives in the menu bar, Cmd+Q and the quit
+# Apple Event only close its windows, a window opens in front, the Edit
+# and Window menus handle their keys, Pause Schedules and Resume
+# Schedules set the scheduler pause, Quit stops Dagu until the app opens
+# again also when launchd restarts the host, launchd restarts the host
+# after kill -9 also once the app is gone, and unregistering stops it.
+# Given a second build of the same version, both signed with a Developer
+# ID, it also checks that the service keeps running when an update
+# replaces the app and the copy. It registers a login item, so it never
+# runs on a developer's Mac. It drives the app through System Events,
+# which the runner lets osascript control, clicks the menu bar icon with
+# a posted mouse event, and reads the active app from LaunchServices.
 #
 #   check-service.sh <Dagu Desktop.app> [<second build of Dagu Desktop.app>]
 set -eu
@@ -26,6 +27,7 @@ app="$RUNNER_TEMP/Dagu Desktop.app"
 version=$(plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist")
 copy="$desktop/versions/$version"
 host="$copy/Dagu Desktop Service.app/Contents/MacOS/dagu-desktop"
+login_item="$HOME/Library/LaunchAgents/sh.dagu.desktop.plist"
 
 report() {
   launchctl print "$job" 2>&1 || true
@@ -160,6 +162,20 @@ EOF
     -e 'end run' "$(app_pid)" "$1"
 }
 
+# Reports whether the server tells the desktop user, over the local
+# socket, that the scheduler pause is $1: true or false.
+scheduler_paused() {
+  key=$(plutil -extract profile.id raw "$desktop/settings.json" | cut -c 1-16)
+  curl -sf -m 5 --unix-socket "$desktop/run/$key.sock" http://localhost/api/v1/services/scheduler/pause |
+    grep -q "\"paused\":$1"
+}
+
+# Reports whether the tooltip of the menu bar icon, which the app sets with
+# the menu after each poll, shows $1.
+tray_shows() {
+  [ "$(tell_app 'help of menu bar item 1 of menu bar 2 of dagu')" = "Dagu Desktop: $1" ]
+}
+
 job_gone() {
   ! launchctl print "$job" >/dev/null 2>&1
 }
@@ -186,6 +202,7 @@ cmp -s "$copy/dagu" "$1/Contents/MacOS/dagu" || fail "the copied dagu differs fr
 [ "$(plutil -extract activeVersion raw "$desktop/settings.json")" = "$version" ] ||
   fail "settings.json does not name $version as active"
 wait_for 90 service_runs || fail "the host did not report Dagu running"
+wait_for 30 test -f "$login_item" || fail "the app added no login item once it registered the service"
 launchctl print "$job" | grep -E '^[[:space:]]*(state|program|path) =' || true
 
 # An app of the menu bar has no Dock tile and no place in the app switcher.
@@ -223,6 +240,14 @@ wait_for 30 pasteboard_holds 5432154321 || fail "Cmd+V did not paste into the po
 tell_app 'keystroke "w" using command down' || fail "cannot press Cmd+W"
 wait_for 30 no_windows || fail "Cmd+W did not close Settings"
 
+# The desktop user, an administrator, pauses and resumes the scheduler.
+# The menu offers Resume once a poll found the pause.
+choose_in_tray "Pause Schedules" || fail "cannot choose Pause Schedules in the menu bar"
+wait_for 10 scheduler_paused true || fail "Pause Schedules did not pause the scheduler"
+wait_for 20 tray_shows "Schedules are paused" || fail "the menu bar icon did not show the pause"
+choose_in_tray "Resume Schedules" || fail "cannot choose Resume Schedules in the menu bar"
+wait_for 10 scheduler_paused false || fail "Resume Schedules did not resume the scheduler"
+
 choose_in_tray "Quit Dagu Desktop" || fail "cannot choose Quit Dagu Desktop in the menu bar"
 wait_for 30 app_gone || fail "the app did not quit"
 wait_for 60 service_stopped || fail "Quit did not stop Dagu"
@@ -231,8 +256,12 @@ kill -9 "$pid"
 wait_for 40 host_moved_from "$pid" || fail "launchd did not restart the host after Quit"
 # A host that wants Dagu running reports it starting from the outset.
 wait_for 30 service_stopped || fail "the restarted host started Dagu after Quit"
+# Each start that registers the service rewrites the login item, so that
+# the item follows an app that moved.
+rm "$login_item"
 open "$app"
 wait_for 90 service_runs || fail "opening the app did not start Dagu again"
+wait_for 30 test -f "$login_item" || fail "opening the app again did not add the login item again"
 echo "Quit stopped Dagu until the app opened again"
 
 pkill -f "$app/Contents/MacOS/dagu-desktop" || true

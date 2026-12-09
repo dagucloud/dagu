@@ -78,6 +78,37 @@ func TestStopCommand(t *testing.T) {
 		dag.AssertLatestStatus(t, ir.Aborted)
 		require.NoError(t, <-done)
 	})
+	// The run's queue comes from its params, not the default the definition
+	// would resolve, so the stop finds the run in that queue.
+	t.Run("StopDAGRunInQueueFromParams", func(t *testing.T) {
+		t.Parallel()
+		th := test.SetupCommand(t)
+
+		release := newHoldFile(t)
+		dag := th.DAG(t, fmt.Sprintf(`params:
+  - name: DEVICE_ID
+    default: dev-1
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - name: "1"
+    run: %q
+`, holdUntilFileExistsCommand(release)))
+
+		done := make(chan error, 1)
+		go func() {
+			args := []string{"start", dag.Location, "--", "DEVICE_ID=a"}
+			done <- th.ExecuteCommand(cmd.Start(), test.CmdTest{Args: args})
+		}()
+
+		dag.AssertLatestStatus(t, ir.Running)
+
+		th.RunCommand(t, cmd.Stop(), test.CmdTest{
+			Args:        []string{"stop", dag.Location},
+			ExpectedOut: []string{"stop/cancel completed"}})
+
+		dag.AssertLatestStatus(t, ir.Aborted)
+		require.NoError(t, <-done)
+	})
 	t.Run("CancelFailedAutoRetryPendingDAGRunWithRunID", func(t *testing.T) {
 		t.Parallel()
 		th := test.SetupCommand(t)

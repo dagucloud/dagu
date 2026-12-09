@@ -5,8 +5,9 @@
 # Checks the background service of a built Dagu Desktop AppImage on a
 # hosted Linux runner. Without a systemd user manager, the app runs Dagu
 # until it quits. With one, started with no login session as at boot, the
-# app copies the image, enables its user unit, and turns on lingering
-# without sudo. systemd restarts the host after kill -9 also once the image
+# app copies the image, enables its user unit, adds a login item that
+# starts the copy through the link, and turns on lingering without
+# sudo. systemd restarts the host after kill -9 also once the image
 # is gone. At a boot, the unit runs Dagu without the variable of a locked
 # keychain until a login unlocks it, and keeps Dagu stopped after Stop
 # Dagu. A stop ends only the host, whose service then stops on its
@@ -226,6 +227,8 @@ wait_for 30 python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).
   "$desktop/settings.json" || fail "the app did not record that it turned on lingering"
 [ -z "$(loginctl show-user "$uid" --property=Sessions --value)" ] || fail "the runner has a login session"
 echo "the app turned on lingering without sudo; the unit runs Dagu with no login session"
+wait_for 10 grep -qxF "Exec=\"$desktop/dagu-desktop.AppImage\" --hidden" "$HOME/.config/autostart/dagu-desktop.desktop" ||
+  fail "the login item does not start the link to the active version"
 
 kill "$app"
 rm -f "$image"
