@@ -510,6 +510,12 @@ Rules:
   belongs to. A file that belongs to no project and lies outside the
   library, such as one in a temporary directory, runs in the addressed
   project.
+- Every command that takes a DAG accepts each file that `dagu start`
+  accepts and resolves it to the same project and DAG name, so `dagu
+  status`, `dagu retry`, and `dagu stop` given that file find its runs.
+- A DAG name resolves in the addressed project: in its DAG directory, then
+  among its files that run in place. A name never resolves to a library
+  DAG, which a command reaches by path.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
@@ -524,10 +530,13 @@ Rules:
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
-- `dagu test` with no argument selects the test files under the addressed
-  project's DAG directory and beside its files that run in place. A test
-  file given by path runs in the project of the DAG it tests. Spec 101
-  defines the rest of `dagu test`.
+- `dagu test` with no argument selects the addressed project's DAG files,
+  in its DAG directory and running in place as its, and the test files that
+  test them, under its DAG directory and beside its files that run in
+  place. A test file runs in the project of the DAG it tests, also when
+  given by path. A test file whose DAG belongs to no project, or is gone,
+  belongs to the project whose DAG directory holds it. Spec 101 defines the
+  rest of `dagu test`.
 
 #### Steps
 
@@ -758,6 +767,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   error that names the caller's project and the library.
 - A `dag.run` inside a library DAG resolves in the same project, then the
   library.
+- A `dag.run` inside a DAG file that belongs to no project, such as one in
+  a temporary directory, also resolves in that file's directory, as in v2.
+  The child runs in the caller's project.
 - A project DAG shadows a library DAG of the same name: `dag.run` finds the
   project's DAG. A DAG defined in the caller's file shadows both.
 - Every project can call the library. A library call is not a call across
@@ -843,6 +855,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   project.
 - A new project has no secrets, profiles, notification routes, or incident
   policies, and the base config its directory holds, if any.
+- Reading a project's DAG files, as every command that takes a DAG does,
+  never makes the project's DAG directory or puts example DAGs in it.
+  Example DAGs go only into the default project's DAG directory, as in v2.
 - Create is refused when the name breaks the [name rules](#names), when a
   project of that name exists in any case, and while a state directory of
   that name records another ID. The last refusal lasts until an admin

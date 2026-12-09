@@ -21,6 +21,7 @@ const ADMISSION_CLOSED: &str = "closed";
 const OTHER_SERVER: &str = "Another Dagu serves this profile. Open it in the browser.";
 const WHILE_OPEN: &str =
     "Without a systemd user manager, Dagu runs only while Dagu Desktop is open";
+const UNTIL_LOGOUT: &str = "Without lingering, Dagu runs only while you are logged in";
 
 /// The state of the web UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +259,7 @@ pub(super) fn describe(seen: &Observation<'_>) -> View {
         Registration::Registered | Registration::NeedsApproval => {}
         Registration::Other(owner) => notices.push(format!("Dagu runs from {owner}")),
         Registration::WhileOpen => notices.push(WHILE_OPEN.to_owned()),
+        Registration::UntilLogout => notices.push(UNTIL_LOGOUT.to_owned()),
     }
     View {
         web,

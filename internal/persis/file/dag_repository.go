@@ -100,6 +100,9 @@ type dagSource struct {
 	// confined makes the repository follow no file symlink out of its DAG
 	// directory, as a project's does.
 	confined bool
+	// unseeded keeps every repository from making the DAG directory or
+	// seeding it with example DAGs, whatever its options say.
+	unseeded bool
 }
 
 func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
@@ -116,6 +119,9 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	skipExamples := cfg.Core.SkipExamples
 	if options.SkipExamples != nil {
 		skipExamples = *options.SkipExamples
+	}
+	if src.unseeded {
+		skipExamples, options.SkipDirectoryCreation = true, true
 	}
 	// A project's Git sync writes publishing files to <dir>/a2a; the library
 	// has no such sync, so its DAGs may live in a folder of that name.

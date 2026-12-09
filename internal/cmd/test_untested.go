@@ -36,6 +36,25 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
+// projectFile returns the file whose project the selected file at path runs
+// in: the DAG file a test file tests, or the DAG file itself. A test file
+// whose DAG file does not exist, or belongs to no project, stays in the
+// project of its own directory, which runs it or reports it as invalid.
+func (c *Context) projectFile(path string) (string, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || !spec.IsTestFile(path) {
+		return path, nil
+	}
+	dag := testedDAGFile(path)
+	if !fileutil.IsFile(dag) {
+		return path, nil
+	}
+	owner, err := c.projectOf(dag)
+	if err != nil || owner == "" {
+		return path, err
+	}
+	return dag, nil
+}
+
 // checkDAGsWithoutTests loads each DAG file of s that no selected test
 // file tests as the DAG of a test file loads, and reports it as an invalid
 // file when it fails to load, else as a DAG without tests. The child DAG

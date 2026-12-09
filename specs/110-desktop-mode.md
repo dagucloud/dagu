@@ -381,9 +381,10 @@ Rules:
   the next start, behave as when a `start-all` restarts before this spec.
 - Closing the lifeline while a [migration waits](#migration-wait) ends the
   wait. Nothing is migrated.
-- Outside this spec, these still end runs: a reboot or logout, the end of
-  the session of a managed OpenCode host for its agent steps, and a worker
-  that cancels a dispatched run when its coordinator stays away.
+- Outside this spec, these still end runs: a reboot, a logout on macOS
+  and Windows or on Linux without lingering, the end of the session of a
+  managed OpenCode host for its agent steps, and a worker that cancels a
+  dispatched run when its coordinator stays away.
 
 #### Launch Record
 
