@@ -68,6 +68,11 @@ pub(crate) struct Coordinator {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopUser {
     pub(crate) user_id: String,
+    /// Whether setup created the user, whose password is then the browser
+    /// password that the app keeps. False, or absent, for an account that
+    /// the user brought, whose password the app never changes.
+    #[serde(default)]
+    pub(crate) created: bool,
 }
 
 /// What the host passes the service of the desktop profile.
@@ -201,11 +206,16 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
 }
 
 /// Records the binding of the desktop user, from a setup or bind (Spec 110,
-/// Desktop User).
-pub(crate) fn set_desktop_user(settings: &mut Map<String, Value>, store_id: &str, user_id: &str) {
+/// Desktop User), and whether setup created the user.
+pub(crate) fn set_desktop_user(
+    settings: &mut Map<String, Value>,
+    store_id: &str,
+    user_id: &str,
+    created: bool,
+) {
     settings.insert(
         DESKTOP_USER.to_owned(),
-        serde_json::json!({"storeId": store_id, "userId": user_id}),
+        serde_json::json!({"storeId": store_id, "userId": user_id, "created": created}),
     );
 }
 
@@ -314,6 +324,8 @@ mod tests {
         assert_eq!(settings.port, Some(9090));
         assert!(settings.coordinator.enabled);
         assert_eq!(settings.desktop_user.as_ref().unwrap().user_id, "user-1");
+        // A binding that does not say setup created the user counts as bound.
+        assert!(!settings.desktop_user.as_ref().unwrap().created);
         assert_eq!(settings.data_dir(), Some("/data"));
         #[cfg(unix)]
         {

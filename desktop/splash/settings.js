@@ -30,6 +30,16 @@
     element('coordinator-address').textContent =
       view.coordinatorAddress ?? 'Not running';
     element('ca-file').textContent = view.caFile ?? 'Not created yet';
+    // Only a desktop user that the app created has a browser password; the
+    // app never changes the password of an account that the user brought.
+    const user = view.username ?? 'the desktop user';
+    element('sign-in').textContent = view.browserPassword
+      ? `Browsers sign in as ${user} with the browser password.`
+      : `Browsers sign in as ${user} with the password of that user. ` +
+        'Dagu Desktop does not keep or change it.';
+    element('sign-in-section').hidden = !view.browserPassword && !view.username;
+    element('show-browser-password').hidden = !view.browserPassword;
+    element('change-browser-password').hidden = !view.browserPassword;
     element('cli-section').hidden = !view.commandLineTool;
     const clients = view.mcpClients ?? [];
     const client = element('mcp-client');

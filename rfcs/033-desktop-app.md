@@ -441,7 +441,9 @@ token to a server it has not identified through the OS.
   deleting or demoting the user applies at once; open streams and
   terminals re-check every 30 seconds and close on any change.
 - Setup also generates a browser password kept in the OS keychain; Settings
-  offers "Set a browser sign-in password".
+  offers "Set a browser sign-in password" for that user only. An admin
+  bound with existing users keeps their own password, which the app never
+  changes; Settings names that user instead.
 - **Eligible profiles:** builtin auth with a password admin or an empty
   user store gets the window. Basic auth is managed but browser-only.
   These are left with their existing service, with the reason shown

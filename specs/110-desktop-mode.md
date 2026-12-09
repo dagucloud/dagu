@@ -144,7 +144,8 @@ The binary reads these members and ignores every other one:
 | --- | --- | --- |
 | `profile.configFile` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
 | `profile.paths` | A desktop binary, the desktop service | [Profile Resolution](#profile-resolution) |
-| `desktopUser` | The desktop service | [Desktop User](#desktop-user) |
+| `desktopUser.storeId` | The desktop service | [Desktop User](#desktop-user) |
+| `desktopUser.userId` | The desktop service | [Desktop User](#desktop-user) |
 | `storeKeys` | A process in desktop mode | [Store Key](#store-key) |
 
 ```json

@@ -5,7 +5,9 @@
 //! 110 Setup and Bind). Once the service of the profile is ready, the first
 //! setup creates an administrator over the local socket, with a browser
 //! password that the keychain keeps. With existing users, a native dialog
-//! asks once for an administrator's password.
+//! asks once for an administrator's password. The binding records whether
+//! setup created the user, as the app never changes the password of an
+//! account that the user brought.
 //!
 //! ```text
 //! settings.json has desktopUser? -- yes --> done
@@ -85,8 +87,9 @@ pub(super) fn bind(
     }
     let username = account_name();
     let password = browser_password(keys)?;
-    let binding = match locator.bind_desktop_user(DesktopRoute::Setup, &username, &password) {
-        Ok(binding) => binding,
+    let setup = locator.bind_desktop_user(DesktopRoute::Setup, &username, &password);
+    let (binding, created) = match setup {
+        Ok(binding) => (binding, true),
         Err(Refusal {
             status: NOT_FOUND, ..
         }) => {
@@ -97,7 +100,7 @@ pub(super) fn bind(
         Err(Refusal {
             status: FORBIDDEN, ..
         }) => match locator.bind_desktop_user(DesktopRoute::Bind, &username, &password) {
-            Ok(binding) => binding,
+            Ok(binding) => (binding, true),
             Err(Refusal {
                 status: UNAUTHORIZED | FORBIDDEN,
                 ..
@@ -108,7 +111,7 @@ pub(super) fn bind(
                 let Some(binding) = bind_administrator(locator, &username, ask)? else {
                     return Ok(None);
                 };
-                binding
+                (binding, false)
             }
             // The kept password may still be the user's; the next start
             // tries again.
@@ -117,7 +120,7 @@ pub(super) fn bind(
         Err(refusal) => return Err(format!("Cannot set up Dagu: {}", refusal.message)),
     };
     settings::update(&path, |settings| {
-        settings::set_desktop_user(settings, &binding.store_id, &binding.user_id);
+        settings::set_desktop_user(settings, &binding.store_id, &binding.user_id, created);
         true
     })
     .map_err(|err| err.to_string())?;
@@ -313,7 +316,7 @@ mod tests {
         let saved: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(
             saved["desktopUser"],
-            serde_json::json!({"storeId": "store-1", "userId": "user-1"})
+            serde_json::json!({"storeId": "store-1", "userId": "user-1", "created": true})
         );
 
         // A recorded binding asks nothing more.
@@ -324,7 +327,8 @@ mod tests {
     }
 
     // With existing users, the user types an administrator's password once
-    // it is right; the generated password, no user's, leaves the keychain.
+    // it is right; the generated password, no user's, leaves the keychain,
+    // and the binding records that the app did not create the user.
     #[test]
     fn bind_asks_for_an_administrator() {
         let desktop = Desktop::new(PROFILE, existing);
@@ -352,6 +356,9 @@ mod tests {
             "{asked:?}"
         );
         assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
-        assert!(!saved(&desktop).contains("admin-password"));
+        let saved = saved(&desktop);
+        assert!(!saved.contains("admin-password"));
+        let saved: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(saved["desktopUser"]["created"], false);
     }
 }
