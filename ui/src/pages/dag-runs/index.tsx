@@ -48,7 +48,11 @@ import {
 } from '../../features/dag-runs/lib/runViews';
 import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
-import { findDefaultView, VIEW_SCOPE } from '../../features/views/viewScope';
+import {
+  findDefaultView,
+  savedScopeOf,
+  VIEW_SCOPE,
+} from '../../features/views/viewScope';
 import { useViews, type View } from '../../hooks/useViews';
 import { useQuery } from '../../hooks/api';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
@@ -1144,7 +1148,7 @@ function DAGRuns() {
           filters,
           view.isDefault ?? false,
           view.pinned ?? false,
-          VIEW_SCOPE
+          savedScopeOf(view)
         )
       );
       applyRunView(dagRunsFilterViewFromView(updated));
@@ -1174,7 +1178,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           viewId !== undefined,
           target.pinned ?? false,
-          VIEW_SCOPE
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -1204,7 +1208,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
           pinned,
-          VIEW_SCOPE
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -1234,7 +1238,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
           target.pinned ?? false,
-          VIEW_SCOPE
+          savedScopeOf(target)
         )
       );
     } catch (error) {

@@ -28,7 +28,11 @@ import {
   type ArtifactsFilterView,
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
-import { findDefaultView, VIEW_SCOPE } from '@/features/views/viewScope';
+import {
+  findDefaultView,
+  savedScopeOf,
+  VIEW_SCOPE,
+} from '@/features/views/viewScope';
 import { useViews, type View } from '@/hooks/useViews';
 import { ViewSpecType } from '@/api/v1/schema';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -683,7 +687,7 @@ function Artifacts() {
           currentFiltersRef.current,
           view.isDefault ?? false,
           view.pinned ?? false,
-          VIEW_SCOPE
+          savedScopeOf(view)
         )
       );
       applyArtifactView(artifactsFilterViewFromView(updated));
@@ -715,7 +719,7 @@ function Artifacts() {
           artifactsFilterSetFromView(target),
           viewId !== undefined,
           target.pinned ?? false,
-          VIEW_SCOPE
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -745,7 +749,7 @@ function Artifacts() {
           artifactsFilterSetFromView(target),
           target.isDefault ?? false,
           pinned,
-          VIEW_SCOPE
+          savedScopeOf(target)
         )
       );
     } catch (error) {
