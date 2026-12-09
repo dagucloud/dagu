@@ -28,7 +28,7 @@ This spec covers:
 This spec does not define:
 
 - scheduler, queue, API, UI, or distributed worker behavior
-- base-config or workspace-level global preconditions
+- base-config preconditions
 - defaults expansion, except that expanded step preconditions follow this spec
 - lifecycle handler field syntax
 - full graph scheduling semantics outside the status effects named here
