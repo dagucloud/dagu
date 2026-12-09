@@ -283,9 +283,10 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 	return c.handler
 }
 
-// LogDir returns the log directory path for verifying log persistence
+// LogDir returns the log directory path for verifying log persistence: the
+// default project's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.Config.Paths.LogDir
+	return c.ProjectPaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option
