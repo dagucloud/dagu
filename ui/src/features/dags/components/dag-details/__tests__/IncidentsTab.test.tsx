@@ -55,11 +55,7 @@ vi.mock('@/hooks/api', () => ({
 function renderTab(onDirtyChange = vi.fn()) {
   render(
     <MemoryRouter>
-      <IncidentsTab
-        fileName="example"
-        workspaceName="ops"
-        onDirtyChange={onDirtyChange}
-      />
+      <IncidentsTab fileName="example" onDirtyChange={onDirtyChange} />
     </MemoryRouter>
   );
   return onDirtyChange;
@@ -100,7 +96,7 @@ describe('IncidentsTab', () => {
   it('stacks the header by container width, not by window width', () => {
     const { container } = render(
       <MemoryRouter>
-        <IncidentsTab fileName="example" workspaceName="ops" />
+        <IncidentsTab fileName="example" />
       </MemoryRouter>
     );
 
@@ -112,13 +108,13 @@ describe('IncidentsTab', () => {
     expect(row.children[1]).toHaveClass('flex-wrap', 'min-w-0');
   });
 
-  it('inherits the workspace routing until an override is configured', async () => {
+  it('inherits the Global routing until an override is configured', async () => {
     const user = userEvent.setup();
     const onDirtyChange = renderTab();
 
     expect(screen.getByText('Workflow incidents')).toBeVisible();
     expect(
-      screen.getByText(/uses workspace ops routing unless you set/)
+      screen.getByText(/uses Global routing unless you set/)
     ).toBeVisible();
     expect(screen.getByText('Parent routing is active.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeVisible();

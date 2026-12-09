@@ -32,7 +32,6 @@ import Title from '@/components/ui/title';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useClient, useQuery } from '@/hooks/api';
-import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import { IncidentPolicyScope, IncidentProviderType } from '@/api/v1/schema';
 import { IncidentPolicyEditor } from '@/features/incidents/IncidentPolicyEditor';
 import {
@@ -40,7 +39,6 @@ import {
   DraftIncidentPolicySet,
   DraftProvider,
   INCIDENT_PROVIDER_TYPES,
-  incidentRoutingMode,
   policySetDraftFromAPI,
   policySetInput,
   providerDraftFromAPI,
@@ -608,8 +606,6 @@ export function IncidentProvidersPage(): ReactElement {
   );
 }
 
-type ScopeKey = 'global' | 'workspace';
-
 function PoliciesHeader({
   saving,
   onSave,
@@ -644,134 +640,13 @@ function PoliciesHeader({
   );
 }
 
-function ScopeSelector({
-  activeScope,
-  workspaceName,
-  globalDraft,
-  workspaceDraft,
-  onChange,
-}: {
-  activeScope: ScopeKey;
-  workspaceName: string;
-  globalDraft: DraftIncidentPolicySet;
-  workspaceDraft: DraftIncidentPolicySet;
-  onChange: (scope: ScopeKey) => void;
-}): ReactElement {
-  const canUseWorkspace = !!workspaceName;
-  const globalMode = incidentRoutingMode(globalDraft);
-  const workspaceMode = incidentRoutingMode(workspaceDraft);
-  return (
-    <div className="rounded-md border border-border bg-card p-4">
-      <h2 className="text-sm font-semibold text-foreground">
-        <I18nText text={'Scope'} />
-      </h2>
-      <div className="mt-3 grid gap-2 md:grid-cols-2">
-        <button
-          type="button"
-          onClick={() => onChange('global')}
-          className={`rounded-md border px-3 py-3 text-left transition-colors ${
-            activeScope === 'global'
-              ? 'border-primary bg-primary/10'
-              : 'border-border hover:bg-muted'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-foreground">
-              <I18nText text={'Global'} />
-            </span>
-            <Badge variant={globalMode === 'custom' ? 'success' : 'default'}>
-              {globalMode === 'custom' ? (
-                <I18nText
-                  text={
-                    globalDraft.policies.length === 1
-                      ? '{count} route'
-                      : '{count} routes'
-                  }
-                  values={{ count: globalDraft.policies.length }}
-                />
-              ) : (
-                <I18nText text={'Off'} />
-              )}
-            </Badge>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            <I18nText
-              text={
-                'Default route for workflows without workspace or workflow overrides.'
-              }
-            />
-          </p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => canUseWorkspace && onChange('workspace')}
-          disabled={!canUseWorkspace}
-          className={`rounded-md border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-            activeScope === 'workspace'
-              ? 'border-primary bg-primary/10'
-              : 'border-border hover:bg-muted'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-foreground">
-              <I18nText text={'Workspace'} />
-            </span>
-            <Badge variant={workspaceMode === 'custom' ? 'success' : 'default'}>
-              {workspaceMode === 'inherit' ? (
-                <I18nText text={'Inherit'} />
-              ) : workspaceMode === 'custom' ? (
-                <I18nText
-                  text={
-                    workspaceDraft.policies.length === 1
-                      ? '{count} route'
-                      : '{count} routes'
-                  }
-                  values={{ count: workspaceDraft.policies.length }}
-                />
-              ) : (
-                <I18nText text={'Off'} />
-              )}
-            </Badge>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            {workspaceName ? (
-              <I18nText
-                text="{workspace} override"
-                values={{ workspace: workspaceName }}
-              />
-            ) : (
-              <I18nText text={'Select one workspace in the sidebar.'} />
-            )}
-          </p>
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function IncidentPoliciesPage(): ReactElement {
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const client = useClient();
   const { showToast } = useSimpleToast();
-  const selectedWorkspaceName = workspaceNameForSelection(
-    appBarContext.workspaceSelection
-  );
-  const canConfigureWorkspace =
-    appBarContext.workspaceSelection?.kind === WorkspaceKind.workspace &&
-    !!selectedWorkspaceName;
-  const [activeScope, setActiveScope] = useState<ScopeKey>('global');
-  const [globalDraft, setGlobalDraft] = useState<DraftIncidentPolicySet>(() =>
+  const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
     policySetDraftFromAPI(undefined, IncidentPolicyScope.global)
-  );
-  const [workspaceDraft, setWorkspaceDraft] = useState<DraftIncidentPolicySet>(
-    () =>
-      policySetDraftFromAPI(
-        undefined,
-        IncidentPolicyScope.workspace,
-        selectedWorkspaceName
-      )
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -789,33 +664,13 @@ export function IncidentPoliciesPage(): ReactElement {
     }
   );
   const {
-    data: globalData,
-    error: globalError,
-    isLoading: globalLoading,
-    mutate: mutateGlobal,
+    data: policiesData,
+    error: policiesError,
+    isLoading: policiesLoading,
+    mutate: mutatePolicies,
   } = useQuery(
-    '/incident-policies/global',
+    '/incident-policies/project',
     { params: { query: { remoteNode } } },
-    {
-      revalidateOnFocus: false,
-      revalidateOnMount: true,
-    }
-  );
-  const {
-    data: workspaceData,
-    error: workspaceError,
-    isLoading: workspaceLoading,
-    mutate: mutateWorkspace,
-  } = useQuery(
-    '/incident-policies/workspaces/{workspaceName}',
-    canConfigureWorkspace
-      ? {
-          params: {
-            path: { workspaceName: selectedWorkspaceName },
-            query: { remoteNode },
-          },
-        }
-      : null,
     {
       revalidateOnFocus: false,
       revalidateOnMount: true,
@@ -826,78 +681,33 @@ export function IncidentPoliciesPage(): ReactElement {
     () => providersData?.providers || [],
     [providersData]
   );
-  const isLoading =
-    providersLoading ||
-    globalLoading ||
-    (canConfigureWorkspace && workspaceLoading);
+  const isLoading = providersLoading || policiesLoading;
   const loadError =
     apiErrorMessage(providersError, 'Failed to load incident connections') ??
-    apiErrorMessage(globalError, 'Failed to load Global incident routing') ??
-    apiErrorMessage(
-      workspaceError,
-      'Failed to load workspace incident routing'
-    );
-  const activeDraft = activeScope === 'global' ? globalDraft : workspaceDraft;
+    apiErrorMessage(policiesError, 'Failed to load Global incident routing');
 
   useEffect(() => {
     appBarContext.setTitle('Incident Routing');
   }, [appBarContext]);
 
   useEffect(() => {
-    if (!canConfigureWorkspace && activeScope === 'workspace') {
-      setActiveScope('global');
+    if (policiesData) {
+      setDraft(policySetDraftFromAPI(policiesData, IncidentPolicyScope.global));
     }
-  }, [activeScope, canConfigureWorkspace]);
-
-  useEffect(() => {
-    if (globalData) {
-      setGlobalDraft(
-        policySetDraftFromAPI(globalData, IncidentPolicyScope.global)
-      );
-    }
-  }, [globalData]);
-
-  useEffect(() => {
-    setWorkspaceDraft(
-      policySetDraftFromAPI(
-        workspaceData,
-        IncidentPolicyScope.workspace,
-        selectedWorkspaceName
-      )
-    );
-  }, [selectedWorkspaceName, workspaceData]);
+  }, [policiesData]);
 
   const savePolicies = async () => {
     setSaving(true);
     setError(null);
     try {
-      const draft = activeScope === 'global' ? globalDraft : workspaceDraft;
-      const body = policySetInput(draft);
-      if (activeScope === 'workspace' && !selectedWorkspaceName) {
-        setError('Select a workspace before saving workspace routing.');
-        return;
-      }
-      const response =
-        activeScope === 'global'
-          ? await client.PUT('/incident-policies/global', {
-              params: { query: { remoteNode } },
-              body,
-            })
-          : await client.PUT('/incident-policies/workspaces/{workspaceName}', {
-              params: {
-                path: { workspaceName: selectedWorkspaceName },
-                query: { remoteNode },
-              },
-              body,
-            });
+      const response = await client.PUT('/incident-policies/project', {
+        params: { query: { remoteNode } },
+        body: policySetInput(draft),
+      });
       if (response.error) {
         throw new Error(response.error.message || 'Failed to save routing');
       }
-      if (activeScope === 'global') {
-        await mutateGlobal();
-      } else {
-        await mutateWorkspace();
-      }
+      await mutatePolicies();
       showToast('Incident routing saved');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save routing');
@@ -940,29 +750,15 @@ export function IncidentPoliciesPage(): ReactElement {
         </div>
       )}
 
-      <ScopeSelector
-        activeScope={activeScope}
-        workspaceName={selectedWorkspaceName}
-        globalDraft={globalDraft}
-        workspaceDraft={workspaceDraft}
-        onChange={setActiveScope}
-      />
-
       <IncidentPolicyEditor
-        draft={activeDraft}
+        draft={draft}
         providers={providers}
-        allowInherit={activeScope === 'workspace'}
-        inheritTitle={activeScope === 'global' ? 'Global' : 'Workspace'}
+        allowInherit={false}
+        inheritTitle="Global"
         inheritDescription={
-          activeScope === 'global'
-            ? 'Default routing for DAGs without a workspace or DAG override.'
-            : 'Use Global routing, turn incidents off, or choose workspace connections.'
+          'Default routing for DAGs without a workspace or DAG override.'
         }
-        onChange={(next) =>
-          activeScope === 'global'
-            ? setGlobalDraft(next)
-            : setWorkspaceDraft(next)
-        }
+        onChange={setDraft}
       />
     </div>
   );

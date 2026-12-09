@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 import NotificationsTab from '../NotificationsTab';
 
 const commandAccess = vi.hoisted(() => ({ canManage: true }));
@@ -34,7 +33,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -105,12 +103,7 @@ function renderTab(
     <MemoryRouter>
       <ConfigContext.Provider value={config}>
         <AppBarContext.Provider
-          value={
-            {
-              selectedRemoteNode: toolbarRemoteNode,
-              workspaceSelection: defaultWorkspaceSelection(),
-            } as never
-          }
+          value={{ selectedRemoteNode: toolbarRemoteNode } as never}
         >
           <RemoteNodeProvider remoteNode="local">
             <NotificationsTab
@@ -147,7 +140,7 @@ beforeEach(() => {
         ],
       });
     }
-    if (url === '/api/v1/notification-routes/global?remoteNode=local') {
+    if (url === '/api/v1/notification-routes/project?remoteNode=local') {
       return jsonResponse({
         scope: 'global',
         enabled: true,

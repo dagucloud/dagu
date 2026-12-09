@@ -14,10 +14,6 @@ vi.mock('@/hooks/api', () => ({
   useQuery: vi.fn(),
 }));
 
-vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
-}));
-
 vi.mock('../../../contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { writeDags: true } }),
 }));
@@ -61,7 +57,6 @@ function renderPage() {
         {
           setTitle: vi.fn(),
           selectedRemoteNode: 'local',
-          workspaceSelection: { kind: 'all' },
         } as never
       }
     >

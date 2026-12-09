@@ -18,18 +18,18 @@ import { useQuery } from '@/hooks/api';
 import ProfilesPage from '..';
 
 const mutateMock = vi.fn();
+const patchMock = vi.fn();
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
-  useCanWriteForWorkspace: () => false,
   useIsAdmin: () => false,
 }));
 
 vi.mock('@/hooks/api', () => ({
   useClient: () => ({
     DELETE: vi.fn(),
-    PATCH: vi.fn(),
+    PATCH: patchMock,
     POST: vi.fn(),
     PUT: vi.fn(),
   }),
@@ -63,7 +63,6 @@ function renderInProject() {
     <MemoryRouter initialEntries={['/profiles']}>
       <ProjectContext.Provider
         value={{
-          enabled: true,
           projects: [
             {
               name: 'payments',
@@ -192,9 +191,23 @@ describe('ProfilesPage', () => {
 
     const calls = (useQuery as unknown as { mock: { calls: unknown[][] } }).mock
       .calls;
-    const global = calls.filter(([path]) => path === '/profiles/_global');
-    expect(global.length).toBeGreaterThan(0);
-    expect(global.every(([, init]) => init != null)).toBe(true);
+    const defaults = calls.filter(([path]) => path === '/profiles/_defaults');
+    expect(defaults.length).toBeGreaterThan(0);
+    expect(defaults.every(([, init]) => init != null)).toBe(true);
+  });
+
+  it('sets the default profile of a project', async () => {
+    const user = userEvent.setup();
+    patchMock.mockResolvedValue({ data: {} });
+    renderInProject();
+
+    await user.click(screen.getByRole('combobox', { name: 'Default profile' }));
+    await user.click(screen.getByRole('option', { name: /prod/ }));
+
+    expect(patchMock).toHaveBeenCalledWith('/profiles/_defaults', {
+      params: { query: { remoteNode: 'local' } },
+      body: { defaultProfile: 'prod' },
+    });
   });
 
   it('disables protected profile mutations for non-admin managers', async () => {

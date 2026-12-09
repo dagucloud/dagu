@@ -34,7 +34,6 @@ import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type IncidentsTabProps = {
   fileName: string;
-  workspaceName?: string;
   /** Called with the unsaved-changes state when it changes, and once on mount. */
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -50,7 +49,6 @@ function apiErrorMessage(error: unknown, fallback: string): string | null {
 
 export default function IncidentsTab({
   fileName,
-  workspaceName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
   const license = useLicense();
@@ -216,16 +214,7 @@ export default function IncidentsTab({
             <p className="text-sm text-muted-foreground">
               <I18nTemplate
                 text="This workflow uses {source} routing unless you set a workflow override."
-                values={{
-                  source: workspaceName ? (
-                    <I18nText
-                      text="workspace {name}"
-                      values={{ name: workspaceName }}
-                    />
-                  ) : (
-                    <I18nText text="Global" />
-                  ),
-                }}
+                values={{ source: <I18nText text="Global" /> }}
               />
             </p>
           </div>
