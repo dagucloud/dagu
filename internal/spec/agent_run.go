@@ -242,9 +242,25 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
 			}
+			if step.HasOutputSchema() && publishesBesideSchema(step) {
+				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
+					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
+			}
 		}
 	})
 	return errs
+}
+
+// publishesBesideSchema reports whether a step has a form of outputs that
+// would replace the properties that its output_schema publishes: stdout.outputs,
+// the object form of output, or an authored output named as a property.
+func publishesBesideSchema(step ir.Step) bool {
+	properties, _ := step.OutputSchema["properties"].(map[string]any)
+	return step.HasStdoutOutputs() || step.HasStructuredOutput() ||
+		slices.ContainsFunc(step.Outputs, func(output ir.StepOutputDeclaration) bool {
+			_, named := properties[output.Name]
+			return named && output.Source != ir.StepDeclaredOutputSourceCapture
+		})
 }
 
 // declaresToolCalls reports whether a form of the step's outputs, each

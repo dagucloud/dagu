@@ -18,7 +18,8 @@ const maxAgentSchemaBytes = 100000
 //
 // The rules are: type object with properties, additionalProperties false in
 // each object schema, each name of required in properties, no property named
-// tool_calls at the top level, and at most maxAgentSchemaBytes bytes.
+// tool_calls at the top level, each top-level property named as an output,
+// no patternProperties at the top level, and at most maxAgentSchemaBytes bytes.
 func validateAgentOutputSchema(schema map[string]any) error {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -37,6 +38,16 @@ func validateAgentOutputSchema(schema map[string]any) error {
 	}
 	if _, clash := properties["tool_calls"]; clash {
 		return fmt.Errorf("output_schema must not have a property named tool_calls; the step publishes it")
+	}
+	// Each top-level property is an output that a later step reads by name.
+	for _, name := range sortedKeys(properties) {
+		if !declaredOutputNamePattern.MatchString(name) {
+			return fmt.Errorf("output_schema property %q must match %s, so that ${steps.<id>.outputs.<name>} can read it",
+				name, declaredOutputNamePattern)
+		}
+	}
+	if _, ok := schema["patternProperties"]; ok {
+		return fmt.Errorf("output_schema must not have patternProperties at the top level; each output is a named property")
 	}
 	if err := validateClosedSchemaNode(schema, "output_schema"); err != nil {
 		return err

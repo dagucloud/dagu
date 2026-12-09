@@ -394,6 +394,10 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
 - Each object schema in it has `additionalProperties: false`.
 - Each name in `required` is in `properties`.
 - No property is named `tool_calls`.
+- Each top-level property has a name that an output reference can name: a letter, then letters,
+  digits or `_`. The top level has no `patternProperties`.
+- The step has no other form of named outputs that would replace a property: no `stdout.outputs`,
+  no object form of `output`, and no entry of `outputs` named as a property.
 - The schema uses the keywords of JSON Schema draft 07 or draft 2020-12, such as `definitions` or
   `$defs`. Each object schema under any of them follows these rules. `format` is a note and is not
   enforced.
@@ -406,7 +410,10 @@ reads JSON from the free text field `result`.
 **Validation.** Dagu validates the value against the schema. An unknown field or a duplicate field
 is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
 an integer with all its digits; an integer outside the 64-bit range is a `schema_mismatch`, because
-it cannot be checked exactly. Text that is not valid UTF-8 is `invalid_json`.
+it cannot be checked exactly. A number with a fraction is checked and published as the nearest
+64-bit float. Text that is not valid UTF-8 is `invalid_json`. Dagu masks the secrets of the run in
+each decoded key and string before the check. A result above `max_output_size` fails with the
+reason `stdout` before Dagu decodes it.
 
 | Reason | Case |
 | --- | --- |
@@ -548,7 +555,8 @@ The editor shows `untrusted` for an agent node. The run view shows the same sect
   See [Spec 090](090-agent-tools.md).
 - the key `skills` with a CLI provider other than `claude`
 - a `shell` entry with no `allow`, or a pattern that matches all commands
-- an `output_schema` that is not closed, above 100000 bytes, or with a property named `tool_calls`
+- an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
+  property name that an output reference cannot name, or beside another form of named outputs
 - a secret reference in `prompt` or `system`
 - a `secrets` list on an agent node ([Spec 103](103-untrusted-steps.md#the-key))
 

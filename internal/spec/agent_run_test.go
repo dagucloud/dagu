@@ -334,6 +334,9 @@ func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
 		{"open array item", "type: object\n      additionalProperties: false\n      properties:\n        a: { type: array, items: { type: object, properties: { b: { type: string } } } }", "additionalProperties"},
 		{"required not listed", "type: object\n      additionalProperties: false\n      properties: { a: { type: string } }\n      required: [b]", "required"},
 		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
+		// A later step reads each property by name, and only by name.
+		{"name not addressable", "type: object\n      additionalProperties: false\n      properties: { release-id: { type: string } }", `property "release-id" must match`},
+		{"top-level patternProperties", "type: object\n      additionalProperties: false\n      properties: {}\n      patternProperties: { \"^t\": { type: array } }", "patternProperties"},
 		{"not an object", "type: string", "type: object"},
 		// A schema with no type but a keyword of objects describes an object.
 		{"open map", "type: object\n      additionalProperties: false\n      properties:\n        a: { additionalProperties: { type: string } }", "output_schema.properties.a is an object schema"},
@@ -894,5 +897,21 @@ func TestAgentRunReservesToolCalls(t *testing.T) {
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+"\n    with: { provider: claude, prompt: hello }\n")
 		require.ErrorContains(t, err, `field 'steps.s.outputs': the output "tool_calls" of an agent.run step lists the tool calls of its agent`, outputs)
+	}
+}
+
+// The properties of output_schema are the named outputs of the step, so no
+// other form of named outputs can replace them.
+func TestAgentRunSchemaOwnsOutputs(t *testing.T) {
+	t.Parallel()
+	for _, outputs := range []string{
+		"stdout:\n      outputs: verdict",
+		"output:\n      verdict:\n        value: accept",
+		"outputs:\n      - name: verdict",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+
+			"\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"+
+			"\n    with: { provider: claude, prompt: hello }\n")
+		require.ErrorContains(t, err, `field 'steps.s.outputs': an agent.run step with output_schema publishes each property of its result`, outputs)
 	}
 }
