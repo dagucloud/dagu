@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -292,7 +293,21 @@ func TestCheckProjectPaths(t *testing.T) {
 			"DAG directories must not share a directory with state or with each other:\n"+
 				"  "+overlap("paths.dags_dir", cfg.Paths.DAGsDir, "is", "paths.alt_dags_dir", "")+"\n"+
 				"  "+overlap("paths.projects_dir", cfg.Paths.ProjectsDir, "is", "<data_dir>/projects", "")+"\n"+
+				"Set paths.projects_dir (DAGU_PROJECTS_DIR) to a directory apart from state and from the other DAG directories, "+
+				"such as "+strconv.Quote(filepath.Join(cfg.Paths.DataDir, "dag-projects"))+".\n"+
 				"Set each DAG directory above to a separate directory outside state, including any left at its default.")
+	})
+
+	// An install that keeps paths.data_dir at its Dagu home meets the
+	// overlap at the default paths.projects_dir, and the fix names it alone.
+	t.Run("NamesProjectsDirFix", func(t *testing.T) {
+		t.Parallel()
+		cfg := projectsTestConfig(t)
+		cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DataDir, "projects")
+		err := cfg.CheckProjectPaths()
+		require.Error(t, err)
+		assert.True(t, strings.HasSuffix(err.Error(), "\nSet paths.projects_dir (DAGU_PROJECTS_DIR) to a directory apart from state "+
+			"and from the other DAG directories, such as "+strconv.Quote(filepath.Join(cfg.Paths.DataDir, "dag-projects"))+"."), err)
 	})
 }
 

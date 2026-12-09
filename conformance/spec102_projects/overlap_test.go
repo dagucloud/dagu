@@ -17,8 +17,9 @@ import (
 // TestOverlappingPathsRefuseStart proves Spec 102 "Overlapping Paths". The
 // install keeps paths.data_dir at its Dagu home, as the Helm chart does, so
 // the default paths.projects_dir is <data_dir>/projects, which holds project
-// state. A CLI command and the scheduler refuse to start and name both
-// paths. Moving paths.projects_dir lets the command start.
+// state. A CLI command and the scheduler refuse to start, name both paths,
+// and name the setting that ends the overlap. Moving paths.projects_dir
+// lets the command start.
 func TestOverlappingPathsRefuseStart(t *testing.T) {
 	t.Parallel()
 
@@ -26,11 +27,13 @@ func TestOverlappingPathsRefuseStart(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "dagu")
 	env := []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + home}
 	overlap := "paths.projects_dir " + strconv.Quote(filepath.Join(home, "projects")) + " is <data_dir>/projects"
+	fix := "Set paths.projects_dir (DAGU_PROJECTS_DIR) to a directory apart from state"
 
 	for _, args := range [][]string{{"validate", "noop.yaml"}, {"scheduler"}} {
 		result := dagu.RunWithEnv(env, args...)
 		result.ExpectNonZeroExitCode()
 		result.ExpectStderrContains(overlap)
+		result.ExpectStderrContains(fix)
 	}
 
 	moved := append(slices.Clone(env), "DAGU_PROJECTS_DIR="+filepath.Join(t.TempDir(), "projects"))

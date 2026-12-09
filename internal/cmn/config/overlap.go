@@ -38,22 +38,63 @@ const (
 	relationInside   = "lies inside"
 )
 
+// projectsDirKey is the setting of the directory that holds the projects'
+// DAG directories.
+const projectsDirKey = "paths.projects_dir"
+
 // CheckProjectPaths returns an error that names every overlap PathOverlaps
-// reports.
+// reports and how to end it. An overlap of paths.projects_dir, which an
+// install that keeps paths.data_dir at its Dagu home meets at its default,
+// gets a fix that names the setting.
 func (c *Config) CheckProjectPaths() error {
-	overlaps := c.PathOverlaps()
+	overlaps := c.pathOverlaps()
 	if len(overlaps) == 0 {
 		return nil
 	}
-	return errors.New("DAG directories must not share a directory with state or with each other:\n  " +
-		strings.Join(overlaps, "\n  ") +
-		"\nSet each DAG directory above to a separate directory outside state, including any left at its default.")
+	descs := make([]string, 0, len(overlaps))
+	projectsDir, others := false, false
+	for _, o := range overlaps {
+		descs = append(descs, o.desc)
+		projectsDir = projectsDir || o.projectsDir
+		others = others || !o.projectsDir
+	}
+	var msg strings.Builder
+	msg.WriteString("DAG directories must not share a directory with state or with each other:\n  ")
+	msg.WriteString(strings.Join(descs, "\n  "))
+	if projectsDir {
+		msg.WriteString("\nSet " + projectsDirKey + " (DAGU_PROJECTS_DIR) to a directory apart from state and from the other DAG directories")
+		if c.Paths.DataDir != "" {
+			fmt.Fprintf(&msg, ", such as %q", filepath.Join(c.Paths.DataDir, "dag-projects"))
+		}
+		msg.WriteString(".")
+	}
+	if others {
+		msg.WriteString("\nSet each DAG directory above to a separate directory outside state, including any left at its default.")
+	}
+	return errors.New(msg.String())
 }
 
 // PathOverlaps describes each DAG root that is or contains paths.data_dir,
 // that is, contains, or lies inside a state root, or that is another DAG
 // root.
 func (c *Config) PathOverlaps() []string {
+	overlaps := c.pathOverlaps()
+	descs := make([]string, 0, len(overlaps))
+	for _, o := range overlaps {
+		descs = append(descs, o.desc)
+	}
+	return descs
+}
+
+// pathOverlap is one overlap that PathOverlaps describes.
+type pathOverlap struct {
+	desc string
+	// projectsDir reports whether paths.projects_dir is one of the two
+	// directories.
+	projectsDir bool
+}
+
+func (c *Config) pathOverlaps() []pathOverlap {
 	fs := newLookups()
 	roots := locatePaths(c.dagRoots(), fs)
 	states := locatePaths(c.stateRoots(), fs)
@@ -62,7 +103,7 @@ func (c *Config) PathOverlaps() []string {
 		data = &located[0]
 	}
 
-	var overlaps []string
+	var overlaps []pathOverlap
 	for i, root := range roots {
 		holdsData := false
 		if data != nil {
@@ -92,7 +133,7 @@ func (c *Config) PathOverlaps() []string {
 func (c *Config) dagRoots() []namedPath {
 	return []namedPath{
 		{"paths.dags_dir", c.Paths.DAGsDir},
-		{"paths.projects_dir", c.Paths.ProjectsDir},
+		{projectsDirKey, c.Paths.ProjectsDir},
 		{"paths.alt_dags_dir", c.Paths.AltDAGsDir},
 	}
 }
@@ -137,12 +178,12 @@ func (c *Config) stateRoots() []namedPath {
 }
 
 // describeOverlap leaves out the path of other when root spells it the same.
-func describeOverlap(root locatedPath, relation string, other locatedPath) string {
+func describeOverlap(root locatedPath, relation string, other locatedPath) pathOverlap {
 	desc := fmt.Sprintf("%s %q %s %s", root.name, root.path, relation, other.name)
 	if other.path != root.path {
 		desc += fmt.Sprintf(" %q", other.path)
 	}
-	return desc
+	return pathOverlap{desc: desc, projectsDir: root.name == projectsDirKey || other.name == projectsDirKey}
 }
 
 // locatePaths returns the location of each path that is set.
