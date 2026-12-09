@@ -110,6 +110,12 @@ func (m *mockStateStore) catchupWriteCount() int {
 	return m.catchupWrites
 }
 
+func (m *mockStateStore) saveCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.saved)
+}
+
 func (m *mockStateStore) lastSaved() *schedulerstate.State {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -127,9 +127,8 @@ type TickPlannerConfig struct {
 	RecoveryWindow func() time.Duration
 	// Periods records the time no scheduler ran. Nil records none.
 	Periods schedulerstate.PeriodStore
-	// BeforeFlush runs right before Init and Stop flush state to durable
-	// storage. Returning false skips that flush (e.g. when the scheduler lock
-	// was lost). Nil allows every flush.
+	// BeforeFlush reports whether Init and Stop may save the state, as each
+	// is about to. Nil allows every save.
 	BeforeFlush func(ctx context.Context) bool
 }
 

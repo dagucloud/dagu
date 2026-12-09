@@ -894,105 +894,19 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
 }
 
-func TestUnitBeforeFlushUsesSupervisorLease(t *testing.T) {
-	t.Parallel()
-
+// newLeasedUnit returns the unit of a project in a scheduler that holds lock,
+// and the store the unit saves its planner state to.
+func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateStore) {
+	t.Helper()
 	ctx := context.Background()
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		ProjectsEnabled: true,
-		Core:            config.Core{Location: time.UTC},
-		Paths: config.PathsConfig{
-			DataDir:            filepath.Join(tmpDir, "data"),
-			DAGsDir:            filepath.Join(tmpDir, "dags"),
-			ProjectsDir:        filepath.Join(tmpDir, "projects"),
-			DAGRunsDir:         filepath.Join(tmpDir, "data", "dag-runs"),
-			ArtifactDir:        filepath.Join(tmpDir, "data", "artifacts"),
-			QueueDir:           filepath.Join(tmpDir, "data", "queue"),
-			ProcDir:            filepath.Join(tmpDir, "data", "proc"),
-			ServiceRegistryDir: filepath.Join(tmpDir, "data", "service-registry"),
-			LogDir:             filepath.Join(tmpDir, "logs"),
-		},
-		Scheduler: config.Scheduler{
-			LockStaleThreshold: 30 * time.Second,
-			LockRetryInterval:  50 * time.Millisecond,
-		},
-		DefaultExecMode: config.ExecutionModeLocal,
-	}
-	server := persisfile.NewServerStores(cfg)
-	weather := project.Project{ID: "weather-id", Name: "weather"}
-	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
-	require.NoError(t, err)
-
-	var lockLost atomic.Bool
-	lock := &switchableLock{
-		scriptedLock: scriptedLock{
-			heartbeat: func(int32) error {
-				if lockLost.Load() {
-					return dirlock.ErrLockNotHeld
-				}
-				return nil
-			},
-		},
-	}
-	lease, err := startLockLease(ctx, lock, cfg.Scheduler.LockStaleThreshold)
-	require.NoError(t, err)
-
-	process := &Scheduler{
-		clock:       time.Now,
-		dagExecutor: &DAGExecutor{},
-		dirLock:     lock,
-		lease:       lease,
-	}
-	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
-	baseConfig, workspaceDir := stores.BaseConfig()
-	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
-		EntryReader:       filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository, false, baseConfig, workspaceDir),
-		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
-		DAGRepository:     stores.DAGRepository,
-		DAGRunRepository:  stores.DAGRunRepository,
-		QueueStore:        stores.QueueStore,
-		ProcRepository:    stores.ProcRepository,
-		DAGRunLeaseStore:  server.DAGRunLeaseStore,
-		DispatchTaskStore: server.DispatchTaskStore,
-		SchedulerStateStore: store,
-	}, false)
-	require.NoError(t, err)
-
-	require.NoError(t, unit.planner.Init(ctx, nil))
-	savesBefore := store.saveCount()
-	require.Equal(t, 1, savesBefore)
-
-	lockLost.Store(true)
-	unit.planner.Advance(time.Now().Truncate(time.Minute))
-	unit.planner.Stop(ctx)
-	require.Equal(t, savesBefore, store.saveCount(), "unit Stop must skip watermark flush when supervisor lock is lost")
-}
-
-func TestUnitStartAbortsOnSupervisorLockLossDuringInit(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	tmpDir := t.TempDir()
-	cfg := &config.Config{
-		ProjectsEnabled: true,
-		Core:            config.Core{Location: time.UTC},
-		Paths: config.PathsConfig{
-			DataDir:            filepath.Join(tmpDir, "data"),
-			DAGsDir:            filepath.Join(tmpDir, "dags"),
-			ProjectsDir:        filepath.Join(tmpDir, "projects"),
-			DAGRunsDir:         filepath.Join(tmpDir, "data", "dag-runs"),
-			ArtifactDir:        filepath.Join(tmpDir, "data", "artifacts"),
-			QueueDir:           filepath.Join(tmpDir, "data", "queue"),
-			ProcDir:            filepath.Join(tmpDir, "data", "proc"),
-			ServiceRegistryDir: filepath.Join(tmpDir, "data", "service-registry"),
-			LogDir:             filepath.Join(tmpDir, "logs"),
-		},
-		Scheduler: config.Scheduler{
-			LockStaleThreshold: 30 * time.Second,
-			LockRetryInterval:  50 * time.Millisecond,
-		},
-		DefaultExecMode: config.ExecutionModeLocal,
+	root := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Core.Location = time.UTC
+	cfg.Paths = config.PathsConfig{
+		DAGsDir:     filepath.Join(root, "dags"),
+		ProjectsDir: filepath.Join(root, "projects"),
+		DataDir:     filepath.Join(root, "data"),
+		LogDir:      filepath.Join(root, "logs"),
 	}
 	server := persisfile.NewServerStores(cfg)
 	weather := project.Project{ID: "weather-id", Name: "weather"}
@@ -1000,32 +914,16 @@ func TestUnitStartAbortsOnSupervisorLockLossDuringInit(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
 
-	// Beat 1 confirms the supervisor lock during startLockLease; beat 2 simulates
-	// losing ownership during unit.planner.Init.
-	lock := &switchableLock{
-		scriptedLock: scriptedLock{
-			heartbeat: func(beat int32) error {
-				if beat >= 2 {
-					return dirlock.ErrLockNotHeld
-				}
-				return nil
-			},
-		},
-	}
-	lease, err := startLockLease(ctx, lock, cfg.Scheduler.LockStaleThreshold)
+	lease, err := startLockLease(ctx, lock, testLeaseStale)
 	require.NoError(t, err)
+	process := &Scheduler{quit: make(chan any), clock: time.Now, dagExecutor: &DAGExecutor{}, dirLock: lock}
+	process.lease.Store(lease)
 
-	process := &Scheduler{
-		quit:        make(chan any),
-		clock:       time.Now,
-		dagExecutor: &DAGExecutor{},
-		dirLock:     lock,
-		lease:       lease,
-	}
 	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
-		EntryReader:         filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository, false, baseConfig, workspaceDir),
+		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
+			false, baseConfig, workspaceDir),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -1036,11 +934,51 @@ func TestUnitStartAbortsOnSupervisorLockLossDuringInit(t *testing.T) {
 		SchedulerStateStore: store,
 	}, false)
 	require.NoError(t, err)
+	return unit, store
+}
 
-	var wg sync.WaitGroup
-	err = unit.startAsUnit(ctx, &wg)
-	wg.Wait()
+// A unit runs under the lock of the scheduler it runs in, so its planner
+// saves no state as it stops once that lock is lost.
+func TestUnitSavesNoStateWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	var lost atomic.Bool
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(int32) error {
+		if lost.Load() {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+	require.NoError(t, unit.planner.Init(context.Background(), nil))
+	saved := store.saveCount()
+	require.Equal(t, 1, saved, "Init saves the state while the lock is held")
+
+	lost.Store(true)
+	unit.planner.Advance(nextTick())
+	unit.planner.Stop(context.Background())
+
+	require.Equal(t, saved, store.saveCount(), "state saved without the lock")
+}
+
+// A unit that finds the lock of its scheduler lost as it starts fails to
+// start: its planner, once started, would save state without the lock.
+func TestUnitStartFailsWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	// The first renewal confirms the lock as it is acquired, and the next
+	// finds it taken over.
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(beat int32) error {
+		if beat > 1 {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+
+	var loops sync.WaitGroup
+	err := unit.startAsUnit(context.Background(), &loops)
+
 	require.ErrorIs(t, err, ErrLockLost)
-	require.False(t, unit.planner.started.Load(), "unit must abort before starting its planner when supervisor lock is lost")
-	require.Zero(t, store.saveCount(), "unit Init must skip watermark flush after supervisor lock loss")
+	loops.Wait()
+	require.False(t, unit.planner.started.Load(), "the planner started without the lock")
+	require.Zero(t, store.saveCount(), "state saved without the lock")
 }

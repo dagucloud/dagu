@@ -103,9 +103,9 @@ type Scheduler struct {
 	queueStore          queuedomain.QueueStore
 	procRepository      processRepository
 	config              *config.Config
-	lease               *lockLease // Renews dirLock while this instance is active
+	lease               atomic.Pointer[lockLease] // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
-	lockOwnerLost       func() error
+	lockOwnerLost       func() error // Loss of the lock a unit runs under, which the scheduler it runs in holds
 	fenceExit           func(error)
 	fenceExitAfter      time.Duration
 	drainTimeout        time.Duration // Wait for started runs before stopping them
@@ -947,9 +947,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		return nil
 	}
 
-	s.lock.Lock()
-	s.lease = lease
-	s.lock.Unlock()
+	s.lease.Store(lease)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -1039,7 +1037,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
-	if lost := s.leaseLostError(); lost != nil {
+	// Init saves no state once the lock is lost, and the planner must not
+	// start then: its periodic saves would overwrite the state of the
+	// instance that holds the lock.
+	if lost := s.lockOwnerLostError(); lost != nil {
 		return lost
 	}
 
@@ -1221,7 +1222,7 @@ func (s *Scheduler) endRelayConnection() {
 }
 
 func (s *Scheduler) startHeartbeat(ctx context.Context) {
-	if err := s.lease.run(ctx, s.quit); err != nil {
+	if err := s.lease.Load().run(ctx, s.quit); err != nil {
 		s.selfFence(ctx, err)
 	}
 }
@@ -1444,61 +1445,15 @@ func (s *Scheduler) heldTicksUnit(ctx context.Context, since time.Time) (process
 	return processed
 }
 
-// renewLeaseBeforeFlush renews the scheduler lock lease before planner Init or
-// Stop flushes state, skipping the flush if the lock is no longer held so this
-// instance cannot overwrite watermarks written by a new lock holder.
-func (s *Scheduler) renewLeaseBeforeFlush(ctx context.Context) bool {
-	if s.lockLostError() != nil {
-		logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock was already lost")
-		return false
-	}
-	if s.dirLock == nil {
-		return true
-	}
-	s.lock.Lock()
-	lease := s.lease
-	s.lock.Unlock()
-	if lease == nil {
-		return true
-	}
-	if err := lease.renewNow(ctx); err != nil {
-		if lockGone(err) {
-			s.lockHeld.Store(false)
-			select {
-			case <-s.quit:
-			default:
-				lost := fmt.Errorf("%w: %v", ErrLockLost, err)
-				s.lockLost.CompareAndSwap(nil, &lost)
-			}
-			logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held", tag.Error(err))
-			return false
-		}
-		if errors.Is(err, context.DeadlineExceeded) || lease.expired() || s.lockLostError() != nil {
-			s.lockHeld.Store(false)
-			logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held", tag.Error(err))
-			return false
-		}
-		logger.Warn(ctx, "Failed to renew scheduler lock before planner flush", tag.Error(err))
-	}
-	if lease.expired() || s.lockLostError() != nil {
-		s.lockHeld.Store(false)
-		logger.Warn(ctx, "Skipping planner watermark flush: scheduler lock is no longer held")
-		return false
-	}
-	return true
-}
-
 // leaseExpired reports whether the scheduler must not dispatch, because another
 // instance may already be active. It catches a process that was paused long
-// enough to lose its lease and has not yet noticed.
+// enough to lose its lease and has not yet noticed, and one that abandoned
+// its lock and has not yet stopped.
 func (s *Scheduler) leaseExpired(ctx context.Context) bool {
 	if s.lockLostError() != nil {
 		return true
 	}
-	s.lock.Lock()
-	lease := s.lease
-	s.lock.Unlock()
-	if lease == nil || !lease.expired() {
+	if lease := s.lease.Load(); lease == nil || !lease.expired() {
 		return false
 	}
 	logger.Warn(ctx, "Skipping scheduler tick: scheduler lock lease expired")

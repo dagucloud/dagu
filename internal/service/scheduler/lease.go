@@ -39,17 +39,53 @@ func exitOnLostLock(cause error) {
 // on the same storage that caused the loss, so a watchdog ends the process if
 // it does not finish in time.
 func (s *Scheduler) selfFence(ctx context.Context, cause error) {
-	lost := fmt.Errorf("%w: %v", ErrLockLost, cause)
-	s.lockLost.Store(&lost)
+	lost := s.abandonLock(cause)
 	logger.Error(ctx, "Scheduler lock lost, self-fencing", tag.Error(cause))
-
-	// Clear lockHeld BEFORE calling Stop. This makes releaseDirLock skip Unlock,
-	// so a scheduler that just lost ownership cannot remove a replacement lock
-	// acquired by another process.
-	s.lockHeld.Store(false)
 
 	s.armFenceWatchdog(lost)
 	s.Stop(ctx)
+}
+
+// abandonLock records that the scheduler can no longer hold its lock and
+// returns the error Start then reports, which names the first cause
+// recorded. It clears lockHeld, so releaseDirLock skips Unlock: a scheduler
+// that lost ownership must not remove a replacement lock acquired by another
+// process, and Unlock can block on the storage that caused the loss.
+func (s *Scheduler) abandonLock(cause error) error {
+	lost := fmt.Errorf("%w: %v", ErrLockLost, cause)
+	if !s.lockLost.CompareAndSwap(nil, &lost) {
+		lost = *s.lockLost.Load()
+	}
+	s.lockHeld.Store(false)
+	return lost
+}
+
+// renewLeaseBeforeFlush renews the scheduler lock and reports whether the
+// planner may save its state. The planner asks before the saves that can
+// follow a stop, when nothing renews the lock any longer: another instance
+// may hold the lock by then, and the save would overwrite the state that
+// instance saved. A scheduler that finds its lock lost abandons it.
+func (s *Scheduler) renewLeaseBeforeFlush(ctx context.Context) bool {
+	if s.lockLostError() != nil {
+		return false
+	}
+	lease := s.lease.Load()
+	if lease == nil {
+		return true
+	}
+	err := lease.renewNow(ctx)
+	if err == nil {
+		return true
+	}
+	logger.Warn(ctx, "Scheduler lock is not held, planner state is not saved", tag.Error(err))
+	if s.stopping() {
+		// The stop may have released the lock itself, so Start reports no
+		// loss. A lock lost before the release is left unreleased.
+		s.lockHeld.Store(false)
+	} else {
+		s.abandonLock(err)
+	}
+	return false
 }
 
 // armFenceWatchdog ends the process if Start has not returned in time. Stop can
@@ -80,7 +116,9 @@ func (s *Scheduler) lockLostError() error {
 	return nil
 }
 
-func (s *Scheduler) leaseLostError() error {
+// lockOwnerLostError returns the loss of the lock the scheduler runs under,
+// if any: its own lock, or for a unit the lock of the scheduler it runs in.
+func (s *Scheduler) lockOwnerLostError() error {
 	if s.lockOwnerLost != nil {
 		return s.lockOwnerLost()
 	}
@@ -143,7 +181,7 @@ func startLockLease(ctx context.Context, lock dirlock.DirLock, staleThreshold ti
 			}
 		}()
 	}
-	return nil, fmt.Errorf("scheduler lock was not renewed within %s", lease.budget)
+	return nil, lease.notRenewed()
 }
 
 // confirm renews the lock until a renewal succeeds, and then counts the lease
@@ -191,52 +229,60 @@ func newLockLease(lock dirlock.DirLock, staleThreshold time.Duration, renewed ti
 	return lease
 }
 
+// renewedAt counts the lease from start, the start of a renewal that
+// succeeded. Renewals can overlap, so one that started earlier than the last
+// counted leaves the lease as it is.
 func (l *lockLease) renewedAt(start time.Time) {
 	expiry := start.Add(l.budget)
 	for {
-		cur := l.expiry.Load()
-		if cur != nil && !expiry.After(*cur) {
+		current := l.expiry.Load()
+		if current != nil && !expiry.After(*current) {
 			return
 		}
-		if l.expiry.CompareAndSwap(cur, &expiry) {
+		if l.expiry.CompareAndSwap(current, &expiry) {
 			return
 		}
 	}
 }
 
-// renewNow runs one lock renewal bounded by the lease budget (and ctx deadline)
-// so a stalled filesystem cannot block shutdown or startup cleanup forever.
-func (l *lockLease) renewNow(ctx context.Context) error {
-	wait := l.budget
-	if wait <= 0 {
-		wait = defaultLockStaleThreshold - maxLockHeartbeatInterval
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		if rem := time.Until(deadline); rem < wait {
-			wait = rem
-		}
-	}
-	if wait <= 0 {
-		return context.DeadlineExceeded
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
+// notRenewed is the error of a lease that ran out.
+func (l *lockLease) notRenewed() error {
+	return fmt.Errorf("scheduler lock was not renewed within %s", l.budget)
+}
 
-	done := make(chan error, 1)
+// renewNow renews the lock once, apart from the renewals of run, and returns
+// an error once the lock is lost or the lease has run out, as run does. A
+// renewal that fails otherwise leaves the lease as it was. It waits for the
+// renewal no longer than the lease lasts, since a slower one renews nothing,
+// and the end of ctx does not cut the renewal short: a stopping scheduler
+// renews under a context that has ended.
+func (l *lockLease) renewNow(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	start := time.Now()
+	// A renewal runs on its own goroutine, as in run.
+	renewed := make(chan error, 1)
 	go func() {
-		done <- l.lock.Heartbeat(ctx)
+		renewed <- l.lock.Heartbeat(ctx)
 	}()
+	timeout := time.NewTimer(l.budget)
+	defer timeout.Stop()
+
 	select {
-	case err := <-done:
-		if err != nil {
+	case err := <-renewed:
+		switch {
+		case err == nil:
+			l.renewedAt(start)
+		case lockGone(err):
 			return err
+		default:
+			logger.Warn(ctx, "Failed to renew scheduler lock", tag.Error(err))
 		}
-		l.renewedAt(start)
-		return nil
-	case <-timer.C:
-		return context.DeadlineExceeded
+	case <-timeout.C:
 	}
+	if l.expired() {
+		return l.notRenewed()
+	}
+	return nil
 }
 
 // expired reports whether the instance can no longer trust that it is active.
@@ -268,11 +314,12 @@ func (l *lockLease) run(ctx context.Context, done <-chan any) error {
 		case <-ctx.Done():
 			return nil
 		case <-deadline.C:
-			if rem := time.Until(*l.expiry.Load()); rem > 0 {
-				deadline.Reset(rem)
+			// renewNow may have renewed the lease since the timer was set.
+			if !l.expired() {
+				deadline.Reset(time.Until(*l.expiry.Load()))
 				continue
 			}
-			return fmt.Errorf("scheduler lock was not renewed within %s", l.budget)
+			return l.notRenewed()
 		case <-ticker.C:
 			if inFlight {
 				continue
