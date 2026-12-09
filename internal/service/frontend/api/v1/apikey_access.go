@@ -26,23 +26,13 @@ type apiKeyManager struct {
 	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
-	// projectsOn reports that the API surface of projects is on.
-	projectsOn bool
 	// projects holds the projects the caller can see, by ID.
 	projects map[string]projectaccess.Access
 }
 
-// apiKeyManager returns what the caller of an API key route manages. While
-// the API surface of projects is off, the caller must be an admin.
+// apiKeyManager returns what the caller of an API key route manages.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
-	if a.projectAccess == nil {
-		if err := a.requireAdmin(ctx); err != nil {
-			return nil, err
-		}
-		return &apiKeyManager{admin: true}, nil
-	}
-
-	manager := &apiKeyManager{projectsOn: true}
+	manager := &apiKeyManager{}
 	checkedUser, err := a.projectCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -127,7 +117,7 @@ func keepFallback(grants, current []auth.ProjectGrant) {
 // project delete holds while it removes the project's grants, so a grant
 // written after that removal cannot outlive the project.
 func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectGrant) error {
-	if len(grants) == 0 || a.projectAccess == nil {
+	if len(grants) == 0 {
 		return nil
 	}
 	registered, err := a.projectAccess.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -149,7 +139,7 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 }
 
 // toAPIKey converts key, naming each project of its grants that the caller
-// can see. Grants are left out while the API surface of projects is off.
+// can see.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
@@ -157,10 +147,9 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the project of each of grants that the caller can see.
-// It returns nil while the API surface of projects is off or when there are
-// no grants.
+// It returns nil when there are no grants.
 func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.ProjectGrants {
-	if m == nil || !m.projectsOn || len(projectGrants) == 0 {
+	if len(projectGrants) == 0 {
 		return nil
 	}
 	grants := make(api.ProjectGrants, 0, len(projectGrants))
