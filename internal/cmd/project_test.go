@@ -176,12 +176,16 @@ func TestProjectFlag(t *testing.T) {
 	}
 }
 
+// TestProjectFlagRefusedByServices checks that a command serving every
+// project refuses --project and leaves it out of its help.
 func TestProjectFlagRefusedByServices(t *testing.T) {
 	t.Parallel()
 	h := newProjectsHome(t)
 
 	for _, name := range []string{"server", "scheduler", "coordinator", "start-all", "worker"} {
-		_, err := NewContext(h.command(t, name, "weather"), nil)
+		command := h.command(t, name, "weather")
+		assert.NotContains(t, command.UsageString(), "--"+projectFlag.name, name)
+		_, err := NewContext(command, nil)
 		require.ErrorContains(t, err, "serves every project", name)
 	}
 }

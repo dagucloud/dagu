@@ -27,7 +27,6 @@ import (
 )
 
 // projectFlag addresses a project.
-// experimental.
 var projectFlag = commandLineFlag{
 	name:  "project",
 	usage: "Project to address (default: $DAGU_PROJECT, else the project of the current directory, else default)",
@@ -40,10 +39,16 @@ func checkProjectFlag(cmd *cobra.Command) error {
 	if flag == nil || !flag.Changed {
 		return nil
 	}
-	if servesProjects(cmd.Name()) || cmd.Name() == "worker" {
+	if refusesProjectFlag(cmd.Name()) {
 		return fmt.Errorf("dagu %s serves every project and takes no --project", cmd.Name())
 	}
 	return nil
+}
+
+// refusesProjectFlag reports whether the command cmdName serves every
+// project or runs on a worker, and so takes no --project.
+func refusesProjectFlag(cmdName string) bool {
+	return servesProjects(cmdName) || cmdName == "worker"
 }
 
 // addressedProject returns the project a command addresses: the one named

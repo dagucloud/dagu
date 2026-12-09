@@ -606,6 +606,9 @@ func initFlags(cmd *cobra.Command, additionalFlags ...commandLineFlag) {
 	for _, flag := range allFlags {
 		registerFlag(cmd, flag)
 	}
+	if refusesProjectFlag(cmd.Name()) {
+		_ = cmd.Flags().MarkHidden(projectFlag.name)
+	}
 }
 
 // registerFlag adds a single flag to the command and marks it required if needed.
