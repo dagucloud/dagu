@@ -1309,6 +1309,9 @@ the default project's state moves too.
   checks free space there. When there is not enough, it moves nothing and
   waits: the health endpoint names the path and the space it needs, and
   migration starts once there is room. The process does not exit.
+- The embedded engine of the root Go package has no projects and does not
+  migrate. It refuses a data directory whose migration has finished, since
+  a server would not see the runs it records there.
 - Downgrading after migration is not supported. Going back to v2 means
   restoring `<data_dir>` and the DAG directories from a backup taken before
   the upgrade.
