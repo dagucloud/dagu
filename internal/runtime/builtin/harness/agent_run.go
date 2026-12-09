@@ -468,7 +468,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		}()
 		go func() {
 			defer close(watched)
-			if bridgeUnreached(spool, exited) {
+			if bridgeUnreached(spool.Name(), exited) {
 				close(unreached)
 			}
 		}()

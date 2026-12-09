@@ -148,12 +148,18 @@ const (
 	initWatchInterval = 50 * time.Millisecond
 )
 
-// bridgeUnreached follows spool, the stdout of the running CLI, from its
-// start, and reports whether the first event system/init does not give the
-// server of the tool bridge the status connected. It returns false once
-// exited is closed, or after maxInitWatchBytes with no such event, and keeps
-// nothing but the line that it reads.
-func bridgeUnreached(spool *os.File, exited <-chan struct{}) bool {
+// bridgeUnreached follows the file at path, the stdout of the running CLI,
+// from its start, and reports whether the first event system/init does not
+// give the server of the tool bridge the status connected. It returns false
+// once exited is closed, or after maxInitWatchBytes with no such event, and
+// keeps nothing but the line that it reads. It reads through a handle of its
+// own, so it never moves the file position that the CLI writes at.
+func bridgeUnreached(path string, exited <-chan struct{}) bool {
+	spool, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = spool.Close() }()
 	tick := time.NewTicker(initWatchInterval)
 	defer tick.Stop()
 	buf := make([]byte, 32<<10)

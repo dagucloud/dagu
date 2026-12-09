@@ -84,10 +84,7 @@ func TestClaudeStreamInit(t *testing.T) {
 
 		spool := filepath.Join(t.TempDir(), "stdout")
 		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		file, err := os.Open(spool)
-		require.NoError(t, err)
-		assert.Equal(t, !connected, bridgeUnreached(file, nil), servers)
-		_ = file.Close()
+		assert.Equal(t, !connected, bridgeUnreached(spool, nil), servers)
 	}
 	assert.False(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).initSeen)
 }
@@ -105,10 +102,7 @@ func TestBridgeUnreachedNoInit(t *testing.T) {
 	} {
 		spool := filepath.Join(t.TempDir(), "stdout")
 		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
-		file, err := os.Open(spool)
-		require.NoError(t, err)
-		assert.False(t, bridgeUnreached(file, exited), name)
-		_ = file.Close()
+		assert.False(t, bridgeUnreached(spool, exited), name)
 	}
 }
 
