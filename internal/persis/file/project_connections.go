@@ -298,7 +298,7 @@ func notFound(err, missing error) error {
 // label. The notification connection, and the connections of a workspace
 // that projectOf names no project for, are left out. It is empty while
 // projects are off.
-func V2ConnectionDirs(ctx context.Context, cfg *config.Config, projectOf func(workspace string) (string, bool)) ([]V2StateDir, error) {
+func V2ConnectionDirs(cfg *config.Config, projectOf func(workspace string) (string, bool)) ([]V2StateDir, error) {
 	if !cfg.ProjectsEnabled {
 		return nil, nil
 	}

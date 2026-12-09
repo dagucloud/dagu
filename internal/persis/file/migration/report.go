@@ -257,7 +257,7 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	if report.Moves, err = stateMoves(cfg); err != nil {
 		return nil, err
 	}
-	if err := addConnectionMoves(ctx, cfg, plan, report); err != nil {
+	if err := addConnectionMoves(cfg, plan, report); err != nil {
 		return nil, err
 	}
 	if report.Projects, err = reportProjects(cfg, plan); err != nil {

@@ -32,7 +32,7 @@ func connectionsPlanner(cfg *config.Config) func(context.Context) ([]move, error
 				owners[p.MigratedFrom] = p.Name
 			}
 		}
-		dirs, err := connectionDirs(ctx, cfg, owners)
+		dirs, err := connectionDirs(cfg, owners)
 		if err != nil {
 			return nil, err
 		}
@@ -51,10 +51,10 @@ func connectionsPlanner(cfg *config.Config) func(context.Context) ([]move, error
 // addConnectionMoves adds to report the moves of the v2 directories of
 // connections into the projects that plan makes of the workspaces, and into
 // the default project.
-func addConnectionMoves(ctx context.Context, cfg *config.Config, plan workspacePlan, report *Report) error {
+func addConnectionMoves(cfg *config.Config, plan workspacePlan, report *Report) error {
 	owners := map[string]string{secret.GlobalWorkspace: project.DefaultName}
 	maps.Copy(owners, plan.names)
-	dirs, err := connectionDirs(ctx, cfg, owners)
+	dirs, err := connectionDirs(cfg, owners)
 	if err != nil {
 		return err
 	}
@@ -67,8 +67,8 @@ func addConnectionMoves(ctx context.Context, cfg *config.Config, plan workspaceP
 // connectionDirs returns the v2 directories of the connections of each
 // workspace of owners, paired with those of the project owners names for
 // it.
-func connectionDirs(ctx context.Context, cfg *config.Config, owners map[string]string) ([]persisfile.V2StateDir, error) {
-	return persisfile.V2ConnectionDirs(ctx, cfg, func(workspace string) (string, bool) {
+func connectionDirs(cfg *config.Config, owners map[string]string) ([]persisfile.V2StateDir, error) {
+	return persisfile.V2ConnectionDirs(cfg, func(workspace string) (string, bool) {
 		name, ok := owners[workspace]
 		return name, ok
 	})

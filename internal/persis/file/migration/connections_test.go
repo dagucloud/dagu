@@ -56,7 +56,7 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	require.NoError(t, err)
 
 	report := &Report{}
-	require.NoError(t, addConnectionMoves(ctx, cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
+	require.NoError(t, addConnectionMoves(cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
 	data := cfg.Paths.DataDir
 	assert.Contains(t, report.Moves, ReportMove{
 		From: filepath.Join(data, "connections", "ops"),
