@@ -117,6 +117,33 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 	return ctx
 }
 
+// childRunKey marks the context of a child run that an untrusted step starts.
+type childRunKey struct{}
+
+// ForChildRun returns ctx for a child run that an untrusted step starts, such
+// as a DAG tool of the tool bridge. The child run is trusted: its processes do
+// not get the rules of the untrusted step. An untrusted step of the child run
+// still cannot get isolation, because the parent step holds the restricted
+// user.
+func ForChildRun(ctx context.Context) context.Context {
+	if FromContext(ctx) == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, childRunKey{}, true)
+	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
+}
+
+// InChildRun reports whether ctx is in a child run that an untrusted step
+// started. Its trusted steps get the protections of a trusted step of a run
+// with an untrusted step.
+func InChildRun(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(childRunKey{}).(bool)
+	return on
+}
+
 // FromContext returns the untrusted step of ctx, or nil for a trusted step.
 func FromContext(ctx context.Context) *Step {
 	if ctx == nil {

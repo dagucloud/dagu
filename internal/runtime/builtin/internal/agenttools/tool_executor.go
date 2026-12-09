@@ -30,7 +30,14 @@ import (
 type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
+	// Failed is set when the call did not succeed: the result has an error, or
+	// the child run ended with a status other than success.
+	Failed bool
 }
+
+// failedRunText starts the content of a result when the child run of a tool
+// did not succeed.
+const failedRunText = "Tool execution failed with status: "
 
 // ToolExecutor handles the execution of tool calls by running DAGs.
 type ToolExecutor struct {
@@ -72,6 +79,7 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 		results = append(results, ToolCallResult{
 			Result: result,
 			SubRun: subRun,
+			Failed: result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
 		})
 	}
 
@@ -343,7 +351,7 @@ func formatToolResult(result *ir.RunStatus) string {
 
 	// Check if the DAG succeeded
 	if !result.Status.IsSuccess() {
-		return fmt.Sprintf("Tool execution failed with status: %s", result.Status.String())
+		return failedRunText + result.Status.String()
 	}
 
 	// If there are outputs, return them as JSON
