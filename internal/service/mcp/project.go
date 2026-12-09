@@ -337,10 +337,6 @@ var readProjectFields = map[string]any{
 		"type":        "boolean",
 		"description": "true reads the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item.",
 	},
-	readFieldWorkspace: map[string]any{
-		"type":        "string",
-		"description": "Not used: Wiki, DAG search, and connection targets take project instead.",
-	},
 }
 
 // changeProjectFields are the project properties of the change tool's
@@ -415,7 +411,8 @@ DAGs, runs, and Wiki pages belong to a project.
 - project: a project name, matched without regard to case. Defaults to default. A project you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, and workbook; dagu_change for every change type; dagu_execute for every action except add_worker.
 - library: true addresses the library DAGs that run in project, and their runs there, apart from the project's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without project search every project you can see, a few at a time, in project name order; each result names its project. With project, they search that project alone. A cursor continues only the search that made it.
-- workspace does not apply to connections or connection. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
+- No target takes workspace: name the project instead. A project owns its connections. A page of a v2 workspace in the default project is addressed by its path, such as ops/runbook.
+
 - Wiki URIs are dagu://wiki/{project} and dagu://wiki/{project}/{path}; dagu://wiki lists the default project's Wiki. DAG and run URIs name their project with ?project=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same project.
 - A DAG the project lacks is not found, and the error names the projects you can see that have a DAG of that name.
 `

@@ -183,19 +183,11 @@ export function getBreadcrumbItems(
   }
 
   if (segments[0] === 'connections') {
-    // A connection's name is unique only in its workspace.
-    const workspace = new URLSearchParams(search).get('workspace');
-    const query = workspace
-      ? `?workspace=${encodeURIComponent(workspace)}`
-      : '';
-    items.push({
-      label: t('navigation.connections'),
-      to: `/connections${query}`,
-    });
+    items.push({ label: t('navigation.connections'), to: '/connections' });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: `/connections/${segments[1]}${query}`,
+        to: `/connections/${segments[1]}`,
       });
     }
     return items;

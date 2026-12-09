@@ -711,7 +711,7 @@ func TestConnectionEventsTellChangeOnce(t *testing.T) {
 
 	mux, _ := countingTopics(t, TopicTypeConnectionAttention, "connectionattention:all")
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Project: "ops", Name: "work"}}}
 	run := runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")
 	var told int
 
@@ -741,7 +741,7 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	StartDAGRunEventInvalidation(ctx, "", service, mux, nil, nil, func() { told.Add(1) }, nil, 10*time.Millisecond)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Project: "ops", Name: "work"}}}
 	// The invalidator starts at the head of the store, so an event recorded
 	// before it bootstraps is not read; record until one is.
 	require.Eventually(t, func() bool {

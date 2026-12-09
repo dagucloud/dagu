@@ -105,7 +105,7 @@ func TestNotificationConnection(t *testing.T) {
 	created, err := create(admin, oauth2App.Id)
 	require.NoError(t, err)
 	assert.Equal(t, connection.NotificationName, created.Name)
-	assert.Empty(t, created.Workspace)
+	assert.Empty(t, created.Project)
 	assert.Equal(t, apigen.ConnectionStatusPending, created.Status)
 	_, err = create(admin, oauth2App.Id)
 	requireStatus(t, http.StatusConflict, err)

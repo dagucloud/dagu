@@ -24,7 +24,6 @@ type toolAuditMetadata struct {
 	Action       string
 	ResourceType string
 	ResourceID   string
-	Workspace    string
 	Attributes   map[string]any
 }
 
@@ -73,9 +72,6 @@ func withMCPToolSourceContext(
 	source := ensureMCPSourceContext(ctx)
 	source.MCPTool = tool
 	source.MCPAction = meta.Action
-	if meta.Workspace != "" {
-		source.ResolvedWorkspace = meta.Workspace
-	}
 	if req != nil {
 		applyMCPRequestMetadata(source, req.Session, req.Extra)
 	}
@@ -127,9 +123,6 @@ func (m toolAuditMetadata) auditDetails(tool string) map[string]any {
 		"mcp_action":    m.Action,
 		"resource_type": m.ResourceType,
 		"resource_id":   m.ResourceID,
-	}
-	if m.Workspace != "" {
-		details["workspace"] = m.Workspace
 	}
 	maps.Copy(details, m.Attributes)
 	return details
@@ -249,7 +242,6 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		Action:       "read",
 		ResourceType: target,
 		ResourceID:   resourceID,
-		Workspace:    input.Workspace,
 		Attributes:   attrs,
 	}
 }

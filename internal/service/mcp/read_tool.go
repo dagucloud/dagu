@@ -96,7 +96,6 @@ type readInput struct {
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
-	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace of the connections and connection targets: global (when omitted) or a workspace name; default is not accepted."`
 	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
@@ -155,10 +154,6 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			"query": {
 				"type": "string",
 				"description": "URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs (tail), step_log (tail, head, offset, limit, stream), foreach_items (parent, status, page, perPage), nodes (labels, inventory, name, page, perPage), and connections (page, perPage)."
-			},
-			"workspace": {
-				"type": "string",
-				"description": "Workspace of the connections and connection targets: global (when omitted) or a workspace name; default is not accepted."
 			},
 			"path": {
 				"type": "string",
@@ -425,11 +420,11 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 	case readTargetConnections:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.listConnections(ctx, input.Workspace, input.Query)
+			data, err = svc.listConnections(ctx, input.Query)
 		}
 	case readTargetConnection:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.getConnection(ctx, input.Name, input.Workspace)
+			data, err = svc.getConnection(ctx, input.Name)
 		}
 	default:
 		return nil, nil, unsupportedReadTargetError(input.Target)
@@ -468,9 +463,6 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		if input.BodyStepName != "" {
 			output["bodyStepName"] = input.BodyStepName
 		}
-	}
-	if input.Workspace != "" {
-		output["workspace"] = input.Workspace
 	}
 	if input.Path != "" {
 		output["path"] = input.Path
@@ -529,9 +521,13 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 	emptyTarget := false
 	for field, value := range fields {
 		if !isReadInputField(field) {
+			message := "Unknown field " + field + "."
+			if field == readFieldWorkspace {
+				message += " A project owns DAGs, Wiki pages, and connections: name it with project."
+			}
 			return readInput{}, &readToolError{
 				Code:    readErrorInvalidToolInput,
-				Message: "Unknown field " + field + ".",
+				Message: message,
 				Field:   field,
 			}
 		}
@@ -583,7 +579,6 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 			readFieldItem,
 			readFieldBodyStepName,
 			readFieldQuery,
-			readFieldWorkspace,
 			readFieldPath,
 			readFieldPassword,
 			readFieldSearch,
@@ -634,7 +629,6 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 		Item:         values[readFieldItem],
 		BodyStepName: values[readFieldBodyStepName],
 		Query:        values[readFieldQuery],
-		Workspace:    values[readFieldWorkspace],
 		Path:         values[readFieldPath],
 		Password:     values[readFieldPassword],
 		Search:       values[readFieldSearch],
@@ -660,7 +654,6 @@ func isReadInputField(field string) bool {
 		readFieldItem,
 		readFieldBodyStepName,
 		readFieldQuery,
-		readFieldWorkspace,
 		readFieldPath,
 		readFieldPassword,
 		readFieldSearch,
@@ -985,10 +978,6 @@ func validateReadProject(input *readInput) *readToolError {
 		}
 	case input.Target == readTargetDAGSearch:
 		input.acrossProjects = input.Project == "" && !input.Library
-	case input.Target == readTargetConnections || input.Target == readTargetConnection:
-		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while projects are on: a project owns its connections, so name it with project.")
-		}
 	}
 	return nil
 }
@@ -1030,11 +1019,8 @@ func validateTargetFields(input *readInput) *readToolError {
 	if input.BodyStepName != "" && input.Target != readTargetStepLog {
 		return invalidTargetField(input.Target, readFieldBodyStepName)
 	}
-	workspaceTarget := input.Target == readTargetConnections || input.Target == readTargetConnection
 	searchTarget := input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch
-	if input.Workspace != "" && !workspaceTarget {
-		return invalidTargetField(input.Target, readFieldWorkspace)
-	}
+
 	if input.Path != "" && input.Target != readTargetWikiPage && input.Target != readTargetWorkbook {
 		return invalidTargetField(input.Target, readFieldPath)
 	}

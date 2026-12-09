@@ -173,7 +173,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	add.ExpectStdoutNotContains(oauth2ClientSecret)
 
 	ctx := context.Background()
-	key := connection.Key{Workspace: project.DefaultName, Name: "work-api"}
+	key := connection.Key{Project: project.DefaultName, Name: "work-api"}
 	_, err := store.Update(ctx, key, func(c *connection.Connection) error {
 		c.AllowTokenExport = true
 		return nil
@@ -235,7 +235,7 @@ func TestOAuth2Import(t *testing.T) {
 	again.ExpectNonZeroExitCode()
 	again.ExpectStderrContains("another connection holds this refresh token")
 	again.ExpectStderrNotContains(refreshToken)
-	_, err := store.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "copy"})
+	_, err := store.Get(context.Background(), connection.Key{Project: project.DefaultName, Name: "copy"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 }
 
@@ -274,7 +274,7 @@ func serveHome(t *testing.T, home []string, store connection.Store, extra ...str
 // liveToken returns the access token that work-api holds.
 func liveToken(t *testing.T, store connection.Store) string {
 	t.Helper()
-	conn, err := store.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "work-api"})
+	conn, err := store.Get(context.Background(), connection.Key{Project: project.DefaultName, Name: "work-api"})
 	require.NoError(t, err)
 	st, err := store.TokenState(context.Background(), conn)
 	require.NoError(t, err)

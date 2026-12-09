@@ -240,7 +240,7 @@ func TestNotificationMonitor_DeliversConnectionEvents(t *testing.T) {
 	})
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
+	conn := []eventstore.ConnectionName{{Project: "ops", Name: "work-google"}}
 	broken := eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, eventstore.ConnectionChange{
 		Connections: conn,
 		Status:      "needs_reconnect",
@@ -323,7 +323,7 @@ func TestNotificationMonitor_ConnectionEventReplacesUndelivered(t *testing.T) {
 	})
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}
+	conn := []eventstore.ConnectionName{{Project: "ops", Name: "work"}}
 	require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
 		eventstore.TypeConnectionNeedsAttention,
 		eventstore.ConnectionChange{Connections: conn, Status: "needs_reconnect"}, time.Now())))

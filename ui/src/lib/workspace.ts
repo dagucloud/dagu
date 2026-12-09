@@ -20,29 +20,12 @@ export function isValidWorkspaceName(name: string): boolean {
   );
 }
 
-export function workspaceLabel(name: string): string | undefined {
-  const sanitized = sanitizeWorkspaceName(name);
-  if (!sanitized || !isValidWorkspaceName(sanitized)) {
-    return undefined;
-  }
-  return `${WORKSPACE_LABEL_PREFIX}${sanitized}`;
-}
-
 export function isWorkspaceLabel(label: string): boolean {
   return label.toLowerCase().startsWith(WORKSPACE_LABEL_PREFIX);
 }
 
 export function withoutWorkspaceLabels(labels: string[] = []): string[] {
   return labels.filter((label) => !isWorkspaceLabel(label));
-}
-
-export function withWorkspaceLabel(
-  labels: string[] = [],
-  workspaceName: string
-): string[] {
-  const label = workspaceLabel(workspaceName);
-  const filtered = withoutWorkspaceLabels(labels);
-  return label ? [...filtered, label] : filtered;
 }
 
 export function workspaceNameFromLabels(labels: string[] = []): string {

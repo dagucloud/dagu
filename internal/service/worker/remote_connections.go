@@ -153,10 +153,10 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 	}, conn, protocol, stepLog)
 }
 
-// CheckConnection asks the coordinator to check ref. The coordinator reads
-// the workspace from the run's DAG snapshot, which the workspace given here
-// also comes from. Under a coordinator that cannot check connections, the
-// check is skipped, and a step that uses ref fails when it asks for a token.
+// CheckConnection asks the coordinator to check ref in the project of the
+// run's attempt, which the project given here also names. Under a
+// coordinator that cannot check connections, the check is skipped, and a
+// step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
 	// The binding fails for a model connection that the coordinator does not
 	// relay, so the run ends before a step can use another credential.
@@ -169,7 +169,7 @@ func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref i
 }
 
 // Connections returns c: the coordinator resolves each name in the run's
-// workspace.
+// project.
 func (c *remoteConnections) Connections(string) runtime.Connections {
 	return c
 }
@@ -272,8 +272,8 @@ func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.Resolve
 }
 
 // bindingConnection returns the connection named name that binding
-// describes. Its workspace is left empty: the coordinator resolves the name
-// in the run's workspace.
+// describes. Its project is left empty: the coordinator resolves the name
+// in the run's project.
 func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *connection.Connection {
 	conn := &connection.Connection{
 		Name:             name,

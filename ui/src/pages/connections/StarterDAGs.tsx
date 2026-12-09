@@ -5,20 +5,14 @@ import { Button } from '@/components/ui/button';
 import { DAGNameInputModal } from '@/components/DAGNameInputModal';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { ensureWorkspaceLabelInDAGSpec } from '@/lib/dagSpec';
 import { FilePlus2 } from 'lucide-react';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import {
-  type Connection,
-  GLOBAL_WORKSPACE,
-  LOCAL_NODE,
-  useConnectionAccess,
-} from './shared';
+import { type Connection, LOCAL_NODE, useConnectionAccess } from './shared';
 
 /**
  * The starter DAGs that name a connection, each created as a DAG of the
- * connection's workspace, whose editor then opens. Shown to users who may
+ * connection's project, whose editor then opens. Shown to users who may
  * write DAGs there.
  */
 export function StarterDAGs({
@@ -29,7 +23,7 @@ export function StarterDAGs({
   const { ts } = useI18n();
   const client = useClient();
   const navigate = useNavigate();
-  const { canTest: canWrite } = useConnectionAccess(connection.workspace);
+  const { canTest: canWrite } = useConnectionAccess();
   const { data } = useQuery(
     '/connection-templates',
     canWrite
@@ -59,13 +53,7 @@ export function StarterDAGs({
     try {
       const { error: apiError } = await client.POST('/dags', {
         params: { query: { remoteNode: LOCAL_NODE } },
-        body: {
-          name,
-          spec:
-            connection.workspace === GLOBAL_WORKSPACE
-              ? spec
-              : ensureWorkspaceLabelInDAGSpec(spec, connection.workspace),
-        },
+        body: { name, spec },
       });
       if (apiError) {
         setError(apiError.message || ts('Could not create the DAG.'));

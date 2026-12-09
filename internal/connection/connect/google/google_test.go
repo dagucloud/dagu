@@ -351,11 +351,11 @@ func TestRemoveKeepsProjectGrant(t *testing.T) {
 			})
 			require.NoError(t, err)
 			other, err := f.store.Create(ctx, &connection.Connection{
-				Workspace: "ops",
-				Name:      "work-agent",
-				Provider:  connection.ProviderGoogle,
-				App:       app.ID,
-				Grant:     connection.GrantAuthorizationCode,
+				Project:  "ops",
+				Name:     "work-agent",
+				Provider: connection.ProviderGoogle,
+				App:      app.ID,
+				Grant:    connection.GrantAuthorizationCode,
 			})
 			require.NoError(t, err)
 			_, err = f.store.UpdateTokenState(ctx, other, func(st *connection.TokenState) error {
@@ -424,12 +424,12 @@ func newFixture(t *testing.T, agent bool, services ...connection.Service) *fixtu
 	})
 	require.NoError(t, err)
 	conn, err := s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderGoogle,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
-		Services:  services,
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderGoogle,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
+		Services: services,
 	})
 	require.NoError(t, err)
 

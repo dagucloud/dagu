@@ -186,16 +186,16 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 		connection.ProtocolOpenAIResponses: {BaseURL: provider.server.URL, Auth: connection.AuthXAPIKey},
 	}
 	for key, endpoints := range map[connection.Key]map[connection.Protocol]connection.ModelEndpoint{
-		{Workspace: project.DefaultName, Name: "anthropic-main"}: anthropic,
-		{Workspace: "eng", Name: "elsewhere"}:                    anthropic,
-		{Workspace: project.DefaultName, Name: "openai-team"}:    openAI,
-		{Workspace: project.DefaultName, Name: "mixed"}: {
+		{Project: project.DefaultName, Name: "anthropic-main"}: anthropic,
+		{Project: "eng", Name: "elsewhere"}:                    anthropic,
+		{Project: project.DefaultName, Name: "openai-team"}:    openAI,
+		{Project: project.DefaultName, Name: "mixed"}: {
 			connection.ProtocolAnthropicMessages: anthropic[connection.ProtocolAnthropicMessages],
 			connection.ProtocolOpenAIChat:        openAI[connection.ProtocolOpenAIChat],
 		},
 	} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Workspace: key.Workspace, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Project: key.Project, Name: key.Name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)
@@ -213,7 +213,7 @@ func newRelayRun(t *testing.T, opts relayOptions) *relayRun {
 	})
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+		Project: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

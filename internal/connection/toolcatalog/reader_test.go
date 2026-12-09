@@ -228,11 +228,11 @@ func newFixture(t *testing.T) *fixture {
 	})
 	require.NoError(t, err)
 	f.conn, err = s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderGoogle,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderGoogle,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessRead},
 			{Name: "calendar", Access: connection.AccessRead},

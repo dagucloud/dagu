@@ -705,7 +705,7 @@ func TestImport(t *testing.T) {
 			require.ErrorIs(t, err, connect.ErrTokenHeld, name)
 		}
 		assert.NotContains(t, err.Error(), refreshToken)
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 }
@@ -751,7 +751,7 @@ func TestImportSameName(t *testing.T) {
 func (f *fixture) importAs(t *testing.T, app, name, refreshToken string) (*connect.ImportResult, error) {
 	t.Helper()
 	conn := &connection.Connection{
-		Workspace: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
+		Project: "ops", Name: name, Provider: connection.ProviderOAuth2, App: app,
 		Grant: connection.GrantAuthorizationCode, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	}
 	precheck := func(ctx context.Context) error {
@@ -829,7 +829,7 @@ func (f *fixture) connection(t *testing.T, grant connection.Grant, appOpts ...fu
 	created, err := f.store.CreateApp(t.Context(), app)
 	require.NoError(t, err)
 	conn, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
+		Project: "ops", Name: "work-" + string(rune('a'+f.created)), Provider: connection.ProviderOAuth2,
 		App: created.ID, Grant: grant, Scopes: []string{"read", "write"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

@@ -17,9 +17,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 )
 
-// createModel creates the model connection that body describes in ws.
-func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
-	created, err := a.createModelConnection(ctx, ws, body)
+// createModel creates the model connection that body describes in project.
+func (a *API) createModel(ctx context.Context, project string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+	created, err := a.createModelConnection(ctx, project, body)
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +34,10 @@ func (a *API) createModel(ctx context.Context, ws string, body *api.CreateConnec
 }
 
 // createModelConnection creates the model connection that body describes in
-// ws, connected with its key, or with no key for the none grant. A
+// project, connected with its key, or with no key for the none grant. A
 // credential write that fails removes the record again, so no connection
 // is left without the key it was created with.
-func (a *API) createModelConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
+func (a *API) createModelConnection(ctx context.Context, project string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
 	if valueOf(body.Provider) != api.CreateConnectionRequestProviderModel {
 		return nil, badConnectionRequest("provider is given only as model; other connections take the provider of their app")
 	}
@@ -64,10 +64,10 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 		return nil, badConnectionRequest(err.Error())
 	}
 	conn := &connection.Connection{
-		Workspace: ws,
-		Name:      body.Name,
-		Provider:  connection.ProviderModel,
-		Grant:     grant,
+		Project:  project,
+		Name:     body.Name,
+		Provider: connection.ProviderModel,
+		Grant:    grant,
 		// The record refuses these fields, naming them.
 		Services:         connectionServices(body.Services),
 		Scopes:           valueOf(body.Scopes),
@@ -79,7 +79,7 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 			AllowedModels: valueOf(body.AllowedModels),
 		},
 	}
-	created, err := a.storeInWorkspace(ctx, ws, conn)
+	created, err := a.storeConnection(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -91,18 +91,6 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 		return nil, connectionWriteError("save the connection's key", err)
 	}
 	return updated, nil
-}
-
-// storeInWorkspace stores conn, a new connection of ws. Workspace deletes
-// and renames hold the write lock while they check for connections, so
-// none runs between the workspace check and the create.
-func (a *API) storeInWorkspace(ctx context.Context, ws string, conn *connection.Connection) (*connection.Connection, error) {
-	a.workspaceWikiMu.RLock()
-	defer a.workspaceWikiMu.RUnlock()
-	if err := a.requireWorkspaceExists(ctx, ws); err != nil {
-		return nil, err
-	}
-	return a.storeConnection(ctx, conn)
 }
 
 // updateModelConnection changes conn, a model connection: its key, its

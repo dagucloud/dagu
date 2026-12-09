@@ -21,7 +21,6 @@ import React, { useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ConnectionStatusBadge,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
@@ -54,14 +53,11 @@ export default function ConnectionsPage(): React.ReactElement {
 
 function ConnectionList(): React.ReactElement {
   const { t, ts } = useI18n();
-  // The page's project owns its connections, which the API lists under the
-  // global workspace.
-  const workspace = GLOBAL_WORKSPACE;
   const { data, error, isLoading, mutate } = useQuery('/connections', {
-    params: { query: { workspace, remoteNode: LOCAL_NODE } },
+    params: { query: { remoteNode: LOCAL_NODE } },
   });
   const connections = data?.connections ?? [];
-  const { canManage } = useConnectionAccess(workspace);
+  const { canManage } = useConnectionAccess();
   const [adding, setAdding] = useState(false);
 
   function message(text: string): React.ReactElement {
@@ -99,7 +95,6 @@ function ConnectionList(): React.ReactElement {
       </div>
       {canManage && (
         <NewConnectionDialog
-          workspace={workspace}
           existing={connections.map((connection) => connection.name)}
           open={adding}
           onClose={() => setAdding(false)}
@@ -135,7 +130,7 @@ function ConnectionList(): React.ReactElement {
                 <TableRow key={connection.name}>
                   <TableCell>
                     <Link
-                      to={connectionPath(connection.name, connection.workspace)}
+                      to={connectionPath(connection.name)}
                       className="font-medium text-primary hover:underline"
                     >
                       {connection.name}

@@ -31,13 +31,12 @@ import { OAuth2Settings } from './OAuth2Settings';
 import {
   type Connection,
   type ConnectionPageState,
+  CONNECTIONS_PATH,
   ConnectionStatusBadge,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
-  connectionsPath,
   useConnectionAccess,
 } from './shared';
 
@@ -65,14 +64,11 @@ export default function ConnectionPage(): React.ReactElement {
 
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
-  // The page's project owns its connections, which the API lists under the
-  // global workspace, so a workspace that an older link names is ignored.
-  const workspace = GLOBAL_WORKSPACE;
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
     params: {
       path: { name },
-      query: { workspace, remoteNode: LOCAL_NODE },
+      query: { remoteNode: LOCAL_NODE },
     },
   });
 
@@ -84,7 +80,7 @@ function ConnectionDetails(): React.ReactElement {
           title={ts('Connection not found')}
           description={ts('No connection {name} in this project.', { name })}
           action={{
-            to: connectionsPath(workspace),
+            to: CONNECTIONS_PATH,
             label: ts('Back to connections'),
           }}
         />
@@ -122,7 +118,7 @@ function ConnectionView({
   const client = useClient();
   const navigate = useNavigate();
   const { ts } = useI18n();
-  const { canTest, canManage } = useConnectionAccess(connection.workspace);
+  const { canTest, canManage } = useConnectionAccess();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -147,7 +143,7 @@ function ConnectionView({
   const [reconnects, setReconnects] = useState(0);
   const params = {
     path: { name: connection.name },
-    query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+    query: { remoteNode: LOCAL_NODE },
   };
   const connected = connection.status === ConnectionStatus.connected;
   const broken = connection.status === ConnectionStatus.broken;
@@ -209,7 +205,7 @@ function ConnectionView({
       );
       return;
     }
-    navigate(connectionsPath(connection.workspace));
+    navigate(CONNECTIONS_PATH);
   }
 
   return (
@@ -360,11 +356,7 @@ function ConnectionView({
       {canTest && connected && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
-          <ConnectionTools
-            key={reconnects}
-            name={connection.name}
-            workspace={connection.workspace}
-          />
+          <ConnectionTools key={reconnects} name={connection.name} />
         </section>
       )}
 
@@ -380,7 +372,7 @@ function ConnectionView({
           onReplaced={onChanged}
           onRemoved={() => {
             onGone();
-            navigate(connectionsPath(connection.workspace));
+            navigate(CONNECTIONS_PATH);
           }}
         />
       )}

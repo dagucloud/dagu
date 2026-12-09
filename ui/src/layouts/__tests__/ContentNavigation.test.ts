@@ -57,20 +57,13 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A connection's name is unique only in its workspace, so both crumbs
-  // keep it.
-  it('shows a connection by its name and workspace', () => {
+  it('shows a connection by its name', () => {
     expect(
-      getBreadcrumbItems(
-        '/connections/work-google',
-        undefined,
-        '?workspace=ops',
-        true
-      )
+      getBreadcrumbItems('/connections/work-google', undefined, '', true)
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Connections', to: '/connections?workspace=ops' },
-      { label: 'work-google', to: '/connections/work-google?workspace=ops' },
+      { label: 'Connections', to: '/connections' },
+      { label: 'work-google', to: '/connections/work-google' },
     ]);
   });
 

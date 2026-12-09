@@ -483,8 +483,7 @@ export const mainListItems = React.forwardRef<
     suppressActive: pinnedViewActive[item.to] ?? false,
   }));
   const attention = useConnectionAttention();
-  // The badge names each reason with its count. The link opens the first
-  // workspace, which holds a connection to reconnect when there is one.
+  // The badge names each reason with its count.
   const attentionReasons = (
     [
       {
@@ -504,7 +503,7 @@ export const mainListItems = React.forwardRef<
   > =
     attentionReasons.length > 0
       ? {
-          to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
+          to: CONNECTIONS_PATH,
           navKey: INTEGRATIONS_PATH,
           badge: {
             title: attentionReasons
@@ -518,7 +517,7 @@ export const mainListItems = React.forwardRef<
           },
         }
       : {};
-  // The notification connection belongs to no workspace, so the
+  // The notification connection belongs to no project, so the
   // Notifications item carries its badge and opens the page that manages it.
   const notificationTitle =
     attention.notificationConnection ===

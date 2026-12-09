@@ -49,7 +49,7 @@ func TestEditorConnectionIssues(t *testing.T) {
 			Resource: "https://mcp.example.com/mcp",
 		},
 	} {
-		conn.Workspace = project.DefaultName
+		conn.Project = project.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
@@ -208,7 +208,7 @@ func modelConnectionServer(t *testing.T) test.Server {
 			Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 		},
 	} {
-		conn.Workspace = project.DefaultName
+		conn.Project = project.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}

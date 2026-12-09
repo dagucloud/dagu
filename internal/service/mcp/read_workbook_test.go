@@ -39,7 +39,6 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 		{"wrong extension", readInput{Target: readTargetWorkbook, Path: "book.xls"}, readFieldPath},
 		{"name forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Name: "x"}, readFieldName},
 		{"query forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Query: "x"}, readFieldQuery},
-		{"workspace forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Workspace: "default"}, readFieldWorkspace},
 		{"path forbidden on dags", readInput{Target: readTargetDAGs, Path: "a.xlsx"}, readFieldPath},
 		{"password forbidden on dags", readInput{Target: readTargetDAGs, Password: "secret"}, readFieldPassword},
 	} {

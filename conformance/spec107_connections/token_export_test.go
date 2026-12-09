@@ -114,7 +114,7 @@ func addExportConnection(t *testing.T, store connection.Store, owner, tokenURL s
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: owner, Name: "work-api", Provider: connection.ProviderOAuth2,
+		Project: owner, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 		AllowTokenExport: allowExport,
 	})

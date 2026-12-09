@@ -76,7 +76,7 @@ No command prints the key. 'dagu connection rotate' replaces it.`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
 		connectionPresetFlag, connectionBaseURLFlag, connectionAuthFlag, connectionAllowedModelFlag,
-		connectionKeyStdinFlag, connectionNoKeyFlag, connectionWorkspaceFlag,
+		connectionKeyStdinFlag, connectionNoKeyFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := modelAddRequestOf(ctx, args)
 		if err != nil {

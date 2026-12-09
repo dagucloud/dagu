@@ -36,7 +36,7 @@ func TestCreateMCPConnection(t *testing.T) {
 			Name: name, App: &app.Id, Resource: new("https://MCP.example.com:443/mcp"), Services: []apigen.ConnectionServiceRequest{},
 		}
 		change(body)
-		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+		resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Body: body})
 		if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
 			return apigen.Connection{}, err
 		}
@@ -49,7 +49,7 @@ func TestCreateMCPConnection(t *testing.T) {
 	assert.Equal(t, "https://mcp.example.com/mcp", valueOf(conn.Resource))
 	assert.Equal(t, apigen.ConnectionStatusPending, conn.Status)
 	patched, err := f.api.UpdateConnection(manager, apigen.UpdateConnectionRequestObject{
-		Name: "tracker", Params: apigen.UpdateConnectionParams{Workspace: new("ops")},
+		Name: "tracker",
 		Body: &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"api.example.com"}},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.UpdateConnection200JSONResponse](patched, err))
@@ -89,20 +89,19 @@ func TestDeleteMCPConnectionDeletesItsClient(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
 
 	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
-		Params: apigen.CreateConnectionParams{Workspace: new("ops")},
 		Body: &apigen.CreateConnectionRequest{
 			Name: "other", App: &app.ID, Resource: new("https://mcp.example.com/mcp"), Services: []apigen.ConnectionServiceRequest{},
 		},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
 
-	del, err := f.api.DeleteConnection(f.admin(), apigen.DeleteConnectionRequestObject{Name: "tracker", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	del, err := f.api.DeleteConnection(f.admin(), apigen.DeleteConnectionRequestObject{Name: "tracker"})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](del, err))
 	_, err = f.store.GetApp(ctx, app.ID)
 	require.ErrorIs(t, err, connection.ErrAppNotFound)
