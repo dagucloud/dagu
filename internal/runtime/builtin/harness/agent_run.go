@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -47,8 +48,6 @@ const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
 	// of the CLI, next to the stdout log of the step.
 	agentStreamSuffix = ".stream.jsonl"
-	// claudeMCPConfig is the MCP config of an attempt with no MCP server.
-	claudeMCPConfig = `{"mcpServers":{}}`
 )
 
 // Reasons of a failed attempt of Spec 091, "Failure kinds".
@@ -179,15 +178,30 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
+	registry, err := a.bridgeCatalog(ctx)
+	if err != nil {
+		return err
+	}
+
 	cfg := a.configs[0]
 	conn, err := a.startModelConnection(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer conn.close(ctx)
-	masker := masking.NewValueMasker(append(secrets, conn.relay.Secret()))
+	secrets = append(secrets, conn.relay.Secret())
+	// The bridge, its listener and its child runs end with the attempt.
+	bridge, err := a.startBridge(ctx, registry, secrets)
+	if err != nil {
+		return err
+	}
+	if bridge != nil {
+		defer func() { _ = bridge.Close() }()
+		secrets = append(secrets, bridge.Secret())
+	}
+	masker := masking.NewValueMasker(secrets)
 
-	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx))
+	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx), bridge)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
@@ -219,7 +233,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	model, _ := cfg.flags["model"].(string)
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
-		tools:     run.CLI,
+		tools: run.CLI, bridgeRules: bridgeAllowRules(bridge),
 		mcpConfig: mcpConfig, agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
@@ -491,16 +505,21 @@ func endsWithLineEnd(file *os.File) (bool, error) {
 	return last[0] == '\n', nil
 }
 
-// writeMCPConfig writes the MCP config of an attempt, which has no server,
-// in a new folder of step that the CLI can read and cannot change. It
-// returns the path of the file with the func that removes the folder.
-func writeMCPConfig(step *untrusted.Step) (string, func() error, error) {
+// writeMCPConfig writes the MCP config of an attempt, with the server of
+// bridge when it is not nil, in a new folder of step that the CLI can read
+// and cannot change. It returns the path of the file with the func that
+// removes the folder.
+func writeMCPConfig(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error) {
+	config, err := claudeMCPConfig(bridge)
+	if err != nil {
+		return "", nil, err
+	}
 	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
 	if err != nil {
 		return "", nil, err
 	}
 	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, []byte(claudeMCPConfig), 0o400); err != nil {
+	if err := os.WriteFile(path, config, 0o400); err != nil {
 		_ = remove()
 		return "", nil, err
 	}

@@ -5,14 +5,18 @@ package harness
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -114,6 +118,138 @@ not json
 	assert.Contains(t, string(stream), `"result":"Looks good."`)
 	assert.True(t, strings.HasSuffix(string(stream), "\n"), "the stream of the attempt ends its last line")
 	assert.NotContains(t, string(stream), secret)
+}
+
+// toolDAGs loads the tool DAGs of a run by name.
+type toolDAGs map[string]*ir.DAG
+
+func (d toolDAGs) GetDAG(_ context.Context, name string) (*ir.DAG, error) {
+	if dag, ok := d[name]; ok {
+		return dag, nil
+	}
+	return nil, os.ErrNotExist
+}
+
+// toolRuns runs each child run of a tool call with the output answer, and
+// records its params.
+type toolRuns struct{ params chan string }
+
+func (toolRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
+
+func (r toolRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	r.params <- req.Params
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}}, nil
+}
+
+func (toolRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+	return nil, nil
+}
+
+func (toolRuns) Cancel(context.Context, executor.SubWorkflowCancelRequest) error { return nil }
+
+// bearerTransport adds the header Authorization to each request.
+type bearerTransport struct{ token string }
+
+func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// An attempt of a step with dags serves the DAG tools through the tool bridge
+// of Spec 091: the MCP config has the server dagu on 127.0.0.1 with the
+// secret of the attempt, each tool is the allow rule mcp__dagu__<name>, a call
+// runs the DAG as a child run and returns its outputs, and the step's logs,
+// stream file and outputs mask the secret. The config and the listener end
+// with the attempt.
+func TestAgentRunClaudeToolBridge(t *testing.T) {
+	t.Parallel()
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	run := newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{
+			Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
+				Params: map[string]ir.ToolParam{"TICKET": {Value: "t-42"}}}},
+			Builtin: &ir.BuiltinTools{Read: true},
+		},
+	}, nil,
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", Description: "Look up a ticket",
+			ParamDefs: []ir.ParamDef{{Name: "TICKET", Type: ir.ParamDefTypeString}},
+			YamlData:  []byte("name: lookup\nparams: [TICKET]\nsteps:\n  - run: echo $TICKET\n")}}),
+		runtime.WithRootDAGRun(ir.NewDAGRunRef("release", "run-1")))
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+	runs := toolRuns{params: make(chan string, 1)}
+	_, done := run.start(t, executor.WithSubWorkflowRunner(run.ctx, runs))
+
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	allowed := slices.Index(args, "--allowedTools")
+	require.GreaterOrEqual(t, allowed, 0)
+	assert.Equal(t, []string{"--tools", "Read", "--allowedTools", "Read", "mcp__dagu__lookup", "--strict-mcp-config"}, args[allowed-2:allowed+4])
+	mcpConfig := args[slices.Index(args, "--mcp-config")+1]
+	data, err := os.ReadFile(mcpConfig)
+	require.NoError(t, err)
+	var config struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(data, &config))
+	server := config.MCPServers["dagu"]
+	assert.Equal(t, "http", server.Type)
+	assert.True(t, strings.HasPrefix(server.URL, "http://127.0.0.1:"), server.URL)
+	secret, ok := strings.CutPrefix(server.Headers["Authorization"], "Bearer ")
+	require.True(t, ok)
+	require.Len(t, secret, 43, "32 random bytes")
+	assert.NotContains(t, strings.Join(args, " "), secret, "the secret is in no argument")
+	run.maskMu.Lock()
+	assert.Contains(t, run.masked, secret, "the step's logs mask the secret")
+	run.maskMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint: server.URL, HTTPClient: &http.Client{Transport: bearerTransport{token: secret}},
+		DisableStandaloneSSE: true, MaxRetries: -1,
+	}, nil)
+	require.NoError(t, err)
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
+	require.NoError(t, err)
+	require.Len(t, result.Content, 1)
+	assert.False(t, result.IsError)
+	assert.JSONEq(t, `{"answer":"42"}`, result.Content[0].(*mcpsdk.TextContent).Text)
+	assert.Equal(t, `{"TICKET":"t-42"}`, <-runs.params)
+	_ = session.Close()
+
+	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, map[string]any{"tool_calls": []string{"lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+	stream, err := os.ReadFile(stdoutLog + agentStreamSuffix)
+	require.NoError(t, err)
+	assert.NotContains(t, string(stream), secret)
+	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+	address := strings.TrimSuffix(strings.TrimPrefix(server.URL, "http://"), "/mcp")
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
+}
+
+// The CLI takes at most 64 characters for mcp__dagu__<name>, so a tool name of
+// 54 characters fails the step before its CLI starts, and Dagu does not cut it
+// (Spec 091, "Tool bridge").
+func TestAgentRunClaudeToolNameLimit(t *testing.T) {
+	t.Parallel()
+	name := strings.Repeat("a", 54)
+	run := newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "m", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: name, DAG: name}}},
+	}, nil, runtime.WithDAGLoader(toolDAGs{name: {Name: name, YamlData: []byte("steps:\n  - run: echo\n")}}))
+	err := run.exec.Run(run.ctx)
+	require.ErrorContains(t, err, `the tool "`+name+`" is too long for the tool bridge`)
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
 // A failed attempt fails the step with the exit code of its kind, writes the

@@ -30,7 +30,18 @@ import (
 type ToolCallResult struct {
 	Result ir.ToolResult
 	SubRun ir.SubDAGRun
+	// Failed is set when the call did not succeed: the result has an error, or
+	// the child run ended with a status other than success.
+	Failed bool
 }
+
+// failedRunText starts the content of a result when the child run of a tool
+// did not succeed.
+const failedRunText = "Tool execution failed with status: "
+
+// noOutputsText is the content of a result when the child run of a tool
+// succeeded and published no output.
+const noOutputsText = "Tool execution completed successfully"
 
 // ToolExecutor handles the execution of tool calls by running DAGs.
 type ToolExecutor struct {
@@ -44,6 +55,10 @@ type ToolExecutor struct {
 	// resultMaxBytes limits one tool result sent to the model. Zero means no
 	// limit.
 	resultMaxBytes int
+
+	// pinned makes each call run the definition of the catalog, not the DAG
+	// that the name of the tool resolves to at the call.
+	pinned bool
 }
 
 // NewToolExecutor creates a new ToolExecutor with the given registry.
@@ -61,6 +76,11 @@ func (e *ToolExecutor) SetResultLimit(maxBytes int) {
 	e.resultMaxBytes = maxBytes
 }
 
+// PinDefinitions makes each later call run the tool DAG that the catalog
+// checked, with the base config it had, even when the DAG or a base config
+// file changes after the catalog was built.
+func (e *ToolExecutor) PinDefinitions() { e.pinned = true }
+
 // ExecuteToolCalls executes multiple tool calls and returns the results.
 // Tool calls are executed sequentially to maintain consistency.
 // Each result includes both the tool result and sub-DAG run info for UI tracking.
@@ -72,6 +92,7 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 		results = append(results, ToolCallResult{
 			Result: result,
 			SubRun: subRun,
+			Failed: result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
 		})
 	}
 
@@ -150,7 +171,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 	runID := runtime.GenerateSubDAGRunID(ctx, params, true)
 
 	// Create SubDAGExecutor for this tool DAG
-	subDAGExec, err := executor.NewSubDAGExecutor(ctx, e.registry.dagNames[toolName])
+	subDAGExec, err := e.newSubDAGExecutor(ctx, toolName, dag)
 	if err != nil {
 		logger.Error(ctx, "Failed to create SubDAGExecutor", tag.Error(err))
 		return ir.ToolResult{
@@ -219,6 +240,30 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 		Name:       toolName,
 		Content:    content,
 	}, subRun
+}
+
+// noBaseConfig pins a definition that had no base config: an empty base,
+// which keeps the child run from reading a base config file.
+var noBaseConfig = []byte("{}\n")
+
+// newSubDAGExecutor returns the executor of the child run of a call of the tool
+// toolName, which runs dag.
+func (e *ToolExecutor) newSubDAGExecutor(ctx context.Context, toolName string, dag *ir.DAG) (*executor.SubDAGExecutor, error) {
+	if !e.pinned {
+		return executor.NewSubDAGExecutor(ctx, e.registry.dagNames[toolName])
+	}
+	if len(dag.YamlData) == 0 {
+		return nil, fmt.Errorf("tool DAG %q has no definition to run", dag.Name)
+	}
+	// The child run loads the checked text with its base config, and no
+	// file: its relative paths resolve against SourceFile, where the DAG was
+	// written.
+	pinned := dag.Clone()
+	pinned.Location = ""
+	if len(pinned.BaseConfigData) == 0 {
+		pinned.BaseConfigData = noBaseConfig
+	}
+	return executor.NewSubDAGExecutorForDAG(ctx, pinned)
 }
 
 // undeclaredArg returns the first argument, in name order, that is not an input
@@ -343,7 +388,7 @@ func formatToolResult(result *ir.RunStatus) string {
 
 	// Check if the DAG succeeded
 	if !result.Status.IsSuccess() {
-		return fmt.Sprintf("Tool execution failed with status: %s", result.Status.String())
+		return failedRunText + result.Status.String()
 	}
 
 	// If there are outputs, return them as JSON
@@ -361,5 +406,5 @@ func formatToolResult(result *ir.RunStatus) string {
 	}
 
 	// No outputs, return a simple success message
-	return "Tool execution completed successfully"
+	return noOutputsText
 }
