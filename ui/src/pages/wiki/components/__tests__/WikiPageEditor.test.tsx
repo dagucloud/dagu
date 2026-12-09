@@ -14,6 +14,7 @@ import { attachmentUploadName } from '../../lib/wiki-page-attachments';
 import WikiPageEditor from '../WikiPageEditor';
 
 const testState = vi.hoisted(() => ({
+  canWrite: true,
   page: {
     content: 'server content',
     title: 'Runbook',
@@ -75,8 +76,8 @@ vi.mock('@/components/ui/simple-toast', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => testState.canWrite,
+  useCanWriteForWorkspace: () => testState.canWrite,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -152,6 +153,7 @@ function renderEditor() {
 describe('WikiPageEditor', () => {
   beforeEach(() => {
     localStorage.clear();
+    testState.canWrite = true;
     testState.page = {
       content: 'server content',
       title: 'Runbook',
@@ -200,6 +202,20 @@ describe('WikiPageEditor', () => {
     );
     expect(localStorage.getItem('wiki-page-editor-mode')).toBe('preview');
     expect(localStorage.getItem('doc-editor-mode')).toBe('preview');
+  });
+
+  // A reader would otherwise see the raw Markdown of an editor they cannot use.
+  it('opens a page the user cannot edit in Preview', () => {
+    localStorage.setItem('wiki-page-editor-mode', 'edit');
+    testState.canWrite = false;
+
+    renderEditor();
+
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(localStorage.getItem('wiki-page-editor-mode')).toBe('edit');
   });
 
   it('does not restore a persisted draft after discarding a conflict', () => {

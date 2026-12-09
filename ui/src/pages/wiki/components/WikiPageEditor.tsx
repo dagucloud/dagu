@@ -157,13 +157,20 @@ function WikiPageEditor({
     serverContent,
   });
 
-  const [mode, setMode] = useState<'edit' | 'preview'>(() => {
+  const [preferredMode, setPreferredMode] = useState<'edit' | 'preview'>(() => {
     const stored = readMigratedLocalStorage(
       'wiki-page-editor-mode',
       'doc-editor-mode'
     );
     return stored === 'preview' ? 'preview' : 'edit';
   });
+  // A page the user cannot edit opens in Preview. Its toggle is not stored,
+  // so the stored mode stays the choice made while editing.
+  const [readOnlyMode, setReadOnlyMode] = useState<'edit' | 'preview'>(
+    'preview'
+  );
+  const mode = canEdit ? preferredMode : readOnlyMode;
+  const setMode = canEdit ? setPreferredMode : setReadOnlyMode;
   const [isSaving, setIsSaving] = useState(false);
 
   const scopedDraftKey = useMemo(
@@ -194,8 +201,8 @@ function WikiPageEditor({
 
   // Persist mode preference
   useEffect(() => {
-    writeLocalStorage('wiki-page-editor-mode', mode);
-  }, [mode]);
+    writeLocalStorage('wiki-page-editor-mode', preferredMode);
+  }, [preferredMode]);
 
   // Report content changes to parent for outline panel (debounced)
   const contentChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
