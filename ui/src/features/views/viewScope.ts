@@ -57,13 +57,27 @@ export function defaultViewOfScope<
   return defaults.find((view) => viewSavedInScope(view, scope)) ?? defaults[0];
 }
 
-function viewSavedInScope(view: ScopedView, scope: ViewScope): boolean {
+/**
+ * Returns the scope the view was saved with, which an edit of the view
+ * keeps whatever scope lists it.
+ */
+export function savedScopeOf(view: ScopedView): ViewScope {
   const workspaceScope =
     view.workspaceScope ||
     (view.workspace ? ViewWorkspaceScope.workspace : ViewWorkspaceScope.all);
+  return {
+    workspace:
+      workspaceScope === ViewWorkspaceScope.workspace
+        ? (view.workspace ?? '')
+        : '',
+    workspaceScope,
+  };
+}
+
+function viewSavedInScope(view: ScopedView, scope: ViewScope): boolean {
+  const saved = savedScopeOf(view);
   return (
-    workspaceScope === scope.workspaceScope &&
-    (scope.workspaceScope !== ViewWorkspaceScope.workspace ||
-      view.workspace === scope.workspace)
+    saved.workspaceScope === scope.workspaceScope &&
+    saved.workspace === scope.workspace
   );
 }

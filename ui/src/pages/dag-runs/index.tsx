@@ -50,6 +50,7 @@ import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
 import {
   defaultViewOfScope,
+  savedScopeOf,
   viewMatchesScope,
   viewScopeForSelection,
 } from '../../features/views/viewScope';
@@ -1174,7 +1175,7 @@ function DAGRuns() {
           filters,
           view.isDefault ?? false,
           view.pinned ?? false,
-          runViewScope
+          savedScopeOf(view)
         )
       );
       applyRunView(dagRunsFilterViewFromView(updated));
@@ -1204,7 +1205,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           viewId !== undefined,
           target.pinned ?? false,
-          runViewScope
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -1234,7 +1235,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
           pinned,
-          runViewScope
+          savedScopeOf(target)
         )
       );
     } catch (error) {
@@ -1264,7 +1265,7 @@ function DAGRuns() {
           dagRunsFilterSetFromView(target),
           target.isDefault ?? false,
           target.pinned ?? false,
-          runViewScope
+          savedScopeOf(target)
         )
       );
     } catch (error) {
