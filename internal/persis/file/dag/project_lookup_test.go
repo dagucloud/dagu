@@ -208,6 +208,25 @@ func TestProjectLookupRefusesOtherProjects(t *testing.T) {
 	assert.ErrorContains(t, err, `is in neither project "day-ahead" nor the library`)
 }
 
+// A caller whose file lies in a directory that belongs to no project, such
+// as a temporary directory, finds a DAG of that directory by name, as v2
+// does. A project's caller still reaches no such file.
+func TestProjectLookupCallerOutsideProjects(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	child := writeDAG(t, filepath.Join(outside, "child.yaml"))
+
+	store := l.store(project.DefaultName, WithSearchPaths([]string{outside, l.library}))
+	assert.Equal(t, sameAs(t, child), sourcePath(t, store, "child"))
+
+	weather := writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
+	store = l.store("weather", WithSearchPaths([]string{filepath.Dir(weather), l.library}))
+	_, err := store.Get(t.Context(), child)
+	assert.ErrorContains(t, err, `is in neither project "weather" nor the library`)
+}
+
 // The default project's DAG directory may hold the other DAG roots. Files
 // there belong to the innermost root, so the default project does not reach
 // by path a project's DAG, or a file in paths.projects_dir that no project

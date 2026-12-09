@@ -297,8 +297,9 @@ func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 	}
 	var err error
 	return slices.DeleteFunc(files, func(f testFileRef) bool {
-		owner, ownerErr := c.projectOf(projectFile(f.path))
-		err = errors.Join(err, ownerErr)
+		file, fileErr := c.projectFile(f.path)
+		owner, ownerErr := c.projectOf(file)
+		err = errors.Join(err, fileErr, ownerErr)
 		return !strings.EqualFold(owner, c.project.Name)
 	}), err
 }
