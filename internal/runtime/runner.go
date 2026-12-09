@@ -856,6 +856,9 @@ ExecRepeat: // repeat execution
 				_ = os.Remove(stagingPath)
 				stagingPath = ""
 			}
+			// An attempt has paths of its own, such as DAGU_OUTPUT_FILE, so the
+			// fields of the step resolve again.
+			node.resetForAttempt(declaredStep)
 			// Persist the new retry count; both calls accept a nil cont.
 			cont.retried()
 			if cont.reportDue() {

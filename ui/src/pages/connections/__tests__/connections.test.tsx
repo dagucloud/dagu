@@ -349,6 +349,10 @@ describe('Connections in a project', () => {
 
     expect(await screen.findByText('ops@example.com')).toBeVisible();
     expect(queries[0]).toEqual({ remoteNode: 'local' });
+    // The details name the project.
+    expect(screen.getByText('Project').nextElementSibling).toHaveTextContent(
+      'default'
+    );
   });
 });
 

@@ -17,7 +17,9 @@ import (
 // ANTHROPIC_API_KEY as its key. It prints the answer to stdout, and exits 1
 // when the answer is not 200. With --output-format stream-json, as an
 // agent.run step runs it, it prints the answer as the result message of a
-// stream instead, and adds a line to calls.txt.
+// stream instead, and adds a line to calls.txt. With --json-schema, the
+// stream also has a call of the tool Grep, and the result message has the
+// structured output {"verdict":"accept"}.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -83,11 +85,18 @@ func printResult(status int, text string) {
 	if status != http.StatusOK {
 		result["is_error"], result["api_error_status"] = true, status
 	}
+	typed := slices.Contains(os.Args, "--json-schema")
+	if typed {
+		result["structured_output"] = map[string]any{"verdict": "accept"}
+	}
 	line, err := json.Marshal(result)
 	if err != nil {
 		fail(err)
 	}
 	fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
+	if typed {
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep"}]}}`)
+	}
 	fmt.Println(string(line))
 	if status != http.StatusOK {
 		os.Exit(1)
