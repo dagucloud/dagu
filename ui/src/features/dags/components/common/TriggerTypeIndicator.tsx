@@ -12,6 +12,7 @@ export const triggerTypeLabels: Record<TriggerType, string> = {
   file: 'File',
   restart: 'Restart',
   backfill: 'Backfill',
+  a2a: 'A2A',
   unknown: 'Unknown',
 };
 

@@ -1358,6 +1358,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 
 	srv.setupSSERoute(ctx, r, apiV1BasePath)
 	srv.setupMCPRoute(ctx, r)
+	srv.setupA2ARoute(r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
 	handler := http.Handler(r)

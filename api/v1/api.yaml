@@ -9580,7 +9580,7 @@ paths:
             type: string
         - name: surface
           in: query
-          description: "Filter by accepted credential surface (e.g., mcp, rest_api)"
+          description: "Filter by accepted credential surface (e.g., mcp, rest_api, a2a)"
           required: false
           schema:
             type: string
@@ -20808,6 +20808,7 @@ components:
         - "file"
         - "restart"
         - "backfill"
+        - "a2a"
 
     RestartPolicy:
       type: string
@@ -25552,7 +25553,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25649,7 +25650,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25705,7 +25706,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
