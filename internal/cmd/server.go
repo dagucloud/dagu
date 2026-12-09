@@ -118,11 +118,8 @@ func newServer(
 
 // servedProjects returns the server options that let webhook requests
 // reach the projects whose stores cache holds, and the queue paths read the
-// queues every project shares. It returns none on a nil cache.
+// queues every project shares.
 func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend.ServerOption {
-	if cache == nil {
-		return nil
-	}
 	projects := frontendfile.NewWebhookProjects(c.Config, c.serverStores, projectregistry.New(c.Config.Paths.DataDir), cache)
 	opts := []frontend.ServerOption{frontend.WithAPIOption(apiv1.WithWebhookProjects(projects))}
 	if c.serverStores.QueueStore != nil {
@@ -132,14 +129,11 @@ func (c *Context) servedProjects(cache *persisfile.ProjectStoreCache) []frontend
 }
 
 // registerServer lists the server in the service registry, where the
-// projects that cache releases are recorded, so a project delete waits for
+// projects the server releases are recorded, so a project delete waits for
 // it. The returned func removes the entry once the server stops. A server
 // that is not registered would not hold off a project delete, so a failed
-// registration is an error. It does nothing on a nil cache.
-func (c *Context) registerServer(ctx context.Context, cache *persisfile.ProjectStoreCache) (unregister func(), err error) {
-	if cache == nil {
-		return func() {}, nil
-	}
+// registration is an error.
+func (c *Context) registerServer(ctx context.Context) (unregister func(), err error) {
 	registry := c.serverStores.ServiceRegistry
 	hostname, _ := os.Hostname()
 	host := serviceregistry.HostInfo{
@@ -284,7 +278,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	// never misses it.
 	projects := serviceCtx.newProjectStoreCache()
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
-	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}

@@ -257,9 +257,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	// Initialize all services using the signal-aware context
 	projects := serviceCtx.newProjectStoreCache()
-	if projects != nil {
-		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
-	}
+	serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, projects)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
@@ -317,7 +315,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}

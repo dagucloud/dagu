@@ -74,12 +74,9 @@ func (c *Context) newProjectStoreCache() *file.ProjectStoreCache {
 	)
 }
 
-// runProjectStores runs cache until ctx ends. It does nothing on a nil
-// cache.
+// runProjectStores runs cache until ctx ends.
 func runProjectStores(ctx context.Context, cache *file.ProjectStoreCache) {
-	if cache != nil {
-		go cache.Run(ctx)
-	}
+	go cache.Run(ctx)
 }
 
 // newPersistence gathers the stores that commands and services use from
