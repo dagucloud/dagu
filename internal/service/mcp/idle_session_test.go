@@ -26,10 +26,12 @@ func TestIdleSessionEnds(t *testing.T) {
 		idle = 100 * time.Millisecond
 	)
 	svc := &Service{
+		// No run is stored, so each poll fails; polling errors must not end
+		// the watcher.
+		api:               emptyRunsAPI(t),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
-		// No API answers here; polling errors must not end the watcher.
-		watchMaxErrors: math.MaxInt,
+		watchMaxErrors:    math.MaxInt,
 	}
 	svc.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: "dagu", Version: "v0.0.0"}, &mcpsdk.ServerOptions{
 		Capabilities:       &mcpsdk.ServerCapabilities{Resources: &mcpsdk.ResourceCapabilities{Subscribe: true}},

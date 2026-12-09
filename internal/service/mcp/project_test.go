@@ -79,14 +79,10 @@ func TestRunWatcherDropsEndedSessions(t *testing.T) {
 	t.Parallel()
 
 	const uri = "dagu://runs/etl/r1"
-	cfg := &config.Config{}
-	cfg.Paths.DataDir = t.TempDir()
-	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "dag-runs")
 	svc := &Service{
 		// No run r1 is stored, so each poll fails; polling errors must not
 		// end the watcher.
-		api: frontendapi.New(nil, persisfile.NewDAGRunRepository(cfg), nil, nil, runtime.Manager{}, cfg, nil, nil,
-			prometheus.NewRegistry(), nil, withDefaultProject(t)),
+		api:               emptyRunsAPI(t),
 		watchers:          make(map[string]*resourceWatcher),
 		watchPollInterval: 10 * time.Millisecond,
 		watchMaxErrors:    math.MaxInt,
@@ -166,6 +162,17 @@ func TestBackfillTakesProject(t *testing.T) {
 
 // withDefaultProject returns an option that makes an API serve the default
 // project of a registry of its own, as the API of every server does.
+// emptyRunsAPI returns an API of the default project whose run store holds
+// no run, so each read of a run fails.
+func emptyRunsAPI(t *testing.T) *frontendapi.API {
+	t.Helper()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
+	cfg.Paths.DAGRunsDir = filepath.Join(cfg.Paths.DataDir, "dag-runs")
+	return frontendapi.New(nil, persisfile.NewDAGRunRepository(cfg), nil, nil, runtime.Manager{}, cfg, nil, nil,
+		prometheus.NewRegistry(), nil, withDefaultProject(t))
+}
+
 func withDefaultProject(t *testing.T) frontendapi.APIOption {
 	t.Helper()
 	registry := projectregistry.New(t.TempDir())
