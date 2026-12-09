@@ -267,6 +267,36 @@ func TestA2AAuthentication(t *testing.T) {
 	env.server.Client().Post("/a2a/agents/hello", map[string]any{}).ExpectStatus(http.StatusUnauthorized).Send(t)
 	env.server.Client().Post("/a2a/agents/hello", map[string]any{}).WithBearerToken(legacy.secret).ExpectStatus(http.StatusUnauthorized).Send(t)
 
+	// Each refusal leaves the audit entry REST leaves for its own, marked as
+	// an A2A request, with the key when it was valid.
+	type denial struct{ action, reason, credential, keyID, path string }
+	var logs api.AuditLogsResponse
+	env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Unmarshal(t, &logs)
+	var denials []denial
+	for _, entry := range logs.Entries {
+		if deref(entry.Source) != "a2a" {
+			continue
+		}
+		assert.Equal(t, "a2a", deref(entry.Surface))
+		assert.Equal(t, "a2a_request", deref(entry.ResourceType))
+		assert.Equal(t, "denied", deref(entry.Result))
+		var details struct {
+			Reason string `json:"denial_reason"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(deref(entry.Details)), &details))
+		denials = append(denials, denial{entry.Action, details.Reason, deref(entry.CredentialType), deref(entry.CredentialId), deref(entry.ResourceId)})
+	}
+	rpcPath := "/a2a/agents/hello"
+	assert.ElementsMatch(t, []denial{
+		{"auth_request_denied", "missing_credentials", "none", "", card},
+		{"api_key_request_denied", "auth_failed", "api_key", "", card},
+		{"api_key_request_denied", "api_key_surface_denied", "api_key", legacy.id, card},
+		{"auth_request_denied", "auth_failed", "jwt", "", card},
+		{"auth_request_denied", "auth_failed", "basic", "", card},
+		{"auth_request_denied", "missing_credentials", "none", "", rpcPath},
+		{"api_key_request_denied", "api_key_surface_denied", "api_key", legacy.id, rpcPath},
+	}, denials)
+
 	var got struct {
 		Version             string `json:"version"`
 		SupportedInterfaces []struct {
@@ -449,6 +479,13 @@ func TestA2ARequestBodyLimit(t *testing.T) {
 }
 
 func bytesReader(b []byte) *bytes.Reader { return bytes.NewReader(b) }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
 
 func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {
 	env := newA2AEnv(t, true)

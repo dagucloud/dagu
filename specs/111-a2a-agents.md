@@ -104,6 +104,8 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 `SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
 
+A request refused with HTTP 401 records the entry REST records for its own refusals: `api_key_request_denied` (category `api_key`) when it presented an API key, else `auth_request_denied` (category `system`), with source `a2a`, resource type `a2a_request`, the request path, and the denial reason. A key that validated is named in the entry.
+
 ## Failure Answers
 
 | Case | Answer |
@@ -120,5 +122,5 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix, the task lifecycle against real runs, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
 - Pending: service-account key rotation (RFC 036) keeps task ownership.
