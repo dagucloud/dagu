@@ -184,7 +184,7 @@ Implemented so far:
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
-  `<public URL>/connections/<name>?workspace=<project>`, and
+  `<public URL>/connections/<name>?workspace=<workspace>`, and
   `<public URL>/connections/<name>?project=<project>` while projects are
   on, where the CLI command it offers without a public URL takes
   `--project` in place of `--workspace`. A channel that
@@ -1773,7 +1773,10 @@ dagu connection apps remove APP
 ### User Interface
 
 - A Connections page lists each connection the user can see in the current
-  project, with its name, provider, account, and status.
+  project, with its name, provider, account, and status. While projects
+  are on, the Connections page and the connection page read the page's
+  project, offer no workspace, and ignore a `workspace` an older link
+  names.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
 - The New connection gallery shows one tile per provider that
