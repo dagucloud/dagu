@@ -879,6 +879,12 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 			delete(state.Items, itemID)
 			continue
 		}
+		if itemState.Kind == SyncItemKindDAG && s.inA2ADir(itemID) {
+			// The DAG stopped being a sync item when the publishing
+			// directory took its folder. Its local copy is left as it is.
+			delete(state.Items, itemID)
+			continue
+		}
 		if itemState.Status == StatusMissing {
 			delete(state.Items, itemID)
 			continue
