@@ -206,6 +206,11 @@ func StartDAGRunEventInvalidation(
 					if changed != nil {
 						changed(nil)
 					}
+					// A connection event before the cursor was never read,
+					// so counts read before it are read again.
+					if connectionsChanged != nil {
+						connectionsChanged()
+					}
 					// A topic that read its snapshot before the cursor
 					// started may have missed an event, so each reads again.
 					wakes.wakeAll()

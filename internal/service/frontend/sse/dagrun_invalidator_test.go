@@ -795,6 +795,26 @@ func TestLateCursorWakesRunTopics(t *testing.T) {
 	require.Eventually(t, func() bool { return refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
 }
 
+// A project's watch starts at the head of its event store, so a connection
+// event recorded while no stream watched is never read; the counts read
+// before the watch are read again once its cursor starts.
+func TestLateCursorTellsConnectionChange(t *testing.T) {
+	t.Parallel()
+
+	mux, _ := countingTopics(t, TopicTypeConnectionAttention)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	var told atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "id-a", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, func() { told.Add(1) }, nil, time.Hour)
+	require.Zero(t, told.Load())
+
+	close(release)
+	require.Eventually(t, func() bool { return told.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+}
+
 // slowHeadStore is an event store whose head is read once release closes,
 // or never when it is nil.
 type slowHeadStore struct {
