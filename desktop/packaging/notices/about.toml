@@ -1,0 +1,32 @@
+# The cargo-about configuration of the Rust part of the third-party notices
+# (generate.sh).
+
+# The licenses that the crates may use (LICENSING.md, Dependencies), in the
+# order that picks one of a crate's alternatives: MIT first, since its text
+# carries the crate's copyright notice. A crate whose license expression
+# they cannot satisfy fails the notices.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+# The release targets of Dagu Desktop.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+# Build scripts and tests do not ship.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Dagu Desktop itself, which is unpublished.
+private = { ignore = true }

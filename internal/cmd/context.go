@@ -73,9 +73,9 @@ type Context struct {
 	// storeOptions opens every project's stores with the process's caches.
 	storeOptions file.ProjectStoreOptions
 	event        *eventstore.Service
-	// connectionEvents records connection status changes, which are
-	// server-wide, in the default project's store, where the server reads
-	// them. It is nil when that store is off or cannot open.
+	// connectionEvents records the server-wide connection status changes
+	// in the default project's store, where the server reads them (see
+	// connectionEventsOf). It is nil when that store is off or cannot open.
 	connectionEvents *eventstore.Service
 	// runPlaced is set for a run that a Dagu process launched after it
 	// placed the run on this host (runenv.EnvKeyRunPlaced).
@@ -385,7 +385,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	// Before any store opens v2 state. Worker commands open none.
 	workerCommand := isWorkerCommand(commandName)
 	if !workerCommand {
-		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, report: launch.report}); err != nil {
+		if err := migrateState(startCtx, cmd.Name(), scope, cfg, migrationServer{instance: instance, hold: profile, records: records, report: launch.report}); err != nil {
 			return nil, startError(startCtx, err)
 		}
 	}

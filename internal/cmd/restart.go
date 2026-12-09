@@ -311,6 +311,7 @@ func executeDAGWithRunID(
 			ScheduleWindow:           opts.scheduleWindow,
 			Dates:                    opts.dates,
 			ArtifactDir:              artifactDir,
+			SkillsDir:                ctx.projectSkillsDir(),
 			DAGRunLogDir:             ctx.projectPaths().LogDir,
 			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		})

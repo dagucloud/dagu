@@ -45,6 +45,8 @@ func processPrivileges() (privileges, error) { return privileges{}, errNeedsLinu
 // CheckExecutable fails: the restricted user exists on Linux only.
 func CheckExecutable(string, config.UntrustedConfig) error { return errNeedsLinux }
 
+func (*isolation) shareReadOnlyTree(context.Context, string) error { return errNeedsLinux }
+
 func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 
 func (*isolation) readOnlyDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }

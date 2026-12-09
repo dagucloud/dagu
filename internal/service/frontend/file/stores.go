@@ -43,6 +43,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -364,6 +365,29 @@ func initEncryptedStores(
 	}
 }
 
+// connectionEventsOf returns the service that receives the status changes
+// of the connections that owner holds. While projects are on, those of a
+// project other than the default one go to that project's store, where
+// its notification monitor sends them through its routes. The rest, and
+// the changes of apps and of the notification connection, go to server,
+// the default project's.
+func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
+	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+		return server
+	}
+	paths, err := persisfile.ProjectStorePaths(cfg, owner)
+	if err != nil {
+		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	store, err := fileeventstore.New(paths.EventStoreDir)
+	if err != nil {
+		slog.Default().Warn("Failed to open the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	return eventstore.New(store)
+}
+
 // newConnectEngine returns the server's connection store and an engine
 // that runs connect sessions over it and reports to events. Providers
 // register as they are added. It sets the process's one tool catalog
@@ -381,9 +405,12 @@ func newConnectEngine(
 	if err != nil {
 		return nil, nil, err
 	}
+	serverEvents := stores.Event
 	recorder := statusevent.New(statusevent.Config{
-		Store:  func() (connection.Store, error) { return connections, nil },
-		Events: stores.Event,
+		Store: func() (connection.Store, error) { return connections, nil },
+		Events: func(owner string) *eventstore.Service {
+			return connectionEventsOf(cfg, serverEvents, owner)
+		},
 		Audit:  auditOpener(stores.Audit),
 		Source: eventstore.Source{Service: eventstore.SourceServiceServer},
 	})

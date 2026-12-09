@@ -310,7 +310,7 @@ describe('ConnectionsPage', () => {
 /** Projects on, with the user a manager of the selected project. */
 const PROJECTS_ON = {
   enabled: true,
-  projects: [{ name: 'default', role: UserRole.manager }],
+  projects: [{ name: 'default', displayName: 'Main', role: UserRole.manager }],
   loaded: true,
   error: null,
   project: 'default',
@@ -338,7 +338,7 @@ describe('Connections in a project', () => {
       .setup()
       .click(screen.getByRole('button', { name: 'New connection' }));
     expect(
-      await screen.findByText('The connection belongs to project default.')
+      await screen.findByText('The connection belongs to project Main.')
     ).toBeVisible();
   });
 
@@ -355,6 +355,10 @@ describe('Connections in a project', () => {
     expect(await screen.findByText('ops@example.com')).toBeVisible();
     expect(queries[0]).toEqual({ workspace: 'global', remoteNode: 'local' });
     expect(screen.queryByText('Workspace')).toBeNull();
+    // The details name the project by its display name.
+    expect(screen.getByText('Project').nextElementSibling).toHaveTextContent(
+      'Main'
+    );
   });
 });
 

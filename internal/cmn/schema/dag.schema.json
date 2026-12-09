@@ -10596,6 +10596,13 @@
         { "required": ["path"] },
         { "not": { "anyOf": [{ "required": ["type"] }, { "required": ["path"] }] } }
       ],
+      "if": { "required": ["display"] },
+      "then": {
+        "properties": {
+          "type": { "const": "string" }
+        },
+        "not": { "required": ["path"] }
+      },
       "properties": {
         "name": {
           "type": "string",
@@ -10607,6 +10614,11 @@
           "enum": ["string", "json"],
           "default": "string",
           "description": "Output value type. JSON outputs must contain valid JSON text."
+        },
+        "display": {
+          "type": "string",
+          "enum": ["link"],
+          "description": "Optional presentation hint for string value outputs. A complete, unmasked HTTP(S) URL can be displayed as a link."
         },
         "path": {
           "type": "string",

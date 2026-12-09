@@ -8033,7 +8033,7 @@ export interface components {
          * @example 20240101_120000
          */
         DAGRunCreateId: string;
-        /** @description Response object for the health check endpoint */
+        /** @description Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them */
         HealthResponse: {
             /**
              * @description Overall health status of the server
@@ -8720,6 +8720,8 @@ export interface components {
         StepOutputValue: {
             name: string;
             value: string;
+            /** @description True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation. */
+            link?: boolean;
             /** @description True when the value was cut. */
             truncated: boolean;
             /** @description Size of the value in bytes before the cut. */
@@ -9558,6 +9560,11 @@ export interface components {
              * @enum {string}
              */
             type?: StepOutputDeclarationType;
+            /**
+             * @description Optional presentation hint for string value outputs only, not JSON or path outputs.
+             * @enum {string}
+             */
+            display?: StepOutputDeclarationDisplay;
             /** @description Regular-file path published atomically by a build step */
             path?: string;
         };
@@ -34852,6 +34859,9 @@ export enum AgentInteractionStatus {
 export enum StepOutputDeclarationType {
     string = "string",
     json = "json"
+}
+export enum StepOutputDeclarationDisplay {
+    link = "link"
 }
 export enum WikiPageTreeNodeResponseType {
     file = "file",

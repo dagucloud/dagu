@@ -78,17 +78,19 @@ func TestOpenRuntimeFolderNotPrivate(t *testing.T) {
 }
 
 // A Desktop folder that group or others can write is refused, since they
-// could replace the runtime folder.
+// could replace the runtime folder, also by a process that creates none.
 func TestOpenRuntimeFolderSharedDesktopFolder(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the access list of a Windows folder is set in a test of its own")
 	}
 	folder := useFolder(t)
 	require.NoError(t, os.Chmod(folder, 0o770))
+	notPrivate := "Runtime folder " + filepath.Join(folder, "run") + " must be private to this account"
 
 	_, err := OpenRuntimeFolder()
-
-	require.EqualError(t, err, "Runtime folder "+filepath.Join(folder, "run")+" must be private to this account")
+	require.EqualError(t, err, notPrivate)
+	_, err = OpenExistingRuntimeFolder()
+	require.EqualError(t, err, notPrivate)
 }
 
 // A runtime folder that is a link is refused, even to a private folder: the

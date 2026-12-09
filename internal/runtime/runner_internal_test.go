@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	gort "runtime"
@@ -18,9 +19,11 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1364,4 +1367,58 @@ func TestFailRepeatLimitGracefulStop(t *testing.T) {
 	require.Nil(t, ctx.Err())
 	assert.Equal(t, ir.NodeSucceeded, node.State().Status,
 		"a graceful stop must be left to the abort outcome")
+}
+
+// argsRecorder is an executor that records the arguments of each execution
+// and fails the first one.
+type argsRecorder struct {
+	args     []string
+	attempts *[][]string
+}
+
+func (*argsRecorder) SetStdout(io.Writer) {}
+
+func (*argsRecorder) SetStderr(io.Writer) {}
+
+func (*argsRecorder) Kill(os.Signal) error { return nil }
+
+func (e *argsRecorder) Run(context.Context) error {
+	*e.attempts = append(*e.attempts, e.args)
+	if len(*e.attempts) == 1 {
+		return errors.New("transient failure")
+	}
+	return nil
+}
+
+// Each attempt has paths of its own, such as DAGU_OUTPUT_FILE, which the
+// attempt removes at its end. A retry resolves the arguments again, so that
+// they name the paths of the new attempt.
+func TestRetryResolvesArgsAgain(t *testing.T) {
+	t.Parallel()
+
+	var attempts [][]string
+	executorType := "test-args-recorder"
+	runtimeexec.RegisterExecutor(executorType, func(_ context.Context, step ir.Step) (runtimeexec.Executor, error) {
+		return &argsRecorder{args: step.Commands[0].Args, attempts: &attempts}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	step := ir.Step{
+		Name:           "publish",
+		Commands:       []ir.CommandEntry{{Command: "publish", Args: []string{"${" + runenv.EnvKeyDAGUOutputFile + "}"}}},
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+		RetryPolicy:    ir.RetryPolicy{Limit: 1, Interval: time.Millisecond},
+	}
+	plan, err := NewPlan(step)
+	require.NoError(t, err)
+	logDir := t.TempDir()
+	ctx := NewContext(context.Background(), &ir.DAG{Name: "retry", Steps: []ir.Step{step}}, "run-1", filepath.Join(logDir, "run.log"))
+
+	require.NoError(t, New(&Config{LogDir: logDir}).Run(ctx, plan, nil))
+
+	require.Len(t, attempts, 2)
+	require.Len(t, attempts[0], 1)
+	require.Len(t, attempts[1], 1)
+	assert.NotEmpty(t, attempts[1][0])
+	assert.NotEqual(t, attempts[0][0], attempts[1][0])
 }

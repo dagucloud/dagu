@@ -91,9 +91,17 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
+	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// from which an agent.run step mounts its skills. It is empty when the
+	// run has none.
+	SkillsDir string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// WebhookPayloadFile is the file with the request body of a webhook run
+	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
+	// it.
+	WebhookPayloadFile string
 	// HasUntrustedStep reports whether a step of DAG is untrusted.
 	HasUntrustedStep bool
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
@@ -270,6 +278,7 @@ type contextOptions struct {
 	profileSelected    []string
 	profileSelectedSec []string
 	workDir            string
+	webhookPayloadFile string
 	artifactDir        string
 	// wikiDir is the wiki directory of the run's project, or empty for the
 	// configured one.
@@ -619,6 +628,13 @@ func WithModelGateway(gateway ModelGateway) ContextOption {
 	}
 }
 
+// WithSkillsDir sets the skills directory of the run's project.
+func WithSkillsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillsDir = dir
+	}
+}
+
 // WithNoReuse records that manifest hits are disabled for the run.
 func WithNoReuse(disabled bool) ContextOption {
 	return func(o *contextOptions) {
@@ -662,6 +678,14 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithWebhookPayloadFile sets the file with the request body of a webhook
+// run, which the steps read through WEBHOOK_PAYLOAD_FILE.
+func WithWebhookPayloadFile(path string) ContextOption {
+	return func(o *contextOptions) {
+		o.webhookPayloadFile = path
+	}
+}
+
 // WithArtifactDir sets the per-DAG-run artifacts directory path.
 func WithArtifactDir(dir string) ContextOption {
 	return func(o *contextOptions) {
@@ -699,6 +723,9 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	if options.webhookPayloadFile != "" {
+		selectedEnvs[runenv.EnvKeyWebhookPayloadFile] = options.webhookPayloadFile
+	}
 	// Mixed toolsets carry a separate complete environment for skill steps.
 	// Consume its transport keys here; they must never reach subprocesses.
 	for key, value := range selectedEnvs {
@@ -797,6 +824,7 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
+	options.WebhookPayloadFile = options.webhookPayloadFile
 	options.HasUntrustedStep = hasUntrustedStep
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()

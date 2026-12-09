@@ -6,6 +6,7 @@ import { JsonValue } from '@/features/visual-editor/references/JsonValue';
 import { formatOutputSize } from '@/features/visual-editor/run/stepRunInfo';
 import { useI18n } from '@/i18n/I18nProvider';
 import { toneClasses } from '@/lib/statusPalette';
+import { stepOutputHref } from './stepOutputHref';
 
 type OutputValue = components['schemas']['StepOutputValue'];
 
@@ -26,7 +27,7 @@ function OutputRow({ value, prefix }: { value: OutputValue; prefix?: string }) {
           </span>
         )}
       </div>
-      <JsonValue value={value.value} />
+      <JsonValue value={value.value} href={stepOutputHref(value)} />
     </li>
   );
 }

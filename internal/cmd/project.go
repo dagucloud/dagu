@@ -438,11 +438,22 @@ func (c *Context) projectPaths() config.ProjectPaths {
 // projectLoadOptions returns the options that load a DAG of the addressed
 // project: its base config and its DAG directory.
 func (c *Context) projectLoadOptions() []spec.LoadOption {
-	dagsDir := c.Config.Paths.DAGsDir
+	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(c.projectDAGsDir()))
+}
+
+// projectDAGsDir returns the DAG directory from which the addressed project
+// loads its DAGs.
+func (c *Context) projectDAGsDir() string {
 	if c.projectStores != nil {
-		dagsDir = c.projectStores.Paths.DAGsDir
+		return c.projectStores.Paths.DAGsDir
 	}
-	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(dagsDir))
+	return c.Config.Paths.DAGsDir
+}
+
+// projectSkillsDir returns the skills directory from which a load of the
+// addressed project reads the skills of a DAG (Spec 096, "Terms").
+func (c *Context) projectSkillsDir() string {
+	return filepath.Join(c.projectDAGsDir(), spec.SkillsDirName)
 }
 
 // projectBaseConfigOptions returns the options that apply the addressed

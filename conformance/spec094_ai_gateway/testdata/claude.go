@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -19,7 +21,9 @@ import (
 // agent.run step runs it, it prints the answer as the result message of a
 // stream instead, and adds a line to calls.txt. With --json-schema, the
 // stream also has a call of the tool Grep, and the result message has the
-// structured output {"verdict":"accept"}.
+// structured output {"verdict":"accept"}. With --add-dir, it lists the files
+// of the skills below that directory in mounted.txt, and copies the SKILL.md
+// of each skill to mounted-<name>.md.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -44,6 +48,11 @@ func main() {
 		fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", os.Getenv("ANTHROPIC_API_KEY"))
+	for i, arg := range os.Args {
+		if arg == "--add-dir" && i+1 < len(os.Args) {
+			readSkills(os.Args[i+1])
+		}
+	}
 
 	model := ""
 	for i, arg := range os.Args {
@@ -100,6 +109,39 @@ func printResult(status int, text string) {
 	fmt.Println(string(line))
 	if status != http.StatusOK {
 		os.Exit(1)
+	}
+}
+
+// readSkills reads the skills that dir, the agent directory, holds.
+func readSkills(dir string) {
+	root := filepath.Join(dir, ".claude", "skills")
+	var files []string
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		files = append(files, filepath.ToSlash(rel))
+		return err
+	})
+	if err != nil {
+		fail(err)
+	}
+	if err := os.WriteFile("mounted.txt", []byte(strings.Join(files, "\n")+"\n"), 0o600); err != nil {
+		fail(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		fail(err)
+	}
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(root, entry.Name(), "SKILL.md"))
+		if err == nil {
+			err = os.WriteFile("mounted-"+entry.Name()+".md", data, 0o600)
+		}
+		if err != nil {
+			fail(err)
+		}
 	}
 }
 

@@ -1417,7 +1417,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	srv.startLocalSocket(ctx)
 	var webURL string
 	if srv.listener != nil {
-		webURL = localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
 	}
 	metrics.StartUptime(ctx)
 	if srv.listener != nil {
@@ -1462,9 +1462,9 @@ func (srv *Server) listen(addr string) error {
 	return nil
 }
 
-// localURL returns the URL that opens the web UI from this host for a server
+// LocalURL returns the URL that opens the web UI from this host for a server
 // listening on addr. An unspecified address is reached through localhost.
-func localURL(addr net.Addr, useTLS bool, basePath string) string {
+func LocalURL(addr net.Addr, useTLS bool, basePath string) string {
 	hostPort := addr.String()
 	if tcpAddr, ok := addr.(*net.TCPAddr); ok && tcpAddr.IP.IsUnspecified() {
 		hostPort = net.JoinHostPort("localhost", strconv.Itoa(tcpAddr.Port))

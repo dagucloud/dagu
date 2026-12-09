@@ -47,8 +47,10 @@ export function RunActionsCluster({ fileName, dag }: BarSlotProps) {
   const { waitingApprovalNodes, waitingHumanTaskNodes, waitingSubRunNodes } =
     getManualActionState(run.details);
   const resumeFailed =
-    run.details.status === Status.Waiting &&
-    (!!run.details.approvalResumePending ||
+    ((run.details.status === Status.Waiting ||
+      run.details.status === Status.Queued) &&
+      !!run.details.approvalResumePending) ||
+    (run.details.status === Status.Waiting &&
       !!run.details.humanTaskResumePending);
   const actionsWaiting =
     resumeFailed ||
