@@ -9,6 +9,7 @@ import {
   isCacheable,
   outputCache,
   sameEntry,
+  scopedFileName,
   type CacheEntry,
   type CacheScope,
 } from './outputCache';
@@ -41,7 +42,7 @@ export function cacheableValues(
 const captured = new Map<string, Set<string>>();
 
 function capturedKey(scope: CacheScope, step: string): string {
-  return `${scope.remoteNode}\u0000${scope.fileName}\u0000${step}`;
+  return `${scope.remoteNode}\u0000${scopedFileName(scope)}\u0000${step}`;
 }
 
 /**

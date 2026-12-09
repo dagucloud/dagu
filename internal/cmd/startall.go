@@ -373,7 +373,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	if cloudReporter := startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}); cloudReporter != nil {
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects); cloudReporter != nil {
 		defer cloudReporter.Stop()
 	}
 	// The drain runs alongside the scheduler's and coordinator's shutdown.

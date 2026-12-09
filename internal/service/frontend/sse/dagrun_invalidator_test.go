@@ -113,7 +113,7 @@ func TestDAGRunInvalidatorRefreshesListsOnlyForLifecycleEvents(t *testing.T) {
 				nil,
 			)
 
-			wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{event}, nil)
+			wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{event}, nil)
 
 			require.Eventually(t, func() bool {
 				return detailRefreshes.Load() == 1 &&
@@ -173,7 +173,7 @@ func TestDAGRunInvalidatorWakesDAGFileTopics(t *testing.T) {
 		},
 		map[string]any{eventstore.DAGFileNameDataKey: "test"},
 	)
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{event}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{event}, nil)
 
 	require.Eventually(t, func() bool {
 		for _, key := range woken {
@@ -225,7 +225,7 @@ func TestDAGRunInvalidatorWakesBackfillTopic(t *testing.T) {
 		&ir.DAGRunStatus{Name: "etl", DAGRunID: "run-1", AttemptID: "attempt-1", Status: ir.Succeeded, BackfillID: "bf123456"},
 		nil,
 	)
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{event}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{event}, nil)
 
 	require.Eventually(t, func() bool { return count("bf123456") == 1 }, time.Second, 10*time.Millisecond)
 	require.Never(t, func() bool { return count("bf654321") != 0 }, 200*time.Millisecond, 20*time.Millisecond)
@@ -285,7 +285,7 @@ func TestWakeTopicMatchesDAGFileForms(t *testing.T) {
 			require.NotNil(t, result.session)
 			defer mux.removeSession(result.session)
 
-			mux.WakeTopic(TopicTypeDAG, tt.wake)
+			mux.WakeTopic("", TopicTypeDAG, tt.wake)
 
 			require.Eventually(t, func() bool {
 				for _, topic := range tt.woken {
@@ -365,7 +365,7 @@ func TestDAGRunInvalidatorBatchesAndTargetsLifecycleListRefreshes(t *testing.T) 
 		))
 	}
 
-	wakeTopicsForDAGRunEvents(mux, events, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), events, nil)
 
 	count := func(identifier string) int64 {
 		counter, ok := counts.Load(identifier)
@@ -494,12 +494,12 @@ func TestDAGRunInvalidatorLimitsServiceDAGWakes(t *testing.T) {
 	}
 
 	// The first wake passes. The two next ones stay pending, as one wake.
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r1", service)}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r1", service)}, nil)
 	waitCounts(1, 1)
 	clock.advance(3 * time.Second)
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r2", service)}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r2", service)}, nil)
 	waitCounts(1, 2)
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r3", service)}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r3", service)}, nil)
 	waitCounts(1, 3)
 	holdList(1)
 
@@ -511,15 +511,15 @@ func TestDAGRunInvalidatorLimitsServiceDAGWakes(t *testing.T) {
 
 	// A wake after the window passes at once.
 	clock.advance(10 * time.Second)
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r4", service)}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r4", service)}, nil)
 	waitCounts(3, 4)
 
 	// A normal DAG wakes at once, also inside the window.
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r5", normal)}, nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r5", normal)}, nil)
 	waitCounts(4, 5)
 
 	// A known set of service DAGs without svc wins over the flag of the event.
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{newEvent("r6", service)}, map[string]struct{}{})
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{newEvent("r6", service)}, map[string]struct{}{})
 	waitCounts(5, 6)
 }
 
@@ -584,13 +584,13 @@ func TestDAGRunInvalidatorSkipsServiceDAGRunsForListsThatExcludeThem(t *testing.
 	)
 	mux, refreshes := countingTopics(t, TopicTypeDAGRuns, withServiceDAGs, withoutServiceDAGs, withoutServiceDAGsAnyStatus)
 
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "svc", "run-1", "")}, serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "svc", "run-1", "")}, serviceDAGSet)
 	require.Eventually(t, func() bool { return refreshes(withServiceDAGs) == 1 }, time.Second, 10*time.Millisecond)
 	require.Never(t, func() bool {
 		return refreshes(withoutServiceDAGs) != 0 || refreshes(withoutServiceDAGsAnyStatus) != 0
 	}, 200*time.Millisecond, 20*time.Millisecond)
 
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "job", "run-2", "")}, serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "job", "run-2", "")}, serviceDAGSet)
 	require.Eventually(t, func() bool {
 		return refreshes(withServiceDAGs) == 2 && refreshes(withoutServiceDAGs) == 1 && refreshes(withoutServiceDAGsAnyStatus) == 1
 	}, time.Second, 10*time.Millisecond)
@@ -610,12 +610,12 @@ func TestDAGRunInvalidatorSkipsServiceDAGRunsForActivityThatExcludesThem(t *test
 	}
 
 	// A batch that mixes both kinds still reaches the topic that excludes.
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{failed("svc", "run-1"), failed("job", "run-2")}, serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{failed("svc", "run-1"), failed("job", "run-2")}, serviceDAGSet)
 	require.Eventually(t, func() bool {
 		return refreshes(withServiceDAGs) == 1 && refreshes(withoutServiceDAGs) == 1
 	}, time.Second, 10*time.Millisecond)
 
-	wakeTopicsForDAGRunEvents(mux, []*eventstore.Event{failed("svc", "run-3")}, serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{failed("svc", "run-3")}, serviceDAGSet)
 	require.Eventually(t, func() bool { return refreshes(withServiceDAGs) == 2 }, time.Second, 10*time.Millisecond)
 	require.Never(t, func() bool { return refreshes(withoutServiceDAGs) != 1 }, 200*time.Millisecond, 20*time.Millisecond)
 }
@@ -632,16 +632,16 @@ func TestDAGRunInvalidatorWakesServiceDAGListOnlyForItsDAGs(t *testing.T) {
 		return []*eventstore.Event{runEvent(eventstore.TypeDAGRunRunning, ir.Running, name, "run-"+name, rootName)}
 	}
 
-	wakeTopicsForDAGRunEvents(mux, running("job", ""), serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), running("job", ""), serviceDAGSet)
 	require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond)
 
-	wakeTopicsForDAGRunEvents(mux, running("svc", ""), serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), running("svc", ""), serviceDAGSet)
 	require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond)
 
-	wakeTopicsForDAGRunEvents(mux, running("child", "svc"), serviceDAGSet)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), running("child", "svc"), serviceDAGSet)
 	require.Eventually(t, func() bool { return refreshes(topic) == 2 }, time.Second, 10*time.Millisecond)
 
-	wakeTopicsForDAGRunEvents(mux, running("job", ""), nil)
+	wakeTopicsForDAGRunEvents(defaultRunWakes(mux), running("job", ""), nil)
 	require.Eventually(t, func() bool { return refreshes(topic) == 3 }, time.Second, 10*time.Millisecond)
 }
 
@@ -668,7 +668,7 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 		eventstore.TypeDAGRunFailed, &ir.DAGRunStatus{Name: "d", DAGRunID: "r5", AttemptID: "attempt-1", Status: ir.Failed},
 		map[string]any{eventstore.DAGFileNameDataKey: "d.yaml"})
 
-	handleDAGRunEvents(mux, []*eventstore.Event{
+	handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{
 		runEvent(eventstore.TypeDAGRunRunning, ir.Running, "a", "r1", ""),
 		runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "b", "root-run", "b"),
 		runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", ""),
@@ -676,7 +676,7 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 		runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "c", "r4", ""),
 		withFile,
 	}, nil, changed)
-	handleDAGRunEvents(mux, nil, nil, changed)
+	handleDAGRunEvents(defaultRunWakes(mux), nil, nil, changed)
 
 	require.Equal(t, [][]string{{"a", "b", "a", "d"}, nil}, names)
 	require.Equal(t, []string{"", "", "", "d.yaml"}, files)
@@ -696,11 +696,11 @@ func TestHandleDAGRunEventsWakesRunChanges(t *testing.T) {
 		{runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "a", "r1", "")},
 		{runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a")},
 	} {
-		handleDAGRunEvents(mux, events, nil, nil)
+		handleDAGRunEvents(defaultRunWakes(mux), events, nil, nil)
 	}
 	require.Never(t, func() bool { return refreshes(topic) != 0 }, 200*time.Millisecond, 20*time.Millisecond)
 
-	handleDAGRunEvents(mux, []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
+	handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")}, nil, nil)
 	require.Eventually(t, func() bool { return refreshes(topic) == 1 }, time.Second, 10*time.Millisecond)
 }
 
@@ -715,7 +715,7 @@ func TestConnectionEventsTellChangeOnce(t *testing.T) {
 	run := runEvent(eventstore.TypeDAGRunSucceeded, ir.Succeeded, "a", "r1", "")
 	var told int
 
-	remaining := wakeForConnectionEvents(mux, []*eventstore.Event{
+	remaining := wakeForConnectionEvents(defaultRunWakes(mux), []*eventstore.Event{
 		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now()),
 		run,
 		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionRestored, change, time.Now()),
@@ -738,16 +738,99 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	var told atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	StartDAGRunEventInvalidation(ctx, service, mux, nil, nil, func() { told.Add(1) }, nil, 10*time.Millisecond)
+	StartDAGRunEventInvalidation(ctx, "", service, mux, nil, nil, func() { told.Add(1) }, nil, 10*time.Millisecond)
+
+	// The start of the cursor tells of a change and wakes the topic, so the
+	// counts are taken once it started, and an event must raise both.
+	require.Eventually(t, func() bool { return told.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
+	toldBefore, refreshesBefore := told.Load(), refreshes(topic)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
 	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
-	// The invalidator starts at the head of the store, so an event recorded
-	// before it bootstraps is not read; record until one is.
+	require.NoError(t, service.Emit(context.Background(),
+		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
 	require.Eventually(t, func() bool {
-		require.NoError(t, service.Emit(context.Background(),
-			eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
-		return refreshes(topic) > 0
-	}, 2*time.Second, 50*time.Millisecond)
-	require.Positive(t, told.Load())
+		return told.Load() > toldBefore && refreshes(topic) > refreshesBefore
+	}, 2*time.Second, 10*time.Millisecond)
+}
+
+// The run events of a scope start in the background, so a slow event store
+// holds up neither server startup nor the watch of a project.
+func TestInvalidationStartsInBackground(t *testing.T) {
+	t.Parallel()
+
+	for _, scope := range []string{"", "id-a"} {
+		store, err := fileeventstore.New(t.TempDir())
+		require.NoError(t, err)
+		mux, _ := countingTopics(t, TopicTypeConnectionAttention)
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			StartDAGRunEventInvalidation(ctx, scope, eventstore.New(slowHeadStore{store, nil}), mux, nil, nil, nil, nil, time.Hour)
+		}()
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "the start waited for the head of the event store", "scope %q", scope)
+		}
+	}
+}
+
+// A topic that read its snapshot before the cursor of the run events started
+// reads again once it starts, since an event in between was never read.
+func TestLateCursorWakesRunTopics(t *testing.T) {
+	t.Parallel()
+
+	const topic = "daghistory:etl"
+	mux, refreshes := countingTopics(t, TopicTypeDAGHistory, topic)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, nil, nil, time.Hour)
+	before := refreshes(topic)
+
+	close(release)
+	require.Eventually(t, func() bool { return refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
+}
+
+// A watch starts at the head of its event store, so a connection event
+// recorded while no stream watched is never read; once the cursor starts,
+// the counts are read again and the badge that showed them refetches.
+func TestLateCursorTellsConnectionChange(t *testing.T) {
+	t.Parallel()
+
+	const topic = "connectionattention:all"
+	mux, refreshes := countingTopics(t, TopicTypeConnectionAttention, topic)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	var told atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, func() { told.Add(1) }, nil, time.Hour)
+	before := refreshes(topic)
+	require.Zero(t, told.Load())
+
+	close(release)
+	require.Eventually(t, func() bool { return told.Load() == 1 && refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
+}
+
+// slowHeadStore is an event store whose head is read once release closes,
+// or never when it is nil.
+type slowHeadStore struct {
+	*fileeventstore.Store
+	release <-chan struct{}
+}
+
+func (s slowHeadStore) NotificationHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
+	select {
+	case <-s.release:
+		return s.Store.NotificationHeadCursor(ctx)
+	case <-ctx.Done():
+		return eventstore.DAGRunCursor{}, ctx.Err()
+	}
 }

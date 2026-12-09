@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc"
+	grpcbackoff "google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -217,6 +218,12 @@ func (s *ownerArtifactStream) CloseAndRecv() (*coordinatorv1.StreamArtifactsResp
 // Default gRPC limit is 4 MB; we increase to 16 MB to handle large status
 // payloads that include LLM session messages from workers.
 const grpcMaxMsgSize = 16 * 1024 * 1024
+
+// reconnectMaxDelay caps the wait between attempts to reconnect to a
+// coordinator, so one back from an outage is reached within it. gRPC's
+// default cap of two minutes would spend much of the outage that distributed
+// runs survive.
+const reconnectMaxDelay = 10 * time.Second
 
 const maxPinnedStateCoordinators = 1024
 
@@ -419,6 +426,7 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
 		spec.WithSkills(task.Skills),
+		spec.WithQueue(task.QueueName),
 	}
 	if task.SourceWorkDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(task.SourceWorkDir))
@@ -914,6 +922,18 @@ func (cli *clientImpl) memberCallContext(ctx context.Context, remainingMembers i
 	return context.WithTimeout(ctx, timeout)
 }
 
+// isCoordinatorUnavailable reports whether err shows that the coordinator
+// cannot serve the call now: it did not answer, before the caller's deadline
+// either, is not serving, or answered Unavailable, which asks the caller to
+// retry.
+func isCoordinatorUnavailable(err error) bool {
+	if errors.Is(err, errCoordinatorNotServing) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	code := status.Code(err)
+	return code == codes.Unavailable || code == codes.DeadlineExceeded
+}
+
 func isOwnerFailoverError(err error) bool {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
@@ -1002,6 +1022,10 @@ func (cli *clientImpl) forgetOwnerRoute(owner, failed serviceregistry.HostInfo) 
 	}
 }
 
+// errCoordinatorNotServing reports a coordinator whose health check says it
+// does not serve, as while it shuts down.
+var errCoordinatorNotServing = errors.New("coordinator not healthy")
+
 func (cli *clientImpl) isHealthy(ctx context.Context, client *client) error {
 	// Check health
 	req := &grpc_health_v1.HealthCheckRequest{
@@ -1014,7 +1038,7 @@ func (cli *clientImpl) isHealthy(ctx context.Context, client *client) error {
 	}
 
 	if resp.Status != grpc_health_v1.HealthCheckResponse_SERVING {
-		return fmt.Errorf("coordinator not healthy: %s", resp.Status)
+		return fmt.Errorf("%w: %s", errCoordinatorNotServing, resp.Status)
 	}
 
 	return nil
@@ -1647,7 +1671,7 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
 	}
 	if members, err = cli.projectMembers(members, scope); err != nil {
 		return nil, err
@@ -1666,7 +1690,17 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	}
 
 	var resp *coordinatorv1.GetDAGRunStatusResponse
-	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+	// answered keeps an error a coordinator answered with, so a member tried
+	// later that cannot serve the call does not hide it. A restarted
+	// coordinator answers Unavailable for a project until its stores open,
+	// so that answer is not kept.
+	var answered error
+	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) (err error) {
+		defer func() {
+			if err != nil && !isCoordinatorUnavailable(err) {
+				answered = err
+			}
+		}()
 		var callErr error
 		resp, callErr = client.client.GetDAGRunStatus(ctx, req)
 		if callErr != nil {
@@ -1680,7 +1714,13 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case answered != nil:
+		return nil, answered
+	case isCoordinatorUnavailable(err):
+		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
+	default:
 		return nil, err
 	}
 
@@ -1990,6 +2030,13 @@ func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 		grpc.MaxCallRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxCallSendMsgSize(grpcMaxMsgSize),
 	))
+	reconnect := grpcbackoff.DefaultConfig
+	reconnect.MaxDelay = reconnectMaxDelay
+	opts = append(opts, grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff: reconnect,
+		// gRPC's default.
+		MinConnectTimeout: 20 * time.Second,
+	}))
 	// An invite worker's certificate takes the place of the peer token, and
 	// enrollment takes none.
 	if !config.inviteWorker() && (config.Token != "" || config.TokenFile != "") {

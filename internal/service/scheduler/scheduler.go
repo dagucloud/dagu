@@ -179,7 +179,7 @@ type Scheduler struct {
 	// retries of a unit that is still starting.
 	stopRetries <-chan struct{}
 	// dirless reports a unit built for a project found with no DAG
-	// directory, which therefore reads no DAG.
+	// directory, which reads only the files that run in place as its.
 	dirless bool
 	// standby is set while the scheduler waits for the scheduler lock that
 	// another scheduler holds.
@@ -335,15 +335,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
-				notificationservice.WithConnections(deps.NotificationConnections))
+				notificationservice.WithConnections(deps.NotificationConnections),
+				notificationservice.WithProject(scheduler.projectName()))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps)
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps)
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -440,6 +441,7 @@ func newScheduler(
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
 		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
+		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
 
@@ -523,16 +525,14 @@ func newScheduler(
 		Restart: func(ctx context.Context, entry DAGEntry, scheduleTime time.Time) error {
 			return dagExecutor.Restart(ctx, entry, scheduleTime)
 		},
-		Clock:           defaultClock,
-		Location:        timeLoc,
-		SlotSeed:        sc.slotSeed,
-		Events:          eventCh,
-		ProfileResolver: profileResolver,
-		QueuesEnabled:   queuesEnabled,
-		Enqueue:         enqueueFunc,
-		HasGlobalQueue: func(dag *ir.DAG) bool {
-			return cfg.FindQueueConfig(dag.ProcGroup()) != nil
-		},
+		Clock:             defaultClock,
+		Location:          timeLoc,
+		SlotSeed:          sc.slotSeed,
+		Events:            eventCh,
+		ProfileResolver:   profileResolver,
+		QueuesEnabled:     queuesEnabled,
+		Enqueue:           enqueueFunc,
+		HasGlobalQueue:    hasGlobalQueue(cfg, sc),
 		IsQueued:          isQueued,
 		RunExists:         runExists,
 		RecordSkippedSlot: dagRunRepository.RecordSkippedSlot,
@@ -759,7 +759,8 @@ func (s *Scheduler) cleanupFailedStartup(state startupState) {
 		s.queueProcessor.Stop()
 	}
 	if state.entryReaderInitialized {
-		s.entryReader.Stop()
+		// As in Stop, the lock release does not wait for the reader's I/O.
+		go s.entryReader.Stop()
 	}
 	if state.plannerStarted {
 		s.planner.Stop(cleanupCtx)
@@ -964,6 +965,9 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
+		if errors.Is(err, context.Canceled) && s.stopping() {
+			return nil
+		}
 		return err
 	}
 	if err := s.units.start(ctx, &wg); err != nil {
@@ -1015,10 +1019,18 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 		return err
 	}
 	state.entryReaderInitialized = true
+	// Stop can release the lock while Init runs or Entries waits for the
+	// reader's lock, and neither ends when ctx does. A stopped startup
+	// initializes no planner, whose state would overwrite what the next lock
+	// holder saved.
+	entries := s.entryReader.Entries()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// planner.Init is best-effort: if watermark loading fails, Init falls back
 	// to an empty state internally, so catch-up windows replay from scratch.
-	if err := s.planner.Init(ctx, s.entryReader.Entries()); err != nil {
+	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
 
@@ -1247,6 +1259,26 @@ func hasFreshLease(leases dispatch.DAGRunLeaseStore, staleAfter time.Duration) I
 			}
 		}
 		return false, nil
+	}
+}
+
+// hasGlobalQueue reports whether the queue a scheduled run is admitted to is
+// configured. A queue that reads values names that queue only once the run's
+// params resolve.
+func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
+	return func(ctx context.Context, dag *ir.DAG, params string) (bool, error) {
+		if !dag.QueuePerRun() {
+			return cfg.FindQueueConfig(dag.ProcGroup()) != nil, nil
+		}
+		// Without a configured queue, no run is admitted to one.
+		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
+			return false, nil
+		}
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		if err != nil {
+			return false, fmt.Errorf("resolve the queue of the run: %w", err)
+		}
+		return cfg.FindQueueConfig(resolved.ProcGroup()) != nil, nil
 	}
 }
 
@@ -1518,10 +1550,12 @@ func (s *Scheduler) Stop(ctx context.Context) {
 			s.stopCron(ctx)
 		}(ctx)
 
-		// Stop the producer (entryReader) synchronously BEFORE the consumer (planner).
-		// This ensures er.quit is closed before drainEvents exits, so any in-flight
-		// sendEvent unblocks via the select on er.quit.
-		s.entryReader.Stop()
+		// The entry reader's Stop waits for its file I/O under way, which a
+		// stalled DAG directory can hold up, so neither the lock release nor
+		// start-all's shutdown waits for it. Start returns only once the
+		// reader's Start has. The Stop also ends any event send that the
+		// stopped planner no longer drains.
+		go s.entryReader.Stop()
 
 		if zd != nil {
 			zd.Stop(ctx)

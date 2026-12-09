@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The launchd agent that the service bundle registers with SMAppService.
+     launchd starts the host at login and restarts it after a failure, not
+     after a clean exit (RFC 033). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>sh.dagu.desktop.service</string>
+  <key>BundleProgram</key>
+  <string>Contents/MacOS/dagu-desktop</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>dagu-desktop</string>
+    <string>--service</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <!-- Interactive gives the host and the workflows it runs an app's CPU and
+       disk priority, as in Terminal. Without it, launchd clamps them to
+       utility QoS, throttled behind every app. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>sh.dagu.desktop</string>
+  </array>
+</dict>
+</plist>

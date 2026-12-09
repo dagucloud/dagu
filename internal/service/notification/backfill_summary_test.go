@@ -23,7 +23,7 @@ import (
 
 // newSummaryService is a service whose DAG settings send failed runs to one
 // Slack target, recording each request body it posts.
-func newSummaryService(t *testing.T, bodies *atomic.Value, sent *atomic.Int32) *Service {
+func newSummaryService(t *testing.T, bodies *atomic.Value, sent *atomic.Int32, opts ...Option) *Service {
 	t.Helper()
 	return New(
 		newMemoryStore(mustNormalizeSettings(t, &notificationmodel.Settings{
@@ -39,14 +39,16 @@ func newSummaryService(t *testing.T, bodies *atomic.Value, sent *atomic.Int32) *
 			}},
 		})),
 		nil,
-		WithPublicURL("https://dagu.example.com"),
-		WithHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			body, err := io.ReadAll(req.Body)
-			require.NoError(t, err)
-			bodies.Store(string(body))
-			sent.Add(1)
-			return acceptedResponse(req), nil
-		})}),
+		append([]Option{
+			WithPublicURL("https://dagu.example.com"),
+			WithHTTPClient(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				body, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				bodies.Store(string(body))
+				sent.Add(1)
+				return acceptedResponse(req), nil
+			})}),
+		}, opts...)...,
 	)
 }
 
@@ -89,6 +91,24 @@ func TestService_SendBackfillSummary(t *testing.T) {
 		ID: "bf654321", DAGName: "daily-report", Succeeded: true, Slots: 3, SucceededSlots: 3,
 	}))
 	assert.EqualValues(t, 1, sent.Load())
+}
+
+// While projects are on, the summary's links open the backfill and its runs
+// in the backfill's project.
+func TestService_SendBackfillSummaryLinksProject(t *testing.T) {
+	t.Parallel()
+
+	var bodies atomic.Value
+	var sent atomic.Int32
+	svc := newSummaryService(t, &bodies, &sent, WithProjectsEnabled(true), WithProject("ops"))
+
+	require.NoError(t, svc.SendBackfillSummary(context.Background(), BackfillSummary{
+		ID: "bf123456", DAGName: "daily-report", Slots: 1, FailedSlots: 1,
+		Failures: []BackfillFailure{{Slots: 1, Slot: time.Date(2026, 10, 2, 2, 0, 0, 0, time.UTC), RunID: "run-1"}},
+	}))
+	body, _ := bodies.Load().(string)
+	assert.Contains(t, body, "https://dagu.example.com/dag-runs/daily-report/run-1?project=ops")
+	assert.Contains(t, body, "https://dagu.example.com/backfills/bf123456?project=ops")
 }
 
 // A webhook target receives the summary as JSON its receiver can read.

@@ -50,6 +50,7 @@ var workerMethods = map[string]bool{
 	coordinatorv1.CoordinatorService_ResolveRuntimeProfile_FullMethodName:       true,
 	coordinatorv1.CoordinatorService_ResolveNodes_FullMethodName:                true,
 	coordinatorv1.CoordinatorService_ResolveConnectionToken_FullMethodName:      true,
+	coordinatorv1.CoordinatorService_RelayModelRequest_FullMethodName:           true,
 	coordinatorv1.CoordinatorService_Enroll_FullMethodName:                      true,
 	coordinatorv1.CoordinatorService_RenewCertificate_FullMethodName:            true,
 }

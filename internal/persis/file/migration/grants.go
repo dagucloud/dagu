@@ -101,19 +101,15 @@ func grantWorkspaceRoles(
 
 // grantsOfWorkspaceAccess returns a grant for each role that access, which
 // is limited to some workspaces, gives in a workspace of projectIDs, and
-// viewer on the project defaultID.
+// the Fallback viewer grant on the project defaultID.
 func grantsOfWorkspaceAccess(access *auth.WorkspaceAccess, projectIDs map[string]string, defaultID string) []auth.ProjectGrant {
 	var grants []auth.ProjectGrant
-	add := func(id string, role auth.Role) {
-		if !slices.ContainsFunc(grants, func(g auth.ProjectGrant) bool { return g.ProjectID == id }) {
-			grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role})
-		}
-	}
 	for _, grant := range auth.NormalizeWorkspaceAccess(access).Grants {
-		if id, ok := projectIDs[grant.Workspace]; ok && grant.Role.Valid() && grant.Role != auth.RoleAdmin {
-			add(id, grant.Role)
+		id, ok := projectIDs[grant.Workspace]
+		if ok && grant.Role.Valid() && grant.Role != auth.RoleAdmin &&
+			!slices.ContainsFunc(grants, func(g auth.ProjectGrant) bool { return g.ProjectID == id }) {
+			grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: grant.Role})
 		}
 	}
-	add(defaultID, auth.RoleViewer)
-	return grants
+	return append(grants, auth.ProjectGrant{ProjectID: defaultID, Role: auth.RoleViewer, Fallback: true})
 }

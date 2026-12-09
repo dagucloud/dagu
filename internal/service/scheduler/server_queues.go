@@ -597,7 +597,7 @@ func (p *QueueProcessor) admitServerQueueItem(ctx context.Context, queueName str
 		logger.Error(ctx, "Failed to get item data", tag.Error(err))
 		return
 	}
-	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, AdmittedAt: time.Now()}
+	run := queuedomain.AdmittedRun{ProjectID: pick.projectID, DAGRun: *ref, ItemID: pick.item.ID(), AdmittedAt: time.Now()}
 	ctx = logger.WithValues(ctx, slog.String("project", projectLabel(pick.projectID)))
 	ctx = p.server.inProject(ctx, pick.projectID)
 	admitted, err := p.server.store.Admit(ctx, queueName, run)

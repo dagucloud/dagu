@@ -39,9 +39,11 @@ func (a *API) checkLibraryStart(ctx context.Context, name string, dag *ir.DAG, t
 		// The project's lookup falls back to the library, whose files are
 		// no project DAG.
 		own, err := dags.GetMetadata(ctx, name)
-		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound) {
+		missing := errors.Is(err, os.ErrNotExist) || errors.Is(err, persis.ErrDAGNotFound)
+		if err != nil && (!missing || errors.Is(err, persis.ErrDAGBlocked)) {
 			// A project file of the name that does not load still shadows
-			// the library DAG, as the CLI's check holds.
+			// the library DAG, as the CLI's check holds, one blocked until
+			// its workspace label is settled included.
 			return &Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeBadRequest,
@@ -205,6 +207,25 @@ func (a *API) inLibraryDir(path string) bool {
 		}
 	}
 	return owner != "" && owner == paths.AltDAGsDir
+}
+
+// requireLibraryWrite requires an admin to change, rename, or delete dag,
+// called name, when its file is in the library while projects are on. A
+// library DAG is shared by every project, so a role in one project does not
+// cover it.
+func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
+	if !a.ProjectsEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
+		return nil
+	}
+	if err := a.requireAdmin(ctx); err != nil {
+		return &Error{
+			HTTPStatus: http.StatusForbidden,
+			Code:       api.ErrorCodeForbidden,
+			Message: fmt.Sprintf("%s is a library DAG, shared by every project: only an admin changes it; "+
+				"to change it for this project alone, create a DAG of that name in the project", name),
+		}
+	}
+	return nil
 }
 
 // errLibraryRename refuses a start of the library DAG called name under

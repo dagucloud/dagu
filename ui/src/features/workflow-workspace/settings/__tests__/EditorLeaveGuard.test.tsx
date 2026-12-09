@@ -17,6 +17,7 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import {
   useWorkspaceEditorBinding,
   WorkspaceEditorProvider,
@@ -268,5 +269,41 @@ describe('EditorLeaveGuard', () => {
       '/dags/etl/executions'
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  // A Back to a link of another project shows that project's workflow of the
+  // same name, so the draft of this one would be lost.
+  it('holds back a Back to the same workflow in another project', async () => {
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    render(
+      <ProjectContext.Provider
+        value={{
+          enabled: true,
+          projects: [],
+          loaded: true,
+          error: null,
+          project: 'infra',
+          selectProject: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        <BrowserRouter>
+          <Routes>
+            <Route
+              path="/dags/:fileName"
+              element={<Page dirty settingsDirty={false} />}
+            />
+          </Routes>
+        </BrowserRouter>
+      </ProjectContext.Provider>
+    );
+    act(() => {
+      window.history.replaceState({ idx: 5 }, '', '/dags/etl?project=ops');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'The workflow has unsaved changes'
+    );
+    expect(go.mock.calls).toEqual([[-5]]);
   });
 });

@@ -7,14 +7,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -30,11 +34,13 @@ var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid
 // the run's first step, and hands the declared connections to the run.
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
-	// of a DAG in workspace cannot use ref. The workspace is empty for a DAG
-	// without a workspace label.
+	// whose connections are those of workspace cannot use ref. The
+	// workspace is the run's project while projects are on, and otherwise
+	// its DAG's workspace, empty for a DAG without a workspace label.
 	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
-	// Connections returns where a run of a DAG in workspace gets the
-	// connections it declares and their tokens.
+	// Connections returns where a run whose connections are those of
+	// workspace, as CheckConnection takes it, gets the connections it
+	// declares and their tokens.
 	Connections(workspace string) runtime.Connections
 }
 
@@ -101,6 +107,9 @@ type storeConnectionChecker struct {
 	store          connection.Store
 	tokens         *broker.Broker
 	err            error
+	// gatewayOnce makes gateway, which the runs of the checker share.
+	gatewayOnce sync.Once
+	gateway     *aigateway.Gateway
 }
 
 func (c *storeConnectionChecker) load() error {
@@ -217,19 +226,114 @@ func (s *storeConnections) tokens() (*broker.Broker, error) {
 	return s.checker.tokens, nil
 }
 
+// ModelGatewaySource is the part of a ConnectionChecker that gives a run
+// the gateway of its model requests (Spec 094 "Where the Gateway Runs"). A
+// checker without it gives its runs no gateway, so a step that names a model
+// connection fails before any request.
+type ModelGatewaySource interface {
+	// ModelGateway returns the gateway of the run runID of dagName, or nil
+	// when the checker has none.
+	ModelGateway(runID, dagName string) runtime.ModelGateway
+}
+
+var _ ModelGatewaySource = (*storeConnectionChecker)(nil)
+
+// processStreams counts the open model streams of the process, so the limits
+// of Spec 094 hold across every gateway of the process and for each run.
+var processStreams = aigateway.NewStreams(aigateway.Limits{})
+
+// ModelGateway returns the gateway of a local run, in its own process (Spec
+// 094 "Local Mode").
+func (c *storeConnectionChecker) ModelGateway(runID, dagName string) runtime.ModelGateway {
+	return localModelGateway{local: aigateway.NewLocal(c.modelGateway(), runID, dagName)}
+}
+
+// modelGateway returns the gateway that the checker's runs share.
+func (c *storeConnectionChecker) modelGateway() *aigateway.Gateway {
+	c.gatewayOnce.Do(func() {
+		// New fails only without a key source.
+		c.gateway, _ = aigateway.New(aigateway.Config{Keys: storeModelKeys{checker: c}, Streams: processStreams})
+	})
+	return c.gateway
+}
+
+// storeModelKeys reads the keys of model connections through the checker's
+// broker. A process that cannot open the store, or has no locks, fails each
+// request.
+type storeModelKeys struct {
+	checker *storeConnectionChecker
+}
+
+var _ aigateway.KeySource = storeModelKeys{}
+
+func (k storeModelKeys) ModelKey(ctx context.Context, conn *connection.Connection) (broker.ModelKey, error) {
+	keys, err := k.broker()
+	if err != nil {
+		return broker.ModelKey{}, err
+	}
+	return keys.ModelKey(ctx, conn)
+}
+
+func (k storeModelKeys) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	keys, err := k.broker()
+	if err != nil {
+		return err
+	}
+	return keys.ModelKeyRejected(ctx, conn, generation)
+}
+
+func (k storeModelKeys) broker() (*broker.Broker, error) {
+	if err := k.checker.load(); err != nil {
+		return nil, err
+	}
+	if k.checker.tokens == nil {
+		return nil, errNoConnectionTokens
+	}
+	return k.checker.tokens, nil
+}
+
+// localModelGateway is the gateway of a local run, in its own process.
+type localModelGateway struct {
+	local *aigateway.Local
+}
+
+func (g localModelGateway) Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) runtime.ModelTransport {
+	return g.local.Transport(step, conn, protocol, stepLog)
+}
+
+// newModelGateway returns the gateway of the run's model requests, or nil
+// when its checker has none.
+func (a *Agent) newModelGateway() runtime.ModelGateway {
+	source, ok := a.connectionChecker.(ModelGatewaySource)
+	if !ok {
+		return nil
+	}
+	return source.ModelGateway(a.dagRunID, a.dag.Name)
+}
+
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A DAG whose labels name no workspace gets none of
-// them. Every call returns the same value, so the run's steps and its
-// notifications read each connection record once.
+// connection record. A run in a project gets its project's connections.
+// Otherwise a DAG whose labels name no workspace gets none of them. A DAG
+// that uses a model connection gets them even when it declares
+// none, as a harness.run step whose provider is a reference finds the
+// connection it inherits only at set-up. Every call returns the same value,
+// so the run's steps and its notifications read each connection record
+// once.
 func (a *Agent) runConnections() runtime.Connections {
 	a.runConnsOnce.Do(func() { a.runConns = a.newRunConnections() })
 	return a.runConns
 }
 
 func (a *Agent) newRunConnections() runtime.Connections {
-	if a.connectionChecker == nil || a.testSideEffects != nil || len(a.dag.Connections) == 0 {
+	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
+	}
+	if len(a.dag.Connections) == 0 && !slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
+		return nil
+	}
+	if project := a.dagRunMgr.Project(); project != "" {
+		return a.connectionChecker.Connections(project)
 	}
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
@@ -245,10 +349,15 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
 	}
+	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	var errs []error
 	for _, ref := range a.dag.Connections {
 		if ref.CheckAtUse {
+			continue
+		}
+		if project != "" {
+			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
 			continue
 		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
@@ -262,4 +371,14 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkProjectConnection checks ref among the connections of project, the
+// run's project.
+func (a *Agent) checkProjectConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, project, ref)
+	if errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, project)
+	}
+	return err
 }

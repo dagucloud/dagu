@@ -1,0 +1,93 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build !windows
+
+package migration
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// A DAG directory that is a link, as to a checkout, still has its labelled
+// files that discovery leaves out recorded.
+func TestRunRecordsUnlistedFilesBehindLinkedDAGsDir(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := &workspaceInstall{root: t.TempDir()}
+	in.cfg = v2Install(in.root)
+	checkout := t.TempDir()
+	require.NoError(t, os.Symlink(checkout, in.cfg.Paths.DAGsDir))
+	nested := filepath.Join(checkout, "sub", "nested.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(nested), 0o750))
+	require.NoError(t, os.WriteFile(nested, []byte("labels:\n  - workspace: gone\nsteps:\n  - run: echo\n"), 0o600))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	label, hideOnly := recordedLabel(t, in.cfg, nested)
+	assert.Equal(t, "workspace=gone", label)
+	assert.True(t, hideOnly)
+}
+
+// A link that discovery leaves out leads a lookup by path to its target, so
+// the target is recorded even when its name is no DAG file's.
+func TestRunRecordsUnlistedLinks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := &workspaceInstall{root: t.TempDir()}
+	in.cfg = v2Install(in.root)
+	target := filepath.Join(in.cfg.Paths.DAGsDir, "notes", "plan.txt")
+	link := filepath.Join(in.cfg.Paths.DAGsDir, "sub", "plan.yaml")
+	for _, dir := range []string{filepath.Dir(target), filepath.Dir(link)} {
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+	}
+	require.NoError(t, os.WriteFile(target, []byte("labels:\n  - workspace: gone\nsteps:\n  - run: echo\n"), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join("..", "notes", "plan.txt"), link))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	label, hideOnly := recordedLabel(t, in.cfg, link)
+	assert.Equal(t, "workspace=gone", label)
+	assert.True(t, hideOnly)
+}
+
+// A link that leads to a listed file by another spelling, where the file
+// system ignores case, records no second, hide-only label for that file,
+// so the file stays blocked by the path the link resolves to.
+func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	in.writeFile(t, "dags/typo.yaml", "labels:\n  - workspace: nowhere\nsteps:\n  - run: echo\n")
+	if _, err := os.Stat(filepath.Join(in.cfg.Paths.DAGsDir, "TYPO.yaml")); err != nil {
+		t.Skip("the file system tells case apart")
+	}
+	link := filepath.Join(in.cfg.Paths.DAGsDir, "sub", "alias.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join("..", "TYPO.yaml"), link))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	label, hideOnly := recordedLabel(t, in.cfg, link)
+	assert.Equal(t, "workspace=nowhere", label)
+	assert.False(t, hideOnly)
+}
+
+// recordedLabel returns the unsettled-label record of the file at path once
+// its links resolve, as a lookup by path reads it.
+func recordedLabel(t *testing.T, cfg *config.Config, path string) (string, bool) {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(path)
+	require.NoError(t, err)
+	label, hideOnly, err := projectregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.ProjectsDir).
+		UnsettledLabel(context.Background(), real)
+	require.NoError(t, err)
+	return label, hideOnly
+}

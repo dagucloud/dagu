@@ -46,6 +46,7 @@ import { Switch } from '@/components/ui/switch';
 import { useIsAdmin } from '../../../../contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import dayjs from '../../../../lib/dayjs';
@@ -131,6 +132,7 @@ function WebhookTab({
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const client = useClient();
   const isAdmin = useIsAdmin();
   const { mutate } = useSWRConfig();
@@ -179,11 +181,15 @@ function WebhookTab({
       WebhookHMACEnforcementModeValue.strict
     );
 
-  // Construct webhook URL (include remoteNode if not local)
+  // Construct webhook URL (include remoteNode if not local). A DAG of a
+  // project is reached under the project's name.
+  const webhookPath = project
+    ? `${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`
+    : encodeURIComponent(fileName);
   const webhookUrl =
     remoteNode && remoteNode !== 'local'
-      ? `${window.location.origin}/api/v1/webhooks/${encodeURIComponent(fileName)}?remoteNode=${encodeURIComponent(remoteNode)}`
-      : `${window.location.origin}/api/v1/webhooks/${encodeURIComponent(fileName)}`;
+      ? `${window.location.origin}/api/v1/webhooks/${webhookPath}?remoteNode=${encodeURIComponent(remoteNode)}`
+      : `${window.location.origin}/api/v1/webhooks/${webhookPath}`;
 
   // API helpers
   const getAuthHeaders = useCallback(() => {
@@ -197,9 +203,11 @@ function WebhookTab({
     return remoteNode || 'local';
   }, [remoteNode]);
 
-  const getRemoteNodeQueryValue = useCallback(() => {
-    return encodeURIComponent(getRemoteNodeParam());
-  }, [getRemoteNodeParam]);
+  const getRequestQuery = useCallback(() => {
+    const query = new URLSearchParams({ remoteNode: getRemoteNodeParam() });
+    if (project) query.set('project', project);
+    return query.toString();
+  }, [getRemoteNodeParam, project]);
 
   // Other views, such as the chip of the workflow bar, read the webhook
   // from the list of webhooks through SWR. A create, a toggle or a delete
@@ -213,9 +221,9 @@ function WebhookTab({
     try {
       setIsLoading(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         { headers: getAuthHeaders() }
       );
 
@@ -240,7 +248,7 @@ function WebhookTab({
     } finally {
       setIsLoading(false);
     }
-  }, [config.apiURL, fileName, getAuthHeaders, getRemoteNodeQueryValue]);
+  }, [config.apiURL, fileName, getAuthHeaders, getRequestQuery]);
 
   useEffect(() => {
     fetchWebhook();
@@ -264,9 +272,9 @@ function WebhookTab({
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -294,9 +302,9 @@ function WebhookTab({
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         {
           method: 'DELETE',
           headers: getAuthHeaders(),
@@ -324,9 +332,9 @@ function WebhookTab({
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/regenerate?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/regenerate?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -360,9 +368,9 @@ function WebhookTab({
     if (pendingToggleState === null) return;
     try {
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/toggle?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/toggle?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),

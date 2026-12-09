@@ -35,6 +35,18 @@ func stepConnection(ctx context.Context, step ir.Step) string {
 	return name(dag, step)
 }
 
+// usesModelConnection reports whether step, of the DAG that ctx runs, is a
+// harness.run step whose CLI uses a model connection, and so gets a relay
+// secret while it runs (Spec 093 "Adapters").
+func usesModelConnection(ctx context.Context, step ir.Step) bool {
+	var defs ir.HarnessDefinitions
+	var llm *ir.LLMConfig
+	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.DAG != nil {
+		defs, llm = rCtx.DAG.Harnesses, rCtx.DAG.LLM
+	}
+	return len(ir.HarnessModelConnections(step, defs, llm)) > 0
+}
+
 // withConnectionToken gets the token of the connection that step uses
 // before the step's output is set up, so that its logs and outputs mask the
 // token from the start (Spec 107 §Masking). The run's connections keep the

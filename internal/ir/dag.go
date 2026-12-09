@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/robfig/cron/v3"
 )
@@ -316,9 +317,10 @@ type DAG struct {
 }
 
 // DeclaresConnections reports whether d or one of its local DAGs declares
-// a connection.
+// a connection, or has llm.connection, which a harness step whose provider
+// is a reference takes only once the reference resolves.
 func (d *DAG) DeclaresConnections() bool {
-	if len(d.Connections) > 0 {
+	if len(d.Connections) > 0 || (d.LLM != nil && d.LLM.Connection != "") {
 		return true
 	}
 	for _, child := range d.LocalDAGs {
@@ -1015,6 +1017,13 @@ func (d *DAG) ProcGroup() string {
 		return d.Queue
 	}
 	return d.Name
+}
+
+// QueuePerRun reports whether the queue still reads values, as the queue of a
+// definition loaded without them does. Each run then resolves its own queue,
+// and ProcGroup names none of them.
+func (d *DAG) QueuePerRun() bool {
+	return cmnvalue.HasAnyReference(d.Queue)
 }
 
 // SuspendFlagName returns the filename stem used by the file-based suspend

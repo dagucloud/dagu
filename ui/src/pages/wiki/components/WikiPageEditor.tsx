@@ -360,6 +360,9 @@ function WikiPageEditor({
 
   const handleEditorMount = useCallback((editor: MarkdownEditorInstance) => {
     editorInstanceRef.current = editor;
+    // Monaco's paste-as stops every paste on the container before the
+    // listener below, so pasted files would not upload.
+    editor.updateOptions({ pasteAs: { enabled: false } });
     const dom = editor.getContainerDomNode();
     const uploadFiles = (files: FileList | null | undefined, event: Event) => {
       if (!canEditRef.current || !files?.length) return;

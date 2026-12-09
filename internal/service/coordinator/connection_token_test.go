@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -33,8 +34,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -43,10 +46,12 @@ import (
 
 // connectionRun is an attempt that worker-1 runs of a DAG in workspace ops
 // that declares the connection work, calling its service mail. Its local
-// DAG calendar calls work's calendar, which is not one of its services, and
-// unlabeled declares notify, the name of the notification connection. The
-// attempt was dispatched with the claim token claim-1 and accepted with the
-// worker certificate cert-a.
+// DAG calendar calls work's calendar, which is not one of its services,
+// unlabeled declares notify, the name of the notification connection,
+// models declares work for claude, and reference has a harness.run step
+// whose provider is a reference, which takes work from its llm and declares
+// nothing. The attempt was dispatched with the claim token claim-1 and
+// accepted with the worker certificate cert-a.
 type connectionRun struct {
 	handler    *coordinator.Handler
 	attemptKey string
@@ -124,6 +129,14 @@ func newConnectionRun(t *testing.T) connectionRun {
 				Name:        "models",
 				Labels:      ir.NewLabels([]string{"workspace=ops"}),
 				Connections: []ir.ConnectionRef{{Name: "work", Consumers: []string{connection.ConsumerClaude}}},
+			},
+			"reference": {
+				Name:   "reference",
+				Labels: ir.NewLabels([]string{"workspace=ops"}),
+				LLM:    &ir.LLMConfig{Connection: "work", Model: "claude-sonnet-4-6"},
+				Steps: []ir.Step{{Name: "review", Untrusted: true, ExecutorConfig: ir.ExecutorConfig{
+					Type: "harness", Config: map[string]any{"provider": "${CLI}"},
+				}}},
 			},
 		},
 	}
@@ -248,23 +261,7 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	ctx := context.Background()
-	key := connection.Key{Workspace: "ops", Name: "work"}
-	require.NoError(t, run.conns.Delete(ctx, key))
-	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
-		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
-			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
-		}},
-	})
-	require.NoError(t, err)
-	_, err = run.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.Status = connection.TokenStatusConnected
-		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
-			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
-		}}
-		return nil
-	})
-	require.NoError(t, err)
+	key := run.modelWork(t)
 
 	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
@@ -276,7 +273,7 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 
 	resp, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	require.NoError(t, err)
-	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model"}, resp.GetBinding()), resp.GetBinding())
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models"})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 
@@ -290,6 +287,63 @@ func TestResolveConnectionTokenModel(t *testing.T) {
 	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", DagName: "models", CheckOnly: true})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 	assert.ErrorContains(t, err, `connection "work": the base URL of anthropic-messages, http://localhost:11434, is local to the host that dials it, so a run on a worker cannot use it`)
+}
+
+// A harness.run step whose provider is a reference declares no connection,
+// so a check-only request answers the binding of the model connection that
+// it takes from llm, whose protocol the worker checks once the reference
+// resolves. It gets no token and no binding of another connection. A name
+// that is not a model connection, missing or of another provider, gets the
+// denial of an undeclared connection, which tells the two apart by nothing
+// (Spec 094 "Open Items").
+func TestResolveConnectionTokenProviderReference(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	reference := func(name string, checkOnly bool) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+		return run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: name, DagName: "reference", CheckOnly: checkOnly})
+	}
+
+	_, err := reference("work", true)
+	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "an OAuth2 connection")
+	require.NoError(t, run.conns.Delete(context.Background(), connection.Key{Workspace: "ops", Name: "work"}))
+	_, err = reference("work", true)
+	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "a missing connection")
+
+	run.modelWork(t)
+	resp, err := reference("work", true)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(&coordinatorv1.ConnectionBinding{Provider: "model", ModelProtocols: []string{"anthropic-messages"}}, resp.GetBinding()), resp.GetBinding())
+	_, err = reference("work", false)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, err = reference("notify", true)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+}
+
+// modelWork replaces the connection work, if any, with a model connection
+// that serves anthropic-messages, and returns its key.
+func (r connectionRun) modelWork(t *testing.T) connection.Key {
+	t.Helper()
+	ctx := context.Background()
+	key := connection.Key{Workspace: "ops", Name: "work"}
+	if err := r.conns.Delete(ctx, key); !errors.Is(err, connection.ErrNotFound) {
+		require.NoError(t, err)
+	}
+	conn, err := r.conns.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = r.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+	return key
 }
 
 // A connection that needs reconnecting fails with a detail that a pending
@@ -441,35 +495,90 @@ func TestResolveConnectionTokenLeaseWithoutClaimToken(t *testing.T) {
 	assert.Equal(t, "at-1", resp.GetAccessToken())
 }
 
-// A request names no project, so the run of a lease that names one, also a
-// library run of the default project, is refused with the reason. Only the
-// worker the attempt was dispatched to learns the reason.
+// oneProject serves the stores of one registered project.
+type oneProject struct {
+	scope  dispatch.ProjectScope
+	stores *coordinator.ProjectStores
+}
+
+func (p oneProject) Stores(_ context.Context, scope dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
+	if scope != p.scope {
+		return nil, errors.New("project is not registered")
+	}
+	return p.stores, nil
+}
+
+func (p oneProject) Projects() []dispatch.ProjectScope { return []dispatch.ProjectScope{p.scope} }
+
+// While projects are on, a run on a worker resolves the connections of the
+// project its lease names, whatever its DAG's workspace label, and a
+// missing connection's error names the project.
 func TestResolveConnectionTokenProjectRun(t *testing.T) {
 	t.Parallel()
-	run := newConnectionRun(t)
-	now := time.Now().UTC()
-	require.NoError(t, run.leases.Upsert(context.Background(), dispatch.DAGRunLease{
-		AttemptKey: "library-key", AttemptID: run.attemptID, WorkerID: "worker-1",
-		DAGRun:     ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
-		Root:       ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
-		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
-		Project: dispatch.ProjectScope{Library: true},
-	}))
+	ctx := context.Background()
+	data := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
+	weather, err := projectregistry.New(data).Create(ctx, project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	conns, err := file.NewServerStores(cfg).ConnectionStore()
+	require.NoError(t, err)
+	_, err = conns.Create(ctx, &connection.Connection{
+		Workspace: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
+		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "mail", Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
 
-	resolve := func(claimToken string) error {
-		_, err := run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
-			WorkerId: "worker-1", AttemptKey: "library-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+	dag := &ir.DAG{
+		Name:        "mail-dag",
+		Labels:      ir.NewLabels([]string{"workspace=ops", "workspace=sales"}),
+		Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}, {Name: "missing"}},
+	}
+	newRepo := func() *persis.DAGRunRepository {
+		return runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	}
+	repo := newRepo()
+	now := time.Now().UTC()
+	attempt, err := repo.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
+	require.NoError(t, err)
+	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running,
+	}))
+	tokens, err := broker.New(broker.Config{Store: conns, Locks: file.NewServerStores(cfg).ConnectionLocks()})
+	require.NoError(t, err)
+	scope := dispatch.ProjectScope{ID: weather.ID}
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
+		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+		Project: scope,
+	}))
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+		ConnectionStore:     conns,
+		ConnectionTokens:    tokens,
+		ConnectionsEnabled:  true,
+		DAGRunRepository:    newRepo(),
+		DAGRunLeaseStore:    leases,
+		StaleLeaseThreshold: time.Minute,
+		ProjectsEnabled:     true,
+		Projects:            oneProject{scope: scope, stores: &coordinator.ProjectStores{Name: "weather", DAGRunRepository: repo}},
+	})
+	check := func(name string) error {
+		_, err := handler.ResolveConnectionToken(ctx, &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: attemptKey, AttemptId: attempt.ID(), ClaimToken: "claim-1",
+			Connection: name, CheckOnly: true,
 		})
 		return err
 	}
 
-	err := resolve("claim-1")
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "connections are not supported yet on workers for runs of a project other than the default one or of library DAGs")
-
-	err = resolve("claim-2")
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Equal(t, "connection access denied", status.Convert(err).Message())
+	require.NoError(t, check("work"))
+	err = check("missing")
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.ErrorContains(t, err, `"missing" in project "weather"`)
 }
 
 // The client keeps the coordinator's status, so a worker tells a missing

@@ -257,12 +257,6 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		return nil, err
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-	}
-
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
 		return nil, err
 	}
@@ -285,6 +279,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			inline:         true,
 			workerSelector: workerSelector,
 		}); err != nil {
@@ -298,6 +293,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
 			targetNodes:    targetNodes,
 		})
@@ -311,6 +307,11 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		}()
 	}
 	if err != nil {
+		// A refusal the start already classified (bad params, a conflict)
+		// keeps its status; only unclassified failures answer 500.
+		if _, ok := errors.AsType[*Error](err); ok {
+			return nil, err
+		}
 		return nil, &Error{
 			HTTPStatus: http.StatusInternalServerError,
 			Code:       api.ErrorCodeInternalError,
@@ -421,9 +422,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		return nil, err
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
-	}
 	workerSelector, err := applyWorkerSelectorOverride(dag, request.Body.WorkerSelector)
 	if err != nil {
 		return nil, err
@@ -435,15 +433,6 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
 		return nil, err
-	}
-
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
 	}
 
 	if err := a.checkServiceRunOfDefinition(ctx, dag, dagRunId); err != nil {
@@ -467,6 +456,8 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		params:         params,
 		dagRunID:       dagRunId,
 		nameOverride:   valueOf(request.Body.Name),
+		queueOverride:  valueOf(request.Body.Queue),
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
@@ -696,7 +687,10 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 		return nil, func() {}, fmt.Errorf("failed to write spec to temp file: %w", err)
 	}
 
-	loadOpts := append(a.dagsDirLoadOptions(), extraLoadOpts...)
+	// Each caller resolves the DAG again with the run's params, which this
+	// load lacks, so the queue waits for them.
+	loadOpts := append([]spec.LoadOption{spec.DeferQueue()}, a.dagsDirLoadOptions()...)
+	loadOpts = append(loadOpts, extraLoadOpts...)
 	if name != nil && *name != "" {
 		loadOpts = append(loadOpts, spec.WithName(*name))
 	}
@@ -2495,12 +2489,7 @@ func (a *API) findRunAttempt(ctx context.Context, name, dagRunID string) (dagrun
 	if dagRunID != "latest" {
 		return a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(name, dagRunID))
 	}
-	attempt, err := a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
-	// The latest lookup reports a DAG that has no run as ErrNoStatusData.
-	if errors.Is(err, dagrun.ErrNoStatusData) {
-		return nil, fmt.Errorf("%w: %w", dagrun.ErrDAGRunIDNotFound, err)
-	}
-	return attempt, err
+	return a.dagRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
 }
 
 // rootDAGRunDetails is a root run details response together with the attempt
@@ -3387,22 +3376,14 @@ func (a *API) resolveAttemptForDAGRun(
 	if dagRunID != "latest" {
 		attempt, err := a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dagName, dagRunID))
 		if err != nil {
-			return nil, "", &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, dagName),
-			}
+			return nil, "", dagRunLookupError(err, "dag-run ID %s not found for DAG %s", dagRunID, dagName)
 		}
 		return attempt, dagRunID, nil
 	}
 
 	attempt, err := a.dagRunRepository.LatestAttempt(ctx, dagName, persis.DAGRunLatestAttemptOptions{})
 	if err != nil {
-		return nil, "", &Error{
-			HTTPStatus: http.StatusNotFound,
-			Code:       api.ErrorCodeNotFound,
-			Message:    fmt.Sprintf("no dag-runs found for DAG %s", dagName),
-		}
+		return nil, "", dagRunLookupError(err, "no dag-runs found for DAG %s", dagName)
 	}
 	if attempt == nil {
 		return nil, "", &Error{
@@ -4089,6 +4070,7 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 		} else {
 			snapshotLoadOpts = append(snapshotLoadOpts,
 				spec.WithBaseConfig(a.config.Paths.BaseConfig),
+				spec.WithBaseConfigFallback(a.baseConfigFallback...),
 				spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 			)
 		}
@@ -4228,6 +4210,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	workerSelector map[string]string,
 	targetNodes []string,
 	slot *requestedSlot,
+	adjust ...func(*intake.QueueRequest),
 ) error {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: target.baseConfig,
@@ -4269,7 +4252,7 @@ func (a *API) enqueuePreparedDAGRunIn(
 	queuedDAG := dag.Clone()
 	queuedDAG.Location = ""
 
-	queued, err := intake.EnqueueRun(ctx, intake.QueueRequest{
+	req := intake.QueueRequest{
 		DAGRunRepository:        target.runs,
 		QueueStore:              target.queue,
 		DAG:                     queuedDAG,
@@ -4285,7 +4268,11 @@ func (a *API) enqueuePreparedDAGRunIn(
 		BoundWorker:             worker,
 		ScheduleTime:            slot.scheduleTimeOrEmpty(),
 		ScheduleWindow:          slot.windowOrZero(),
-	})
+	}
+	for _, f := range adjust {
+		f(&req)
+	}
+	queued, err := intake.EnqueueRun(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -5206,9 +5193,6 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		details    api.DAGRunDetails
 		outputs    *ir.DAGRunOutputs
 		outputsErr error
-		// visibleErr is kept out of the closure's error so it isn't wrapped
-		// as not found below.
-		visibleErr error
 	}
 	read, err := withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint:    "/dag-runs/{name}/{dagRunId}/sub/{subDAGRunId}",
@@ -5222,8 +5206,8 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		}
 		// Check the child's visibility before reading its outputs, so a
 		// rejected read does no outputs I/O and logs nothing about the child.
-		if visibleErr := a.requireDAGRunStatusVisible(readCtx, dagStatus); visibleErr != nil {
-			return subRead{visibleErr: visibleErr}, nil
+		if err := a.requireDAGRunStatusVisible(readCtx, dagStatus); err != nil {
+			return subRead{}, err
 		}
 		details := ToDAGRunDetails(*dagStatus)
 		a.resolveHumanTaskResumePending(readCtx, nil, nil, dagStatus, &details)
@@ -5253,18 +5237,7 @@ func (a *API) getSubDAGRunDetails(ctx context.Context, name, dagRunID, subDAGRun
 		return subRead{details: details, outputs: outputs, outputsErr: outputsErr}, nil
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return DAGRunDetailsWithOutputs{}, err
-		}
-		return DAGRunDetailsWithOutputs{}, fmt.Errorf(
-			"sub dag-run ID %s not found for DAG %s: %w",
-			subDAGRunID,
-			name,
-			err,
-		)
-	}
-	if read.visibleErr != nil {
-		return DAGRunDetailsWithOutputs{}, read.visibleErr
+		return DAGRunDetailsWithOutputs{}, dagRunLookupError(err, "sub dag-run ID %s not found for DAG %s", subDAGRunID, name)
 	}
 
 	return DAGRunDetailsWithOutputs{
@@ -6032,7 +6005,9 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 	}
 
 	loadOpts := []spec.LoadOption{
+		spec.DeferQueue(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
+		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(a.config.Paths.DAGsDir),
 	}
@@ -6127,6 +6102,7 @@ func (a *API) refreshBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRu
 	}
 	return spec.RefreshBaseSMTP(dag,
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
+		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
 	)
 }

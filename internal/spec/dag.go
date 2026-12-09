@@ -922,13 +922,7 @@ func BindScheduleCalendars(schedules []ir.Schedule, source *CalendarSource) {
 	}
 }
 
-func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
-		return
-	}
-
+func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Context) {
 	scope := cmnvalue.NewEnvScope(nil, true)
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
@@ -962,6 +956,17 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if evalCtx == nil {
 		evalCtx = context.Background()
 	}
+	return resolver, evalCtx
+}
+
+func (s *dagBuildState) resolveWorkerSelector() {
+	if s.ctx.opts.Has(buildFlagNoEval) ||
+		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
+		len(s.result.WorkerSelector) == 0 {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
 	field := cmnvalue.WorkflowField("worker_selector")
 	resolved := make(map[string]string, len(s.result.WorkerSelector))
 	for k, v := range s.result.WorkerSelector {
@@ -989,6 +994,80 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolved[key] = strings.TrimSpace(resolvedVal)
 	}
 	s.result.WorkerSelector = resolved
+}
+
+// resolveQueue sets the queue the run is admitted to. An explicit override
+// replaces the field, a literal name stays as written, and a name that reads
+// values resolves like the worker selector unless the load defers it.
+func (s *dagBuildState) resolveQueue() {
+	if override := s.ctx.opts.QueueOverride; override != "" {
+		s.setQueue(override, override)
+		return
+	}
+	raw := s.result.Queue
+	if !cmnvalue.HasAnyReference(raw) {
+		s.setQueue(raw, raw)
+		return
+	}
+	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		return
+	}
+	// A name no run can pass leaves every run's queue unresolved, so the
+	// DAG is invalid also when the load resolves no value.
+	if name, ok := s.undeclaredQueueParam(raw); ok {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, fmt.Errorf("%w: params.%s", ir.ErrQueueNameUndeclaredParam, name)))
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
+	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
+	if err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	resolved = strings.TrimSpace(resolved)
+	if resolved == "" {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
+		return
+	}
+	s.setQueue(raw, resolved)
+}
+
+// undeclaredQueueParam returns a param that the queue raw reads and that no
+// run of the DAG can pass.
+func (s *dagBuildState) undeclaredQueueParam(raw string) (string, bool) {
+	names := cmnvalue.ParamReferenceNames(raw)
+	if len(names) == 0 {
+		return "", false
+	}
+	// An external schema decides which params a run takes as the run starts.
+	if _, ok := extractParamsSchemaDeclaration(s.spec.Params); ok {
+		return "", false
+	}
+	plan, err := buildDAGParamPlan(s.ctx, s.spec)
+	if err != nil {
+		return "", false // The params transformer reports an invalid declaration.
+	}
+	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
+	for _, name := range names {
+		if !plan.acceptsParam(name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// setQueue makes name, which the queue field raw gave, the DAG's queue once
+// it is a valid queue name.
+func (s *dagBuildState) setQueue(raw, name string) {
+	if err := ir.ValidateQueueName(name); err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	s.result.Queue = name
 }
 
 // collectWarnings sets the DAG's build warnings: deprecated settings,
@@ -1058,28 +1137,12 @@ func harnessWorkingDirWarnings(dag *ir.DAG) []string {
 // harnessRunsRemotely reports whether every provider attempt of a harness step
 // connects to a remote ACP agent, which has no local workspace.
 func harnessRunsRemotely(config map[string]any, defs ir.HarnessDefinitions) bool {
-	for _, attempt := range harnessAttempts(config) {
+	for _, attempt := range ir.HarnessAttempts(config) {
 		if def := defs[harnessProviderName(attempt)]; def == nil || !def.IsRemote() {
 			return false
 		}
 	}
 	return true
-}
-
-// harnessAttempts returns the provider attempts of a harness step config: the
-// config itself, then each entry of its fallback.
-func harnessAttempts(config map[string]any) []map[string]any {
-	attempts := []map[string]any{config}
-	switch fallback := config["fallback"].(type) {
-	case []map[string]any:
-		attempts = append(attempts, fallback...)
-	case []any:
-		for _, item := range fallback {
-			attempt, _ := item.(map[string]any)
-			attempts = append(attempts, attempt)
-		}
-	}
-	return attempts
 }
 
 // executorConfigWarnings returns the warnings each step's executor reports
@@ -1341,6 +1404,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateScheduleParams()
 	state.validateDates()
 	state.resolveWorkerSelector()
+	state.resolveQueue()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
@@ -1360,6 +1424,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	if !currentSpec.SMTP.IsZero() && (smtpSignsInWithToken(base.SMTP) || smtpSignsInWithToken(current.SMTP)) {
 		effective.SMTP = nil
 	}
+	separateInheritedLLM(effective, current.LLM)
 	if err := merge(effective, current); err != nil {
 		return nil, err
 	}
@@ -3233,6 +3298,14 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 	if err := validateLLMProvider(cfg.Provider); err != nil {
 		return nil, ir.NewValidationError("llm.provider", cfg.Provider, err)
 	}
+	// The connection is the default of chat.completion steps and of the
+	// untrusted CLI steps, beside the provider that other steps and the
+	// agent loop use (Spec 093 "Keys").
+	if cfg.Connection != "" {
+		if err := validateLiteralName(cfg.Connection); err != nil {
+			return nil, ir.NewValidationError("llm.connection", cfg.Connection, err)
+		}
+	}
 
 	// Get model string or entries (optional at DAG level)
 	var modelString string
@@ -3319,6 +3392,7 @@ func buildLLM(ctx buildContext, d *dag) (*ir.LLMConfig, error) {
 		Provider:    cfg.Provider,
 		Model:       modelString,
 		Models:      models,
+		Connection:  cfg.Connection,
 		System:      cfg.System,
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,

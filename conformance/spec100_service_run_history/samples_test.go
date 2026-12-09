@@ -4,12 +4,14 @@
 package spec100_service_run_history_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,9 +78,14 @@ func TestServiceHistory(t *testing.T) {
 	// and no run. A DAG that is not a service DAG keeps its runs.
 	t.Run("ActivityInDAGList", func(t *testing.T) {
 		p := p.on(t)
+		// last is the page the poll read last. A poll can still run when the
+		// wait ends, so the poll stores the page atomically.
+		var last atomic.Pointer[api.DAGListActivityPage]
 		var activities map[string]*api.DAGListActivity
 		ok := assert.Eventually(t, func() bool {
-			activities = p.listActivity(86400, "service_ok", "plain")
+			page, byName := p.activity(86400, "service_ok", "plain")
+			last.Store(&page)
+			activities = byName
 			activity := activities["service_ok"]
 			if activity == nil || activity.Buckets == nil {
 				return false
@@ -90,6 +97,9 @@ func TestServiceHistory(t *testing.T) {
 			return n >= 2
 		}, wait, poll)
 		if !ok {
+			page, err := json.Marshal(last.Load())
+			require.NoError(t, err)
+			t.Logf("last activity page: %s", page)
 			p.logState("service_ok")
 			require.FailNow(t, "no runs in the buckets of the activity of the service DAG")
 		}
@@ -290,15 +300,23 @@ func TestServiceHistory(t *testing.T) {
 	})
 }
 
+// activity returns the activity page over the window of seconds, and the
+// activity of each DAG that it names, by file name.
+func (p *project) activity(window int, names ...string) (api.DAGListActivityPage, map[string]*api.DAGListActivity) {
+	p.t.Helper()
+	page := getJSON[api.DAGListActivityPage](p, http.StatusOK, "/dag-list-activity", url.Values{"window": {strconv.Itoa(window)}, "fileName": names})
+	byName := map[string]*api.DAGListActivity{}
+	for _, entry := range page.Dags {
+		byName[entry.FileName] = &entry.Activity
+	}
+	return page, byName
+}
+
 // listActivity returns the activity of the DAGs over the window of seconds,
 // by file name.
 func (p *project) listActivity(window int, names ...string) map[string]*api.DAGListActivity {
 	p.t.Helper()
-	resp := getJSON[api.DAGListActivityPage](p, http.StatusOK, "/dag-list-activity", url.Values{"window": {strconv.Itoa(window)}, "fileName": names})
-	byName := map[string]*api.DAGListActivity{}
-	for _, entry := range resp.Dags {
-		byName[entry.FileName] = &entry.Activity
-	}
+	_, byName := p.activity(window, names...)
 	return byName
 }
 

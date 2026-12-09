@@ -1,0 +1,88 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { components } from '@/api/v1/schema';
+import { takesProject } from '@/api/v1/projectOperations';
+
+export type Project = components['schemas']['Project'];
+
+/** The query parameter that names the project of a request or a link. */
+export const PROJECT_PARAM = 'project';
+export const DEFAULT_PROJECT_NAME = 'default';
+const PROJECT_STORAGE_KEY = 'dagu-selected-project';
+
+type RequestInit = {
+  params?: { query?: Record<string, unknown> | object };
+} & object;
+
+/**
+ * Returns init with project in its query when the operation of method and
+ * path takes project and init names none. A query whose project is null
+ * asks for no project; the client leaves null out of the URL. A null init,
+ * which skips a query, stays null.
+ */
+export function withProject<Init>(
+  method: string,
+  path: string,
+  init: Init,
+  project: string
+): Init {
+  if (!project || init === null || !takesProject(method, path)) {
+    return init;
+  }
+  const current = (init ?? {}) as RequestInit;
+  const query = (current.params?.query ?? {}) as Record<string, unknown>;
+  if (query[PROJECT_PARAM] !== undefined) {
+    return init;
+  }
+  return {
+    ...current,
+    params: {
+      ...current.params,
+      query: { ...query, [PROJECT_PARAM]: project },
+    },
+  } as Init;
+}
+
+/** The projects a selector offers: those not being deleted. */
+export function selectableProjects(projects: Project[]): Project[] {
+  return projects.filter((project) => project.state !== 'deleting');
+}
+
+/** Finds the project called name, without regard to case as the API does. */
+export function findProject(
+  projects: Project[],
+  name: string | null | undefined
+): Project | undefined {
+  const wanted = name?.trim().toLowerCase();
+  if (!wanted) return undefined;
+  return projects.find((project) => project.name.toLowerCase() === wanted);
+}
+
+export function getStoredProject(): string {
+  try {
+    return localStorage.getItem(PROJECT_STORAGE_KEY)?.trim() ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function persistProject(name: string): void {
+  try {
+    localStorage.setItem(PROJECT_STORAGE_KEY, name);
+  } catch {
+    // The selection lasts for this page when the browser refuses storage.
+  }
+}
+
+/**
+ * Returns the URL of a page with ?project= naming project, so that the link
+ * opens the page in that project. An empty project leaves it as it is.
+ */
+export function projectLink(url: string, project: string): string {
+  if (!project) return url;
+  const [path, query = ''] = url.split('?', 2) as [string, string?];
+  const params = new URLSearchParams(query);
+  params.set(PROJECT_PARAM, project);
+  return `${path}?${params.toString()}`;
+}

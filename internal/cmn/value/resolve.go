@@ -19,6 +19,7 @@ type resolver struct {
 	recognizeEscapedDollar bool
 	maskedReads            *maskedReads
 	hostReads              *hostReads
+	shield                 *expandedValueShield
 }
 
 // newResolver creates a resolver from the given context and options.
@@ -32,7 +33,22 @@ func newResolver(ctx context.Context, opts *options) *resolver {
 		recognizeEscapedDollar: opts.RecognizeEscapedDollar,
 		maskedReads:            maskedReadsFrom(ctx),
 		hostReads:              hostReadsFrom(ctx),
+		shield:                 expandedValueShieldFrom(ctx),
 	}
+}
+
+func (r *resolver) shieldExpandedValue(value string) string {
+	if r == nil || r.shield == nil {
+		return value
+	}
+	return r.shield.shield(value)
+}
+
+func (r *resolver) shieldQuotedExpandedValue(raw, rendered string) string {
+	if r == nil || r.shield == nil {
+		return rendered
+	}
+	return r.shield.shieldQuoted(raw, rendered)
 }
 
 // lookupVariable searches the explicit variable maps for the given name and

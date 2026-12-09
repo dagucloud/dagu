@@ -23,17 +23,36 @@ var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsPro
 // objects of this process.
 var breakawayFromJob atomic.Bool
 
-// LaunchOutsideJobs reports whether this process runs inside no job object,
-// so that ending a job ends no command it launches. When it does, each
-// command it launches afterwards also asks to break away from a job that
-// this process joins later.
+// LaunchOutsideJobs reports whether ending a job object ends no command
+// that this process launches: it runs inside no job object, or inside one
+// that lets each process it starts leave the job without asking. Outside
+// any job, each command it launches afterwards also asks to break away
+// from a job that this process joins later.
 func LaunchOutsideJobs() (bool, error) {
 	inJob, err := isInJob(windows.CurrentProcess())
-	if err != nil || inJob {
+	if err != nil {
 		return false, err
+	}
+	if inJob {
+		return releasesChildren()
 	}
 	breakawayFromJob.Store(true)
 	return true, nil
+}
+
+// releasesChildren reports whether the job object of this process, the
+// innermost one when jobs nest, lets each process it starts leave the job
+// without asking. Some Windows sessions place every process of the user in
+// such a job.
+func releasesChildren() (bool, error) {
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	// A zero job handle queries the job of the calling process.
+	err := windows.QueryInformationJobObject(0, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) //nolint:gosec // the buffer is the structure the call fills
+	if err != nil {
+		return false, fmt.Errorf("read the limits of the job object: %w", err)
+	}
+	return info.BasicLimitInformation.LimitFlags&windows.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK != 0, nil
 }
 
 // isInJob reports whether process runs inside a job object.

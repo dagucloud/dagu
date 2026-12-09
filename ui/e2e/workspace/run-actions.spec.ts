@@ -183,7 +183,7 @@ test.describe('workspace run actions', { tag: '@desktop' }, () => {
   });
 
   // parity:actions-start parity:start-modal-params parity:run-progress-stack
-  test('starts from Run… with a param and follows the run in the chip', async ({
+  test('starts from Run… with a param and follows the run in the chip @webkit', async ({
     page,
     request,
     inlineDAG,
@@ -370,7 +370,7 @@ steps:
   // runs an unsaved draft, and Save & Run saves the draft, then starts it.
   // The spec-differs dot of the chip tells which definition a run used.
   // parity:run-dag-button parity:dup-13 parity:run-draft-button
-  test('starts the saved definition, an unsaved draft, and Save & Run', async ({
+  test('starts the saved definition, an unsaved draft, and Save & Run @webkit', async ({
     page,
     request,
     inlineDAG,
@@ -481,7 +481,7 @@ steps:
   });
 
   // parity:actions-stop
-  test('Stop on a running run gives Aborted', async ({
+  test('Stop on a running run gives Aborted @webkit', async ({
     page,
     request,
     inlineDAG,

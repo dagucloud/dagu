@@ -412,7 +412,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	assert.ElementsMatch(t, []auth.ProjectGrant{
 		{ProjectID: id("billing"), Role: auth.RoleOperator},
 		{ProjectID: id("con-2"), Role: auth.RoleViewer},
-		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer},
+		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true},
 	}, got.ProjectGrants)
 	assert.Equal(t, auth.RoleNone, auth.ServerRole(got.Role, got.WorkspaceAccess))
 	got, err = users.GetByID(ctx, everyone.ID)
@@ -420,7 +420,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	assert.Empty(t, got.ProjectGrants)
 	got, err = users.GetByID(ctx, mapped.ID)
 	require.NoError(t, err)
-	assert.Equal(t, []auth.ProjectGrant{{ProjectID: id(project.DefaultName), Role: auth.RoleViewer}}, got.ProjectGrants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true}}, got.ProjectGrants)
 
 	keys, err = server.APIKeyStore()
 	require.NoError(t, err)
@@ -428,7 +428,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []auth.ProjectGrant{
 		{ProjectID: id("con-2"), Role: auth.RoleDeveloper},
-		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer},
+		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true},
 	}, gotKey.ProjectGrants)
 	gotKey, err = keys.GetByID(ctx, projectKey.ID)
 	require.NoError(t, err)

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "build": {
+    "beforeBundleCommand": "sh packaging/macos/service-bundle.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "Helpers/Dagu Desktop Service.app": "gen/service/Dagu Desktop Service.app",
+        "MacOS/dagu": "gen/service/dagu",
+        "Resources/install-owner": "gen/service/install-owner"
+      }
+    }
+  }
+}

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useSyncExternalStore } from 'react';
-import type { CacheScope, StorageLike } from './outputCache';
+import {
+  scopedFileName,
+  type CacheScope,
+  type StorageLike,
+} from './outputCache';
 
 /**
  * The run that a step run takes the outputs of the previous steps from:
@@ -52,9 +56,9 @@ export function createSourceChoiceStore(
   const memory = new Map<string, string>();
   const listeners = new Set<() => void>();
   const key = (scope: CacheScope) =>
-    `${KEY_PREFIX}${scope.remoteNode}:${scope.fileName}`;
+    `${KEY_PREFIX}${scope.remoteNode}:${scopedFileName(scope)}`;
   const memoryKey = (scope: CacheScope) =>
-    `${scope.remoteNode}\u0000${scope.fileName}`;
+    `${scope.remoteNode}\u0000${scopedFileName(scope)}`;
   function attempt<T>(use: (s: StorageLike) => T): T | undefined {
     try {
       const s = storage();

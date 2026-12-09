@@ -39,8 +39,9 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	oidc := &cfg.Server.Auth.OIDC.RoleMapping
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
 	if !cfg.ProjectsEnabled {
-		oidc.ProjectMappings, oidc.DefaultProjectAccess = nil, ""
-		proxy.ProjectMappings, proxy.DefaultProjectAccess = nil, ""
+		oidc.ProjectMappings, oidc.DefaultProjectAccess, oidc.DefaultAccessFromWorkspaceKey = nil, "", false
+		proxy.ProjectMappings, proxy.DefaultProjectAccess, proxy.DefaultAccessFromWorkspaceKey = nil, "", false
+		proxy.DefaultAccessBuiltIn = false
 		return nil
 	}
 
@@ -63,7 +64,19 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	l.warnings = append(l.warnings, aliases.warnings...)
+	l.warnings = append(l.warnings, emptyMappingsWarnings(aliases.warnings, proxyRoleMappingKey, aliases.mappings &&
+		len(proxy.WorkspaceMappings) == 0)...)
+	if aliases.defaultAccess {
+		l.warnings = append(l.warnings, defaultAccessWarning(proxyRoleMappingKey, proxy.DefaultWorkspaceAccess))
+	}
+	if !aliases.defaultAccess && !aliases.projectDefault && len(proxy.WorkspaceMappings) > 0 {
+		// The built-in default keeps v2's meaning only beside
+		// workspace_mappings, so renaming them alone would drop it.
+		l.warnings = append(l.warnings, fmt.Sprintf("%s keeps v2's built-in default, which gives a user no mapping "+
+			"matches viewer on the default project; when renaming it to %s, also set %s: none",
+			proxyRoleMappingKey+workspaceMappingsKey, proxyRoleMappingKey+projectMappingsKey,
+			proxyRoleMappingKey+defaultWorkspaceAccessKey))
+	}
 	if aliases.mappings {
 		proxy.ProjectMappings = projectMappingsFrom(proxy.WorkspaceMappings, func(grant TrustedProxyWorkspaceGrant) (string, string) {
 			return grant.Workspace, grant.Role
@@ -72,6 +85,9 @@ func (l *ConfigLoader) readProjectAccess(cfg *Config) error {
 	if aliases.defaultAccess {
 		proxy.DefaultProjectAccess = proxy.DefaultWorkspaceAccess
 	}
+	proxy.DefaultAccessFromWorkspaceKey = aliases.legacyDefault(len(proxy.WorkspaceMappings) > 0)
+	proxy.DefaultAccessBuiltIn = !aliases.defaultAccess && !aliases.projectDefault && !aliases.projectMappings &&
+		len(proxy.WorkspaceMappings) == 0 && len(proxy.ProjectMappings) == 0
 	return nil
 }
 
@@ -91,10 +107,44 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 	if aliases.defaultAccess {
 		mapping.DefaultProjectAccess = mapping.DefaultWorkspaceAccess
 	}
+	mapping.DefaultAccessFromWorkspaceKey = aliases.legacyDefault(len(mapping.WorkspaceMappings) > 0)
 	if mapping.DefaultProjectAccess == "" && len(mapping.ProjectMappings) == 0 {
 		mapping.DefaultProjectAccess = projectAccessAll
 	}
-	return aliases.warnings, nil
+	warnings := emptyMappingsWarnings(aliases.warnings, oidcRoleMappingKey, aliases.mappings &&
+		len(mapping.WorkspaceMappings) == 0)
+	if aliases.defaultAccess {
+		warnings = append(warnings, defaultAccessWarning(oidcRoleMappingKey, mapping.DefaultWorkspaceAccess))
+	}
+	return warnings, nil
+}
+
+// emptyMappingsWarnings returns warnings with the one for workspace_mappings
+// under prefix replaced, when empty reports that it maps no group: an empty
+// project_mappings would make the default access the project key's, so the
+// key is removed rather than renamed.
+func emptyMappingsWarnings(warnings []string, prefix string, empty bool) []string {
+	if !empty {
+		return warnings
+	}
+	workspaceKey := prefix + workspaceMappingsKey
+	out := slices.DeleteFunc(slices.Clone(warnings), func(w string) bool { return strings.HasPrefix(w, workspaceKey+" ") })
+	return append(out, fmt.Sprintf("%s maps no group; remove it rather than renaming it to %s", workspaceKey,
+		prefix+projectMappingsKey))
+}
+
+// defaultAccessWarning tells how to replace default_workspace_access under
+// prefix, whose value is value. Its none gives a user no mapping matches
+// viewer on the default project, which default_project_access: none does
+// not, so that value is kept rather than renamed.
+func defaultAccessWarning(prefix, value string) string {
+	workspaceKey, projectKey := prefix+defaultWorkspaceAccessKey, prefix+defaultProjectAccessKey
+	if value != projectAccessNone {
+		return fmt.Sprintf("%s is read as %s until v3.1; replace %s: %s with %s: %s",
+			workspaceKey, projectKey, workspaceKey, value, projectKey, value)
+	}
+	return fmt.Sprintf("%s: none gives a user no mapping matches viewer on the default project, as on v2; "+
+		"keep it until v3.1, since %s: none gives that user no role", workspaceKey, projectKey)
 }
 
 // workspaceAliasing reports which project keys of a role mapping are read
@@ -102,7 +152,19 @@ func (l *ConfigLoader) readOIDCProjectAccess(mapping *OIDCRoleMapping) ([]string
 type workspaceAliasing struct {
 	mappings      bool
 	defaultAccess bool
-	warnings      []string
+	// projectDefault reports that default_project_access is set.
+	projectDefault bool
+	// projectMappings reports that project_mappings is set, even empty.
+	projectMappings bool
+	warnings        []string
+}
+
+// legacyDefault reports that the default access keeps the meaning v2 gave
+// it: it was read from default_workspace_access, or is the built-in default
+// beside workspace mappings, which hasMappings reports there are, that v2
+// applied it to.
+func (a workspaceAliasing) legacyDefault(hasMappings bool) bool {
+	return a.defaultAccess || (hasMappings && !a.projectDefault)
 }
 
 // workspaceAliases reports whether the project mappings and the default
@@ -118,7 +180,24 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 		if isSet(projectKey) {
 			return false, fmt.Errorf("%s and %s are both set; remove %s", workspaceKey, projectKey, workspaceKey)
 		}
-		aliases.warnings = append(aliases.warnings, fmt.Sprintf("%s is read as %s until v3.1; rename it", workspaceKey, projectKey))
+		// The default access key's warning depends on its value; the
+		// caller adds it.
+		if !strings.HasSuffix(workspaceKey, defaultWorkspaceAccessKey) {
+			// Each group also gets viewer on the default project, which a
+			// renamed mapping must list itself.
+			roles := "group_mappings role"
+			if prefix == oidcRoleMappingKey {
+				roles = "group_mappings or role_attribute_path role"
+			}
+			aliases.warnings = append(aliases.warnings, fmt.Sprintf(
+				"%s is read as %s until v3.1, gives each group viewer on the default project, and yields "+
+					"to a matched %s; when renaming it to %s, add {project: default, role: viewer} "+
+					"to each group, write each workspace as the name of the project migration made of it "+
+					"(dagu project list shows it), and first check each user in a mapped group who also gets a "+
+					"%s, since that user then gets the higher of the two, and settle each DAG file that migration "+
+					"logged as hidden for its workspace label, since that viewer grant then shows it",
+				workspaceKey, projectKey, roles, projectKey, roles))
+		}
 		return true, nil
 	}
 	var err error
@@ -128,6 +207,8 @@ func workspaceAliases(prefix string, isSet func(key string) bool) (workspaceAlia
 	if aliases.defaultAccess, err = read(defaultWorkspaceAccessKey, defaultProjectAccessKey); err != nil {
 		return workspaceAliasing{}, err
 	}
+	aliases.projectDefault = isSet(prefix + defaultProjectAccessKey)
+	aliases.projectMappings = isSet(prefix + projectMappingsKey)
 	return aliases, nil
 }
 

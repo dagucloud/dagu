@@ -3,6 +3,10 @@
 
 package ir
 
+// AgentToolCallsOutput is the output of an agent.run step that lists the
+// normalized names of the tool calls of its agent.
+const AgentToolCallsOutput = "tool_calls"
+
 // AgentRun is the compiled form of an agent.run step (Spec 091). The loader
 // keeps it with the step, next to the harness.run configuration that the step
 // runs as.
@@ -24,7 +28,8 @@ type AgentRun struct {
 	// MaxToolIterations is the limit of turns of the CLI. Nil means that the
 	// step sets no limit.
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
-	// MaxToolCalls limits the calls of the tool bridge in one attempt.
+	// MaxToolCalls limits the calls of the tool bridge in one attempt. It is 0
+	// when the step sets no limit, and the bridge then allows 100.
 	MaxToolCalls int `json:"maxToolCalls,omitempty"`
 	// CLI holds the tool keys of the step.
 	CLI *AgentCLIConfig `json:"cli,omitempty"`

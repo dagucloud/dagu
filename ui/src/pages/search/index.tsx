@@ -11,6 +11,7 @@ import { useLocation, useSearchParams } from 'react-router-dom';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { components } from '@/api/v1/schema';
 import { AppBarContext } from '../../contexts/AppBarContext';
+import { useRequestProject } from '../../contexts/ProjectContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import {
   workspaceSelectionKey,
@@ -255,6 +256,7 @@ function CursorSearchFeed<T extends SearchPageResult>({
     null
   );
   const projectRefused = refusingNode === remoteNode;
+  const project = useRequestProject();
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
     endpoint,
     (pageIndex, previousPage: SearchFeedPage | null) => {
@@ -272,10 +274,13 @@ function CursorSearchFeed<T extends SearchPageResult>({
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
             ...workspaceQuery,
-            // The DAG and Wiki pages open the default project's items, so
+            // The DAG and Wiki pages open the selected project's items, so
             // the page searches that project alone, on this server and on
-            // remote nodes. Servers with projects off ignore the parameter.
-            ...(projectRefused ? {} : { project: 'default' }),
+            // remote nodes; the default one while projects are off here.
+            // Servers with projects off ignore the parameter; an older
+            // remote node refuses it and is asked again without it, which
+            // null asks for (see withProject).
+            project: projectRefused ? (null as never) : project || 'default',
           },
         },
       };

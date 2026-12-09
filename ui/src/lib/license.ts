@@ -114,13 +114,13 @@ export function licensePlanName(license: LicenseStatus): string {
 }
 
 /** The highest role each remote access level gives calls from Dagu Cloud. */
-export const remoteAccessLevelLabels: Record<LicenseRemoteAccessLevel, string> =
-  {
-    [LicenseRemoteAccessLevel.off]: 'Off',
-    [LicenseRemoteAccessLevel.viewer]: 'Viewer',
-    [LicenseRemoteAccessLevel.operator]: 'Operator',
-    [LicenseRemoteAccessLevel.developer]: 'Developer',
-  };
+export const remoteMCPRoleLabels: Record<LicenseRemoteAccessLevel, string> = {
+  [LicenseRemoteAccessLevel.off]: 'Off: MCP calls are refused',
+  [LicenseRemoteAccessLevel.viewer]: 'Viewer: read DAGs, runs, and logs',
+  [LicenseRemoteAccessLevel.operator]: 'Operator: also run DAGs',
+  [LicenseRemoteAccessLevel.developer]:
+    'Developer: also edit DAGs and run any command',
+};
 
 /** Which audit entries each audit level sends, as a short label. */
 export const auditLevelLabels: Record<LicenseAuditLevel, string> = {
@@ -229,6 +229,11 @@ export function consoleBaseURL(license: LicenseStatus): string {
   } catch {
     return LICENSE_CONSOLE_URL;
   }
+}
+
+/** Dagu Console's page that sets where the workspace's alerts go. */
+export function consoleAlertsURL(license: LicenseStatus): string {
+  return `${consoleBaseURL(license)}/notifications`;
 }
 
 export function licenseLink(

@@ -151,7 +151,7 @@ func TestRegisterDedicatedSSEFetchersUsesEventStoreInvalidationForRunTopics(t *t
 				}, nil
 			})
 
-			handler := sse.NewMultiplexHandler(mux, nil)
+			handler := sse.NewMultiplexHandler(mux, nil, nil)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
@@ -173,7 +173,7 @@ func TestRegisterDedicatedSSEFetchersUsesEventStoreInvalidationForRunTopics(t *t
 				return fetches.Load() > 1
 			}, 1200*time.Millisecond, 20*time.Millisecond)
 
-			mux.WakeTopic(tt.topicType, tt.identifier)
+			mux.WakeTopic("", tt.topicType, tt.identifier)
 			require.Eventually(t, func() bool {
 				return fetches.Load() == 2
 			}, time.Second, 10*time.Millisecond)
@@ -223,11 +223,11 @@ func TestServiceDAGsStreamSendsOnlyChanges(t *testing.T) {
 			"/api/v1/events/stream?topic="+url.QueryEscape("servicedags:"),
 			nil,
 		).WithContext(ctx)
-		sse.NewMultiplexHandler(mux, nil).HandleStream(stream, req)
+		sse.NewMultiplexHandler(mux, nil, nil).HandleStream(stream, req)
 	}()
 
 	require.Eventually(t, func() bool { return stream.count("steady-list") == 1 }, time.Second, 10*time.Millisecond)
-	mux.WakeTopic(sse.TopicTypeServiceDAGs, "")
+	mux.WakeTopic("", sse.TopicTypeServiceDAGs, "")
 	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 3*time.Second, 10*time.Millisecond)
 	require.Never(t, func() bool { return stream.count("steady-list") > 1 }, 200*time.Millisecond, 20*time.Millisecond)
 
@@ -292,7 +292,7 @@ func firstTopicEvent(t *testing.T, srv *Server, topic string) string {
 			"/api/v1/events/stream?topic="+url.QueryEscape(topic),
 			nil,
 		).WithContext(ctx)
-		sse.NewMultiplexHandler(mux, nil).HandleStream(stream, req)
+		sse.NewMultiplexHandler(mux, nil, nil).HandleStream(stream, req)
 	}()
 	defer func() {
 		cancel()
@@ -339,7 +339,7 @@ func TestRegisterDedicatedSSEFetchersKeepsDAGsListPollingWithoutAppStream(t *tes
 		}, nil
 	})
 
-	handler := sse.NewMultiplexHandler(mux, nil)
+	handler := sse.NewMultiplexHandler(mux, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -394,7 +394,7 @@ func TestSSERejectsInvalidDAGRunsTopic(t *testing.T) {
 		nil,
 	).WithContext(ctx)
 	recorder := httptest.NewRecorder()
-	sse.NewMultiplexHandler(mux, nil).HandleStream(recorder, req)
+	sse.NewMultiplexHandler(mux, nil, nil).HandleStream(recorder, req)
 
 	assert.Zero(t, fetches.Load())
 	assert.Contains(t, recorder.Body.String(), `"code":"invalid_topic"`)
@@ -440,7 +440,7 @@ func TestDAGFileChangeWakesDAGsListSSETopic(t *testing.T) {
 		}, nil
 	})
 
-	handler := sse.NewMultiplexHandler(srv.sseMultiplexer, nil)
+	handler := sse.NewMultiplexHandler(srv.sseMultiplexer, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -523,7 +523,7 @@ func TestSchedulerStateWake(t *testing.T) {
 		}, nil
 	})
 
-	handler := sse.NewMultiplexHandler(srv.sseMultiplexer, nil)
+	handler := sse.NewMultiplexHandler(srv.sseMultiplexer, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -1371,6 +1371,6 @@ func TestAppStreamResetKeepsRunChanges(t *testing.T) {
 	srv.apiV1.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{{Name: "d", DAGFile: "d"}})
 	require.Equal(t, 1, changes())
 
-	srv.wakeMultiplexedTopicsForAppEvent(sse.AppEvent{Type: sse.AppEventTypeReset})
+	srv.wakeMultiplexedTopicsForAppEvent("", sse.AppEvent{Type: sse.AppEventTypeReset})
 	assert.Equal(t, 1, changes())
 }

@@ -5,7 +5,7 @@ import { useContext, useEffect } from 'react';
 import { APIKeyAllowedSurfaces } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
-  useCanManageNotifications,
+  useCanChangeNotificationChannels,
   useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
@@ -25,6 +25,11 @@ import {
   progressFromSample,
   RETRY_EXAMPLE_FILE,
 } from '../lib/gettingStarted';
+
+/** Where the browser keeps the checklist's state for a server. */
+export function gettingStartedKey(remoteNode: string): string {
+  return `dagu.gettingStarted:${remoteNode}`;
+}
 
 /** Stored per server; unset until the checklist is first evaluated. */
 const STARTED = 'started';
@@ -71,11 +76,9 @@ export function useGettingStarted(): GettingStarted {
     remoteNode === LOCAL_NODE;
   const canWrite = useCanWrite();
   const isAdmin = useIsAdmin();
-  const canAddChannel = useCanManageNotifications();
+  const canAddChannel = useCanChangeNotificationChannels();
   const { license, loading, error: licenseError } = useLicenseState();
-  const [stored, setStored] = useStoredValue(
-    `dagu.gettingStarted:${remoteNode}`
-  );
+  const [stored, setStored] = useStoredValue(gettingStartedKey(remoteNode));
   const active = canWrite && stored !== DISMISSED && stored !== DONE;
   const community = license.community;
   const canConnect = isAdmin && community && !isLicenseManagedByEnv(license);

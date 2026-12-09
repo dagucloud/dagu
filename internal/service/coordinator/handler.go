@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentsession"
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -225,6 +226,11 @@ type Handler struct {
 	connectionStore           connection.Store                   // Connections that runs on workers declare
 	connectionTokens          broker.Source                      // Access tokens of those connections
 	connectionsEnabled        bool                               // Whether experimental_connections is on
+	modelGateway              *aigateway.Gateway                 // Model gateway of the steps on workers; nil serves none
+	relayRecheckInterval      time.Duration                      // How often an open relay stream checks its lease; 0 is the default
+	relayOpenTimeout          time.Duration                      // How long a relay stream may take to send its open message; 0 is the default
+	relayStreams              relayStreams                       // Open relay streams of each attempt
+	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
@@ -345,6 +351,10 @@ type HandlerConfig struct {
 	// ConnectionsEnabled answers connection tokens. While it is off,
 	// ResolveConnectionToken refuses every request with PermissionDenied.
 	ConnectionsEnabled bool
+	// ModelGateway serves the model requests of steps on workers (Spec
+	// 094). Optional - when nil, RelayModelRequest refuses each request
+	// with connection_unavailable.
+	ModelGateway *aigateway.Gateway
 	// Projects finds the stores of the runs of the projects other than the
 	// default project's own DAGs, which the fields above hold. Optional -
 	// when nil, a call that addresses another project is refused.
@@ -450,6 +460,7 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionStore:           cfg.ConnectionStore,
 		connectionTokens:          cfg.ConnectionTokens,
 		connectionsEnabled:        cfg.ConnectionsEnabled,
+		modelGateway:              cfg.ModelGateway,
 		projectsEnabled:           cfg.ProjectsEnabled,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
@@ -985,17 +996,9 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 }
 
 func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {
-	loadOpts := taskDefinitionLoadOptions(task)
-	if task.Params != "" {
-		loadOpts = append(loadOpts, spec.WithParams(task.Params))
-	} else if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
-		previousStatus, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-		if err != nil {
-			return nil, fmt.Errorf("decode previous task status: %w", err)
-		}
-		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
-			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
-		}
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
 	}
 	if sourceFile != "" {
 		return spec.LoadYAMLAt(ctx, definition, sourceFile, loadOpts...)
@@ -1015,6 +1018,26 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}
 	return loadOpts
+}
+
+// taskDefinitionLoadOptionsWithParams returns the task's load options with
+// its admitted queue and its run's params: the task's own, else on a retry
+// those of the run it retries.
+func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadOption, error) {
+	loadOpts := append(taskDefinitionLoadOptions(task), spec.WithQueue(task.QueueName))
+	if task.Params != "" {
+		return append(loadOpts, spec.WithParams(task.Params)), nil
+	}
+	if task.Operation == coordinatorv1.Operation_OPERATION_RETRY && task.PreviousStatus != nil {
+		previousStatus, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+		if err != nil {
+			return nil, fmt.Errorf("decode previous task status: %w", err)
+		}
+		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
+			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
+		}
+	}
+	return loadOpts, nil
 }
 
 func dispatchBindErrorCode(err error) codes.Code {
@@ -1108,7 +1131,11 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, nil
 	}
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -1322,7 +1349,11 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
 	// The child of a command step with nodes runs that step alone.
 	if err == nil && task.NodeStep != "" {
 		dag, err = dag.NodeStepChild(task.NodeStep)
@@ -1584,7 +1615,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval())...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -3347,6 +3378,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// A worker's failure report is built from the task and lacks these.
 	if latestStatus.RetryDisabled {
 		dagRunStatus.RetryDisabled = true
+	}
+	if dagRunStatus.A2AContextID == "" {
+		dagRunStatus.A2AContextID = latestStatus.A2AContextID
 	}
 	if dagRunStatus.TriggerSubject == nil {
 		dagRunStatus.TriggerSubject = latestStatus.TriggerSubject

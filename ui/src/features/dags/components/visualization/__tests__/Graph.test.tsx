@@ -36,7 +36,7 @@ vi.mock('@/contexts/UserPreference', () => ({
 
 beforeEach(() => {
   mermaidRenderMock.mockReset();
-  downloadBlobMock.mockReset();
+  downloadBlobMock.mockReset().mockResolvedValue('started');
   themeMock.resolved = 'light';
 });
 

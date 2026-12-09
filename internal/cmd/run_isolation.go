@@ -17,8 +17,9 @@ import (
 const runIsolationUnavailable = "Run isolation unavailable"
 
 // isolateRuns has the desktop service launch its runs outside every job
-// object. When the service runs inside one itself, it closes gate, so the
-// service admits no run that ending that job would end (Spec 110).
+// object that would keep them. When the service runs inside such a job
+// itself, it closes gate, so the service admits no run that ending that job
+// would end (Spec 110).
 func isolateRuns(ctx context.Context, gate *intake.Gate) {
 	isolated, err := launcher.LaunchOutsideJobs()
 	if isolated {

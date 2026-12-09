@@ -35,7 +35,7 @@ export function useLicenseRemoteAccess(
       );
       if (apiError || !next) {
         throw new Error(
-          apiError?.message || ts('Could not change remote access.')
+          apiError?.message || ts('Could not change remote MCP.')
         );
       }
       await mutate(next, { revalidate: false });

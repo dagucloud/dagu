@@ -4,6 +4,7 @@
 import { NodeStatus } from '@/api/v1/schema';
 import type { Translate } from '@/components/ui/repeat-summary';
 import { translateStatic } from '@/i18n/translateStatic';
+import { downloadBlob } from '@/lib/download';
 import { GRAPH_TONE_COLORS, type StatusTone } from '@/lib/statusPalette';
 import type {
   CanvasDirection,
@@ -666,26 +667,14 @@ export function buildExportSvg(
   return { svg, width, height };
 }
 
-/** Saves the blob as a file through a temporary link. */
-function saveBlob(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  link.style.display = 'none';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  // The download has started when the click returns; revoke after the task.
-  setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 /** Downloads the SVG as `${baseName}.svg`. */
 export function downloadSvg(svg: string, baseName: string): void {
-  saveBlob(
+  downloadBlob(
     new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }),
     `${baseName}.svg`
-  );
+  ).catch((err) => {
+    console.error('SVG export failed:', err);
+  });
 }
 
 /**
@@ -721,5 +710,5 @@ export async function downloadPng(
   if (!blob) {
     throw new Error('Cannot encode the PNG');
   }
-  saveBlob(blob, `${baseName}.png`);
+  await downloadBlob(blob, `${baseName}.png`);
 }

@@ -56,6 +56,10 @@ type Config struct {
 	Projects             project.Registry
 	ProjectMappings      map[string][]ProjectGrantConfig
 	DefaultProjectAccess string
+	// DefaultAccessFromWorkspaceKey reports that DefaultProjectAccess was
+	// read from default_workspace_access, whose "none" kept v2's meaning:
+	// viewer on the default project for a user no mapping matches.
+	DefaultAccessFromWorkspaceKey bool
 }
 
 // Result is the authorization selected for a set of groups.
@@ -78,7 +82,10 @@ type Mapper struct {
 	workspaceMappings map[string][]auth.WorkspaceGrant
 	// workspaceNames reports that the project mappings were read from
 	// workspace_mappings, whose names are v2 workspace names.
-	workspaceNames  bool
+	workspaceNames bool
+	// legacyDefault reports that the default access was read from
+	// default_workspace_access.
+	legacyDefault   bool
 	projects        project.Registry
 	projectMappings map[string][]ProjectGrantConfig
 	// defaultAccess is the default workspace access, or the default project
@@ -112,6 +119,7 @@ func New(config Config) (*Mapper, error) {
 		// The workspace keys and the project keys are never both set, so
 		// workspace mappings beside project mapping are their source.
 		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
+		mapper.legacyDefault = config.DefaultAccessFromWorkspaceKey
 	} else {
 		mapper.workspaceMappings, err = compileWorkspaceMappings(config.WorkspaceMappings)
 	}
@@ -280,12 +288,17 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
 	}
-	if m.workspaceNames && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
+	// A grant on the default project that workspace_mappings or
+	// default_workspace_access gives stands for v2's view of the DAGs
+	// without a workspace.
+	fallback := m.workspaceNames
+	if m.legacyDefault && !bestGlobal.Valid() && len(named) == 0 && m.defaultAccess == DefaultWorkspaceAccessNone {
 		// v2 limited such a user to no workspace, which still showed it
 		// the DAGs without a workspace.
 		named = map[string]ProjectGrantConfig{project.DefaultName: {Project: project.DefaultName, Role: auth.RoleViewer}}
+		fallback = true
 	}
-	grants, unknown, err := m.resolveProjects(ctx, named)
+	grants, unknown, err := m.resolveProjects(ctx, named, fallback)
 	if err != nil {
 		return Result{}, err
 	}
@@ -311,8 +324,9 @@ func (m *Mapper) mapProjects(ctx context.Context, bestGlobal auth.Role, named ma
 // name read from workspace_mappings is first the exact name of the v2
 // workspace a project was migrated from, so a renamed workspace keeps its
 // groups, and no other project. Any other name is a project's exact name, and else a
-// project's name without regard to case.
-func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig) ([]auth.ProjectGrant, []string, error) {
+// project's name without regard to case. fallback marks the grant on the
+// default project as auth.ProjectGrant.Fallback.
+func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGrantConfig, fallback bool) ([]auth.ProjectGrant, []string, error) {
 	if len(named) == 0 {
 		return nil, nil, nil
 	}
@@ -359,8 +373,9 @@ func (m *Mapper) resolveProjects(ctx context.Context, named map[string]ProjectGr
 		}
 	}
 	var grants []auth.ProjectGrant
+	defaultID := folded[project.DefaultName]
 	for id, role := range roles {
-		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role})
+		grants = append(grants, auth.ProjectGrant{ProjectID: id, Role: role, Fallback: fallback && id == defaultID})
 	}
 	slices.SortFunc(grants, func(a, b auth.ProjectGrant) int { return strings.Compare(a.ProjectID, b.ProjectID) })
 	slices.Sort(unknown)

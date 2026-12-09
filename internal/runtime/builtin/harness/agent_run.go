@@ -1,0 +1,490 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package harness
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/aigateway"
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+)
+
+// The executor of an agent.run step of the provider claude (Spec 091). The
+// step runs as harness.run on its model connection: the adapter of claude
+// points the CLI at the relay of the attempt (Spec 093). The executor
+// passes the flags of Spec 091, keeps the raw stream of the CLI, and takes
+// the result and the failure kind of the attempt from that stream. A step
+// with output_schema writes its typed result to stdout, from which the step
+// publishes each property.
+
+var _ executor.OutputsProvider = (*agentHarness)(nil)
+var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
+var _ executor.StdoutLogAware = (*agentHarness)(nil)
+
+const (
+	// agentStreamSuffix ends the name of the file that holds the raw stream
+	// of the CLI, next to the stdout log of the step.
+	agentStreamSuffix = ".stream.jsonl"
+	// claudeMCPConfig is the MCP config of an attempt with no MCP server.
+	claudeMCPConfig = `{"mcpServers":{}}`
+)
+
+// Reasons of a failed attempt of Spec 091, "Failure kinds".
+const (
+	reasonInterrupted = "interrupted"
+	reasonMCPConfig   = "mcp_config"
+	reasonJSONSchema  = "json_schema"
+	reasonStdout      = "stdout"
+)
+
+// errAgentRunOnWorker refuses an agent.run step on a worker: a later version
+// routes it to an agent worker (Spec 092).
+var errAgentRunOnWorker = errors.New("agent.run is not supported on a worker by this version of Dagu yet; run the DAG without a worker")
+
+// agentHarness runs an agent.run step.
+type agentHarness struct {
+	*harnessExecutor
+	// schema checks the typed result. It is nil when the step has no
+	// output_schema.
+	schema *agentrun.ResultSchema
+	// toolCalls are the normalized tool calls of a successful attempt. They
+	// are nil before the attempt succeeds.
+	toolCalls []string
+	// stdoutLog is the stdout log of the step, or "" when it has none.
+	stdoutLog string
+}
+
+// newAgentHarness returns the executor of the agent.run step of base. The
+// step fails before its CLI starts on a worker, and when it has no model
+// connection, since an untrusted step never uses the CLI's own sign-in
+// (Spec 093, "Policy").
+func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
+	// A run on a worker streams its logs to the coordinator.
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil {
+		return nil, fmt.Errorf("step %q: %w", base.step.Name, errAgentRunOnWorker)
+	}
+	if base.step.AgentRun.Connection == "" {
+		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
+	}
+	agent := &agentHarness{harnessExecutor: base}
+	if base.step.HasOutputSchema() {
+		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", base.step.Name, err)
+		}
+		agent.schema = schema
+	}
+	return agent, nil
+}
+
+// GetOutputs implements executor.OutputsProvider. A successful attempt
+// publishes tool_calls, and a failed one publishes nothing.
+func (a *agentHarness) GetOutputs() map[string]any {
+	if a.toolCalls == nil {
+		return nil
+	}
+	return map[string]any{ir.AgentToolCallsOutput: a.toolCalls}
+}
+
+// SetStdoutLog implements executor.StdoutLogAware: the stream file goes
+// next to the stdout log.
+func (a *agentHarness) SetStdoutLog(path string) { a.stdoutLog = path }
+
+// PublishesDeclaredOutputs implements executor.DeclaredOutputsProvider.
+func (a *agentHarness) PublishesDeclaredOutputs() bool { return true }
+
+// Run makes one attempt of the CLI. A retry of the step is a new execution
+// that retry_policy starts.
+func (a *agentHarness) Run(ctx context.Context) error {
+	err := a.run(ctx)
+	a.exitCode = 0
+	if err != nil {
+		a.exitCode = 1
+		if agentErr, ok := executor.AsAgentError(err); ok {
+			a.exitCode = agentErr.ExitCode()
+		}
+	}
+	return err
+}
+
+func (a *agentHarness) run(ctx context.Context) error {
+	run := a.step.AgentRun
+	// The prompt and the system text have the value references of Spec 003
+	// and no command substitution.
+	prompt, err := runtime.ResolveString(ctx, run.Prompt, cmnvalue.WorkflowField("prompt"))
+	if err != nil {
+		return fmt.Errorf("agent.run: resolve the prompt: %w", err)
+	}
+	system, err := runtime.ResolveString(ctx, run.System, cmnvalue.WorkflowField("system"))
+	if err != nil {
+		return fmt.Errorf("agent.run: resolve the system text: %w", err)
+	}
+	// The arguments of the CLI hold no secret (Spec 091): a reference to the
+	// output of another step can carry one that the load cannot see, and a
+	// shell pattern passes as written.
+	secrets := runSecrets(ctx)
+	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}}
+	if run.CLI != nil && run.CLI.Builtin != nil && run.CLI.Builtin.Shell != nil {
+		for _, list := range []struct {
+			field    string
+			patterns []string
+		}{{"allow", run.CLI.Builtin.Shell.Allow}, {"deny", run.CLI.Builtin.Shell.Deny}} {
+			for i, pattern := range list.patterns {
+				checked = append(checked, struct{ field, text string }{fmt.Sprintf("tools.builtin.shell.%s[%d]", list.field, i), pattern})
+			}
+		}
+	}
+	for _, arg := range checked {
+		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(arg.text, secret) }) {
+			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
+		}
+	}
+	var jsonSchema []byte
+	if a.schema != nil {
+		if jsonSchema, err = jsonutil.MarshalUnescaped(a.step.OutputSchema); err != nil {
+			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+		}
+		// The schema argument is checked as it is passed, in each spelling
+		// of a secret that the masker knows, its JSON escapes included.
+		if text := string(jsonSchema); masking.NewValueMasker(secrets).MaskString(text) != text {
+			return errors.New("agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
+		}
+	}
+
+	cfg := a.configs[0]
+	conn, err := a.startModelConnection(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer conn.close(ctx)
+	masker := masking.NewValueMasker(append(secrets, conn.relay.Secret()))
+
+	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx))
+	if err != nil {
+		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
+	}
+	defer func() { _ = removeMCPConfig() }()
+
+	spool, err := newStdoutSpool()
+	if err != nil {
+		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
+	}
+	defer func() { _ = cleanupStdoutSpool(spool) }()
+
+	// The adapter gave the attempt the model of its connection, with its
+	// references resolved.
+	model, _ := cfg.flags["model"].(string)
+	args := claudeInvocation{
+		prompt: prompt, model: model, effort: run.Effort, system: system,
+		tools:     run.CLI,
+		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+	}.args()
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
+	if err != nil {
+		return err
+	}
+	stream, err := parseStream(spool)
+	if err != nil {
+		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
+	}
+	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
+
+	if ctx.Err() != nil || a.isStopRequested() {
+		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
+			errors.Join(ctx.Err(), waitErr, saveErr)))
+	}
+	outcome := classifyClaude(exitCode, stream)
+	if outcome.kind == executor.AgentKindOK {
+		if saveErr != nil {
+			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
+		}
+		// A tool name comes from the agent, so it can hold the relay secret.
+		toolCalls := make([]string, 0, len(stream.toolCalls))
+		for _, name := range stream.toolCalls {
+			toolCalls = append(toolCalls, masker.MaskString(name))
+		}
+		stdout, resultErr := a.resultText(stream.result, masker, toolCalls, outputLimit(ctx))
+		if resultErr != nil {
+			return a.endAttempt(conn, resultErr)
+		}
+		if stdout != "" {
+			if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
+				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
+			}
+		}
+		a.toolCalls = toolCalls
+		return nil
+	}
+
+	// The CLI has exited, so the relay settles the reason that the gateway
+	// gave the latest request. Its kind and reason replace those of the CLI
+	// (Spec 094, "Failure Reasons"). The stderr of the CLI stays in the step
+	// log, which masks it.
+	cause := conn.failed(errors.Join(errors.New(outcome.detail), saveErr))
+	kind, reason := outcome.kind, outcome.reason
+	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
+		kind, reason = executor.AgentFailureKind(failure.Reason.Kind()), string(failure.Reason)
+	}
+	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
+}
+
+// resultText returns the exact text that a successful attempt writes to
+// stdout, with its line end, or "" for none: the typed result as one line of
+// JSON when the step has output_schema, and else the text of the result
+// message. The typed result comes only from structured_output, never from
+// the text. A typed result above limit bytes, the most that the step can
+// publish, fails before Dagu decodes it, and the checked text fails when it,
+// or its properties with toolCalls, are above limit.
+func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
+	if a.schema == nil {
+		if result.Result == nil || *result.Result == "" {
+			return "", nil
+		}
+		return *result.Result + "\n", nil
+	}
+	tooLarge := func(size int) *executor.AgentError {
+		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+			fmt.Errorf("the typed result needs %d bytes, above max_output_size of %d bytes", size, limit))
+	}
+	if len(result.StructuredOutput) > limit {
+		return "", tooLarge(len(result.StructuredOutput))
+	}
+	// The value comes from the agent, so it can hold the relay secret.
+	line, err := a.schema.Check(result.StructuredOutput, masker.MaskString)
+	if err != nil {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
+	}
+	// The text leaves Dagu as written, line end included, so a secret that
+	// the check kept in any spelling, such as the digits of a number, fails
+	// the attempt.
+	text := string(line) + "\n"
+	if masker.MaskString(text) != text {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+			errors.New("the typed result holds the value of a secret of the run"))
+	}
+	outputs, sizeErr := publishedSize(line, toolCalls)
+	if sizeErr != nil {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, sizeErr)
+	}
+	if size := max(len(text), outputs); size > limit {
+		return "", tooLarge(size)
+	}
+	return text, nil
+}
+
+// publishedSize returns the size of the outputs that the step publishes from
+// line, the checked typed result, with toolCalls.
+func publishedSize(line []byte, toolCalls []string) (int, error) {
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.UseNumber()
+	var outputs map[string]any
+	if err := decoder.Decode(&outputs); err != nil {
+		return 0, err
+	}
+	outputs[ir.AgentToolCallsOutput] = toolCalls
+	data, err := jsonutil.MarshalUnescaped(outputs)
+	return len(data), err
+}
+
+// outputLimit returns the most bytes that a step of the run can publish.
+func outputLimit(ctx context.Context) int {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.DAG != nil && rCtx.DAG.MaxOutputSize > 0 {
+		return rCtx.DAG.MaxOutputSize
+	}
+	return ir.DefaultMaxOutputSize
+}
+
+// runSecrets returns the values of the secrets of the run.
+func runSecrets(ctx context.Context) []string {
+	env, ok := runtime.LookupEnv(ctx)
+	if !ok || env.Scope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range env.Scope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+// endAttempt writes the line of a failed attempt to the step log, and
+// returns failure.
+func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.AgentError) error {
+	_, _ = fmt.Fprintf(conn.stepLog, "agent: attempt ended %s\n", failure.Kind)
+	return failure
+}
+
+// runCLI runs claude with args on the relay of conn, with its stdout in
+// spool, and keeps the tail of its stderr in stderrTail. It returns the
+// exit code and the error of the process, or err when the CLI did not
+// start. The step's timeout or cancel stops the CLI with the exit code 124.
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, conn *modelConnection) (exitCode int, waitErr, err error) {
+	a.mu.Lock()
+	// Checked under the lock that registers the process, so a stop either
+	// keeps it from starting or finds it to stop.
+	if a.stopRequested {
+		a.mu.Unlock()
+		return 0, nil, context.Canceled
+	}
+	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
+	a.stderrTail = tw
+	cmd, err := a.invocationCommand(ctx, cfg, args, nil, spool, tw)
+	if err != nil {
+		a.mu.Unlock()
+		return 0, nil, err
+	}
+	cmd.Env = conn.environ(cmd.Env)
+	if cmd.Dir != "" {
+		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
+			a.mu.Unlock()
+			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
+		}
+	}
+	process, err := untrusted.StartManagedProcess(ctx, cmd)
+	if err != nil {
+		a.mu.Unlock()
+		return 0, nil, err
+	}
+	a.process = process
+	if guard := resourcelimit.FromContext(ctx); guard != nil {
+		if err := guard.AssignProcess(process.PID()); err != nil {
+			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
+		}
+	}
+	a.mu.Unlock()
+	defer func() { _ = process.Release() }()
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- process.Wait() }()
+	select {
+	case <-ctx.Done():
+		_ = a.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
+		<-waitDone
+		return 124, ctx.Err(), nil
+	case waitErr := <-waitDone:
+		return exitCodeFromError(waitErr), waitErr, nil
+	}
+}
+
+// parseStream reads the stream of the CLI from spool.
+func parseStream(spool *os.File) (*claudeStream, error) {
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	stream := &claudeStream{}
+	if _, err := io.Copy(stream, spool); err != nil {
+		return nil, err
+	}
+	stream.Flush()
+	return stream, nil
+}
+
+// saveStream appends the stream of the CLI in spool, masked, to the stream
+// file next to stdout, the stdout log of the step, so the file keeps the
+// stream of each retry, each ending with a line end. A failed append leaves
+// the file as it was, so the next retry starts a new record. It opens the
+// file as Dagu opens the stdout log, so it passes no link that an untrusted
+// step made. A step with no stdout log keeps no stream file.
+func saveStream(ctx context.Context, stdout string, spool *os.File, masker *masking.Masker) error {
+	info, err := spool.Stat()
+	if err != nil || stdout == "" || info.Size() == 0 {
+		return err
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	// The step is the only writer of the file. A handle without O_APPEND
+	// writes at the end as well, and Windows can truncate it.
+	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the stream file: %w", err)
+	}
+	start, err := file.Seek(0, io.SeekEnd)
+	if err == nil {
+		if err = appendMasked(file, spool, masker); err != nil {
+			err = errors.Join(err, file.Truncate(start))
+		}
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("write the stream file: %w", err)
+	}
+	return nil
+}
+
+// appendMasked appends spool to file through masker, and ends it with a
+// line end. The line end that spool lacks passes through masker, so it
+// completes no secret that ends with one.
+func appendMasked(file, spool *os.File, masker *masking.Masker) error {
+	masked := masking.NewMaskingWriter(file, masker)
+	if _, err := io.Copy(masked, spool); err != nil {
+		return err
+	}
+	ended, err := endsWithLineEnd(spool)
+	if err == nil && !ended {
+		_, err = masked.Write([]byte("\n"))
+	}
+	if err = errors.Join(err, masked.Flush()); err != nil {
+		return err
+	}
+	// A mask can take the line end with the secret.
+	if ended, err = endsWithLineEnd(file); err == nil && !ended {
+		_, err = file.WriteString("\n")
+	}
+	return err
+}
+
+// endsWithLineEnd reports whether file is empty or ends with a line end.
+func endsWithLineEnd(file *os.File) (bool, error) {
+	info, err := file.Stat()
+	if err != nil || info.Size() == 0 {
+		return true, err
+	}
+	last := make([]byte, 1)
+	if _, err := file.ReadAt(last, info.Size()-1); err != nil {
+		return false, err
+	}
+	return last[0] == '\n', nil
+}
+
+// writeMCPConfig writes the MCP config of an attempt, which has no server,
+// in a new folder of step that the CLI can read and cannot change. It
+// returns the path of the file with the func that removes the folder.
+func writeMCPConfig(step *untrusted.Step) (string, func() error, error) {
+	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
+	if err != nil {
+		return "", nil, err
+	}
+	path := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(path, []byte(claudeMCPConfig), 0o400); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return path, remove, nil
+}

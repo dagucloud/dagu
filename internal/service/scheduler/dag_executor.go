@@ -63,6 +63,7 @@ type DAGExecutor struct {
 	subCmdBuilder          *launcher.SubCmdBuilder
 	defaultExecMode        config.ExecutionMode
 	baseConfigPath         string
+	baseConfigFallback     []string // The base config while baseConfigPath does not exist
 	workspaceBaseConfigDir string
 	profileResolver        DAGProfileResolver
 	openCodeHost           *opencodehost.Host
@@ -87,6 +88,14 @@ func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOpti
 func WithDAGExecutorWorkspaceBaseConfigDir(dir string) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.workspaceBaseConfigDir = dir
+	}
+}
+
+// withDAGExecutorBaseConfigFallback sets the base config files that apply
+// while the base config file does not exist.
+func withDAGExecutorBaseConfigFallback(files []string) DAGExecutorOption {
+	return func(e *DAGExecutor) {
+		e.baseConfigFallback = files
 	}
 }
 
@@ -245,6 +254,7 @@ func (e *DAGExecutor) executeDAG(
 		}
 		dag, err = spec.RefreshBaseSMTP(dag,
 			spec.WithBaseConfig(e.baseConfigPath),
+			spec.WithBaseConfigFallback(e.baseConfigFallback...),
 			spec.WithWorkspaceBaseConfigDir(e.workspaceBaseConfigDir),
 		)
 		if err != nil {

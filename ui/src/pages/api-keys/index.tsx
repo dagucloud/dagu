@@ -47,6 +47,7 @@ const COMMUNITY_API_KEY_LIMIT = 2;
 function surfaceLabel(surface: string): string {
   if (surface === 'rest_api') return 'REST';
   if (surface === 'mcp') return 'MCP';
+  if (surface === 'a2a') return 'A2A';
   return surface;
 }
 

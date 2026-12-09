@@ -682,9 +682,14 @@ describe('LicensePage', () => {
       return screen.getByRole('region', { name: 'Connect to Dagu Cloud' });
     }
 
+    // The trial is chosen by default, and the button's label follows it.
     function connectButton() {
-      return within(offer()).getByRole('button', { name: 'Connect for free' });
+      return within(offer()).getByRole('button', {
+        name: 'Connect and start trial',
+      });
     }
+
+    const withTrial = pending.connectUrl + '&trial=1';
 
     it('opens the approval page and installs the license once approved', async () => {
       startMovableClock();
@@ -711,21 +716,19 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'runs' },
+        body: { report: 'errors' },
       });
       expect(window.open).toHaveBeenCalledWith('about:blank', '_blank');
       expect(tab.opener).toBeNull();
-      expect(tab.location.href).toBe(pending.connectUrl);
+      expect(tab.location.href).toBe(withTrial);
       expect(await screen.findByText('ABCD1234')).toBeVisible();
       expect(
         screen.getByRole('link', { name: 'Open Dagu Console' })
-      ).toHaveAttribute('href', pending.connectUrl);
+      ).toHaveAttribute('href', withTrial);
 
       approved = true;
       await passTime(2000);
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Team plan');
       expect(row('Status')).toHaveTextContent('Active');
     });
@@ -757,19 +760,21 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Remote MCP through Dagu Cloud',
         })
       );
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Also try paid features/,
+          name: 'Start free trial',
         })
       ).toBeChecked();
       expect(
-        within(offer()).getByRole('radio', { name: 'Developer' })
+        within(offer()).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
       ).toBeChecked();
       await userEvent.click(
-        within(offer()).getByRole('radio', { name: 'Operator' })
+        within(offer()).getByRole('radio', { name: 'Operator: also run DAGs' })
       );
       await userEvent.click(
         within(offer()).getByRole('button', { name: 'Connect and start trial' })
@@ -777,7 +782,7 @@ describe('LicensePage', () => {
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'runs', remoteAccess: 'operator' },
+        body: { report: 'errors', remoteAccess: 'operator' },
       });
     });
 
@@ -807,9 +812,12 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(
         within(offer()).queryByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Remote MCP through Dagu Cloud',
         })
       ).not.toBeInTheDocument();
+      expect(
+        within(offer()).getByRole('checkbox', { name: 'Start free trial' })
+      ).toBeDisabled();
     });
 
     // After approval, the server checks in with Dagu Console and can report.
@@ -894,7 +902,7 @@ describe('LicensePage', () => {
       expect(row('Status')).toHaveTextContent('Monitoring only');
       expect(
         await within(await findMonitoringCard()).findByText(
-          'Health and run status'
+          'Health, run status, and error messages'
         )
       ).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -917,8 +925,30 @@ describe('LicensePage', () => {
     });
 
     // The trial starts in the same approval: the approval page offers it
-    // first, as it does when another page asked for the trial.
-    it('asks the approval page for the trial when chosen', async () => {
+    // first unless the trial is declined here.
+    it('asks the approval page for the trial by default', async () => {
+      const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+      useClientMock.mockReturnValue({
+        POST: vi.fn().mockResolvedValue({ data: pending }),
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community());
+
+      expect(
+        within(offer()).getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      ).toBeChecked();
+      await userEvent.click(connectButton());
+
+      expect(tab.location.href).toBe(withTrial);
+      expect(
+        await screen.findByRole('link', { name: 'Open Dagu Console' })
+      ).toHaveAttribute('href', withTrial);
+    });
+
+    it('connects without the trial when it is declined', async () => {
       const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
       vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
       useClientMock.mockReturnValue({
@@ -929,38 +959,45 @@ describe('LicensePage', () => {
 
       await userEvent.click(
         within(offer()).getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
+          name: 'Start free trial',
         })
       );
-      // The card no longer promises that paid features stay off.
-      expect(offer()).toHaveTextContent(
-        'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.'
-      );
-      expect(offer()).not.toHaveTextContent('Paid features stay off.');
       await userEvent.click(
-        within(offer()).getByRole('button', { name: 'Connect and start trial' })
+        within(offer()).getByRole('button', { name: 'Connect for free' })
       );
 
-      const withTrial = pending.connectUrl + '&trial=1';
-      expect(tab.location.href).toBe(withTrial);
-      expect(
-        await screen.findByRole('link', { name: 'Open Dagu Console' })
-      ).toHaveAttribute('href', withTrial);
+      expect(tab.location.href).toBe(pending.connectUrl);
     });
 
-    it('chooses the trial when the page is asked for it', () => {
+    // Dagu Cloud refuses remote MCP without a plan or a trial, so remote MCP
+    // overrides a declined trial until it is unchosen.
+    it('keeps the trial while remote MCP is chosen', async () => {
       useClientMock.mockReturnValue({
+        POST: vi.fn(),
         GET: vi.fn().mockReturnValue(new Promise(() => {})),
       } as never);
-      renderPage(community(), { path: '/license?trial=1#monitoring' });
+      renderPage(community());
+      const trial = within(offer()).getByRole('checkbox', {
+        name: 'Start free trial',
+      });
+      const mcp = within(offer()).getByRole('checkbox', {
+        name: 'Remote MCP through Dagu Cloud',
+      });
 
-      expect(
-        within(offer()).getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
-        })
-      ).toBeChecked();
+      await userEvent.click(trial);
+      await userEvent.click(mcp);
+      expect(trial).toBeChecked();
+      expect(trial).toBeDisabled();
+      expect(trial).toHaveAccessibleDescription(/^Required for remote MCP\./);
       expect(
         within(offer()).getByRole('button', { name: 'Connect and start trial' })
+      ).toBeVisible();
+
+      await userEvent.click(mcp);
+      expect(trial).not.toBeChecked();
+      expect(trial).toBeEnabled();
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect for free' })
       ).toBeVisible();
     });
 
@@ -976,12 +1013,12 @@ describe('LicensePage', () => {
       expect(scroll.mock.contexts).toContain(offer());
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Use this server from MCP clients/,
+          name: 'Remote MCP through Dagu Cloud',
         })
       ).toBeChecked();
       expect(
         within(offer()).getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
+          name: 'Start free trial',
         })
       ).toBeChecked();
       expect(
@@ -998,27 +1035,22 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
+      expect(
+        within(offer()).getByText('Dagu sends no telemetry.')
+      ).toBeVisible();
       expect(offer()).toHaveTextContent(
-        'Reporting starts as soon as the server connects.'
-      );
-      expect(offer()).toHaveTextContent(
-        'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.'
-      );
-      expect(offer()).toHaveTextContent(
-        'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
       expect(
         within(offer()).getByRole('radio', {
-          name: 'Health and run status (recommended)',
+          name: 'Health, run status, and error messages',
         })
       ).toBeChecked();
-      await userEvent.click(
-        within(offer()).getByRole('button', { name: 'Connect for free' })
-      );
+      await userEvent.click(connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
-        body: { report: 'runs' },
+        body: { report: 'errors' },
       });
       expect(await screen.findByText('ABCD1234')).toBeVisible();
       expect(
@@ -1032,18 +1064,14 @@ describe('LicensePage', () => {
       await userEvent.click(
         within(offer()).getByRole('radio', { name: 'Health only' })
       );
-      await approve(() =>
-        within(offer()).getByRole('button', { name: 'Connect for free' })
-      );
+      await approve(() => connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
         body: { report: 'health' },
       });
       await passTime(2000);
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(
         await within(await findMonitoringCard()).findByText('Health only')
       ).toBeVisible();
@@ -1064,37 +1092,12 @@ describe('LicensePage', () => {
           })
         ).toBeChecked()
       );
-      await approve(() =>
-        within(offer()).getByRole('button', { name: 'Connect for free' })
-      );
+      await approve(() => connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
         body: { report: 'errors' },
       });
-    });
-
-    it('promises failure emails only with run status', async () => {
-      approveAndConnect(unchosen);
-      const runsText =
-        "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.";
-      expect(
-        await within(offer()).findByText(runsText, { exact: false })
-      ).toBeVisible();
-
-      await userEvent.click(
-        within(offer()).getByRole('radio', { name: 'Health only' })
-      );
-
-      expect(
-        within(offer()).getByText(
-          "Dagu Console shows this server's health and emails you when the server stops reporting.",
-          { exact: false }
-        )
-      ).toBeVisible();
-      expect(
-        within(offer()).queryByText(runsText, { exact: false })
-      ).not.toBeInTheDocument();
     });
 
     it('shows a level set in the configuration in the offer', async () => {
@@ -1112,9 +1115,7 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(within(offer()).getByText('Health only')).toBeVisible();
       expect(within(offer()).queryByRole('radio')).not.toBeInTheDocument();
-      await approve(() =>
-        within(offer()).getByRole('button', { name: 'Connect for free' })
-      );
+      await approve(() => connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
@@ -1132,9 +1133,7 @@ describe('LicensePage', () => {
       await approve();
       await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to Dagu Console.')
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(await screen.findByText('Set in configuration')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -1156,7 +1155,7 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(
         screen.getByRole('link', { name: 'Open Dagu Console' })
-      ).toHaveAttribute('href', pending.connectUrl);
+      ).toHaveAttribute('href', withTrial);
     });
 
     it('shows why a request could not start and closes the blank tab', async () => {
@@ -1193,9 +1192,9 @@ describe('LicensePage', () => {
 
       await userEvent.click(connectButton());
       const callout = await screen.findByRole('alert');
-      expect(callout).toHaveTextContent('Could not connect to Dagu Console');
+      expect(callout).toHaveTextContent('Could not connect to Dagu Cloud');
       expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
 
       await userEvent.click(
@@ -1207,7 +1206,7 @@ describe('LicensePage', () => {
       expect(within(request).getByText('ABCD1234')).toBeVisible();
       expect(post).toHaveBeenCalledTimes(2);
       expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
 
@@ -1240,7 +1239,7 @@ describe('LicensePage', () => {
       await passTime(2000);
       const callout = await screen.findByRole('alert');
       expect(callout).toHaveTextContent(
-        'Could not connect to Dagu Console' + 'The request expired.'
+        'Could not connect to Dagu Cloud' + 'The request expired.'
       );
       expect(
         within(callout).getByRole('button', { name: 'Try again' })
@@ -1303,7 +1302,7 @@ describe('LicensePage', () => {
       );
       expect(screen.getByText('ABCD1234')).toBeVisible();
       expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
 
@@ -1314,7 +1313,7 @@ describe('LicensePage', () => {
         screen.getByText(/license is set by DAGU_LICENSE or DAGU_LICENSE_KEY/)
       ).toBeVisible();
       expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
   });
@@ -1364,6 +1363,13 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(within(card).getByText('Last report')).toBeVisible();
       expect(within(card).getByText(/ago/)).toBeVisible();
+      // A paid plan alerts channels too, which Dagu Console sets.
+      expect(
+        within(card).getByText('Email, Slack, Teams, PagerDuty, and webhooks')
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', { name: 'Manage alerts' })
+      ).toHaveAttribute('href', 'https://console.dagu.sh/notifications');
       expect(
         within(card).getByRole('button', { name: 'Change' })
       ).toBeVisible();
@@ -1417,29 +1423,33 @@ describe('LicensePage', () => {
       });
       const health = within(dialog).getByRole('radio', { name: 'Health only' });
       const runs = within(dialog).getByRole('radio', {
-        name: 'Health and run status (recommended)',
+        name: 'Health and run status',
       });
       const errors = within(dialog).getByRole('radio', {
         name: 'Health, run status, and error messages',
       });
-      expect(runs).toBeChecked();
-      expect(errors).toHaveAccessibleDescription(
-        "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked."
-      );
-      expect(health).toHaveAccessibleDescription(
-        "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is."
-      );
-      expect(runs).toHaveAccessibleDescription(
-        "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs."
-      );
+      expect(errors).toBeChecked();
+
+      // The field list covers the selected level and the levels below it.
+      await userEvent.click(within(dialog).getByText('What is sent?'));
+      const sections = () =>
+        within(dialog)
+          .getAllByRole('term')
+          .map((term) => term.textContent);
+      expect(sections()).toEqual([
+        'Health',
+        'Run status',
+        'Error messages',
+        'Never sent',
+      ]);
+      expect(
+        within(dialog).getByText('Dagu version, OS, uptime, and service status')
+      ).toBeVisible();
+      await userEvent.click(runs);
+      expect(sections()).toEqual(['Health', 'Run status', 'Never sent']);
+
       expect(dialog).toHaveTextContent(
-        'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.'
-      );
-      expect(dialog).toHaveTextContent(
-        'the protocol version, license ID, server ID, and heartbeat secret'
-      );
-      expect(dialog).toHaveTextContent(
-        'Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off'
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
 
       await userEvent.click(health);
@@ -1622,6 +1632,26 @@ describe('LicensePage', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('says why Dagu Console refused the last report', async () => {
+      const at = new Date();
+      serveMonitoring({
+        level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
+        configured: false,
+        chosen: true,
+        noticeDismissed: false,
+        lastRefusal: 'unsupported report protocol 3 (HTTP 400)',
+        lastRefusalAt: at.toISOString(),
+      });
+      const card = await findMonitoringCard();
+
+      expect(
+        await within(card).findByText(
+          `Dagu Console refused the report sent at ${dayjs(at).format('YYYY-MM-DD HH:mm')}: unsupported report protocol 3 (HTTP 400)`
+        )
+      ).toBeVisible();
+    });
+
     it('is not offered for a license that does not check in', () => {
       const get = vi.fn().mockReturnValue(new Promise(() => {}));
       useClientMock.mockReturnValue({ GET: get, POST: vi.fn() } as never);
@@ -1696,29 +1726,29 @@ describe('LicensePage', () => {
     }
 
     function findRemoteAccessCard() {
-      return screen.findByRole('region', { name: 'Remote access' });
+      return screen.findByRole('region', { name: 'Remote MCP' });
     }
 
     it('turns remote access on with the chosen role', async () => {
       const { put } = serveRemoteAccess(remoteOff);
       const card = await findRemoteAccessCard();
-      await within(card).findByText('Off');
+      await within(card).findByText('Off: MCP calls are refused');
       expect(within(card).queryByText('Connection')).not.toBeInTheDocument();
 
       await userEvent.click(
         within(card).getByRole('button', { name: 'Turn on' })
       );
       const dialog = await screen.findByRole('dialog', {
-        name: 'Choose remote access',
+        name: 'Choose the remote MCP role',
       });
       expect(
-        within(dialog).getByRole('radio', { name: 'Developer' })
+        within(dialog).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
       ).toBeChecked();
-      const operator = within(dialog).getByRole('radio', { name: 'Operator' });
-      expect(operator).toHaveAccessibleDescription(
-        'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.'
+      await userEvent.click(
+        within(dialog).getByRole('radio', { name: 'Operator: also run DAGs' })
       );
-      await userEvent.click(operator);
       await userEvent.click(
         within(dialog).getByRole('button', { name: 'Turn on' })
       );
@@ -1727,27 +1757,11 @@ describe('LicensePage', () => {
         params: { query: { remoteNode: 'local' } },
         body: { level: 'operator' },
       });
-      expect(await within(card).findByText('Operator')).toBeVisible();
+      expect(
+        await within(card).findByText('Operator: also run DAGs')
+      ).toBeVisible();
       expect(within(card).getByText('Connecting…')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-
-    it('warns that developer runs any command on the machine', async () => {
-      serveRemoteAccess(remoteOff);
-      const card = await findRemoteAccessCard();
-      await userEvent.click(
-        await within(card).findByRole('button', { name: 'Turn on' })
-      );
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Choose remote access',
-      });
-      expect(within(dialog).getByRole('alert')).toHaveTextContent(
-        'run any command on this machine, as the user Dagu runs as'
-      );
-      await userEvent.click(
-        within(dialog).getByRole('radio', { name: 'Viewer' })
-      );
-      expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
     });
 
     it('lets human tasks be turned on and shows the connection', async () => {
@@ -1976,7 +1990,7 @@ describe('LicensePage', () => {
         connected: true,
       });
       const card = await findRemoteAccessCard();
-      await within(card).findByText('Viewer');
+      await within(card).findByText('Viewer: read DAGs, runs, and logs');
       expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull();
       expect(within(card).queryByRole('switch')).toBeNull();
       expect(card).toHaveTextContent(
@@ -2069,9 +2083,9 @@ describe('LicensePage', () => {
       );
       expect(
         screen.getByRole('checkbox', {
-          name: /Also try paid features free for 14 days/,
+          name: 'Start free trial',
         })
-      ).not.toBeChecked();
+      ).toBeChecked();
       expect(
         screen.queryByRole('link', { name: 'Start free trial' })
       ).not.toBeInTheDocument();
@@ -2102,7 +2116,7 @@ describe('LicensePage', () => {
         'https://console.dagu.sh/servers?server=srv-123'
       );
       expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
       expect(callouts()).toHaveLength(0);
       expect(row('Status')).toHaveTextContent('Active');
@@ -2127,9 +2141,6 @@ describe('LicensePage', () => {
         'href',
         'https://console.dagu.sh/servers?server=srv-123'
       );
-      expect(
-        screen.queryByRole('button', { name: 'Connect for free' })
-      ).not.toBeInTheDocument();
       expect(
         screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();

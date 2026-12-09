@@ -76,8 +76,11 @@ func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.
 
 // dagSource places the DAG files of one project and what goes with them.
 type dagSource struct {
-	paths                  config.ProjectPaths
-	baseConfig             string
+	paths      config.ProjectPaths
+	baseConfig string
+	// baseConfigFallback is the base config while baseConfig does not
+	// exist, as v2 read it for a migrated project.
+	baseConfigFallback     []string
 	workspaceBaseConfigDir string
 	// calendars serves the store and the repository, so every load shares
 	// the parsed calendars.
@@ -97,6 +100,9 @@ type dagSource struct {
 	// confined makes the repository follow no file symlink out of its DAG
 	// directory, as a project's does.
 	confined bool
+	// unseeded keeps every repository from making the DAG directory or
+	// seeding it with example DAGs, whatever its options say.
+	unseeded bool
 }
 
 func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
@@ -114,12 +120,22 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	if options.SkipExamples != nil {
 		skipExamples = *options.SkipExamples
 	}
+	if src.unseeded {
+		skipExamples, options.SkipDirectoryCreation = true, true
+	}
+	// A project's Git sync writes publishing files to <dir>/a2a; the library
+	// has no such sync, so its DAGs may live in a folder of that name.
+	skipRoots := cfg.DiscoverySkipRoots()
+	if src.project != "" {
+		skipRoots = cfg.DiscoverySkipRootsFor(src.paths.DAGsDir)
+	}
 	storeOpts := []filedag.Option{
 		filedag.WithFlagsBaseDir(src.paths.SuspendFlagsDir),
 		filedag.WithLegacyFlagsBaseDir(src.paths.LegacySuspendFlagsDir),
 		filedag.WithIndexDir(dagIndexDir(src.paths.OtherStateDir)),
 		filedag.WithSearchPaths(options.SearchPaths),
 		filedag.WithBaseConfig(src.baseConfig),
+		filedag.WithBaseConfigFallback(src.baseConfigFallback...),
 		filedag.WithWorkspaceBaseConfigDir(src.workspaceBaseConfigDir),
 		filedag.WithCalendars(src.calendars),
 		filedag.WithFileCache(options.Cache),
@@ -127,7 +143,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithRecursiveDiscovery(cfg.DAGDiscovery.Recursive),
 		filedag.WithSymlinks(options.Symlinks),
 		filedag.WithSkipDirs(cfg.DAGDiscovery.SkipDirs),
-		filedag.WithSkipRoots(cfg.DiscoverySkipRoots()),
+		filedag.WithSkipRoots(skipRoots),
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
 		filedag.WithDAGRecords(src.records),
 		filedag.WithProject(src.project, src.owners),
@@ -145,6 +161,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
 		BaseConfigPath:         src.baseConfig,
+		BaseConfigFallback:     src.baseConfigFallback,
 		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
 		DAGsDir:                loadDir,
 		Calendars:              src.calendars,

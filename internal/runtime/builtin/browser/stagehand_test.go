@@ -2070,46 +2070,6 @@ func TestStagehandLaunchedBrowsers(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond)
 }
 
-// A browser ended before its runtime starts exits on request, as a closed
-// one does, so its profile records a normal exit. Chrome records another
-// exit when a signal ends it.
-func TestStartedBrowserEndsByRequest(t *testing.T) {
-	t.Parallel()
-	chrometest.Require(t)
-
-	ctx := t.Context()
-	profile := chrometest.ProfileDir(t)
-	var port int
-	var launched *stagehand.Browser
-	require.NoError(t, withStartupSlot(func() (err error) {
-		launched, err = onFreePort(func(free int) (*stagehand.Browser, error) {
-			port = free
-			browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-				ExecutablePath:  chrometest.Path(),
-				Headless:        true,
-				Port:            free,
-				UserDataDir:     profile,
-				ChromiumSandbox: new(false),
-			})
-			return browser, markPortTaken(err, free)
-		})
-		return err
-	}))
-
-	started := startedBrowser{browser: launched, cdpURL: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	require.NoError(t, started.end(ctx))
-
-	data, err := os.ReadFile(filepath.Join(profile, "Default", "Preferences"))
-	require.NoError(t, err)
-	var preferences struct {
-		Profile struct {
-			ExitType string `json:"exit_type"`
-		} `json:"profile"`
-	}
-	require.NoError(t, json.Unmarshal(data, &preferences))
-	assert.Equal(t, "Normal", preferences.Profile.ExitType)
-}
-
 // A browser that stops answering DevTools does not hold up its close: the
 // request to exit gives up, so the runtime can end the browser.
 func TestAskToExitGivesUpOnASilentBrowser(t *testing.T) {

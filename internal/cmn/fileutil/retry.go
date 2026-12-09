@@ -96,6 +96,13 @@ func Stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
+// RemoveInRoot removes name inside root. It refuses a name that leaves
+// root, also through a symbolic link, and retries transient Windows sharing
+// violations.
+func RemoveInRoot(root *os.Root, name string) error {
+	return retryWindowsFileOp(func() error { return root.Remove(name) })
+}
+
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {

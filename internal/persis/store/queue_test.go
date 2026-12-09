@@ -617,3 +617,12 @@ func TestQueueStore_ReadsFileQueueItems(t *testing.T) {
 	assert.Equal(t, 1, deleted)
 	assert.NoFileExists(t, itemPath)
 }
+
+func TestQueueStore_RejectsInvalidQueueNames(t *testing.T) {
+	t.Parallel()
+	s := newQueueStore(t)
+	require.NoError(t, s.Enqueue(t.Context(), "foo..bar", queue.QueuePriorityHigh, queueRef("foo..bar", "r0")))
+	require.ErrorIs(t, s.Enqueue(t.Context(), "..", queue.QueuePriorityHigh, queueRef("dag", "r0")), ir.ErrQueueNameInvalidChars)
+	require.ErrorIs(t, s.Enqueue(t.Context(), "../escape", queue.QueuePriorityHigh, queueRef("dag", "r1")), ir.ErrQueueNameInvalidChars)
+	require.ErrorIs(t, s.Enqueue(t.Context(), "bench-${params.VIN}", queue.QueuePriorityHigh, queueRef("dag", "r2")), ir.ErrQueueNameUnresolved)
+}

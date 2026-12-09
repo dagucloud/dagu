@@ -15,9 +15,9 @@ Dagu has the step key `untrusted`, the configuration block `untrusted`, and the 
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`.
 
-`dagu validate` applies the [default of the key](#default-of-the-key) in a DAG with an agent node.
-The loader still refuses the action `agent.run` ([Spec 091](091-agent-node.md)), so the default
-shows only in the errors of `dagu validate`, and no run has a step that is untrusted by default.
+Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
+`dagu validate` and in a run. Dagu runs an `agent.run` step of the provider `claude` ([Spec
+091](091-agent-node.md#status)), so such a run has steps that are untrusted by default.
 Until Dagu decides whether a step that runs its process in a container or on another host is
 trusted, `dagu validate` rejects such a step in a DAG with an agent node: a step with `container` or
 `nodes`, a step that the DAG `container` or the DAG `ssh` runs, a step with `docker.run`,
@@ -446,11 +446,15 @@ The rules, in order:
    inherited from the process that started it.
 
 6. **Files of the attempt.** The MCP config of the attempt (Spec 091) holds the secret of the tool
-   bridge. The restricted user owns it, with the mode `0400`. The restricted user can read and
+   bridge. It is in a folder of the worker user. The worker user owns it, and it gets the group of
+   the restricted user with the mode `0550`, as the script does, so the restricted user can read it
+   and cannot change or replace it. The restricted user can read and
    cannot write the skills folder (Spec 091) and the script of the step, and can run the script.
    The script keeps the worker user as owner and gets the group of the restricted user with the
    mode `0550`, so only the worker user and the members of that group can read it. The restricted
-   user can write the file of `DAGU_OUTPUT_FILE`.
+   user can write the file of `DAGU_OUTPUT_FILE`. In a webhook run, `WEBHOOK_PAYLOAD_FILE` names a
+   copy of the payload file, which Dagu shares as it shares the MCP config and removes when the
+   step ends. A `WEBHOOK_PAYLOAD_FILE` that the workflow sets names no copy.
 
 7. **End.** The step ends after a success, a failure, a timeout or a stop. Dagu then sends
    `SIGKILL` to every process of the restricted user: every thread group that has a live task of

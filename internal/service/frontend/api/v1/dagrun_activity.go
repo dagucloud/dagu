@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -305,10 +306,11 @@ func (a *API) activityQueues(ctx context.Context, query activityQuery) []api.DAG
 		scan = activityQueueScan
 	}
 	labelFilters := query.labelFilters
+	serviceRun := a.serviceDAGRunCheck(ctx, query)
 	scan.matches = func(summary api.DAGRunSummary) bool {
 		// A service DAG restarts all the time, so its queue would flip
 		// between a run and a wait. Its lane shows it instead.
-		if query.skips(summary.Name) {
+		if serviceRun(summary) {
 			return false
 		}
 		labels := ir.NewLabels(valueOf(summary.Labels))
@@ -363,6 +365,54 @@ func (a *API) activityQueues(ctx context.Context, query activityQuery) []api.DAG
 		)
 	})
 	return queues[:min(len(queues), activityQueueLimit)]
+}
+
+// serviceDAGRunCheck returns a check of whether the query leaves a run out
+// as a run of a service DAG. A queue that every project shares lists runs of
+// other projects, each a service DAG's run by the service DAGs of its own
+// project, which the check reads on first use.
+func (a *API) serviceDAGRunCheck(ctx context.Context, query activityQuery) func(api.DAGRunSummary) bool {
+	if !query.excludeServiceDAGRuns {
+		return func(api.DAGRunSummary) bool { return false }
+	}
+	own := project.DefaultName
+	if access, ok := projectScopeFrom(ctx); ok {
+		own = access.Project.Name
+	}
+	excluded := map[string]map[string]struct{}{own: query.excludedDAGs}
+	return func(summary api.DAGRunSummary) bool {
+		name := own
+		if summary.Project != nil {
+			name = *summary.Project
+		}
+		dags, ok := excluded[name]
+		if !ok {
+			dags = a.projectServiceDAGs(ctx, name)
+			excluded[name] = dags
+		}
+		_, ok = dags[summary.Name]
+		return ok
+	}
+}
+
+// projectServiceDAGs returns the service DAGs of the project called name, or
+// none when the project cannot be read or has saved no DAG listing: building
+// one would read every DAG file of another project for one activity read.
+func (a *API) projectServiceDAGs(ctx context.Context, name string) map[string]struct{} {
+	access, err := a.projectAccessFor(ctx, name)
+	if err != nil {
+		return nil
+	}
+	target, ok := a.projectAPIs(access.Project)
+	if !ok {
+		return nil
+	}
+	names, _ := target.dagRepository.SavedServiceDAGNames()
+	dags := make(map[string]struct{}, len(names))
+	for _, dag := range names {
+		dags[dag] = struct{}{}
+	}
+	return dags
 }
 
 // activityDiskUsedPercent returns how full the data directory's disk is when

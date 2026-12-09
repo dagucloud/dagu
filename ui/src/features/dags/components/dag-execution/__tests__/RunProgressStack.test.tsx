@@ -84,16 +84,24 @@ function AddRunButton({
   dagName,
   dagRunId,
   fileName,
+  project = '',
 }: {
   dagName: string;
   dagRunId: string;
   fileName?: string;
+  project?: string;
 }) {
   return (
     <button
       type="button"
       onClick={() =>
-        pushRunProgress({ dagName, fileName, dagRunId, remoteNode: 'edge' })
+        pushRunProgress({
+          dagName,
+          fileName,
+          dagRunId,
+          remoteNode: 'edge',
+          project,
+        })
       }
     >
       Add {dagRunId}
@@ -150,6 +158,25 @@ describe('RunProgressStack', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  // The selected project may change after the start: the link keeps the
+  // project the run started in.
+  it('opens a run in the project it started in', () => {
+    render(
+      <MemoryRouter>
+        <AddRunButton dagName="example" dagRunId="run-1" project="ops" />
+        <RunProgressStack />
+        <Where />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add run-1' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Open run progress for run-1' })
+    );
+    expect(screen.getByTestId('where')).toHaveTextContent(
+      '/dags/example?remoteNode=edge&run=run-1&project=ops'
+    );
+  });
+
   it('falls back on the DAG name when no file name is given', () => {
     render(
       <MemoryRouter>
@@ -178,6 +205,7 @@ describe('RunProgressStack', () => {
           dagName: `dag-${index}`,
           dagRunId: `run-${index}`,
           remoteNode: 'edge',
+          project: '',
         });
       }
     });

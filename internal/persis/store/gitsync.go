@@ -18,8 +18,13 @@ import (
 const gitSyncRecordID = "config"
 
 var (
-	errGitSyncNoEncryptor    = errors.New("git sync store: the server's encryption key is unavailable")
-	errGitSyncURLCredentials = errors.New("git sync store: the repository URL carries credentials; set them as the token instead")
+	errGitSyncNoEncryptor = errors.New("git sync store: the server's encryption key is unavailable")
+	// errGitSyncURLCredentials is a validation error, so the API answers it
+	// as a bad request.
+	errGitSyncURLCredentials = &gitsync.ValidationError{
+		Field:   "repository",
+		Message: "the repository URL carries credentials, which would be stored in plain text; remove them from the URL and set the token or SSH key instead",
+	}
 )
 
 // GitSyncStore keeps a project's git sync settings. Its token, SSH key, and
@@ -105,8 +110,9 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 
 // Save replaces the stored settings with cfg. SSHKeyPath is not stored: a
 // project's SSH key is kept in the store, not read from the server's disk.
-// It refuses an HTTP or HTTPS repository URL that carries credentials,
-// which would be stored in plain text.
+// It refuses a repository URL that carries credentials, which would be
+// stored in plain text: user information in an HTTP or HTTPS URL, which
+// may be a token, or a password in any other URL.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	repo := cfg.Repository
 	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
@@ -115,10 +121,21 @@ func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	}
 	u, parseErr := url.Parse(repo)
 	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
-	// Credentials need an @; a URL that does not parse, such as a local
-	// Windows path taken as one, carries none without it.
-	if isHTTP && ((parseErr == nil && u.User != nil) || (parseErr != nil && strings.Contains(repo, "@"))) {
+	switch {
+	case parseErr != nil:
+		// Credentials need an @; a URL that does not parse, such as a
+		// local Windows path taken as one, carries none without it. An
+		// scp-like URL names an SSH user and no password.
+		if strings.Contains(repo, "@") && !strings.HasPrefix(repo, "git@") {
+			return errGitSyncURLCredentials
+		}
+	case u.User == nil:
+	case isHTTP:
 		return errGitSyncURLCredentials
+	default:
+		if _, ok := u.User.Password(); ok {
+			return errGitSyncURLCredentials
+		}
 	}
 	rec := gitSyncRecord{
 		Enabled:           cfg.Enabled,

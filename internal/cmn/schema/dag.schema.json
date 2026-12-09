@@ -712,7 +712,7 @@
     },
     "queue": {
       "type": "string",
-      "description": "Name of the queue to assign this DAG to. If not specified, defaults to the DAG name. Used with global queue configuration to control concurrent execution across multiple DAGs."
+      "description": "Name of the queue to assign this DAG to. Supports variable substitution (e.g. bench-${params.DEVICE_ID}) resolved from params, env, and consts. If not specified, defaults to the DAG name. Used with global queue configuration to control concurrent execution across multiple DAGs."
     },
     "max_active_steps": {
       "type": "integer",
@@ -2534,7 +2534,10 @@
           "description": "Legacy alias for 'with'. Use 'with' for new DAGs."
         },
         "llm": {
-          "$ref": "#/definitions/standardLLMConfig",
+          "allOf": [
+            { "$ref": "#/definitions/standardLLMConfig" },
+            { "$ref": "#/definitions/chatConnectionRules" }
+          ],
           "deprecated": true,
           "description": "Deprecated LLM configuration for type-based chat steps. Use action: chat.completion with with."
         },
@@ -3307,6 +3310,17 @@
             "required": ["with"],
             "properties": {
               "with": { "$ref": "#/definitions/chatCompletionActionConfig" }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["llm"],
+            "not": { "properties": { "type": { "const": "chat" } }, "required": ["type"] }
+          },
+          "then": {
+            "properties": {
+              "llm": { "$ref": "#/definitions/actionLLMConfig" }
             }
           }
         },
@@ -5887,14 +5901,23 @@
         },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag."
+          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+        },
+        "connection": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+        },
+        "effort": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
         }
       },
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
       "required": ["provider"],
-      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback; all other keys are passed through to the CLI as flags."
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
+      "description": "Primary or fallback harness provider configuration. Reserved keys are provider and fallback, and connection for a provider with an adapter; all other keys are passed through to the CLI as flags."
     },
     "harnessExecutorConfig": {
       "type": "object",
@@ -5916,7 +5939,15 @@
         },
         "model": {
           "type": "string",
-          "description": "Provider model passed through as a CLI flag."
+          "description": "Provider model passed through as a CLI flag. With connection, a model ID of the connection, or an alias that the CLI lists; it can be a reference. With connection and no model, the step takes llm.model when llm.connection names the same connection."
+        },
+        "connection": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration. For claude, codex, opencode, and pi, the name of the model connection that serves the model, a literal name; this version refuses such a step before the CLI starts. Another built-in CLI has no adapter and cannot take it. A custom harness passes it as a CLI flag."
+        },
+        "effort": {
+          "$ref": "#/definitions/harnessConfigValue",
+          "description": "Provider effort passed through as a CLI flag. With connection, one of low, medium, high, xhigh, or max; pi accepts low to xhigh."
         },
         "skills": {
           "$ref": "#/definitions/harnessSkills"
@@ -5925,7 +5956,16 @@
       "additionalProperties": {
         "$ref": "#/definitions/harnessConfigValue"
       },
+      "allOf": [{ "$ref": "#/definitions/harnessConnectionRules" }],
       "description": "Harness step configuration. Unknown keys are passed through to the CLI as flags. When no DAG-level harness defaults exist, specify provider."
+    },
+    "harnessConnectionRules": {
+      "if": {
+        "required": ["provider"],
+        "properties": { "provider": { "pattern": "\\$\\{" } }
+      },
+      "then": { "not": { "required": ["connection"] } },
+      "description": "A harness attempt whose provider is a reference takes no connection. The other checks of connection, effort, and options depend on whether the provider is a built-in CLI, which a harnesses entry of the same name replaces, so dagu validate makes them."
     },
     "harnessSkills": {
       "type": "array",
@@ -7152,9 +7192,24 @@
               "type": "array",
               "items": {
                 "type": "object",
-                "required": ["provider", "name"],
+                "required": ["name"],
+                "if": { "required": ["connection"] },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      { "required": ["provider"] },
+                      { "required": ["base_url"] },
+                      { "required": ["api_key_name"] }
+                    ]
+                  }
+                },
+                "else": { "required": ["provider"] },
                 "properties": {
                   "provider": { "$ref": "#/definitions/llmProvider" },
+                  "connection": {
+                    "$ref": "#/definitions/connectionName",
+                    "description": "Experimental: needs experimental_connections: true in the Dagu configuration. Name of the model connection that serves this model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only."
+                  },
                   "name": { "type": "string" },
                   "temperature": { "type": "number" },
                   "max_tokens": { "type": "integer" },
@@ -7167,6 +7222,10 @@
             }
           ],
           "description": "Model name (string) or array of model objects for fallback."
+        },
+        "connection": {
+          "$ref": "#/definitions/connectionName",
+          "description": "Experimental: needs experimental_connections: true in the Dagu configuration; otherwise the run fails before its first step. Name of the model connection that serves the model, in place of provider, base_url, and api_key_name. A literal name. chat.completion only; in the DAG-level llm block, the default of chat.completion steps that set no provider or connection, and of untrusted harness.run and agent.run steps on claude, codex, opencode, or pi that set no connection. A step that sets no model takes llm.model when llm.connection names the same connection."
         },
         "system": {
           "type": "string",
@@ -7461,12 +7520,34 @@
       },
       "description": "A schema in the output_schema of an agent.run step. An object schema in it sets additionalProperties: false."
     },
+    "chatConnectionRules": {
+      "if": { "required": ["connection"] },
+      "then": {
+        "not": {
+          "anyOf": [
+            { "required": ["provider"] },
+            { "required": ["base_url"] },
+            { "required": ["api_key_name"] }
+          ]
+        },
+        "properties": { "model": { "type": "string" } }
+      },
+      "description": "A chat.completion step with connection sets no provider, base_url, or api_key_name, and names one model, not a model list."
+    },
     "actionLLMConfig": {
       "allOf": [
         { "$ref": "#/definitions/standardLLMConfig" },
-        { "not": { "required": ["skills"] } }
+        { "not": { "required": ["skills"] } },
+        { "not": { "required": ["connection"] } },
+        {
+          "properties": {
+            "model": {
+              "not": { "type": "array", "contains": { "type": "object", "required": ["connection"] } }
+            }
+          }
+        }
       ],
-      "description": "LLM configuration of an action other than chat.completion, which offers no skills."
+      "description": "LLM configuration of an action other than chat.completion, which offers no skills and takes no connection."
     },
     "toolParams": {
       "type": "object",
@@ -8732,8 +8813,12 @@
         },
         "model": {
           "$ref": "#/definitions/llmConfig/properties/model"
+        },
+        "connection": {
+          "$ref": "#/definitions/llmConfig/properties/connection"
         }
       },
+      "allOf": [{ "$ref": "#/definitions/chatConnectionRules" }],
       "description": "Configuration for action: chat.completion."
     },
     "modelFiles": {

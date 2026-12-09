@@ -221,15 +221,18 @@ describe('sidebar menu', () => {
     expect(
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Webhook' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '集成' })).toHaveAttribute(
       'href',
-      '/webhooks'
+      '/integrations'
     );
     expect(screen.getByRole('link', { name: '配置与密钥' })).toHaveAttribute(
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('group', { name: '系统管理' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '系统管理' })).toHaveAttribute(
+      'href',
+      '/administration'
+    );
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -291,8 +294,9 @@ describe('sidebar menu', () => {
     );
   });
 
-  // Every page is one click away: no accordion groups hide destinations.
-  it('lists every page as a direct link in its section', () => {
+  // No accordion groups hide destinations. Pages that a hub page links to,
+  // such as the audit log behind Events, leave the sidebar to their hub.
+  it('lists pages as direct links in their sections', () => {
     renderMenu();
 
     const expectLinks = (
@@ -318,30 +322,25 @@ describe('sidebar menu', () => {
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
       ['Events', '/event-logs'],
-      ['Audit Logs', '/audit-logs'],
       ['Notifications', '/notifications'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Configure' }), [
       ['Profiles & Secrets', '/profiles'],
-      ['Connections', '/connections'],
+      ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
       ['Nodes', '/nodes'],
-      ['Webhooks', '/webhooks'],
       ['Git Sync', '/git-sync'],
-      ['API Reference', '/api-docs'],
+      ['Administration', '/administration'],
     ]);
-    expectLinks(screen.getByRole('group', { name: 'Administration' }), [
-      ['Users', '/users'],
-      ['API Keys', '/api-keys'],
-      ['Settings', '/settings'],
-      ['Terminal', '/terminal'],
-    ]);
+    for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
     expect(
       screen.queryByRole('button', { name: 'Workflows' })
     ).not.toBeInTheDocument();
   });
 
-  it('marks Connections while connections need reconnecting', () => {
+  it('marks Integrations while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
@@ -351,24 +350,13 @@ describe('sidebar menu', () => {
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
-    ).getByRole('link', { name: 'Connections, needing reconnect: 2' });
+    ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
     // The link opens a workspace that holds one of the connections.
     expect(link).toHaveAttribute('href', '/connections?workspace=dev');
     expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
   });
 
-  it('leaves out Connections while connections are off', () => {
-    renderMenu('/cockpit', { connectionsEnabled: false });
-
-    expect(
-      within(screen.getByRole('group', { name: 'Configure' })).queryByRole(
-        'link',
-        { name: /Connections/ }
-      )
-    ).not.toBeInTheDocument();
-  });
-
-  it('marks Connections while a sign-in ends within two days', () => {
+  it('marks Integrations while a sign-in ends within two days', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 1,
       refreshTokenExpiring: 3,
@@ -379,7 +367,7 @@ describe('sidebar menu', () => {
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', {
-      name: 'Connections, needing reconnect: 1, sign-in ending within two days or ended: 3',
+      name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
     });
     expect(link).toHaveAttribute('href', '/connections?workspace=ops');
     expect(link).toHaveAttribute(
@@ -401,14 +389,14 @@ describe('sidebar menu', () => {
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', {
-      name: 'Connections, sign-in ending within two days or ended: 1',
+      name: 'Integrations, sign-in ending within two days or ended: 1',
     });
     expect(link.querySelector('.bg-warning')).not.toBeNull();
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
   // The notification connection belongs to no workspace, so Notifications
-  // carries its badge and Connections does not count it.
+  // carries its badge and Integrations does not count it.
   it('marks Notifications while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
@@ -431,7 +419,7 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).not.toBeNull();
     expect(
       within(screen.getByRole('group', { name: 'Configure' }))
-        .getByRole('link', { name: 'Connections' })
+        .getByRole('link', { name: 'Integrations' })
         .querySelector('.bg-error')
     ).toBeNull();
   });
@@ -461,13 +449,13 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('omits the Administration section for non-admins', () => {
+  it('omits Administration for non-admins', () => {
     useIsAdminMock.mockReturnValue(false);
 
     renderMenu();
 
     expect(
-      screen.queryByRole('group', { name: 'Administration' })
+      screen.queryByRole('link', { name: 'Administration' })
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('link', { name: 'Remote Nodes' })
@@ -825,10 +813,11 @@ describe('sidebar menu', () => {
     ['/artifacts', 'Artifacts'],
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
+    ['/audit-logs', 'Events'],
     ['/notification-rules', 'Notifications'],
     ['/notification-channels', 'Notifications'],
-    ['/webhooks', 'Webhooks'],
-    ['/users', 'Users'],
+    ['/webhooks', 'Integrations'],
+    ['/users', 'Administration'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);
 
@@ -836,21 +825,6 @@ describe('sidebar menu', () => {
       'aria-current',
       'page'
     );
-  });
-
-  it('does not append Pro labels to unavailable sidebar features', () => {
-    useHasFeatureMock.mockReturnValue(false);
-
-    renderMenu();
-
-    expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeVisible();
-    expect(
-      screen.queryByRole('link', { name: 'Audit Logs (Pro)' })
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
-    expect(
-      screen.queryByRole('link', { name: 'Users (Pro)' })
-    ).not.toBeInTheDocument();
   });
 });
 

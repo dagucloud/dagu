@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 import CalendarPage from '..';
 
 type CalendarDetails = components['schemas']['CalendarDetails'];
@@ -175,6 +176,22 @@ describe('CalendarPage', () => {
       'href',
       '/calendars/jp-national?remoteNode=production'
     );
+  });
+
+  // While projects are on, a DAG of any project can use the calendar, and
+  // its link opens it in its project.
+  it('links a DAG in its project', () => {
+    renderPage(
+      calendar({
+        usedBy: [{ fileName: 'payroll', name: 'payroll', project: 'finance' }],
+      })
+    );
+
+    expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
+      'href',
+      '/dags/payroll?remoteNode=local&project=finance'
+    );
+    expect(screen.getByText('· finance')).toBeInTheDocument();
   });
 
   // A link that names the local node keeps it, although the app bar picks
@@ -351,6 +368,21 @@ describe('CalendarPage', () => {
     await act(async () => finishSave({ data: { errors: [], warnings: [] } }));
 
     expect(mocks.put).toHaveBeenCalledTimes(1);
+  });
+
+  // A desktop session does not reload by itself while an edit is unsaved.
+  it('holds an unsaved edit until it is saved', async () => {
+    mocks.put.mockResolvedValue({ data: { errors: [], warnings: [] } });
+    renderPage(calendar());
+    expect(hasUnsavedEdits()).toBe(false);
+
+    fireEvent.change(await screen.findByLabelText('Calendar file'), {
+      target: { value: 'holidays: [2027-01-11]\n' },
+    });
+    expect(hasUnsavedEdits()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(hasUnsavedEdits()).toBe(false));
   });
 
   it('sends one delete while it runs', async () => {

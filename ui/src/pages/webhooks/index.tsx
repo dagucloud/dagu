@@ -29,6 +29,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useCanManageWebhooks } from '@/contexts/AuthContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
@@ -116,15 +117,21 @@ export default function WebhooksPage() {
     };
   }, []);
 
-  const getRemoteNodeParam = useCallback(() => {
-    return appBarContext.selectedRemoteNode || 'local';
-  }, [appBarContext.selectedRemoteNode]);
+  // The webhooks of the project shown.
+  const project = useRequestProject();
+  const getRequestQuery = useCallback(() => {
+    const query = new URLSearchParams({
+      remoteNode: appBarContext.selectedRemoteNode || 'local',
+    });
+    if (project) query.set('project', project);
+    return query.toString();
+  }, [appBarContext.selectedRemoteNode, project]);
 
   const fetchWebhooks = useCallback(async () => {
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/webhooks?remoteNode=${remoteNode}`,
+        `${config.apiURL}/webhooks?${requestQuery}`,
         { headers: getAuthHeaders() }
       );
 
@@ -139,7 +146,7 @@ export default function WebhooksPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [config.apiURL, getAuthHeaders, getRemoteNodeParam]);
+  }, [config.apiURL, getAuthHeaders, getRequestQuery]);
 
   useEffect(() => {
     fetchWebhooks();
@@ -153,9 +160,9 @@ export default function WebhooksPage() {
     if (!togglingWebhook) return;
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -181,9 +188,9 @@ export default function WebhooksPage() {
 
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -210,9 +217,9 @@ export default function WebhooksPage() {
     if (!deletingWebhook) return;
 
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?${requestQuery}`,
         {
           method: 'DELETE',
           headers: getAuthHeaders(),

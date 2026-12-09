@@ -11,6 +11,11 @@
       "csp": "default-src 'self'"
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["app", "dmg", "nsis", "appimage"],
@@ -35,7 +40,8 @@
         "type": "downloadBootstrapper"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "../packaging/windows/hooks.nsh"
       }
     }
   }

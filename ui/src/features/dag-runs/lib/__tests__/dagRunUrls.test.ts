@@ -120,6 +120,17 @@ describe('dagRunUrls', () => {
     );
   });
 
+  it('keeps the project of a link to the old run page', () => {
+    expect(
+      legacyRunPageRedirectURL(
+        'daily',
+        'r1',
+        new URLSearchParams('project=ops+team'),
+        'local'
+      )
+    ).toBe('/dags/daily?remoteNode=local&run=r1&project=ops+team');
+  });
+
   // A child task opens on the sub-run stack of its root run.
   it('builds the run URL of a worker task from its root run', () => {
     expect(

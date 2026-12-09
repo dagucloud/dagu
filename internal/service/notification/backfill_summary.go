@@ -75,7 +75,7 @@ func (s *Service) SendBackfillSummary(ctx context.Context, summary BackfillSumma
 	if err != nil {
 		return err
 	}
-	title, text := backfillSummaryText(summary, s.publicURL())
+	title, text := backfillSummaryText(summary, s.runLinks())
 	var errs []error
 	for _, target := range targets {
 		if err := s.deliverBackfillSummary(ctx, target.Target, summary, title, text); err != nil {
@@ -86,7 +86,7 @@ func (s *Service) SendBackfillSummary(ctx context.Context, summary BackfillSumma
 }
 
 // backfillSummaryText returns the title and text of a backfill's summary.
-func backfillSummaryText(summary BackfillSummary, publicURL string) (string, string) {
+func backfillSummaryText(summary BackfillSummary, links runLinks) (string, string) {
 	outcome := "failed"
 	if summary.Succeeded {
 		outcome = "succeeded"
@@ -128,15 +128,15 @@ func backfillSummaryText(summary BackfillSummary, publicURL string) (string, str
 			b.WriteString(": " + failure.Error)
 		}
 		fmt.Fprintf(&b, ", first %s", failure.Slot.UTC().Format("2006-01-02 15:04 UTC"))
-		runPath := "/dag-runs/" + url.PathEscape(summary.DAGName) + "/" + url.PathEscape(failure.RunID)
-		if link := notificationRunURL(publicURL, runPath); link != "" {
+		runPath := links.page("/dag-runs/" + url.PathEscape(summary.DAGName) + "/" + url.PathEscape(failure.RunID))
+		if link := links.url(runPath); link != "" {
 			b.WriteString(": " + link)
 		} else {
 			b.WriteString(" (run " + failure.RunID + ")")
 		}
 		b.WriteString("\n")
 	}
-	if link := notificationRunURL(publicURL, "/backfills/"+url.PathEscape(summary.ID)); link != "" {
+	if link := links.url(links.page("/backfills/" + url.PathEscape(summary.ID))); link != "" {
 		b.WriteString("\n" + link + "\n")
 	}
 	return title, b.String()

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -80,6 +81,15 @@ type storedProject struct {
 	Binding      storedBinding `json:"binding,omitzero"`
 	Deleting     bool          `json:"deleting,omitempty"`
 	DeleteMark   string        `json:"delete_mark,omitempty"`
+	// Unsettled is kept on the default project, whose DAG directory holds
+	// the files.
+	Unsettled []storedUnsettled `json:"unsettled_files,omitempty"`
+}
+
+type storedUnsettled struct {
+	Path     string `json:"path"`
+	Label    string `json:"label"`
+	HideOnly bool   `json:"hide_only,omitempty"`
 }
 
 // entry is a registered project with the records the registry keeps for
@@ -89,6 +99,21 @@ type entry struct {
 	// inPlace holds the paths of the files that run in place as the
 	// project's, ended records included.
 	inPlace []string
+	// unsettled holds, on the default project alone, the files migration
+	// found with an unsettled workspace label.
+	unsettled []unsettledFile
+}
+
+// unsettledFile is a DAG file that migration found with an unsettled
+// workspace label.
+type unsettledFile struct {
+	// path is absolute, with its symbolic links resolved.
+	path  string
+	label string
+	// hideOnly reports that the file loads, and is hidden only from a
+	// caller whose role in the default project is a Fallback grant alone.
+	// Otherwise the file does not load.
+	hideOnly bool
 }
 
 type storedBinding struct {
@@ -143,7 +168,7 @@ func (r *Registry) GetByID(_ context.Context, id string) (project.Project, error
 	return entries[i].Project, nil
 }
 
-// Create registers a project under a new ID.
+// Create registers a project under in.ID, or a new ID when it is empty.
 func (r *Registry) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
 	created, err := r.newEntry(in)
 	if err != nil {
@@ -152,6 +177,9 @@ func (r *Registry) Create(ctx context.Context, in project.CreateInput) (project.
 	err = r.update(ctx, func(entries []entry) ([]entry, bool, error) {
 		if i := indexByName(entries, in.Name); i >= 0 {
 			return nil, false, fmt.Errorf("%w: %q", project.ErrNameTaken, entries[i].Name)
+		}
+		if i := slices.IndexFunc(entries, func(e entry) bool { return e.ID == created.ID }); i >= 0 {
+			return nil, false, fmt.Errorf("%w: %q has ID %s", project.ErrNameTaken, entries[i].Name, created.ID)
 		}
 		return append(entries, created), true, nil
 	})
@@ -191,13 +219,13 @@ func (r *Registry) RegisterMigrated(ctx context.Context, in project.CreateInput)
 	return result, err
 }
 
-// newEntry returns the entry of a project to register from in, under a new
-// ID. It returns an error when in breaks the name rules.
+// newEntry returns the entry of a project to register from in, under in.ID
+// or a new ID. It returns an error when in breaks the name rules.
 func (r *Registry) newEntry(in project.CreateInput) (entry, error) {
 	if err := project.ValidateName(in.Name); err != nil {
 		return entry{}, err
 	}
-	id := uuid.NewString()
+	id := cmp.Or(in.ID, uuid.NewString())
 	created := project.Project{
 		ID:           id,
 		Name:         in.Name,
@@ -235,25 +263,80 @@ func (r *Registry) endInPlace(ctx context.Context, id string, ended []string) er
 	})
 }
 
+// endUnsettled ends the unsettled-label record of the file at path, as the
+// record stores it.
+func (r *Registry) endUnsettled(ctx context.Context, path string) error {
+	return r.update(ctx, func(entries []entry) ([]entry, bool, error) {
+		i := indexByName(entries, project.DefaultName)
+		if i < 0 {
+			return nil, false, nil
+		}
+		kept := slices.DeleteFunc(slices.Clone(entries[i].unsettled), func(file unsettledFile) bool {
+			return file.path == path
+		})
+		if len(kept) == len(entries[i].unsettled) {
+			return nil, false, nil
+		}
+		entries[i].unsettled = kept
+		return entries, true, nil
+	})
+}
+
+// RecordUnsettled replaces the records of the DAG files that migration found
+// with an unsettled workspace label. Each map holds files, absolute with
+// their symbolic links resolved, with their labels. A file of blocked does
+// not load. A file of hidden loads, and is hidden only from a caller whose
+// role in the default project is a Fallback grant alone; a file in both is
+// blocked. Only migration records such files.
+func (r *Registry) RecordUnsettled(ctx context.Context, blocked, hidden map[string]string) error {
+	records := make([]unsettledFile, 0, len(blocked)+len(hidden))
+	for _, path := range slices.Sorted(maps.Keys(blocked)) {
+		records = append(records, unsettledFile{path: path, label: blocked[path]})
+	}
+	for _, path := range slices.Sorted(maps.Keys(hidden)) {
+		if _, ok := blocked[path]; !ok {
+			records = append(records, unsettledFile{path: path, label: hidden[path], hideOnly: true})
+		}
+	}
+	return r.update(ctx, func(entries []entry) ([]entry, bool, error) {
+		if len(records) == 0 && indexByName(entries, project.DefaultName) < 0 {
+			return nil, false, nil
+		}
+		entries, i := r.withDefault(entries)
+		if slices.Equal(entries[i].unsettled, records) {
+			return nil, false, nil
+		}
+		entries[i].unsettled = records
+		return entries, true, nil
+	})
+}
+
 // EnsureDefault returns the default project, registering it first when the
 // registry lacks it.
 func (r *Registry) EnsureDefault(ctx context.Context) (project.Project, error) {
 	var result project.Project
 	err := r.update(ctx, func(entries []entry) ([]entry, bool, error) {
-		if i := indexByName(entries, project.DefaultName); i >= 0 {
-			result = entries[i].Project
-			return nil, false, nil
-		}
-		result = project.Project{
-			ID:          uuid.NewString(),
-			Name:        project.DefaultName,
-			DisplayName: project.DefaultName,
-			CreatedAt:   r.now().UTC(),
-			SlotSeed:    r.dirSeed,
-		}
-		return append(entries, entry{Project: result}), true, nil
+		next, i := r.withDefault(entries)
+		result = next[i].Project
+		return next, len(next) > len(entries), nil
 	})
 	return result, err
+}
+
+// withDefault returns entries with the default project, added when they
+// lack it, and its index.
+func (r *Registry) withDefault(entries []entry) ([]entry, int) {
+	if i := indexByName(entries, project.DefaultName); i >= 0 {
+		return entries, i
+	}
+	created := project.Project{
+		ID:          uuid.NewString(),
+		Name:        project.DefaultName,
+		DisplayName: project.DefaultName,
+		CreatedAt:   r.now().UTC(),
+		SlotSeed:    r.dirSeed,
+	}
+	return append(entries, entry{Project: created}), len(entries)
 }
 
 // SetDisplayName changes a project's display name.
@@ -469,7 +552,19 @@ func toStored(e entry) storedProject {
 		Binding:      storedBinding{CloudProjectID: p.Binding.CloudProjectID},
 		Deleting:     p.Deleting,
 		DeleteMark:   p.DeleteMark,
+		Unsettled:    toStoredUnsettled(e.unsettled),
 	}
+}
+
+func toStoredUnsettled(files []unsettledFile) []storedUnsettled {
+	if len(files) == 0 {
+		return nil
+	}
+	stored := make([]storedUnsettled, len(files))
+	for i, f := range files {
+		stored[i] = storedUnsettled{Path: f.path, Label: f.label, HideOnly: f.hideOnly}
+	}
+	return stored
 }
 
 func (s storedProject) toEntry() entry {
@@ -486,6 +581,18 @@ func (s storedProject) toEntry() entry {
 			Deleting:     s.Deleting,
 			DeleteMark:   s.DeleteMark,
 		},
-		inPlace: s.InPlaceFiles,
+		inPlace:   s.InPlaceFiles,
+		unsettled: fromStoredUnsettled(s.Unsettled),
 	}
+}
+
+func fromStoredUnsettled(stored []storedUnsettled) []unsettledFile {
+	if len(stored) == 0 {
+		return nil
+	}
+	files := make([]unsettledFile, len(stored))
+	for i, s := range stored {
+		files[i] = unsettledFile{path: s.Path, label: s.Label, hideOnly: s.HideOnly}
+	}
+	return files
 }

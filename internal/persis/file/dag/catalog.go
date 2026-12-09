@@ -4,9 +4,12 @@
 package dag
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -15,7 +18,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 )
 
@@ -30,16 +36,30 @@ type catalog struct {
 
 func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*catalog, error) {
 	scannedAt := time.Now()
+	recorded, err := store.recordedInPlace(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inPlace, inPlaceErrors := store.filesInPlace(recorded)
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
+	// A project whose files run in place has DAGs before its DAG directory
+	// exists, as migration leaves it, and none while those files are absent.
+	if errors.Is(err, fs.ErrNotExist) && len(recorded) > 0 {
+		scan, err = DiscoveryResult{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	files, err := store.withoutOthersInPlace(ctx, store.withoutBaseConfig(scan.Files))
 	if err != nil {
 		return nil, err
 	}
 
-	entries, err := store.loadIndex(ctx, store.withoutBaseConfig(scan.Files), scannedAt)
+	entries, err := store.loadIndexInPlace(ctx, files, inPlace, recorded, scannedAt)
 	if err != nil {
 		return nil, err
 	}
-	allErrors := append([]error(nil), scan.Errors...)
+	allErrors := slices.Concat(scan.Errors, inPlaceErrors)
 
 	if includeSearchPaths && len(store.searchPaths) > 1 {
 		flags, err := store.readSuspendFlags(ctx)
@@ -48,6 +68,11 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 		}
 		for _, searchPath := range store.searchPaths[1:] {
 			altScan, err := Discover(searchPath, store.discoveryOptions(store.recursive))
+			// A search directory that does not exist, such as a library
+			// directory never created, holds no DAGs.
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -72,6 +97,174 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 	}
 
 	return newCatalog(entries, allErrors, store.recursive), nil
+}
+
+// recordedInPlace returns the paths of the files that run in place as the
+// store's project. The default project has no such file.
+func (store *Store) recordedInPlace(ctx context.Context) ([]string, error) {
+	scope := store.project
+	if scope == nil || scope.owners.inPlace == nil || strings.EqualFold(scope.name, project.DefaultName) {
+		return nil, nil
+	}
+	return scope.owners.inPlace.InPlaceFiles(ctx, scope.name)
+}
+
+// filesInPlace returns the files at paths that exist, named relative to the
+// store's DAG directory, and the errors of those that cannot be read. A
+// record stays while its file is absent, and the DAG is then not listed.
+func (store *Store) filesInPlace(paths []string) ([]DiscoveredFile, []error) {
+	var (
+		files []DiscoveredFile
+		errs  []error
+	)
+	for _, file := range paths {
+		info, err := os.Stat(file)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			errs = append(errs, err)
+			continue
+		case !info.Mode().IsRegular():
+			continue
+		}
+		rel, err := filepath.Rel(store.baseDir, file)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		files = append(files, DiscoveredFile{
+			RelPath:      filepath.ToSlash(rel),
+			ResolvedPath: file,
+			Size:         info.Size(),
+			ModTime:      info.ModTime().UnixNano(),
+		})
+	}
+	return files, errs
+}
+
+// withoutOthersInPlace drops from files, found in the default project's DAG
+// directory, those that run in place as another project's, which discovery
+// there skips. Other projects' directories hold no such file.
+func (store *Store) withoutOthersInPlace(ctx context.Context, files []DiscoveredFile) ([]DiscoveredFile, error) {
+	scope := store.project
+	if scope == nil || scope.owners.inPlace == nil || scope.owners.registry == nil ||
+		!strings.EqualFold(scope.name, project.DefaultName) || len(files) == 0 {
+		return files, nil
+	}
+	projects, err := scope.owners.registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(projects))
+	for _, p := range projects {
+		if !strings.EqualFold(p.Name, project.DefaultName) {
+			names = append(names, p.Name)
+		}
+	}
+	if len(names) == 0 {
+		return files, nil
+	}
+	inPlace, err := scope.owners.inPlace.InPlaceFilesOf(ctx, names)
+	if err != nil || len(inPlace) == 0 {
+		return files, err
+	}
+	// Spellings that differ only in case name one file where the file
+	// system ignores case, which sameFile confirms.
+	recorded := make(map[string][]string)
+	for _, paths := range inPlace {
+		for _, file := range paths {
+			key := strings.ToLower(filepath.Clean(file))
+			recorded[key] = append(recorded[key], file)
+		}
+	}
+	return slices.DeleteFunc(files, func(file DiscoveredFile) bool {
+		return slices.ContainsFunc(recorded[strings.ToLower(filepath.Clean(file.ResolvedPath))], func(path string) bool {
+			return filepath.Clean(path) == filepath.Clean(file.ResolvedPath) || sameFile(path, file.ResolvedPath)
+		})
+	}), nil
+}
+
+// loadIndexInPlace is loadIndex of files, found in the store's DAG
+// directory, and of inPlace, those of recorded that exist. recorded holds
+// the paths of the files that run in place as the store's project's. A
+// record ends, and its file is left out, when a file of the directory has
+// the recorded file's name or its DAG's name, as that file wins.
+func (store *Store) loadIndexInPlace(
+	ctx context.Context, files, inPlace []DiscoveredFile, recorded []string, scannedAt time.Time,
+) ([]*indexv1.DAGIndexEntry, error) {
+	entries, err := store.loadIndex(ctx, slices.Concat(files, inPlace), scannedAt)
+	if err != nil || len(recorded) == 0 {
+		return entries, err
+	}
+	ended := shadowedInPlace(entries, inPlace, recorded, fileutil.IsCaseInsensitiveFS(store.baseDir))
+	if len(ended) == 0 {
+		return entries, nil
+	}
+	scope := store.project
+	// A listing that fails to store the end still leaves the files out,
+	// and the next listing tries again.
+	if err := scope.owners.inPlace.EndInPlace(ctx, scope.name, ended); err != nil {
+		logger.Warn(ctx, "Failed to record the end of files that ran in place; retrying on the next listing",
+			tag.Name(scope.name), tag.Error(err))
+	}
+	kept := slices.DeleteFunc(slices.Clone(inPlace), func(file DiscoveredFile) bool {
+		return slices.Contains(ended, file.ResolvedPath)
+	})
+	if len(kept) == len(inPlace) {
+		return entries, nil
+	}
+	return store.loadIndex(ctx, slices.Concat(files, kept), scannedAt)
+}
+
+// shadowedInPlace returns the paths of the files of inPlace whose entry
+// among entries has the file name or DAG name of an entry of a file that
+// does not run in place, and those of recorded, absent from inPlace, that
+// have such a file name, as a file moved into the directory has. File
+// names differ only in case when foldCase is set, as the file system then
+// ignores case.
+func shadowedInPlace(entries []*indexv1.DAGIndexEntry, inPlace []DiscoveredFile, recorded []string, foldCase bool) []string {
+	paths := make(map[string]string, len(inPlace))
+	for _, file := range inPlace {
+		paths[file.RelPath] = file.ResolvedPath
+	}
+	fold := func(stem string) string {
+		if foldCase {
+			return strings.ToLower(stem)
+		}
+		return stem
+	}
+	stem := func(entry *indexv1.DAGIndexEntry) string { return fold(entryStem(entry)) }
+	name := func(entry *indexv1.DAGIndexEntry) string { return cmp.Or(entry.Name, entryStem(entry)) }
+	stems, names := make(map[string]struct{}), make(map[string]struct{})
+	for _, entry := range entries {
+		if _, ok := paths[filepath.ToSlash(entry.FilePath)]; !ok {
+			stems[stem(entry)] = struct{}{}
+			names[name(entry)] = struct{}{}
+		}
+	}
+	var ended []string
+	for _, entry := range entries {
+		path, ok := paths[filepath.ToSlash(entry.FilePath)]
+		if !ok {
+			continue
+		}
+		_, sameStem := stems[stem(entry)]
+		_, sameName := names[name(entry)]
+		if sameStem || sameName {
+			ended = append(ended, path)
+		}
+	}
+	for _, path := range recorded {
+		if slices.ContainsFunc(inPlace, func(file DiscoveredFile) bool { return file.ResolvedPath == path }) {
+			continue
+		}
+		base := filepath.Base(path)
+		if _, ok := stems[fold(strings.TrimSuffix(base, filepath.Ext(base)))]; ok {
+			ended = append(ended, path)
+		}
+	}
+	return ended
 }
 
 // withoutBaseConfig drops the global base config from discovered files. The

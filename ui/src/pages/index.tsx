@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ServiceDAGState } from '@/api/v1/schema';
+import { PageLoading } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RefreshButton } from '@/components/ui/refresh-button';
@@ -345,17 +346,23 @@ function Dashboard(): React.ReactElement {
   let body: React.ReactNode;
   if (unavailable) {
     body = <UnavailableNotice onRetry={() => void refresh()} />;
-  } else if (isLoading || !filteredActivity || !windowRange || !range) {
-    body = (
-      <div
-        role="status"
-        aria-label={ts('Loading...')}
-        className="h-40 animate-pulse rounded-lg bg-muted/50"
-      />
+  } else if (
+    isLoading ||
+    !filteredActivity ||
+    !windowRange ||
+    !range ||
+    gettingStarted.status === 'pending'
+  ) {
+    // The page shows once its runs and the checklist above them are in, so
+    // that the checklist does not push the runs down when it comes in.
+    return (
+      <div className="flex h-full min-h-0 flex-col p-1">
+        <PageLoading />
+      </div>
     );
-  } else if (isEmpty && gettingStarted.status !== 'hidden') {
+  } else if (isEmpty && gettingStarted.status === 'visible') {
     // The checklist already says what to do first; this only reports the
-    // window, and holds back the empty panels until the checklist settles.
+    // window.
     body = (
       <p className="text-sm text-muted-foreground">
         {live ? (

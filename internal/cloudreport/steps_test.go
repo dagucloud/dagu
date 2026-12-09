@@ -34,7 +34,7 @@ func TestRunsInProgressShareTheirStepsBudget(t *testing.T) {
 		statuses[id] = status
 		active = append(active, newActiveRun(status))
 	}
-	reader := &stepReader{runs: &fakeRuns{statuses: statuses}}
+	reader := runStepReader(&fakeRuns{statuses: statuses})
 
 	entries := reader.entries(t.Context(), active, testClockStart)
 
@@ -160,7 +160,7 @@ func TestHandlerOnlyRunReports(t *testing.T) {
 
 	status := run("etl", "run-1", ir.Running)
 	status.OnExit = &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeRunning}
-	reader := &stepReader{runs: &fakeRuns{statuses: map[string]*ir.DAGRunStatus{status.DAGRunID: status}}}
+	reader := runStepReader(&fakeRuns{statuses: map[string]*ir.DAGRunStatus{status.DAGRunID: status}})
 	entries := reader.entries(t.Context(), []activeRun{newActiveRun(status)}, testClockStart)
 	require.Len(t, entries, 1)
 	active, err := json.Marshal(entries[0].reportedSteps)
@@ -228,4 +228,9 @@ func TestADependencyNamesTheStepNotTheHandler(t *testing.T) {
 
 	require.Len(t, steps, 2)
 	assert.Equal(t, []int{0}, steps[1].Depends)
+}
+
+// runStepReader reads the steps of every run through runs.
+func runStepReader(runs RunFinder) *stepReader {
+	return &stepReader{runs: func(string) RunFinder { return runs }}
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sort"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -38,15 +39,20 @@ type ServerQueueStore struct {
 	*QueueStore
 }
 
+var _ queue.SharedQueues = (*ServerQueueStore)(nil)
+
 // NewServerQueueStore creates a ServerQueueStore backed by col.
 func NewServerQueueStore(col persis.Collection) *ServerQueueStore {
-	return &ServerQueueStore{QueueStore: NewQueueStore(col)}
+	s := NewQueueStore(col)
+	s.projects = true
+	return &ServerQueueStore{QueueStore: s}
 }
 
 // admittedPayload is the record of an admitted run.
 type admittedPayload struct {
 	Project    string       `json:"project,omitempty"`
 	DAGRun     ir.DAGRunRef `json:"dagRun"`
+	Item       string       `json:"item,omitempty"`
 	AdmittedAt time.Time    `json:"admittedAt"`
 }
 
@@ -60,7 +66,7 @@ func (s *ServerQueueStore) Admit(ctx context.Context, name string, run queue.Adm
 		run.AdmittedAt = time.Now()
 	}
 	at := run.AdmittedAt.UTC()
-	data, err := persis.Encode(admittedPayload{Project: run.ProjectID, DAGRun: run.DAGRun, AdmittedAt: at})
+	data, err := persis.Encode(admittedPayload{Project: run.ProjectID, DAGRun: run.DAGRun, Item: run.ItemID, AdmittedAt: at})
 	if err != nil {
 		return false, fmt.Errorf("queue store: encode admitted run: %w", err)
 	}
@@ -110,6 +116,13 @@ func (s *ServerQueueStore) Release(ctx context.Context, name string, run queue.A
 // record that cannot be read names no run, so no run can release it; it is
 // removed, and the removal logged, rather than left to hold a slot.
 func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.AdmittedRun, error) {
+	return s.admitted(ctx, name, true)
+}
+
+// admitted returns the runs admitted to the named queue, oldest first. With
+// repair, it removes each record that cannot be read; otherwise it leaves
+// such a record out.
+func (s *ServerQueueStore) admitted(ctx context.Context, name string, repair bool) ([]queue.AdmittedRun, error) {
 	ids, err := s.queueRecordIDs(ctx, queuePrefix(name)+admittedRecordPrefix)
 	if err != nil {
 		return nil, err
@@ -128,6 +141,9 @@ func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.A
 		if err == nil && (payload.DAGRun.Name == "" || payload.DAGRun.ID == "") {
 			err = errors.New("no dag-run reference")
 		}
+		if err != nil && !repair {
+			continue
+		}
 		if err != nil {
 			var delErr error
 			if readable {
@@ -144,10 +160,321 @@ func (s *ServerQueueStore) Admitted(ctx context.Context, name string) ([]queue.A
 				tag.Queue(name), tag.ID(id), tag.Error(err))
 			continue
 		}
-		runs = append(runs, queue.AdmittedRun{ProjectID: payload.Project, DAGRun: payload.DAGRun, AdmittedAt: payload.AdmittedAt})
+		runs = append(runs, queue.AdmittedRun{
+			ProjectID: payload.Project, DAGRun: payload.DAGRun, ItemID: payload.Item, AdmittedAt: payload.AdmittedAt,
+		})
 	}
 	slices.SortStableFunc(runs, func(a, b queue.AdmittedRun) int { return a.AdmittedAt.Compare(b.AdmittedAt) })
 	return runs, nil
+}
+
+// ReadShared implements queue.SharedQueues. It lists the queue's admitted
+// runs and walks its index once; the line's pages read only the items they
+// return, and those they pass over.
+func (s *ServerQueueStore) ReadShared(ctx context.Context, name string, visible func(projectID string) bool) (queue.SharedLine, error) {
+	line := &sharedLine{store: s, name: name, visible: visible}
+	// The index is read before the admitted runs. A run admitted in between
+	// is then starting and left out, and a run released and queued again in
+	// between waits only in a later read, so no read finds a run both
+	// holding a slot and waiting.
+	idx, err := line.load(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	admitted, err := s.admitted(ctx, name, false)
+	if err != nil {
+		return nil, err
+	}
+	line.admitted = admitted
+	line.starting = make(map[string]struct{}, len(admitted))
+	line.holders = make(map[projectRun]struct{}, len(admitted))
+	line.heldRunIDs = make(map[string]map[string]struct{})
+	for _, run := range admitted {
+		if run.ItemID != "" {
+			line.starting[run.ItemID] = struct{}{}
+		}
+		line.holders[projectRun{project: run.ProjectID, dagRun: run.DAGRun}] = struct{}{}
+		if line.heldRunIDs[run.ProjectID] == nil {
+			line.heldRunIDs[run.ProjectID] = make(map[string]struct{})
+		}
+		line.heldRunIDs[run.ProjectID][run.DAGRun.ID] = struct{}{}
+	}
+	line.index = idx
+	if line.positions, line.hidden, err = line.walk(ctx, idx); err != nil {
+		return nil, err
+	}
+	return line, nil
+}
+
+// projectRun names a run: its project and its dag-run.
+type projectRun struct {
+	project string
+	dagRun  ir.DAGRunRef
+}
+
+// sharedLine is a shared queue's line as ReadShared found it. It holds the
+// index it read, which no change alters: a change decodes a new index.
+type sharedLine struct {
+	store    *ServerQueueStore
+	name     string
+	visible  func(projectID string) bool
+	admitted []queue.AdmittedRun
+	// starting holds the items of the admitted runs, and holders the runs.
+	starting map[string]struct{}
+	holders  map[projectRun]struct{}
+	index    *queueReadIndex
+	// heldRunIDs holds the admitted runs' IDs by project, which pick out
+	// the items of other projects that may queue a run holding a slot.
+	heldRunIDs map[string]map[string]struct{}
+	// positions are the index offsets of the visible projects' waiting
+	// items, in line.
+	positions []int32
+	// hidden counts the other projects' waiting runs as first read, along
+	// with the admitted runs.
+	hidden int
+	// refreshed reports that the line was read again, after an item it
+	// named had no record.
+	refreshed bool
+}
+
+// load returns the queue's index, which rebuild builds again from the
+// queue's items first.
+func (l *sharedLine) load(ctx context.Context, rebuild bool) (*queueReadIndex, error) {
+	l.store.mu.Lock()
+	defer l.store.mu.Unlock()
+	if rebuild {
+		return l.store.rebuildQueueIndexLocked(ctx, l.name)
+	}
+	return l.store.loadOrRebuildQueueIndexLocked(ctx, l.name)
+}
+
+// walk returns the index offsets of the visible projects' waiting items in
+// idx, and how many of the other projects' runs wait. It records in the
+// index the runs and projects it learns of items whose project the index
+// did not know, so later reads need not read those items, also when ctx
+// ends before it is done.
+func (l *sharedLine) walk(ctx context.Context, idx *queueReadIndex) (positions []int32, hidden int, err error) {
+	learned := make(map[string]projectRun)
+	defer func() {
+		if len(learned) > 0 {
+			l.store.mu.Lock()
+			defer l.store.mu.Unlock()
+			l.store.attributeQueueIndexItemsLocked(context.WithoutCancel(ctx), l.name, learned)
+		}
+	}()
+	for pos := range idx.total() {
+		id, _ := idx.itemIDAt(pos)
+		if _, ok := l.starting[id]; ok {
+			continue
+		}
+		project, known := idx.projectAt(pos)
+		run, runKnown := idx.Runs[id]
+		if !known {
+			if ctx.Err() != nil {
+				return nil, 0, ctx.Err()
+			}
+			owner, learnedOwner, gone := l.store.itemOwner(ctx, queueRecordID(l.name, id))
+			if gone {
+				continue
+			}
+			if learnedOwner {
+				learned[id] = owner
+				project, known, run, runKnown = owner.project, true, owner.dagRun, true
+			}
+		}
+		// A run whose project cannot be learned is counted, unnamed.
+		if !known || !l.visible(project) {
+			if !known || !l.holdsSlot(ctx, project, id, run, runKnown) {
+				hidden++
+			}
+			continue
+		}
+		positions = append(positions, int32(pos))
+	}
+	return positions, hidden, nil
+}
+
+// holdsSlot reports whether the item with the given ID, of the project,
+// queues a run that holds a slot, as a retry queued before its slot is
+// released does. run is the run the item queues when runKnown. Otherwise
+// the item's ID ends with its run's ID, and only an item of a project that
+// holds a slot whose ID ends with a slot holder's run ID is read, to learn
+// its run: a run ID is unique only within its DAG.
+func (l *sharedLine) holdsSlot(ctx context.Context, project, itemID string, run ir.DAGRunRef, runKnown bool) bool {
+	runs := l.heldRunIDs[project]
+	if len(runs) == 0 {
+		return false
+	}
+	if !runKnown {
+		m := queueItemIDPattern.FindStringSubmatch(itemID)
+		if m == nil {
+			return false
+		}
+		if _, ok := runs[m[4]]; !ok {
+			return false
+		}
+		if run, runKnown = l.store.queuedRun(ctx, queueRecordID(l.name, itemID)); !runKnown {
+			return false
+		}
+	}
+	_, held := l.holders[projectRun{project: project, dagRun: run}]
+	return held
+}
+
+// queuedRun returns the run that the item record queues, and false when
+// the record cannot be read or decoded.
+func (s *ServerQueueStore) queuedRun(ctx context.Context, recordID string) (ir.DAGRunRef, bool) {
+	rec, err := s.col.Get(ctx, recordID)
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	item, err := queueItemFromRecord(rec)
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	ref, err := item.Data()
+	if err != nil {
+		return ir.DAGRunRef{}, false
+	}
+	return *ref, true
+}
+
+// refresh reads the line's visible runs again once an item it names has no
+// record: from the queue's index as it is now, or, when that has not
+// changed since, from a rebuilt index, since that one names an item that is
+// gone. The hidden count stays as first read, so it never counts a run
+// released and queued again since as waiting while the admitted runs, read
+// with it, still count it as holding a slot.
+func (l *sharedLine) refresh(ctx context.Context) error {
+	l.refreshed = true
+	idx, err := l.load(ctx, false)
+	if err == nil && idx == l.index {
+		idx, err = l.load(ctx, true)
+	}
+	if err != nil {
+		return err
+	}
+	positions, _, err := l.walk(ctx, idx)
+	if err != nil {
+		return err
+	}
+	l.index, l.positions = idx, positions
+	return nil
+}
+
+func (l *sharedLine) Hidden() int { return l.hidden }
+
+func (l *sharedLine) Admitted() []queue.AdmittedRun { return l.admitted }
+
+func (l *sharedLine) Page(ctx context.Context, cursor string, limit int) (pagination.CursorResult[queue.QueuedItemData], error) {
+	var none pagination.CursorResult[queue.QueuedItemData]
+	decoded, err := decodeQueueCursor(l.name, cursor)
+	if err != nil {
+		return none, err
+	}
+	start, err := l.resume(decoded)
+	if err != nil {
+		return none, err
+	}
+	result := pagination.CursorResult[queue.QueuedItemData]{Items: []queue.QueuedItemData{}}
+	if limit <= 0 {
+		// A page of no items resumes where it started.
+		if result.HasMore = start < len(l.positions); result.HasMore {
+			result.NextCursor = cursor
+		}
+		return result, nil
+	}
+	// An item that has left the queue since the line was read, or whose
+	// record names a project the line does not list, is passed over, and
+	// the page reads on in line to fill up.
+	last := -1
+	for next := start; len(result.Items) < limit && next < len(l.positions); {
+		end := min(next+limit-len(result.Items), len(l.positions))
+		ids := make([]string, 0, end-next)
+		for _, pos := range l.positions[next:end] {
+			id, _ := l.index.itemIDAt(int(pos))
+			ids = append(ids, id)
+		}
+		items, missing, err := l.store.queueItemsByID(ctx, l.name, ids)
+		if err != nil {
+			return none, err
+		}
+		if missing && !l.refreshed {
+			if err := l.refresh(ctx); err != nil {
+				return none, err
+			}
+			return l.Page(ctx, cursor, limit)
+		}
+		offsets := make(map[string]int, len(ids))
+		for i, id := range ids {
+			offsets[id] = next + i
+		}
+		for _, item := range items {
+			if l.lists(item) {
+				result.Items = append(result.Items, item)
+				last = offsets[item.ID()]
+			}
+		}
+		next = end
+	}
+	// The cursor names the last item the page returns.
+	if result.HasMore = len(result.Items) == limit && last+1 < len(l.positions); result.HasMore {
+		result.NextCursor = encodeQueueCursor(l.name, last+1, result.Items[len(result.Items)-1].ID())
+	}
+	return result, nil
+}
+
+// lists reports whether a page lists item, read at one of the line's
+// places of the visible projects' runs. An item that cannot be read is
+// listed, under the project the index gives it, so that the caller's read
+// budget pays for it. A readable one is left out when its record names a
+// project the line does not list, or a run that held a slot when the line
+// was read: a slot that an older binary admitted names no item, and a line
+// read again may find the run queued again since.
+func (l *sharedLine) lists(item queue.QueuedItemData) bool {
+	ref, err := item.Data()
+	if err != nil {
+		return true
+	}
+	p, ok := item.(queue.ProjectItem)
+	if !ok || !l.visible(p.ProjectID()) {
+		return false
+	}
+	_, held := l.holders[projectRun{project: p.ProjectID(), dagRun: *ref}]
+	return !held
+}
+
+// resume returns the first of the line's positions after the item the
+// cursor names. Once that item has left the queue, the place it held in
+// line, which its ID gives, tells where to resume. The cursor's offset is
+// where the line it came from resumed, which is checked first.
+func (l *sharedLine) resume(cursor queueReadCursor) (int, error) {
+	if cursor.Offset < 0 {
+		return 0, pagination.ErrInvalidCursor
+	}
+	if cursor.AfterItemID == "" {
+		if cursor.Offset != 0 {
+			return 0, pagination.ErrInvalidCursor
+		}
+		return 0, nil
+	}
+	if !queueItemIDPattern.MatchString(cursor.AfterItemID) {
+		return 0, pagination.ErrInvalidCursor
+	}
+	if n := cursor.Offset; n > 0 && n <= len(l.positions) {
+		if id, _ := l.index.itemIDAt(int(l.positions[n-1])); id == cursor.AfterItemID {
+			return n, nil
+		}
+	}
+	afterHigh := queuePriorityFromItemID(cursor.AfterItemID) == queue.QueuePriorityHigh
+	afterEntry := queueIndexEntryName(cursor.AfterItemID)
+	return sort.Search(len(l.positions), func(i int) bool {
+		pos := int(l.positions[i])
+		if pos < len(l.index.High) {
+			return afterHigh && l.index.High[pos] > afterEntry
+		}
+		return afterHigh || l.index.Low[pos-len(l.index.High)] > afterEntry
+	}), nil
 }
 
 func admittedRecordID(name string, run queue.AdmittedRun) string {
@@ -526,6 +853,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 	type indexed struct {
 		priority queue.QueuePriority
 		id       string
+		dagRun   ir.DAGRunRef
 	}
 	var copies []indexed
 	var err error
@@ -541,7 +869,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 			break
 		}
 		moved = append(moved, item.id)
-		copies = append(copies, indexed{priority: item.priority, id: id})
+		copies = append(copies, indexed{priority: item.priority, id: id, dagRun: item.dagRun})
 	}
 	// Another process may publish an index it built before the copies
 	// existed; adding them to the index read now, in one write, keeps them
@@ -551,7 +879,7 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 		indexErr := to.mutateQueueIndexLocked(ctx, name, func(idx *queueReadIndex) bool {
 			changed := false
 			for _, c := range copies {
-				changed = idx.append(c.priority, c.id) || changed
+				changed = idx.append(c.priority, c.id, project, c.dagRun) || changed
 			}
 			return changed
 		})
@@ -568,23 +896,15 @@ func (v *projectQueues) moveItems(ctx context.Context, name string, items []*que
 	return len(moved), err
 }
 
-// QueueList lists the local queues with an item, and the shared ones with
-// an item of the project.
+// QueueList lists the project's own queues with an item. It leaves out the
+// shared queues, whose runs of every project ReadShared reads, and reads
+// none of their items.
 func (v *projectQueues) QueueList(ctx context.Context) ([]string, error) {
 	names, err := v.local.QueueList(ctx)
 	if err != nil {
 		return nil, err
 	}
-	names = slices.DeleteFunc(names, v.isShared)
-	summaries, err := v.sharedSummaries(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, summary := range summaries {
-		names = append(names, summary.Name)
-	}
-	slices.Sort(names)
-	return names, nil
+	return slices.DeleteFunc(names, v.isShared), nil
 }
 
 func (v *projectQueues) Summaries(ctx context.Context) ([]queue.Summary, error) {

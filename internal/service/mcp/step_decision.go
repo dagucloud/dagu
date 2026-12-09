@@ -81,9 +81,9 @@ func (svc *Service) waitingStep(ctx context.Context, input executeInput) (daguap
 		err error
 	)
 	if input.SubDAGRunID == "" {
-		raw, err = svc.api.GetDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID)
+		raw, err = svc.apiIn(ctx).GetDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID)
 	} else {
-		raw, err = svc.api.GetSubDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID+"/"+input.SubDAGRunID)
+		raw, err = svc.apiIn(ctx).GetSubDAGRunDetailsData(ctx, input.Name+"/"+input.DAGRunID+"/"+input.SubDAGRunID)
 	}
 	if err != nil {
 		return daguapi.Node{}, err
@@ -144,22 +144,22 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		}
 		body := &daguapi.ApproveStepRequest{Inputs: inputs}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.ApproveDAGRunStep(ctx, daguapi.ApproveDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).ApproveDAGRunStep(ctx, daguapi.ApproveDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
 			})
 		} else {
-			resp, err = svc.api.ApproveSubDAGRunStep(ctx, daguapi.ApproveSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).ApproveSubDAGRunStep(ctx, daguapi.ApproveSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
 			})
 		}
 	case executeActionReject:
 		body := &daguapi.RejectStepRequest{Reason: stringPtr(input.Reason)}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.RejectDAGRunStep(ctx, daguapi.RejectDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).RejectDAGRunStep(ctx, daguapi.RejectDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
 			})
 		} else {
-			resp, err = svc.api.RejectSubDAGRunStep(ctx, daguapi.RejectSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).RejectSubDAGRunStep(ctx, daguapi.RejectSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
 			})
 		}
@@ -170,11 +170,11 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		}
 		body := &daguapi.PushBackStepRequest{Inputs: inputs}
 		if input.SubDAGRunID == "" {
-			resp, err = svc.api.PushBackDAGRunStep(ctx, daguapi.PushBackDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).PushBackDAGRunStep(ctx, daguapi.PushBackDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
 			})
 		} else {
-			resp, err = svc.api.PushBackSubDAGRunStep(ctx, daguapi.PushBackSubDAGRunStepRequestObject{
+			resp, err = svc.apiIn(ctx).PushBackSubDAGRunStep(ctx, daguapi.PushBackSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
 			})
 		}
@@ -221,11 +221,11 @@ func (svc *Service) decideHumanTask(ctx context.Context, input executeInput, ste
 
 	var resp any
 	if input.Action == executeActionApprove {
-		resp, err = svc.api.CompleteHumanTask(ctx, daguapi.CompleteHumanTaskRequestObject{
+		resp, err = svc.apiIn(ctx).CompleteHumanTask(ctx, daguapi.CompleteHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
 		})
 	} else {
-		resp, err = svc.api.PushBackHumanTask(ctx, daguapi.PushBackHumanTaskRequestObject{
+		resp, err = svc.apiIn(ctx).PushBackHumanTask(ctx, daguapi.PushBackHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
 		})
 	}
@@ -302,7 +302,7 @@ func stepDecisionError(status int, body daguapi.Error) error {
 // recordRunStatus adds the run's current status to output. A failed read
 // leaves output unchanged, since the decision itself already succeeded.
 func (svc *Service) recordRunStatus(ctx context.Context, name, dagRunID string, output map[string]any) {
-	raw, err := svc.api.GetDAGRunDetailsData(ctx, name+"/"+dagRunID)
+	raw, err := svc.apiIn(ctx).GetDAGRunDetailsData(ctx, name+"/"+dagRunID)
 	if err != nil {
 		return
 	}

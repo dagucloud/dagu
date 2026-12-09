@@ -65,14 +65,18 @@ func createProject(
 	if err := cfg.CheckProjectDAGsDir(paths.DAGsDir); err != nil {
 		return project.Project{}, err
 	}
+	// A restore keeps the records of the project it restores.
+	var unrecorded []string
 	for _, dir := range paths.RecordDirs {
 		record, err := projectrecord.Read(dir)
 		switch {
-		case err == nil:
+		case errors.Is(err, fs.ErrNotExist):
+			unrecorded = append(unrecorded, dir)
+		case err != nil:
+			return project.Project{}, err
+		case in.ID == "" || record.ID != in.ID:
 			return project.Project{}, fmt.Errorf("%s records project %s (%s); restore or delete it first: %w",
 				dir, record.Name, record.ID, project.ErrStateDirTaken)
-		case !errors.Is(err, fs.ErrNotExist):
-			return project.Project{}, err
 		}
 	}
 
@@ -85,7 +89,7 @@ func createProject(
 	}
 	err = held()
 	if err == nil {
-		err = prepareProjectDirs(paths, created)
+		err = prepareProjectDirs(paths.DAGsDir, unrecorded, created)
 	}
 	if err != nil {
 		// The entry goes by its own ID, so no project made since under
@@ -98,17 +102,17 @@ func createProject(
 	return created, nil
 }
 
-// prepareProjectDirs makes the DAG directory and records p in each state
-// directory. When a record cannot be written, it removes the ones it wrote,
-// so a retry of the create is not refused.
-func prepareProjectDirs(paths config.ProjectPaths, p project.Project) error {
-	if err := fileutil.MkdirAll(paths.DAGsDir, projectDirPermission); err != nil {
+// prepareProjectDirs makes the DAG directory dagsDir and records p in each
+// of recordDirs. When a record cannot be written, it removes the ones it
+// wrote, so a retry of the create is not refused.
+func prepareProjectDirs(dagsDir string, recordDirs []string, p project.Project) error {
+	if err := fileutil.MkdirAll(dagsDir, projectDirPermission); err != nil {
 		return fmt.Errorf("create the DAG directory of project %s: %w", p.Name, err)
 	}
 	record := projectrecord.Record{ID: p.ID, Name: p.Name}
-	for i, dir := range paths.RecordDirs {
+	for i, dir := range recordDirs {
 		if err := projectrecord.Write(dir, record); err != nil {
-			for _, written := range paths.RecordDirs[:i] {
+			for _, written := range recordDirs[:i] {
 				err = errors.Join(err, projectrecord.Remove(written, record))
 			}
 			return err

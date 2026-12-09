@@ -13,7 +13,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::Duration;
 
 /// The socket of the host's IPC in the runtime folder.
@@ -172,8 +172,16 @@ pub(super) fn pass_pipe(command: &mut Command, pipe: &PipeWriter) -> io::Result<
 
 /// Starts the child of command in a process group of its own, so that only
 /// the lifeline stops it, as runs are started.
-pub(super) fn detach(command: &mut Command) {
-    command.process_group(0);
+pub(super) fn spawn_detached(command: &mut Command) -> io::Result<Child> {
+    command.process_group(0).spawn()
+}
+
+/// Runs exchange, which talks to the host over the IPC socket, whose
+/// timeouts bound it.
+pub(super) fn within_deadline<T: Send + 'static>(
+    exchange: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<T> {
+    Ok(exchange())
 }
 
 /// Listens on the IPC socket in run, the runtime folder, which it creates

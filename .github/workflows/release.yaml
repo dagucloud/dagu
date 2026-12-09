@@ -339,11 +339,28 @@ jobs:
       WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
 
   # Publishes the .deb and .rpm packages to the apt and dnf repository at
-  # https://pkg.dagu.sh, stable releases and prereleases alike. It runs apart
-  # from the jobs above, so a failed upload leaves the release whole.
+  # https://pkg.dagu.sh, stable releases and prereleases alike. It waits for
+  # the desktop job, which attaches the Dagu Desktop packages, and runs even
+  # when that job fails, so dagu is still published. It runs apart from the
+  # jobs above, so a failed upload leaves the release whole.
   linux-packages:
-    needs: goreleaser
+    needs: [goreleaser, desktop]
+    if: ${{ !cancelled() && needs.goreleaser.result == 'success' }}
     # A called workflow can't hold more than its caller grants.
     permissions:
       contents: read
     uses: ./.github/workflows/linux-packages.yaml
+
+  # Builds Dagu Desktop around the published binaries, attaches its
+  # installers, and moves the updater feed, see desktop-release.yaml. It runs
+  # apart from the jobs above, so a failed desktop build leaves the release
+  # whole.
+  desktop:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/desktop-release.yaml
+    with:
+      tag: ${{ github.ref_name }}

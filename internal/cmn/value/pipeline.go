@@ -29,9 +29,18 @@ func (p *pipeline) execute(ctx context.Context, input string, opts *options) (st
 	if opts.EscapeDollar {
 		ctx, value = withDollarEscapes(ctx, input)
 	}
+	var shield *expandedValueShield
+	if opts.Substitute {
+		ctx, shield = withExpandedValueShield(ctx, value)
+	}
+	protectedMerged := false
 	for _, ph := range p.phases {
 		if ph.enabled != nil && !ph.enabled(opts) {
 			continue
+		}
+		if !protectedMerged && ph.name == "substitute" {
+			ctx = protectExpandedValues(ctx, shield)
+			protectedMerged = true
 		}
 		var err error
 		value, err = ph.execute(ctx, value, opts)
@@ -39,7 +48,7 @@ func (p *pipeline) execute(ctx context.Context, input string, opts *options) (st
 			return "", fmt.Errorf("phase %s: %w", ph.name, err)
 		}
 	}
-	return value, nil
+	return restoreProtectedReferences(value, shield.replacer()), nil
 }
 
 // defaultPipeline is the standard evaluation pipeline used by evalString().
@@ -142,12 +151,17 @@ func evalStringValue(ctx context.Context, value string, opts *options) (string, 
 	if opts.EscapeDollar {
 		ctx, value = withDollarEscapes(ctx, value)
 	}
+	var shield *expandedValueShield
+	if opts.Substitute {
+		ctx, shield = withExpandedValueShield(ctx, value)
+	}
 	var err error
 	value = expandVariables(ctx, value, opts)
 	if opts.Substitute {
 		if err := maskedReadsFrom(ctx).rejected(); err != nil {
 			return "", err
 		}
+		ctx = protectExpandedValues(ctx, shield)
 		value, err = substituteCommandsWithContext(ctx, value)
 		if err != nil {
 			return "", err
@@ -156,5 +170,5 @@ func evalStringValue(ctx context.Context, value string, opts *options) (string, 
 	if opts.ExpandEnv {
 		value = regexExpandEnv(ctx, value, opts)
 	}
-	return unescapeDollars(ctx, value), nil
+	return restoreProtectedReferences(unescapeDollars(ctx, value), shield.replacer()), nil
 }

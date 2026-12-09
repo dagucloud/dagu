@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 import { renderHook } from '@/test/renderHook';
 import userEvent from '@/test/userEvent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -167,6 +168,18 @@ describe('useSettingsLeaveGuard', () => {
 
     act(() => guard().setDirty('notifications', false));
     expect(beforeUnloadCalls(remove).map(([, fn]) => fn)).toContain(listener);
+  });
+
+  // A desktop session does not reload by itself while a draft is at risk.
+  it('holds unsaved edits only while at risk', () => {
+    const guard = renderLocal();
+    expect(hasUnsavedEdits()).toBe(false);
+
+    act(() => guard().setEditorDirty(true));
+    expect(hasUnsavedEdits()).toBe(true);
+
+    act(() => guard().setEditorDirty(false));
+    expect(hasUnsavedEdits()).toBe(false);
   });
 
   // The settings dialog and other leave actions read the same guard. Two

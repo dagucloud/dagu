@@ -166,7 +166,7 @@ func TestReportFollowsLevel(t *testing.T) {
 	console := newFakeConsole(t)
 	m := chosenLevel(t)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 
 	// Off: the event store is not checked, and the due report is not sent.
@@ -260,7 +260,7 @@ func TestReportStartBelowRuns(t *testing.T) {
 				require.NoError(t, m.SetLevel(t.Context(), tc.chosen))
 			}
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), nil)
 			clock = startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured == config.ReportOff {
 				assertStops(t, r)
@@ -312,7 +312,7 @@ func TestReportBelowRunsWithoutLease(t *testing.T) {
 
 			m := NewMonitoring(tc.configured, newSettingsStore(t))
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), nil)
 			clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured != "" {
 				assertStops(t, r)

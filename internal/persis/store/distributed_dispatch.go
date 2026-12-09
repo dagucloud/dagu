@@ -21,7 +21,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -29,7 +28,7 @@ import (
 
 const (
 	dispatchTaskStoreVersion      = 1
-	defaultDispatchReservationTTL = dagrun.DefaultStaleLeaseThreshold
+	defaultDispatchReservationTTL = 90 * time.Second
 	minDispatchCleanupInterval    = 100 * time.Millisecond
 	maxDispatchCleanupInterval    = time.Second
 

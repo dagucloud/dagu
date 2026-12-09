@@ -7,12 +7,14 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"strconv"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -34,6 +36,11 @@ type desktopMigrationError struct {
 func (e desktopMigrationError) Error() string {
 	return fmt.Sprintf("The data in %s needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.", e.dataDir)
 }
+
+// checkRuntimeFolder reports whether Dagu Desktop could run the profile id
+// in its runtime folder, as the desktop service's eligibility checks it.
+// Tests replace it.
+var checkRuntimeFolder = desktop.CheckRuntimeFolder
 
 // migrationServer is what a server brings to the migration of state: the
 // instance that its health names, its hold on the profile, whose local
@@ -65,11 +72,20 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 	}
 	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg))
 	done, err := migrator.Done()
-	if err != nil || done {
+	if err != nil {
 		return err
 	}
+	if done {
+		return keepV2ProxyDefault(cfg)
+	}
 	if cfg.Desktop != nil && !cfg.Desktop.Service {
-		return desktopMigrationError{dataDir: cfg.Paths.DataDir}
+		desktopRuns, err := desktopCanRun(cfg)
+		if err != nil {
+			return err
+		}
+		if desktopRuns {
+			return desktopMigrationError{dataDir: cfg.Paths.DataDir}
+		}
 	}
 
 	endpoints, err := migrationGateEndpoints(ctx, cmdName, cfg, server.hold)
@@ -96,7 +112,43 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 			}
 		}
 	}
-	return migrator.Run(ctx)
+	if err := migrator.Run(ctx); err != nil {
+		return err
+	}
+	return keepV2ProxyDefault(cfg)
+}
+
+// desktopCanRun reports whether the desktop service could run the profile
+// of cfg, as far as its runtime folder decides. Where Dagu Desktop cannot
+// use the runtime folder, such as for a socket path longer than the OS
+// allows, it runs no profile, so no desktop service ever migrates.
+func desktopCanRun(cfg *config.Config) (bool, error) {
+	id, err := profileID(cfg)
+	if err != nil {
+		return false, err
+	}
+	err = checkRuntimeFolder(id)
+	if _, unusable := errors.AsType[*desktop.UnusableRuntimeFolderError](err); unusable {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// keepV2ProxyDefault gives proxy authentication on a data directory migrated
+// from v2, whose configuration sets no default access and no mappings, the
+// meaning v2's built-in default had: a user no mapping matches is a viewer
+// in the default project. A fresh install keeps the project default.
+func keepV2ProxyDefault(cfg *config.Config) error {
+	proxy := &cfg.Server.Auth.Proxy.RoleMapping
+	if !cfg.Server.Auth.Proxy.Enabled || !proxy.DefaultAccessBuiltIn || proxy.DefaultAccessFromWorkspaceKey {
+		return nil
+	}
+	upgraded, err := migration.UpgradedFromV2(cfg)
+	if err != nil {
+		return fmt.Errorf("check whether the data directory was migrated from v2: %w", err)
+	}
+	proxy.DefaultAccessFromWorkspaceKey = upgraded
+	return nil
 }
 
 // reportGate writes the report line of the desktop service once its gate
@@ -203,6 +255,8 @@ type v2RunStopper struct {
 	remote    dispatch.ActiveDistributedRunStore
 	manager   runtime.Manager
 	requested map[string]struct{}
+	// cancelled names the runs whose stop request succeeded.
+	cancelled []string
 	// failures counts, by run, the stop requests that failed.
 	failures map[string]int
 }
@@ -227,23 +281,13 @@ func newV2RunStopper(cfg *config.Config) *v2RunStopper {
 }
 
 // stop requests the stop of each run whose stop was not requested yet, and
-// returns the runs whose process is still live. A run on a worker has no
-// local process. A failed request is made again on a later call, up to
-// maxStopAttempts times.
-func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
-	live, err := liveRoots(ctx, s.procs)
+// returns the runs whose process is still live and every run it has
+// cancelled. A run on a worker has no local process. A failed request is
+// made again on a later call, up to maxStopAttempts times.
+func (s *v2RunStopper) stop(ctx context.Context) (live, cancelled []string, err error) {
+	local, stop, err := s.running(ctx)
 	if err != nil {
-		return nil, err
-	}
-	stop := slices.Clone(live)
-	remote, err := s.remote.ListAll(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list runs on workers: %w", err)
-	}
-	for _, run := range remote {
-		if run.Status == ir.Running {
-			stop = append(stop, cmp.Or(run.Root, run.DAGRun))
-		}
+		return nil, nil, err
 	}
 	for _, ref := range stop {
 		key := ref.String()
@@ -253,6 +297,7 @@ func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
 		err := s.stopRun(ctx, ref)
 		if err == nil {
 			s.requested[key] = struct{}{}
+			s.cancelled = append(s.cancelled, key)
 			continue
 		}
 		s.failures[key]++
@@ -269,7 +314,27 @@ func (s *v2RunStopper) stop(ctx context.Context) ([]string, error) {
 			"process exits or its heartbeat goes stale",
 			tag.Error(err))
 	}
-	return runNames(live), nil
+	return runNames(local), slices.Clone(s.cancelled), nil
+}
+
+// running returns the root of each run whose process is live, and of those
+// and each running run on a worker, which stop cancels.
+func (s *v2RunStopper) running(ctx context.Context) (live, all []ir.DAGRunRef, err error) {
+	live, err = liveRoots(ctx, s.procs)
+	if err != nil {
+		return nil, nil, err
+	}
+	all = slices.Clone(live)
+	remote, err := s.remote.ListAll(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list runs on workers: %w", err)
+	}
+	for _, run := range remote {
+		if run.Status == ir.Running {
+			all = append(all, cmp.Or(run.Root, run.DAGRun))
+		}
+	}
+	return live, all, nil
 }
 
 // migrationRuns returns how the migration of cfg's state makes sure that no

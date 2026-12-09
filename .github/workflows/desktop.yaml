@@ -1,11 +1,14 @@
 name: Desktop
 
 # Lints, tests, and bundles Dagu Desktop (desktop/) for every release target.
-# The bundles are unsigned. Only the Linux bundles carry `dagu` yet: the
-# AppImage, whose job checks the background service on the runner, and the
-# .deb and .rpm, which the packages job installs, upgrades, and removes.
+# The bundles are unsigned and carry `dagu` with the web UI: the DMG, the
+# AppImage, and the Windows installers, whose jobs check the background
+# service on the runner, and the .deb and .rpm, which the packages job
+# installs, upgrades, and removes.
 # Builds start from scratch: a Rust cache per target would evict the Go
 # caches that share the repository's cache quota.
+# Outside pull requests, the macos-signed job also builds a signed and
+# notarized DMG.
 on:
   pull_request:
     types:
@@ -17,13 +20,23 @@ on:
       - labeled # the full-ci label runs these jobs
     paths:
       - desktop/**
+      # The installer check runs the bundled dagu, whose run isolation
+      # decides whether the service admits runs.
+      - internal/launcher/job_*.go
+      - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
+      - .github/actions/macos-signing/**
   push:
     branches:
       - main
     paths:
       - desktop/**
+      # The installer check runs the bundled dagu, whose run isolation
+      # decides whether the service admits runs.
+      - internal/launcher/job_*.go
+      - internal/cmd/run_isolation.go
       - .github/workflows/desktop.yaml
+      - .github/actions/macos-signing/**
   workflow_dispatch:
 
 permissions:
@@ -61,10 +74,12 @@ jobs:
             runner: windows-latest
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
+            goarch: amd64
           - name: Windows arm64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             rust-targets: aarch64-pc-windows-msvc
+            goarch: arm64
           # Built on the oldest supported Ubuntu, so the AppImage needs no
           # newer glibc than Ubuntu 22.04's.
           - name: Linux x86_64
@@ -80,12 +95,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # libfuse2 and xvfb run the AppImage for the service check.
+      # libfuse2 and xvfb run the AppImage for the service check. As on a
+      # desktop, polkit lets the app turn on lingering, and the user bus
+      # and GNOME Keyring give the service a keychain.
       - name: Install the Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2 xvfb \
+            policykit-1 dbus-user-session gnome-keyring
 
       # The toolchain comes from desktop/rust-toolchain.toml.
       - name: Install Rust
@@ -117,13 +135,56 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      # The AppImage ships this dagu, without the web UI build; releases
-      # wrap the published one.
-      - name: Build dagu
-        if: runner.os == 'Linux'
+      # No job saves a Go cache for macOS, so there is none to restore.
+      - name: Set up Go
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      # The dagu that the bundles ship serves the web UI, so that the window
+      # works; releases wrap the published dagu.
+      - name: Build the web UI
+        working-directory: ui
         run: |
-          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
+          pnpm install --frozen-lockfile
+          pnpm build
+          cp dist/* ../internal/service/frontend/assets/
+
+      # The macOS app ships one dagu for both architectures.
+      - name: Build dagu
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            for arch in arm64 amd64; do
+              CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -o "$RUNNER_TEMP/dagu-$arch" ./cmd
+            done
+            lipo -create -output "$RUNNER_TEMP/dagu" "$RUNNER_TEMP/dagu-arm64" "$RUNNER_TEMP/dagu-amd64"
+          else
+            CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
+          fi
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Set up Go
+        if: runner.os == 'Windows'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          # A Go cache would evict the ones that every CI run restores.
+          cache: false
+
+      # The installer ships it as the command line tool, and the app copies
+      # it for the service (desktop/packaging/windows/hooks.nsh).
+      - name: Build dagu
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go build -trimpath -o "$env:RUNNER_TEMP\dagu.exe" ./cmd
+          "DAGU_BINARY=$env:RUNNER_TEMP\dagu.exe" >> $env:GITHUB_ENV
 
       - name: Check formatting
         if: runner.os == 'Linux'
@@ -144,13 +205,32 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: pnpm exec tauri build --ci --target "$TARGET" -- --locked
 
-      # Enables a systemd user unit, which only a hosted runner may do.
+      # Registers a login item, which only a hosted runner may do.
+      - name: Check the background service
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        env:
+          TARGET: ${{ matrix.target }}
+        run: sh packaging/macos/check-service.sh "src-tauri/target/$TARGET/release/bundle/macos/Dagu Desktop.app"
+
+      # Enables a systemd user unit and lingering, which only a hosted
+      # runner may do.
       - name: Check the background service
         if: runner.os == 'Linux'
         working-directory: desktop
         env:
           TARGET: ${{ matrix.target }}
         run: sh packaging/linux/check-service.sh src-tauri/target/"$TARGET"/release/bundle/appimage/*.AppImage
+
+      # Registers a scheduled task, which only a hosted runner may do.
+      - name: Check the background service
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $installer = Get-Item "desktop/src-tauri/target/$env:TARGET/release/bundle/nsis/*.exe"
+          ./desktop/packaging/windows/check-service.ps1 -Installer $installer.FullName
 
       # The .deb and .rpm wrap the app that tauri build made and the dagu of
       # the AppImage.
@@ -214,3 +294,130 @@ jobs:
           IMAGE: ${{ matrix.image }}
           PACKAGE: ${{ matrix.package }}
         run: sh desktop/packaging/linux/check-package.sh "$IMAGE" "$RUNNER_TEMP"/bundle/packages/*."$PACKAGE"
+
+  # Builds the DMG that macOS opens with Gatekeeper on (RFC 033, Packaging,
+  # build and release): signed with the Developer ID certificate, with the
+  # hardened runtime, notarized, and stapled. The certificate and the notary
+  # key live in the release environment, so pull requests never run it.
+  macos-signed:
+    name: macOS universal, signed
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 60
+    env:
+      TARGET: universal-apple-darwin
+      # The team of the Developer ID certificate.
+      TEAM_ID: 7CVCH78V5K
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        working-directory: desktop
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          package_json_file: desktop/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: "22"
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Build the web UI
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          cp dist/* ../internal/service/frontend/assets/
+
+      - name: Build dagu
+        run: |
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -trimpath -o "$RUNNER_TEMP/dagu-$arch" ./cmd
+          done
+          lipo -create -output "$RUNNER_TEMP/dagu" "$RUNNER_TEMP/dagu-arm64" "$RUNNER_TEMP/dagu-amd64"
+          echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Prepare signing
+        uses: ./.github/actions/macos-signing
+        with:
+          certificate: ${{ secrets.MACOS_SIGN_P12 }}
+          certificate-password: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          notary-key: ${{ secrets.MACOS_NOTARY_KEY }}
+          team-id: ${{ env.TEAM_ID }}
+
+      # service-bundle.sh signs dagu and the service bundle; Tauri signs the
+      # app, notarizes and staples it, and signs the DMG.
+      - name: Bundle
+        working-directory: desktop
+        env:
+          APPLE_API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: pnpm exec tauri build --ci --target "$TARGET" -- --locked
+
+      - name: Notarize the DMG
+        working-directory: desktop
+        env:
+          APPLE_API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: bash packaging/macos/notarize-dmg.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg
+
+      - name: Check the signature
+        working-directory: desktop
+        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID"
+
+      # An update of the same version, signed as a release is: the service
+      # bundle differs in its build number, so its code hash differs.
+      - name: Make a second build
+        working-directory: desktop
+        run: |
+          update="$RUNNER_TEMP/update/Dagu Desktop.app"
+          ditto "src-tauri/target/$TARGET/release/bundle/macos/Dagu Desktop.app" "$update"
+          service="$update/Contents/Helpers/Dagu Desktop Service.app"
+          build=$(plutil -extract CFBundleVersion raw "$service/Contents/Info.plist")
+          plutil -replace CFBundleVersion -string "$build.1" "$service/Contents/Info.plist"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" \
+            --entitlements packaging/macos/service/entitlements.plist "$service"
+          codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$update"
+
+      # Registers a login item, which only a hosted runner may do.
+      - name: Check the background service
+        working-directory: desktop
+        run: |
+          sh packaging/macos/check-service.sh "src-tauri/target/$TARGET/release/bundle/macos/Dagu Desktop.app" \
+            "$RUNNER_TEMP/update/Dagu Desktop.app"
+
+      - name: Upload the DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dagu-desktop-${{ env.TARGET }}-signed
+          path: desktop/src-tauri/target/${{ env.TARGET }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Remove the signing keychain and the notary key
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary"

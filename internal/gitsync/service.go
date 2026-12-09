@@ -10,16 +10,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
 
@@ -71,6 +76,21 @@ type Service interface {
 	// UpdateConfig updates the configuration.
 	UpdateConfig(ctx context.Context, cfg *Config) error
 
+	// Release hands paths, relative to the repository's root, to another
+	// sync. It refuses with ErrPathPullPending while the configured path
+	// waits for a pull, with a *ValidationError when a path names a synced
+	// file in another case than the repository spells it or is a synced DAG
+	// or page itself, and with an *UnpublishedEditsError when an item under
+	// them has local edits not yet published. Otherwise it runs commit,
+	// after which the service leaves the paths out, then removes the local
+	// files of the items under them that it synced, stops tracking those
+	// items, and returns their IDs. Files it never synced stay. A file it
+	// cannot remove, or one edited meanwhile, stays too: the returned error
+	// names it, and the status does until a later pass removes it or it is
+	// deleted. When commit returns an error, nothing changes. No other
+	// operation of the service runs meanwhile.
+	Release(ctx context.Context, paths []string, commit func() error) ([]string, error)
+
 	// TestConnection tests the connection to the remote repository.
 	TestConnection(ctx context.Context) (*ConnectionResult, error)
 
@@ -115,6 +135,10 @@ type OverallStatus struct {
 	LastError      *string                   `json:"lastError,omitempty"`
 	Items          map[string]*SyncItemState `json:"dags,omitempty"`
 	Counts         StatusCounts              `json:"counts"`
+
+	// PendingPath is the configured path while the last pull synced
+	// another one; publish, delete, and move wait for a pull of it.
+	PendingPath string `json:"pendingPath,omitempty"`
 }
 
 // SummaryStatus represents the summary status for the header badge.
@@ -171,6 +195,9 @@ const (
 	// calendarFileExtension ends every calendar file name, as Dagu reads
 	// calendars only from <name>.yaml.
 	calendarFileExtension = ".yaml"
+	// a2aFileExtension ends every publishing file name; the loader reads
+	// only <id>.yaml.
+	a2aFileExtension = a2apub.FileExtension
 )
 
 func normalizeDAGFileExtension(extension string) string {
@@ -190,6 +217,7 @@ type serviceImpl struct {
 	wikiDir      string
 	repoWikiDir  string
 	calendarsDir string
+	a2aDir       string
 	dataDir      string
 	stateManager *StateManager
 	gitClient    *GitClient
@@ -202,6 +230,9 @@ type serviceImpl struct {
 
 	// loops runs the auto-sync loop, so Stop can wait for it to end.
 	loops sync.WaitGroup
+	// pathPulls counts the pulls of a changed path that are running or
+	// about to run.
+	pathPulls atomic.Int32
 
 	// inventories are the node inventories a pull keeps in step with the
 	// inventory file, or nil.
@@ -216,13 +247,22 @@ type serviceImpl struct {
 	excludedErr error
 }
 
+// WithA2ADir sets the local directory of A2A publishing files, which
+// defaults to a2a in the DAGs directory.
+func WithA2ADir(dir string) ServiceOption {
+	return func(s *serviceImpl) {
+		s.a2aDir = dir
+	}
+}
+
 // WithExcludedPaths makes the service leave out the paths that excluded
 // returns for the service's configuration: slash-separated paths relative
 // to the repository's root, matched without regard to case, "." for the
 // whole repository. A
 // pull writes and deletes nothing under them, and nothing is published,
 // deleted, or moved there; their items leave the sync state while their
-// local files stay. excluded is called once per operation. While it
+// local files stay, except an edited one, which the status names until its
+// file is deleted. excluded is called once per operation. While it
 // returns an error, pulls and every write to the repository fail with it.
 func WithExcludedPaths(excluded func(cfg *Config) ([]string, error)) ServiceOption {
 	return func(s *serviceImpl) {
@@ -241,8 +281,27 @@ func (s *serviceImpl) isExcluded(relPath string) bool {
 // repository's root, lies under a path that the service leaves out. The
 // caller holds mu and the paths.
 func (s *serviceImpl) isRepoPathExcluded(repoPath string) bool {
+	return repoPathUnder(repoPath, s.excludedNow)
+}
+
+// repoPathUnderAsSpelled reports whether repoPath, a path relative to the
+// repository's root, is or lies under one of dirs, clean paths of the same
+// kind, spelled in the same case.
+func repoPathUnderAsSpelled(repoPath string, dirs []string) bool {
+	for _, dir := range dirs {
+		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// repoPathUnder reports whether repoPath, a path relative to the
+// repository's root, is or lies under one of dirs, clean paths of the same
+// kind, matched without regard to case.
+func repoPathUnder(repoPath string, dirs []string) bool {
 	repoPath = strings.ToLower(cleanRepoPath(repoPath))
-	for _, dir := range s.excludedNow {
+	for _, dir := range dirs {
 		dir = strings.ToLower(dir)
 		if dir == "." || repoPath == dir || strings.HasPrefix(repoPath, dir+"/") {
 			return true
@@ -294,6 +353,7 @@ func NewService(cfg *Config, dagsDir, wikiPath, calendarsPath, dataDir string, o
 		wikiDir:      wikiPath,
 		repoWikiDir:  wikiDir,
 		calendarsDir: calendarsPath,
+		a2aDir:       filepath.Join(dagsDir, a2aDir),
 		dataDir:      dataDir,
 		stateManager: NewStateManager(dataDir),
 		gitClient:    NewGitClient(cfg, repoPath),
@@ -335,6 +395,15 @@ func (s *serviceImpl) Pull(ctx context.Context) (*SyncResult, error) {
 	if err != nil {
 		result.Success = false
 		result.Message = "Failed to pull changes"
+		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
+		s.updateLastSyncError(err)
+		return result, err
+	}
+
+	// The pulled commit may have moved the Wiki between docs/ and wiki/.
+	if s.repoWikiDir, err = s.selectRepoWikiDir(); err != nil {
+		result.Success = false
+		result.Message = "Failed to prepare repository"
 		result.Errors = append(result.Errors, SyncError{Message: err.Error()})
 		s.updateLastSyncError(err)
 		return result, err
@@ -405,7 +474,9 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	}
 	items := make([]repoSyncItem, 0, len(trackedFiles))
 	itemByID := make(map[string]repoSyncItem, len(trackedFiles))
+	tracked := make(map[string]struct{}, len(trackedFiles))
 	for _, trackedFile := range trackedFiles {
+		tracked[trackedFile.Path] = struct{}{}
 		item, ok := s.repoFileItem(trackedFile)
 		if !ok {
 			continue
@@ -430,11 +501,19 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Refresh hashes to detect local modifications before checking for conflicts
 	s.refreshLocalHashes(state, time.Now())
 
+	// An item synced from the path the configuration named before may
+	// differ from the item of that ID in this path at the same commit. A
+	// state with no recorded path is compared as synced at the root.
+	samePath := cleanRepoPath(state.Path) == cleanRepoPath(s.cfg.Path)
+
 	repoFileSet := make(map[string]struct{}, len(items))
 	for _, item := range items {
 		repoFileSet[item.id] = struct{}{}
 	}
-	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, pullResult.CurrentCommit)
+	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
+		return localSyncResult{}, err
+	}
+	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
 		return localSyncResult{}, err
 	}
@@ -474,17 +553,26 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 		}
 		// A calendar listed only as untracked was made on the server, so Git
 		// Sync knows no more of it than of one without a record.
-		if itemState != nil && item.kind == SyncItemKindCalendar && itemState.Status == StatusUntracked {
+		if itemState != nil && (item.kind == SyncItemKindCalendar || item.kind == SyncItemKindA2APublishing) && itemState.Status == StatusUntracked {
 			itemState = nil
 		}
 		// Unchanged fast path: the item was synced against this exact commit
 		// and refreshLocalHashes above found no local drift, so neither side
 		// needs to be read. This keeps pulls from re-reading every file
 		// (binary attachments in particular) on each auto-sync cycle.
-		if itemState != nil && itemState.Status == StatusSynced && itemState.BaseCommit == pullResult.CurrentCommit {
+		if samePath && itemState != nil && itemState.Status == StatusSynced && itemState.BaseCommit == pullResult.CurrentCommit {
 			continue
 		}
 		localExtension := item.extension
+		// A DAG never synced may sit under the other extension, where the
+		// remote's file would hide it from DAG lookup. Kept as untracked, it
+		// takes the remote's extension below and becomes a conflict.
+		if itemState == nil && item.kind == SyncItemKindDAG {
+			if other := s.untrackedDAGExtension(item); other != "" {
+				itemState = &SyncItemState{Status: StatusUntracked, Kind: SyncItemKindDAG, FileExtension: other}
+				state.Items[item.id] = itemState
+			}
+		}
 		if itemState != nil && (item.kind == SyncItemKindDAG || item.kind == SyncItemKindWikiPage) {
 			previousExtension := s.syncItemFileExtension(item.id, itemState)
 			if previousExtension != item.extension {
@@ -567,12 +655,11 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 
 		remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
 			(item.kind == SyncItemKindFile && itemState.LastSyncedExecutable != remoteExecutable)
-		localChanged := itemState != nil && (itemState.Status == StatusModified || itemState.Status == StatusConflict)
-		// A file or calendar already present that Git Sync never synced
-		// holds local work, so differing content is a conflict.
-		if itemState == nil && (item.kind == SyncItemKindFile || item.kind == SyncItemKindCalendar) {
-			localChanged = true
-		}
+		// A local file of any kind that Git Sync never synced holds local
+		// work, also one that a status read recorded as untracked, so
+		// differing content is a conflict.
+		neverSynced := itemState == nil || itemState.Status == StatusUntracked
+		localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict
 		if localChanged {
 			if remoteChanged {
 				var remoteAuthor, remoteMessage string
@@ -585,7 +672,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 				lastHash := repoHash
 				lastSyncedAt := (*time.Time)(nil)
 				lastExecutable := remoteExecutable
-				if itemState != nil {
+				if !neverSynced {
 					baseCommit = itemState.BaseCommit
 					lastHash = itemState.LastSyncedHash
 					lastSyncedAt = itemState.LastSyncedAt
@@ -630,6 +717,10 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	// Existing DAG and Wiki reconciliation remains unchanged.
 	s.reconcileAfterPull(state, repoFileSet)
 	_ = s.scanLocalItems(state)
+	// The files of the path are synced now, so writes there are safe. The
+	// inventories come after, and one that fails to import does not hold
+	// up writes until it is fixed.
+	state.Path = cleanRepoPath(s.cfg.Path)
 	s.updateSuccessStateWithCommit(state, commitHash)
 
 	return localSyncResult{synced: synced, deleted: deleted, conflicts: conflicts}, nil
@@ -684,13 +775,38 @@ func (s *serviceImpl) repoFileItem(file TrackedFile) (repoSyncItem, bool) {
 	if extension == calendarFileExtension && isCalendarItemID(baseID) {
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindCalendar, extension: extension}, true
 	}
+	if extension == a2aFileExtension && isA2AItemID(baseID) {
+		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindA2APublishing, extension: extension}, true
+	}
 	if extension == dagYAMLExtension || extension == dagYMLExtension {
-		if isBaseConfigID(baseID) {
+		if isBaseConfigID(baseID) || s.inA2ADir(baseID) {
 			return repoSyncItem{}, false
 		}
 		return repoSyncItem{id: baseID, repoPath: repoPath, kind: SyncItemKindDAG, extension: extension}, true
 	}
 	return repoSyncItem{id: relPath, repoPath: repoPath, kind: SyncItemKindFile, executable: file.Executable}, true
+}
+
+// inA2ADir reports whether a DAG item ID names a file that lies in the
+// publishing directory, where a publishing item of the same name would
+// write the same local file. Such a DAG is not synced.
+func (s *serviceImpl) inA2ADir(dagID string) bool {
+	rel, err := filepath.Rel(s.dagsDir, s.a2aDir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return path.Dir(dagID) == filepath.ToSlash(rel)
+}
+
+// dagTracked reports whether tracked, the repository paths Git tracks,
+// holds the file of a DAG item.
+func (s *serviceImpl) dagTracked(tracked map[string]struct{}, itemID string, itemState *SyncItemState) bool {
+	repoPath, err := s.itemRepoPath(itemID, SyncItemKindDAG, itemState.FileExtension)
+	if err != nil {
+		return false
+	}
+	_, ok := tracked[repoPath]
+	return ok
 }
 
 func (s *serviceImpl) trackedItemRepoPaths() (map[string][]string, error) {
@@ -709,14 +825,62 @@ func (s *serviceImpl) trackedItemRepoPaths() (map[string][]string, error) {
 	return paths, nil
 }
 
+// forgetMovedWikiEdits drops the record of an edited Wiki item whose local file
+// another remote item now maps to, as when docs/ moves to wiki/. The new item
+// then finds a local file it never synced and keeps it, as a conflict if it
+// differs. Unchanged items are left for syncRemoteDeletes.
+func (s *serviceImpl) forgetMovedWikiEdits(state *State, items []repoSyncItem, repoFileSet map[string]struct{}) error {
+	destinations := make(map[string]struct{})
+	for _, item := range items {
+		if item.kind != SyncItemKindWikiPage && item.kind != SyncItemKindWikiPageAsset {
+			continue
+		}
+		if itemState := state.Items[item.id]; itemState != nil && itemState.Status != StatusUntracked {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+		if err != nil {
+			return err
+		}
+		destinations[filePath] = struct{}{}
+	}
+
+	for itemID, itemState := range state.Items {
+		if _, exists := repoFileSet[itemID]; exists || itemState.HandedOff ||
+			itemState.Status == StatusUntracked || itemState.Status == StatusMissing {
+			continue
+		}
+		filePath, err := s.safeItemFilePath(itemID, itemState.Kind, s.syncItemFileExtension(itemID, itemState))
+		if err != nil {
+			return err
+		}
+		if _, moved := destinations[filePath]; !moved {
+			continue
+		}
+		if itemState.Status == StatusSynced {
+			matchesBase, err := s.localItemMatchesBase(itemID, itemState)
+			if err != nil {
+				return fmt.Errorf("failed to verify moved sync item %q: %w", itemID, err)
+			}
+			if matchesBase {
+				continue
+			}
+		}
+		delete(state.Items, itemID)
+	}
+	return nil
+}
+
 // syncRemoteDeletes removes unchanged local copies of tracked items that the
 // remote no longer contains. Locally changed items become conflicts so their
 // content is never lost; untracked items are local-only and left alone.
-func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]struct{}, remoteCommit string) ([]string, []string, error) {
+func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet, tracked map[string]struct{}, remoteCommit string) ([]string, []string, error) {
 	var deleted []string
 	var conflicts []string
 	for itemID, itemState := range state.Items {
-		if itemState.Status == StatusUntracked {
+		// A handed-off item's path is another sync's, so the remote set
+		// leaves it out; reconcile removes its file.
+		if itemState.Status == StatusUntracked || itemState.HandedOff {
 			continue
 		}
 		if _, exists := repoFileSet[itemID]; exists {
@@ -725,6 +889,13 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 		if s.isInventoryItem(itemID, itemState) {
 			// The file stopped being a sync item when inventory_path named
 			// it. Its local copy is left as it is.
+			delete(state.Items, itemID)
+			continue
+		}
+		if itemState.Kind == SyncItemKindDAG && s.inA2ADir(itemID) && s.dagTracked(tracked, itemID, itemState) {
+			// Git still tracks the DAG, which stopped being a sync item when
+			// the publishing directory took its folder. Its local copy is
+			// left as it is.
 			delete(state.Items, itemID)
 			continue
 		}
@@ -898,6 +1069,7 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 
 	s.scanWikiPageFiles(state)
 	s.scanCalendarFiles(state)
+	s.scanKindFiles(state, s.a2aDir, a2aDir, SyncItemKindA2APublishing, a2aFileExtension, isA2AItemID)
 
 	// Local files under an excluded path belong to another sync.
 	for itemID, itemState := range state.Items {
@@ -910,33 +1082,39 @@ func (s *serviceImpl) scanLocalItems(state *State) error {
 
 // scanCalendarFiles registers untracked calendar files.
 func (s *serviceImpl) scanCalendarFiles(state *State) {
-	entries, err := os.ReadDir(s.calendarsDir)
+	s.scanKindFiles(state, s.calendarsDir, calendarsDir, SyncItemKindCalendar, calendarFileExtension, isCalendarItemID)
+}
+
+// scanKindFiles registers the untracked <name>.yaml files of dir as items of
+// kind, whose IDs are name below the repository folder repoDir.
+func (s *serviceImpl) scanKindFiles(state *State, dir, repoDir string, kind SyncItemKind, extension string, validID func(string) bool) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		name, ok := strings.CutSuffix(entry.Name(), calendarFileExtension)
-		itemID := path.Join(calendarsDir, name)
-		if !ok || entry.IsDir() || !isCalendarItemID(itemID) {
+		name, ok := strings.CutSuffix(entry.Name(), extension)
+		itemID := path.Join(repoDir, name)
+		if !ok || entry.IsDir() || !validID(itemID) {
 			continue
 		}
 		if _, exists := state.Items[itemID]; exists {
 			continue
 		}
-		filePath, err := safeJoinWithinBase(s.calendarsDir, entry.Name())
+		filePath, err := safeJoinWithinBase(dir, entry.Name())
 		if err != nil {
 			continue
 		}
 		checkedAt := time.Now()
-		content, err := safeReadFileWithinBase(s.calendarsDir, filePath)
+		content, err := safeReadFileWithinBase(dir, filePath)
 		if err != nil {
 			continue
 		}
 		now := time.Now()
 		itemState := &SyncItemState{
 			Status:        StatusUntracked,
-			Kind:          SyncItemKindCalendar,
-			FileExtension: calendarFileExtension,
+			Kind:          kind,
+			FileExtension: extension,
 			LocalHash:     ComputeContentHash(content),
 			ModifiedAt:    &now,
 		}
@@ -1142,15 +1320,36 @@ func statMatchesCache(dagState *SyncItemState, info os.FileInfo) bool {
 func (s *serviceImpl) reconcile(state *State) bool {
 	changed := false
 	var toDelete []string
+	// The items lie under the path pulled last until a pull of a changed
+	// path replaces them.
+	synced := cleanRepoPath(s.cfg.Path)
+	if state.Path != "" {
+		synced = cleanRepoPath(state.Path)
+	}
 
 	for dagID, dagState := range state.Items {
 		// The item's file name counts too: a project may sync a directory
 		// named like it, such as ops.yaml/.
-		if s.isExcluded(dagID + s.syncItemFileExtension(dagID, dagState)) {
-			// Another sync owns the item now; its file stays as it is.
-			toDelete = append(toDelete, dagID)
-			changed = true
+		if s.isRepoPathExcluded(path.Join(synced, dagID+s.syncItemFileExtension(dagID, dagState))) {
+			// Another sync owns the item now. Its file stays as it is,
+			// unless a handoff left it to be removed below. An edited one
+			// is marked as handed off too, so the status names it until it
+			// is deleted rather than leave it untracked beside the other
+			// sync's copy; its edits are never removed.
+			if !dagState.HandedOff {
+				if clean, err := s.localItemMatchesBase(dagID, dagState); err == nil && !clean {
+					dagState.HandedOff = true
+				} else {
+					toDelete = append(toDelete, dagID)
+				}
+				changed = true
+			}
 			continue
+		}
+		if dagState.HandedOff && s.excludedErr == nil {
+			// The path is this service's again.
+			dagState.HandedOff = false
+			changed = true
 		}
 		fileExtension := s.syncItemFileExtension(dagID, dagState)
 		filePath, err := s.safeItemFilePath(dagID, dagState.Kind, fileExtension)
@@ -1210,6 +1409,14 @@ func (s *serviceImpl) reconcile(state *State) bool {
 		delete(state.Items, dagID)
 	}
 
+	if s.excludedErr == nil {
+		// A file that a handoff could not remove, the status names until
+		// a removal here succeeds.
+		before := len(state.Items)
+		_, _ = s.removeHandedOff(state, s.isExcluded)
+		changed = changed || len(state.Items) != before
+	}
+
 	return changed
 }
 
@@ -1232,6 +1439,9 @@ func (s *serviceImpl) Publish(ctx context.Context, dagID, message string, force 
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 
@@ -1336,6 +1546,9 @@ func (s *serviceImpl) PublishAll(ctx context.Context, message string, dagIDs []s
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 
@@ -1606,6 +1819,9 @@ func (s *serviceImpl) Delete(ctx context.Context, itemID, message string, force 
 	if err != nil {
 		return err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return err
+	}
 
 	dagState, exists := state.Items[itemID]
 	if !exists {
@@ -1707,6 +1923,9 @@ func (s *serviceImpl) DeleteBatch(ctx context.Context, itemIDs []string, message
 
 	state, err := s.stateManager.GetState()
 	if err != nil {
+		return nil, err
+	}
+	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
 
@@ -1870,6 +2089,9 @@ func (s *serviceImpl) DeleteAllMissing(ctx context.Context, message string) ([]s
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return nil, err
+	}
 
 	// Collect missing items.
 	var missingIDs []string
@@ -1930,6 +2152,9 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if err != nil {
 		return err
 	}
+	if err := s.requirePulledPath(state); err != nil {
+		return err
+	}
 
 	oldState, exists := state.Items[oldID]
 	kind := SyncItemKindForID(oldID)
@@ -1962,11 +2187,20 @@ func (s *serviceImpl) Move(ctx context.Context, oldID, newID, message string, fo
 	if oldState.Kind == SyncItemKindWikiPage && !isWikiPageFile(newID) {
 		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
 	}
-	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG {
+	// A .yml DAG under a2a/ is a DAG, not a publishing file, so it may move
+	// within that folder when the folder is not the publishing directory.
+	ymlDAGInA2AFolder := isA2AItemID(newID) && strings.EqualFold(oldState.FileExtension, dagYMLExtension) && !s.inA2ADir(newID)
+	if oldState.Kind == SyncItemKindDAG && SyncItemKindForID(newID) != SyncItemKindDAG && !ymlDAGInA2AFolder {
 		return &ValidationError{Field: "newItemId", Message: "source and destination must have the same item type"}
+	}
+	if oldState.Kind == SyncItemKindDAG && s.inA2ADir(newID) {
+		return &ValidationError{Field: "newItemId", Message: "destination lies in the A2A publishing directory"}
 	}
 	if oldState.Kind == SyncItemKindCalendar && !isCalendarItemID(newID) {
 		return &ValidationError{Field: "newItemId", Message: "destination must be a calendar in the calendars folder"}
+	}
+	if oldState.Kind == SyncItemKindA2APublishing && !isA2AItemID(newID) {
+		return &ValidationError{Field: "newItemId", Message: "destination must be a publishing file in the a2a folder"}
 	}
 	if oldState.Kind == SyncItemKindFile {
 		item, ok := s.repoFileItem(TrackedFile{Path: newID})
@@ -2158,7 +2392,10 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	status.LastSyncAt = state.LastSyncAt
 	status.LastSyncCommit = state.LastSyncCommit
 	status.LastSyncStatus = state.LastSyncStatus
-	status.LastError = state.LastError
+	if state.LastError != nil {
+		// An error saved by an earlier version may repeat the URL whole.
+		status.LastError = new(redactCredentialText(*state.LastError, s.cfg))
+	}
 	status.Items = cloneSyncItemStates(state.Items)
 
 	status.Counts = computeStatusCounts(state.Items)
@@ -2173,8 +2410,20 @@ func (s *serviceImpl) GetStatus(_ context.Context) (*OverallStatus, error) {
 	} else {
 		status.Summary = SummarySynced
 	}
+	if status.PendingPath = s.pendingPath(state); status.PendingPath != "" && status.Summary == SummarySynced {
+		status.Summary = SummaryPending
+	}
 
 	if state.LastError != nil {
+		status.Summary = SummaryError
+	}
+	if files := s.handedOffFiles(state); len(files) > 0 {
+		message := "these files, whose path another sync took over, could not be removed: " +
+			strings.Join(files, ", ") + "; delete them, or retry: the next pull removes those not edited"
+		if status.LastError != nil {
+			message = *status.LastError + "; " + message
+		}
+		status.LastError = &message
 		status.Summary = SummaryError
 	}
 
@@ -2425,15 +2674,255 @@ func (s *serviceImpl) GetConfig(_ context.Context) (*Config, error) {
 	return &cfg, nil
 }
 
-// UpdateConfig updates the configuration.
-func (s *serviceImpl) UpdateConfig(_ context.Context, cfg *Config) error {
+// UpdateConfig updates the configuration. A change of path starts a pull
+// of the new path, which publish, delete, and move wait for.
+func (s *serviceImpl) UpdateConfig(ctx context.Context, cfg *Config) error {
+	s.mu.Lock()
+	previous := s.cfg
+	s.cfg = cfg
+	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
+	pull := false
+	if cfg.Enabled && previous != nil && cleanRepoPath(previous.Path) != cleanRepoPath(cfg.Path) {
+		if state, err := s.stateManager.GetState(); err == nil && state.Path == "" && state.LastSyncCommit != "" {
+			// The last pull, made before the synced path was recorded,
+			// synced the previous path.
+			state.Path = cleanRepoPath(previous.Path)
+			_ = s.stateManager.Save(state)
+		}
+		pull = s.markPathPull()
+	}
+	s.mu.Unlock()
+	if pull {
+		s.loops.Go(func() { s.pullPath(context.WithoutCancel(ctx)) })
+	}
+	return nil
+}
+
+// Release hands paths to another sync, as Service describes. An item whose
+// file cannot be removed stays tracked, marked handed off, so that a later
+// operation removes it; the returned error then names each such file.
+func (s *serviceImpl) Release(_ context.Context, paths []string, commit func() error) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.cfg = cfg
-	s.gitClient = NewGitClient(cfg, filepath.Join(s.dataDir, "gitsync", "repo"))
+	state, err := s.stateManager.GetState()
+	if err != nil {
+		return nil, err
+	}
+	// Until a pull of the configured path finishes, the items lie under
+	// the path pulled last, so their paths in the repository are not known.
+	if err := s.requirePulledPath(state); err != nil {
+		return nil, err
+	}
+	s.ensureSyncItemFileExtensions(state)
+	var handed, edited []string
+	for itemID, itemState := range state.Items {
+		file := itemID + s.syncItemFileExtension(itemID, itemState)
+		repoPath := path.Join(cleanRepoPath(s.cfg.Path), file)
+		if itemState.Status == StatusUntracked || !repoPathUnder(repoPath, paths) {
+			continue
+		}
+		// The service leaves the paths out in any case, but the other
+		// sync reads them as Git spells them: a path spelled otherwise
+		// would leave the files in neither sync.
+		if !repoPathUnderAsSpelled(repoPath, paths) {
+			given := ""
+			for _, dir := range paths {
+				if repoPathUnder(repoPath, []string{dir}) {
+					given = dir
+				}
+			}
+			return nil, &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"%q names %q in another case than the repository spells it; give the path as the repository spells it",
+				given, repoPath)}
+		}
+		// A path that is a synced DAG or page itself names no folder, so
+		// the other sync would read nothing there. The inventory file is
+		// one the service syncs as a plain file.
+		if itemState.Kind != SyncItemKindFile && slices.Contains(paths, repoPath) {
+			return nil, &ValidationError{Field: "path", Message: fmt.Sprintf(
+				"%q names a file, not a folder; give the folder that holds the files", repoPath)}
+		}
+		// Only the content tells an unpublished edit: one undone since
+		// leaves the item clean, whatever its status says.
+		clean, err := s.localItemMatchesBase(itemID, itemState)
+		if err != nil {
+			return nil, err
+		}
+		if !clean {
+			edited = append(edited, file)
+			continue
+		}
+		handed = append(handed, itemID)
+	}
+	if len(edited) > 0 {
+		sort.Strings(edited)
+		return nil, &UnpublishedEditsError{Items: edited}
+	}
+	// The marks are saved before the paths change hands, so that a process
+	// stopped in between removes the files on its next pass; while the
+	// paths stay this service's, a pass clears them.
+	markHandedOff := func(handedOff bool) error {
+		for _, itemID := range handed {
+			state.Items[itemID].HandedOff = handedOff
+		}
+		return s.stateManager.Save(state)
+	}
+	if err := markHandedOff(true); err != nil {
+		_ = markHandedOff(false)
+		return nil, fmt.Errorf("save the sync state: %w", err)
+	}
+	if err := commit(); err != nil {
+		_ = markHandedOff(false)
+		return nil, err
+	}
+	// An item an earlier handoff left marked may be this service's again;
+	// a later pass, which reads the paths left out now, decides on it.
+	removed, removeErr := s.removeHandedOff(state, func(file string) bool {
+		return repoPathUnder(path.Join(cleanRepoPath(s.cfg.Path), file), paths)
+	})
+	if err := s.stateManager.Save(state); err != nil {
+		return removed, errors.Join(removeErr, fmt.Errorf("save the sync state: %w", err))
+	}
+	return removed, removeErr
+}
 
+// removeHandedOff removes the local files of the items marked handed off
+// that owned reports another sync owns, and stops tracking each once its
+// file is gone. An item edited since its last sync keeps its file and its
+// mark, so the status names it until the file is deleted. It returns the
+// IDs whose files it removed, and an error naming each file it could not
+// remove and why. The caller holds mu.
+func (s *serviceImpl) removeHandedOff(state *State, owned func(file string) bool) ([]string, error) {
+	var removed, failed []string
+	for itemID, itemState := range state.Items {
+		file := itemID + s.syncItemFileExtension(itemID, itemState)
+		if !itemState.HandedOff || !owned(file) {
+			continue
+		}
+		clean, err := s.localItemMatchesBase(itemID, itemState)
+		if err == nil && !clean {
+			failed = append(failed, file+" (edited since its last sync)")
+			continue
+		}
+		if err == nil {
+			err = s.removeItemFileRetrying(itemID, itemState)
+		}
+		if os.IsNotExist(err) {
+			delete(state.Items, itemID)
+			continue
+		}
+		if err != nil {
+			if pathErr, ok := errors.AsType[*os.PathError](err); ok {
+				err = pathErr.Err
+			}
+			failed = append(failed, fmt.Sprintf("%s (%v)", file, err))
+			continue
+		}
+		delete(state.Items, itemID)
+		removed = append(removed, itemID)
+	}
+	sort.Strings(removed)
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return removed, errors.New(strings.Join(failed, ", "))
+	}
+	return removed, nil
+}
+
+// removeItemFileRetrying removes the local file of an item as
+// removeItemFile does, retrying while Windows briefly holds the file.
+func (s *serviceImpl) removeItemFileRetrying(itemID string, itemState *SyncItemState) error {
+	filePath, err := s.safeItemFilePath(itemID, itemState.Kind, itemState.FileExtension)
+	if err != nil {
+		return err
+	}
+	baseDir := s.itemBaseDir(itemState.Kind)
+	relPath, err := relativePathWithinBase(baseDir, filePath)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+	if err := rejectUnsafeRootPath(root, relPath, filePath, "remove", true); err != nil {
+		return err
+	}
+	if err := fileutil.RemoveInRoot(root, relPath); err != nil {
+		return err
+	}
+	removeEmptyRootParents(root, relPath)
 	return nil
+}
+
+// handedOffFiles returns the files of the items marked handed off, which
+// could not be removed yet.
+func (s *serviceImpl) handedOffFiles(state *State) []string {
+	var files []string
+	for itemID, itemState := range state.Items {
+		if itemState.HandedOff {
+			files = append(files, itemID+s.syncItemFileExtension(itemID, itemState))
+		}
+	}
+	sort.Strings(files)
+	return files
+}
+
+// pendingPath returns the configured path when the last pull synced
+// another one, and "" otherwise. A state with no recorded path, written
+// before the synced path was recorded, counts as synced at the configured
+// path. The caller holds mu.
+func (s *serviceImpl) pendingPath(state *State) string {
+	configured := cleanRepoPath(s.cfg.Path)
+	// Every pull and write that records a synced item records the path,
+	// so a state without one holds no item synced elsewhere: it is
+	// git_sync's from before paths were recorded, or holds no synced item.
+	if state.Path == "" || cleanRepoPath(state.Path) == configured {
+		return ""
+	}
+	return configured
+}
+
+// markPathPull reports whether the configured path is not the one the last
+// pull synced, and if so counts a pull of it as about to run. The caller
+// holds mu.
+func (s *serviceImpl) markPathPull() bool {
+	state, err := s.stateManager.GetState()
+	if err != nil || s.pendingPath(state) == "" {
+		return false
+	}
+	s.pathPulls.Add(1)
+	return true
+}
+
+// pullPath runs the pull that markPathPull counted.
+func (s *serviceImpl) pullPath(ctx context.Context) {
+	defer s.pathPulls.Add(-1)
+	_, _ = s.Pull(ctx)
+}
+
+// requirePulledPath refuses a change of the remote while the last pull
+// synced another path than the configured one: the items' state does not
+// yet tell what a change would overwrite there. The caller holds mu.
+func (s *serviceImpl) requirePulledPath(state *State) error {
+	path := s.pendingPath(state)
+	if path == "" {
+		return nil
+	}
+	where := fmt.Sprintf("%q", path)
+	if path == "." {
+		where = "the repository root"
+	}
+	if s.pathPulls.Load() > 0 {
+		return &pathPullError{msg: fmt.Sprintf(
+			"the sync path changed to %s and a pull of it is running; retry once it finishes", where)}
+	}
+	return &pathPullError{msg: fmt.Sprintf(
+		"the sync path changed to %s and no pull of it has finished; pull, then retry", where)}
 }
 
 // TestConnection tests the connection to the remote repository.
@@ -2485,8 +2974,15 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	s.stopCh = stop
 	s.loopMu.Unlock()
 
-	// Initial sync on startup
-	if cfg.AutoSync.OnStartup {
+	// Initial sync on startup. A path the configuration changed to since
+	// the last pull is pulled at once, as publish, delete, and move wait
+	// for that pull.
+	s.mu.Lock()
+	pathChanged := s.markPathPull()
+	s.mu.Unlock()
+	if pathChanged {
+		s.pullPath(ctx)
+	} else if cfg.AutoSync.OnStartup {
 		_, _ = s.Pull(ctx)
 	}
 
@@ -2495,7 +2991,7 @@ func (s *serviceImpl) Start(ctx context.Context) error {
 	if interval := cfg.AutoSync.Interval; cfg.AutoSync.Enabled && interval > 0 {
 		s.loopMu.Lock()
 		if s.stopCh == stop && s.running {
-			s.loops.Go(func() { s.runAutoSync(ctx, stop, time.Duration(interval)*time.Second) })
+			s.loops.Go(func() { s.runAutoSync(ctx, stop, autoSyncPeriod(interval)) })
 		}
 		s.loopMu.Unlock()
 	}
@@ -2519,6 +3015,16 @@ func (s *serviceImpl) Stop() error {
 }
 
 // runAutoSync runs the auto-sync loop.
+// autoSyncPeriod returns an auto-sync interval in seconds as a duration. An
+// interval too long for a duration, which a setting saved before the API
+// bounded it may hold, never fires instead of overflowing the ticker.
+func autoSyncPeriod(seconds int) time.Duration {
+	if int64(seconds) > math.MaxInt64/int64(time.Second) {
+		return math.MaxInt64
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 func (s *serviceImpl) runAutoSync(ctx context.Context, stop <-chan struct{}, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -3276,6 +3782,8 @@ func (s *serviceImpl) safeItemFilePath(itemID string, kind SyncItemKind, extensi
 		localID = strings.TrimPrefix(normalized, wikiRepoDirForID(normalized)+"/")
 	case SyncItemKindCalendar:
 		localID = strings.TrimPrefix(normalized, calendarsDir+"/")
+	case SyncItemKindA2APublishing:
+		localID = strings.TrimPrefix(normalized, a2aDir+"/")
 	case SyncItemKindFile:
 		extension = ""
 	case SyncItemKindDAG:
@@ -3337,6 +3845,8 @@ func normalizeItemExtension(kind SyncItemKind, extension string) string {
 		return normalizeDAGFileExtension(extension)
 	case SyncItemKindCalendar:
 		return calendarFileExtension
+	case SyncItemKindA2APublishing:
+		return a2aFileExtension
 	default:
 		return ""
 	}
@@ -3400,6 +3910,8 @@ func (s *serviceImpl) itemBaseDir(kind SyncItemKind) string {
 		return s.localWikiDir()
 	case SyncItemKindCalendar:
 		return s.calendarsDir
+	case SyncItemKindA2APublishing:
+		return s.a2aDir
 	case SyncItemKindDAG, SyncItemKindFile:
 	}
 	return s.dagsDir
@@ -3487,6 +3999,13 @@ func (s *serviceImpl) syncItemFileExtension(dagID string, dagState *SyncItemStat
 		}
 		return calendarFileExtension
 	}
+	if kind == SyncItemKindA2APublishing {
+		if dagState != nil {
+			dagState.Kind = SyncItemKindA2APublishing
+			dagState.FileExtension = a2aFileExtension
+		}
+		return a2aFileExtension
+	}
 	if kind == SyncItemKindWikiPage {
 		if dagState != nil {
 			dagState.Kind = SyncItemKindWikiPage
@@ -3559,6 +4078,31 @@ func (s *serviceImpl) ensureSyncItemFileExtensions(state *State) bool {
 		}
 	}
 	return changed
+}
+
+// untrackedDAGExtension returns the other DAG extension than the remote
+// item's when a local file exists under it and none under the remote's,
+// and "" otherwise.
+func (s *serviceImpl) untrackedDAGExtension(item repoSyncItem) string {
+	other := dagYAMLExtension
+	if item.extension == dagYAMLExtension {
+		other = dagYMLExtension
+	}
+	remotePath, err := s.safeItemFilePath(item.id, item.kind, item.extension)
+	if err != nil {
+		return ""
+	}
+	otherPath, err := s.safeItemFilePath(item.id, item.kind, other)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(remotePath); !os.IsNotExist(err) {
+		return ""
+	}
+	if info, err := os.Lstat(otherPath); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return other
 }
 
 func (s *serviceImpl) migrateLocalDAGExtension(dagID, oldExtension, newExtension string) error {
@@ -3707,6 +4251,11 @@ func (s *serviceImpl) newSyncedItemState(
 
 // updateSuccessStateWithCommit updates and saves the state after a successful sync.
 func (s *serviceImpl) updateSuccessStateWithCommit(state *State, commitHash string) {
+	if state.Path == "" {
+		// A write before any pull synced its items at the configured
+		// path, which a later change of path must see.
+		state.Path = cleanRepoPath(s.cfg.Path)
+	}
 	state.LastSyncAt = new(time.Now())
 	state.LastSyncCommit = commitHash
 	state.LastSyncStatus = "success"

@@ -81,6 +81,9 @@ type ThinkingConfig struct {
 type ModelEntry struct {
 	// Provider is the LLM provider for this model.
 	Provider string `json:"provider"`
+	// Connection is the model connection that serves this model. A chat
+	// step uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Name is the model name (e.g., gpt-4o, claude-sonnet-4-6).
 	Name string `json:"name"`
 	// Temperature overrides the shared temperature for this model.
@@ -105,6 +108,9 @@ type LLMConfig struct {
 	// Model is the model to use (e.g., gpt-4o, claude-sonnet-4-6).
 	// Used for single model config (backward compatible).
 	Model string `json:"model,omitempty"`
+	// Connection is the model connection that serves Model. A chat step
+	// uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Models is an array of models for fallback support.
 	// First model is primary, rest are tried in order if primary fails.
 	// When set, Provider/Model fields are ignored.
@@ -255,8 +261,9 @@ func (c *LLMConfig) GetModels() []ModelEntry {
 	}
 	// Backward compatibility: single model from Provider/Model fields
 	return []ModelEntry{{
-		Provider: c.Provider,
-		Name:     c.Model,
+		Provider:   c.Provider,
+		Name:       c.Model,
+		Connection: c.Connection,
 	}}
 }
 

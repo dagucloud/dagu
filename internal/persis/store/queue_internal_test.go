@@ -219,3 +219,19 @@ func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
 	require.Len(t, items, 2)
 	assert.ElementsMatch(t, []string{"", "p1"}, []string{items[0].(*queueItem).project, items[1].(*queueItem).project})
 }
+
+// An index refuses an item it already holds, in either priority's line.
+func TestQueueIndexRefusesHeldItem(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	high := newQueueItemID(queue.QueuePriorityHigh, "run-1", at)
+	low := newQueueItemID(queue.QueuePriorityLow, "run-2", at)
+	idx := newQueueReadIndex()
+	require.True(t, idx.append(queue.QueuePriorityLow, low, "", ir.NewDAGRunRef("etl", "run-2")))
+	require.True(t, idx.append(queue.QueuePriorityHigh, high, "", ir.NewDAGRunRef("etl", "run-1")))
+
+	assert.False(t, idx.append(queue.QueuePriorityHigh, high, "p1", ir.NewDAGRunRef("etl", "run-1")))
+	assert.False(t, idx.append(queue.QueuePriorityLow, high, "", ir.NewDAGRunRef("etl", "run-1")))
+	assert.False(t, idx.appendUnattributed(queue.QueuePriorityLow, low+".json"))
+	assert.Equal(t, 2, idx.total())
+}

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { Button } from '@/components/ui/button';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import type {
   DagDocModel,
   DagEditOp,
@@ -57,6 +58,7 @@ export function StepYamlSection({
   }, [original]);
 
   const dirty = text !== original;
+  useHoldUnsavedEdits(dirty);
   const apply = () => {
     const check = parseStepYaml(text);
     if (!check.ok) {

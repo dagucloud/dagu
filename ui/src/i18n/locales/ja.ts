@@ -5,6 +5,9 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -75,6 +78,8 @@ export const baseJapanese = {
     'ローカルコマンドのチャネルを変更・テストできるのは管理者だけです。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
+  'Set the rules of the selected project.':
+    '選択したプロジェクトのルールを設定します。',
   'Set Global defaults and workspace overrides.':
     'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -103,10 +108,12 @@ export const baseJapanese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'チャネルの追加だけでは通知は送信されません。配信を開始するにはルールを設定してください。',
   'Go to Rules': 'ルールへ',
-  'Choose where workflow updates go and when they are sent.':
-    'ワークフローの通知先と通知するタイミングを設定します。',
+  'Choose where this server sends workflow updates, and when.':
+    'このサーバーがワークフローの通知を送る先とタイミングを設定します。',
   'Applies to': '適用範囲',
   'Global defaults': 'グローバルのデフォルト',
+  'Used unless a workflow has its own rules.':
+    'ワークフローに個別のルールがない場合に適用されます。',
   'Used unless a workspace or workflow has its own rules.':
     'ワークスペースやワークフローに個別のルールがない場合に適用されます。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -156,6 +163,7 @@ export const baseJapanese = {
     'チャネルごとに1つのルールを設定できます。通知先ごとに複数のイベントを選択できます。',
   'All changes saved': 'すべての変更を保存済み',
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
+  'Project rules saved': 'プロジェクトのルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
   'Workspace rules saved': 'ワークスペースのルールを保存しました',
   'Workspace now inherits Global rules':
@@ -484,6 +492,8 @@ export const baseJapanese = {
   Connection: '接続',
   'Connection disabled': '接続が無効',
   Connections: '接続',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -504,6 +514,8 @@ export const baseJapanese = {
   Create: '作成',
   'Create a channel before adding notification routes.':
     '通知ルートを追加する前にチャネルを作成します。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -588,6 +600,8 @@ export const baseJapanese = {
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
+  'Default route for workflows without workflow overrides.':
+    'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default route for workflows without workspace or workflow overrides.':
     'ワークスペースまたはワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default sender': 'デフォルトの送信者',
@@ -691,6 +705,8 @@ export const baseJapanese = {
   'Edit workflow': 'ワークフローを編集',
   Edited: '編集済み',
   'Effective Inherited Routes': '有効な継承ルート',
+  'Effective order is workflow, then project.':
+    '有効な順序はワークフロー、プロジェクトの順です。',
   'Effective order is workflow, workspace, then Global.':
     '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -831,6 +847,8 @@ export const baseJapanese = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
+  '{project} project defaults inherited by its workflows':
+    '{project} プロジェクトのワークフローに継承されるデフォルト',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -967,7 +985,6 @@ export const baseJapanese = {
   'Loading API keys...': 'API キーを読み込み中...',
   'Loading artifacts...': '成果物を読み込み中...',
   'Loading audit logs...': '監査ログを読み込み中...',
-  'Loading workflow...': 'ワークフローを読み込み中...',
   'Loading diff...': '差分を読み込み中...',
   'Loading event feed...': 'イベントフィードを読み込み中...',
   'Loading image preview...': '画像プレビューを読み込み中...',
@@ -1561,6 +1578,8 @@ export const baseJapanese = {
   'No error recorded': 'エラーの記録なし',
   'Run of {time}': '{time} の実行',
   'Backfill {id}': 'バックフィル {id}',
+  'This run belongs to project {project}':
+    'この実行はプロジェクト {project} に属しています',
   Slot: 'スロット',
   'the latest fire': '直近の実行時刻',
   'from the clock': '現在時刻から',
@@ -1695,6 +1714,8 @@ export const baseJapanese = {
     '同期トラッキングから欠落項目を削除',
   'Remove the license from this machine and return to community mode.':
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
+  'Remove this workflow override and inherit the project notification rules?':
+    'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
@@ -2093,6 +2114,8 @@ export const baseJapanese = {
     'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'このワークフローのオーバーライドは、今後の実行でプロジェクトのルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'このワークフローのオーバーライドは、今後の実行でワークスペースおよびグローバルルールを置き換えます。テスト送信で現在の配信を確認します。',
   'This DAG uses': 'この DAG は',
@@ -2445,6 +2468,7 @@ export const baseJapanese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} の上書き設定をグローバル既定値に重ねて適用',
+  '{project} project': '{project} プロジェクト',
   '{workspace} workspace': '{workspace} ワークスペース',
   '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',
@@ -2530,6 +2554,8 @@ export const baseJapanese = {
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
   'Supporting files': '補助ファイル',
+  'A2A publishing file': 'A2A公開ファイル',
+  'A2A publishing files': 'A2A公開ファイル',
   synced: '同期済み',
   viewer: '閲覧者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2698,6 +2724,7 @@ export const baseJapanese = {
   'Retrying steps': '再試行中のステップ',
   'Failed steps': '失敗したステップ',
   'Partial Success': '一部成功',
+  '{project} project rules': '{project} プロジェクトのルール',
   'Global rules': 'グローバルルール',
   '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',
@@ -2820,8 +2847,8 @@ export const baseJapanese = {
   'Disconnect this server': 'このサーバーの接続を解除',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'このサーバーでは有料機能が使えなくなり、Dagu Console の枠は他のサーバー用に空きます。既存の API キーは引き続き有効です。',
-  'Could not start connecting to Dagu Console.':
-    'Dagu Console への接続を開始できませんでした。',
+  'Could not start connecting to Dagu Cloud.':
+    'Dagu Cloud への接続を開始できませんでした。',
   'Could not cancel the request. Try again.':
     'リクエストを取り消せませんでした。もう一度お試しください。',
   'Expires in {time}': '残り {time}',
@@ -2870,22 +2897,66 @@ export const baseJapanese = {
   'Choose what this server reports': 'このサーバーが報告する内容を選択',
   'Choose what to report': '報告する内容を選択',
   'Dismiss monitoring notice': '監視の通知を閉じる',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console の「サーバー」ページにこのサーバーの状態が表示されます。実行状況も報告すると、ワークフローが失敗したときにワークスペースのオーナーと管理者にメールが届きます。',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console の「サーバー」ページにこのサーバーの状態が表示され、サーバーが停止すると通知が届きます。実行状況も報告すると、ワークフローが失敗したときにも通知が届きます。',
   'What to report': '報告する内容',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    'Dagu のバージョン、OS、アーキテクチャ、プロセスの開始時刻、サービス数（スケジューラーロックを保持しているスケジューラーと、登録済みのコーディネーター）、スケジューラーが最後に動作した時刻と一時停止中かどうか、リモートアクセスで Dagu Cloud からの呼び出しにどこまで許可しているか、そして有料プランまたはトライアル中は、マシンの CPU・メモリ・ロードアベレージと、データディレクトリのあるディスクの使用量を送信します。',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    'ヘルスの項目に加えて、終了したトップレベルの DAG 実行ごとの状態を、失敗したステップ名（最大 50 件）と起動方法とともに送信し、キュー待ち・実行中・待機中の実行の一覧も送信します。各実行は DAG 名、実行 ID、試行 ID、状態、起動方法、キュー投入・開始・終了時刻として送信され、最大 200 件のステップもそれぞれ名前、状態、開始・終了時刻、リトライ回数として送信されます。スケジュールされた各 DAG の次回実行時刻と、直近の予定実行が開始されたかどうか、さらに実行を抱える各キューの名前、待ち中と実行中の件数、同時に実行できる数、次の実行がキューに入った時刻、ワーカー待ちで開始できない場合はその理由も送信します。パラメーター、ログ、出力は送信しません。',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'すべての報告には、ライセンスのチェックインと同じく、このサーバーを識別・認証する情報（プロトコルバージョン、ライセンス ID、サーバー ID、ハートビートのシークレット）と、送信時に選択されている報告内容も含まれます。実行状況を報告する場合は、報告の位置を示すカーソルと、イベントが失われたときはその開始時刻も含まれます。報告をオフにすると、このサーバーを識別・認証する情報と、選択された「オフ」だけを含む最後の報告を 1 回送信し、Dagu Console で監視がオフと表示されるようにします。',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    '送信しないもの: ログ全体、出力、パラメータ、環境変数、ステップのコマンド、DAG の YAML、スケジュールの式、ワークフローのシークレットの値。',
-  'Health and run status (recommended)': 'ヘルスと実行状況（推奨）',
+  Health: 'ヘルス',
+  'Run status': '実行状況',
+  'Error messages': 'エラーメッセージ',
+  'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
+  'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
+  'Remote MCP': 'リモート MCP',
+  'Remote MCP role': 'リモート MCP のロール',
+  'Off: MCP calls are refused': 'オフ: MCP 呼び出しを拒否',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP クライアントは OAuth で Dagu Cloud に接続します。Dagu Cloud はこのサーバーからのアウトバウンド接続で呼び出しを中継するため、パブリック IP や開放ポートは不要です。',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'リモート MCP に必要です。14 日間、カード登録不要。SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視も含みます。',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 日間、カード登録不要。リモート MCP、SSO、RBAC、監査ログ、インシデントルーティング、CPU・メモリ・ディスクの監視を含みます。',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu のバージョン、OS、稼働時間、サービスの状態',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU、メモリ、ディスクの使用量（有料プランまたはトライアル）',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG 名とステップ名、実行 ID、ステータス、トリガー、時刻',
+  'Queues, next scheduled runs, and workers':
+    'キュー、次回の予定実行、ワーカー',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    '失敗したステップのエラーメッセージ（各 2 KB まで、シークレットはマスク）',
+  'Never sent': '送信しないもの',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'ログ、出力、パラメータ、環境変数、コマンド、DAG の YAML、シークレットの値',
+  'Viewer: read DAGs, runs, and logs': '閲覧者: DAG、実行、ログを読み取る',
+  'Operator: also run DAGs': 'オペレーター: DAG の実行も可能',
+  'Developer: also edit DAGs and run any command':
+    '開発者: DAG の編集と任意のコマンド実行も可能',
+  'What is sent?': '送信される内容',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
+  'Dagu Cloud alerts': 'Dagu Cloud のアラート',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。1 台まで無料です。',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'このサーバーが停止したときに通知します。失敗したワークフローも通知するには実行状況を報告してください。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    'ワークフローが失敗したときや、このサーバーが停止したときに、ワークスペースのオーナーと管理者へメールを送ります。',
+  Alerts: 'アラート',
+  'Manage alerts': 'アラートを管理',
+  "Email to the workspace's owners and admins":
+    'ワークスペースのオーナーと管理者へのメール',
+  'Email, Slack, Teams, PagerDuty, and webhooks':
+    'メール、Slack、Teams、PagerDuty、Webhook',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    'このサーバーが停止したとき、ワークフローが失敗したとき、スケジュール実行が始まらなかったときに、Dagu Console で設定したメールと、Slack、Teams、PagerDuty、Webhook などのチャネルへ通知します。',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    '有料プランまたはトライアルでは、スケジュール実行が始まらなかったときや長引いたときにも通知し、すべてのサーバーを 1 か所で確認できます。',
   'Health, run status, and error messages':
     'ヘルス、実行状況、エラーメッセージ',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    '「ヘルスと実行状況」の内容に加えて、失敗した実行ごとの失敗理由を送信します。失敗したステップとハンドラー（最大 5 件）のエラーメッセージ、または実行自体のエラーメッセージで、それぞれ末尾から最大 2 KB です。ステップのエラーの末尾には stderr の最後の数行が含まれることがあり、ワークフローのシークレットの値はマスクされます。',
   'Not now': '今はしない',
   '{plan} plan': '{plan} プラン',
   'License error': 'ライセンスエラー',
@@ -2897,17 +2968,19 @@ export const baseJapanese = {
   'Not reporting': '報告停止中',
   'Not reporting since {time}': '{time} 以降、報告がありません',
   'Run history paused until {time}': '実行履歴の保存は {time} まで停止中です',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console が {time} に送信した報告を拒否しました: {reason}',
   '{level}, last report {time}': '{level}、最終報告 {time}',
   Server: 'サーバー',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'このサーバーのライセンス、Dagu Console との接続、監視、リモートアクセス。',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'このサーバーのライセンス、Dagu Cloud との接続、監視、リモート MCP。',
   'Connected to {workspace}.': '{workspace} に接続しました。',
-  'Connected to Dagu Console.': 'Dagu Console に接続しました。',
+  'Connected to Dagu Cloud.': 'Dagu Cloud に接続しました。',
   'License activated.': 'ライセンスを有効化しました。',
   Disconnected: '接続を解除しました',
   'Not connected': '未接続',
   'Copy license ID': 'ライセンス ID をコピー',
-  'Could not connect to Dagu Console': 'Dagu Console に接続できませんでした',
+  'Could not connect to Dagu Cloud': 'Dagu Cloud に接続できませんでした',
   'Danger zone': '危険な操作',
   'Use a license key': 'ライセンスキーを使用',
   'Use a different license key': '別のライセンスキーを使用',
@@ -2938,28 +3011,10 @@ export const baseJapanese = {
   Free: '無料',
   'Included in Team and Pro': 'Team と Pro で利用可能',
   'Connect to Dagu Cloud': 'Dagu Cloud に接続',
-  'Use this server from MCP clients': 'MCP クライアントからこのサーバーを使う',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP クライアントは Dagu Cloud の MCP エンドポイント経由で、ここで選んだロールまでこのサーバーを操作できます。有料プランまたはトライアルが必要です。',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'サーバー設定の cloud.remote_access がこれを指定しています。設定を変更して Dagu を再起動してください。',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'リモートアクセスには有料プランまたはトライアルが必要です。ないと Dagu Cloud は MCP 呼び出しを拒否します。',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console にこのサーバーの実行、失敗、傾向が表示され、ワークフローが失敗したときやサーバーからの報告が止まったときにメールが届きます。',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console にこのサーバーの稼働状況が表示され、サーバーからの報告が止まったときにメールが届きます。',
-  'Reporting starts as soon as the server connects.':
-    'サーバーが接続されるとすぐに報告が始まります。',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    '1 台のサーバーまで無料です。5 分ごとに報告し、実行履歴を 7 日間保持します。有料機能はオフのままです。',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    '1 台のサーバーまで無料で、14 日間は有料機能も使えます。トライアル終了後は 5 分ごとに報告し、実行履歴を 7 日間保持します。',
   'Connect for free': '無料で接続',
   'Connect and start trial': '接続してトライアルを開始',
-  'Also try paid features free for 14 days': '有料機能も 14 日間無料で試す',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'Claude や ChatGPT からの MCP アクセス、監査ログ、ロールベースのアクセス制御、シングルサインオン、チャットと Webhook へのアラート。カードは不要で、トライアル終了後も無料モニタリングは続きます。',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console はこのサーバーの監視を停止し、無料枠は他のサーバーで使えるようになります。',
   'The Free plan supports up to 2 API keys.':
@@ -3107,63 +3162,56 @@ export const baseJapanese = {
   'DAG name cannot contain spaces': 'DAG 名にスペースは使用できません',
   'Retried {count}×': '{count} 回再試行',
   'Get an email if this server stops': 'このサーバーが停止したらメールで通知',
-  'Alerts from this server stop if the server goes down.':
-    'サーバーが停止すると、このサーバーからのアラートも止まります。',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーからの報告が途絶えたときに Dagu Console からメールが届きます。1 台のサーバーまで無料です。',
   'Set up for free': '無料で設定',
   'Getting started': 'はじめに',
   'Run a workflow': 'ワークフローを実行する',
   'Create your own workflow': '独自のワークフローを作成する',
   'Put a workflow on a schedule': 'ワークフローをスケジュール実行する',
   'Get alerted when something fails': '失敗したときにアラートを受け取る',
-  'The retry example fails once, then succeeds on its retry.':
-    '再試行の例は一度失敗し、再試行で成功します。',
   'Start a workflow from the Workflows page.':
     'ワークフローページからワークフローを開始します。',
   'Define steps in YAML. Each step runs a command.':
     'YAML でステップを定義します。各ステップはコマンドを 1 つ実行します。',
-  'A schedule runs a workflow while no one is watching.':
-    'スケジュールを設定すると、誰も見ていなくてもワークフローが実行されます。',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'ワークフローが失敗したときやこのサーバーが停止したときに Dagu Console からメールを受け取るか、失敗を通知チャネルに送信します。',
-  'Send failures to Slack, email, or a webhook.':
-    '失敗を Slack、メール、Webhook に送信します。',
-  'Open the retry example': '再試行の例を開く',
   'Open Workflows': 'ワークフローを開く',
   'Scheduling guide': 'スケジュールのガイド',
-  'Add a notification channel': '通知チャネルを追加',
   'Connect an account': 'アカウントを接続',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'OAuth アカウントに一度サインインすれば、ワークフローが名前でその API と MCP ツールを呼び出せます。',
   'Open Connections': '接続を開く',
-  'Connect an AI app': 'AI アプリを接続',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Claude、ChatGPT、コーディングエージェントが MCP 経由でここのワークフローを実行・編集できるようにします。',
-  'Use from Claude or ChatGPT': 'Claude や ChatGPT から使う',
-  'Set up a coding agent': 'コーディングエージェントを設定',
-  'Could not change remote access.': 'リモートアクセスを変更できませんでした。',
-  'Remote access': 'リモートアクセス',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'このサーバーの MCP ツールを Dagu Cloud の MCP エンドポイント経由で提供します。サーバーから Dagu Cloud へ接続するため、受信ポートは開きません。',
-  'MCP calls are refused.': 'MCP 呼び出しは拒否されます。',
-  'MCP calls read DAGs, runs, and logs.':
-    'MCP 呼び出しは DAG、実行、ログを読み取れます。',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP 呼び出しは DAG、実行、ログを読み取り、実行の開始、再試行、停止ができます。',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP 呼び出しは DAG 定義も変更できるため、このマシンで任意のコマンドを実行できます。',
-  'Remote access status unavailable': 'リモートアクセスの状態を取得できません',
+  'Connect an MCP client': 'MCP クライアントを接続する',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    '同梱のサンプルは不安定な API 呼び出しを再現します。1 回目は失敗し、自動リトライで成功します。',
+  'Open the sample': 'サンプルを開く',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': '通知チャネル',
+  'Local MCP': 'ローカル MCP',
+  'Free for one server': '1 台まで無料',
+  'Paid plan or trial': '有料プランまたはトライアル',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'このサーバー自身が失敗を Slack、Teams、Telegram、メール、Webhook に送信します。',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    'Claude Code など、このサーバーに届くクライアントが API キーで接続します。',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'ChatGPT などどこにあるクライアントも、Dagu Cloud 経由で OAuth で接続します。ポートの開放もパブリック IP も不要です。',
+  'Create an API key': 'API キーを作成',
+  'Set up remote MCP': 'リモート MCP を設定',
+  'Create a workflow': 'ワークフローを作成',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    'ワークフローの YAML に cron スケジュールを追加すると、スケジューラーが時刻どおりに起動します。',
+  'Could not change remote MCP.': 'リモート MCP を変更できませんでした。',
+  'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',
   Access: 'アクセス',
   Approvals: '承認',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のアクセスが必要です。',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のロールが必要です。',
   On: 'オン',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'サーバー設定の cloud.remote_access と cloud.remote_approvals がこれらを指定しています。設定を変更して Dagu を再起動してください。',
   Connected: '接続済み',
   'Connecting…': '接続中…',
-  'Agent activity': 'エージェントのアクティビティ',
+  'Recent MCP calls': '最近の MCP 呼び出し',
   'No calls from Dagu Cloud yet.':
     'Dagu Cloud からの呼び出しはまだありません。',
   'MCP URL': 'MCP URL',
@@ -3188,30 +3236,23 @@ export const baseJapanese = {
     'トライアルに {date} まで含まれています。MCP クライアントを使い続けるにはプランを選んでください。',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Claude、ChatGPT などの MCP クライアントからこのサーバーを使う',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'トライアルに含まれています。リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'プランに含まれています。リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    '有料プランまたはトライアルが必要です。14 日間のトライアルは無料で、カードは不要です。',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'リモートアクセスをオンにしてから、MCP URL をクライアントに追加します。',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'トライアルに含まれています。リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'プランに含まれています。リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    '有料プランまたはトライアルが必要です。14 日間の無料トライアルはカード登録不要です。',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'リモート MCP をオンにしてから、MCP URL をクライアントに追加してください。',
   'MCP calls need a paid plan or a trial':
     'MCP の呼び出しには有料プランまたはトライアルが必要です',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'ワークスペースに有料プランかトライアルがあるまで、Dagu Cloud はこのサーバーへの呼び出しを拒否します。14 日間のトライアルは無料で、カードは不要です。',
-  'Choose remote access': 'リモートアクセスを選択',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'ワークスペースに有料プランかトライアルが付くまで、Dagu Cloud はこのサーバーへの呼び出しを拒否します。14 日間の無料トライアルはカード登録不要です。',
+  'Choose the remote MCP role': 'リモート MCP のロールを選択',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
-  'Read DAGs, runs, and logs.': 'DAG、実行、ログを読み取ります。',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    '既存の DAG の実行の開始、キュー投入、再試行、停止もでき、その DAG が受け取る任意のパラメーターを渡せます。',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'DAG 定義の変更とインライン仕様の実行もできます。DAG のステップはコマンドを実行するため、このマシンで任意のコマンドを実行できることになります。',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモートアクセスをオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    '開発者を選ぶと、ここに届く Dagu Cloud のユーザーが、Dagu を実行しているユーザーとしてこのマシンで任意のコマンドを実行できます。このマシンのシェルを渡してよい場合にだけ選んでください。',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
   'Workspaces are removed in v3.0': 'ワークスペースは v3.0 で削除されます',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',
@@ -3428,5 +3469,8 @@ export const japanese = {
   ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
   ...connectionMessages.ja,
+  ...projectMessages.ja,
+  ...libraryMessages.ja,
+  ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

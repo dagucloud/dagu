@@ -277,7 +277,7 @@ func flagSet(name string) bool {
 }
 
 // noLiveRuns stops no run: a test's data directory has no v2 run.
-var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
+var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 
 // Setup creates and returns a Helper preconfigured for tests.
 //

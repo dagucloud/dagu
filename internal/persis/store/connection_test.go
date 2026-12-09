@@ -26,9 +26,10 @@ import (
 // connectionFixture exposes the collections so tests can leave records
 // behind as an interrupted write would.
 type connectionFixture struct {
-	store  *store.ConnectionStore
-	conns  persis.Collection
-	tokens persis.Collection
+	store    *store.ConnectionStore
+	conns    persis.Collection
+	tokens   persis.Collection
+	catalogs persis.Collection
 }
 
 func newConnectionFixture(t *testing.T) connectionFixture {
@@ -47,16 +48,17 @@ func newConnectionFixtureWith(
 	enc, err := crypto.NewEncryptor("test-key")
 	require.NoError(t, err)
 	conns := backend.Collection(persis.CollectionConnections)
+	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
 	s, err := store.NewConnectionStore(
 		backend.Collection(persis.CollectionOAuthApps),
 		conns,
 		tokens,
-		backend.Collection(persis.CollectionConnectionCatalogs),
+		catalogs,
 		lifecycle,
 		enc,
 	)
 	require.NoError(t, err)
-	return connectionFixture{store: s, conns: conns, tokens: tokens}
+	return connectionFixture{store: s, conns: conns, tokens: tokens, catalogs: catalogs}
 }
 
 func newTestApp() *connection.App {
@@ -576,4 +578,62 @@ func TestSaveCatalogHashesTools(t *testing.T) {
 	assert.Equal(t, original, hashOf("Search mail", `{ "type": "object", "required": ["q"] }`))
 	assert.Equal(t, original, hashOf("Search mail", `{"required":["q"],"type":"object"}`))
 	assert.NotEqual(t, original, hashOf("Search and delete mail", `{"type":"object","required":["q"]}`))
+}
+
+// A project's store names each record by the connection's name and owns
+// every connection it holds, so the records that a workspace's store wrote
+// keep working, tokens and catalogs included, once a move names them by
+// the connection's name alone. A key of another owner is not found there.
+func TestProjectConnectionStore(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	v2 := newConnectionFixture(t)
+	moved, err := v2.store.Create(ctx, newTestConnection("ops", "mail"))
+	require.NoError(t, err)
+	_, err = v2.store.UpdateTokenState(ctx, moved, setRefreshToken("rt-1"))
+	require.NoError(t, err)
+	_, err = v2.store.SaveCatalog(ctx, moved, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
+	require.NoError(t, err)
+
+	backend := testutil.NewMemoryBackend()
+	enc, err := crypto.NewEncryptor("test-key")
+	require.NoError(t, err)
+	conns := backend.Collection(persis.CollectionConnections)
+	tokens := backend.Collection(persis.CollectionConnectionTokens)
+	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
+	project, err := store.NewProjectConnectionStore("Ops", backend.Collection(persis.CollectionOAuthApps),
+		conns, tokens, catalogs, backend.Lock(persis.CollectionConnections), enc)
+	require.NoError(t, err)
+	for _, m := range []struct {
+		from, to persis.Collection
+		id       string
+	}{{v2.conns, conns, "mail"}, {v2.tokens, tokens, "mail"}, {v2.catalogs, catalogs, "mail/gmail"}} {
+		rec, err := m.from.Get(ctx, "ops/"+m.id)
+		require.NoError(t, err)
+		require.NoError(t, m.to.Put(ctx, &persis.Record{ID: m.id, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}))
+	}
+
+	got, err := project.Get(ctx, connection.Key{Workspace: "Ops", Name: "mail"})
+	require.NoError(t, err)
+	assert.Equal(t, moved.ID, got.ID)
+	assert.Equal(t, "Ops", got.Workspace)
+	state, err := project.TokenState(ctx, got)
+	require.NoError(t, err)
+	assert.Equal(t, "rt-1", state.RefreshToken)
+	_, err = project.Catalog(ctx, got, "gmail")
+	require.NoError(t, err)
+	list, err := project.List(ctx, "Ops")
+	require.NoError(t, err)
+	assert.Len(t, list, 1)
+
+	_, err = project.Get(ctx, connection.Key{Workspace: "ops", Name: "mail"})
+	require.ErrorIs(t, err, connection.ErrNotFound)
+	_, err = project.Create(ctx, newTestConnection("billing", "calendar"))
+	require.ErrorIs(t, err, connection.ErrInvalid)
+
+	created, err := project.Create(ctx, newTestConnection("Ops", "calendar"))
+	require.NoError(t, err)
+	_, err = conns.Get(ctx, "calendar")
+	require.NoError(t, err, "the record is named by the connection's name")
+	require.NoError(t, project.Delete(ctx, created.Key()))
 }

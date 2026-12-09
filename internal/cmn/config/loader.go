@@ -637,6 +637,12 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		}
 	}
 
+	// Only explicit input can make the wait non-positive, since it defaults
+	// to 30s; a Config built by hand may leave it zero.
+	if l.requires(SectionServer) && cfg.Server.A2A.MaxWait <= 0 {
+		return nil, fmt.Errorf("a2a.max_wait must be > 0")
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -789,6 +795,7 @@ func (l *ConfigLoader) loadPathsConfig(cfg *Config, def Definition) error {
 		{"EventStoreDir", &cfg.Paths.EventStoreDir, def.Paths.EventStoreDir},
 		{"BaseConfig", &cfg.Paths.BaseConfig, def.Paths.BaseConfig},
 		{"CalendarsDir", &cfg.Paths.CalendarsDir, def.Paths.CalendarsDir},
+		{"A2ADir", &cfg.Paths.A2ADir, def.Paths.A2ADir},
 		{"Executable", &cfg.Paths.Executable, def.Paths.Executable},
 		{"DAGRunsDir", &cfg.Paths.DAGRunsDir, def.Paths.DAGRunsDir},
 		{"DAGRunWorkDir", &cfg.Paths.DAGRunWorkDir, def.Paths.DAGRunWorkDir},
@@ -1618,6 +1625,19 @@ func (l *ConfigLoader) loadServerDefaults(cfg *Config, def Definition) {
 		cfg.Server.Terminal.MaxSessions = *def.Terminal.MaxSessions
 	}
 
+	cfg.Server.A2A.Enabled = false
+	if def.A2A != nil && def.A2A.Enabled != nil {
+		cfg.Server.A2A.Enabled = *def.A2A.Enabled
+	}
+	cfg.Server.A2A.MaxWait = 30 * time.Second
+	if raw := l.v.GetString("a2a.max_wait"); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil {
+			cfg.Server.A2A.MaxWait = d
+		} else {
+			l.warnings = append(l.warnings, fmt.Sprintf("Invalid a2a.max_wait value: %s", raw))
+		}
+	}
+
 	cfg.Server.Audit.Enabled = true
 	if def.Audit != nil && def.Audit.Enabled != nil {
 		cfg.Server.Audit.Enabled = *def.Audit.Enabled
@@ -2350,6 +2370,16 @@ func (l *ConfigLoader) finalizePaths(cfg *Config) error {
 		}
 	}
 
+	if cfg.Paths.A2ADir == "" {
+		cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+	}
+	if samePath(cfg.Paths.A2ADir, cfg.Paths.DAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.dags_dir: publishing files would be read as DAGs")
+	}
+	if cfg.Paths.AltDAGsDir != "" && samePath(cfg.Paths.A2ADir, cfg.Paths.AltDAGsDir) {
+		return fmt.Errorf("paths.a2a_dir must not be paths.alt_dags_dir: publishing files would be read as DAGs")
+	}
+
 	if cfg.Paths.Executable == "" {
 		if executable, err := os.Executable(); err == nil {
 			cfg.Paths.Executable = executable
@@ -2650,6 +2680,7 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 
 	// Terminal
 	l.v.SetDefault("terminal.max_sessions", 5)
+	l.v.SetDefault("a2a.max_wait", "30s")
 
 	// SSE
 	l.v.SetDefault("sse.max_topics_per_connection", 20)
@@ -2701,6 +2732,8 @@ var envBindings = []envBinding{
 	{key: "server.local_socket_user", env: "SERVER_LOCAL_SOCKET_USER"},
 	{key: "cache", env: "CACHE"},
 
+	{key: "a2a.enabled", env: "A2A_ENABLED"},
+	{key: "a2a.max_wait", env: "A2A_MAX_WAIT"},
 	{key: "terminal.enabled", env: "TERMINAL_ENABLED"},
 	{key: "terminal.max_sessions", env: "TERMINAL_MAX_SESSIONS"},
 	{key: "audit.enabled", env: "AUDIT_ENABLED"},
@@ -2848,6 +2881,7 @@ var envBindings = []envBinding{
 	{key: "paths.event_store_dir", env: "EVENT_STORE_DIR", isPath: true},
 	{key: "paths.base_config", env: "BASE_CONFIG", isPath: true},
 	{key: "paths.calendars_dir", env: "CALENDARS_DIR", isPath: true},
+	{key: "paths.a2a_dir", env: "A2A_DIR", isPath: true},
 	{key: "paths.dag_runs_dir", env: "DAG_RUNS_DIR", isPath: true},
 	{key: "paths.dag_run_work_dir", env: "DAG_RUN_WORK_DIR", isPath: true},
 	{key: "paths.proc_dir", env: "PROC_DIR", isPath: true},
@@ -3124,4 +3158,49 @@ func skipDirectories(input any) []string {
 		dirs[i] = filepath.Clean(dir)
 	}
 	return dirs
+}
+
+// samePath reports whether a and b are the same path, or the same directory
+// reached through links, even when its last components do not exist yet.
+func samePath(a, b string) bool {
+	if resolveExisting(a) == resolveExisting(b) {
+		return true
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
+// resolveExisting cleans p and resolves the links of its longest existing
+// prefix. A link to a missing target is followed too, so a link and the
+// directory it will create compare as one.
+func resolveExisting(p string) string {
+	return resolveExistingDepth(p, 0)
+}
+
+func resolveExistingDepth(p string, depth int) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for current := p; ; {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		if info, err := os.Lstat(current); err == nil && info.Mode()&os.ModeSymlink != 0 && depth < 16 {
+			if target, err := os.Readlink(current); err == nil {
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(filepath.Dir(current), target)
+				}
+				return filepath.Join(resolveExistingDepth(target, depth+1), rest)
+			}
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+	}
 }

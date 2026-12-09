@@ -16,6 +16,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/fsnotify/fsnotify"
@@ -27,6 +29,7 @@ const (
 	wikiPollingInterval        = 30 * time.Second
 	schedulerStateFileName     = "state.json"
 	schedulerPauseFileName     = "paused.json"
+	queueIndexFileName         = ".queue-index.json"
 )
 
 type AppEventType string
@@ -37,6 +40,10 @@ const (
 	AppEventTypeQueue      AppEventType = "queue.changed"
 	AppEventTypeScheduler  AppEventType = "scheduler.state.changed"
 	AppEventTypeWiki       AppEventType = "wiki.page.changed"
+
+	// AppEventTypeSharedQueue is a change of a queue that every project
+	// shares, which reaches the queue pages of every project.
+	AppEventTypeSharedQueue AppEventType = "queue.shared.changed"
 )
 
 // AppEvent carries low-volume invalidations that tell the UI what to revalidate.
@@ -554,8 +561,16 @@ type wikiDirectoryWatcher struct {
 
 func (w *wikiDirectoryWatcher) Start(ctx context.Context) error {
 	ready, err := prepareWatchRoot(w.root, w.createRoot)
-	if err != nil || !ready {
+	if err != nil || w.root == "" {
 		return err
+	}
+	if !ready {
+		// The event watcher attaches a missing root once it appears.
+		eventWatcher := newRecursiveDirectoryWatcher(w.mux, w.root, false, w.onEvent, w.onReset)
+		eventWatcher.newFileWatcher = filenotify.NewEventWatcher
+		eventWatcher.skipDirName = wikiPageAttachmentsDirName
+		w.active = eventWatcher
+		return eventWatcher.Start(ctx)
 	}
 
 	eventWatcher := newRecursiveDirectoryWatcher(w.mux, w.root, false, w.onEvent, w.onReset)
@@ -799,6 +814,13 @@ type AppStreamService struct {
 	// when none could be opened; each directory watcher then opens its own,
 	// polling when that fails too.
 	mux *watchMux
+	// parent is the stream whose file watcher a project's stream shares;
+	// it is nil for the stream that owns mux.
+	parent *AppStreamService
+	// projects holds the project streams that share mux, which a reset of
+	// mux leaves behind too.
+	projectsMu sync.Mutex
+	projects   map[*AppStreamService]struct{}
 }
 
 type AppStreamConfig struct {
@@ -806,21 +828,65 @@ type AppStreamConfig struct {
 	// Project holds the directories of the project whose scheduler state,
 	// queue, and suspend flags the stream watches.
 	Project config.ProjectPaths
+	// SharedQueueDir, when set, holds the queues that every project shares,
+	// which the stream watches as it watches the project's queue.
+	SharedQueueDir string
 }
 
 func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
-	ctx, cancel := context.WithCancel(context.Background())
+	service := newAppStream(context.Background())
+	if watcher, err := filenotify.NewEventWatcher(); err == nil {
+		service.mux = newWatchMux(service.ctx, watcher, service.resetAll)
+	}
+	return service.start(cfg)
+}
+
+// ForProject returns a stream of the directories of another project that
+// cfg names. It shares the file watcher of s, so watching a project costs
+// no file watcher of its own. It never makes the project's DAG or wiki
+// directory, and watches a missing one once it appears. Shutdown of the
+// returned stream leaves s running; Shutdown of s ends it.
+func (s *AppStreamService) ForProject(cfg AppStreamConfig) (*AppStreamService, error) {
+	service := newAppStream(s.ctx)
+	service.mux = s.mux
+	service.parent = s
+	s.projectsMu.Lock()
+	s.projects[service] = struct{}{}
+	s.projectsMu.Unlock()
+	return service.start(cfg)
+}
+
+func newAppStream(parent context.Context) *AppStreamService {
+	ctx, cancel := context.WithCancel(parent)
 	hub := NewAppHub()
 	service := &AppStreamService{
-		hub:    hub,
-		ctx:    ctx,
-		cancel: cancel,
+		hub:      hub,
+		ctx:      ctx,
+		cancel:   cancel,
+		projects: make(map[*AppStreamService]struct{}),
 	}
 	service.coalescer = newAppEventCoalescer(appStreamDebounceInterval, hub.Publish)
-	if watcher, err := filenotify.NewEventWatcher(); err == nil {
-		service.mux = newWatchMux(ctx, watcher, service.publishReset)
-	}
+	return service
+}
 
+// resetAll tells the stream and the project streams that share its file
+// watcher to read everything again.
+func (s *AppStreamService) resetAll(reason string) {
+	s.publishReset(reason)
+	s.projectsMu.Lock()
+	defer s.projectsMu.Unlock()
+	for project := range s.projects {
+		project.publishReset(reason)
+	}
+}
+
+// start watches the directories of cfg.
+func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error) {
+	service, ctx := s, s.ctx
+	// A project's stream never makes the project's DAG or wiki directory,
+	// which would bring back a missing project; it watches each once it
+	// appears.
+	ownsDirs := s.parent == nil
 	primaryDAGRoot := ""
 	if cfg.Paths.DAGsDir != "" {
 		primaryDAGRoot = filepath.Clean(cfg.Paths.DAGsDir)
@@ -834,7 +900,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		service.watchers = append(service.watchers, newDirectoryWatcher(
 			service.mux,
 			dagRoot,
-			dagRoot == primaryDAGRoot,
+			dagRoot == primaryDAGRoot && ownsDirs,
 			service.handleDAGFileEvent,
 			service.publishReset,
 		))
@@ -875,7 +941,7 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 		}
 	}
 	service.watchers = append(service.watchers,
-		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, true, service.handleWikiPageEvent, service.publishReset),
+		newWikiDirectoryWatcher(service.mux, cfg.Paths.WikiDir, ownsDirs, service.handleWikiPageEvent, service.publishReset),
 		newOneLevelDirectoryWatcher(service.mux, cfg.Project.QueueDir, true, service.handleQueueEvent, service.publishReset),
 	)
 	for _, flagsDir := range uniqueNonEmptyPaths(cfg.Project.SuspendFlagsDir, cfg.Project.LegacySuspendFlagsDir) {
@@ -897,8 +963,28 @@ func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
 			return nil, err
 		}
 	}
+	service.watchSharedQueues(ctx, cfg.SharedQueueDir)
 
 	return service, nil
+}
+
+// watchSharedQueues watches dir, which holds the queues that every project
+// shares. A failure costs only the live updates of those queues.
+func (s *AppStreamService) watchSharedQueues(ctx context.Context, dir string) {
+	if dir == "" {
+		return
+	}
+	// A reset of this watch reads every queue again, in every project.
+	reset := func(reason string) {
+		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: reason})
+	}
+	watcher := newOneLevelDirectoryWatcher(s.mux, dir, false, s.handleSharedQueueEvent, reset)
+	if err := watcher.Start(ctx); err != nil {
+		logger.Warn(ctx, "Failed to watch the queues every project shares; open queue pages miss their changes until other changes refresh them",
+			tag.Dir(dir), tag.Error(err))
+		return
+	}
+	s.watchers = append(s.watchers, watcher)
 }
 
 func uniqueNonEmptyPaths(paths ...string) []string {
@@ -921,9 +1007,15 @@ func uniqueNonEmptyPaths(paths ...string) []string {
 func (s *AppStreamService) Shutdown() {
 	s.stopOnce.Do(func() {
 		s.cancel()
+		if s.parent != nil {
+			s.parent.projectsMu.Lock()
+			delete(s.parent.projects, s)
+			s.parent.projectsMu.Unlock()
+		}
 		// Closing the shared watcher first spares the directory watchers
-		// removing their watches one by one.
-		if s.mux != nil {
+		// removing their watches one by one. A project's stream only
+		// detaches from it.
+		if s.mux != nil && s.parent == nil {
 			s.mux.Close()
 		}
 		for _, watcher := range s.watchers {
@@ -1005,17 +1097,37 @@ func (s *AppStreamService) handleSchedulerStateEvent(_, relPath string, op fsnot
 }
 
 func (s *AppStreamService) handleQueueEvent(_, relPath string, op fsnotify.Op) {
+	if queueName, ok := queueOfFile(relPath); ok {
+		s.coalescer.Enqueue(AppEvent{
+			Type:      AppEventTypeQueue,
+			QueueName: queueName,
+			Reason:    fileEventReason(op),
+		})
+	}
+}
+
+func (s *AppStreamService) handleSharedQueueEvent(_, relPath string, op fsnotify.Op) {
+	// The event names no queue: each wake reads every shared queue, so the
+	// changes of all of them in one window merge into one wake.
+	if _, ok := queueOfFile(relPath); ok {
+		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: fileEventReason(op)})
+	}
+}
+
+// queueOfFile returns the name of the queue whose line the file at relPath,
+// in a queue directory, changes. An item waits in its queue, and the
+// queue's index, written after each item that joins or leaves, puts it in
+// line. An admitted record holds a slot of a queue that every project
+// shares.
+func queueOfFile(relPath string) (string, bool) {
 	base := filepath.Base(relPath)
-	if !strings.HasPrefix(base, "item_") || filepath.Ext(base) != ".json" {
-		return
+	queued := strings.HasPrefix(base, "item_") || strings.HasPrefix(base, "admitted_") || base == queueIndexFileName
+	if !queued || filepath.Ext(base) != ".json" {
+		return "", false
 	}
 	// The queue's directory holds its name escaped as a record ID segment.
 	queueName, _, _ := strings.Cut(persisfile.RecordIDFromPath(relPath), "/")
-	s.coalescer.Enqueue(AppEvent{
-		Type:      AppEventTypeQueue,
-		QueueName: queueName,
-		Reason:    fileEventReason(op),
-	})
+	return queueName, true
 }
 
 // wikiPageAttachmentsDirName is the reserved attachment subtree inside the Wiki

@@ -781,6 +781,56 @@ func TestGetDAGRunSpecInline(t *testing.T) {
 	require.Contains(t, specBody.Spec, "echo inline_dag_test")
 }
 
+// A start from a spec whose params are refused answers 400 with the refusal,
+// as a start of a stored DAG does, not 500.
+func TestExecuteDAGRunFromSpecRejectsRefusedParams(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+
+	for _, tt := range []struct {
+		name    string
+		spec    string
+		params  string
+		message string
+	}{
+		{
+			name: "TooManyPositional",
+			spec: `params: "p1 p2"
+steps:
+  - name: echo
+    run: echo "${1} ${2}"`,
+			params:  "one two three",
+			message: "too many positional params: expected at most 2, got 3",
+		},
+		{
+			name: "TypedParamCoercion",
+			spec: `params:
+  - name: count
+    type: integer
+    required: true
+steps:
+  - name: echo
+    run: echo "${count}"`,
+			params:  "count=abc",
+			message: `cannot coerce "abc" to integer`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			name := "inline_refused_params_" + strings.ToLower(tt.name)
+			resp := server.Client().Post("/api/v1/dag-runs", api.ExecuteDAGRunFromSpecJSONRequestBody{
+				Spec:   tt.spec,
+				Name:   &name,
+				Params: &tt.params,
+			}).ExpectStatus(http.StatusBadRequest).Send(t)
+
+			var errResp api.Error
+			resp.Unmarshal(t, &errResp)
+			require.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
+			require.Contains(t, errResp.Message, tt.message)
+		})
+	}
+}
+
 func TestGetDAGRunSpecInlineStartWithLabelsDoesNotPatchSpec(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)

@@ -4,7 +4,6 @@
 package spec
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -18,12 +17,10 @@ import (
 
 // Spec 091 defines the action agent.run. The loader checks a step with this
 // action, compiles it into harness.run and keeps an ir.AgentRun with the step.
-// No version runs the action yet, so the loader then refuses the step:
-// dagu validate shows every error of the step, and no DAG with the action is
-// saved, queued or run.
-
-// errAgentRunRefused refuses an agent.run step after its checks.
-var errAgentRunRefused = errors.New("agent.run is not supported by this version of Dagu yet: Dagu checks the step but cannot run it")
+// This version runs a step of the built-in provider claude. The loader then
+// refuses a step that uses a part of the action that this version checks and
+// does not run yet (agentRunRefusals). dagu validate shows every error of the
+// step, and no DAG with such a step is saved, queued or run.
 
 // agentRunWithKeys lists the keys of the with of an agent.run step. Spec 093
 // gives connection, model and effort to every CLI provider.
@@ -45,26 +42,13 @@ const agentRunAction = "agent.run"
 // claudeProvider is the only CLI provider whose flags Spec 091 defines.
 const claudeProvider = "claude"
 
-const (
-	// agentRunDefaultMaxToolCalls is the default of max_tool_calls.
-	agentRunDefaultMaxToolCalls = 100
-	// agentRunToolCallsOutput is the output with the normalized tool calls of
-	// an agent.run step.
-	agentRunToolCallsOutput = "tool_calls"
-)
+// effortLevels are the values of the key effort of agent.run and
+// harness.run, from the lowest to the highest (Spec 093, "Keys").
+var effortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
-// agentRunEffortLevels are the values of the key effort, from the lowest to
-// the highest (Spec 093, "Keys").
-var agentRunEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
-
-// agentRunAdapterProviders lists the built-in CLI providers that have an
-// adapter of Spec 093 ("CLIs"). Another built-in CLI cannot use a model
-// connection.
-var agentRunAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
-
-// agentRunCLIEffortLevels lists the effort levels of a CLI that accepts fewer
+// cliEffortLevels lists the effort levels of a CLI that accepts fewer
 // than the levels of Spec 093 ("CLIs"). Another CLI accepts each level.
-var agentRunCLIEffortLevels = map[string][]string{
+var cliEffortLevels = map[string][]string{
 	"pi": {"low", "medium", "high", "xhigh"},
 }
 
@@ -174,9 +158,9 @@ func (a agentRunSource) enum(key string, values ...string) (string, bool, error)
 
 // compileAgentRun checks an agent.run step and returns the step that it
 // compiles to, with the compiled form to keep. The returned step runs as
-// harness.run. The loader never changes the step it reads. A step with an
-// error returns each error that it has, then the refusal of the action;
-// validateAgentRunSteps refuses a step with no error.
+// harness.run on the model connection of the step. The loader never changes
+// the step it reads. A step with an error returns each error that it has,
+// then its refusals; validateAgentRunSteps refuses a step with no error.
 func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error) {
 	draft := s.AgentRun
 	if draft == nil || !draft.ok {
@@ -186,7 +170,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, agentRunRefusal())
+		return nil, nil, append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
 	}
 
 	compiled := *s
@@ -194,39 +178,110 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	compiled.Config = nil
 	compiled.Type = "harness"
 	compiled.With = map[string]any{"provider": run.Provider}
+	if run.Connection != "" {
+		compiled.With[ir.HarnessConnectionKey] = run.Connection
+	}
 	if run.Model != "" {
 		compiled.With["model"] = run.Model
 	}
 	return &compiled, run, nil
 }
 
-// agentRunRefusal returns the refusal of an agent.run step. It follows every
-// other error of the step.
-func agentRunRefusal() error {
-	return ir.NewValidationError("action", nil, errAgentRunRefused)
+// agentRunRefusals returns the errors that refuse the parts of an agent.run
+// step that this version checks and does not run yet: a provider other than
+// the built-in claude, and the keys dags, skills and max_tool_calls of a
+// claude step. The field of each error starts with at.
+func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
+	if run.Provider == "" {
+		return nil
+	}
+	if !isAgentRunClaude(run.Provider, defs) {
+		return ir.ErrorList{ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
+			"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
+			run.Provider, claudeProvider))}
+	}
+	cli := run.CLI
+	if cli == nil {
+		cli = &ir.AgentCLIConfig{}
+	}
+	var errs ir.ErrorList
+	for _, later := range []struct {
+		field, key string
+		used       bool
+	}{
+		{"with.dags", "dags", len(cli.Tools) > 0},
+		{"with.skills", "skills", len(cli.Skills) > 0},
+		{"with.max_tool_calls", "max_tool_calls", run.MaxToolCalls > 0},
+	} {
+		if later.used {
+			errs = append(errs, agentRunNotYet(at+later.field, later.key))
+		}
+	}
+	return errs
 }
 
-// refuseFailedAgentRun appends the refusal to the errors of a compiled
-// agent.run step that fails a later check of the step. The errors of another
-// step stay as they are.
-func refuseFailedAgentRun(errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
+// refuseFailedAgentRun appends the refusals of a compiled agent.run step that
+// fails a later check of the step. The errors of another step stay as they
+// are.
+func refuseFailedAgentRun(ctx stepBuildContext, errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunRefusal())
+	return append(errs, agentRunRefusals("", run, agentRunHarnesses(ctx))...)
 }
 
-// validateAgentRunSteps refuses each agent.run step of the DAG, at any depth.
-// The build of the DAG calls it after its other checks, so that the refusal
-// comes after every other error of the step.
+// validateAgentRunSteps refuses each agent.run step of the DAG, at any depth,
+// that this version cannot run. The build of the DAG calls it after its other
+// checks, so that the refusals come after every other error of the step.
 func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	walkSteps(dag, func(step ir.Step, path string) {
 		if step.AgentRun != nil {
-			errs = append(errs, ir.NewValidationError(path+".action", nil, errAgentRunRefused))
+			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, dag.Harnesses)...)
+			if declaresToolCalls(step) {
+				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
+					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
+			}
+			if step.HasOutputSchema() && publishesBesideSchema(step) {
+				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
+					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
+			}
 		}
 	})
 	return errs
+}
+
+// publishesBesideSchema reports whether a step has a form of outputs that
+// would replace the properties that its output_schema publishes: stdout.outputs,
+// the object form of output, or an authored output named as a property.
+func publishesBesideSchema(step ir.Step) bool {
+	properties, _ := step.OutputSchema["properties"].(map[string]any)
+	return step.HasStdoutOutputs() || step.HasStructuredOutput() ||
+		slices.ContainsFunc(step.Outputs, func(output ir.StepOutputDeclaration) bool {
+			_, named := properties[output.Name]
+			return named && output.Source != ir.StepDeclaredOutputSourceCapture
+		})
+}
+
+// declaresToolCalls reports whether a form of the step's outputs, each
+// checked alone, can publish an output named as the one that lists the tool
+// calls of an agent.run step, which would replace it: an authored output,
+// the structured output, or stdout.outputs. stdout.outputs with no field
+// and no fields publishes the keys of the decoded stdout, any name.
+func declaresToolCalls(step ir.Step) bool {
+	if slices.ContainsFunc(step.Outputs, func(output ir.StepOutputDeclaration) bool {
+		return output.Name == ir.AgentToolCallsOutput && output.Source != ir.StepDeclaredOutputSourceCapture
+	}) {
+		return true
+	}
+	if _, ok := step.StructuredOutput[ir.AgentToolCallsOutput]; ok {
+		return true
+	}
+	if step.StdoutOutputs == nil {
+		return false
+	}
+	names, named := stdoutOutputNames(step.StdoutOutputs)
+	return !named || slices.Contains(names, ir.AgentToolCallsOutput)
 }
 
 // readAgentRun reads the with of the step and the step keys that agent.run
@@ -244,7 +299,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		}
 	}
 
-	run := &ir.AgentRun{MaxToolCalls: agentRunDefaultMaxToolCalls}
+	run := &ir.AgentRun{}
 	provider, err := readAgentRunProvider(ctx, src)
 	add(err)
 	run.Provider = provider
@@ -261,7 +316,7 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	add(err)
 	run.Model, _, err = src.str("model")
 	add(err)
-	run.Effort, _, err = src.enum("effort", agentRunEffortLevels...)
+	run.Effort, _, err = src.enum("effort", effortLevels...)
 	add(err)
 	if number, present, err := src.integer("max_tool_iterations", 1); present {
 		add(err)
@@ -271,16 +326,13 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 		add(err)
 		run.MaxToolCalls = number
 	}
-	if run.Connection != "" && !src.has("model") {
-		add(ir.NewValidationError(src.field("model"), nil,
-			fmt.Errorf("a step with connection needs a model; name a model of the connection")))
-	}
+	add(inheritAgentRunModel(ctx, src, run))
 
 	// A key that the provider can never run gets that error, not the one of a
 	// later version.
 	otherProvider := false
 	if provider != "" {
-		otherProvider = !isAgentRunClaude(ctx, provider)
+		otherProvider = !isAgentRunClaude(provider, agentRunHarnesses(ctx))
 		errs = append(errs, checkAgentRunProviderKeys(ctx, src, s, run, otherProvider)...)
 	}
 	if !otherProvider {
@@ -334,6 +386,19 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 	}
 	cli.Skills = skills
 	run.CLI = cli
+	// A key that compiles to nothing, such as dags: [], leaves nothing that
+	// agentRunRefusals sees, so its refusal comes here.
+	for _, key := range []struct {
+		name  string
+		empty bool
+	}{
+		{"dags", len(cli.Tools) == 0},
+		{"skills", len(cli.Skills) == 0},
+	} {
+		if key.empty && src.has(key.name) {
+			errs = append(errs, agentRunNotYet(src.field(key.name), key.name))
+		}
+	}
 	return errs
 }
 
@@ -355,6 +420,37 @@ func readAgentRunProvider(ctx stepBuildContext, src agentRunSource) (string, err
 		return "", ir.NewValidationError(src.field("provider"), nil, err)
 	}
 	return provider, nil
+}
+
+// inheritAgentRunModel gives the step the connection and model of the
+// DAG-level llm block (Spec 093 "Keys"). An agent node is untrusted, so a
+// provider with an adapter that names no connection takes llm.connection,
+// and a step on that connection with no model takes llm.model. A step on a
+// connection with no model fails.
+func inheritAgentRunModel(ctx stepBuildContext, src agentRunSource, run *ir.AgentRun) error {
+	var dagLLM *ir.LLMConfig
+	if ctx.dag != nil {
+		dagLLM = ctx.dag.LLM
+	}
+	if dagLLM == nil || dagLLM.Connection == "" {
+		dagLLM = nil
+	}
+	if run.Connection == "" && !src.has("connection") && dagLLM != nil && ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
+		run.Connection = dagLLM.Connection
+	}
+	if run.Connection == "" || src.has("model") {
+		return nil
+	}
+	if dagLLM != nil && dagLLM.Connection == run.Connection {
+		if len(dagLLM.Models) > 0 {
+			return ir.NewValidationError("llm.model", nil, connectionBesideList(run.Connection))
+		}
+		run.Model = dagLLM.Model
+	}
+	if run.Model == "" {
+		return ir.NewValidationError(src.field("model"), nil, missingConnectionModel(run.Connection))
+	}
+	return nil
 }
 
 // readAgentRunConnection reads the connection. It must be the literal name of
@@ -412,20 +508,19 @@ func checkAgentRunProviderKeys(ctx stepBuildContext, src agentRunSource, s *step
 			errs = append(errs, agentRunNotSupported("output_schema", "output_schema", run.Provider, reason))
 		}
 	}
-	if run.Connection != "" && builtin && !slices.Contains(agentRunAdapterProviders, run.Provider) {
-		errs = append(errs, ir.NewValidationError(src.field("connection"), nil,
-			fmt.Errorf("adapter_missing: the provider %q has no adapter, so it cannot use a model connection", run.Provider)))
+	if run.Connection != "" && builtin && !ir.HasHarnessAdapter(run.Provider, agentRunHarnesses(ctx)) {
+		errs = append(errs, ir.NewValidationError(src.field("connection"), nil, adapterMissing(run.Provider)))
 	}
-	if levels, ok := agentRunCLIEffortLevels[run.Provider]; ok && builtin && run.Effort != "" && !slices.Contains(levels, run.Effort) {
-		errs = append(errs, ir.NewValidationError(src.field("effort"), nil,
-			fmt.Errorf("effort_unsupported: the provider %q accepts the effort levels %s", run.Provider, strings.Join(levels, ", "))))
+	if levels, ok := cliEffortLevels[run.Provider]; ok && builtin && run.Effort != "" && !slices.Contains(levels, run.Effort) {
+		errs = append(errs, ir.NewValidationError(src.field("effort"), nil, effortUnsupported(run.Provider, levels)))
 	}
 	return errs
 }
 
-// isAgentRunClaude reports whether the provider is the built-in CLI claude.
-func isAgentRunClaude(ctx stepBuildContext, provider string) bool {
-	return provider == claudeProvider && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, agentRunHarnesses(ctx))
+// isAgentRunClaude reports whether the provider is the built-in CLI claude
+// under the harnesses entries defs.
+func isAgentRunClaude(provider string, defs ir.HarnessDefinitions) bool {
+	return provider == claudeProvider && ir.IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
 }
 
 // agentRunHarnesses returns the harnesses entries of the DAG.

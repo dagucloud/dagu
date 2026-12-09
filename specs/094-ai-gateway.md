@@ -2,12 +2,71 @@
 
 ## Status
 
-Not implemented.
+Partly implemented, behind the `experimental_connections` switch of
+[Spec 107](107-connections.md#status).
 
-This spec describes planned behavior. No version of Dagu runs the gateway
-yet, as [Spec 093](093-model-connections.md#status) states for model
-connections. The points that are not decided are in
-[Open Items](#open-items).
+Implemented so far:
+
+- [Local Mode](#local-mode) for `chat.completion`. The process of a local
+  run is the gateway, and a chat step sends its requests to it in the
+  process, with no relay. The gateway serves the
+  [Allowed Requests](#allowed-requests) of `anthropic-messages`,
+  `openai-chat`, and `openai-responses`, with the `background` rule of
+  `POST /responses`, applies [Answers](#answers), the
+  [Failure Reasons](#failure-reasons) with their kinds, the defaults of
+  [Configuration](#configuration) as fixed limits: the stream limits
+  count every run of the process together, and each run, a child DAG run
+  in the process included, alone. The gateway's timeouts bound a chat
+  request, with no shorter timeout of the chat client,
+  [Stream, Cancel, and Backpressure](#stream-cancel-and-backpressure),
+  and writes the [Audit](#audit) line. A refusal, and an answer that
+  gives a reason, write one line to the step's stderr, and the step's
+  error names the connection and the reason.
+- [The RPC](#the-rpc) for `chat.completion` and for an attempt of
+  `claude`, `codex`, `opencode`, or `pi` in a `harness.run` step on a
+  worker. A step on a worker sends each model request over its own
+  `RelayModelRequest` stream to the gateway in the coordinator, which runs the
+  [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
+  seconds while the stream is open, and the same allowed requests,
+  answers, limits, masking, and audit line as the local mode. The stream
+  limits count the streams of each attempt and of the coordinator. A
+  refusal of an identity check writes an audit line too. The check-only
+  binding of a model connection names the protocols it serves, so the
+  step chooses one with no key and no base URL. The checks 5 and 7 take
+  the connection of each attempt of a `harness.run` step, its own, a
+  `fallback` entry's, or the `llm.connection` that it takes, in the
+  protocol that the CLI of that attempt chooses. When several steps have
+  the name, each one must choose that protocol. A run of a project
+  other than the default project is refused, as [Open Items](#open-items)
+  states.
+- [The Relay](#the-relay) for an attempt of `claude`, `codex`,
+  `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
+  secret, its checks and refusals, and its end with the attempt, in front
+  of the gateway of the local mode in a local run, and of the RPC on a
+  worker. An `agent.run` step of `claude` uses the same relay in a local
+  run.
+- [Version Check](#version-check): a worker reports the consumer `model`,
+  so a DAG that uses a model connection goes only to a worker of this
+  release. A worker under a coordinator without the RPC fails such a run
+  at admission with `relay_unavailable`, before any request. A child DAG that a worker
+  runs in its own process sends its requests with the attempt of the task
+  it runs in, and passes the check 4 when that DAG names it as written. A
+  worker reports `model.claude`, `model.codex`, `model.opencode`, and
+  `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
+  connection goes only to a worker that runs that adapter.
+- For the [Open Items](#open-items) entry of a `harness.run` step whose
+  `provider` is a reference: the DAG needs the consumer `model` when the
+  step would take `llm.connection`, and the step finds its connection at
+  set-up, after the reference resolves, where the checks of its CLI run.
+  On a worker, the check-only request of Spec 107
+  [Workers](107-connections.md#workers) answers the binding of that
+  connection, which the DAG does not declare, and the check 7 takes any
+  protocol that the connection serves.
+
+Not implemented yet: the `ai.relay` keys of
+[Configuration](#configuration), worker pools in the identity checks, and
+the gateway's use by `agent.run` on a worker. The points that are not
+decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
 Connections](093-model-connections.md), which defines the connections, the
@@ -222,9 +281,10 @@ adapter gives the CLI the relay address as its base URL.
   its own reason, a body that is not a JSON object, whose top-level object
   repeats a key, or that has a key equal to a key the rule reads only when
   letter case is ignored.
-- A `POST /responses` body with a top-level `background` of `true` gets
-  `request_not_allowed`. The provider would keep running and billing the
-  response after its stream ends.
+- A `POST /responses` body with a top-level `background` other than
+  `false` or `null` gets `request_not_allowed`. The provider would keep
+  running and billing the response after its stream ends, and a provider
+  may read a value that is not a boolean as `true`.
 - With a non-empty `allowed_models`, a `POST` body whose top-level `model`
   is not a string in the list, or that has a top-level `models` or
   `fallbacks` field, gets `model_not_allowed`. A `GET` of the models list
@@ -243,9 +303,14 @@ adapter gives the CLI the relay address as its base URL.
   [Binding](093-model-connections.md#binding) treats as secret becomes as
   many `*` as it has bytes, in the headers and in the body. This covers
   each value as sent and in every JSON-escaped form of it, such as one with
-  `\/` or `\uXXXX` escapes. Masking holds back a
-  streamed answer by at most the length of the longest masked form less
-  one byte.
+  `\/` or `\uXXXX` escapes. The part of a base URL past its origin is
+  masked, bare and inside a URL, except a path that a preset of Spec 093
+  [Presets](093-model-connections.md#presets) publishes as the path of
+  its default base URL, such as `/v1`: such a path is public for every
+  connection, whichever preset it uses. Paths compare without a trailing
+  slash. Masking holds back a streamed answer by at most the length of the
+  longest masked form less one byte, and an answer that breaks drops the
+  bytes it holds back.
 - The gateway follows no redirect. An answer with a status 3xx fails the
   request with `upstream_error`.
 - The gateway passes the status of every other answer unchanged. It
@@ -307,7 +372,7 @@ message RelayCancel {}
 
 message RelayServerMessage {
   oneof kind {
-    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayAccepted accepted = 1; // The checks 1 to 7 passed. It holds the limits
     RelayResponseHead head = 2;
     RelayBody body = 3;
     RelayError error = 4;       // A refusal, or a failed call
@@ -331,7 +396,9 @@ message RelayError {
   string message = 2; // No key, no header value
 }
 
-message RelayEnd {}
+message RelayEnd {
+  string reason = 1; // The reason that the provider's answer gives the attempt, or empty
+}
 ```
 
 The coordinator reports a refusal of the identity checks 1 to 3 as a gRPC
@@ -369,6 +436,9 @@ failure ends the call.
    Otherwise: `connection_forbidden`.
 6. The connection resolves in the run's project, and has the provider
    `model`. Otherwise: `connection_unknown`.
+   No base URL of it is local to the coordinator's host, by Spec 093
+   [Binding](093-model-connections.md#binding), whatever the worker
+   checked before. Otherwise: `connection_forbidden`.
 7. The protocol is the one that the step chose for the connection, by
    Spec 093
    [Choosing the Protocol](093-model-connections.md#choosing-the-protocol).
@@ -381,8 +451,9 @@ With `coordinator.worker_pools`, the call is a worker call of Spec 092
 too.
 
 While a stream is open, the coordinator runs the checks 1 to 3 again every
-10 seconds. A refusal cancels each stream of the attempt at once. A storage
-error cancels them after 3 failed checks in a row. A request on an ended
+10 seconds. A refusal of the lease or of the attempt cancels each stream
+of the attempt at once; a step with a final status ends its own stream. A
+storage error cancels them after 3 failed checks in a row. A request on an ended
 lease gets `connection_forbidden`. A stream whose answer has started ends
 early instead.
 
@@ -400,8 +471,10 @@ A local run uses the same keys.
 - The coordinator reads the whole request body before it calls the
   provider, so that it can send a `content-length`. A `content_length`
   over `max_request_bytes` gives `request_too_large` before the body is
-  read, and so does a body that grows past it. A body that arrives too
-  slowly gives `upstream_timeout`.
+  read, and so does a body that grows past it or past the
+  `content_length` that it declared. A body that arrives too slowly gives
+  `upstream_timeout`.
+- A stream that sends no open message within 10 seconds ends.
 - The request headers that the relay forwards have at most
   `max_header_bytes` bytes together. A larger set gives
   `request_too_large`.
@@ -490,10 +563,16 @@ Code repeats a 401 that lacks this header. See
   consumers of Spec 107 [Workers](107-connections.md#workers).
 - A DAG uses the consumer `model` when a step of it, or of a local DAG,
   uses a model connection by Spec 093 [Keys](093-model-connections.md#keys).
+- Each CLI adapter of Spec 093 has a consumer of its own, `model.<cli>`,
+  such as `model.claude`. A worker reports it when it runs that adapter. A
+  DAG uses it when an attempt of that CLI uses a model connection; an
+  attempt whose provider is a reference uses only `model`, and its
+  adapter is checked at set-up.
 - The coordinator dispatches such a DAG only to a worker that reports
-  `model`. A run that only other workers match waits or fails, saying the
-  matching workers must be upgraded, as Spec 107 states. A worker of an
-  older release never reports `model`, so it never gets such a run.
+  each consumer the DAG uses. A run that only other workers match waits
+  or fails, saying the matching workers must be upgraded, as Spec 107
+  states. A worker of an older release never reports a newer consumer, so
+  it never gets such a run.
 
 ### Local Mode
 
@@ -506,7 +585,10 @@ Code repeats a 401 that lacks this header. See
   [Identity Checks](#identity-checks) against the run it holds. The checks
   1 to 3 do not apply.
 - The allowed requests, the answers, the limits, and the audit line are
-  the same as on the coordinator.
+  the same as on the coordinator. `max_streams` bounds the open streams of
+  every run of the process together.
+- The gateway reads `allowed_models` from the connection record that the
+  run read at its start, so a change applies from the next run.
 - A process that cannot read the connection or decrypt its key fails the
   request with `connection_unavailable`.
 - The key is in the memory of the process of the run. An untrusted step is
@@ -536,6 +618,10 @@ always present, with 0 when there is no value.
 The line is a line of the process log, with the message
 "model relay request" and the attribute `action=model_relay_request`. It
 does not go to the audit store, which a coordinator often lacks.
+
+A request that the relay refuses itself, with `relay_unauthorized` or
+`host_not_allowed`, never reaches the gateway, and any process of the host
+can send one, so it gets no audit line, only the line of the step log.
 
 ### The Egress Proxy
 
@@ -659,8 +745,19 @@ The provider gets no request.
 
 ## Conformance
 
-No test exists yet. Each change that implements a part of this spec adds
-its tests here and updates [Status](#status).
+`conformance/spec094_ai_gateway` runs a `chat.completion` step that names
+a model connection in a local run against a fake provider. It asserts that
+the provider gets the key and that no answer, output, log, or file of the
+run holds it, that a model outside `allowed_models` fails the step with
+`model_not_allowed` and sends no request, and that a 401 fails the step
+with `key_rejected` and makes the connection `needs_reconnect`. It runs
+the same step on a worker with a Dagu home of its own, and asserts that
+the provider gets the key through the coordinator, that the run keeps the
+masked answer, and that no file of the worker or of the coordinator holds
+the key, and that a connection with a loopback base URL fails a run on a
+worker before any request. Each change
+that implements a part of this spec adds its tests here and updates
+[Status](#status).
 
 The tests run the Dagu binary against a fake provider, a local HTTP server
 that records each request and serves server-sent events, and a fake CLI
@@ -688,8 +785,11 @@ Each item has a default. The default applies until the owner decides.
 | The path `GET /responses/{id}`, which some OpenAI clients use | Not served |
 | One audit line for each request. The volume can be high | One line for each request. No sampling and no count |
 | Whether Claude Code needs `count_tokens` and `GET /v1/models` through the gateway | Both served |
+| The connection-warming probe `HEAD /api/hello` that the Claude Code documentation says it sends to its base URL | Refused with `path_not_allowed`, as any request outside the list, with its line in the step log |
 | A test of the real Claude Code with an API key, before its adapter lands. The measure below used a subscription token, which Spec 093 now forbids | The measure below |
 | A proxy between a worker and the coordinator that buffers or cuts a stream | The idle timeout and the cancel. A deployment with such a proxy tests it |
+| Which JSON-escaped forms of a secret [Answers](#answers) masks | The forms of a value in a JSON string, and in a JSON string inside another one |
+| Which part of a base URL past its origin masking treats as secret | The whole path, unless some preset publishes it as the path of its default base URL, compared without a trailing slash |
 
 ### Measured with Claude Code
 

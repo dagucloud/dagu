@@ -22,7 +22,9 @@ import (
 // once and has a webhook. After the first start with projects on, billing is
 // a project, invoices runs in place as billing's with its past run, and its
 // v2 webhook URL reaches it there with its v2 token, while the default
-// project no longer reaches it. The DAG file is not changed.
+// project no longer reaches it. The DAG file is not changed. It also proves
+// "`workspace` Labels After Migration": a default-project DAG labelled
+// billing afterwards does not load, and the error names the project.
 func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	t.Parallel()
 
@@ -76,6 +78,11 @@ func TestFirstStartMakesWorkspacesProjects(t *testing.T) {
 	data, err := os.ReadFile(invoices)
 	require.NoError(t, err)
 	require.Equal(t, invoicesSpec, string(data))
+
+	in.write(t, "dags/late.yaml", "labels:\n  - workspace: billing\nsteps:\n  - run: echo late\n")
+	late := in.run(true, nil, "start", "late")
+	require.NotEqual(t, 0, late.ExitCode())
+	requireOutput(t, late, `its workspace label names project "billing"`)
 }
 
 // migratedSettingsDAG is workspace billing's DAG on v2. Its step runs only
