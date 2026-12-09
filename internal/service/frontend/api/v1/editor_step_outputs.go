@@ -6,9 +6,11 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -130,7 +132,7 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 		masked := node.MaskedOutputs
 		if links[name] && !output.Truncated &&
 			(masked == nil || (!masked.AllPublished && !slices.Contains(masked.Published, name))) &&
-			!strings.Contains(output.Value, masking.DefaultMaskString) {
+			!strings.Contains(output.Value, masking.DefaultMaskString) && safeStepOutputURL(output.Value) {
 			output.Link = ptrOf(true)
 		}
 		outputs = append(outputs, output)
@@ -150,6 +152,29 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 		result.OutputVariable = &v
 	}
 	return result
+}
+
+// safeStepOutputURL refuses values that browsers could reinterpret as URLs,
+// and credentials, before publishing a link eligibility flag to API clients.
+func safeStepOutputURL(value string) bool {
+	if strings.Contains(value, "\\") || strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.User != nil || parsed.Hostname() == "" || parsed.Opaque != "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return false
+	}
+	// net/url permits a percent escape in RawQuery without validating it.
+	// Reject malformed escapes anywhere in the original value.
+	if _, err := url.PathUnescape(value); err != nil {
+		return false
+	}
+	return true
 }
 
 // outputVariableValue returns the value that ${NAME} gives for a step with

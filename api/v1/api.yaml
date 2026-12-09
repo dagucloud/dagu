@@ -21458,7 +21458,7 @@ components:
           type: string
         link:
           type: boolean
-          description: "True when the executed declaration opts into link display and the complete value is not known to be masked. Clients must still validate the URL."
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."

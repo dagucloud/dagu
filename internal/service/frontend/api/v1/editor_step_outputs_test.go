@@ -468,3 +468,41 @@ func TestStepOutputLinkFromRun(t *testing.T) {
 		assert.Nil(t, output.Link, output.Name)
 	}
 }
+
+func TestStepOutputURLSafety(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		value string
+		want  bool
+	}{
+		{"https://jobs.example.com/123", true},
+		{"http://example.com/a?x=1#part", true},
+		{"HTTPS://example.com", true},
+		{"", false},
+		{"/relative", false},
+		{"//example.com", false},
+		{"https:example.com", false},
+		{"https:///example.com", false},
+		{"javascript:alert(1)", false},
+		{"data:text/html,test", false},
+		{"file:///tmp/test", false},
+		{"https://user:pass@example.com", false},
+		{"https://@example.com", false},
+		{"https://example.com/?q=%ZZ", false},
+		{"https://example.com/has space", false},
+		{"https://example.com/\npath", false},
+		{"https://example.com\\path", false},
+		{"https://", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			assert.Equal(t, tc.want, safeStepOutputURL(tc.value))
+			node := stepOutputsNode("submit", "submit", map[string]any{"job": tc.value})
+			node.Step.Outputs = []ir.StepOutputDeclaration{
+				{Name: "job", Type: ir.StepDeclaredOutputTypeString, Display: "link"},
+			}
+			got := toStepOutputs(node)
+			require.Len(t, got.Outputs, 1)
+			assert.Equal(t, tc.want, got.Outputs[0].Link != nil && *got.Outputs[0].Link)
+		})
+	}
+}
