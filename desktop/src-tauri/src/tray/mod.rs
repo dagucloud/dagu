@@ -43,7 +43,7 @@ use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
 use crate::update::{self, Offer};
-use crate::window::{self, Locator, Report};
+use crate::window::{self, Locator};
 use icons::Icon;
 pub(crate) use port::listens;
 use status::{Control, Observation, View, Web};
@@ -105,7 +105,7 @@ struct Tray {
 struct OtherServer {
     url: String,
     pid: u32,
-    /// Its private discovery record, which it removes when it exits.
+    /// Its private discovery record, which it keeps while it serves.
     record: PathBuf,
 }
 
@@ -143,9 +143,9 @@ pub(crate) fn shown(app: &AppHandle) -> bool {
 }
 
 /// Shows that another Dagu, the process pid, serves the profile at url
-/// without the local socket, and offers it in the browser until the process
-/// ends or its discovery record, at record, goes (RFC 033 §Existing Dagu
-/// install).
+/// without the local socket, and offers it in the browser while its
+/// discovery record, at record, remains, until the process ends (RFC 033
+/// §Existing Dagu install).
 pub(crate) fn show_other_server(app: &AppHandle, url: String, pid: u32, record: PathBuf) {
     *app.state::<Tray>().other.lock().unwrap() = Some(OtherServer { url, pid, record });
     poll_now(app);
@@ -389,11 +389,16 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
             let mut other = tray.other.lock().unwrap();
             if other
                 .as_ref()
-                .is_some_and(|other| !other.record.exists() || !service::process_runs(other.pid))
+                .is_some_and(|other| !service::process_runs(other.pid))
             {
                 *other = None;
             }
-            other.as_ref().map(|other| other.url.clone())
+            // A server that has migrated its state removes its record while
+            // it opens its own listeners, then writes it again.
+            other
+                .as_ref()
+                .filter(|other| other.record.exists())
+                .map(|other| other.url.clone())
         };
         #[cfg(target_os = "macos")]
         recheck_approval(&tray.registration);
@@ -443,8 +448,7 @@ fn observe(
     // the profile while the host does not answer.
     let server = match &host {
         Ok(status) if matches!(status.state, State::Stopped | State::Failed) => None,
-        Ok(status) => locator.report().ok().or_else(|| migrating(locator, status)),
-        Err(_) => locator.report().ok(),
+        _ => locator.report().ok(),
     };
     let port = settings.as_ref().and_then(|settings| settings.port);
     let holder = match (&host, port) {
@@ -468,21 +472,6 @@ fn observe(
         view.paused = locator.scheduler_paused().ok();
     }
     view
-}
-
-/// Returns the report of the service that the host started, while it waits
-/// to migrate and has no discovery record yet.
-fn migrating(locator: &Locator, host: &service::Status) -> Option<Report> {
-    let health = locator
-        .service_health(host.instance_id.as_deref()?)
-        .ok()
-        .filter(|health| health.status.as_deref() == Some(status::MIGRATING))?;
-    Some(Report {
-        health,
-        url: host.url.clone(),
-        coordinator: None,
-        refused: None,
-    })
 }
 
 /// Shows view in the menu and the tooltip, when it changed.

@@ -7759,7 +7759,7 @@ export interface components {
          * @example 20240101_120000
          */
         DAGRunCreateId: string;
-        /** @description Response object for the health check endpoint */
+        /** @description Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them */
         HealthResponse: {
             /**
              * @description Overall health status of the server

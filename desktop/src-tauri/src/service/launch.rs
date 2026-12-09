@@ -289,10 +289,10 @@ pub(super) fn find_predecessor(paths: &Paths, wait: Duration) -> Option<Predeces
 }
 
 impl Predecessor {
-    /// Reports whether the host should still wait: the service runs and the
-    /// wait has time left. It removes the record of a service that no
-    /// longer runs.
-    pub(super) fn waits(&self) -> bool {
+    /// Reports whether the service still runs with its launch record, and so
+    /// may hold the profile lock, which it keeps until it exits. It removes
+    /// the record of a service that no longer runs.
+    pub(super) fn runs(&self) -> bool {
         if !self.record.exists() {
             return false;
         }
@@ -300,7 +300,17 @@ impl Predecessor {
             let _ = fs::remove_file(&self.record);
             return false;
         }
+        true
+    }
+
+    /// Reports whether the wait for the service has time left.
+    pub(super) fn waits(&self) -> bool {
         Instant::now() < self.deadline
+    }
+
+    /// Waits for the service again, until wait from now.
+    pub(super) fn wait_again(&mut self, wait: Duration) {
+        self.deadline = Instant::now() + wait;
     }
 }
 

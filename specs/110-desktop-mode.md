@@ -313,6 +313,13 @@ The start lock orders the starts, stops, and discovery of one profile.
   [discovery records](#discovery-records), and again at exit while it
   closes its listeners and removes its records. It holds it at no other
   time.
+- The listeners of the migration gate of a server whose state waits for a
+  [migration](#migration-wait) count as its listeners: the server frees
+  the start lock once the gate listens, its records are written, and a
+  process, itself or another it waits for, holds the migration lock, so
+  that a server that starts meanwhile cannot begin the migration. It takes
+  the start lock again to close the gate and remove the records, then
+  keeps it until its own listeners listen.
 - A socket server takes the start lock before the profile lock. Under the
   start lock, before it opens a listener, a server that takes the profile
   lock exits with code 1 and
@@ -708,7 +715,9 @@ Rules:
 
 ### Health
 
-`GET <api>/health` of every server of this version adds these fields:
+On the [local socket](#local-socket), `GET <api>/health` of every server of
+this version adds these fields. Over TCP, which may face a network, health
+needs no credential, so it answers as before this spec.
 
 | Field | Value |
 | --- | --- |
@@ -775,6 +784,9 @@ Rules:
 - A server writes its records once per start, with no heartbeat, and
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
+- A server whose state waits for a [migration](#migration-wait) writes
+  them also while its migration gate listens, without `coordinator`, and
+  removes them when the gate closes.
 - When it starts, a server removes the records in both folders that name
   its host and a process that no longer runs, and the shared records of
   other hosts whose process started more than 24 hours ago or that lack
@@ -885,7 +897,9 @@ open it, such as the migration of [Spec 102](102-projects.md):
 
 While it waits, it answers `GET <api>/health` on TCP and on the socket
 with `200`, and every other request with `503`, as the migration gate does
-before this spec:
+before this spec. On the socket, the answer adds the fields of
+[Health](#health) that the gate knows; over TCP it holds only `status` and
+`migration`:
 
 ```json
 {
@@ -1030,7 +1044,8 @@ On Windows:
   with the message
   `Run isolation unavailable`, and logs
   `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
-  Health reports `admission: closed`. The web UI and the API keep working.
+  Health on the socket reports `admission: closed`. The web UI and the API
+  keep working.
 
 Other operating systems run no such check.
 
@@ -1054,8 +1069,8 @@ Other operating systems run no such check.
 
 - A binary without the marker, a `start-all` without `--lifeline`, and a
   server without `server.local_socket` behave as before this spec, except
-  that every server of this version adds the [Health](#health) fields and
-  writes [Discovery Records](#discovery-records).
+  that every server of this version writes
+  [Discovery Records](#discovery-records).
 - Older versions ignore the markers, the settings file, the runtime
   folder, `web-servers/` in the data folder, and `store-id` in the users
   folder.
@@ -1129,7 +1144,7 @@ Other operating systems run no such check.
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |
-| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health reports why |
+| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health on the socket reports why |
 | `dagu upgrade` with an `install-owner` marker | Exits with code 1, changing nothing |
 
 ## Examples

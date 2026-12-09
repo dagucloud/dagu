@@ -749,8 +749,9 @@ instruction.
   service installer do not change.
 - `start-all` gains `--lifeline=stdin`, the profile lock and an optional
   socket listener; without them it behaves as today.
-- The health endpoint gains the instance ID, the profile ID and the
-  scheduler state. User records do not change.
+- On the local socket, the health endpoint gains the instance ID, the
+  profile ID and the scheduler state; over TCP it does not change. User
+  records do not change.
 - New-version servers write discovery records under `<data>/web-servers/`;
   older versions ignore them.
 - The UI and API see new install methods: `desktop`, `apt`, `dnf`,
