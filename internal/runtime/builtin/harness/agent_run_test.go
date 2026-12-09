@@ -4,452 +4,245 @@
 package harness
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"maps"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
-	goruntime "runtime"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-const streamSuccess = `{"type":"system","subtype":"init","model":"sonnet","mcp_servers":[]}
-not json at all
-{"type":"assistant","message":{"content":[{"type":"text","text":"x"},{"type":"tool_use","name":"Grep","id":"t1","input":{}},{"type":"tool_use","name":"mcp__docs__search","id":"t2","input":{}},{"type":"tool_use","name":"StructuredOutput","id":"t3","input":{}}]}}
-{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"done","structured_output":{"verdict":"accept"},"total_cost_usd":1.5,"modelUsage":{"sonnet":{"inputTokens":120,"outputTokens":30,"cacheReadInputTokens":5,"cacheCreationInputTokens":2,"costUSD":1.5}}}
-`
-
-func readStream(text string) *claudeStream {
-	stream := &claudeStream{}
-	_, _ = stream.Write([]byte(text))
-	stream.Flush()
-	return stream
-}
-
-func TestClaudeStreamReadsTheExampleOfTheSpec(t *testing.T) {
-	t.Parallel()
-
-	stream := readStream(streamSuccess)
-	assert.Equal(t, []string{"search", "docs_search"}, stream.toolCalls, "StructuredOutput is not a call")
-	require.NotNil(t, stream.result)
-	assert.JSONEq(t, `{"verdict":"accept"}`, string(stream.result.StructuredOutput))
-
-	outcome := classifyClaude(0, stream)
-	assert.Equal(t, ir.AgentKindOK, outcome.kind)
-}
-
-func TestClaudeStreamReadsLinesAcrossWrites(t *testing.T) {
-	t.Parallel()
-
-	stream := &claudeStream{}
-	for _, chunk := range []string{`{"type":"result","sub`, `type":"success","is_error":false}`, "\n"} {
-		_, _ = stream.Write([]byte(chunk))
-	}
-	require.NotNil(t, stream.result)
-	assert.Equal(t, "success", stream.result.Subtype)
-
-	// A last line with no line end is read when the stream ends.
-	stream = readStream(`{"type":"result","subtype":"success","is_error":false}`)
-	require.NotNil(t, stream.result)
-}
-
-// A CLI that writes no line end cannot fill the memory of the worker: a line
-// over the limit is dropped, and the next line is read.
-func TestClaudeStreamDropsALineOverTheLimit(t *testing.T) {
-	t.Parallel()
-
-	stream := &claudeStream{}
-	_, _ = stream.Write(bytes.Repeat([]byte("a"), maxStreamLine/2))
-	_, _ = stream.Write(bytes.Repeat([]byte("a"), maxStreamLine/2+1))
-	assert.Empty(t, stream.partial, "the stream keeps no byte of the long line")
-	_, _ = stream.Write([]byte("end of the long line\n" + `{"type":"result","subtype":"success","is_error":false}` + "\n"))
-	require.NotNil(t, stream.result)
-	assert.Equal(t, "success", stream.result.Subtype)
-}
-
-func TestClaudeFailureKinds(t *testing.T) {
-	t.Parallel()
-
-	result := func(fields string) string {
-		return `{"type":"result","is_error":true,` + fields + `}` + "\n"
-	}
-	assistant := func(errorName string) string {
-		return `{"type":"assistant","error":"` + errorName + `","message":{"content":[]}}` + "\n"
-	}
-	for name, tc := range map[string]struct {
-		stream string
-		exit   int
-		kind   ir.AgentFailureKind
-		reason string
-	}{
-		"ok":                      {`{"type":"result","subtype":"success","is_error":false,"result":"x"}`, 0, ir.AgentKindOK, ""},
-		"auth by assistant error": {assistant("authentication_failed") + result(`"subtype":"success","result":"x"`), 1, ir.AgentKindAuthRequired, ""},
-		"auth by status":          {result(`"subtype":"error_during_execution","api_error_status":401`), 1, ir.AgentKindAuthRequired, ""},
-		"rate limit by assistant": {assistant("rate_limit") + result(`"subtype":"success","result":"x"`), 1, ir.AgentKindRateLimited, ""},
-		"rate limit by status":    {result(`"subtype":"error_during_execution","api_error_status":429`), 1, ir.AgentKindRateLimited, ""},
-		"auth by text":            {result(`"subtype":"success","result":"Please run /login"`), 1, ir.AgentKindAuthRequired, ""},
-		"rate limit by text":      {result(`"subtype":"success","result":"You've hit your session limit"`), 1, ir.AgentKindRateLimited, ""},
-		"text with a structured field": {
-			// The text test is a fallback: a structured error that is not auth or
-			// rate limit wins over the words of the result.
-			assistant("server_error") + result(`"subtype":"error_during_execution","result":"Please run /login"`), 1, ir.AgentKindError, "error_during_execution",
-		},
-		"max turns":         {result(`"subtype":"error_max_turns"`), 1, ir.AgentKindError, "max_tool_iterations"},
-		"max budget":        {result(`"subtype":"error_max_budget_usd"`), 1, ir.AgentKindError, "error_max_budget_usd"},
-		"structured retry":  {result(`"subtype":"error_max_structured_output_retries"`), 1, ir.AgentKindError, "schema_mismatch"},
-		"during execution":  {result(`"subtype":"error_during_execution"`), 1, ir.AgentKindError, "error_during_execution"},
-		"no result":         {`{"type":"system","subtype":"init"}`, 0, ir.AgentKindError, "no_result"},
-		"no result, exit":   {"", 3, ir.AgentKindError, "exit"},
-		"success but exit":  {`{"type":"result","subtype":"success","is_error":false}`, 2, ir.AgentKindError, "exit"},
-		"retry events only": {`{"type":"system","subtype":"api_retry","error":"rate_limit"}` + "\n" + `{"type":"result","subtype":"success","is_error":false}`, 0, ir.AgentKindOK, ""},
-	} {
-		outcome := classifyClaude(tc.exit, readStream(tc.stream))
-		assert.Equal(t, tc.kind, outcome.kind, name)
-		if tc.reason != "" {
-			assert.Equal(t, tc.reason, outcome.reason, name)
-		}
-	}
-}
-
-// fakeAgentClaude is a script that stands for the claude CLI. It records its argv,
-// and prints the file stream.<n> of its directory, where n is the number of the
-// call, or the last file when there are fewer. It exits with the code in the
-// file exit.<n>, or 0. It keeps a copy of the MCP config (mcp.<n>.json, with its
-// mode in mcp.<n>.mode) and a copy of the directory of --add-dir (adddir.<n>),
-// because Dagu deletes them at the end of the attempt. The config appears under its
-// name in one step, with its mode already written. It waits for the file
-// go.<n> when the file wait.<n> exists, and it writes the file stderr.<n> to its
-// stderr.
-const fakeAgentClaude = `#!/bin/sh
-dir="$FAKE_CLAUDE_DIR"
-n=$(($(cat "$dir/count" 2>/dev/null || echo 0) + 1))
-echo "$n" > "$dir/count"
-: > "$dir/argv.$n"
-env > "$dir/env.$n"
-for a in "$@"; do printf '%s\n' "$a" >> "$dir/argv.$n"; done
-previous=""
-for a in "$@"; do
-  if [ "$previous" = "--mcp-config" ] && [ -f "$a" ]; then
-    ls -ln "$a" | cut -c1-10 > "$dir/mcp.$n.mode"
-    cp "$a" "$dir/mcp.$n.part" && mv "$dir/mcp.$n.part" "$dir/mcp.$n.json"
-  fi
-  if [ "$previous" = "--add-dir" ]; then
-    cp -R "$a" "$dir/adddir.$n"
-  fi
-  previous="$a"
-done
-if [ -f "$dir/wait.$n" ]; then
-  i=0
-  while [ ! -f "$dir/go.$n" ] && [ "$i" -lt 1200 ]; do sleep 0.05; i=$((i+1)); done
-fi
-[ -f "$dir/stderr.$n" ] && cat "$dir/stderr.$n" >&2
-f="$dir/stream.$n"
-[ -f "$f" ] || f=$(ls "$dir"/stream.* | sort | tail -n 1)
-cat "$f"
-code=0
-[ -f "$dir/exit.$n" ] && code=$(cat "$dir/exit.$n")
-exit "$code"
-`
-
-type fakeClaudeRun struct {
-	dir    string
-	stdout bytes.Buffer
-	stderr bytes.Buffer
-	exec   executor.Executor
-	agent  *agentHarness
-	run    func() error
-	// wrap changes the context of the run. A test of the gateway uses it.
-	wrap func(context.Context) context.Context
-}
-
-// sharedFakeClaude is the one copy of the script of the fake claude that the
-// parallel tests of the package link to. A test that wrote the script itself
-// could start it while the file was still open for writing in a process that a
-// parallel test had forked, and the start failed with "text file busy".
-var sharedFakeClaude struct {
-	sync.Mutex
-	users int
-	dir   string
-}
-
-// acquireFakeClaude returns the path of the shared script. The last test that
-// uses it deletes it.
-func acquireFakeClaude(t *testing.T) string {
-	t.Helper()
-	shared := &sharedFakeClaude
-	shared.Lock()
-	defer shared.Unlock()
-	if shared.users == 0 {
-		dir, err := os.MkdirTemp("", "dagu-fake-claude-*")
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "claude"), []byte(fakeAgentClaude), 0o755))
-		shared.dir = dir
-	}
-	shared.users++
-	t.Cleanup(func() {
-		shared.Lock()
-		defer shared.Unlock()
-		shared.users--
-		if shared.users == 0 {
-			_ = os.RemoveAll(shared.dir)
-		}
-	})
-	return filepath.Join(shared.dir, "claude")
-}
-
-func newFakeClaudeRun(t *testing.T, run ir.AgentRun, schema map[string]any, streams ...string) *fakeClaudeRun {
-	t.Helper()
-	return newFakeClaudeRunWith(t, nil, run, schema, streams...)
-}
-
-// newFakeClaudeRunWith adds context options to the context of the run.
-func newFakeClaudeRunWith(t *testing.T, opts []runtime.ContextOption, run ir.AgentRun, schema map[string]any, streams ...string) *fakeClaudeRun {
-	t.Helper()
-	return newFakeClaudeRunConfig(t, opts, nil, run, schema, streams...)
-}
-
-// newFakeClaudeRunConfig adds keys to the harness config of the step.
-func newFakeClaudeRunConfig(t *testing.T, opts []runtime.ContextOption, extra map[string]any, run ir.AgentRun, schema map[string]any, streams ...string) *fakeClaudeRun {
-	t.Helper()
-	if goruntime.GOOS == "windows" {
-		t.Skip("the fake claude is a shell script")
-	}
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	require.NoError(t, os.MkdirAll(bin, 0o755))
-	require.NoError(t, os.Symlink(acquireFakeClaude(t), filepath.Join(bin, "claude")))
-	for i, stream := range streams {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, fmt.Sprintf("stream.%d", i+1)), []byte(stream), 0o600))
-	}
-
-	if run.CLI == nil {
-		run.CLI = &ir.AgentCLIConfig{}
-	}
+// agentRunStep is an agent.run step of claude on the model connection
+// anthropic-main, as the loader compiles it.
+func agentRunStep(run ir.AgentRun) ir.Step {
 	run.Provider = "claude"
-	logPath := filepath.Join(dir, "step.out")
-	config := map[string]any{"provider": "claude", "model": "sonnet"}
-	maps.Copy(config, extra)
-	step := ir.Step{
-		Name:         "review",
-		AgentRun:     &run,
-		OutputSchema: schema,
-		ExecutorConfig: ir.ExecutorConfig{
-			Type:   "harness",
-			Config: config,
-		},
+	config := map[string]any{"provider": "claude"}
+	if run.Connection != "" {
+		config["connection"], config["model"] = run.Connection, run.Model
 	}
-	dag := &ir.DAG{Name: "agent-run", WorkingDir: dir, LocalDAGs: bridgeLocalDAGs()}
-	ctx := newHarnessTestContextWith(t, dag, step, opts,
-		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"FAKE_CLAUDE_DIR="+dir,
-		runenv.EnvKeyDAGRunStepStdoutFile+"="+logPath,
-		"PATCH=p-1",
-	)
-	exec, err := newHarness(ctx, step)
-	require.NoError(t, err)
-	agent, ok := exec.(*agentHarness)
-	require.True(t, ok)
-	result := &fakeClaudeRun{dir: dir, exec: exec, agent: agent}
-	exec.SetStdout(&result.stdout)
-	exec.SetStderr(&result.stderr)
-	t.Cleanup(func() { _ = os.Remove(logPath) })
-	result.run = func() error {
-		runCtx := ctx
-		if result.wrap != nil {
-			runCtx = result.wrap(ctx)
-		}
-		return exec.Run(runCtx)
+	return ir.Step{
+		Name:           "review",
+		Untrusted:      true,
+		AgentRun:       &run,
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
 	}
-	return result
 }
 
-func (f *fakeClaudeRun) argv(t *testing.T, n int) []string {
+// newAgentRun prepares an agent.run step of the fake claude with run, in a
+// run with opts.
+func newAgentRun(t *testing.T, run ir.AgentRun, allowedModels []string, opts ...runtime.ContextOption) *cliRun {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(f.dir, fmt.Sprintf("argv.%d", n)))
+	cli, err := setUpStep(t, "claude", agentRunStep(run), allowedModels, opts...)
 	require.NoError(t, err)
-	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	return cli
 }
 
-func closedSchema() map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties":           map[string]any{"verdict": map[string]any{"type": "string"}},
-		"required":             []any{"verdict"},
-	}
+// finish makes the fake CLI print stream and exit with code.
+func (r *cliRun) finish(t *testing.T, stream, code string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(r.out, "stream"), []byte(stream), 0o600))
+	r.exit(t, code)
 }
 
-// The step passes --effort after --model. A value that a reference gave and that
-// is not one of the five levels fails the attempt before the CLI starts.
-func TestAgentRunCLIEffort(t *testing.T) {
+// An attempt runs claude with the flags of Spec 091 on the relay of its
+// attempt. The text of the result is the stdout of the step, the stream goes
+// to the file next to the stdout log with the relay secret masked, and the
+// step publishes the normalized tool calls.
+func TestAgentRunClaude(t *testing.T) {
 	t.Parallel()
+	turns := 3
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	run := newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Effort: "high",
+		Prompt: "Review ${PATCH}.", System: "Be brief.", MaxToolIterations: &turns,
+	}, nil, runtime.WithEnvVars("PATCH=42"))
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
+	env, done := run.start(t, run.ctx)
 
-	run := newFakeClaudeRunConfig(t, nil, map[string]any{"effort": "xhigh"}, ir.AgentRun{Prompt: "x"}, closedSchema(), streamSuccess)
-	require.NoError(t, run.run())
-	args := run.argv(t, 1)
-	i := slicesIndex(args, "--model")
-	assert.Equal(t, []string{"--model", "sonnet", "--effort", "xhigh"}, args[i:i+4])
-
-	for _, value := range []string{"extreme", "", "High"} {
-		bad := newFakeClaudeRunConfig(t, nil, map[string]any{"effort": value}, ir.AgentRun{Prompt: "x"}, closedSchema(), streamSuccess)
-		err := bad.run()
-		agentErr, ok := executor.AsAgentError(err)
-		require.True(t, ok, "%q: %v", value, err)
-		assert.Equal(t, ir.AgentKindError, agentErr.Kind)
-		assert.Equal(t, "effort_invalid", agentErr.Reason)
-		assert.Contains(t, err.Error(), "low, medium, high, xhigh, max")
-		_, statErr := os.Stat(filepath.Join(bad.dir, "argv.1"))
-		assert.True(t, os.IsNotExist(statErr), "the CLI does not start")
-	}
-}
-
-func TestAgentRunCLISuccess(t *testing.T) {
-	t.Parallel()
-
-	turns := 5
-	run := newFakeClaudeRun(t, ir.AgentRun{
-		Prompt:            "Review ${PATCH}.",
-		System:            "Be brief.",
-		MaxToolIterations: &turns,
-		CLI:               &ir.AgentCLIConfig{Builtin: &ir.BuiltinTools{Read: true}},
-	}, closedSchema(), streamSuccess)
-
-	require.NoError(t, run.run())
-	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
-	assert.Equal(t, map[string]any{"tool_calls": []string{"search", "docs_search"}}, run.agent.GetOutputs())
-	assert.Equal(t, 0, run.agent.ExitCode())
-
-	args := run.argv(t, 1)
-	assert.Equal(t, "-p", args[0])
-	assert.Equal(t, "Review p-1.", args[1], "the prompt resolves value references")
-	assert.Contains(t, args, "--permission-mode")
-	assert.Equal(t, "dontAsk", args[slicesIndex(args, "--permission-mode")+1], "the permission mode is fixed")
-	assert.Equal(t, "sonnet", args[slicesIndex(args, "--model")+1])
-	assert.Equal(t, "Be brief.", args[slicesIndex(args, "--append-system-prompt")+1])
-	assert.Equal(t, "Read", args[slicesIndex(args, "--tools")+1])
-	assert.Equal(t, "5", args[slicesIndex(args, "--max-turns")+1])
-	assert.JSONEq(t, `{"additionalProperties":false,"properties":{"verdict":{"type":"string"}},"required":["verdict"],"type":"object"}`,
-		args[slicesIndex(args, "--json-schema")+1])
-	assert.Contains(t, args, "--strict-mcp-config")
-	assert.NotContains(t, args, "--bare")
-
-	// The MCP config file does not outlive the attempt.
-	config := args[slicesIndex(args, "--mcp-config")+1]
-	_, err := os.Stat(config)
-	assert.True(t, os.IsNotExist(err), "the MCP config is deleted at the end of the attempt")
-	assert.JSONEq(t, `{"mcpServers":{}}`, run.file(t, "mcp.1.json"), "a step with no MCP server gives the CLI no server")
-
-	// The raw stream is next to the stdout log.
-	data, err := os.ReadFile(filepath.Join(run.dir, "step.out"+ir.AgentStreamSuffix))
+	secret := env["ANTHROPIC_API_KEY"]
+	assert.Len(t, secret, 43, "the relay secret")
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	require.Len(t, args, 23)
+	mcpConfig := args[18]
+	assert.Equal(t, []string{
+		"-p", "Review 42.",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--effort", "high",
+		"--append-system-prompt", "Be brief.",
+		"--tools", "",
+		"--strict-mcp-config", "--mcp-config", mcpConfig,
+		"--max-turns", "3",
+		"--setting-sources", "user",
+	}, args)
+	data, err := os.ReadFile(mcpConfig)
 	require.NoError(t, err)
-	assert.Equal(t, streamSuccess, string(data))
+	assert.JSONEq(t, `{"mcpServers":{}}`, string(data))
+
+	resp := message(t, env, "claude-sonnet-4-6")
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
+
+	run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
+not json
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"mcp__dagu__lookup"},{"type":"tool_use","name":"`+secret+`"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, "Looks good.\n", run.stdout.String())
+	assert.Equal(t, 0, run.exec.(executor.ExitCoder).ExitCode())
+	outputs := run.exec.(executor.OutputsProvider).GetOutputs()
+	require.Len(t, outputs["tool_calls"], 3)
+	assert.Equal(t, []string{"shell", "lookup"}, outputs["tool_calls"].([]string)[:2])
+	assert.NotContains(t, outputs["tool_calls"].([]string)[2], secret, "a tool name holds no relay secret")
+	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+
+	stream, err := os.ReadFile(stdoutLog + ".stream.jsonl")
+	require.NoError(t, err)
+	assert.Contains(t, string(stream), `"result":"Looks good."`)
+	assert.True(t, strings.HasSuffix(string(stream), "\n"), "the stream of the attempt ends its last line")
+	assert.NotContains(t, string(stream), secret)
 }
 
-func slicesIndex(args []string, want string) int {
-	for i, arg := range args {
-		if arg == want {
-			return i
-		}
-	}
-	return -1
-}
-
-// A text step writes the field result to stdout and reads no JSON from it.
-func TestAgentRunCLITextResult(t *testing.T) {
+// A failed attempt fails the step with the exit code of its kind, writes the
+// kind to the step log, and publishes nothing. A failure of a model request
+// names the connection, and the gateway's reason and kind replace those of
+// the CLI (Spec 091, "Failure kinds"; Spec 094, "Failure Reasons").
+func TestAgentRunClaudeFailure(t *testing.T) {
 	t.Parallel()
-
-	run := newFakeClaudeRun(t, ir.AgentRun{Prompt: "Say hi."}, nil,
-		`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"{\"verdict\":\"accept\"}"}`+"\n")
-	require.NoError(t, run.run())
-	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
-	assert.Equal(t, map[string]any{"tool_calls": []string{}}, run.agent.GetOutputs())
-}
-
-// The typed result comes from structured_output only. A missing value, a
-// duplicate field and an unknown field each fail with their reason.
-func TestAgentRunCLITypedResultFailures(t *testing.T) {
-	t.Parallel()
-
 	for name, tc := range map[string]struct {
-		result string
-		reason string
+		stream, exit string
+		// model is the model of a request through the relay, if any, and
+		// status the status of the provider's answer to it.
+		model    string
+		status   int
+		kind     executor.AgentFailureKind
+		reason   string
+		exitCode int
+		want     string
 	}{
-		"missing":   {`{"type":"result","subtype":"success","is_error":false,"result":"{\"verdict\":\"accept\"}"}`, "no_result"},
-		"duplicate": {`{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"a","verdict":"b"}}`, "invalid_json"},
-		"unknown":   {`{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"a","extra":1}}`, "schema_mismatch"},
-		"retries":   {`{"type":"result","subtype":"error_max_structured_output_retries","is_error":true}`, "schema_mismatch"},
+		"auth_required": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":401,"result":"Invalid API key"}`, exit: "1",
+			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+		},
+		"rate_limited": {
+			stream: `{"type":"assistant","error":"rate_limit","message":{"content":[]}}` + "\n" + `{"type":"result","subtype":"success","is_error":true}`, exit: "1",
+			kind: executor.AgentKindRateLimited, reason: "rate_limited", exitCode: 75,
+		},
+		"no result": {
+			exit: "3", kind: executor.AgentKindError, reason: "exit", exitCode: 3,
+		},
+		"model not allowed": {
+			stream: `{"type":"result","subtype":"success","is_error":true,"api_error_status":400}`, exit: "1", model: "claude-opus-4-6",
+			kind: executor.AgentKindError, reason: "model_not_allowed", exitCode: 1,
+			want: `connection "anthropic-main": model_not_allowed: model "claude-opus-4-6" is not in allowed_models`,
+		},
+		"key rejected and no result": {
+			exit: "1", model: "claude-sonnet-4-6", status: http.StatusUnauthorized,
+			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			want: `connection "anthropic-main": key_rejected`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-
-			exit := 0
-			if name == "retries" {
-				exit = 1
+			run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."},
+				[]string{"claude-sonnet-4-6"})
+			run.status.Store(int32(tc.status))
+			env, done := run.start(t, run.ctx)
+			if tc.model != "" {
+				resp := message(t, env, tc.model)
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
 			}
-			run := newFakeClaudeRun(t, ir.AgentRun{Prompt: "x"}, closedSchema(), tc.result+"\n")
-			require.NoError(t, os.WriteFile(filepath.Join(run.dir, "exit.1"), []byte(fmt.Sprint(exit)), 0o600))
+			run.finish(t, tc.stream, tc.exit)
 
-			err := run.run()
-			agentErr, ok := executor.AsAgentError(err)
-			require.True(t, ok, "%v", err)
-			assert.Equal(t, ir.AgentKindError, agentErr.Kind)
-			assert.Equal(t, tc.reason, agentErr.Reason)
-			assert.Empty(t, run.stdout.String())
-			assert.Nil(t, run.agent.GetOutputs())
-		})
-	}
-}
-
-func TestAgentRunCLIFailureKinds(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		stream string
-		exit   int
-		kind   ir.AgentFailureKind
-		code   int
-	}{
-		"auth":  {`{"type":"assistant","error":"authentication_failed","message":{"content":[]}}` + "\n" + `{"type":"result","subtype":"success","is_error":true,"result":"Please run /login"}` + "\n", 1, ir.AgentKindAuthRequired, 77},
-		"rate":  {`{"type":"assistant","error":"rate_limit","message":{"content":[]}}` + "\n" + `{"type":"result","subtype":"success","is_error":true,"result":"limit"}` + "\n", 1, ir.AgentKindRateLimited, 75},
-		"error": {`{"type":"result","subtype":"error_during_execution","is_error":true}` + "\n", 4, ir.AgentKindError, 4},
-		"crash": {"", 9, ir.AgentKindError, 9},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			run := newFakeClaudeRun(t, ir.AgentRun{Prompt: "x"}, nil, tc.stream)
-			require.NoError(t, os.WriteFile(filepath.Join(run.dir, "exit.1"), []byte(fmt.Sprint(tc.exit)), 0o600))
-
-			err := run.run()
+			err := <-done
 			agentErr, ok := executor.AsAgentError(err)
 			require.True(t, ok, "%v", err)
 			assert.Equal(t, tc.kind, agentErr.Kind)
-			assert.Equal(t, tc.code, agentErr.ExitCode())
-			assert.Equal(t, tc.code, run.agent.ExitCode())
-			assert.Equal(t, "agent: attempt ended "+string(tc.kind)+"\n", run.stderr.String())
-			assert.Nil(t, run.agent.GetOutputs())
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Equal(t, tc.exitCode, run.exec.(executor.ExitCoder).ExitCode())
+			assert.ErrorContains(t, err, tc.want)
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended "+string(tc.kind)+"\n")
+			assert.Empty(t, run.stdout.String())
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
 		})
 	}
 }
 
-// A rate limit fails the step at once with the code 75. A retry_policy retries it.
-func TestAgentRunCLIRateLimitFailsWithoutWait(t *testing.T) {
-	t.Parallel()
+// workerLogs stands in for the log stream of a run on a worker to its
+// coordinator.
+type workerLogs struct{}
 
-	run := newFakeClaudeRun(t, ir.AgentRun{Prompt: "x"}, nil,
-		`{"type":"assistant","error":"rate_limit","message":{"content":[]}}`+"\n"+`{"type":"result","subtype":"success","is_error":true,"result":"limit"}`+"\n")
-	require.NoError(t, os.WriteFile(filepath.Join(run.dir, "exit.1"), []byte("1"), 0o600))
-	require.Error(t, run.run())
-	_, err := os.Stat(filepath.Join(run.dir, "argv.2"))
-	assert.True(t, os.IsNotExist(err), "claude ran once")
+func (workerLogs) NewStepWriter(context.Context, string, int) io.WriteCloser {
+	return nopWriteCloser{io.Discard}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// An agent.run step fails before its CLI starts on a worker, whatever the
+// worker's ID, since a later version runs it on an agent worker; without a
+// model connection, since it never uses the CLI's own sign-in; and when its
+// resolved prompt or system text holds a secret of the run, since the
+// arguments of the CLI hold no secret (Spec 091).
+func TestAgentRunClaudeRefused(t *testing.T) {
+	t.Parallel()
+	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review ${PATCH}."})
+	_, err := setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}))
+	require.ErrorIs(t, err, errAgentRunOnWorker)
+
+	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil)
+	require.ErrorContains(t, err, `step "review": connection_required`)
+
+	run, err := setUpStep(t, "claude", step, nil, runtime.WithEnvVars("PATCH=1 s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: the prompt holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// The system text passes as written, its white space included.
+func TestClaudeArgsSystem(t *testing.T) {
+	t.Parallel()
+	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcpConfig: "/tmp/mcp.json"}.args()
+	i := slices.Index(args, "--append-system-prompt")
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, " Be brief.\n\n", args[i+1])
+}
+
+// Each attempt's stream ends with a line end in the stream file, and the
+// line end that Dagu adds passes through the masker, so it completes no
+// secret that ends with one.
+func TestSaveStream(t *testing.T) {
+	t.Parallel()
+	stdoutLog := filepath.Join(t.TempDir(), "review.out")
+	masker := masking.NewValueMasker([]string{"s3cr3t\n"})
+	for _, stream := range []string{"{\"type\":\"system\"}\nlast s3cr3t", "{\"type\":\"result\"}\n"} {
+		spool, err := os.CreateTemp(t.TempDir(), "spool")
+		require.NoError(t, err)
+		_, err = spool.WriteString(stream)
+		require.NoError(t, err)
+		require.NoError(t, saveStream(context.Background(), stdoutLog, spool, masker))
+		_ = spool.Close()
+	}
+	data, err := os.ReadFile(stdoutLog + agentStreamSuffix)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "s3cr3t")
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	require.Len(t, lines, 3, "%q", data)
+	assert.Equal(t, `{"type":"result"}`, lines[2], "the next attempt starts a new record")
 }

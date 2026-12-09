@@ -838,7 +838,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectID, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
@@ -846,7 +846,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
 			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
-			incidentservice.WithProject(projectName),
+			incidentservice.WithProject(projectID, projectName),
 		)
 	}
 
@@ -860,7 +860,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
+		incidentSvc = newIncidentService(stores.Incident, "", project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -1159,7 +1159,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsyn
 	}
 
 	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	var opts []gitsync.ServiceOption
+	opts := []gitsync.ServiceOption{gitsync.WithA2ADir(cfg.Paths.A2ADir)}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
@@ -1367,6 +1367,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 
 	srv.setupSSERoute(ctx, r, apiV1BasePath)
 	srv.setupMCPRoute(ctx, r)
+	srv.setupA2ARoute(r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
 	handler := http.Handler(r)

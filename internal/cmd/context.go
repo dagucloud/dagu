@@ -475,8 +475,11 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		})
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
-	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
-		projectManagerOptions(cfg, addressed)...)
+	managerOpts, err := projectManagerOptions(cfg, addressed)
+	if err != nil {
+		return nil, err
+	}
+	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg, managerOpts...)
 
 	// Initialize license manager for server commands
 	var licMgr *license.Manager
@@ -963,6 +966,18 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		return runFunc(ctx, args)
 	}
 
+	return cmd
+}
+
+// newCommandGroup returns cmd, a group of subcommands, which run without
+// one prints its help. It takes the base flags and reads no configuration
+// or state, so printing help never migrates state.
+func newCommandGroup(cmd *cobra.Command) *cobra.Command {
+	initFlags(cmd)
+	cmd.SilenceUsage = true
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmd.Help()
+	}
 	return cmd
 }
 

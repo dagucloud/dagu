@@ -34,8 +34,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	runtestutil "github.com/dagucloud/dagu/v2/internal/testutil"
@@ -493,35 +495,90 @@ func TestResolveConnectionTokenLeaseWithoutClaimToken(t *testing.T) {
 	assert.Equal(t, "at-1", resp.GetAccessToken())
 }
 
-// A request names no project, so the run of a lease that names one, also a
-// library run of the default project, is refused with the reason. Only the
-// worker the attempt was dispatched to learns the reason.
+// oneProject serves the stores of one registered project.
+type oneProject struct {
+	scope  dispatch.ProjectScope
+	stores *coordinator.ProjectStores
+}
+
+func (p oneProject) Stores(_ context.Context, scope dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
+	if scope != p.scope {
+		return nil, errors.New("project is not registered")
+	}
+	return p.stores, nil
+}
+
+func (p oneProject) Projects() []dispatch.ProjectScope { return []dispatch.ProjectScope{p.scope} }
+
+// While projects are on, a run on a worker resolves the connections of the
+// project its lease names, whatever its DAG's workspace label, and a
+// missing connection's error names the project.
 func TestResolveConnectionTokenProjectRun(t *testing.T) {
 	t.Parallel()
-	run := newConnectionRun(t)
-	now := time.Now().UTC()
-	require.NoError(t, run.leases.Upsert(context.Background(), dispatch.DAGRunLease{
-		AttemptKey: "library-key", AttemptID: run.attemptID, WorkerID: "worker-1",
-		DAGRun:     ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
-		Root:       ir.DAGRunRef{Name: "mail-dag", ID: "run-1"},
-		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
-		Project: dispatch.ProjectScope{Library: true},
-	}))
+	ctx := context.Background()
+	data := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{DataDir: data, DAGsDir: filepath.Join(data, "dags")}}
+	weather, err := projectregistry.New(data).Create(ctx, project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	conns, err := file.NewServerStores(cfg).ConnectionStore()
+	require.NoError(t, err)
+	_, err = conns.Create(ctx, &connection.Connection{
+		Workspace: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
+		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "mail", Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
 
-	resolve := func(claimToken string) error {
-		_, err := run.handler.ResolveConnectionToken(context.Background(), &coordinatorv1.ResolveConnectionTokenRequest{
-			WorkerId: "worker-1", AttemptKey: "library-key", AttemptId: run.attemptID, ClaimToken: claimToken, Connection: "work",
+	dag := &ir.DAG{
+		Name:        "mail-dag",
+		Labels:      ir.NewLabels([]string{"workspace=ops", "workspace=sales"}),
+		Connections: []ir.ConnectionRef{{Name: "work", Servers: []string{"mail"}}, {Name: "missing"}},
+	}
+	newRepo := func() *persis.DAGRunRepository {
+		return runtestutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	}
+	repo := newRepo()
+	now := time.Now().UTC()
+	attempt, err := repo.CreateAttempt(ctx, dag, now, "run-1", persis.DAGRunCreateAttemptOptions{AttemptID: "attempt-1"})
+	require.NoError(t, err)
+	attemptKey := ir.GenerateAttemptKey(dag.Name, "run-1", dag.Name, "run-1", attempt.ID())
+	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), AttemptKey: attemptKey, Status: ir.Running,
+	}))
+	tokens, err := broker.New(broker.Config{Store: conns, Locks: file.NewServerStores(cfg).ConnectionLocks()})
+	require.NoError(t, err)
+	scope := dispatch.ProjectScope{ID: weather.ID}
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1",
+		DAGRun:     ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		Root:       ir.DAGRunRef{Name: dag.Name, ID: "run-1"},
+		ClaimToken: "claim-1", ClaimedAt: now.UnixMilli(), LastHeartbeatAt: now.UnixMilli(),
+		Project: scope,
+	}))
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{
+		ConnectionStore:     conns,
+		ConnectionTokens:    tokens,
+		ConnectionsEnabled:  true,
+		DAGRunRepository:    newRepo(),
+		DAGRunLeaseStore:    leases,
+		StaleLeaseThreshold: time.Minute,
+		ProjectsEnabled:     true,
+		Projects:            oneProject{scope: scope, stores: &coordinator.ProjectStores{Name: "weather", DAGRunRepository: repo}},
+	})
+	check := func(name string) error {
+		_, err := handler.ResolveConnectionToken(ctx, &coordinatorv1.ResolveConnectionTokenRequest{
+			WorkerId: "worker-1", AttemptKey: attemptKey, AttemptId: attempt.ID(), ClaimToken: "claim-1",
+			Connection: name, CheckOnly: true,
 		})
 		return err
 	}
 
-	err := resolve("claim-1")
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "connections are not supported yet on workers for runs of a project other than the default one or of library DAGs")
-
-	err = resolve("claim-2")
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Equal(t, "connection access denied", status.Convert(err).Message())
+	require.NoError(t, check("work"))
+	err = check("missing")
+	assert.Equal(t, codes.NotFound, status.Code(err))
+	assert.ErrorContains(t, err, `"missing" in project "weather"`)
 }
 
 // The client keeps the coordinator's status, so a worker tells a missing

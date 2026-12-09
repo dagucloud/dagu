@@ -31,6 +31,7 @@ import { Switch } from '@/components/ui/switch';
 import Title from '@/components/ui/title';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import { IncidentPolicyScope, IncidentProviderType } from '@/api/v1/schema';
@@ -49,6 +50,7 @@ import {
 } from '@/features/incidents/incidentDrafts';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
 
 type IncidentHomeLink = {
   to: string;
@@ -97,6 +99,7 @@ function IncidentHomeLinks({
 
 export default function IncidentsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
+  const projectLabel = useProjectLabel();
 
   useEffect(() => {
     setTitle('Incidents');
@@ -117,7 +120,9 @@ export default function IncidentsPage(): ReactElement {
           {
             to: '/incident-policies',
             label: 'Routing',
-            description: 'Choose where Global and workspace incidents go.',
+            description: projectLabel
+              ? 'Choose where incidents of the selected project go.'
+              : 'Choose where Global and workspace incidents go.',
           },
         ]}
       />
@@ -166,6 +171,7 @@ function IncidentSectionTabs({
 }
 
 function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
+  const projectLabel = useProjectLabel();
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
@@ -176,7 +182,9 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={
-                'Connections are configured once, then selected by Global, workspace, or workflow incident routing.'
+                projectLabel
+                  ? 'Connections are configured once, then selected by project or workflow incident routing.'
+                  : 'Connections are configured once, then selected by Global, workspace, or workflow incident routing.'
               }
             />
           </p>
@@ -611,9 +619,11 @@ export function IncidentProvidersPage(): ReactElement {
 type ScopeKey = 'global' | 'workspace';
 
 function PoliciesHeader({
+  projectLabel,
   saving,
   onSave,
 }: {
+  projectLabel: string;
   saving: boolean;
   onSave: () => void;
 }): ReactElement {
@@ -626,7 +636,11 @@ function PoliciesHeader({
           </h1>
           <p className="text-sm text-muted-foreground">
             <I18nText
-              text={'Effective order is workflow, workspace, then Global.'}
+              text={
+                projectLabel
+                  ? 'Effective order is workflow, then project.'
+                  : 'Effective order is workflow, workspace, then Global.'
+              }
             />
           </p>
         </div>
@@ -647,12 +661,16 @@ function PoliciesHeader({
 function ScopeSelector({
   activeScope,
   workspaceName,
+  projectLabel,
   globalDraft,
   workspaceDraft,
   onChange,
 }: {
   activeScope: ScopeKey;
   workspaceName: string;
+  // Names the selected project while projects are on, whose routing stands
+  // in for Global routing and has no workspace layer.
+  projectLabel: string;
   globalDraft: DraftIncidentPolicySet;
   workspaceDraft: DraftIncidentPolicySet;
   onChange: (scope: ScopeKey) => void;
@@ -677,7 +695,14 @@ function ScopeSelector({
         >
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm font-medium text-foreground">
-              <I18nText text={'Global'} />
+              {projectLabel ? (
+                <I18nText
+                  text={'{project} project'}
+                  values={{ project: projectLabel }}
+                />
+              ) : (
+                <I18nText text={'Global'} />
+              )}
             </span>
             <Badge variant={globalMode === 'custom' ? 'success' : 'default'}>
               {globalMode === 'custom' ? (
@@ -697,54 +722,60 @@ function ScopeSelector({
           <p className="mt-2 text-xs leading-5 text-muted-foreground">
             <I18nText
               text={
-                'Default route for workflows without workspace or workflow overrides.'
+                projectLabel
+                  ? 'Default route for workflows without workflow overrides.'
+                  : 'Default route for workflows without workspace or workflow overrides.'
               }
             />
           </p>
         </button>
 
-        <button
-          type="button"
-          onClick={() => canUseWorkspace && onChange('workspace')}
-          disabled={!canUseWorkspace}
-          className={`rounded-md border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-            activeScope === 'workspace'
-              ? 'border-primary bg-primary/10'
-              : 'border-border hover:bg-muted'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium text-foreground">
-              <I18nText text={'Workspace'} />
-            </span>
-            <Badge variant={workspaceMode === 'custom' ? 'success' : 'default'}>
-              {workspaceMode === 'inherit' ? (
-                <I18nText text={'Inherit'} />
-              ) : workspaceMode === 'custom' ? (
+        {!projectLabel && (
+          <button
+            type="button"
+            onClick={() => canUseWorkspace && onChange('workspace')}
+            disabled={!canUseWorkspace}
+            className={`rounded-md border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              activeScope === 'workspace'
+                ? 'border-primary bg-primary/10'
+                : 'border-border hover:bg-muted'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-sm font-medium text-foreground">
+                <I18nText text={'Workspace'} />
+              </span>
+              <Badge
+                variant={workspaceMode === 'custom' ? 'success' : 'default'}
+              >
+                {workspaceMode === 'inherit' ? (
+                  <I18nText text={'Inherit'} />
+                ) : workspaceMode === 'custom' ? (
+                  <I18nText
+                    text={
+                      workspaceDraft.policies.length === 1
+                        ? '{count} route'
+                        : '{count} routes'
+                    }
+                    values={{ count: workspaceDraft.policies.length }}
+                  />
+                ) : (
+                  <I18nText text={'Off'} />
+                )}
+              </Badge>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">
+              {workspaceName ? (
                 <I18nText
-                  text={
-                    workspaceDraft.policies.length === 1
-                      ? '{count} route'
-                      : '{count} routes'
-                  }
-                  values={{ count: workspaceDraft.policies.length }}
+                  text="{workspace} override"
+                  values={{ workspace: workspaceName }}
                 />
               ) : (
-                <I18nText text={'Off'} />
+                <I18nText text={'Select one workspace in the sidebar.'} />
               )}
-            </Badge>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-muted-foreground">
-            {workspaceName ? (
-              <I18nText
-                text="{workspace} override"
-                values={{ workspace: workspaceName }}
-              />
-            ) : (
-              <I18nText text={'Select one workspace in the sidebar.'} />
-            )}
-          </p>
-        </button>
+            </p>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -755,6 +786,8 @@ export function IncidentPoliciesPage(): ReactElement {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const client = useClient();
   const { showToast } = useSimpleToast();
+  const { ts } = useI18n();
+  const projectLabel = useProjectLabel();
   const selectedWorkspaceName = workspaceNameForSelection(
     appBarContext.workspaceSelection
   );
@@ -908,7 +941,11 @@ export function IncidentPoliciesPage(): ReactElement {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-5 overflow-auto">
-      <PoliciesHeader saving={saving} onSave={savePolicies} />
+      <PoliciesHeader
+        projectLabel={projectLabel}
+        saving={saving}
+        onSave={savePolicies}
+      />
 
       <Alert variant="info">
         <CheckCircle2 className="h-4 w-4" />
@@ -943,6 +980,7 @@ export function IncidentPoliciesPage(): ReactElement {
       <ScopeSelector
         activeScope={activeScope}
         workspaceName={selectedWorkspaceName}
+        projectLabel={projectLabel}
         globalDraft={globalDraft}
         workspaceDraft={workspaceDraft}
         onChange={setActiveScope}
@@ -952,11 +990,19 @@ export function IncidentPoliciesPage(): ReactElement {
         draft={activeDraft}
         providers={providers}
         allowInherit={activeScope === 'workspace'}
-        inheritTitle={activeScope === 'global' ? 'Global' : 'Workspace'}
+        inheritTitle={
+          activeScope === 'workspace'
+            ? 'Workspace'
+            : projectLabel
+              ? ts('{project} project', { project: projectLabel })
+              : 'Global'
+        }
         inheritDescription={
-          activeScope === 'global'
-            ? 'Default routing for DAGs without a workspace or DAG override.'
-            : 'Use Global routing, turn incidents off, or choose workspace connections.'
+          activeScope === 'workspace'
+            ? 'Use Global routing, turn incidents off, or choose workspace connections.'
+            : projectLabel
+              ? 'Default routing for DAGs without a DAG override.'
+              : 'Default routing for DAGs without a workspace or DAG override.'
         }
         onChange={(next) =>
           activeScope === 'global'

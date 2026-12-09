@@ -565,7 +565,7 @@ func (e *harnessExecutor) runHostSubprocessOnce(ctx context.Context, cfg provide
 	return out, err
 }
 
-func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer) (*exec.Cmd, error) {
+func (e *harnessExecutor) invocationCommand(ctx context.Context, cfg providerConfig, args []string, stdin io.Reader, stdout *os.File, stderr io.Writer) (*exec.Cmd, error) {
 	envs := runtime.AllEnvsMap(ctx)
 	lookup := cfg.binaryName()
 	if path, ok := runtime.AgentProviderBinary(ctx, cfg.name); ok && cfg.provider != nil {
@@ -1204,7 +1204,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt = skillPrompt(prompt, skills)
 	}
 
-	h := &harnessExecutor{
+	e := &harnessExecutor{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		step:    step,
@@ -1215,9 +1215,9 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		workDir: env.WorkingDir,
 	}
 	if step.AgentRun != nil {
-		return newAgentHarness(h, step)
+		return newAgentHarness(ctx, e)
 	}
-	return h, nil
+	return e, nil
 }
 
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited

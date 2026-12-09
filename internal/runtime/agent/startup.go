@@ -48,6 +48,7 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		secretStore:             a.secretStore,
 		secretReferenceResolver: a.secretReferenceResolver,
 		connectionChecker:       a.connectionChecker,
+		dagRunMgr:               a.dagRunMgr,
 		boundNode:               a.boundNode,
 		workerID:                a.workerID,
 		nodeSelector:            a.nodeSelector,

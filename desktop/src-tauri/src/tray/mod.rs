@@ -16,6 +16,8 @@
 
 mod login;
 mod port;
+#[cfg(target_os = "macos")]
+mod quit_event;
 pub(crate) mod settings;
 mod status;
 
@@ -73,6 +75,8 @@ const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
 const QUIT: &str = "quit";
+#[cfg(target_os = "macos")]
+const CLOSE_WINDOWS: &str = "close-windows";
 
 /// The tray of the app, which the app manages.
 struct Tray {
@@ -119,23 +123,21 @@ pub(crate) fn setup(app: &AppHandle) -> bool {
         registration: Mutex::default(),
     });
     app.on_menu_event(on_menu_event);
+    #[cfg(target_os = "macos")]
+    quit_event::route(app);
     let poller = app.clone();
     thread::spawn(move || run_poller(&poller, &polls));
     thread::spawn(apply_login_item);
     shown
 }
 
-/// Makes the login item start the app as Settings says.
+/// Makes the login item start the app, hidden in the tray.
 fn apply_login_item() {
     // Each update writes what it found then, so that the last one, after
     // registering, names the link.
     static UPDATES: Mutex<()> = Mutex::new(());
     let _updating = UPDATES.lock().unwrap_or_else(PoisonError::into_inner);
-    // Unreadable settings leave the entry as it is.
-    let Some(settings) = read_settings() else {
-        return;
-    };
-    if let Err(err) = login::apply(settings.open_at_login != Some(false)) {
+    if let Err(err) = login::apply(true) {
         eprintln!("Dagu Desktop: cannot update the login item: {err}");
     }
 }
@@ -171,15 +173,6 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         RunEvent::ExitRequested {
             code: None, api, ..
         } if shown(app) => api.prevent_exit(),
-        // The Dock shows the app only while it has a window.
-        #[cfg(target_os = "macos")]
-        RunEvent::Ready
-        | RunEvent::WindowEvent {
-            event: tauri::WindowEvent::Destroyed,
-            ..
-        } if app.webview_windows().is_empty() => {
-            let _ = app.set_dock_visibility(false);
-        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
@@ -187,14 +180,6 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         }
         _ => {}
     }
-}
-
-/// Prepares app to show a window: on macOS, the app shows in the Dock.
-pub(crate) fn window_opening(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    let _ = app.set_dock_visibility(true);
-    #[cfg(not(target_os = "macos"))]
-    let _ = app;
 }
 
 /// Reports whether the desktop shows tray icons. On Linux, tray icons need
@@ -295,13 +280,66 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     }
     item(SETTINGS, "Settings…", true)?;
     separator()?;
-    let quit = if view.registration == Registration::WhileOpen {
+    // The tray's Quit stops Dagu; the window's only ends the app.
+    let quit = if !in_window {
+        "Quit Dagu Desktop"
+    } else if view.registration == Registration::WhileOpen {
         "Quit Dagu Desktop (Dagu stops)"
     } else {
         "Quit Dagu Desktop (Dagu keeps running)"
     };
     item(QUIT, quit, true)?;
     Ok(menu)
+}
+
+/// Returns the menu of the macOS app. The app has no menu bar, so the menu
+/// never shows, but it handles the key equivalents of the app's windows.
+/// Cmd+Q closes every window: the app keeps running in the menu bar, and
+/// its tray's Quit ends it.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                app.package_info().name.clone(),
+                true,
+                &[
+                    &PredefinedMenuItem::hide(app, None)?,
+                    &MenuItem::with_id(
+                        app,
+                        CLOSE_WINDOWS,
+                        "Close All Windows",
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &PredefinedMenuItem::undo(app, None)?,
+                    &PredefinedMenuItem::redo(app, None)?,
+                    &PredefinedMenuItem::cut(app, None)?,
+                    &PredefinedMenuItem::copy(app, None)?,
+                    &PredefinedMenuItem::paste(app, None)?,
+                    &PredefinedMenuItem::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(app, None)?,
+                    &PredefinedMenuItem::close_window(app, None)?,
+                ],
+            )?,
+        ],
+    )
 }
 
 /// Polls every POLL, and at once when asked, until the app exits.
@@ -444,12 +482,7 @@ fn show_view(app: &AppHandle, view: View) {
 }
 
 fn on_menu_event(app: &AppHandle, event: MenuEvent) {
-    let id = event.id().as_ref();
-    if id == QUIT {
-        app.exit(0);
-        return;
-    }
-    let (app, id) = (app.clone(), id.to_owned());
+    let (app, id) = (app.clone(), event.id().as_ref().to_owned());
     // The actions wait for the host, a dialog, or a window.
     thread::spawn(move || {
         if let Err(err) = act(&app, &id) {
@@ -519,9 +552,61 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         ALLOW => service::agent::open_login_items(),
         SETTINGS => settings::open(app),
+        QUIT => quit(app),
+        #[cfg(target_os = "macos")]
+        CLOSE_WINDOWS => close_windows(app),
         _ => {}
     }
     Ok(())
+}
+
+/// Quits the app. With the tray, it first stops Dagu as Stop does, so that
+/// Dagu never runs in the login session without the icon. A Dagu meant to
+/// run, also one that restarts or failed, stays stopped until the next
+/// start of the app: the settings file records that first, for a host that
+/// does not answer yet. Without a tray, it only ends the app.
+fn quit(app: &AppHandle) {
+    if shown(app) {
+        if let Err(err) = save(service::settings::stop_for_quit) {
+            tell(app, err);
+            return;
+        }
+        if let Err(err) = service::send(Command::Stop)
+            && err != service::NOT_RUNNING
+        {
+            tell(app, err);
+            return;
+        }
+    }
+    app.exit(0);
+}
+
+/// Closes every window of the app, which keeps running in the menu bar.
+#[cfg(target_os = "macos")]
+fn close_windows(app: &AppHandle) {
+    for window in app.webview_windows().into_values() {
+        let _ = window.close();
+    }
+}
+
+/// Starts the service again when Quit stopped it, as the app opens. A host
+/// that does not answer yet reads the desired state when it starts.
+pub(crate) fn start_after_quit() -> Result<(), String> {
+    let desktop = service::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?;
+    let mut quit = false;
+    service::settings::update(&service::settings_file(&desktop), |settings| {
+        quit = service::settings::start_after_quit(settings);
+        quit
+    })
+    .map_err(|err| err.to_string())?;
+    if !quit {
+        return Ok(());
+    }
+    match service::send(Command::Start) {
+        Err(err) if err != service::NOT_RUNNING => Err(err),
+        _ => Ok(()),
+    }
 }
 
 /// Stops the service once the user confirms. The host records the stop, so

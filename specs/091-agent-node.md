@@ -4,8 +4,11 @@
 
 Partially implemented.
 
-`dagu validate` and the loader check an `agent.run` step, and then refuse it: no version of Dagu
-runs the action yet. A DAG with the action does not load, so Dagu never saves, queues or runs it.
+`dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
+`claude` on a model connection in a local run. The loader refuses a step that uses a part of the
+action that has no runtime yet, with an error that names the part: a provider other than the
+built-in `claude`, and the keys `dags`, `tools`, `skills`, `max_tool_calls`, `mcp_servers` and
+`output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs it.
 
 The checks are:
 
@@ -30,15 +33,22 @@ The checks are:
   the key `untrusted` for the other steps of the DAG, with the interim refusal of Spec 103 for a
   step that runs its process in a container or on another host
 
-The key `mcp_servers` gives an error that names the key and says that this version does not support
-it yet. A step with `container` is refused. An agent node in the body of a `foreach` step or in a
-DAG of `type: agent` gets an error that names the place. `dagu validate` prints every error of a
-step, and then one more error for each `agent.run` step:
-`agent.run is not supported by this version of Dagu yet`.
+A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
+`type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
+then the refusals of the step, such as
+`key "dags" of agent.run is not supported by this version of Dagu yet`.
 
-Not implemented: the runtime of the action, with the flags, the tool bridge, the mount of the
-skills, the typed result, `tool_calls` and the failure kinds; the admission errors of Spec 093; the
-UI contract; and the conformance tests.
+The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with an MCP config that
+has no server, the adapter of `claude` of [Spec 093](093-model-connections.md#adapters) on the relay
+of the attempt, the text result, `tool_calls`, the stream file, and the
+[failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A
+step with no model connection fails before its CLI starts with `connection_required`. A step on a
+worker fails before its CLI starts, since an agent worker of [Spec 092](092-agent-workers.md) runs
+it.
+
+Not implemented: the tool bridge, the mount of the skills, the typed result, the built-in tools and
+the MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
+conformance tests in `conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -254,6 +264,7 @@ absent.
 | 12 | `--add-dir <dir>` | The agent directory, when a skill is mounted. |
 | 13 | `--max-turns <n>` | `max_tool_iterations`. |
 | 14 | `--json-schema <json>` | `output_schema`, as one line. |
+| 15 | `--setting-sources user` | Always. The adapter of `claude` loads only the settings of the empty config directory of the attempt ([Spec 093](093-model-connections.md#clis)). |
 
 | Neutral entry | CLI value |
 | --- | --- |
@@ -276,7 +287,8 @@ gateway when the step has `mcp_servers`. The gateway names each tool
 characters for the name `mcp__dagu_gateway__<tool>`, so a gateway tool with a name of more than 45
 characters fails the step when it starts, and the error names the tool. Dagu does not cut the name.
 The servers are in the order of their names. The `type` of each server is `http`. The file has the
-mode 0400. Dagu deletes it at the end of the attempt.
+mode 0400; with isolation, the restricted user reads it as [Spec 103](103-untrusted-steps.md#isolation)
+"Files of the attempt" states. Dagu deletes it at the end of the attempt.
 
 Each server of `mcp_servers`, a connection or an inline entry, reaches the CLI only through the MCP
 gateway of the step. The gateway holds the credential of a connection and the header values of an
@@ -345,9 +357,9 @@ gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-an-a
 **Authentication.** Dagu makes a new secret for each attempt: 32 random bytes from the system random
 generator. The secret is bound to the run and the step. The bridge refuses any other value with the
 status 401 and compares in constant time. Dagu masks the secret in the raw stream and in the stderr
-of the step. Dagu never writes it in a log, a record or an error. The MCP config holds the secret. It
-has the mode 0400. Only the user that runs the CLI can read it. For an untrusted step with
-isolation, this user is the restricted user ([Spec 103](103-untrusted-steps.md#isolation), "Files
+of the step. Dagu never writes it in a log, a record or an error. The MCP config holds the secret.
+Only the user that runs the CLI and the worker user can read it. For an untrusted step with
+isolation, the user that runs the CLI is the restricted user ([Spec 103](103-untrusted-steps.md#isolation), "Files
 of the attempt").
 
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the

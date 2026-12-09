@@ -1,9 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Starts the app at login, hidden in the tray, unless Settings turned that
-//! off (RFC 033 §Everyday use). The background service starts at login on
-//! its own, whatever this says.
+//! Starts the app at login, hidden in the tray, so that the tray icon shows
+//! while the background service runs Dagu (RFC 033 §Everyday use).
 //!
 //! | OS | Entry |
 //! | --- | --- |

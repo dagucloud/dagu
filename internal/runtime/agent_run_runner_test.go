@@ -7,97 +7,100 @@ import (
 	"context"
 	"io"
 	"os"
-	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
-	"github.com/stretchr/testify/assert"
+	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
-// agentProbe is an executor that fails like the executor of an agent.run step:
-// each execution returns an AgentError of one kind.
+// agentProbe fails as the executor of an agent.run step does: each
+// execution returns an AgentError of one kind, with an exit status of the
+// CLI as its cause.
 type agentProbe struct {
-	kind  ir.AgentFailureKind
+	kind  runtimeexec.AgentFailureKind
 	calls *atomic.Int32
 }
 
-func (p *agentProbe) SetStdout(io.Writer)    {}
-func (p *agentProbe) SetStderr(io.Writer)    {}
-func (p *agentProbe) Kill(_ os.Signal) error { return nil }
+func (agentProbe) SetStdout(io.Writer)  {}
+func (agentProbe) SetStderr(io.Writer)  {}
+func (agentProbe) Kill(os.Signal) error { return nil }
 
-func (p *agentProbe) Run(context.Context) error {
+func (p agentProbe) Run(context.Context) error {
 	p.calls.Add(1)
-	return executor.NewAgentError(p.kind, 0, "", io.ErrUnexpectedEOF)
+	return runtimeexec.NewAgentError(p.kind, 1, "", io.ErrUnexpectedEOF)
 }
 
-func registerAgentProbe(t *testing.T, kind ir.AgentFailureKind) (string, *atomic.Int32) {
-	t.Helper()
-
-	calls := &atomic.Int32{}
-	executorType := "agent_probe_" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	executor.RegisterExecutor(executorType, func(context.Context, ir.Step) (executor.Executor, error) {
-		return &agentProbe{kind: kind, calls: calls}, nil
-	}, nil, registry.ExecutorCapabilities{})
-	t.Cleanup(func() {
-		executor.UnregisterExecutor(executorType)
-		registry.UnregisterExecutorCapabilities(executorType)
-	})
-	return executorType, calls
-}
-
-// A step ends with the exit code of the failure kind, retry_policy never
-// retries auth_required, and it retries rate_limited and error as for any step.
-func TestAgentRunFailureKindsAndRetryPolicy(t *testing.T) {
+// A step ends with the exit code of the failure kind of its attempt.
+// retry_policy never retries auth_required, retries rate_limited and error
+// as for any step, and its exit_code can select the code 75 of a rate limit
+// (Spec 091, "Failure kinds").
+func TestAgentRunFailureKinds(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
-		kind     ir.AgentFailureKind
-		exitCode int
-		calls    int32
+		kind      runtimeexec.AgentFailureKind
+		exitCodes []int
+		exitCode  int
+		calls     int32
 	}{
-		"auth_required is not retried": {ir.AgentKindAuthRequired, 77, 1},
-		"rate_limited is retried":      {ir.AgentKindRateLimited, 75, 3},
-		"error is retried":             {ir.AgentKindError, 1, 3},
+		"auth_required":                  {kind: runtimeexec.AgentKindAuthRequired, exitCode: 77, calls: 1},
+		"auth_required selected":         {kind: runtimeexec.AgentKindAuthRequired, exitCodes: []int{77}, exitCode: 77, calls: 1},
+		"rate_limited":                   {kind: runtimeexec.AgentKindRateLimited, exitCode: 75, calls: 3},
+		"rate_limited selected":          {kind: runtimeexec.AgentKindRateLimited, exitCodes: []int{75}, exitCode: 75, calls: 3},
+		"rate_limited another code":      {kind: runtimeexec.AgentKindRateLimited, exitCodes: []int{42}, exitCode: 75, calls: 1},
+		"error with the code of the CLI": {kind: runtimeexec.AgentKindError, exitCode: 1, calls: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
-			probeType, calls := registerAgentProbe(t, tc.kind)
+			t.Parallel()
+			calls := &atomic.Int32{}
+			executorType := "test-agent-probe-" + t.Name()
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return agentProbe{kind: tc.kind, calls: calls}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
 			r := setupRunner(t)
 			plan := r.newPlan(t, newStep("probe",
-				withExecutorType(probeType),
+				withExecutorType(executorType),
 				withRetryPolicy(2, 10*time.Millisecond),
+				func(step *ir.Step) { step.RetryPolicy.ExitCodes = tc.exitCodes },
 			))
-
 			result := plan.assertRun(t, ir.Failed)
 			result.assertNodeStatus(t, "probe", ir.NodeFailed)
-
-			node := result.nodeByName(t, "probe")
-			assert.Equal(t, tc.exitCode, node.State().ExitCode)
+			assert.Equal(t, tc.exitCode, result.nodeByName(t, "probe").State().ExitCode)
 			assert.Equal(t, tc.calls, calls.Load())
 		})
 	}
 }
 
-// retry_policy.exit_code can select the code 75 of a rate limit.
-func TestAgentRunRetryPolicySelectsTheCodeOfAKind(t *testing.T) {
-	probeType, calls := registerAgentProbe(t, ir.AgentKindRateLimited)
-	r := setupRunner(t)
-	plan := r.newPlan(t, newStep("probe",
-		withExecutorType(probeType),
-		withRetryPolicy(2, 10*time.Millisecond),
-		func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{75} },
-	))
-	plan.assertRun(t, ir.Failed)
-	assert.Equal(t, int32(3), calls.Load())
+// logProbe records the stdout log that the runner gives it.
+type logProbe struct{ stdout *atomic.Value }
 
-	// A policy that selects another code does not retry.
-	probeType, calls = registerAgentProbe(t, ir.AgentKindRateLimited)
-	plan = r.newPlan(t, newStep("probe",
-		withExecutorType(probeType),
-		withRetryPolicy(2, 10*time.Millisecond),
-		func(step *ir.Step) { step.RetryPolicy.ExitCodes = []int{42} },
-	))
-	plan.assertRun(t, ir.Failed)
-	assert.Equal(t, int32(1), calls.Load())
+func (logProbe) SetStdout(io.Writer)        {}
+func (logProbe) SetStderr(io.Writer)        {}
+func (logProbe) Kill(os.Signal) error       { return nil }
+func (logProbe) Run(context.Context) error  { return nil }
+func (p logProbe) SetStdoutLog(path string) { p.stdout.Store(path) }
+
+// A handler gives its action its stdout log, as a step does, so an
+// agent.run handler keeps its stream file next to it.
+func TestHandlerGivesItsStdoutLog(t *testing.T) {
+	t.Parallel()
+	stdout := &atomic.Value{}
+	executorType := "test-log-probe-" + t.Name()
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return logProbe{stdout: stdout}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	r := setupRunner(t, withOnExit(newStep("onExit", withExecutorType(executorType))))
+	result := r.newPlan(t, successStep("step")).assertRun(t, ir.Succeeded)
+	handler := result.nodeByName(t, "onExit")
+	require.NotEmpty(t, handler.State().Stdout)
+	assert.Equal(t, handler.State().Stdout, stdout.Load())
 }

@@ -7,9 +7,6 @@ package ir
 const (
 	// DefaultAgentMaxToolCalls is the default of max_tool_calls.
 	DefaultAgentMaxToolCalls = 100
-	// AgentToolCallsOutput is the name of the output with the normalized
-	// tool calls of an agent.run step.
-	AgentToolCallsOutput = "tool_calls"
 	// AgentStreamSuffix is the suffix of the file that holds the raw stream of
 	// a CLI agent. The file is next to the stdout log.
 	AgentStreamSuffix = ".stream.jsonl"

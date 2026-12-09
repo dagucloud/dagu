@@ -58,8 +58,8 @@ func exitCodeFromError(execErr error) (int, bool) {
 		return 0, false
 	}
 
-	// The failed attempt of an agent.run step carries the exit code of its kind,
-	// also when the cause is the exit status of the CLI process.
+	// The failed attempt of an agent.run step carries the exit code of its
+	// kind, also when its cause is the exit status of the CLI.
 	if agentErr, ok := executor.AsAgentError(execErr); ok {
 		return agentErr.ExitCode(), true
 	}

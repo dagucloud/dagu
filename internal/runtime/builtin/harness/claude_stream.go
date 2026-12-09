@@ -9,8 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Spec 091 reads the stream of `claude --output-format stream-json`: one JSON
@@ -20,45 +19,34 @@ import (
 type claudeEvent struct {
 	Type    string `json:"type"`
 	Subtype string `json:"subtype"`
-	// MCPServers is the status of each MCP server in the event system/init.
-	MCPServers []struct {
-		Name   string `json:"name"`
-		Status string `json:"status"`
-	} `json:"mcp_servers"`
 	// Error is the error of an assistant message.
 	Error   string `json:"error"`
 	Message struct {
 		Content json.RawMessage `json:"content"`
 		Error   string          `json:"error"`
 	} `json:"message"`
-	IsError          bool            `json:"is_error"`
-	Result           *string         `json:"result"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
-	APIErrorStatus   *int            `json:"api_error_status"`
+	IsError        bool    `json:"is_error"`
+	Result         *string `json:"result"`
+	APIErrorStatus *int    `json:"api_error_status"`
 }
 
-// claudeStream collects what Dagu needs from the lines that the CLI wrote. It
-// implements io.Writer, so it can read the stream while the process runs.
+// claudeStream collects what Dagu needs from the lines that the CLI wrote.
+// It implements io.Writer.
 type claudeStream struct {
 	partial []byte
 	// skipping is true while Write drops a line over maxStreamLine.
 	skipping bool
-	// mcpServers maps the name of each MCP server of the event system/init to
-	// its status. It is nil when the stream has no such event.
-	mcpServers map[string]string
-	// toolCalls are the normalized names of the tool_use blocks.
+	// toolCalls are the normalized names of the tool_use blocks, in order.
 	toolCalls []string
 	// lastAssistantError is the error of the last assistant message.
 	lastAssistantError string
 	// result is the last message of the type result.
 	result *claudeEvent
-	// lines counts the objects that Dagu read.
-	lines int
 }
 
-// maxStreamLine is the longest line of the stream that Dagu reads. A longer line
-// is dropped up to its line end, so a CLI that writes no line end cannot fill
-// the memory of the worker.
+// maxStreamLine is the longest line of the stream that Dagu reads. A longer
+// line is dropped up to its line end, so a CLI that writes no line end
+// cannot fill the memory of the process.
 const maxStreamLine = 64 << 20
 
 // Write reads the complete lines of p and keeps the rest for the next call.
@@ -108,26 +96,23 @@ func (s *claudeStream) readLine(line []byte) {
 	if err := json.Unmarshal(line, &event); err != nil {
 		return
 	}
-	s.lines++
 	switch event.Type {
-	case "system":
-		if event.Subtype == "init" {
-			s.mcpServers = make(map[string]string, len(event.MCPServers))
-			for _, server := range event.MCPServers {
-				s.mcpServers[server.Name] = server.Status
-			}
-		}
 	case "assistant":
-		s.lastAssistantError = firstNonEmpty(event.Error, event.Message.Error)
+		s.lastAssistantError = event.Error
+		if s.lastAssistantError == "" {
+			s.lastAssistantError = event.Message.Error
+		}
 		s.readToolUses(event.Message.Content)
 	case "result":
-		copied := event
-		s.result = &copied
+		s.result = &event
 	}
 }
 
-// readToolUses lists the tool_use blocks of an assistant message in order. The
-// tool StructuredOutput carries the typed result and is not a call of the agent.
+// structuredOutputTool is the tool of the CLI that carries the typed result.
+// It is not a tool call of the agent.
+const structuredOutputTool = "StructuredOutput"
+
+// readToolUses adds the tool_use blocks of an assistant message in order.
 func (s *claudeStream) readToolUses(content json.RawMessage) {
 	if len(content) == 0 || content[0] != '[' {
 		return
@@ -140,104 +125,106 @@ func (s *claudeStream) readToolUses(content json.RawMessage) {
 		return
 	}
 	for _, block := range blocks {
-		if block.Type != "tool_use" || block.Name == agentrun.StructuredOutputTool {
-			continue
+		if block.Type == "tool_use" && block.Name != structuredOutputTool {
+			s.toolCalls = append(s.toolCalls, normalizeToolName(block.Name))
 		}
-		s.toolCalls = append(s.toolCalls, agentrun.NormalizeToolName(block.Name))
 	}
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
+// normalizeToolName returns the name of a tool call as the output tool_calls
+// lists it (Spec 091, "Typed result").
+func normalizeToolName(name string) string {
+	for _, server := range []string{"mcp__dagu__", "mcp__dagu_gateway__"} {
+		if tool, ok := strings.CutPrefix(name, server); ok && tool != "" {
+			return tool
 		}
 	}
-	return ""
+	switch name {
+	case "Read", "Write", "Edit":
+		return strings.ToLower(name)
+	case "Grep", "Glob":
+		return "search"
+	case "Bash":
+		return "shell"
+	default:
+		return name
+	}
 }
 
-// claudeOutcome is the class of one attempt with claude.
+// claudeOutcome is the class of one attempt of claude.
 type claudeOutcome struct {
-	kind ir.AgentFailureKind
-	// reason is a short key such as max_tool_iterations, no_result or schema_mismatch.
+	kind executor.AgentFailureKind
+	// reason is a short key such as max_tool_iterations or no_result.
 	reason string
-	// exitCode is the exit code of the process.
-	exitCode int
 	// detail is a short text for the error, without the answer of the agent.
 	detail string
 }
 
-// classifyClaude applies the table of Spec 091, "Detection with claude". Dagu uses the final result and the last assistant message. It
-// does not use the events system/api_retry, because the CLI can recover from
-// them. A text test is a fallback when the structured fields are absent.
+// classifyClaude applies Spec 091, "Detection with claude", to an attempt
+// that exited with exitCode. It reads the final result and the last
+// assistant message, and not the events system/api_retry, since the CLI can
+// recover from them. A text test is a fallback when the structured fields
+// are absent.
 func classifyClaude(exitCode int, stream *claudeStream) claudeOutcome {
-	outcome := claudeOutcome{kind: ir.AgentKindError, exitCode: exitCode}
 	result := stream.result
-
 	if result == nil {
-		outcome.reason = "no_result"
-		outcome.detail = "the stream has no result message"
 		if exitCode != 0 {
-			outcome.reason = "exit"
-			outcome.detail = "the process exited with the code " + strconv.Itoa(exitCode) + " and the stream has no result message"
+			return claudeOutcome{kind: executor.AgentKindError, reason: "exit",
+				detail: "the CLI exited with the code " + strconv.Itoa(exitCode) + " and wrote no result message"}
 		}
-		return outcome
+		return claudeOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
 	}
 
 	if result.IsError {
+		kind := executor.AgentKindError
 		switch {
 		case stream.lastAssistantError == "authentication_failed" || statusIs(result.APIErrorStatus, 401):
-			outcome.kind = ir.AgentKindAuthRequired
+			kind = executor.AgentKindAuthRequired
 		case stream.lastAssistantError == "rate_limit" || statusIs(result.APIErrorStatus, 429):
-			outcome.kind = ir.AgentKindRateLimited
+			kind = executor.AgentKindRateLimited
 		case stream.lastAssistantError == "" && result.APIErrorStatus == nil:
-			// The structured fields are absent: read the text of the result.
-			outcome.kind = kindFromText(result.Result)
+			kind = kindFromText(result.Result)
 		}
-		if outcome.kind != ir.AgentKindError {
-			outcome.reason = string(outcome.kind)
-			return outcome
+		if kind != executor.AgentKindError {
+			return claudeOutcome{kind: kind, reason: string(kind), detail: "the CLI ended with " + string(kind)}
 		}
 	}
 
 	switch {
 	case result.Subtype == "success" && !result.IsError && exitCode == 0:
-		outcome.kind = ir.AgentKindOK
+		return claudeOutcome{kind: executor.AgentKindOK}
 	case result.Subtype == "error_max_turns":
-		outcome.reason = "max_tool_iterations"
-		outcome.detail = "the CLI reached the limit max_tool_iterations (--max-turns) before an answer"
+		return claudeOutcome{kind: executor.AgentKindError, reason: "max_tool_iterations",
+			detail: "the CLI reached max_tool_iterations before an answer"}
 	case result.Subtype == "error_max_structured_output_retries":
-		outcome.reason = string(agentrun.ReasonSchemaMismatch)
-		outcome.detail = "the CLI reports error_max_structured_output_retries"
-	case result.Subtype == "error_max_budget_usd", result.Subtype == "error_during_execution":
-		outcome.reason = result.Subtype
-		outcome.detail = "the CLI ended with " + result.Subtype
+		return claudeOutcome{kind: executor.AgentKindError, reason: "schema_mismatch",
+			detail: "the CLI ended with error_max_structured_output_retries"}
 	case result.Subtype == "success" && exitCode != 0:
-		outcome.reason = "exit"
-		outcome.detail = "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)
+		return claudeOutcome{kind: executor.AgentKindError, reason: "exit",
+			detail: "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)}
+	case result.Subtype != "" && result.Subtype != "success":
+		return claudeOutcome{kind: executor.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
 	default:
-		outcome.reason = firstNonEmpty(result.Subtype, "error")
-		outcome.detail = "the CLI ended with an error result"
+		return claudeOutcome{kind: executor.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
 	}
-	return outcome
 }
 
 func statusIs(status *int, want int) bool { return status != nil && *status == want }
 
 // kindFromText is the fallback of Spec 091 for an error result with no
-// structured field. The texts are to confirm; Dagu reads the two that Spec 091
-// names.
-func kindFromText(text *string) ir.AgentFailureKind {
+// structured field: a text with /login is auth_required, and a text with
+// both "hit your" and "limit" is rate_limited.
+func kindFromText(text *string) executor.AgentFailureKind {
 	if text == nil {
-		return ir.AgentKindError
+		return executor.AgentKindError
 	}
 	lower := strings.ToLower(*text)
 	switch {
 	case strings.Contains(lower, "/login"):
-		return ir.AgentKindAuthRequired
+		return executor.AgentKindAuthRequired
 	case strings.Contains(lower, "hit your") && strings.Contains(lower, "limit"):
-		return ir.AgentKindRateLimited
+		return executor.AgentKindRateLimited
 	default:
-		return ir.AgentKindError
+		return executor.AgentKindError
 	}
 }

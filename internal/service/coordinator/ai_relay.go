@@ -20,9 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -142,11 +140,11 @@ func (h *Handler) authorizeRelay(ctx context.Context, id relayIdentity, connName
 
 	// 6. The connection resolves in the run's project and is a model
 	// connection.
-	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
+	owner, ok := h.connectionOwner(ctx, dag)
+	if !ok {
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
 	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: connName})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: connName})
 	switch {
 	case errors.Is(err, connection.ErrNotFound):
 		return nil, refuse(aigateway.ReasonConnectionUnknown, "connection %q does not resolve in the run's project", connName)
