@@ -243,3 +243,44 @@ func TestChannelsAreServerWide(t *testing.T) {
 		require.NotContains(t, body, created.ID, "the default project's routes changed")
 	})
 }
+
+// TestV2SettingsPathsAreGone proves Spec 102 "API": the workspace paths and
+// the v2 paths of the routes, policies, and profile defaults answer 404,
+// and the project's paths serve. Incident policies need a license, so their
+// path answers 403 on this install.
+func TestV2SettingsPathsAreGone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	for _, path := range []string{
+		"/workspaces",
+		"/workspaces/ops",
+		"/settings/workspaces/ops/base-config",
+		"/notification-routes/global",
+		"/notification-routes/workspaces/ops",
+		"/incident-policies/global",
+		"/incident-policies/workspaces/ops",
+		"/profiles/_global",
+		"/profiles/_workspaces/ops",
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, http.StatusNotFound, code, "%s: %s", path, body)
+	}
+	for path, want := range map[string]int{
+		"/notification-routes/project": http.StatusOK,
+		"/incident-policies/project":   http.StatusForbidden,
+		"/profiles/_defaults":          http.StatusOK,
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, want, code, "%s: %s", path, body)
+	}
+}
