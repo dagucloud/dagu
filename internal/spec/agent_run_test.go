@@ -857,6 +857,15 @@ steps:
 `)
 	require.EqualError(t, err, `field 'steps.s.output_schema': key "output_schema" `+agentRunNotYet)
 
+	// A key refuses by its presence, also with a value that compiles to
+	// nothing.
+	for _, tc := range []struct{ with, key string }{
+		{"dags: []", "dags"}, {"skills: []", "skills"}, {"tools: {}", "tools"},
+	} {
+		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+tc.with+" }")
+		require.ErrorContains(t, err, `field 'with.`+tc.key+`': key "`+tc.key+`" `+agentRunNotYet, tc.with)
+	}
+
 	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report }\n")
 	require.ErrorContains(t, err, `field 'handler_on.exit.with.provider': the provider "codex" `+agentRunNotYet)
 
@@ -869,5 +878,18 @@ steps:
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
 		assert.Less(t, strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), `the provider "codex" `+agentRunNotYet), tc.step)
+	}
+}
+
+// The output tool_calls of an agent.run step lists the tool calls of its
+// agent, so the step cannot declare an output of that name, in any form.
+func TestAgentRunReservesToolCalls(t *testing.T) {
+	t.Parallel()
+	for _, outputs := range []string{
+		"outputs:\n      - name: tool_calls",
+		"output:\n      tool_calls:\n        value: none",
+	} {
+		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+"\n    with: { provider: claude, prompt: hello }\n")
+		require.ErrorContains(t, err, `field 'steps.s.outputs': the output "tool_calls" of an agent.run step lists the tool calls of its agent`, outputs)
 	}
 }

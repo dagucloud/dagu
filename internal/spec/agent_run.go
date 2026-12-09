@@ -240,9 +240,27 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 	walkSteps(dag, func(step ir.Step, path string) {
 		if step.AgentRun != nil {
 			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, step.OutputSchema != nil, dag.Harnesses)...)
+			if declaresToolCalls(step) {
+				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
+					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it", ir.AgentToolCallsOutput)))
+			}
 		}
 	})
 	return errs
+}
+
+// declaresToolCalls reports whether the step declares an output named as
+// the one that lists the tool calls of an agent.run step, which would
+// replace it.
+func declaresToolCalls(step ir.Step) bool {
+	for _, output := range step.Outputs {
+		if output.Name == ir.AgentToolCallsOutput && output.Source != ir.StepDeclaredOutputSourceCapture {
+			return true
+		}
+	}
+	return slices.ContainsFunc(capturedOutputsOf(&step).declarations, func(output ir.StepOutputDeclaration) bool {
+		return output.Name == ir.AgentToolCallsOutput
+	})
 }
 
 // readAgentRun reads the with of the step and the step keys that agent.run
@@ -347,6 +365,20 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 	}
 	cli.Skills = skills
 	run.CLI = cli
+	// A key that compiles to nothing, such as dags: [], leaves nothing that
+	// agentRunRefusals sees, so its refusal comes here.
+	for _, key := range []struct {
+		name  string
+		empty bool
+	}{
+		{"dags", len(cli.Tools) == 0},
+		{"tools", cli.Builtin == nil},
+		{"skills", len(cli.Skills) == 0},
+	} {
+		if key.empty && src.has(key.name) {
+			errs = append(errs, agentRunNotYet(src.field(key.name), key.name))
+		}
+	}
 	return errs
 }
 
