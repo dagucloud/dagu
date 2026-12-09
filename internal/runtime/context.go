@@ -80,9 +80,6 @@ var (
 	WithBoundNode = runctx.WithBoundNode
 	// WithParams sets runtime parameters.
 	WithParams = runctx.WithParams
-	// WithParamsJSON replaces the DAG's params JSON in the environment steps
-	// see.
-	WithParamsJSON = runctx.WithParamsJSON
 	// WithDefaultEnvVars sets low-precedence inherited environment variables.
 	WithDefaultEnvVars = runctx.WithDefaultEnvVars
 	// WithEnvVars sets additional execution-scoped environment variables.

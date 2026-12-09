@@ -955,7 +955,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return err
 	}
 
-	payload, err := webhookPayload(a.dag.Params, a.dag.ParamsJSON)
+	payload, err := webhookPayload(a.dag.Params, a.dag.WebhookPayloadWithheld)
 	if err != nil {
 		return err
 	}
@@ -1000,9 +1000,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if payload.fileEnv != "" {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(payload.fileEnv))
-	}
-	if payload.paramsJSON != nil {
-		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))
 	}
 	if len(a.inheritedEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))

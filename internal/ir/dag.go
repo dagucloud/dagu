@@ -171,6 +171,11 @@ type DAG struct {
 	// Note: This field is evaluated at build time and may contain secrets.
 	// It is excluded from JSON serialization to prevent secret leakage.
 	ParamsJSON string `json:"-"`
+	// WebhookPayloadWithheld reports that the run's webhook body is withheld
+	// from its params, as WithholdsWebhookPayload decides: references to the
+	// params see it empty, ParamsJSON leaves it out, and the steps get it only
+	// as a file. Like Params, it is evaluated at build time.
+	WebhookPayloadWithheld bool `json:"-"`
 	// DeferredParams names the params whose eval waits for the run: an eval
 	// that reads the run's dates or context, every eval after it, or every
 	// eval of a DAG the scheduler queued. A load without the run's values
@@ -959,18 +964,16 @@ func (d *DAG) ParamDeclarations() map[string]any {
 	return params
 }
 
-// ParamValues returns named runtime parameter values for ${params.name}.
+// ParamValues returns named runtime parameter values for ${params.name}, as
+// ReferencedParams gives them.
 func (d *DAG) ParamValues() map[string]any {
 	if d == nil {
 		return nil
 	}
-	paramsMap := d.ParamsMap()
-	if len(paramsMap) == 0 {
-		return nil
-	}
-	params := make(map[string]any, len(paramsMap))
-	for name, value := range paramsMap {
-		if !isNamedValueParam(name) {
+	params := make(map[string]any)
+	for _, param := range ReferencedParams(d.Params, d.WebhookPayloadWithheld) {
+		name, value, found := strings.Cut(param, "=")
+		if !found || !isNamedValueParam(name) {
 			continue
 		}
 		params[name] = value
