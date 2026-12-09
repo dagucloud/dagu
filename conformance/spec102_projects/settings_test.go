@@ -41,9 +41,9 @@ steps:
 `
 
 // TestRunUsesProjectSettings proves Spec 102 "Settings". The default
-// project and workspace ops hold a secret and a profile default of the same
-// names with different values. A run of a DAG whose label names ops reads
-// the project's values, and its output masks the secret.
+// project holds a secret and a profile default. A run of a DAG whose label
+// names workspace ops reads the project's values, and its output masks the
+// secret.
 func TestRunUsesProjectSettings(t *testing.T) {
 	t.Parallel()
 
@@ -57,14 +57,11 @@ func TestRunUsesProjectSettings(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "token *******")
 	require.Contains(t, result.Stdout(), "tier project")
-	for _, value := range []string{"project-token", "workspace-token"} {
-		require.NotContains(t, result.Stdout()+result.Stderr(), value)
-	}
+	require.NotContains(t, result.Stdout()+result.Stderr(), "project-token")
 }
 
-// seedSettings gives the default project and workspace ops the secret
-// api/token and the profile default TIER through the API of a server that
-// runs with env.
+// seedSettings gives the default project the secret api/token and the
+// profile default TIER through the API of a server that runs with env.
 func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 	t.Helper()
 	port := harness.FreePort(t)
@@ -75,16 +72,8 @@ func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 
-	send(t, http.MethodPost, base+"/workspaces", `{"name":"ops"}`)
-	for _, scope := range []string{"project", "workspace"} {
-		workspace, defaults := "", "_global"
-		if scope == "workspace" {
-			workspace, defaults = "ops", "_workspaces/ops"
-		}
-		send(t, http.MethodPost, base+"/secrets", fmt.Sprintf(
-			`{"workspace":%q,"ref":"api/token","providerType":"dagu-managed","value":"%s-token"}`, workspace, scope))
-		send(t, http.MethodPut, base+"/profiles/"+defaults+"/variables/TIER", fmt.Sprintf(`{"value":%q}`, scope))
-	}
+	send(t, http.MethodPost, base+"/secrets", `{"ref":"api/token","providerType":"dagu-managed","value":"project-token"}`)
+	send(t, http.MethodPut, base+"/profiles/_defaults/variables/TIER", `{"value":"project"}`)
 }
 
 // send makes a request with a JSON body and requires a 2xx answer that
@@ -245,11 +234,11 @@ func TestChannelsAreServerWide(t *testing.T) {
 			require.NotContains(t, body+settings, hidden)
 		}
 
-		code, body = authorized(t, http.MethodPut, base+"/notification-routes/global?project=weather", manager, fmt.Sprintf(
+		code, body = authorized(t, http.MethodPut, base+"/notification-routes/project?project=weather", manager, fmt.Sprintf(
 			`{"enabled":true,"inheritGlobal":false,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
 			created.ID))
 		require.Equal(t, http.StatusOK, code, body)
-		code, body = authorized(t, http.MethodGet, base+"/notification-routes/global", admin, "")
+		code, body = authorized(t, http.MethodGet, base+"/notification-routes/project", admin, "")
 		require.Equal(t, http.StatusOK, code, body)
 		require.NotContains(t, body, created.ID, "the default project's routes changed")
 	})

@@ -314,7 +314,7 @@ func TestWorkerReadsTaskProject(t *testing.T) {
 				return code != http.StatusServiceUnavailable
 			}, harness.WaitTimeout(t), 100*time.Millisecond)
 			require.Equal(t, http.StatusCreated, code, body)
-			code, body = authorized(t, http.MethodPut, base+"/profiles/_global/variables/TIER"+query, "",
+			code, body = authorized(t, http.MethodPut, base+"/profiles/_defaults/variables/TIER"+query, "",
 				fmt.Sprintf(`{"value":%q}`, project))
 			require.Equal(t, http.StatusOK, code, body)
 		}
