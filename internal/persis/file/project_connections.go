@@ -83,7 +83,7 @@ func projectConnectionNames(p config.ProjectPaths) ([]string, error) {
 // the registry spells it, or, for a read, the project's connections
 // directory does not exist. Only create makes that directory, and it checks
 // the registry each time, so no connection is created for a project deleted
-// meanwhile.
+// meanwhile, or marked deleting, whose delete checks that it owns none.
 func (s *projectConnections) storeOf(ctx context.Context, owner string, create bool) (connection.Store, error) {
 	if owner == "" {
 		return s.server, nil
@@ -98,7 +98,7 @@ func (s *projectConnections) storeOf(ctx context.Context, owner string, create b
 	// registry lists it yet.
 	if owner != project.DefaultName {
 		p, err := s.registry.Get(ctx, owner)
-		if errors.Is(err, project.ErrNotFound) || (err == nil && p.Name != owner) {
+		if errors.Is(err, project.ErrNotFound) || (err == nil && (p.Name != owner || (create && p.Deleting))) {
 			return nil, nil
 		}
 		if err != nil {

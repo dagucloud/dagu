@@ -481,6 +481,21 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		})
 	}
 
+	// A project marked deleting takes no new connection, since its delete
+	// has checked that it owns none.
+	t.Run("ConnectionWhileDeleting", func(t *testing.T) {
+		f := newDeleteFixture(t)
+		_, err := f.registry.SetDeleting(ctx, f.weather.ID, true)
+		require.NoError(t, err)
+		conns, err := f.server.ConnectionStore()
+		require.NoError(t, err)
+		_, err = conns.Create(ctx, &connection.Connection{
+			Workspace: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+			Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+		})
+		require.ErrorIs(t, err, connection.ErrInvalid)
+	})
+
 	// A mark left by a delete that ended before it removed anything, as a
 	// killed one does, goes when the next delete is refused.
 	t.Run("MarkLeftBeforeRemoval", func(t *testing.T) {
