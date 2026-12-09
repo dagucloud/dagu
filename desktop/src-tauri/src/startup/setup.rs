@@ -127,14 +127,15 @@ pub(super) fn bind(
     Ok(Some(binding.username))
 }
 
-/// Reports whether the service answers on the local socket, waiting while
-/// the host starts, restarts, or runs it and its socket can listen. The OS
-/// service manager may start the host after the app, so a host that does
-/// not answer yet is waited for during READY_QUICKLY.
+/// Reports whether the service answers on the local socket and has no
+/// migration to wait for, waiting while the host starts, restarts, or runs
+/// it and its socket can listen. The OS service manager may start the host
+/// after the app, so a host that does not answer yet is waited for during
+/// READY_QUICKLY.
 pub(super) fn ready(locator: &Locator) -> bool {
     let started = Instant::now();
     loop {
-        if locator.verify().is_ok() {
+        if locator.verify().is_ok_and(|health| !health.migrating()) {
             return true;
         }
         let quickly = started.elapsed() < READY_QUICKLY;

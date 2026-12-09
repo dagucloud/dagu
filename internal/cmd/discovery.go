@@ -136,6 +136,23 @@ func (r *serverRecords) withdraw(ctx context.Context) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.withdrawn = true
+	r.remove(ctx)
+}
+
+// unpublish removes the records of the server, which a later publish writes
+// again, as when the migration gate closes before the server's own
+// listeners open.
+func (r *serverRecords) unpublish(ctx context.Context) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.remove(ctx)
+}
+
+// remove removes the records from their folders. The caller holds r.mu.
+func (r *serverRecords) remove(ctx context.Context) {
 	for _, folder := range r.folders {
 		if err := folder.Remove(r.record.InstanceID); err != nil {
 			logger.Warn(ctx, "Failed to remove a discovery record", tag.Error(err))
