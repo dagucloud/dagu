@@ -29,6 +29,9 @@ type claudeInvocation struct {
 	mcpConfig string
 	// maxTurns is nil when the step has no key max_tool_iterations.
 	maxTurns *int
+	// jsonSchema is the output_schema of the step as one line of JSON. It
+	// is empty when the step has none.
+	jsonSchema string
 }
 
 // args returns the arguments in the order of Spec 091, "Flags of the claude
@@ -55,6 +58,9 @@ func (c claudeInvocation) args() []string {
 	args = append(args, "--strict-mcp-config", "--mcp-config", c.mcpConfig)
 	if c.maxTurns != nil {
 		args = append(args, "--max-turns", strconv.Itoa(*c.maxTurns))
+	}
+	if c.jsonSchema != "" {
+		args = append(args, "--json-schema", c.jsonSchema)
 	}
 	return append(args, "--"+claudeSettingSourcesFlag, "user")
 }
