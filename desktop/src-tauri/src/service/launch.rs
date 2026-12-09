@@ -130,17 +130,19 @@ pub(super) fn start(
 
 /// Returns the environment of the service: the host's own without the
 /// variables Dagu reads, then the profile's settings and the credentials
-/// that credentials keeps, then the settings the host decides.
+/// that credentials keeps, then the settings the host decides. It also
+/// returns the names of the credentials that credentials could not read.
 pub(super) fn service_env(
     inherited: &[(OsString, OsString)],
     settings: &Settings,
     credentials: &dyn Credentials,
-) -> Vec<(OsString, OsString)> {
+) -> (Vec<(OsString, OsString)>, Vec<String>) {
     let mut env: Vec<(OsString, OsString)> = inherited
         .iter()
         .filter(|(name, _)| !is_dagu_variable(name))
         .cloned()
         .collect();
+    let mut unreadable = Vec::new();
     if let Some(profile) = &settings.profile {
         env.extend(
             profile
@@ -154,6 +156,7 @@ pub(super) fn service_env(
                 Ok(None) => eprintln!("Dagu Desktop service: the keychain keeps no {name}"),
                 Err(err) => {
                     eprintln!("Dagu Desktop service: cannot read {name} from the keychain: {err}");
+                    unreadable.push(name.clone());
                 }
             }
         }
@@ -167,7 +170,7 @@ pub(super) fn service_env(
     if cfg!(unix) {
         env.push((LOGIN_SHELL_PATH.into(), "always".into()));
     }
-    env
+    (env, unreadable)
 }
 
 /// Reports whether Dagu reads the variable name.
@@ -344,11 +347,14 @@ mod tests {
     use super::*;
     use crate::service::settings::{Coordinator, Profile};
 
-    /// Keeps one credential.
+    /// Keeps one credential, and cannot read LOCKED.
     struct OneCredential;
 
     impl Credentials for OneCredential {
         fn get(&self, name: &str) -> Result<Option<String>, String> {
+            if name == "LOCKED" {
+                return Err("locked".to_owned());
+            }
             Ok((name == "API_TOKEN").then(|| "token-1".to_owned()))
         }
     }
@@ -361,14 +367,15 @@ mod tests {
             coordinator: Coordinator { enabled: true },
             profile: Some(Profile {
                 environment: [("DAGU_TZ".to_owned(), "Asia/Tokyo".to_owned())].into(),
-                credentials: vec!["API_TOKEN".to_owned(), "UNKEPT".to_owned()],
+                credentials: ["API_TOKEN", "UNKEPT", "LOCKED"].map(str::to_owned).into(),
                 ..Profile::default()
             }),
             ..Settings::default()
         };
 
-        let env = service_env(&inherited, &settings, &OneCredential);
+        let (env, unreadable) = service_env(&inherited, &settings, &OneCredential);
 
+        assert_eq!(unreadable, ["LOCKED"]);
         let mut expected = vec![
             ("PATH", "/usr/bin"),
             ("DAGU_TZ", "Asia/Tokyo"),

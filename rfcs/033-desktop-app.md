@@ -51,9 +51,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
 - One download per OS that opens to a working UI. The DMG, the Windows
   installer and the AppImage need no admin rights; the Linux packages use
   the system package manager.
-- Dagu runs in the background from login to logout, whether the app is open
-  or not, and comes back when it exits unexpectedly. On Linux this needs a
-  systemd user manager.
+- Dagu runs in the background, whether the app is open or not, and comes
+  back when it exits unexpectedly: on Linux from boot and across logout, on
+  macOS and Windows from login to logout. On Linux this needs a systemd
+  user manager.
 - The tray shows whether the web UI is ready and what the scheduler is
   doing, and lets the user open, stop and start Dagu.
 - Steps see the same commands as the user's terminal, within what each
@@ -72,10 +73,11 @@ Dagu is easy to install on a server and hard to install on a workstation:
 
 - App stores, Flatpak or Snap. Their sandboxes block running arbitrary
   commands, which is what Dagu does.
-- Running Dagu while nobody is logged in, and keeping runs alive across
-  logout or reboot. That stays with the existing service installers. (On
-  Linux with lingering already enabled, runs may outlive logout; Dagu
-  Desktop neither relies on that nor prevents it.)
+- Keeping runs alive across a reboot, and, on macOS and Windows, running
+  Dagu while nobody is logged in or keeping runs alive across logout. That
+  stays with the existing service installers. On macOS, FileVault keeps
+  the disk locked after a restart until a user logs in, so nothing of the
+  user's could start at boot; Windows is covered under Alternatives.
 - Automatic rollback. A failed update is reported, with the previous
   release's installer.
 - Managing remote servers or several local profiles from the app, and more
@@ -116,7 +118,8 @@ dismisses the error.
   Show Logs, Check for Updates, Settings and "Quit Dagu Desktop (Dagu keeps
   running)".
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
-  keep running. Dagu stays stopped across logins until Start Dagu.
+  keep running. Dagu stays stopped across logins and restarts until Start
+  Dagu.
 - The app itself starts at login by default, hidden in the tray. Settings
   can turn that off without affecting the background service.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
@@ -173,7 +176,9 @@ All methods keep the data folder.
   the NSIS template builds that command line, and the old uninstaller then
   keeps the service for the new app's handoff.
 - Linux: package removal stops the service (see Linux packages); the
-  AppImage has "Remove Dagu Desktop" in Settings.
+  AppImage has "Remove Dagu Desktop" in Settings, which also turns off
+  lingering that Dagu Desktop turned on. Package removal runs as root and
+  leaves lingering on; `loginctl disable-linger` turns it off.
 - macOS: Settings has "Remove Background Service". An app deleted without
   it leaves the service running from its own bundle, listed in System
   Settings under Login Items.
@@ -197,7 +202,7 @@ All methods keep the data folder.
 ### Overview
 
 ```
-OS service manager (per user, at login)
+OS service manager (per user, at login; at boot on Linux)
  |  launchd agent | systemd user unit | Task Scheduler task
  |
  +-- service host (dagu-desktop --service)   one long-lived process
@@ -228,7 +233,7 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 | OS | Registration | Restart of the host |
 | --- | --- | --- |
 | macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
-| Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `KillMode=process`, `Restart=on-failure` | systemd |
+| Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `WantedBy=default.target`, `KillMode=process`, `Restart=on-failure`, with lingering on | systemd |
 | Windows | Task Scheduler task for the current user: logon trigger plus a one-minute repetition, `IgnoreNew`, no time limit | the task's process, which waits on the host; the repetition trigger if that process dies |
 | Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
 
@@ -244,7 +249,24 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   stops it. The macOS service check below records what was verified.
 - **Linux:** `KillMode=process` limits a stop to the host, which closes the
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
-  signaled. The packages require a systemd user manager.
+  signaled. The packages require a systemd user manager. Registering the
+  unit turns on lingering through logind (`SetUserLinger`, not
+  interactive), which polkit allows for the user's own account without a
+  password, so logind starts the user manager at boot and keeps it after
+  logout, and `default.target` starts the unit with it. Lingering already
+  on stays as it is; `settings.json` records only lingering that
+  registration turned on (`enabledLinger`), and lingering that the user
+  turns off after that stays off. Without lingering, as when logind
+  refuses, the unit runs from login to logout and the tray says so.
+- **Linux keychain:** at boot the Secret Service is locked or not running.
+  The host reads it without asking for an unlock, starts `start-all`
+  without the credentials it cannot read, and names them in the log. A
+  login (logind's `SessionNew`), a Secret Service that starts, or a
+  collection that unlocks makes it read them again, at once and a few
+  times in the minute after, since PAM unlocks the keychain after logind
+  announces the session. Once one is readable, the host restarts
+  `start-all` with it, or starts it again if it failed without it. The
+  restart is a Stop and Start, so runs fare as §Admission and stop says.
 - **Windows:** the host is a windowless GUI-subsystem executable. When the
   task's job refuses breakaway, the task's process relaunches the host
   with Explorer as its parent process, outside any job, and stays to wait
@@ -346,7 +368,8 @@ covers a real logon of a standard user and Windows 10.
   writes it with its process ID before taking the profile lock, so a
   replacement host recognizes a predecessor's child that is still
   draining, waits for it within a bound, and then starts.
-- Exceptions: reboot and logout end runs; agent steps that use the managed
+- Exceptions: a reboot ends runs, and so does logout on macOS and Windows
+  or on Linux without lingering; agent steps that use the managed
   OpenCode host lose their session; runs that the bundled coordinator
   dispatched are cancelled by their worker when the owner stays away.
 - Admission and recovery of runs at the moment of Stop behave exactly as
@@ -722,6 +745,13 @@ instruction.
   seconds while the window is open.
 - The host sleeps on its child and its IPC. The app polls one health
   endpoint every 10 seconds while open and reads no run or DAG folders.
+- On Linux, lingering keeps the user's systemd manager running with no
+  session, a few megabytes of memory and no CPU while idle. The host and
+  `start-all` keep running after logout as they do while the user is
+  logged in.
+- A host that started without a credential waits on D-Bus signals with no
+  timer. A login, a Secret Service start or an unlock leads to six rounds
+  of reads of the missing credentials over about a minute.
 - Run-binary copies cost one hash and copy per new build and one lease per
   run. Discovery records are written once per server start, with no
   heartbeat.
@@ -743,7 +773,12 @@ instruction.
 - Updates are verified with a pinned minisign key over the payload and a
   version manifest, Linux repositories with a GPG key; both keys have an
   offline backup.
-- The service runs as the logged-in user, with that user's rights only.
+- The service runs as the user, with that user's rights only. On Linux it
+  runs from boot and after logout with no session, as any lingering user's
+  services do. It never asks for an unlock with no one to answer, and keeps
+  credentials only in the keychain, so until a login unlocks it Dagu runs
+  without them. An administrator who denies `set-self-linger` in polkit
+  keeps Dagu to login sessions.
 
 ## Rollout
 
@@ -812,8 +847,3 @@ instruction.
   process could drive Dagu, and roles and the audit log lose their meaning.
 - **Wails v3 or Electron.** Wails was not clearly stable and would need
   hand-built packaging and updates; Electron adds over 150 MB per app.
-
-## Open questions
-
-- Whether Linux offers "Keep Dagu running after logout" through
-  `loginctl enable-linger`.

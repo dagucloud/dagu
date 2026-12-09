@@ -235,6 +235,39 @@ func (c *Context) refuseBlocked(target string) error {
 	return nil
 }
 
+// dagTarget returns what a command loads for target, a DAG name or the path
+// of a DAG file: for a name that the addressed project's DAG directory
+// lacks, the existing file of that name that runs in place as the
+// project's. Any other target is returned as it is.
+func (c *Context) dagTarget(target string) (string, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.ContainsAny(target, `/\`) {
+		return target, nil
+	}
+	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
+	if err != nil || fileutil.FileExists(path) {
+		return target, nil
+	}
+	files, err := c.inPlaceFiles()
+	if err != nil {
+		return target, err
+	}
+	name := fileutil.TrimYAMLFileExtension(target)
+	for _, file := range files {
+		// A record stays while its file is absent.
+		if fileutil.TrimYAMLFileExtension(filepath.Base(file)) == name && fileutil.IsFile(file) {
+			return file, nil
+		}
+	}
+	return target, nil
+}
+
+// inPlaceFiles returns the recorded paths of the files that run in place as
+// the addressed project's, whether or not each exists.
+func (c *Context) inPlaceFiles() ([]string, error) {
+	records := projectregistry.New(c.Config.Paths.DataDir).InPlace(c.Config.Paths.ProjectsDir)
+	return records.InPlaceFiles(c, c.project.Name)
+}
+
 // projectOf returns the name of the project the file at path belongs to,
 // or "" when it belongs to the library or to no project.
 func (c *Context) projectOf(path string) (string, error) {
@@ -256,18 +289,52 @@ func (c *Context) checkLibraryEnqueue() error {
 	return nil
 }
 
-// ownFiles keeps the selected files that lie in the addressed project's DAG
-// directory and in no project nested in it.
+// ownFiles keeps the selected files of the addressed project: its DAG files
+// and the test files that test them.
 func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return files, nil
 	}
 	var err error
 	return slices.DeleteFunc(files, func(f testFileRef) bool {
-		owner, ownerErr := c.projectOf(f.path)
+		owner, ownerErr := c.projectOf(projectFile(f.path))
 		err = errors.Join(err, ownerErr)
 		return !strings.EqualFold(owner, c.project.Name)
 	}), err
+}
+
+// addFilesInPlace lists in s each file that runs in place as the addressed
+// project's, and the test files beside it that test it.
+func (c *Context) addFilesInPlace(s *testSelection) error {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return nil
+	}
+	files, err := c.inPlaceFiles()
+	if err != nil {
+		return err
+	}
+	inPlace := selectedFiles{}
+	var dirs []string
+	for _, path := range files {
+		if !fileutil.IsFile(path) {
+			continue
+		}
+		found, err := fileAt(path)
+		if err != nil {
+			return err
+		}
+		s.add(found)
+		inPlace.add(found.resolved)
+		if dir := filepath.Dir(found.abs); !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		if err := s.addTestFilesOf(dir, inPlace); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // inProjectOf returns c, or a copy of c that addresses the project whose
