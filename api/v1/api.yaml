@@ -17027,6 +17027,12 @@ components:
         workspace:
           type: string
           description: "Canonical workspace for filtering"
+        projectId:
+          type: string
+          description: "ID of the project the action was in, for an action in a project"
+        project:
+          type: string
+          description: "Name of that project when the action happened"
         credentialId:
           type: string
           description: "Credential ID used for the request"
@@ -20471,6 +20477,9 @@ components:
         workspace:
           type: string
           description: "Workspace the DAG belongs to, if any"
+        project:
+          type: string
+          description: "Project the DAG belongs to, while projects are on"
         via:
           type: string
           description: "The calendar the DAG names, when it uses this calendar through includes"

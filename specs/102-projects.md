@@ -413,6 +413,9 @@ Rules:
   workers that serve every project.
 - A setting a workflow runs with belongs to a project. Business calendars
   are the one exception: the server keeps one set.
+- A calendar that a DAG of any project uses is not deleted (Spec 084).
+  A calendar's page and a refused delete name, with their project, only
+  the DAGs of the projects the caller has a role in.
 
 ### Settings
 
@@ -1146,7 +1149,8 @@ Rules:
 ### Audit
 
 - An audit entry for an action in a project records the project's ID in
-  `project_id` and its name at the time in `project`.
+  `project_id` and its name at the time in `project`. `GET /api/v1/audit`
+  returns them as `projectId` and `project`.
 - An entry for a server-wide action records neither.
 - Entries written before v3.0 keep their `workspace`.
 

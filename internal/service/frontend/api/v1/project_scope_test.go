@@ -331,6 +331,13 @@ func TestProjectParam_AuditNamesProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, infra.ID, entry.ProjectID)
 	assert.Equal(t, "infra", entry.Project)
+
+	var listed api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?action=dag_delete").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
+	require.Len(t, listed.Entries, 1)
+	assert.Equal(t, &infra.ID, listed.Entries[0].ProjectId)
+	assert.Equal(t, new("infra"), listed.Entries[0].Project)
 }
 
 // A run in a project takes its runtime profile from the project: a profile
