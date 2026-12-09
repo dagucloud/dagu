@@ -1270,6 +1270,10 @@ func authoredOutputDeclarations(declarations []ir.StepOutputDeclaration) []api.S
 		if declaration.Path != "" {
 			output.Path = &declaration.Path
 		}
+		if declaration.Display != "" {
+			display := api.StepOutputDeclarationDisplay(declaration.Display)
+			output.Display = &display
+		}
 		outputs = append(outputs, output)
 	}
 	return outputs

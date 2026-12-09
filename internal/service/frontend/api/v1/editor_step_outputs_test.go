@@ -431,3 +431,40 @@ func TestStepOutputsSizeLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestStepOutputLinkFromRun(t *testing.T) {
+	t.Parallel()
+	const url = "https://jobs.example.com/123"
+	node := stepOutputsNode("submit", "submit", map[string]any{
+		"job": url, "plain": url, "masked": url,
+		"placeholder": url + "/" + masking.DefaultMaskString,
+		"long":        url + strings.Repeat("x", maxStepOutputBytes),
+	})
+	for _, name := range []string{"job", "masked", "placeholder", "long"} {
+		node.Step.Outputs = append(node.Step.Outputs, ir.StepOutputDeclaration{
+			Name: name, Type: ir.StepDeclaredOutputTypeString, Display: "link",
+		})
+	}
+	node.MaskedOutputs = &ir.MaskedOutputs{Published: []string{"masked"}}
+	a := newStepOutputsAPI(t, node)
+	got := requireStepOutputs(t, getStepOutputs(t, a, "run-1", "submit"))
+	require.Len(t, got.Outputs, 5)
+	for _, output := range got.Outputs {
+		if output.Name == "job" {
+			require.NotNil(t, output.Link)
+			assert.True(t, *output.Link)
+			assert.Equal(t, url, output.Value)
+		} else {
+			assert.Nil(t, output.Link, output.Name)
+		}
+	}
+	node.MaskedOutputs.AllPublished = true
+	for _, output := range toStepOutputs(node).Outputs {
+		assert.Nil(t, output.Link, output.Name)
+	}
+	node.MaskedOutputs = nil
+	node.Status = ir.NodeFailed
+	for _, output := range toStepOutputs(node).Outputs {
+		assert.Nil(t, output.Link, output.Name)
+	}
+}

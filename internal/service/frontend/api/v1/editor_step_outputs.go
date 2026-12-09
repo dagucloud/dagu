@@ -6,11 +6,13 @@ package api
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -113,8 +115,25 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 	}
 	sort.Strings(names)
 	outputs := make([]api.StepOutputValue, 0, len(names))
+	// Use the executed node's declarations, not the current DAG. Only
+	// successfully published, declared file outputs can opt into links.
+	links := make(map[string]bool)
+	if node.Status == ir.NodeSucceeded && node.StepOutputsValue != nil {
+		for _, declaration := range node.Step.ValueOutputs() {
+			if declaration.Display == "link" && declaration.Type == ir.StepDeclaredOutputTypeString {
+				links[declaration.Name] = true
+			}
+		}
+	}
 	for _, name := range names {
-		outputs = append(outputs, toStepOutputValue(name, values[name]))
+		output := toStepOutputValue(name, values[name])
+		masked := node.MaskedOutputs
+		if links[name] && !output.Truncated &&
+			(masked == nil || (!masked.AllPublished && !slices.Contains(masked.Published, name))) &&
+			!strings.Contains(output.Value, masking.DefaultMaskString) {
+			output.Link = ptrOf(true)
+		}
+		outputs = append(outputs, output)
 	}
 
 	result := api.StepOutputs{

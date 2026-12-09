@@ -147,11 +147,14 @@ export function JsonValue({
   value,
   decoded,
   className,
+  href,
 }: {
   value: string;
   /** The output is declared as JSON. */
   decoded?: boolean;
   className?: string;
+  /** A validated external link for an explicitly marked string output. */
+  href?: string;
 }): ReactElement {
   const { ts } = useI18n();
   const [raw, setRaw] = useState(false);
@@ -187,13 +190,24 @@ export function JsonValue({
             expanded ? 'max-h-64 overflow-auto' : 'max-h-24 overflow-hidden'
           )}
         >
-          {pieces
-            ? pieces.map((piece, i) => (
-                <span key={i} className={SYNTAX_CLASS[piece.kind]}>
-                  {piece.text}
-                </span>
-              ))
-            : shown}
+          {href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-info underline underline-offset-2"
+            >
+              {value}
+            </a>
+          ) : pieces ? (
+            pieces.map((piece, i) => (
+              <span key={i} className={SYNTAX_CLASS[piece.kind]}>
+                {piece.text}
+              </span>
+            ))
+          ) : (
+            shown
+          )}
         </pre>
         <div
           data-testid="json-value-corner"

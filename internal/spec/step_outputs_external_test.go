@@ -346,3 +346,39 @@ steps:
 		})
 	}
 }
+
+func TestStepOutputDisplay(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, fields, wantError string
+	}{
+		{"default string", "display: link", ""},
+		{"explicit string", "type: string\n        display: link", ""},
+		{"unsupported", "display: markdown", "display must be"},
+		{"empty", "display: ''", "display must be"},
+		{"null", "display: null", "display must be"},
+		{"nonstring", "display: true", "display must be"},
+		{"json", "type: json\n        display: link", "display requires a string"},
+		{"path", "path: artifact.txt\n        display: link", "display requires a string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := spec.LoadYAML(t.Context(), []byte(`
+name: test
+steps:
+  - id: submit
+    run: echo ok
+    outputs:
+      - name: job_url
+        `+tc.fields+"\n"), spec.WithoutEval())
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, ir.StepOutputDeclaration{
+				Name: "job_url", Type: ir.StepDeclaredOutputTypeString, Display: "link",
+			}, dag.Steps[0].Outputs[0])
+		})
+	}
+}

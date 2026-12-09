@@ -207,9 +207,10 @@ type StepOutputsConfig struct {
 
 // StepOutputDeclaration defines one named value or path-backed output.
 type StepOutputDeclaration struct {
-	Name string `json:"name"`
-	Type string `json:"type,omitempty"`
-	Path string `json:"path,omitempty"`
+	Name    string `json:"name"`
+	Type    string `json:"type,omitempty"`
+	Path    string `json:"path,omitempty"`
+	Display string `json:"display,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`
