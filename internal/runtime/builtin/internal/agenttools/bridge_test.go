@@ -31,8 +31,8 @@ import (
 
 // childRuns stands in for the runner of child runs. It records each run and
 // answers with the outputs of the DAG, no output for the DAG "quiet", or a
-// failure for the DAG "boom", each with the attempt testAttempt that the run
-// lookup reads back. With loadErr, it refuses each run before its launch, as
+// failure for the DAG "boom", each naming the attempt testAttempt that the
+// run lookup reads back when the request asks to confirm the record. With loadErr, it refuses each run before its launch, as
 // a child that fails to load, and with noRecord it answers a failure whose
 // status the lookup cannot read, as a child that stopped before it wrote
 // one. A run
@@ -98,12 +98,21 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	case c.noRecord:
 		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, errors.New("missing dependency")
 	case req.DAG.Name == "boom":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed, AttemptID: testAttempt}, nil
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed, AttemptID: confirmed(req)}, nil
 	case req.DAG.Name == "quiet":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, AttemptID: testAttempt}, nil
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, AttemptID: confirmed(req)}, nil
 	}
 	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded,
-		Outputs: map[string]string{"answer": "42"}, AttemptID: testAttempt}, nil
+		Outputs: map[string]string{"answer": "42"}, AttemptID: confirmed(req)}, nil
+}
+
+// confirmed returns testAttempt when req asks to confirm the record of the
+// run, as the local runner does, and "" otherwise.
+func confirmed(req executor.SubWorkflowRequest) string {
+	if req.ConfirmRecord {
+		return testAttempt
+	}
+	return ""
 }
 
 func (*childRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {

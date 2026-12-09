@@ -63,6 +63,9 @@ type ToolExecutor struct {
 	// pinned makes each call run the definition of the catalog, not the DAG
 	// that the name of the tool resolves to at the call.
 	pinned bool
+	// confirm asks the runner to confirm the record of each child run, which
+	// sets ToolCallResult.Started.
+	confirm bool
 }
 
 // NewToolExecutor creates a new ToolExecutor with the given registry.
@@ -84,6 +87,11 @@ func (e *ToolExecutor) SetResultLimit(maxBytes int) {
 // checked, with the base config it had, even when the DAG or a base config
 // file changes after the catalog was built.
 func (e *ToolExecutor) PinDefinitions() { e.pinned = true }
+
+// ConfirmRecords makes each later call ask the runner whether the status of
+// its child run reads back, which ToolCallResult.Started reports. Without
+// it, Started stays unset.
+func (e *ToolExecutor) ConfirmRecords() { e.confirm = true }
 
 // ExecuteToolCalls executes multiple tool calls and returns the results.
 // Tool calls are executed sequentially to maintain consistency.
@@ -206,8 +214,9 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 
 	// Execute the DAG
 	runParams := executor.RunParams{
-		RunID:  runID,
-		Params: params,
+		RunID:         runID,
+		Params:        params,
+		ConfirmRecord: e.confirm,
 	}
 
 	logger.Info(ctx, "Starting tool DAG execution",

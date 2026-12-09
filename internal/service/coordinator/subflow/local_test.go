@@ -621,10 +621,12 @@ steps:
 	require.Equal(t, originalAttempt.ID(), latestAttempt.ID())
 }
 
-// The result of a fresh child run names the attempt whose status the run
-// lookup reads back, also for a failed run, and names none for a child that
-// failed before it wrote a status, such as one with a missing file in
-// dependencies.
+// With ConfirmRecord, the result of a fresh child run names the attempt whose
+// status the run lookup reads back, also for a failed run and for a run that
+// a cancel of the parent ended after it wrote its status, and names none for
+// a child that failed before it wrote a status, such as one with a missing
+// file in dependencies. Without ConfirmRecord, the runner reads nothing back
+// and names no attempt.
 func TestLocalRunNamesTheRecordedAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -638,14 +640,15 @@ func TestLocalRunNamesTheRecordedAttempt(t *testing.T) {
 	require.NoError(t, rootAttempt.Write(th.Context, localRunStatus(rootDAG.DAG, root.ID, ir.Running, ir.NodeRunning)))
 	require.NoError(t, rootAttempt.Close(th.Context))
 	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
-	run := func(yaml string) (string, *ir.RunStatus, error) {
+	runIn := func(ctx context.Context, yaml string, confirm bool) (string, *ir.RunStatus, error) {
 		child := th.DAG(t, yaml)
 		runID := uuid.Must(uuid.NewV7()).String()
-		result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
-			DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: runID,
+		result, err := runner.Run(ctx, executor.SubWorkflowRequest{
+			DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: runID, ConfirmRecord: confirm,
 		})
 		return runID, result, err
 	}
+	run := func(yaml string) (string, *ir.RunStatus, error) { return runIn(th.Context, yaml, true) }
 
 	for name, yaml := range map[string]string{
 		"succeeded": "name: recorded-ok\nsteps:\n  - name: work\n    run: echo ok\n",
@@ -666,6 +669,36 @@ func TestLocalRunNamesTheRecordedAttempt(t *testing.T) {
 	if result != nil {
 		require.Empty(t, result.AttemptID)
 	}
+
+	// The parent cancels once the child runs its step, so the child has
+	// written its status.
+	marker := filepath.Join(t.TempDir(), "started")
+	ctx, cancel := context.WithCancel(th.Context)
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	runID, result, _ = runIn(ctx, fmt.Sprintf("name: recorded-cancelled\nsteps:\n  - name: work\n    run: touch %s && sleep 60\n", test.PosixQuote(marker)), true)
+	require.NotNil(t, result)
+	persisted, err := th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
+	require.NoError(t, err)
+	require.Equal(t, persisted.AttemptID, result.AttemptID, "a cancel of the parent does not drop the record")
+
+	runID, result, err = runIn(th.Context, "name: recorded-default\nsteps:\n  - name: work\n    run: echo ok\n", false)
+	require.NoError(t, err)
+	_, err = th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
+	require.NoError(t, err, "the child wrote its status")
+	require.Empty(t, result.AttemptID, "without ConfirmRecord the runner reads nothing back")
 }
 
 func TestLocalRunRepairsStaleChildBeforeRetry(t *testing.T) {

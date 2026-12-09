@@ -130,14 +130,24 @@ func (d toolDAGs) GetDAG(_ context.Context, name string) (*ir.DAG, error) {
 }
 
 // toolRuns runs each child run of a tool call with the output answer, and
-// records its params.
+// records its params. It names the attempt of the run when the request asks
+// to confirm its record.
 type toolRuns struct{ params chan string }
 
 func (toolRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
 
 func (r toolRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	r.params <- req.Params
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}, AttemptID: "attempt-1"}, nil
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}, AttemptID: confirmed(req)}, nil
+}
+
+// confirmed returns an attempt when req asks to confirm the record of the
+// run, as the local runner does, and "" otherwise.
+func confirmed(req executor.SubWorkflowRequest) string {
+	if req.ConfirmRecord {
+		return "attempt-1"
+	}
+	return ""
 }
 
 func (toolRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {

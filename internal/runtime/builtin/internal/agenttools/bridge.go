@@ -141,6 +141,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	executor := NewToolExecutor(opts.Registry, "")
 	executor.SetResultLimit(opts.ResultMaxBytes)
 	executor.PinDefinitions()
+	executor.ConfirmRecords()
 	maxCalls := opts.MaxToolCalls
 	if maxCalls <= 0 {
 		maxCalls = defaultMaxToolCalls
