@@ -612,6 +612,17 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: a tool or DAG name of with.dags[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// The tool name that Dagu derives from the entry name is checked too.
+	tools = agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "ops.lookup", DAG: "lookup"}},
+	}})
+	run, err = setUpStep(t, "claude", tools, nil, runtime.WithSecrets([]string{"TOKEN=ops_lookup"}),
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: a tool or DAG name of with.dags[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
 // The builtin tools of a step become --tools, --allowedTools and

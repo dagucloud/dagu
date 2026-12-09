@@ -47,7 +47,7 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 		return nil, fmt.Errorf("agent.run: %w", err)
 	}
 	for i, entry := range cli.Tools {
-		names := []string{entry.Name, entry.DAG}
+		names := []string{entry.Name, entry.DAG, entry.ToolName()}
 		if dag, ok := registry.GetDAGByToolName(entry.ToolName()); ok {
 			names = append(names, dag.Name)
 		}
