@@ -36,9 +36,10 @@ const COORDINATOR_ENABLED: &str = "DAGU_COORDINATOR_ENABLED";
 /// Steps get the `PATH` of the login shell (Spec 109).
 const LOGIN_SHELL_PATH: &str = "DAGU_LOGIN_SHELL_PATH";
 /// The variables that the AppImage runtime sets for the app; `APPDIR` names
-/// the mounted image.
+/// the mounted image, and `APPIMAGE` the image file.
 const APPDIR: &str = "APPDIR";
-const APPIMAGE_VARIABLES: [&str; 4] = [APPDIR, "APPIMAGE", "ARGV0", "OWD"];
+const APPIMAGE: &str = "APPIMAGE";
+const APPIMAGE_VARIABLES: [&str; 4] = [APPDIR, APPIMAGE, "ARGV0", "OWD"];
 /// Separates the entries of a list of paths in a variable.
 const PATH_LIST_SEPARATOR: &str = ":";
 /// Ends the file name of a launch record in the runtime folder.
@@ -226,6 +227,24 @@ pub(super) fn without_appimage(inherited: Vec<(OsString, OsString)>) -> Vec<(OsS
             Some((name, kept.join(PATH_LIST_SEPARATOR).into()))
         })
         .collect()
+}
+
+/// Returns the image of the AppImage that runs the app at executable, a path
+/// with its links resolved.
+#[cfg(target_os = "linux")]
+pub(super) fn appimage(executable: &Path) -> Option<PathBuf> {
+    let mount = std::env::var_os(APPDIR).and_then(|mount| fs::canonicalize(mount).ok());
+    image_of(executable, std::env::var_os(APPIMAGE), mount.as_deref())
+}
+
+/// Returns image, which the AppImage runtime names, when the app at
+/// executable runs from mount, where the runtime mounted the image. An
+/// AppImage also passes its variables to the programs it starts, such as
+/// the shell of a terminal app, and those run outside its mount.
+#[cfg(any(target_os = "linux", test))]
+fn image_of(executable: &Path, image: Option<OsString>, mount: Option<&Path>) -> Option<PathBuf> {
+    let (image, mount) = (image?, mount?);
+    executable.starts_with(mount).then(|| image.into())
 }
 
 /// Returns a new launch ID: letters, digits, and hyphens, unique per host.
@@ -426,6 +445,30 @@ mod tests {
                 ("LANG", "C.UTF-8"),
                 ("OTHER", "/tmp/.mount_dagu2/x"),
             ])
+        );
+    }
+
+    // The app of a package started from the terminal of another AppImage
+    // inherits the variables of that AppImage.
+    #[test]
+    fn image_of_needs_the_app_in_the_mount() {
+        let mount = Path::new("/tmp/.mount_dagu1");
+        assert_eq!(
+            image_of(
+                &mount.join("usr/bin/dagu-desktop"),
+                Some("/home/a/Dagu.AppImage".into()),
+                Some(mount)
+            ),
+            Some(PathBuf::from("/home/a/Dagu.AppImage"))
+        );
+
+        assert_eq!(
+            image_of(
+                Path::new("/usr/lib/dagu-desktop/dagu-desktop"),
+                Some("/home/a/WezTerm.AppImage".into()),
+                Some(Path::new("/tmp/.mount_WezTer1"))
+            ),
+            None
         );
     }
 

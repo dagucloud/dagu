@@ -46,7 +46,7 @@ use dbus::blocking::Connection;
 use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
 use serde_json::Value;
 
-use super::{FLAG, Registration, os, settings, settings_file, write_private};
+use super::{FLAG, Registration, launch, os, settings, settings_file, write_private};
 
 /// The unit that the packages install, and the one that the AppImage writes.
 const PACKAGE_UNIT: &str = "dagu-desktop.service";
@@ -78,8 +78,6 @@ const NO_SUCH_USER: &str = "org.freedesktop.login1.NoSuchUser";
 const LOGIND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The version of this app, which names its copy.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The variable in which the AppImage runtime names the image it runs.
-const APPIMAGE: &str = "APPIMAGE";
 
 /// Orders registering and removing in this process. It turns true once the
 /// service is removed, after which the process registers nothing.
@@ -233,24 +231,26 @@ pub(crate) fn remove() -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the link to the image of the active version, once there is one,
-/// which launchers run in place of an image that a handoff replaces.
+/// Returns what launchers start for the running AppImage: the link to the
+/// image of the active version, once there is one, in place of an image
+/// that a handoff replaces, else the image. It returns None when the
+/// running app is not an AppImage.
 pub(crate) fn launcher() -> Option<PathBuf> {
-    let link = os::desktop_folder().ok()?.join(IMAGE);
-    link.is_file().then_some(link)
+    let Some(Installation::AppImage(image)) = Installation::current() else {
+        return None;
+    };
+    let link = os::desktop_folder().map(|desktop| desktop.join(IMAGE));
+    Some(link.ok().filter(|link| link.is_file()).unwrap_or(image))
 }
 
 impl Installation {
     /// Returns the installation of the running app, or None when neither a
     /// package nor an AppImage installed it, as for a development build.
     fn current() -> Option<Self> {
-        if let Some(image) = std::env::var_os(APPIMAGE)
-            .map(PathBuf::from)
-            .filter(|image| image.is_absolute())
-        {
+        let executable = std::env::current_exe().ok()?;
+        if let Some(image) = launch::appimage(&executable) {
             return Some(Self::AppImage(image));
         }
-        let executable = std::env::current_exe().ok()?;
         executable
             .starts_with(PACKAGE_FOLDER)
             .then_some(Self::Package)
