@@ -117,6 +117,19 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	requireExit(t, service, 0)
 }
 
+// launch runs the desktop service of the install until it is healthy, then
+// closes its lifeline, as Dagu Desktop does when it opens a profile. The
+// service migrates the data folder of the profile; in desktop mode no other
+// process does, and each refuses a data folder that needs a migration.
+func (d *desktopInstall) launch(t *testing.T) {
+	t.Helper()
+	port := harness.FreePort(t)
+	service, lifeline := d.startDesktopService(t, serverEnv(port))
+	pollHealth(t, service, http.DefaultClient, apiURL(port), func(h migrationHealth) bool { return h.Status == "healthy" })
+	require.NoError(t, lifeline.Close())
+	requireExit(t, service, 0)
+}
+
 // migrationEnv is the environment of a desktop service whose web server
 // listens on port of 127.0.0.1.
 func migrationEnv(port int) []string {

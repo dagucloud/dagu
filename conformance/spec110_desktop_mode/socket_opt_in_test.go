@@ -27,6 +27,7 @@ func TestLocalSocketUser(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
+	install.launch(t)
 	userRecord{ID: "alice", Role: "viewer"}.write(t, p.usersDir)
 	port := harness.FreePort(t)
 	server := install.startSocketServer(t, "start-all", port,

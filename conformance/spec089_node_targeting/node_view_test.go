@@ -34,11 +34,17 @@ func TestNodeRunsView(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	dataDir := nodesDataDir(t)
-	dagu.RunWithEnv([]string{"DAGU_DATA_DIR=" + dataDir}, "start", "--run-id=view-1", "node_view.yaml").ExpectNonZeroExitCode()
+	// The test server sets its runs and log directories, so the command sets
+	// the same ones: both then keep the default project's runs and logs in
+	// one place.
+	runsDir, logDir := filepath.Join(dataDir, "dag-runs"), filepath.Join(dataDir, "logs")
+	dagu.RunWithEnv([]string{"DAGU_DATA_DIR=" + dataDir, "DAGU_DAG_RUNS_DIR=" + runsDir, "DAGU_LOG_DIR=" + logDir},
+		"start", "--run-id=view-1", "node_view.yaml").ExpectNonZeroExitCode()
 
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Paths.DataDir = dataDir
-		cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+		cfg.Paths.DAGRunsDir = runsDir
+		cfg.Paths.LogDir = logDir
 	}))
 	get := func(t *testing.T, path string, v any) {
 		t.Helper()

@@ -36,6 +36,7 @@ func TestRunBinaryCopy(t *testing.T) {
 	install.writeProfile(t, profile{ConfigFile: filepath.Join(root, "config.yaml"), Paths: map[string]string{
 		"paths.dags_dir": filepath.Join(root, "dags"),
 	}})
+	install.launch(t)
 	store := filepath.Join(install.folder, runBinariesDir)
 	unleased := otherBuild(t, store, "a")
 	leased := otherBuild(t, store, "b")
@@ -78,6 +79,7 @@ func TestRunUsesLaunchingProfile(t *testing.T) {
 		"paths.dags_dir": dags,
 		"paths.data_dir": filepath.Join(root, "data"),
 	}})
+	install.launch(t)
 	api := install.startAll(t)
 	moved := filepath.Join(root, "moved")
 	install.writeProfile(t, profile{ConfigFile: filepath.Join(moved, "config.yaml"), Paths: map[string]string{

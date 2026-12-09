@@ -55,7 +55,8 @@ type migrationServer struct {
 // socket server answers on its local socket too, and the desktop service's
 // health reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
-	if scope == commandScopeStatic || cmdName == "worker" {
+	// dagu config shows the resolved paths and settings, and reads no state.
+	if scope == commandScopeStatic || cmdName == "worker" || cmdName == "config" {
 		return nil
 	}
 	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg))
