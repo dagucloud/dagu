@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -228,12 +229,10 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(stream), secret)
 	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
-	resp, err := (&http.Client{Timeout: 2 * time.Second, Transport: bearerTransport{token: secret}}).Post(server.URL, "application/json", strings.NewReader("{}"))
-	if err == nil {
-		// Another test can reuse the port: the secret opens nothing there.
-		_ = resp.Body.Close()
-		assert.NotEqual(t, http.StatusOK, resp.StatusCode)
-	}
+	address := strings.TrimSuffix(strings.TrimPrefix(server.URL, "http://"), "/mcp")
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
 }
 
 // The CLI takes at most 64 characters for mcp__dagu__<name>, so a tool name of

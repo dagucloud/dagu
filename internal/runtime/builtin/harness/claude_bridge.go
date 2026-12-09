@@ -27,11 +27,10 @@ const maxCLIToolNameLen = 64
 // bridgeToolPrefix starts the name that the CLI gives a tool of the bridge.
 const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
-// startBridge builds the effective catalog of the DAG tools of the step and
-// starts the tool bridge of the attempt, whose secret the step's logs mask. It
+// bridgeCatalog builds the effective catalog of the DAG tools of the step. It
 // returns nil when the step has no DAG tool. An error fails the step before
 // its CLI starts.
-func (a *agentHarness) startBridge(ctx context.Context) (*agenttools.Bridge, error) {
+func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	if cli == nil || len(cli.Tools) == 0 {
 		return nil, nil
@@ -47,10 +46,20 @@ func (a *agentHarness) startBridge(ctx context.Context) (*agenttools.Bridge, err
 				name, maxCLIToolNameLen, bridgeToolPrefix)
 		}
 	}
+	return registry, nil
+}
+
+// startBridge starts the tool bridge of the attempt for registry, whose secret
+// the step's logs mask. A call refuses arguments that hold one of secrets. It
+// returns nil when registry is nil.
+func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.ToolRegistry, secrets []string) (*agenttools.Bridge, error) {
+	if registry == nil {
+		return nil, nil
+	}
 	bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{
 		Registry:       registry,
-		WorkDir:        runtime.GetEnv(ctx).WorkingDir,
 		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
+		Secrets:        secrets,
 		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
 		Step:           a.step.Name,
 	})

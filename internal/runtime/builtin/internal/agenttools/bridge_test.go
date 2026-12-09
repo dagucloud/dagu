@@ -4,6 +4,7 @@
 package agenttools
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,7 +28,8 @@ import (
 )
 
 // childRuns stands in for the runner of child runs. It records each run and
-// answers with the outputs of the DAG, or a failure for the DAG "boom". A run
+// answers with the outputs of the DAG, no output for the DAG "quiet", or a
+// failure for the DAG "boom". A run
 // waits while hold is set, until its context ends or hold is closed.
 type childRuns struct {
 	mu   sync.Mutex
@@ -44,6 +46,8 @@ type childRun struct {
 	// parentWorkDir is the work directory of the run of the untrusted step
 	// that started the child run.
 	parentWorkDir string
+	// workDir is the work directory that the parent gives the child run.
+	workDir string
 }
 
 func (c *childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
@@ -56,7 +60,7 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	c.mu.Lock()
 	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
 	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params,
-		trusted: untrusted.FromContext(ctx) == nil, parentWorkDir: parentWorkDir})
+		trusted: untrusted.FromContext(ctx) == nil, parentWorkDir: parentWorkDir, workDir: req.WorkDir})
 	hold := c.hold
 	c.mu.Unlock()
 	if hold != nil {
@@ -66,8 +70,11 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 			return nil, ctx.Err()
 		}
 	}
-	if req.DAG.Name == "boom" {
+	switch req.DAG.Name {
+	case "boom":
 		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, nil
+	case "quiet":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}, nil
 	}
 	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded,
 		Outputs: map[string]string{"answer": "42"}}, nil
@@ -85,17 +92,22 @@ func (c *childRuns) recorded() []childRun {
 	return append([]childRun(nil), c.runs...)
 }
 
-// testWorkDir is the work directory of the run of the tests of the bridge.
-const testWorkDir = "/tmp/run-1"
+const (
+	// testWorkDir is the work directory of the run of the tests of the bridge.
+	testWorkDir = "/tmp/run-1"
+	// relaySecret stands for the relay secret of the attempt.
+	relaySecret = "relay-secret-value"
+)
 
-// startTestBridge starts a bridge for the local DAGs lookup and boom, as the
-// tools of an untrusted step. The entry lookup fixes the input ID.
+// startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
+// as the tools of an untrusted step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
 		"lookup": toolDAG("lookup", "Look up a ticket", "ID", "QUESTION"),
 		"boom":   toolDAG("boom", "Always fails"),
+		"quiet":  toolDAG("quiet", "Publishes nothing"),
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
@@ -108,9 +120,10 @@ func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
 		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
 		dagEntry("boom"),
+		dagEntry("quiet"),
 	})
 	require.NoError(t, err)
-	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, DAGRunID: "run-1", Step: "ask"})
+	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge
@@ -193,25 +206,29 @@ func TestBridgeAuth(t *testing.T) {
 }
 
 // tools/list returns the catalog without the fixed inputs. A call runs the DAG
-// as a trusted child run with the fixed inputs and the arguments of the agent,
-// and returns the outputs as JSON. An unknown tool, an argument for a fixed
-// input, an argument that holds the secret of the bridge and a failed child
-// run give a result with isError true, and the bridge keeps serving.
+// as a trusted child run in a work directory of its own, with the fixed inputs
+// and the arguments of the agent, and returns the outputs as JSON, {} for none.
+// An unknown tool, an argument for a fixed input, an argument that holds the
+// secret of the bridge or the relay secret, and a failed child run give a
+// result with isError true that holds no secret, and the bridge keeps serving.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
 	bridge := startTestBridge(t, runs)
-	assert.Equal(t, []string{"lookup", "boom"}, bridge.ToolNames())
+	assert.Equal(t, []string{"lookup", "boom", "quiet"}, bridge.ToolNames())
 	ctx, session := connect(t, bridge)
 
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
-	require.Len(t, listed.Tools, 2)
-	lookup := listed.Tools[0]
-	if lookup.Name != "lookup" {
-		lookup = listed.Tools[1]
+	require.Len(t, listed.Tools, 3)
+	var lookup *mcpsdk.Tool
+	for _, tool := range listed.Tools {
+		if tool.Name == "lookup" {
+			lookup = tool
+		}
 	}
+	require.NotNil(t, lookup)
 	assert.Equal(t, "Look up a ticket", lookup.Description)
 	schema, err := json.Marshal(lookup.InputSchema)
 	require.NoError(t, err)
@@ -221,6 +238,9 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	text, isError := call(t, ctx, session, "lookup", map[string]any{"QUESTION": "where?"})
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
+	text, isError = call(t, ctx, session, "quiet", nil)
+	assert.False(t, isError)
+	assert.Equal(t, "{}", text)
 
 	for _, tc := range []struct {
 		name, tool string
@@ -229,18 +249,22 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	}{
 		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
 		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
-		{"secret", "lookup", map[string]any{"QUESTION": "key " + bridge.Secret()}, "tool call refused: the arguments hold the secret of the tool bridge"},
+		{"bridge secret", "lookup", map[string]any{"QUESTION": "key " + bridge.Secret()}, "tool call refused: the arguments hold a secret"},
+		{"relay secret", "lookup", map[string]any{"QUESTION": relaySecret}, "tool call refused: the arguments hold a secret"},
 		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
 		text, isError := call(t, ctx, session, tc.tool, tc.args)
 		assert.True(t, isError, tc.name)
 		assert.Equal(t, tc.want, text, tc.name)
 	}
+	text, isError = call(t, ctx, session, "x"+relaySecret, nil)
+	assert.True(t, isError)
+	assert.NotContains(t, text, relaySecret, "an unknown name is masked")
 
 	recorded := runs.recorded()
-	require.Len(t, recorded, 2, "a refused call starts no child run")
+	require.Len(t, recorded, 3, "a refused call starts no child run")
 	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUESTION":"where?"}`, trusted: true, parentWorkDir: testWorkDir}, recorded[0])
-	assert.Equal(t, "boom", recorded[1].dag)
+	assert.Equal(t, "boom", recorded[2].dag)
 }
 
 // The bridge runs one call at a time, also when the agent sends several at
@@ -308,15 +332,47 @@ func TestBridgeClose(t *testing.T) {
 	}
 	require.NoError(t, bridge.Close(), "Close can run twice")
 
-	// Another test can reuse the port of the closed bridge, so a connection
-	// proves nothing: the secret of the closed bridge must open nothing.
-	if conn, err := net.DialTimeout("tcp", address, time.Second); err == nil {
-		_ = conn.Close()
-		client := &http.Client{Timeout: 2 * time.Second, Transport: bearer{token: bridge.Secret()}}
-		resp, err := client.Post(bridge.URL(), "application/json", strings.NewReader(initializeRequest))
-		if err == nil {
-			_ = resp.Body.Close()
-			assert.NotEqual(t, http.StatusOK, resp.StatusCode, "the secret of the closed bridge opens nothing")
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
+}
+
+// Close answers 401 to a request that has the secret and still sends its
+// body, and stops the listener.
+func TestBridgeCloseAnswersAnOpenRequest(t *testing.T) {
+	t.Parallel()
+
+	bridge := startTestBridge(t, &childRuns{})
+	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
+	conn, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = io.WriteString(conn, "POST "+BridgePath+" HTTP/1.1\r\nHost: "+address+"\r\nAuthorization: Bearer "+bridge.Secret()+
+		"\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 1000\r\n\r\n{\"jsonrpc\"")
+	require.NoError(t, err)
+	// The bridge has the request once it tracks it as active.
+	require.Eventually(t, func() bool { return activeConns(bridge) > 0 }, 10*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, bridge.Close())
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
+}
+
+func activeConns(b *Bridge) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	active := 0
+	for _, state := range b.conns {
+		if state == http.StateActive {
+			active++
 		}
 	}
+	return active
 }

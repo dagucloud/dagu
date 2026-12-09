@@ -39,6 +39,10 @@ type ToolCallResult struct {
 // did not succeed.
 const failedRunText = "Tool execution failed with status: "
 
+// noOutputsText is the content of a result when the child run of a tool
+// succeeded and published no output.
+const noOutputsText = "Tool execution completed successfully"
+
 // ToolExecutor handles the execution of tool calls by running DAGs.
 type ToolExecutor struct {
 	registry *ToolRegistry
@@ -369,5 +373,5 @@ func formatToolResult(result *ir.RunStatus) string {
 	}
 
 	// No outputs, return a simple success message
-	return "Tool execution completed successfully"
+	return noOutputsText
 }

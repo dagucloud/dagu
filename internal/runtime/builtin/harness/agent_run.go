@@ -178,14 +178,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	// The bridge, its listener and its child runs end with the attempt.
-	bridge, err := a.startBridge(ctx)
+	registry, err := a.bridgeCatalog(ctx)
 	if err != nil {
 		return err
-	}
-	if bridge != nil {
-		defer func() { _ = bridge.Close() }()
-		secrets = append(secrets, bridge.Secret())
 	}
 
 	cfg := a.configs[0]
@@ -194,7 +189,17 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return err
 	}
 	defer conn.close(ctx)
-	masker := masking.NewValueMasker(append(secrets, conn.relay.Secret()))
+	secrets = append(secrets, conn.relay.Secret())
+	// The bridge, its listener and its child runs end with the attempt.
+	bridge, err := a.startBridge(ctx, registry, secrets)
+	if err != nil {
+		return err
+	}
+	if bridge != nil {
+		defer func() { _ = bridge.Close() }()
+		secrets = append(secrets, bridge.Secret())
+	}
+	masker := masking.NewValueMasker(secrets)
 
 	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx), bridge)
 	if err != nil {

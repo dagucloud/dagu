@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,10 +23,12 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/net/netutil"
 )
 
 // The tool bridge of Spec 091 gives the tools of the effective catalog of an
@@ -45,16 +48,32 @@ const (
 	bridgeSecretBytes = 32
 	// maxBridgeRequestBytes bounds the body of one request of the CLI.
 	maxBridgeRequestBytes = 1 << 20
+	// maxBridgeConnections bounds the open connections, and maxBridgeSessions
+	// the live MCP sessions, of one attempt. The CLI needs one of each.
+	maxBridgeConnections = 8
+	maxBridgeSessions    = 4
+	// bridgeBodyTimeout bounds the read of a request body, and
+	// bridgeIdleTimeout the wait for the next request on a connection.
+	bridgeBodyTimeout = 30 * time.Second
+	bridgeIdleTimeout = time.Minute
+	// bridgeDrainTimeout bounds the wait of Close for the open responses.
+	bridgeDrainTimeout = 5 * time.Second
 )
+
+// emptyOutputs is the result of a call whose child run succeeded and
+// published no output.
+const emptyOutputs = "{}"
 
 // BridgeOptions configures the bridge of one attempt.
 type BridgeOptions struct {
 	// Registry is the effective catalog. It must offer at least one tool.
 	Registry *ToolRegistry
-	// WorkDir is the working directory of the step. A child run starts from it.
-	WorkDir string
 	// ResultMaxBytes cuts one result. Zero means no limit.
 	ResultMaxBytes int
+	// Secrets are the values that a call must not pass to a child run, such
+	// as the secrets of the run and the relay secret of the attempt. The
+	// bridge adds its own secret. A result masks them.
+	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
 	Step     string
@@ -69,6 +88,7 @@ type Bridge struct {
 	known     map[string]struct{}
 	secret    string
 	secretSum [sha256.Size]byte
+	masker    *masking.Masker
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -78,16 +98,19 @@ type Bridge struct {
 	served chan struct{}
 	url    string
 
-	// sem lets one call run at a time. A channel queues its waiting senders in
-	// the order of arrival.
-	sem chan struct{}
 	// calls tracks the open calls, so that Close returns after their end.
 	calls sync.WaitGroup
 
-	// mu orders the start of a call and Close: no call starts once closed is
-	// set.
-	mu        sync.Mutex
-	attempted int
+	// mu guards the admission of a call, its turn and the connections. No call
+	// is admitted once closed is set.
+	mu sync.Mutex
+	// turn signals that serving or closed changed.
+	turn *sync.Cond
+	// attempted counts the admitted calls. Each call has its number as its
+	// place in the queue, and serving is the number of the call that runs.
+	attempted, serving int
+	// conns holds the state of each open connection.
+	conns map[net.Conn]http.ConnState
 
 	closed    atomic.Bool
 	closeOnce sync.Once
@@ -96,7 +119,7 @@ type Bridge struct {
 
 // StartBridge starts the bridge on a random free port of 127.0.0.1 with a new
 // secret. ctx is the context of the step: a child run of a tool starts under
-// it, and ends when the bridge closes.
+// it, in a work directory of its own, and ends when the bridge closes.
 func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	if !opts.Registry.HasTools() {
 		return nil, errors.New("the tool bridge needs a catalog with at least one tool")
@@ -105,7 +128,9 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	executor := NewToolExecutor(opts.Registry, opts.WorkDir)
+	// A child run gets no work directory of the step: the agent can change
+	// that directory while the child run runs.
+	executor := NewToolExecutor(opts.Registry, "")
 	executor.SetResultLimit(opts.ResultMaxBytes)
 
 	b := &Bridge{
@@ -114,11 +139,14 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		known:     make(map[string]struct{}),
 		secret:    secret,
 		secretSum: sha256.Sum256([]byte(secret)),
+		masker:    masking.NewValueMasker(append(append([]string(nil), opts.Secrets...), secret)),
 		served:    make(chan struct{}),
-		sem:       make(chan struct{}, 1),
+		serving:   1,
+		conns:     make(map[net.Conn]http.ConnState),
 	}
+	b.turn = sync.NewCond(&b.mu)
 	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: BridgeServerName, Version: "v1"}, nil)
-	b.server.AddReceivingMiddleware(b.routeCalls)
+	b.server.AddReceivingMiddleware(b.limitSessions, b.routeCalls)
 	for _, tool := range opts.Registry.ToLLMTools() {
 		b.server.AddTool(&mcpsdk.Tool{
 			Name:        tool.Function.Name,
@@ -140,11 +168,14 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	b.http = &http.Server{
 		Handler:           b.authenticate(mcpHandler),
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       bridgeIdleTimeout,
+		MaxHeaderBytes:    64 << 10,
 		BaseContext:       func(net.Listener) context.Context { return b.ctx },
+		ConnState:         b.trackConn,
 	}
 	go func() {
 		defer close(b.served)
-		if err := b.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := b.http.Serve(netutil.LimitListener(listener, maxBridgeConnections)); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Warn(b.ctx, "The tool bridge stopped serving", slog.String("error", err.Error()))
 		}
 	}()
@@ -180,22 +211,32 @@ func (b *Bridge) Secret() string { return b.secret }
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
 
-// Close stops the bridge: it refuses each later request, ends the open calls
-// and their child runs, and closes the listener and the open connections. It
-// returns once no call is open and no listener remains. It can run more than
-// once.
+// Close stops the bridge: it refuses each later request and answers 401 to
+// each open request whose response has not started, ends the open calls and
+// their child runs, and closes the listener and the connections. A response
+// that has started ends with its connection. Close returns once no call is
+// open and no listener remains. It can run more than once.
 func (b *Bridge) Close() error {
 	b.closeOnce.Do(func() {
 		b.mu.Lock()
 		b.closed.Store(true)
+		b.turn.Broadcast()
+		// A request that still reads its body fails the read and gets 401.
+		for conn := range b.conns {
+			_ = conn.SetReadDeadline(time.Now())
+		}
 		b.mu.Unlock()
 		b.cancel()
 		_ = b.executor.Kill(syscall.SIGTERM)
-		if err := b.http.Close(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			b.closeErr = err
-		}
 		for session := range b.server.Sessions() {
 			_ = session.Close()
+		}
+		drain, cancel := context.WithTimeout(context.Background(), bridgeDrainTimeout)
+		defer cancel()
+		if err := b.http.Shutdown(drain); err != nil {
+			if err := b.http.Close(); err != nil {
+				b.closeErr = err
+			}
 		}
 		<-b.served
 		b.calls.Wait()
@@ -203,21 +244,111 @@ func (b *Bridge) Close() error {
 	return b.closeErr
 }
 
-// authenticate refuses a request that does not carry the secret of the attempt.
+// trackConn keeps the open connections for Close.
+func (b *Bridge) trackConn(conn net.Conn, state http.ConnState) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch state {
+	case http.StateClosed, http.StateHijacked:
+		delete(b.conns, conn)
+	default:
+		b.conns[conn] = state
+	}
+}
+
+// authenticate refuses a request that does not carry the secret of the
+// attempt, bounds the read of its body, and answers 401 when the bridge closes
+// before the response starts.
 func (b *Bridge) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !b.authorized(r.Header.Get("Authorization")) {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="dagu"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			unauthorized(w)
 			return
 		}
 		if r.URL.Path != BridgePath {
 			http.NotFound(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		if r.Body != nil && r.Body != http.NoBody {
+			rc := http.NewResponseController(w)
+			_ = rc.SetReadDeadline(time.Now().Add(bridgeBodyTimeout))
+			// An open stream must not hit the deadline once its body is read.
+			r.Body = &deadlineBody{ReadCloser: r.Body, clear: func() { _ = rc.SetReadDeadline(time.Time{}) }}
+		}
+		next.ServeHTTP(&closingWriter{ResponseWriter: w, closed: &b.closed}, r)
 	})
 }
+
+func unauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", `Bearer realm="dagu"`)
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+// deadlineBody clears the read deadline of its connection when the body ends.
+type deadlineBody struct {
+	io.ReadCloser
+	once  sync.Once
+	clear func()
+}
+
+func (d *deadlineBody) Read(p []byte) (int, error) {
+	n, err := d.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		d.once.Do(d.clear)
+	}
+	return n, err
+}
+
+// closingWriter answers 401 in place of a response that starts after the
+// bridge closed, and drops what the handler writes then.
+type closingWriter struct {
+	http.ResponseWriter
+	closed  *atomic.Bool
+	mu      sync.Mutex
+	started bool
+	dropped bool
+}
+
+func (c *closingWriter) WriteHeader(code int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.start(code)
+}
+
+// start writes the status once. The caller holds mu.
+func (c *closingWriter) start(code int) {
+	if c.started {
+		return
+	}
+	c.started = true
+	if c.closed.Load() {
+		c.dropped = true
+		unauthorized(c.ResponseWriter)
+		return
+	}
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *closingWriter) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.start(http.StatusOK)
+	if c.dropped {
+		return len(p), nil
+	}
+	return c.ResponseWriter.Write(p)
+}
+
+func (c *closingWriter) Flush() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if flusher, ok := c.ResponseWriter.(http.Flusher); ok && !c.dropped {
+		flusher.Flush()
+	}
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (c *closingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // authorized compares the bearer token with the secret in constant time. The
 // digests have one length, so the time does not depend on the token either.
@@ -233,6 +364,22 @@ func (b *Bridge) authorized(header string) bool {
 	return subtle.ConstantTimeCompare(sum[:], b.secretSum[:]) == 1
 }
 
+// limitSessions refuses a session over maxBridgeSessions.
+func (b *Bridge) limitSessions(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		if method == "initialize" {
+			count := 0
+			for range b.server.Sessions() {
+				count++
+			}
+			if count > maxBridgeSessions {
+				return nil, fmt.Errorf("the tool bridge takes at most %d sessions", maxBridgeSessions)
+			}
+		}
+		return next(ctx, method, req)
+	}
+}
+
 // routeCalls sends every tools/call to handleCall, so that a name outside the
 // catalog gets a result with isError true and not a protocol error.
 func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
@@ -244,8 +391,9 @@ func (b *Bridge) routeCalls(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
 	}
 }
 
-// handleCall runs one tool call. A call over the limit, an unknown tool and a
-// failed child run give a result with isError true; the attempt goes on.
+// handleCall runs one tool call, after each call admitted before it. A call
+// over the limit, an unknown tool, arguments that hold a secret and a failed
+// child run give a result with isError true; the attempt goes on.
 func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 	b.mu.Lock()
 	if b.closed.Load() {
@@ -254,29 +402,34 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}
 	b.calls.Add(1)
 	b.attempted++
-	over := b.attempted > defaultMaxToolCalls
+	place := b.attempted
+	for b.serving != place && !b.closed.Load() {
+		b.turn.Wait()
+	}
 	b.mu.Unlock()
 	defer b.calls.Done()
+	defer func() {
+		b.mu.Lock()
+		b.serving++
+		b.turn.Broadcast()
+		b.mu.Unlock()
+	}()
 
 	name := req.Params.Name
-	if over {
+	switch {
+	case b.closed.Load():
+		return b.errorResult("the tool bridge is closed"), nil
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case place > defaultMaxToolCalls:
 		return b.errorResult(fmt.Sprintf("tool call refused: the attempt reached the limit of %d tool calls", defaultMaxToolCalls)), nil
 	}
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
-	if b.holdsSecret(req.Params.Arguments) {
-		return b.errorResult("tool call refused: the arguments hold the secret of the tool bridge"), nil
+	if b.holdsSecret(name, req.Params.Arguments) {
+		return b.errorResult("tool call refused: the arguments hold a secret"), nil
 	}
-
-	select {
-	case b.sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-b.ctx.Done():
-		return b.errorResult("the tool bridge is closed"), nil
-	}
-	defer func() { <-b.sem }()
 
 	// The call runs under the context of the step, as a trusted child run. A
 	// request that the client cancels ends the call too.
@@ -292,33 +445,42 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	}})
 	call := results[0]
 	text := call.Result.Content
-	if call.Result.Error != "" {
+	switch {
+	case call.Result.Error != "":
 		text = call.Result.Error
+	case text == noOutputsText:
+		text = emptyOutputs
 	}
 	return &mcpsdk.CallToolResult{
-		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: truncateToolText(text, b.executor.resultMaxBytes)}},
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: b.resultText(text)}},
 		IsError: call.Failed,
 	}, nil
 }
 
-// holdsSecret reports whether arguments hold the secret of the attempt, raw
-// or as the params of the child run, which Dagu logs and passes on.
-func (b *Bridge) holdsSecret(arguments json.RawMessage) bool {
-	if strings.Contains(string(arguments), b.secret) {
+// holdsSecret reports whether the arguments of a call of the tool name hold a
+// secret, raw or in the params of the child run, which Dagu logs and passes
+// on.
+func (b *Bridge) holdsSecret(name string, arguments json.RawMessage) bool {
+	if text := string(arguments); b.masker.MaskString(text) != text {
 		return true
 	}
 	var args map[string]any
 	if err := json.Unmarshal(arguments, &args); err != nil {
 		return false
 	}
-	return strings.Contains(buildParamString(args), b.secret)
+	params := buildParamString(applyFixedArgs(args, b.executor.registry.tools[name].Fixed))
+	return b.masker.MaskString(params) != params
 }
 
-// errorResult returns a result with isError true and text, cut at the result
-// limit.
+// resultText masks the secrets in text and cuts it at the result limit.
+func (b *Bridge) resultText(text string) string {
+	return truncateToolText(b.masker.MaskString(text), b.executor.resultMaxBytes)
+}
+
+// errorResult returns a result with isError true and text.
 func (b *Bridge) errorResult(text string) *mcpsdk.CallToolResult {
 	return &mcpsdk.CallToolResult{
-		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: truncateToolText(text, b.executor.resultMaxBytes)}},
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: b.resultText(text)}},
 		IsError: true,
 	}
 }
