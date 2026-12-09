@@ -88,8 +88,9 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 }
 
 // scoped gives ctx the caller's access to the default project while projects
-// are on, as the REST routes do, so project grants decide the checks below. A
-// caller with no access to that project gets no scope and is refused.
+// are on, as the REST routes do, so project grants decide the checks below
+// and audit entries name the project. A caller with no access to that project
+// gets no scope and is refused.
 func (b a2aBackend) scoped(ctx context.Context) (context.Context, bool) {
 	a := b.api
 	if a.projectRequests == nil {
@@ -102,7 +103,7 @@ func (b a2aBackend) scoped(ctx context.Context) (context.Context, bool) {
 	if err != nil {
 		return ctx, false
 	}
-	return withProjectScope(ctx, access), true
+	return withAuditProject(withProjectScope(ctx, access), access.Project), true
 }
 
 // a2aAdmissionWait bounds how long a replay waits for the request that is
@@ -397,6 +398,7 @@ func cancelError(err error) error {
 }
 
 func (b a2aBackend) Audit(ctx context.Context, action string, entry a2apub.Entry, runID string) {
+	ctx, _ = b.scoped(ctx)
 	details := map[string]any{
 		"agent":      entry.ID,
 		"dag_name":   entry.Target.Name,

@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -65,7 +66,7 @@ type a2aKey struct {
 	id     string
 }
 
-func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
+func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2aEnv {
 	t.Helper()
 	admission := new(intake.Gate)
 	server := test.SetupServer(t,
@@ -77,6 +78,9 @@ func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
 			cfg.Server.PublicURL = "http://dagu.example.test"
 			cfg.Server.A2A = config.A2AConfig{Enabled: enabled, MaxWait: 2 * time.Second}
 			cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
+			for _, mutate := range mutators {
+				mutate(cfg)
+			}
 		}),
 		test.WithServerOptions(
 			frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC, license.FeatureAudit)),
@@ -412,6 +416,29 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	for _, method := range []string{"ListTasks", "GetExtendedAgentCard", "CreateTaskPushNotificationConfig"} {
 		requireRPCError(t, env.rpc(t, "hello", alice.secret, method, map[string]any{}), codeUnsupportedOps)
 	}
+}
+
+// With projects on, the audit entries of a message and of its cancellation
+// name the default project, as the entries of the REST routes do.
+func TestA2AAuditNamesProject(t *testing.T) {
+	env := newA2AEnv(t, true, func(cfg *config.Config) { cfg.ProjectsEnabled = true })
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
+	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
+
+	var logs api.AuditLogsResponse
+	env.get(t, "/api/v1/audit?perPage=200", env.admin, http.StatusOK).Unmarshal(t, &logs)
+	projects := map[string]string{}
+	for _, entry := range logs.Entries {
+		if deref(entry.Source) == "a2a" {
+			projects[entry.Action] = deref(entry.Project)
+		}
+	}
+	assert.Equal(t, map[string]string{
+		"a2a_send_message": project.DefaultName,
+		"a2a_cancel_task":  project.DefaultName,
+		"dag_dequeue":      project.DefaultName,
+	}, projects)
 }
 
 func TestA2ACancelQueuedRunStaysReadable(t *testing.T) {
