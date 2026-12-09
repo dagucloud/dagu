@@ -58,7 +58,10 @@ func runRestart(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get dag-run ID: %w", err)
 	}
-	name := args[0]
+	name, err := extractDAGName(ctx, args[0])
+	if err != nil {
+		return fmt.Errorf("failed to extract DAG name: %w", err)
+	}
 
 	// The scheduler follows the current definition, so it decides whether the
 	// DAG is a service. The snapshot of a run decides only once the definition

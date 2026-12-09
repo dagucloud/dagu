@@ -240,16 +240,22 @@ func TestCLIFilesInPlace(t *testing.T) {
 		require.Len(t, got.Cases, 1, arg)
 		require.Equal(t, "pass", got.Cases[0].Result, arg)
 	}
+
+	// A test file of billing's whose DAG file is gone is reported, not left out.
+	write("projects/billing/ledger.test.yaml", "dag: ../../dags/ledger.yaml\n"+billingCase("record"))
+	result := inHome.RunWithEnv(env, "test", "--format=json", "--project", "billing")
+	result.ExpectExitCode(2)
+	require.Contains(t, result.Stdout(), "projects/billing/ledger.test.yaml")
 }
 
 // TestCLIFileOutsideDAGs proves Spec 102 "CLI" for a DAG file that belongs to
 // no project: it runs in the addressed project, and each command given the
-// file that dagu start ran finds that run.
+// file that dagu start ran finds that run under the DAG's name.
 func TestCLIFileOutsideDAGs(t *testing.T) {
 	t.Parallel()
 	work := t.TempDir()
 	env := []string{"DAGU_HOME=" + t.TempDir(), "DAGU_EXPERIMENTAL_PROJECTS=true"}
-	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("steps:\n  - id: greet\n    run: echo hello\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "hello.yaml"), []byte("name: greeting\nsteps:\n  - id: greet\n    run: echo hello\n"), 0o600))
 	dagu := harness.NewRunner(t).InDir(work)
 
 	const runID = "hello-run"
@@ -257,6 +263,10 @@ func TestCLIFileOutsideDAGs(t *testing.T) {
 	dagu.WaitForStatus(env, runID, "hello.yaml", "Succeeded")
 	dagu.RunWithEnv(env, "retry", "--run-id="+runID, "hello.yaml").ExpectExitCode(0)
 	dagu.WaitForStatus(env, runID, "./hello.yaml", "Succeeded")
+	// restart refuses a run that ended, and its refusal names the run it found.
+	restart := dagu.RunWithEnv(env, "restart", "hello.yaml")
+	restart.ExpectNonZeroExitCode()
+	require.Contains(t, restart.Stderr(), "DAG greeting is not running")
 }
 
 // TestCLIProjectsOff proves that with projects off the CLI is as before:
