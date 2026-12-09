@@ -219,8 +219,6 @@ steps:
 ```
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection

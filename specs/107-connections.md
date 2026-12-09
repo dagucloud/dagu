@@ -53,7 +53,7 @@ Implemented so far:
   with their [Permissions](#permissions) and [Audit](#audit), and
   `dagu connection call`, with the bounds that REST API states. The
   connection page's Tools panel builds a form from each tool's input
-  schema, offers Try it to a developer of the workspace, asks before a
+  schema, offers Try it to a developer of the project, asks before a
   tool that is not read-only, shows the server's confirmation form, offers
   to call again after `call_not_found`, and copies the tool as an
   `mcp.call` step.
@@ -114,9 +114,8 @@ Implemented so far:
   confirm, and cancel, `POST /connections/{name}/test`, and
   `GET /connections/{name}/tools`, with their
   [Permissions](#permissions) and [Audit](#audit), the audit of
-  revocations, and [Deleting a Project](#deleting-a-project) for a
-  workspace, which also cannot be renamed while it owns connections. The
-  API takes apps of every provider, and creates a connection for the
+  revocations, and [Deleting a Project](#deleting-a-project). The API
+  takes apps of every provider, and creates a connection for the
   `authorization_code` grant, or for `client_credentials` on an `oauth2`
   app. A server callback connect confirmed at once is audited only at its
   start, since the callback has no Dagu user.
@@ -177,17 +176,15 @@ Implemented so far:
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names
   it. The getting started list
-  offers "Connect an account", done once the workspace has a connection
+  offers "Connect an account", done once the project has a connection
   that signed in, read from the count the navigation badge uses.
   `GET /connections` takes `page` and `perPage`.
 - [Events](#events), recorded by the server, a local run, or the
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
-  `<public URL>/connections/<name>?workspace=<workspace>`, and
-  `<public URL>/connections/<name>?project=<project>` while projects are
-  on, where the CLI command it offers without a public URL takes
-  `--project` in place of `--workspace`. A channel that
+  `<public URL>/connections/<name>?project=<project>`, and the CLI command
+  it offers without a public URL takes `--project`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
   that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
@@ -198,12 +195,12 @@ Implemented so far:
   the time left until that expiry.
 - The DAG editor ([User Interface](#user-interface)): for a DAG of this
   server, not of a remote node, `connection` completes the names of the
-  connections of the workspace the draft names that fit the field,
+  connections of the DAG's project that fit the field,
   every one in `mcp.call` and all but `mcp` ones in `http.request`, mail
   accounts, and `smtp`, and an `mcp.call`'s `server`, `tool`, and
   `arguments` keys complete from its connection's tools. Each list is
   read once per editor session. Validation reports the admission checks,
-  connections the workspace lacks, and an `mcp` connection in
+  connections the project lacks, and an `mcp` connection in
   `http.request`, a mail account, or `smtp`, as warnings that block no
   save. It does not yet warn on an app with `agent` set.
 
@@ -322,11 +319,8 @@ replicas, and for runs on workers that share no filesystem with the server.
 
 `<data_dir>` is `paths.data_dir`.
 
-A project is the boundary that owns connections. Before v3.0 a project is
-a workspace, and the `.global` workspace serves DAGs without a `workspace`
-label. From v3.0, and while `experimental_projects` is on before it, a
-project is a project of Spec 102, and the default project holds the
-connections that `.global` held.
+A project is a project of Spec 102. It is the boundary that owns
+connections.
 
 An OAuth app, or app, is a client registration at a provider that several
 connections share.
@@ -363,8 +357,12 @@ A worker has neither.
 
 #### Storage
 
-- Dagu keeps four collections under `<data_dir>`: `oauth-apps/`,
-  `connections/`, `connection-tokens/`, and `connection-catalogs/`.
+- Dagu keeps four collections: `oauth-apps/`, `connections/`,
+  `connection-tokens/`, and `connection-catalogs/`. The OAuth apps and the
+  notification connection are in `<data_dir>`. A project's connections,
+  their token state, and their catalogs are in `connections/`,
+  `connection-tokens/`, and `connection-catalogs/` of its `settings/`
+  directory, keyed by name.
 - Each collection directory is created with mode `0700`, readable only by
   the Dagu user.
 - Client secrets, service account keys, the API keys and static
@@ -372,12 +370,6 @@ A worker has neither.
   a session's tokens are stored only encrypted, with the server's key:
   `DAGU_ENCRYPTION_KEY`, or `auth/encryption_key` in `<data_dir>`.
 - No record of this spec is stored in the secret store.
-- While projects are off, every connection is in these collections, keyed
-  by its workspace and name. While projects are on, a project's
-  connections, their token state, and their catalogs are in
-  `connections/`, `connection-tokens/`, and `connection-catalogs/` of its
-  `settings/` directory, keyed by name, as [v3.0](#v30) describes. The
-  OAuth apps and the notification connection stay in `<data_dir>`.
 
 #### OAuth App
 
@@ -560,11 +552,9 @@ A worker has neither.
   connection.
 - A name in a DAG resolves to its run's project's connection of that name,
   and to nothing else.
-- A `.global` connection serves only DAGs without a `workspace` label. It
-  is not a fallback for any other workspace, unlike a `.global` secret.
-- While projects are on, a run uses its project's connections, locally and
-  on a worker, and a DAG's `workspace` label chooses none. `.global` is no
-  owner: its connections are the default project's.
+- A run uses its project's connections, locally and on a worker, and a
+  DAG's `workspace` label chooses none. A project never falls back to
+  another project's connections, the default project's included.
 - A connection is never shared or copied between projects. A project that
   needs an account another project connected connects it again, with its
   own consent and refresh token. A reconnect or removal in one project
@@ -589,8 +579,7 @@ A worker has neither.
   project.
 - No DAG can name it. A DAG's `smtp` resolves in its run's project, as a
   step does.
-- Whoever may change the notification settings manages it: `developer` or
-  above before v3.0, and `admin` from v3.0.
+- Only admins manage it, as only admins change the notification settings.
 
 #### Deleting a Project
 
@@ -599,12 +588,12 @@ A worker has neither.
 
 #### v3.0
 
-- RFC 003's migration moves each workspace's connections, with their token
-  state and catalogs, into the `settings/` directory of the project made
-  from the workspace, and the `.global` connections into the default
-  project's. It moves them also on a data directory that an earlier start
-  with projects on migrated, and whether `experimental_connections` is on
-  or off.
+- On the first v3.0 start, RFC 003's migration moves each v2 workspace's
+  connections, with their token state and catalogs, into the `settings/`
+  directory of the project made from the workspace, and the `.global`
+  connections into the default project's. It moves them also on a data
+  directory whose projects an earlier release already migrated, and
+  whether `experimental_connections` is on or off.
 - The migration's report and its preview list each directory of
   connections that moves.
 - The migration copies no connection. Each connection exists once after it,
@@ -1413,10 +1402,8 @@ connection. Mail accounts and `smtp` are not checked here; see
   (Spec 093). It reads no token state, so a `pending` or `needs_reconnect`
   connection passes, as [Checks at Use](#checks-at-use) states.
 - A DAG that declares no connection reads no connection record.
-- A DAG whose `workspace` labels are malformed or name two workspaces fails
-  each check, since it names no project. It never resolves in `.global`.
-  While projects are on, the run's project decides, and the labels are not
-  read. A missing connection's error names the project.
+- A DAG's `workspace` labels are not read. A missing connection's error
+  names the run's project.
 - A workflow test case (Spec 101) runs no admission check and reads no
   connection record, as no secret resolves through its provider under test.
 
@@ -1450,7 +1437,7 @@ the coordinator must be upgraded, and the run's other steps run.
 - A failed `call` or `parallel` step, or a step with nodes, counts as
   failed on a broken connection when each of its failed sub-DAG runs
   records a broken connection as its cause and has the parent run's
-  workspace, so the connections' messages go through the routes that the
+  project, so the connections' messages go through the routes that the
   parent's failure message would. Its node status records those
   connections, and the parent run's cause names them.
 - A step that fails on a `pending` connection fails with
@@ -1568,9 +1555,8 @@ an event, so a first connect from `pending` sends none.
 - Messages are plain text, also on channels that format run events.
 - Both types are in the default event set for new channels. Existing
   channels keep their event lists until changed.
-- The notification connection's events go through the global routes before
-  v3.0, and through the default project's routes from v3.0. They reach
-  every channel of those routes except email.
+- The notification connection's events go through the default project's
+  routes. They reach every channel of those routes except email.
 - A channel that receives `connection.needs_attention` sends no run failure
   message for a run whose recorded failure cause is a broken connection.
   The decision reads only the run's record, so it holds when the monitor
@@ -1604,11 +1590,10 @@ an event, so a first connect from `pending` sends none.
 
 - `GET /oauth/callback` and `GET /oauth/client-metadata.json` are public
   routes outside the generated API.
-- A `workspace` parameter qualifies `{name}`. While projects are on, a
-  `project` parameter does instead, as on a project's other paths, and the
-  caller's role in that project applies. `workspace` must then be omitted
-  or `global`, and a response names `global` as each connection's
-  workspace. The notification connection has the same paths under
+- The connection paths address the connections of the request's project,
+  which the `project` parameter names as on a project's other paths, and
+  the caller's role in that project applies. They read no `workspace`
+  parameter. The notification connection has the same paths under
   `/notification-settings/connection` in place of `/connections/{name}`.
 - The notification settings' SMTP block takes `connection`, with the role
   the rest of the settings need.
@@ -1658,7 +1643,7 @@ an event, so a first connect from `pending` sends none.
 ```sh
 dagu connection providers
 dagu connection add google [NAME] --services gmail,calendar:write [--agent] \
-    [--app APP | --client-file FILE] [--no-browser] [--workspace W | --notifications]
+    [--app APP | --client-file FILE] [--no-browser] [--notifications]
 dagu connection add google NAME --service-account KEY --subject ADDRESS
 dagu connection add google NAME --app APP --subject ADDRESS
 dagu connection add microsoft NAME --services mail,calendar [--device-code]
@@ -1668,8 +1653,7 @@ dagu connection add oauth2 [NAME] --scopes a,b --bound-host HOST \
     [--app APP | --token-url URL [--authorize-url URL] [--revoke-url URL] [--device-url URL] --client-id ID \
     [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post] \
     [--auth-param KEY=VALUE]...] [--no-browser]
-dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin] \
-    [--workspace W]
+dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-code] [--refresh-token-stdin]
 dagu connection add model [NAME] --preset P [--base-url PROTOCOL=URL]... [--auth PROTOCOL=FORM]... \
     [--allowed-model ID]... [--key-stdin | --no-key]
 dagu connection list
@@ -1688,12 +1672,10 @@ dagu connection apps remove APP
   and `--notifications` are not implemented yet, as [Status](#status)
   states.
 - `connections` is an alias of `connection`.
-- A command acts in the context's workspace, or in the one `--workspace`
-  names. `--notifications` acts on the notification connection.
-- While projects are on, a command in the local context acts in the
-  project that `--project`, `DAGU_PROJECT`, or the current directory
-  addresses, as other commands do, and refuses `--workspace`. A command
-  in a remote context acts in the server's default project.
+- A command in the local context acts in the project that `--project`,
+  `DAGU_PROJECT`, or the current directory addresses, as other commands
+  do. A command in a remote context passes that project to the remote
+  server. `--notifications` acts on the notification connection.
 - `--scopes` separates scopes with commas or spaces, and repeats; empty
   and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's
@@ -1773,10 +1755,9 @@ dagu connection apps remove APP
 ### User Interface
 
 - A Connections page lists each connection the user can see in the current
-  project, with its name, provider, account, and status. While projects
-  are on, the Connections page and the connection page read the page's
-  project, offer no workspace, and ignore a `workspace` an older link
-  names.
+  project, with its name, provider, account, and status. The Connections
+  page and the connection page read the page's project, offer no
+  workspace selector, and ignore a `workspace` that an older link names.
 - A connection page shows the status and its reason, the account, services
   and granted scopes, the project, and Reconnect, Test, and Remove.
 - The New connection gallery shows one tile per provider that
@@ -1797,8 +1778,8 @@ dagu connection apps remove APP
 - The Connections navigation item shows a badge while any connection the
   user can see needs reconnecting, or is connected with a refresh token
   that expires within two days or has expired. Its dot is a warning when
-  no connection needs reconnecting. While projects are on, it counts the
-  connections of the page's project.
+  no connection needs reconnecting. It counts the connections of the
+  page's project.
 - For a connected connection whose refresh token expiry the provider
   reported, of any provider, the Connections page and the connection page
   show the time left, as a warning within the same two days.
@@ -1849,7 +1830,7 @@ dagu connection apps remove APP
 | Create, connect, reconnect, change, or remove a connection | `manager` or above in its project |
 | Add a service account or client credentials connection, or change its `subject` | `admin` |
 | Change the scopes or bound hosts of a client credentials connection | `admin` |
-| Create, connect, reconnect, or remove the notification connection | Whoever may change the notification settings: `developer` or above before v3.0, `admin` from v3.0 |
+| Create, connect, reconnect, or remove the notification connection | `admin`, who changes the notification settings |
 | Test a connection, list its tools | `developer` or above in its project |
 | Try a tool | `developer` or above in its project |
 | Answer a Try it confirmation | The user who started the call |
@@ -1857,9 +1838,6 @@ dagu connection apps remove APP
 | See a connection: name, project, provider, account, status | `viewer` or above in its project |
 
 - No role sees a token, client secret, or key.
-- A service account or client credentials notification connection needs
-  `admin`, before and after v3.0. The `admin` row wins over the
-  notification connection's row.
 - A manager's `mcp` connect may use the server's `cimd` app, or register a
   `dcr` app that belongs to that connection alone.
 - A manager who finds no fitting app is shown what to ask an admin for: the
@@ -1897,10 +1875,6 @@ Token issuance is not audited. No audit entry holds a secret.
 
 - Creating a connection with a name that breaks the [name rules](#names),
   or that exists in its project, is refused and changes nothing.
-- Before v3.0, creating a connection in a workspace that does not exist,
-  or whose name has an uppercase letter, is refused. A workspace created
-  later under the name would inherit the connection, and a run finds its
-  connections by the DAG's `workspace` label, which is lowercased.
 - Creating an app with `kind: hosted`, or a connection with
   `holder: cloud`, is refused.
 - Creating an `oauth2` connection without `bound_hosts`, or an `oauth2` app
@@ -1991,11 +1965,10 @@ Token issuance is not audited. No audit entry holds a secret.
 
 ## Examples
 
-Each example runs on a server with workspaces `ops` and `sales`, a Google
+Each example runs on a server with projects `ops` and `sales`, a Google
 app `google-agent` with `agent: true`, a Google app `google-std` without
 it, and the connections that [Names in Two Projects](#names-in-two-projects)
-lists. Every connection is `connected`. A DAG in `ops` carries the label
-`workspace=ops`.
+lists. Every connection is `connected`. Each DAG is in project `ops`.
 
 ### Names in Two Projects
 
@@ -2015,8 +1988,6 @@ lists. Every connection is `connected`. A DAG in `ops` carries the label
 ### `mcp.call` With a Connection
 
 ```yaml
-labels:
-  - workspace=ops
 steps:
   - id: unread
     action: mcp.call
@@ -2042,9 +2013,9 @@ with the access token of `ops`'s `work-google`, and its node status records
 | `mcp.call` with `connection: work-google` and `headers: { Authorization: x }` | Fails validation |
 | `http.request` with `connection: ops-mail` and `url: http://gmail.googleapis.com/...` | Fails before its first step: not HTTPS |
 
-A DAG in a workspace without `work-google`, or a DAG without a `workspace`
-label when `.global` has no `work-google`, fails before its first step,
-naming `work-google`.
+In the default project, which has no `work-google`, a DAG that names it
+fails before its first step, naming `work-google`. The connections of
+`ops` and `sales` do not serve it.
 
 ### A Broken Connection
 
@@ -2074,7 +2045,7 @@ scheduled runs then reach an expired token together.
 On a server with `public_url: https://dagu.example.com`:
 
 ```text
-$ dagu connection add google team-google --workspace ops --services gmail \
+$ dagu connection add google team-google --project ops --services gmail \
     --agent --app google-agent --no-browser
 Open this URL to sign in:
 https://accounts.google.com/o/oauth2/v2/auth?...
@@ -2094,8 +2065,6 @@ user is refused, and the session stays in `confirm`.
 ### Token Export
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection
@@ -2117,8 +2086,6 @@ servers. Here `ops-imap` is an `oauth2` connection in `ops` whose bound
 hosts are `imap.example.com` and `smtp.example.com`:
 
 ```yaml
-labels:
-  - workspace=ops
 mail_accounts:
   ops@example.com:
     connection: ops-imap
@@ -2143,8 +2110,6 @@ smtp:
 With the mail presets, a `google` connection's presets give the servers:
 
 ```yaml
-labels:
-  - workspace=ops
 mail_accounts:
   ops@example.com:
     connection: ops-mail

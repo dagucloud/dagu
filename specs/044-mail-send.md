@@ -30,14 +30,14 @@ connection (`mail_accounts.<address>.connection`, [Spec 107](107-connections.md)
 whose token goes only to an SMTP server on the connection's bound hosts.
 
 `smtp.connection` (experimental, behind `experimental_connections`) names a
-connection in the run's workspace ([Spec 107](107-connections.md)) in place of
+connection in the run's project ([Spec 107](107-connections.md)) in place of
 `password` or `oauth`. It needs `host` and `username`, and `port` defaults to
 587. The connection's token signs in with SASL `XOAUTH2`, over TLS on port 465
 and STARTTLS on any other, and goes only to a `host` on the connection's bound
 hosts with a verified certificate. A base config may define it; a DAG's own
 `smtp` then replaces it whole. The connection is checked when mail is sent
 through `smtp`, by `mail.send` without `with.mailbox` or by the DAG's
-`mail_on` notifications, so a DAG that sends none runs even when its workspace
+`mail_on` notifications, so a DAG that sends none runs even when its project
 lacks the connection. A server that refuses the token gets one refreshed token
 when the refused token is the stored one. With the switch off, a send through
 such an `smtp` fails, and the run's other steps run.
@@ -52,7 +52,7 @@ fail `dagu validate` with a diagnostic identifying the conflict. So does
 `smtp.connection` with `password` or `oauth`
 (`smtp connection cannot be combined with password or oauth`), without `host`
 or `username`, or as a value reference. A send through `smtp.connection` whose
-connection is missing from the run's workspace, or whose `host` is not one of
+connection is missing from the run's project, or whose `host` is not one of
 its bound hosts, fails before connecting, naming the connection.
 
 ## Examples
