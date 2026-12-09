@@ -2826,32 +2826,21 @@ func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, globalDefaults.SetVariable("GLOBAL_ONLY", "global", "alice", now))
-	require.NoError(t, globalDefaults.SetVariable("WORKSPACE_ONLY", "global", "alice", now))
 	require.NoError(t, globalDefaults.SetVariable("SHARED", "global", "alice", now))
-	require.NoError(t, profileStore.Create(context.Background(), globalDefaults))
-
-	workspaceRef, err := profilepkg.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	workspaceDefaults, err := profilepkg.NewInherited(workspaceRef, profilepkg.InheritedCreateInput{
-		CreatedBy: "alice",
-	}, now)
-	require.NoError(t, err)
-	require.NoError(t, workspaceDefaults.SetVariable("WORKSPACE_ONLY", "workspace", "alice", now))
-	require.NoError(t, workspaceDefaults.SetVariable("SHARED", "workspace", "alice", now))
 
 	defaultToken, err := secretpkg.New(secretpkg.CreateInput{
-		Ref:          workspaceRef.SecretRef("DEFAULT_TOKEN"),
+		Ref:          globalRef.SecretRef("DEFAULT_TOKEN"),
 		ProviderType: secretpkg.ProviderDaguManaged,
 		CreatedBy:    "alice",
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(context.Background(), defaultToken, &secretpkg.WriteValueInput{
-		Value:     "workspace-default-secret",
+		Value:     "default-secret",
 		CreatedBy: "alice",
 		CreatedAt: now,
 	}))
-	require.NoError(t, workspaceDefaults.SetSecret("DEFAULT_TOKEN", defaultToken.ID, "alice", now))
-	require.NoError(t, profileStore.Create(context.Background(), workspaceDefaults))
+	require.NoError(t, globalDefaults.SetSecret("DEFAULT_TOKEN", defaultToken.ID, "alice", now))
+	require.NoError(t, profileStore.Create(context.Background(), globalDefaults))
 
 	selected, err := profilepkg.New(profilepkg.CreateInput{
 		Name:      "prod",
@@ -2863,33 +2852,36 @@ func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	require.NoError(t, profileStore.Create(context.Background(), selected))
 
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 steps:
   - name: step1
-    run: echo "$GLOBAL_ONLY|$WORKSPACE_ONLY|$SELECTED_ONLY|$SHARED|$DEFAULT_TOKEN"
+    run: echo "$GLOBAL_ONLY|$SELECTED_ONLY|$SHARED|$DEFAULT_TOKEN"
     output: RESPONSE`)
 
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
-		ProfileStore:    profileStore,
-		SecretStore:     secretStore,
-		ProfileResolver: profilepkg.NewProjectResolver(profileStore, secretStore),
-		ProfileName:     "prod",
+		ProfileStore: profileStore,
+		SecretStore:  secretStore,
+		ProfileName:  "prod",
 	}))
 	dagAgent.RunSuccess(t)
 
 	outputs := dag.ReadOutputs(t)
-	require.Equal(t, "global|global|selected|selected|", outputs["response"])
+	require.Contains(t, outputs["response"], "global|selected|selected|*******")
+	require.NotContains(t, outputs["response"], "default-secret")
 
 	status := dagAgent.Status(th.Context)
 	require.Equal(t, "prod", status.ProfileName)
 	require.NotEmpty(t, status.ProfileResolvedAt)
 	require.ElementsMatch(t, []ir.RuntimeProfileEntry{
 		{Key: "GLOBAL_ONLY", Kind: "variable"},
-		{Key: "WORKSPACE_ONLY", Kind: "variable"},
 		{Key: "SHARED", Kind: "variable"},
+		{Key: "DEFAULT_TOKEN", Kind: "secret"},
 		{Key: "SELECTED_ONLY", Kind: "variable"},
 	}, status.ProfileEntries)
+
+	statusJSON, err := json.Marshal(status)
+	require.NoError(t, err)
+	require.NotContains(t, string(statusJSON), "default-secret")
+	require.Contains(t, string(statusJSON), "*******")
 }
 
 // The env secret provider reads runtime profile entries, both inherited
