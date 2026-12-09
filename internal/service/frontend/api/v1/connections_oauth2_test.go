@@ -244,7 +244,7 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 		})
 		requireStatus(t, http.StatusForbidden, expectResponse[apigen.UpdateConnection200JSONResponse](resp, err))
 	}
-	stored, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	stored, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"read", "write"}, stored.Scopes)
 	assert.Equal(t, []string{"api.example.com"}, stored.BoundHosts)
@@ -385,7 +385,7 @@ func TestOAuth2Import(t *testing.T) {
 	_, err = importAs(manager, "refused", "rt-unknown", nil)
 	requireStatus(t, http.StatusBadGateway, err)
 	for _, name := range []string{"copy", "refused"} {
-		_, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, name)
 	}
 
@@ -417,7 +417,7 @@ func (f *connectionsFixture) createOAuth2App(t *testing.T, e *apigen.OAuthAppEnd
 
 func (f *connectionsFixture) storedState(t *testing.T, name string) *connection.TokenState {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 	require.NoError(t, err)
 	st, err := f.store.TokenState(t.Context(), conn)
 	require.NoError(t, err)

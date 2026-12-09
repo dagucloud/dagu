@@ -49,7 +49,7 @@ func modelHomeWith(t *testing.T, preset string, endpoints map[connection.Protoco
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

@@ -166,7 +166,7 @@ func (s *storeConnections) Connection(ctx context.Context, name string) (*connec
 	if err := s.checker.load(); err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}
-	conn, err := s.checker.store.Get(ctx, connection.Key{Workspace: s.workspace, Name: name})
+	conn, err := s.checker.store.Get(ctx, connection.Key{Project: s.workspace, Name: name})
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", name, err)
 	}

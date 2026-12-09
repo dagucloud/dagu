@@ -139,7 +139,7 @@ func TestReconnectRefreshesAttention(t *testing.T) {
 	admin := f.admin()
 	f.createConnection(t, admin, "ops", "work", f.createDesktopApp(t, admin).Id)
 	f.connect(t, "ops", "work")
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.RefreshTokenExpiresAt = time.Now().Add(time.Hour)
@@ -433,7 +433,7 @@ func TestTestConnectionAndTools(t *testing.T) {
 	assert.ErrorContains(t, err, "HTTP 503")
 	f.tokens.err = nil
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{
 		Service:  "gmail",
@@ -484,7 +484,7 @@ func TestStoredConnectionTools(t *testing.T) {
 	assert.Empty(t, servers[0].Tools)
 	assert.Contains(t, valueOf(servers[0].Error), "not listed yet")
 
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	listedAt := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	_, err = f.store.SaveCatalog(t.Context(), conn, &connection.Catalog{

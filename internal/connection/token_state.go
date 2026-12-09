@@ -103,7 +103,7 @@ type Session struct {
 	Tokens Tokens
 	// Probes hold the result of each service's check after consent.
 	Probes []Probe
-	// Duplicates name the other connections of the workspace that held
+	// Duplicates name the other connections of the project that held
 	// the consent's account through the same app when consent completed.
 	Duplicates []string
 }

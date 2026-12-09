@@ -446,7 +446,7 @@ func (s *sweep) expectSome(t *testing.T, parts ...string) {
 func expireToken(t *testing.T, store connection.Store, name string) {
 	t.Helper()
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: name})
+	conn, err := store.Get(ctx, connection.Key{Project: project.DefaultName, Name: name})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		at := st.AccessTokens[""]

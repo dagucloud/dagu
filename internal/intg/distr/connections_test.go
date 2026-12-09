@@ -205,7 +205,7 @@ func createWorkGoogle(t *testing.T, f *testFixture) (connection.Store, *connecti
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: project.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
+		Project: project.DefaultName, Name: "work-google", Provider: connection.ProviderGoogle, App: app.ID,
 		Grant:    connection.GrantAuthorizationCode,
 		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})

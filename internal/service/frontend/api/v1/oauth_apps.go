@@ -349,10 +349,10 @@ func toAppEndpoints(e *connection.Endpoints) *api.OAuthAppEndpoints {
 // connectionLabel names conn with its workspace, since names repeat across
 // workspaces.
 func connectionLabel(conn *connection.Connection) string {
-	if conn.Workspace == "" {
+	if conn.Project == "" {
 		return conn.Name + " (notifications)"
 	}
-	return connectionWorkspaceToAPI(conn.Workspace) + "/" + conn.Name
+	return connectionWorkspaceToAPI(conn.Project) + "/" + conn.Name
 }
 
 func oauthAppAuditDetails(app *connection.App, secretChanged bool) map[string]any {

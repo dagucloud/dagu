@@ -120,7 +120,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
 	}
-	key := connection.Key{Workspace: owner, Name: ref.Name}
+	key := connection.Key{Project: owner, Name: ref.Name}
 
 	if req.GetCheckOnly() && !byReference {
 		if err := h.admitConnection(ctx, owner, ref); err != nil {

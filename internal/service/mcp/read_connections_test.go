@@ -49,7 +49,7 @@ func TestReadConnections(t *testing.T) {
 	}
 	viewer, developer := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper)
 
-	conn, err := store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	conn, err := store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected

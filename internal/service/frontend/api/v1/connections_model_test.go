@@ -125,7 +125,7 @@ func TestModelConnectionRefusals(t *testing.T) {
 		body.Name = name
 		_, err := f.createModel(manager, body)
 		requireStatus(t, http.StatusBadRequest, err)
-		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: name})
 		require.ErrorIs(t, err, connection.ErrNotFound, "%s: a refused create stores nothing", name)
 	}
 	// A key belongs to a model connection alone.
@@ -230,7 +230,7 @@ func TestCreateModelConnectionRollsBack(t *testing.T) {
 	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
 	require.ErrorContains(t, err, "disk full")
 	assert.NotContains(t, err.Error(), testModelKey)
-	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "main"})
+	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "main"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
 }

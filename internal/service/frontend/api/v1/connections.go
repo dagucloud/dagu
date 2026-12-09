@@ -187,7 +187,7 @@ func (a *API) mcpClient(ctx context.Context, ws string, body *api.CreateConnecti
 		return nil, badConnectionRequest("client picks the client that discovery finds, so it is not taken with app")
 	}
 	// A taken or invalid name fails before a client is registered for it.
-	key := connection.Key{Workspace: ws, Name: body.Name}
+	key := connection.Key{Project: ws, Name: body.Name}
 	if err := key.Validate(); err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
@@ -263,7 +263,7 @@ func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateC
 		return nil, err
 	}
 	conn := &connection.Connection{
-		Workspace:        ws,
+		Project:          ws,
 		Name:             body.Name,
 		Provider:         app.Provider,
 		App:              app.ID,
@@ -500,7 +500,7 @@ func (a *API) attentionChanged() {
 // the connect engine reports, to the audit log. The entry holds no token.
 func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 	details := map[string]any{
-		"workspace": connectionWorkspaceToAPI(r.Connection.Workspace),
+		"workspace": connectionWorkspaceToAPI(r.Connection.Project),
 		"name":      r.Connection.Name,
 		"id":        r.ConnectionID,
 		"app":       r.App,
@@ -570,7 +570,7 @@ func (a *API) getConnection(ctx context.Context, name string, rawWorkspace *stri
 	if err != nil {
 		return nil, err
 	}
-	conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: name})
+	conn, err := a.connectionStore.Get(ctx, connection.Key{Project: ws, Name: name})
 	if errors.Is(err, connection.ErrNotFound) {
 		return nil, errConnectionNotFound
 	}
@@ -588,7 +588,7 @@ func (a *API) connectionResponse(ctx context.Context, conn *connection.Connectio
 		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
 	resp := toConnectionResponse(conn, state)
-	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
+	if conn.Project != "" && conn.Project == a.connectionProject() {
 		resp.Workspace = globalConnectionWorkspace
 	}
 	return resp, nil
@@ -628,7 +628,7 @@ func storedTokenState(ctx context.Context, store connection.Store, conn *connect
 func toConnectionResponse(conn *connection.Connection, state *connection.TokenState) api.Connection {
 	resp := api.Connection{
 		Name:             conn.Name,
-		Workspace:        connectionWorkspaceToAPI(conn.Workspace),
+		Workspace:        connectionWorkspaceToAPI(conn.Project),
 		Provider:         api.ConnectionProviderName(conn.Provider),
 		App:              conn.App,
 		Grant:            api.ConnectionGrant(conn.Grant),
@@ -812,7 +812,7 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 		services[i] = svc.Name + ":" + string(svc.Access)
 	}
 	details := map[string]any{
-		"workspace":          connectionWorkspaceToAPI(conn.Workspace),
+		"workspace":          connectionWorkspaceToAPI(conn.Project),
 		"name":               conn.Name,
 		"id":                 conn.ID,
 		"provider":           string(conn.Provider),

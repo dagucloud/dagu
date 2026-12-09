@@ -46,7 +46,7 @@ func apiConnection(t *testing.T, host, tokenURL string, connected bool) apiHome 
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: opsProject, Name: "work-api", Provider: connection.ProviderOAuth2,
+		Project: opsProject, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{host},
 	})
 	require.NoError(t, err)

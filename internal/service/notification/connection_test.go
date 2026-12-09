@@ -91,9 +91,9 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 			AppID:   "app-1",
 			AppName: "Google",
 			Connections: []eventstore.ConnectionName{
-				{Workspace: "ops", Name: "work-google"},
-				{Workspace: "dev", Name: "calendar"},
-				{Workspace: "qa", Name: "tests"},
+				{Project: "ops", Name: "work-google"},
+				{Project: "dev", Name: "calendar"},
+				{Project: "qa", Name: "tests"},
 			},
 			Status: "invalid",
 			Reason: "invalid_client",
@@ -364,7 +364,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 func TestConnectionText(t *testing.T) {
 	t.Parallel()
 
-	ops := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
+	ops := []eventstore.ConnectionName{{Project: "ops", Name: "work-google"}}
 	tests := []struct {
 		name      string
 		eventType eventstore.EventType

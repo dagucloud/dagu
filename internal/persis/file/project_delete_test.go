@@ -462,7 +462,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 			require.NoError(t, err)
 			for _, name := range []string{"mail", "alerts"} {
 				_, err := conns.Create(ctx, &connection.Connection{
-					Workspace: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
+					Project: "weather", Name: name, Provider: connection.ProviderGoogle, App: "app-1",
 					Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 				})
 				require.NoError(t, err)
@@ -489,7 +489,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		conns, err := f.server.ConnectionStore()
 		require.NoError(t, err)
 		_, err = conns.Create(ctx, &connection.Connection{
-			Workspace: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+			Project: "weather", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 			Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 		})
 		require.ErrorIs(t, err, connection.ErrInvalid)

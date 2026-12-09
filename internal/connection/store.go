@@ -49,9 +49,10 @@ type Store interface {
 	Create(ctx context.Context, conn *Connection) (*Connection, error)
 	// Get returns the connection with key, or ErrNotFound.
 	Get(ctx context.Context, key Key) (*Connection, error)
-	// List returns the connections of one workspace, ordered by name.
-	List(ctx context.Context, workspace string) ([]*Connection, error)
-	// ListAll returns the connections of every workspace and the
+	// List returns the connections of project, ordered by name. An empty
+	// project lists the notification connection.
+	List(ctx context.Context, project string) ([]*Connection, error)
+	// ListAll returns the connections of every project and the
 	// notification connection. Unlike List, it fails when a record cannot
 	// be read.
 	ListAll(ctx context.Context) ([]*Connection, error)

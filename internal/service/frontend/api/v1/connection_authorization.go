@@ -71,7 +71,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
 		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
-			conn.Name, conn.Name, a.workspaceFlag(conn.Workspace)))
+			conn.Name, conn.Name, a.workspaceFlag(conn.Project)))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
@@ -464,7 +464,7 @@ func connectUser(ctx context.Context) string {
 // connectionAuditKey returns the audit details that name conn.
 func connectionAuditKey(conn *connection.Connection) map[string]any {
 	return map[string]any{
-		"workspace": connectionWorkspaceToAPI(conn.Workspace),
+		"workspace": connectionWorkspaceToAPI(conn.Project),
 		"name":      conn.Name,
 		"id":        conn.ID,
 	}

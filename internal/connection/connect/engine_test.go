@@ -194,11 +194,11 @@ func TestConsentNamesDuplicates(t *testing.T) {
 		{"dev", "elsewhere", f.conn.App, "sub-1"},
 	} {
 		conn, err := f.store.Create(ctx, &connection.Connection{
-			Workspace: other.project,
-			Name:      other.name,
-			Provider:  f.conn.Provider,
-			App:       other.app,
-			Grant:     connection.GrantAuthorizationCode,
+			Project:  other.project,
+			Name:     other.name,
+			Provider: f.conn.Provider,
+			App:      other.app,
+			Grant:    connection.GrantAuthorizationCode,
 		})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -868,13 +868,13 @@ func newFixture(t *testing.T, opts ...func(*connect.Config)) *fixture {
 	})
 	require.NoError(t, err)
 	f.conn, err = s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderOAuth2,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
-		Scopes:    []string{"scope-a"},
-		Services:  []connection.Service{{Name: "svc", Access: connection.AccessRead}},
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderOAuth2,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
+		Scopes:   []string{"scope-a"},
+		Services: []connection.Service{{Name: "svc", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
 

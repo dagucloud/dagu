@@ -44,7 +44,7 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 		BoundHosts: &body.BoundHosts,
 	}
 	conn := &connection.Connection{
-		Workspace:  ws,
+		Project:    ws,
 		Name:       request.Name,
 		Provider:   connection.ProviderOAuth2,
 		App:        body.App,
@@ -81,7 +81,7 @@ func (a *API) ImportConnection(ctx context.Context, request api.ImportConnection
 // oauth2 app that a connection of grant can use, or a field is invalid.
 // The create that follows the fetch checks again.
 func (a *API) checkImport(ctx context.Context, ws string, create *api.CreateConnectionRequest, grant connection.Grant) error {
-	key := connection.Key{Workspace: ws, Name: create.Name}
+	key := connection.Key{Project: ws, Name: create.Name}
 	if err := key.Validate(); err != nil {
 		return badConnectionRequest(err.Error())
 	}
@@ -103,7 +103,7 @@ func (a *API) checkImport(ctx context.Context, ws string, create *api.CreateConn
 		return badConnectionRequest(fmt.Sprintf("OAuth app %q is a %s app; an import takes an %s app", app.Name, app.Provider, connection.ProviderOAuth2))
 	}
 	return validateConnectionFields(&connection.Connection{
-		Workspace:  ws,
+		Project:    ws,
 		Name:       create.Name,
 		Provider:   app.Provider,
 		App:        app.ID,

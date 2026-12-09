@@ -223,7 +223,7 @@ func TestDeleteConnectionRevokes(t *testing.T) {
 	resp, err := f.api.DeleteConnection(admin, apigen.DeleteConnectionRequestObject{Name: "work", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](resp, err))
 
-	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "work"})
+	_, err = f.store.Get(t.Context(), connection.Key{Project: "ops", Name: "work"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	assert.Equal(t, []string{testRefreshToken}, f.provider.revoked)
 	actions := auditActions(f.audit)
@@ -486,7 +486,7 @@ func (f *connectionsFixture) createConnection(t *testing.T, ctx context.Context,
 // connect gives the connection the tokens a confirmed consent leaves.
 func (f *connectionsFixture) connect(t *testing.T, ws, name string) {
 	t.Helper()
-	conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+	conn, err := f.store.Get(t.Context(), connection.Key{Project: ws, Name: name})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 		st.Status = connection.TokenStatusConnected
@@ -641,7 +641,7 @@ func TestConnectionAttention(t *testing.T) {
 	}
 	f.createConnection(t, admin, "dev", "pending", app.Id)
 	setStatus := func(ws, name string, status connection.TokenStatus) {
-		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: ws, Name: name})
+		conn, err := f.store.Get(t.Context(), connection.Key{Project: ws, Name: name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = status
@@ -747,7 +747,7 @@ func TestConnectionAttentionExpiry(t *testing.T) {
 	} {
 		f.createConnection(t, admin, c.ws, c.name, app.Id)
 		f.connect(t, c.ws, c.name)
-		conn, err := f.store.Get(t.Context(), connection.Key{Workspace: c.ws, Name: c.name})
+		conn, err := f.store.Get(t.Context(), connection.Key{Project: c.ws, Name: c.name})
 		require.NoError(t, err)
 		_, err = f.store.UpdateTokenState(t.Context(), conn, func(st *connection.TokenState) error {
 			st.Status = c.status
@@ -1043,7 +1043,7 @@ func newRolesFixture(t *testing.T) *connectionsFixture {
 	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret, ExpiresIn: 3600})
 	app := f.createOAuth2App(t, endpoints(server.URL), testClientSecret)
 	_, err := f.store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
+		Project: "ops", Name: "robot", Provider: connection.ProviderOAuth2, App: app.Id,
 		Grant: connection.GrantClientCredentials, Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 	})
 	require.NoError(t, err)

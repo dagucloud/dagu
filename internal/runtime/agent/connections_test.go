@@ -207,7 +207,7 @@ func TestStoreConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		Project: "ops", Name: "work", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -260,7 +260,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
+		Project: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)

@@ -148,7 +148,7 @@ func connectionWorkspaces(change *eventstore.ConnectionChange) []string {
 	workspaces := make([]string, 0, len(change.Connections))
 	for _, conn := range change.Connections {
 		if !conn.Notification {
-			workspaces = append(workspaces, conn.Workspace)
+			workspaces = append(workspaces, conn.Project)
 		}
 	}
 	slices.Sort(workspaces)
@@ -172,7 +172,7 @@ func connectionScope(conn eventstore.ConnectionName) string {
 	if conn.Notification {
 		return notificationScope
 	}
-	return conn.Workspace
+	return conn.Project
 }
 
 // plainTextTarget returns target without its message templates, so that a
@@ -271,8 +271,8 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 	}
 	if base == "" {
 		command := "dagu connection reconnect " + conn.Name
-		if conn.Workspace != "" {
-			command += " --" + ownerParam(links.projects) + " " + conn.Workspace
+		if conn.Project != "" {
+			command += " --" + ownerParam(links.projects) + " " + conn.Project
 		}
 		return "Reconnect it on the Connections page, or run: " + command
 	}
@@ -287,8 +287,8 @@ func connectionURL(base string, conn eventstore.ConnectionName, projects bool) s
 		return base + notificationsPagePath
 	}
 	link := base + connectionsPagePath + "/" + url.PathEscape(conn.Name)
-	if conn.Workspace != "" {
-		link += "?" + url.Values{ownerParam(projects): {conn.Workspace}}.Encode()
+	if conn.Project != "" {
+		link += "?" + url.Values{ownerParam(projects): {conn.Project}}.Encode()
 	}
 	return link
 }
@@ -310,11 +310,11 @@ func connectionNames(conns []eventstore.ConnectionName) string {
 			names = append(names, conn.Name+" (notification settings)")
 			continue
 		}
-		if conn.Workspace == "" {
+		if conn.Project == "" {
 			names = append(names, conn.Name)
 			continue
 		}
-		names = append(names, conn.Name+" ("+conn.Workspace+")")
+		names = append(names, conn.Name+" ("+conn.Project+")")
 	}
 	if len(names) == 0 {
 		return "none"
@@ -327,7 +327,7 @@ func connectionWebhookItem(event chatbridge.NotificationEvent, links runLinks) m
 	change := event.Connection
 	conns := make([]map[string]any, 0, len(change.Connections))
 	for _, conn := range change.Connections {
-		item := map[string]any{"workspace": conn.Workspace, "name": conn.Name}
+		item := map[string]any{"workspace": conn.Project, "name": conn.Name}
 		if conn.Notification {
 			item["notification"] = true
 		}

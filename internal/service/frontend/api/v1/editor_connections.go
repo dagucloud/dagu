@@ -67,7 +67,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 	var issues []api.ValidationIssue
 	byName := make(map[string]*connection.Connection, len(dag.Connections))
 	for _, ref := range dag.Connections {
-		conn, err := a.connectionStore.Get(ctx, connection.Key{Workspace: ws, Name: ref.Name})
+		conn, err := a.connectionStore.Get(ctx, connection.Key{Project: ws, Name: ref.Name})
 		switch {
 		case err == nil:
 			byName[ref.Name] = conn

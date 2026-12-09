@@ -239,7 +239,7 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	})
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -1080,11 +1080,11 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops",
-		Name:      "work",
-		Provider:  connection.ProviderOAuth2,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
+		Project:  "ops",
+		Name:     "work",
+		Provider: connection.ProviderOAuth2,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	f.update(t, func(st *connection.TokenState) {
@@ -1115,7 +1115,7 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key stri
 		preset = "vllm"
 	}
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Project: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
 	})
 	require.NoError(t, err)
@@ -1187,7 +1187,7 @@ func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connec
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+		Project: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {

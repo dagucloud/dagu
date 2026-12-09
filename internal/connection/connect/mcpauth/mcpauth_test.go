@@ -402,7 +402,7 @@ func TestCallbackChecksIssuer(t *testing.T) {
 				})
 				require.NoError(t, err)
 				conn, err := f.store.Create(ctx, &connection.Connection{
-					Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+					Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 					Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 				})
 				require.NoError(t, err)
@@ -448,7 +448,7 @@ func TestIssuerCheckFailsClosed(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
@@ -497,7 +497,7 @@ func TestConnectSendsResource(t *testing.T) {
 	const resource = "https://mcp.example.com/mcp"
 	require.Equal(t, resource, client.Resource)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
+		Project: "ops", Name: "tracker", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: client.Resource,
 	})
 	require.NoError(t, err)

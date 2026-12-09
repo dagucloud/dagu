@@ -89,7 +89,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	require.NoError(t, err)
 	for _, conn := range []*connection.Connection{
 		{
-			Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+			Project: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 			Grant:            connection.GrantAuthorizationCode,
 			Services:         []connection.Service{{Name: "mail", Access: connection.AccessRead}},
 			BoundHosts:       []string{"api.example.com"},
@@ -302,7 +302,7 @@ func TestResolveConnectionTokenProviderReference(t *testing.T) {
 
 	_, err := reference("work", true)
 	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "an OAuth2 connection")
-	require.NoError(t, run.conns.Delete(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "work"}))
+	require.NoError(t, run.conns.Delete(context.Background(), connection.Key{Project: project.DefaultName, Name: "work"}))
 	_, err = reference("work", true)
 	assert.EqualError(t, err, "rpc error: code = PermissionDenied desc = connection access denied", "a missing connection")
 
@@ -321,12 +321,12 @@ func TestResolveConnectionTokenProviderReference(t *testing.T) {
 func (r connectionRun) modelWork(t *testing.T) connection.Key {
 	t.Helper()
 	ctx := context.Background()
-	key := connection.Key{Workspace: project.DefaultName, Name: "work"}
+	key := connection.Key{Project: project.DefaultName, Name: "work"}
 	if err := r.conns.Delete(ctx, key); !errors.Is(err, connection.ErrNotFound) {
 		require.NoError(t, err)
 	}
 	conn, err := r.conns.Create(ctx, &connection.Connection{
-		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: project.DefaultName, Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -359,7 +359,7 @@ func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			run := newConnectionRun(t)
-			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: project.DefaultName, Name: "work"})
+			conn, err := run.conns.Get(context.Background(), connection.Key{Project: project.DefaultName, Name: "work"})
 			require.NoError(t, err)
 			_, err = run.conns.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
 				st.Status = tt.status
@@ -519,7 +519,7 @@ func TestResolveConnectionTokenProjectRun(t *testing.T) {
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Workspace: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
+		Project: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "mail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)

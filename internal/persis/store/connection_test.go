@@ -6,7 +6,6 @@ package store_test
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,11 +19,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
-// connectionFixture exposes the collections so tests can leave records
-// behind as an interrupted write would.
+// connectionFixture is the store of project payments. It exposes the
+// collections so tests can leave records behind as an interrupted write
+// would.
 type connectionFixture struct {
 	store    *store.ConnectionStore
 	conns    persis.Collection
@@ -49,7 +48,8 @@ func newConnectionFixtureWith(
 	require.NoError(t, err)
 	conns := backend.Collection(persis.CollectionConnections)
 	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
-	s, err := store.NewConnectionStore(
+	s, err := store.NewProjectConnectionStore(
+		"payments",
 		backend.Collection(persis.CollectionOAuthApps),
 		conns,
 		tokens,
@@ -72,14 +72,14 @@ func newTestApp() *connection.App {
 	}
 }
 
-func newTestConnection(workspace, name string) *connection.Connection {
+func newTestConnection(project, name string) *connection.Connection {
 	return &connection.Connection{
-		Workspace: workspace,
-		Name:      name,
-		Provider:  connection.ProviderGoogle,
-		App:       "app-1",
-		Grant:     connection.GrantAuthorizationCode,
-		Services:  []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+		Project:  project,
+		Name:     name,
+		Provider: connection.ProviderGoogle,
+		App:      "app-1",
+		Grant:    connection.GrantAuthorizationCode,
+		Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	}
 }
 
@@ -113,106 +113,6 @@ func TestConnectionCreate(t *testing.T) {
 	assert.Equal(t, connection.TokenStatusPending, state.Status)
 }
 
-// A name is unique only in its workspace, and the notification connection,
-// which has no workspace, is apart from the global workspace's.
-func TestConnectionNameScopedToWorkspace(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	f := newConnectionFixture(t)
-
-	for _, ws := range []string{"payments", "billing", secret.GlobalWorkspace, ""} {
-		_, err := f.store.Create(ctx, newTestConnection(ws, "mail"))
-		require.NoError(t, err, ws)
-	}
-
-	for _, ws := range []string{"payments", secret.GlobalWorkspace, ""} {
-		list, err := f.store.List(ctx, ws)
-		require.NoError(t, err)
-		require.Len(t, list, 1, ws)
-		assert.Equal(t, ws, list[0].Workspace)
-	}
-}
-
-// Workspace names may differ only in case, and each keeps its own
-// connections also where record IDs ignore case, as on macOS and Windows.
-func TestConnectionWorkspacesDifferingInCase(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	enc, err := crypto.NewEncryptor("test-key")
-	require.NoError(t, err)
-	backend := testutil.NewMemoryBackend()
-	fold := func(name string) persis.Collection { return caseFoldingCollection{backend.Collection(name)} }
-	s, err := store.NewConnectionStore(
-		fold(persis.CollectionOAuthApps),
-		fold(persis.CollectionConnections),
-		fold(persis.CollectionConnectionTokens),
-		fold(persis.CollectionConnectionCatalogs),
-		backend.Lock(persis.CollectionConnections),
-		enc,
-	)
-	require.NoError(t, err)
-
-	lower, err := s.Create(ctx, newTestConnection("payments", "mail"))
-	require.NoError(t, err)
-	upper, err := s.Create(ctx, newTestConnection("Payments", "mail"))
-	require.NoError(t, err)
-	_, err = s.UpdateTokenState(ctx, lower, setRefreshToken("lower-refresh"))
-	require.NoError(t, err)
-
-	got, err := s.Get(ctx, upper.Key())
-	require.NoError(t, err)
-	assert.Equal(t, upper.ID, got.ID)
-	state, err := s.TokenState(ctx, upper)
-	require.NoError(t, err)
-	assert.Empty(t, state.RefreshToken)
-
-	require.NoError(t, s.Delete(ctx, upper.Key()))
-	state, err = s.TokenState(ctx, lower)
-	require.NoError(t, err)
-	assert.Equal(t, "lower-refresh", state.RefreshToken)
-}
-
-// caseFoldingCollection keys records by their lowercased ID, as a file
-// system that ignores case does.
-type caseFoldingCollection struct {
-	persis.Collection
-}
-
-func foldRecord(rec *persis.Record) *persis.Record {
-	folded := *rec
-	folded.ID = strings.ToLower(rec.ID)
-	return &folded
-}
-
-func (c caseFoldingCollection) Get(ctx context.Context, id string) (*persis.Record, error) {
-	return c.Collection.Get(ctx, strings.ToLower(id))
-}
-
-func (c caseFoldingCollection) Put(ctx context.Context, rec *persis.Record) error {
-	return c.Collection.Put(ctx, foldRecord(rec))
-}
-
-func (c caseFoldingCollection) Create(ctx context.Context, rec *persis.Record) error {
-	return c.Collection.Create(ctx, foldRecord(rec))
-}
-
-func (c caseFoldingCollection) Delete(ctx context.Context, id string) error {
-	return c.Collection.Delete(ctx, strings.ToLower(id))
-}
-
-func (c caseFoldingCollection) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
-	return c.Collection.CompareAndDelete(ctx, foldRecord(expected))
-}
-
-func (c caseFoldingCollection) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
-	return c.Collection.CompareAndSwap(ctx, strings.ToLower(id), expected, next)
-}
-
-func (c caseFoldingCollection) List(ctx context.Context, q persis.ListQuery) (*persis.Page, error) {
-	q.Prefix = strings.ToLower(q.Prefix)
-	return c.Collection.List(ctx, q)
-}
-
 func TestConnectionCreateRefusesCloudHolder(t *testing.T) {
 	t.Parallel()
 	f := newConnectionFixture(t)
@@ -235,7 +135,7 @@ func TestConnectionCreateReplacesLeftState(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.store.SaveCatalog(ctx, old, &connection.Catalog{Service: "gmail"})
 	require.NoError(t, err)
-	require.NoError(t, f.conns.Delete(ctx, "payments/mail"))
+	require.NoError(t, f.conns.Delete(ctx, "mail"))
 
 	created, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
 	require.NoError(t, err)
@@ -288,7 +188,7 @@ func TestUpdateTokenStateNeverCreatesState(t *testing.T) {
 	f := newConnectionFixture(t)
 	conn, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
 	require.NoError(t, err)
-	require.NoError(t, f.tokens.Delete(ctx, "payments/mail"))
+	require.NoError(t, f.tokens.Delete(ctx, "mail"))
 
 	_, err = f.store.UpdateTokenState(ctx, conn, setRefreshToken("refresh"))
 	assert.ErrorIs(t, err, connection.ErrNotFound)
@@ -319,12 +219,12 @@ func TestDeleteUnreadableTokenState(t *testing.T) {
 	f := newConnectionFixture(t)
 	conn, err := f.store.Create(ctx, newTestConnection("payments", "mail"))
 	require.NoError(t, err)
-	require.NoError(t, f.tokens.Put(ctx, &persis.Record{ID: "payments/mail", Data: []byte(`{"connection_id": 7}`)}))
+	require.NoError(t, f.tokens.Put(ctx, &persis.Record{ID: "mail", Data: []byte(`{"connection_id": 7}`)}))
 
 	require.NoError(t, f.store.Delete(ctx, conn.Key()))
 	_, err = f.store.Get(ctx, conn.Key())
 	assert.ErrorIs(t, err, connection.ErrNotFound)
-	_, err = f.tokens.Get(ctx, "payments/mail")
+	_, err = f.tokens.Get(ctx, "mail")
 	assert.ErrorIs(t, err, persis.ErrNotFound)
 }
 
@@ -342,7 +242,7 @@ func TestDeleteWaitsForCreate(t *testing.T) {
 	finishedEarly := false
 	tokens.during = func() {
 		lock.armed.Store(true)
-		go func() { deleted <- f.store.Delete(ctx, connection.Key{Workspace: "payments", Name: "mail"}) }()
+		go func() { deleted <- f.store.Delete(ctx, connection.Key{Project: "payments", Name: "mail"}) }()
 		// Create holds the lock here, so a Delete that asks for it cannot
 		// finish until Create does.
 		select {
@@ -456,7 +356,7 @@ func TestModelConnectionRoundTrip(t *testing.T) {
 		baseURL = "https://openrouter.ai/api/v1/path-marker"
 	)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Project: "payments", Name: "router", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{
 			Preset: "openrouter",
 			Protocols: map[connection.Protocol]connection.ModelProtocol{
@@ -485,7 +385,7 @@ func TestModelConnectionRoundTrip(t *testing.T) {
 	assert.Equal(t, want, state)
 
 	for _, col := range []persis.Collection{f.conns, f.tokens} {
-		rec, err := col.Get(ctx, "ops/router")
+		rec, err := col.Get(ctx, "router")
 		require.NoError(t, err)
 		assert.NotContains(t, string(rec.Data), "key-marker")
 		assert.NotContains(t, string(rec.Data), "path-marker")
@@ -581,18 +481,18 @@ func TestSaveCatalogHashesTools(t *testing.T) {
 }
 
 // A project's store names each record by the connection's name and owns
-// every connection it holds, so the records that a workspace's store wrote
-// keep working, tokens and catalogs included, once a move names them by
-// the connection's name alone. A key of another owner is not found there.
+// every connection it holds, whatever owner its record names, so moved
+// records keep working, tokens and catalogs included. A key of another
+// project is not found there.
 func TestProjectConnectionStore(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	v2 := newConnectionFixture(t)
-	moved, err := v2.store.Create(ctx, newTestConnection("ops", "mail"))
+	from := newConnectionFixture(t)
+	moved, err := from.store.Create(ctx, newTestConnection("payments", "mail"))
 	require.NoError(t, err)
-	_, err = v2.store.UpdateTokenState(ctx, moved, setRefreshToken("rt-1"))
+	_, err = from.store.UpdateTokenState(ctx, moved, setRefreshToken("rt-1"))
 	require.NoError(t, err)
-	_, err = v2.store.SaveCatalog(ctx, moved, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
+	_, err = from.store.SaveCatalog(ctx, moved, &connection.Catalog{Service: "gmail", Tools: []connection.Tool{{Name: "search"}}})
 	require.NoError(t, err)
 
 	backend := testutil.NewMemoryBackend()
@@ -607,16 +507,16 @@ func TestProjectConnectionStore(t *testing.T) {
 	for _, m := range []struct {
 		from, to persis.Collection
 		id       string
-	}{{v2.conns, conns, "mail"}, {v2.tokens, tokens, "mail"}, {v2.catalogs, catalogs, "mail/gmail"}} {
-		rec, err := m.from.Get(ctx, "ops/"+m.id)
+	}{{from.conns, conns, "mail"}, {from.tokens, tokens, "mail"}, {from.catalogs, catalogs, "mail/gmail"}} {
+		rec, err := m.from.Get(ctx, m.id)
 		require.NoError(t, err)
 		require.NoError(t, m.to.Put(ctx, &persis.Record{ID: m.id, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}))
 	}
 
-	got, err := project.Get(ctx, connection.Key{Workspace: "Ops", Name: "mail"})
+	got, err := project.Get(ctx, connection.Key{Project: "Ops", Name: "mail"})
 	require.NoError(t, err)
 	assert.Equal(t, moved.ID, got.ID)
-	assert.Equal(t, "Ops", got.Workspace)
+	assert.Equal(t, "Ops", got.Project)
 	state, err := project.TokenState(ctx, got)
 	require.NoError(t, err)
 	assert.Equal(t, "rt-1", state.RefreshToken)
@@ -626,7 +526,7 @@ func TestProjectConnectionStore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 1)
 
-	_, err = project.Get(ctx, connection.Key{Workspace: "ops", Name: "mail"})
+	_, err = project.Get(ctx, connection.Key{Project: "ops", Name: "mail"})
 	require.ErrorIs(t, err, connection.ErrNotFound)
 	_, err = project.Create(ctx, newTestConnection("billing", "calendar"))
 	require.ErrorIs(t, err, connection.ErrInvalid)

@@ -64,10 +64,10 @@ func (a *API) createModelConnection(ctx context.Context, ws string, body *api.Cr
 		return nil, badConnectionRequest(err.Error())
 	}
 	conn := &connection.Connection{
-		Workspace: ws,
-		Name:      body.Name,
-		Provider:  connection.ProviderModel,
-		Grant:     grant,
+		Project:  ws,
+		Name:     body.Name,
+		Provider: connection.ProviderModel,
+		Grant:    grant,
 		// The record refuses these fields, naming them.
 		Services:         connectionServices(body.Services),
 		Scopes:           valueOf(body.Scopes),

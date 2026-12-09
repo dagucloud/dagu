@@ -551,11 +551,11 @@ func (f *fixture) addConnection(t *testing.T, project, clientID, accountID strin
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: project,
-		Name:      name,
-		Provider:  connection.ProviderOAuth2,
-		App:       app.ID,
-		Grant:     connection.GrantAuthorizationCode,
+		Project:  project,
+		Name:     name,
+		Provider: connection.ProviderOAuth2,
+		App:      app.ID,
+		Grant:    connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -578,7 +578,7 @@ func (f *fixture) assertRemoved(t *testing.T) {
 // project.
 func (f *fixture) files(t *testing.T, dir string) []string {
 	t.Helper()
-	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).ProjectPaths(f.conn.Workspace)
+	paths, err := (&config.Config{Paths: config.PathsConfig{DataDir: f.dataDir}}).ProjectPaths(f.conn.Project)
 	require.NoError(t, err)
 	var files []string
 	err = filepath.WalkDir(filepath.Join(paths.SettingsDir, dir), func(path string, d fs.DirEntry, err error) error {

@@ -6,6 +6,7 @@ package spec107_connections_test
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -52,10 +55,9 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 	workspaces, err := file.NewServerStores(cfg).WorkspaceStore()
 	require.NoError(t, err)
 	require.NoError(t, workspaces.Create(context.Background(), workspace.NewWorkspace("ops", "")))
-	store := v2ConnectionStore(t, cfg)
 	endpoint, refreshes := newRefreshEndpoint(t)
-	for _, owner := range []string{"ops", secret.GlobalWorkspace} {
-		addExportConnection(t, store, owner, endpoint.URL, true, 2*time.Hour)
+	for _, ws := range []string{"ops", secret.GlobalWorkspace} {
+		addExportConnection(t, v2ConnectionStore(t, cfg, ws), ws, endpoint.URL, true, 2*time.Hour)
 	}
 
 	dagu := harness.NewRunner(t)
@@ -68,8 +70,8 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 	dagu.ExpectFileContent("default.hex", hex.EncodeToString([]byte(refreshedToken)))
 	require.EqualValues(t, 2, refreshes.Load())
 
-	for _, project := range []string{"ops", "default"} {
-		require.FileExists(t, filepath.Join(data, "projects", project, "settings", "connections", "work-api.json"))
+	for _, name := range []string{"ops", project.DefaultName} {
+		require.FileExists(t, filepath.Join(data, "projects", name, "settings", "connections", "work-api.json"))
 	}
 	for _, v2 := range []string{"connections", "connection-tokens"} {
 		for _, workspace := range []string{"ops", secret.GlobalWorkspace} {
@@ -78,22 +80,55 @@ func TestConnectionsMoveIntoProjects(t *testing.T) {
 	}
 }
 
-// v2ConnectionStore opens the connection store of the home that cfg
-// describes as v2 keeps it, with every workspace's connections under
-// <data_dir>/connections.
-func v2ConnectionStore(t *testing.T, cfg *config.Config) connection.Store {
+// v2ConnectionStore opens the connections of workspace in the home that cfg
+// describes as v2 keeps them: below the workspace's name in each
+// collection under <data_dir>, each record naming the workspace.
+func v2ConnectionStore(t *testing.T, cfg *config.Config, workspace string) connection.Store {
 	t.Helper()
 	enc, err := file.NewServerStores(cfg).Encryptor()
 	require.NoError(t, err)
 	backend := file.NewBackend(cfg.Paths)
-	store, err := file.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
-		backend.Collection(persis.CollectionConnections),
-		backend.Collection(persis.CollectionConnectionTokens),
-		backend.Collection(persis.CollectionConnectionCatalogs),
-		backend.Lock(persis.CollectionConnections),
-		enc,
-	)
+	under := func(dir string) persis.Collection {
+		return file.NewCollection(filepath.Join(cfg.Paths.DataDir, dir, workspace))
+	}
+	// A project's store names records by name alone, as v2 does below the
+	// workspace. It takes a project name, which .global is not.
+	owner := workspace
+	if owner == secret.GlobalWorkspace {
+		owner = project.DefaultName
+	}
+	conns := under("connections")
+	s, err := store.NewProjectConnectionStore(owner, backend.Collection(persis.CollectionOAuthApps), conns,
+		under("connection-tokens"), under("connection-catalogs"), backend.Lock(persis.CollectionConnections), enc)
 	require.NoError(t, err)
-	return store
+	return v2Store{Store: s, conns: conns, owner: owner, workspace: workspace}
+}
+
+// v2Store creates connections whose records name their v2 workspace.
+type v2Store struct {
+	connection.Store
+	conns            persis.Collection
+	owner, workspace string
+}
+
+func (s v2Store) Create(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
+	in := *conn
+	in.Project = s.owner
+	created, err := s.Store.Create(ctx, &in)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := s.conns.Get(ctx, created.Name)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(rec.Data, &fields); err != nil {
+		return nil, err
+	}
+	fields["workspace"] = s.workspace
+	if rec.Data, err = json.Marshal(fields); err != nil {
+		return nil, err
+	}
+	return created, s.conns.Put(ctx, rec)
 }
