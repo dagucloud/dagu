@@ -568,14 +568,14 @@ auth:
       groupsClaim: groups
       groupMappings:
         dagu-org-admins: admin
-      workspaceMappings:
+      projectMappings:
         payments-team:
-          - workspace: payments
+          - project: payments
             role: developer
         sre-team:
-          - workspace: infra
+          - project: infra
             role: operator
-      defaultWorkspaceAccess: none
+      defaultProjectAccess: none
       roleAttributePath: ""
       roleAttributeStrict: false
       skipOrgRoleSync: false
@@ -583,7 +583,7 @@ auth:
 
 The chart renders the provider settings, access filters, and complete role mapping into `dagu.yaml` in the ConfigMap. Only the client secret stays in a Kubernetes Secret and is exposed to the server container as `DAGU_AUTH_OIDC_CLIENT_SECRET`.
 
-Global `groupMappings` take precedence over `workspaceMappings`. Workspace roles may be `manager`, `developer`, `operator`, or `viewer`; `admin` is available only for global mappings. Set `defaultWorkspaceAccess` to `none` to deny unmatched users access to named workspaces, or `all` to apply `defaultRole` across all workspaces. The chart retains Dagu's runtime-compatible `all` default, which gives every unmatched validated OIDC user viewer access to all named workspaces; set it explicitly to `none` when workspaces must be isolated by default.
+`groupMappings` give a server-wide role, which applies in every project. `projectMappings` give a role in a named project: `manager`, `developer`, `operator`, or `viewer`; `admin` is available only through `groupMappings`. In each project a user gets the higher of the two. `defaultProjectAccess` sets what a user that no group matches gets: `all` gives `defaultRole` server-wide, and `none` gives no role. It is required with `projectMappings`; left empty without them, Dagu applies `all`. `workspaceMappings` and `defaultWorkspaceAccess` from charts before 2.1.0 still render: Dagu 3.0 reads them as the project keys until 3.1 and warns at startup with how to convert them. Set each or its project key, not both.
 
 #### Proxy
 
@@ -592,10 +592,11 @@ authenticating reverse proxy is the only network path to the UI. It requires
 builtin authentication, `auth.proxy.enabled: true`, and one UI replica. See
 [`PROXY_AUTH.md`](./PROXY_AUTH.md) for the trust contract,
 oauth2-proxy and ingress-nginx configuration, NetworkPolicy example, validation,
-and recovery guidance. By default, unmatched proxy users may log in and receive
-no named-workspace grants, while retaining the global viewer permission for
-unlabelled DAGs and their logs. Set `auth.proxy.roleMapping.requireMapping: true`
-to require a matching global or workspace mapping. Access is recalculated on
+and recovery guidance. By default, unmatched proxy users may log in with no
+role in any project; on an install upgraded from Dagu 2.x that sets no default
+access, they keep `viewer` in the default project, as on 2.x. Set
+`auth.proxy.roleMapping.requireMapping: true` to require a matching group or
+project mapping. Access is recalculated on
 every login for existing proxy users unless
 `auth.proxy.roleMapping.skipOrgRoleSync` is enabled.
 

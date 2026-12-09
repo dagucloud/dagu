@@ -245,11 +245,17 @@ auth:
       defaultRole: "viewer"
       groupsClaim: "groups"
       groupMappings: {}
+      # Groups to project roles: each group lists {project: <name>, role: <role>}.
+      projectMappings: {}
+      # "all" or "none": what a user that no projectMappings group matches
+      # gets in each project. Required with projectMappings; empty uses
+      # Dagu's default, "all".
+      defaultProjectAccess: ""
+      # Dagu 2.x keys, read as projectMappings and defaultProjectAccess until
+      # Dagu 3.1 with a startup warning that says how to convert them. Set
+      # each or its project key, not both.
       workspaceMappings: {}
-      # The runtime-compatible "all" default gives every unmatched OIDC user
-      # viewer access to all named workspaces. Set this to "none" when named
-      # workspaces must be isolated by default.
-      defaultWorkspaceAccess: "all"
+      defaultWorkspaceAccess: ""
       roleAttributePath: ""
       roleAttributeStrict: false
       skipOrgRoleSync: false
@@ -265,13 +271,21 @@ auth:
     autoSignup: true
     roleMapping:
       defaultRole: "viewer"
-      defaultWorkspaceAccess: "none"
       # Set to true to deny login unless at least one mapping matches.
       requireMapping: false
-      # When true, preserve existing role and workspace access on subsequent logins.
+      # When true, preserve existing role and project access on subsequent logins.
       skipOrgRoleSync: false
       groupMappings: {}
+      # Groups to project roles: each group lists {project: <name>, role: <role>}.
+      projectMappings: {}
+      # "all" or "none": what a user that no projectMappings group matches
+      # gets in each project. Empty uses Dagu's default.
+      defaultProjectAccess: ""
+      # Dagu 2.x keys, read as projectMappings and defaultProjectAccess until
+      # Dagu 3.1 with a startup warning that says how to convert them. Set
+      # each or its project key, not both.
       workspaceMappings: {}
+      defaultWorkspaceAccess: ""
 
 # Persistent Dagu state. Standalone mode uses ReadWriteOnce by default.
 # Distributed mode requires an RWX-capable volume such as NFS, EFS, or CephFS.
