@@ -267,7 +267,7 @@ func serveHome(t *testing.T, home []string, store connection.Store, extra ...str
 	env = append(env, extra...)
 	server := dagu.StartWithEnv(env, "server")
 	t.Cleanup(server.Stop)
-	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForHealthy(t, server, fmt.Sprintf("127.0.0.1:%d", port))
 	return serverHome{dagu: dagu, server: server, env: env, store: store, api: restAPI(fmt.Sprintf("http://127.0.0.1:%d/api/v1", port))}
 }
 

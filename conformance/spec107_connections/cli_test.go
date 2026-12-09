@@ -6,7 +6,8 @@ package spec107_connections_test
 import (
 	"context"
 	"fmt"
-	"net"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestConnectionCLI(t *testing.T) {
 	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
 	server := dagu.StartWithEnv(env, "server")
 	defer server.Stop()
-	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForHealthy(t, server, fmt.Sprintf("127.0.0.1:%d", port))
 
 	dagu.WriteFile("client.json", fmt.Sprintf(`{"installed":{"client_id":%q,"client_secret":%q,"redirect_uris":["http://localhost"]}}`,
 		cliClientID, cliClientSecret))
@@ -131,7 +132,7 @@ func TestModelConnectionCLI(t *testing.T) {
 	env := append(home, "DAGU_AUTH_MODE=none", "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port))
 	server := dagu.StartWithEnv(env, "server")
 	defer server.Stop()
-	waitForListener(t, server, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForHealthy(t, server, fmt.Sprintf("127.0.0.1:%d", port))
 
 	noKey := func(result *harness.Result) {
 		t.Helper()
@@ -173,8 +174,14 @@ func TestModelConnectionCLI(t *testing.T) {
 	require.Equal(t, rotatedKey, state.ModelCredential.Key)
 }
 
-func waitForListener(t *testing.T, process *harness.Process, address string) {
+// waitForHealthy waits until the server at address reports healthy. On a
+// fresh data directory the server first migrates state behind a gate that
+// answers health with "migrating" and every other request with 503.
+func waitForHealthy(t *testing.T, process *harness.Process, address string) {
 	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/api/v1/health", nil)
+	require.NoError(t, err)
+	client := &http.Client{Timeout: time.Second}
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for time.Now().Before(deadline) {
 		select {
@@ -182,11 +189,14 @@ func waitForListener(t *testing.T, process *harness.Process, address string) {
 			t.Fatalf("server exited during startup: %s", process.FailureOutput())
 		default:
 		}
-		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
-			require.NoError(t, conn.Close())
-			return
+		if resp, err := client.Do(req); err == nil {
+			body, readErr := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if readErr == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), `"status":"healthy"`) {
+				return
+			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("server did not listen on %s", address)
+	t.Fatalf("server at %s did not report healthy", address)
 }
