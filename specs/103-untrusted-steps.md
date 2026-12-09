@@ -452,7 +452,9 @@ The rules, in order:
    cannot write the skills folder (Spec 091) and the script of the step, and can run the script.
    The script keeps the worker user as owner and gets the group of the restricted user with the
    mode `0550`, so only the worker user and the members of that group can read it. The restricted
-   user can write the file of `DAGU_OUTPUT_FILE`.
+   user can write the file of `DAGU_OUTPUT_FILE`. In a webhook run, `WEBHOOK_PAYLOAD_FILE` names a
+   copy of the payload file, which Dagu shares as it shares the MCP config and removes when the
+   step ends. A `WEBHOOK_PAYLOAD_FILE` that the workflow sets names no copy.
 
 7. **End.** The step ends after a success, a failure, a timeout or a stop. Dagu then sends
    `SIGKILL` to every process of the restricted user: every thread group that has a live task of

@@ -307,6 +307,23 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 	}
 }
 
+// The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.
+// The variable alone, which a workflow can set, names no payload file.
+func TestNewContext_WebhookPayloadFile(t *testing.T) {
+	t.Parallel()
+
+	const payloadFile = "/tmp/dagu-webhook-1/payload"
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "test.log",
+		runctx.WithWebhookPayloadFile(payloadFile))
+	rCtx := runctx.GetContext(ctx)
+	assert.Equal(t, payloadFile, rCtx.WebhookPayloadFile)
+	assert.Equal(t, payloadFile, rCtx.UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
+
+	dag := &ir.DAG{Name: "test-dag", Env: []string{runenv.EnvKeyWebhookPayloadFile + "=/etc/passwd"}}
+	ctx = runctx.NewContext(context.Background(), dag, "run-1", "test.log")
+	assert.Empty(t, runctx.GetContext(ctx).WebhookPayloadFile)
+}
+
 func TestNewContext_DAGRunArtifactsDir(t *testing.T) {
 	t.Parallel()
 
