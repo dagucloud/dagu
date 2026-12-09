@@ -467,6 +467,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
+		ProjectPaths:              stores.Paths,
 
 		tmpDir: tmpDir,
 	}
@@ -693,6 +694,9 @@ type Helper struct {
 	StaleHeartbeatThreshold   time.Duration
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
+	// ProjectPaths are the directories of the default project, where the
+	// helper's stores keep its runs, logs, and artifacts.
+	ProjectPaths config.ProjectPaths
 
 	beforeServe []func(Helper)
 	tmpDir      string
@@ -879,8 +883,7 @@ func normalizeTestOutput(s string) string {
 func (d *DAG) ReadOutputs(t *testing.T) map[string]string {
 	t.Helper()
 
-	dagRunsDir := d.Config.Paths.DAGRunsDir
-	dagRunDir := filepath.Join(dagRunsDir, d.Name, "dag-runs")
+	dagRunDir := filepath.Join(d.ProjectPaths.DAGRunsDir, d.Name, "dag-runs")
 
 	var outputsPath string
 	_ = filepath.Walk(dagRunDir, func(path string, info os.FileInfo, err error) error {
@@ -942,8 +945,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	}
 	helper.dagRunID = dagRunID
 
-	logDir := d.Config.Paths.LogDir
-	logFile := filepath.Join(d.Config.Paths.LogDir, dagRunID+".log")
+	logDir := d.ProjectPaths.LogDir
+	logFile := filepath.Join(logDir, dagRunID+".log")
 	root := ir.NewDAGRunRef(d.Name, dagRunID)
 
 	if helper.opts.RunStateStore == nil {
@@ -953,8 +956,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	helper.opts.RootDAGRun = root
 	helper.opts.PeerConfig = d.Config.Core.Peer
 	helper.opts.DefaultExecMode = d.Config.DefaultExecMode
-	helper.opts.DAGRunLogDir = d.Config.Paths.LogDir
-	helper.opts.DAGRunArtifactDir = d.Config.Paths.ArtifactDir
+	helper.opts.DAGRunLogDir = logDir
+	helper.opts.DAGRunArtifactDir = d.ProjectPaths.ArtifactDir
 	if helper.opts.SubWorkflowRunnerFactory == nil {
 		helper.opts.SubWorkflowRunnerFactory = coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 			DAGRunMgr:          d.DAGRunMgr,
@@ -970,8 +973,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 			WorkspaceBundleDir: workspacebundle.StoreDir(d.Config.Paths.DataDir),
 			DefaultExecMode:    d.Config.DefaultExecMode,
 			WorkerID:           "local",
-			DAGRunLogDir:       d.Config.Paths.LogDir,
-			DAGRunArtifactDir:  d.Config.Paths.ArtifactDir,
+			DAGRunLogDir:       logDir,
+			DAGRunArtifactDir:  d.ProjectPaths.ArtifactDir,
 		})
 	}
 

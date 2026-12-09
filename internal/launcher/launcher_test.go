@@ -158,7 +158,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.Config.Paths.LogDir, "built-exec-retry.log")
+	logPath := filepath.Join(th.ProjectPaths.LogDir, "built-exec-retry.log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -194,7 +194,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.Config.Paths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -229,7 +229,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.Config.Paths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(
@@ -264,7 +264,7 @@ steps:
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dagFile.DAG, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logPath := filepath.Join(th.Config.Paths.LogDir, dagFile.Name, runID+".log")
+	logPath := filepath.Join(th.ProjectPaths.LogDir, dagFile.Name, runID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o750))
 
 	status := ir.NewStatusBuilder(dagFile.DAG).Create(

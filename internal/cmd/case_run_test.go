@@ -82,7 +82,9 @@ func TestCaseSetupFailure(t *testing.T) {
 	ctx, _ := newCaseTestContext(t)
 	dag := writeCaseDAG(t, ctx, "setup", "steps:\n  - run: echo ok\n")
 	tc := openTestCase(t, ctx, caseOptions{tempDir: t.TempDir()})
-	require.NoError(t, os.WriteFile(tc.ctx.Config.Paths.LogDir, nil, 0o600))
+	logDir := tc.ctx.projectPaths().LogDir
+	require.NoError(t, os.MkdirAll(filepath.Dir(logDir), 0o750))
+	require.NoError(t, os.WriteFile(logDir, nil, 0o600))
 
 	status, err := tc.run(dag)
 	require.ErrorContains(t, err, "failed to initialize log file")
