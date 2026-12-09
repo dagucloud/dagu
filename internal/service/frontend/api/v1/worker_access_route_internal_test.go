@@ -41,6 +41,7 @@ func workerAccessServer(t *testing.T, coordinatorCli coordinator.Client, role au
 	a.authService = remoteSyncAuthService{user: &auth.User{
 		ID: "user-1", Username: "user", Role: role, WorkspaceAccess: auth.AllWorkspaceAccess(),
 	}}
+	WithProjectsForTest(t)(a)
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, a.ConfigureRoutes(t.Context(), r, time.Second))

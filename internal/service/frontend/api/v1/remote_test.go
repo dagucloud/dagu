@@ -92,6 +92,7 @@ func remoteNodeRouter(t *testing.T, a *API, remote http.Handler) http.Handler {
 		Name:       "edge",
 		APIBaseURL: remoteServer.URL + "/api/v1",
 	}}, nil)
+	WithProjectsForTest(t)(a)
 	router := chi.NewRouter()
 	require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
 	return router
@@ -1105,6 +1106,7 @@ func TestRemoteStepLogForm(t *testing.T) {
 				authService:        remoteSyncAuthService{user: &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}},
 				remoteNodeResolver: resolver,
 			}
+			WithProjectsForTest(t)(a)
 			router := chi.NewRouter()
 			require.NoError(t, a.ConfigureRoutes(t.Context(), router, time.Second))
 			request := httptest.NewRequest(http.MethodPost, "/dagu/api/v1/dag-runs/example/run"+suffix+"?remoteNode=edge", strings.NewReader("token=caller-token"))

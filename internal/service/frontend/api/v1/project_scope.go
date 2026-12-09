@@ -490,9 +490,6 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 		}
 		return serviceWebhooks{a.authService}, nil
 	}
-	if a.webhookProjects == nil {
-		return nil, nil
-	}
 	target, err := a.webhookProjects.Get(ctx, a.dagRunMgr.Project())
 	if err != nil {
 		return nil, fmt.Errorf("open the webhooks of project %s: %w", a.dagRunMgr.Project(), err)

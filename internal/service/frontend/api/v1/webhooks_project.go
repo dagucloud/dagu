@@ -103,13 +103,7 @@ func (a *API) namedWebhookProject(ctx context.Context, name string) (*WebhookPro
 	if strings.EqualFold(name, project.DefaultName) {
 		return a.defaultWebhookProject(), nil
 	}
-	var (
-		target *WebhookProject
-		err    = project.ErrNotFound
-	)
-	if a.webhookProjects != nil {
-		target, err = a.webhookProjects.Get(ctx, name)
-	}
+	target, err := a.webhookProjects.Get(ctx, name)
 	switch {
 	case errors.Is(err, project.ErrNotFound):
 		return nil, &Error{
@@ -134,9 +128,6 @@ func (a *API) namedWebhookProject(ctx context.Context, name string) (*WebhookPro
 // reaches: the one migration placed the DAG in while that DAG exists, and
 // otherwise the default project.
 func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*WebhookProject, error) {
-	if a.webhookProjects == nil {
-		return a.defaultWebhookProject(), nil
-	}
 	target, err := a.webhookProjects.Migrated(ctx, dagName)
 	if err != nil {
 		// As for a named project, a sender retries a request the server
@@ -157,9 +148,6 @@ func (a *API) legacyWebhookProject(ctx context.Context, dagName string) (*Webhoo
 // refuseLibraryDAG reports a library DAG as not found, since no webhook URL
 // addresses a library DAG's runs in a project.
 func (a *API) refuseLibraryDAG(ctx context.Context, dag *ir.DAG) error {
-	if a.webhookProjects == nil {
-		return nil
-	}
 	library, err := a.webhookProjects.Library(ctx, dag.Location)
 	if err != nil {
 		return err
