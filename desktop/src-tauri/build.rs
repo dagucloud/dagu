@@ -19,7 +19,6 @@ const COMMANDS: &[&str] = &[
     "read_settings",
     "save_port",
     "save_coordinator",
-    "save_open_at_login",
     "show_peer_token",
     "show_browser_password",
     "change_browser_password",

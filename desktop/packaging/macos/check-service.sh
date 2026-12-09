@@ -3,12 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Checks the background service of a built Dagu Desktop on a hosted macOS
-# runner: opening the app copies the service and registers it, launchd
-# restarts the host after kill -9 also once the app is gone, and
-# unregistering stops it. Given a second build of the same version, both
-# signed with a Developer ID, it also checks that the service keeps running
-# when an update replaces the app and the copy. It registers a login item,
-# so it never runs on a developer's Mac.
+# runner: opening the app copies the service and registers it, the app
+# lives in the menu bar, Cmd+Q and the quit Apple Event only close its
+# windows, a window opens in front, the Edit and Window menus handle their
+# keys, Quit stops Dagu until the app opens again also when launchd
+# restarts the host, launchd restarts the host after kill -9 also once the
+# app is gone, and unregistering stops it. Given a second build of the same
+# version, both signed with a Developer ID, it also checks that the service
+# keeps running when an update replaces the app and the copy. It registers
+# a login item, so it never runs on a developer's Mac. It drives the app
+# through System Events, which the runner lets osascript control, and
+# clicks the menu bar icon with a posted mouse event.
 #
 #   check-service.sh <Dagu Desktop.app> [<second build of Dagu Desktop.app>]
 set -eu
@@ -57,9 +62,97 @@ host_moved_from() {
   [ -n "$current" ] && [ "$current" != "$1" ]
 }
 
+host_status() {
+  printf '{"command": "status"}\n' | nc -w 5 -U "$desktop/run/host.sock" 2>/dev/null
+}
+
 service_runs() {
-  printf '{"command": "status"}\n' | nc -w 5 -U "$desktop/run/host.sock" 2>/dev/null |
-    grep -q '"state":"running"'
+  host_status | grep -q '"state":"running"'
+}
+
+service_stopped() {
+  host_status | grep -q '"state":"stopped"'
+}
+
+app_pid() {
+  pgrep -f "$app/Contents/MacOS/dagu-desktop"
+}
+
+app_gone() {
+  ! app_pid >/dev/null
+}
+
+# Runs the AppleScript statements in System Events, where dagu is the
+# process of the app.
+tell_app() {
+  {
+    echo 'tell application "System Events"'
+    echo "set dagu to first process whose unix id is $(app_pid)"
+    printf '%s\n' "$@"
+    echo 'end tell'
+  } | osascript -
+}
+
+app_in_front() {
+  [ "$(tell_app 'frontmost of dagu')" = true ]
+}
+
+window_in_front() {
+  [ "$(tell_app 'frontmost of dagu and (exists window 1 of dagu)')" = true ]
+}
+
+has_windows() {
+  [ "$(tell_app 'count windows of dagu')" -gt 0 ] 2>/dev/null
+}
+
+no_windows() {
+  [ "$(tell_app 'count windows of dagu')" = 0 ]
+}
+
+finder_in_front() {
+  [ "$(osascript -e 'tell application "System Events" to frontmost of process "Finder"')" = true ]
+}
+
+# Fails unless the app and Dagu still run, and no stop was recorded, after
+# $1.
+kept_running() {
+  app_pid >/dev/null || fail "$1 ended the app"
+  service_runs || fail "$1 stopped Dagu"
+  ! grep -q stoppedByQuit "$desktop/settings.json" || fail "$1 recorded a stop"
+}
+
+# Copies the page in front with Cmd+A and Cmd+C, and reports whether the
+# copy holds $1.
+copies() {
+  printf '' | pbcopy
+  tell_app 'keystroke "a" using command down' 'keystroke "c" using command down'
+  pbpaste | grep -q "$1"
+}
+
+pasteboard_holds() {
+  [ "$(pbpaste)" = "$1" ]
+}
+
+# Chooses $1 in the menu of the app's menu bar icon. The icon opens its
+# menu on a mouse down, which an accessibility press does not send, so the
+# click is posted at its center.
+choose_in_tray() {
+  center=$(tell_app 'set {x, y} to position of menu bar item 1 of menu bar 2 of dagu' \
+    'set {w, h} to size of menu bar item 1 of menu bar 2 of dagu' \
+    'return ((x + w div 2) as text) & " " & ((y + h div 2) as text)')
+  # shellcheck disable=SC2086 # The center splits into its x and y.
+  osascript -l JavaScript - $center <<'EOF'
+ObjC.import('CoreGraphics')
+function run([x, y]) {
+  // A left mouse down and up, event types 1 and 2, at the HID event tap.
+  for (const type of [1, 2]) {
+    $.CGEventPost(0, $.CGEventCreateMouseEvent(null, type, { x: Number(x), y: Number(y) }, 0))
+  }
+}
+EOF
+  wait_for 10 osascript -e 'on run {appPid, itemName}' \
+    -e 'tell application "System Events" to click menu item itemName of menu 1 of menu bar item 1 of menu bar 2 of (first process whose unix id is (appPid as integer))' \
+    -e 'end run' "$(app_pid)" "$1"
 }
 
 job_gone() {
@@ -89,6 +182,55 @@ cmp -s "$copy/dagu" "$1/Contents/MacOS/dagu" || fail "the copied dagu differs fr
   fail "settings.json does not name $version as active"
 wait_for 90 service_runs || fail "the host did not report Dagu running"
 launchctl print "$job" | grep -E '^[[:space:]]*(state|program|path) =' || true
+
+# An app of the menu bar has no Dock tile and no place in the app switcher.
+lsappinfo info -only ApplicationType "$(lsappinfo find pid="$(app_pid)")" | grep -q '"UIElement"' ||
+  fail "the app shows in the Dock"
+
+wait_for 30 has_windows || fail "the app opened no window"
+tell_app 'set frontmost of dagu to true' || fail "cannot bring the app to the front"
+wait_for 10 app_in_front || fail "the app did not come to the front"
+tell_app 'keystroke "q" using command down' || fail "cannot press Cmd+Q"
+wait_for 30 no_windows || fail "Cmd+Q left a window open"
+kept_running "Cmd+Q"
+
+# A window opens in front of the active app on the first click.
+osascript -e 'tell application "Finder" to activate'
+wait_for 10 finder_in_front || fail "Finder did not come to the front"
+choose_in_tray "Open Dagu" || fail "cannot choose Open Dagu in the menu bar"
+wait_for 30 window_in_front || fail "Open Dagu did not bring a window to the front"
+
+osascript -e 'tell application id "sh.dagu.desktop" to quit' || fail "cannot send the quit Apple Event"
+wait_for 30 no_windows || fail "the quit Apple Event left a window open"
+kept_running "the quit Apple Event"
+
+# The Edit and Window menus handle their keys without a menu bar. The paste
+# waits until Settings has filled its page, which sets the port.
+choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
+wait_for 30 window_in_front || fail "Settings did not come to the front"
+wait_for 30 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
+printf 54321 | pbcopy
+# Tab focuses the port field, which nothing saves. The app handles the keys
+# in order, and the copy of two pastes differs from what was pasted.
+tell_app 'key code 48' 'keystroke "a" using command down' \
+  'keystroke "v" using command down' 'keystroke "v" using command down' \
+  'keystroke "a" using command down' 'keystroke "c" using command down' ||
+  fail "cannot paste into the port field"
+wait_for 30 pasteboard_holds 5432154321 || fail "Cmd+V did not paste into the port field"
+tell_app 'keystroke "w" using command down' || fail "cannot press Cmd+W"
+wait_for 30 no_windows || fail "Cmd+W did not close Settings"
+
+choose_in_tray "Quit Dagu Desktop" || fail "cannot choose Quit Dagu Desktop in the menu bar"
+wait_for 30 app_gone || fail "the app did not quit"
+wait_for 60 service_stopped || fail "Quit did not stop Dagu"
+pid=$(host_pid)
+kill -9 "$pid"
+wait_for 40 host_moved_from "$pid" || fail "launchd did not restart the host after Quit"
+# A host that wants Dagu running reports it starting from the outset.
+wait_for 30 service_stopped || fail "the restarted host started Dagu after Quit"
+open "$app"
+wait_for 90 service_runs || fail "opening the app did not start Dagu again"
+echo "Quit stopped Dagu until the app opened again"
 
 pkill -f "$app/Contents/MacOS/dagu-desktop" || true
 rm -rf "$app"
