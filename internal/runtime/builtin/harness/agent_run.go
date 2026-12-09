@@ -224,12 +224,12 @@ func (a *agentHarness) run(ctx context.Context) error {
 		for _, name := range stream.toolCalls {
 			toolCalls = append(toolCalls, masker.MaskString(name))
 		}
-		result, resultErr := a.resultText(stream.result, masker, toolCalls, outputLimit(ctx))
+		stdout, resultErr := a.resultText(stream.result, masker, toolCalls, outputLimit(ctx))
 		if resultErr != nil {
 			return a.endAttempt(conn, resultErr)
 		}
-		if result != "" {
-			if _, err := io.WriteString(a.stdoutWriter(), result+"\n"); err != nil {
+		if stdout != "" {
+			if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
 				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 			}
 		}
@@ -249,19 +249,19 @@ func (a *agentHarness) run(ctx context.Context) error {
 	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
 }
 
-// resultText returns the text that a successful attempt writes to stdout:
-// the typed result as one line of JSON when the step has output_schema, and
-// else the text of the result message. The typed result comes only from
-// structured_output, never from the text. A typed result above limit bytes,
-// the most that the step can publish, fails before Dagu decodes it, and the
-// checked line fails when it, with its line end, or its properties with
-// toolCalls, are above limit.
+// resultText returns the exact text that a successful attempt writes to
+// stdout, with its line end, or "" for none: the typed result as one line of
+// JSON when the step has output_schema, and else the text of the result
+// message. The typed result comes only from structured_output, never from
+// the text. A typed result above limit bytes, the most that the step can
+// publish, fails before Dagu decodes it, and the checked text fails when it,
+// or its properties with toolCalls, are above limit.
 func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
 	if a.schema == nil {
-		if result.Result == nil {
+		if result.Result == nil || *result.Result == "" {
 			return "", nil
 		}
-		return *result.Result, nil
+		return *result.Result + "\n", nil
 	}
 	tooLarge := func(size int) *executor.AgentError {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
@@ -275,9 +275,11 @@ func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, t
 	if err != nil {
 		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
 	}
-	// The line leaves Dagu as written, so a secret that the check kept in
-	// any spelling, such as the digits of a number, fails the attempt.
-	if text := string(line); masker.MaskString(text) != text {
+	// The text leaves Dagu as written, line end included, so a secret that
+	// the check kept in any spelling, such as the digits of a number, fails
+	// the attempt.
+	text := string(line) + "\n"
+	if masker.MaskString(text) != text {
 		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
 			errors.New("the typed result holds the value of a secret of the run"))
 	}
@@ -285,10 +287,10 @@ func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, t
 	if sizeErr != nil {
 		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, sizeErr)
 	}
-	if size := max(len(line)+1, outputs); size > limit {
+	if size := max(len(text), outputs); size > limit {
 		return "", tooLarge(size)
 	}
-	return string(line), nil
+	return text, nil
 }
 
 // publishedSize returns the size of the outputs that the step publishes from

@@ -411,12 +411,14 @@ reads JSON from the free text field `result`.
 **Validation.** Dagu validates the value against the schema. An unknown field or a duplicate field
 is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
 an integer with all its digits; an integer outside the 64-bit range is a `schema_mismatch`, because
-it cannot be checked exactly. Dagu publishes each number in the form that it checked: an integer in
-plain digits, a number with a fraction as the nearest 64-bit float. Text that is not valid UTF-8 is
-`invalid_json`. Dagu masks the secrets of the run in each decoded key and string before the check,
-and an error quotes no key of a duplicate field and no masked text. A result whose line still holds
-a secret, such as in a number, fails with the reason `stdout`, and so does a result above
-`max_output_size`, or whose line with its line end or whose outputs with `tool_calls` are above it,
+it cannot be checked exactly. Dagu publishes each number in the form that it checked, as the step
+stores outputs: an integer in plain digits, a number with a fraction as the nearest 64-bit float. A
+number with a fraction whose nearest 64-bit float is an integer above 2^53 is a `schema_mismatch`,
+because no text of that float denotes it exactly. Text that is not valid UTF-8 is `invalid_json`.
+Dagu masks the secrets of the run in each decoded key and string before the check, and in the whole
+error text; an error quotes no key of a duplicate field. A result whose stdout text, line end
+included, still holds a secret, such as in a number, fails with the reason `stdout`, and so does a
+result above `max_output_size`, or whose stdout text or outputs with `tool_calls` are above it,
 before Dagu writes it. The schema argument holds no secret of the run in any spelling, or the step
 fails before its CLI starts.
 

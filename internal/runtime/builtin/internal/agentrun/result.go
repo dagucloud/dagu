@@ -4,13 +4,16 @@
 package agentrun
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -78,17 +81,19 @@ func NewResultSchema(schema map[string]any) (*ResultSchema, error) {
 // value through redact, and validates it against the schema. It returns the
 // value that it validated as one line of JSON with the keys in sorted order.
 // No result, or a JSON null, fails with ReasonNoResult. An unknown field, a
-// duplicate field and a value of the wrong type fail. An error is built only
-// from redacted text, and names the key and the value, cut at 80 bytes after
-// redaction.
+// duplicate field and a value of the wrong type fail. An error names the key
+// and the value, cut at 80 bytes, and is redacted before each cut and again
+// as a whole.
 func (s *ResultSchema) Check(raw []byte, redact func(string) string) ([]byte, *ResultError) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, &ResultError{Reason: ReasonNoResult, Err: errors.New("the agent gave no result")}
 	}
 	// redact runs before the cut, so a cut never keeps part of a secret.
 	quote := func(text string, limit int) string { return cutBytes(redact(text), limit) }
+	// The assembled text can join the parts into a secret, so it is
+	// redacted again as a whole.
 	fail := func(reason ResultReason, text string) *ResultError {
-		return &ResultError{Reason: reason, Err: errors.New(text)}
+		return &ResultError{Reason: reason, Err: errors.New(redact(text))}
 	}
 	decoded, err := decodeStrict(raw)
 	if err != nil {
@@ -98,7 +103,7 @@ func (s *ResultSchema) Check(raw []byte, redact func(string) string) ([]byte, *R
 	if resultErr != nil {
 		return nil, resultErr
 	}
-	line, err := jsonutil.MarshalUnescaped(published)
+	line, err := normalizedLine(published)
 	if err != nil {
 		return nil, &ResultError{Reason: ReasonInvalidJSON, Err: err}
 	}
@@ -110,6 +115,23 @@ func (s *ResultSchema) Check(raw []byte, redact func(string) string) ([]byte, *R
 		return nil, fail(ReasonSchemaMismatch, fmt.Sprintf("%s (value: %s)", quote(err.Error(), messageCutBytes), value))
 	}
 	return line, nil
+}
+
+// normalizedLine returns value as one line of JSON with its numbers in the
+// form that the step stores for a published output, so the line, its size
+// and the stored outputs agree.
+func normalizedLine(value any) ([]byte, error) {
+	data, err := jsonutil.MarshalUnescaped(value)
+	if err != nil {
+		return nil, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var stored any
+	if err := decoder.Decode(&stored); err != nil {
+		return nil, err
+	}
+	return jsonutil.MarshalUnescaped(cmnvalue.NormalizeJSONNumbers(stored))
 }
 
 // errInexactInteger marks an integer that the validator cannot compare exactly.
@@ -172,8 +194,17 @@ func checkedNumber(number json.Number) (any, any, *ResultError) {
 	if err != nil {
 		return nil, nil, &ResultError{Reason: ReasonSchemaMismatch, Err: errors.New("a number of the result is out of the float64 range")}
 	}
+	// A float64 above 2^53 with an integral value is written in fewer
+	// digits than it holds, and those digits denote another integer.
+	if f == math.Trunc(f) && math.Abs(f) > maxExactFloatInteger {
+		return nil, nil, &ResultError{Reason: ReasonSchemaMismatch, Err: errors.New("a fraction of the result rounds to an integer above 2^53, which cannot be published as the value that was checked")}
+	}
 	return f, f, nil
 }
+
+// maxExactFloatInteger is 2^53, the largest integer up to which every
+// integer has an exact float64.
+const maxExactFloatInteger = 1 << 53
 
 // maxIntegerDigits is the number of digits of the largest uint64.
 const maxIntegerDigits = 20

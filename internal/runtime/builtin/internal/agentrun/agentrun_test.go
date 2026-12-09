@@ -193,6 +193,16 @@ func TestCheckExactIntegers(t *testing.T) {
 	line, err = open.Check([]byte(`{"n":0.5e-2147483648}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":0}`, string(line))
+	line, err = open.Check([]byte(`{"n":-1e-400}`), keep)
+	require.Nil(t, err)
+	assert.Equal(t, `{"n":0}`, string(line), "the form that the step stores")
+
+	// A fraction whose float64 is an integer above 2^53 has no text that
+	// denotes the value that was checked.
+	large := integerSchema(t, map[string]any{"type": "number", "minimum": 1000000000000000128.0})
+	_, err = large.Check([]byte(`{"n":1000000000000000128.1}`), keep)
+	require.NotNil(t, err)
+	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 	atLeast := integerSchema(t, map[string]any{"type": "number", "minimum": 1.5})
 	line, err = atLeast.Check([]byte(`{"n":1.49999999999999999}`), keep)
 	require.Nil(t, err)
@@ -280,6 +290,12 @@ func TestCheckErrorsHoldNoSecret(t *testing.T) {
 	require.NotNil(t, resultErr)
 	assert.Equal(t, ReasonSchemaMismatch, resultErr.Reason)
 	assert.NotContains(t, resultErr.Error(), "246810")
+
+	// The parts of the error can join into a secret.
+	joined := func(text string) string { return strings.ReplaceAll(text, "246810})", "***") }
+	_, resultErr = schema.Check([]byte(`{"pin":246810}`), joined)
+	require.NotNil(t, resultErr)
+	assert.NotContains(t, resultErr.Error(), "246810})")
 
 	_, resultErr = schema.Check([]byte(`{"x\u000b246810":1,"x\u000b246810":2}`), redact)
 	require.NotNil(t, resultErr)

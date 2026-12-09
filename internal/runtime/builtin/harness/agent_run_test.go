@@ -225,6 +225,11 @@ func TestAgentRunClaudeTypedResultLimits(t *testing.T) {
 			property: map[string]any{"type": "integer"}, output: `{"verdict":246810}`,
 			opts: []runtime.ContextOption{runtime.WithSecrets([]string{"PIN=246810"})}, want: "holds the value of a secret",
 		},
+		// The text is checked as it is written, with its line end.
+		"secret with the line end": {
+			property: map[string]any{"type": "integer"}, output: `{"verdict":13579}`,
+			opts: []runtime.ContextOption{runtime.WithSecrets([]string{"LINE={\"verdict\":13579}\n"})}, want: "holds the value of a secret",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
