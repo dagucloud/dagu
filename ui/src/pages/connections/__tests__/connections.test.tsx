@@ -333,6 +333,13 @@ describe('Connections in a project', () => {
     expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
     expect(queries).toEqual([{ workspace: 'global', remoteNode: 'local' }]);
     expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'New connection' }));
+    expect(
+      await screen.findByText('The connection belongs to project default.')
+    ).toBeVisible();
   });
 
   it('opens a project connection from an older link', async () => {

@@ -110,6 +110,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connect Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'The connection belongs to workspace {workspace}.',
+    'The connection belongs to project {project}.':
+      'The connection belongs to project {project}.',
     'Create and sign in': 'Create and sign in',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs, and more.',
@@ -446,6 +448,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': '连接 Google Workspace',
     'The connection belongs to workspace {workspace}.':
       '该连接属于工作区 {workspace}。',
+    'The connection belongs to project {project}.':
+      '该连接属于项目 {project}。',
     'Create and sign in': '创建并登录',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs 等。',
@@ -778,6 +782,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace を接続',
     'The connection belongs to workspace {workspace}.':
       'この接続はワークスペース {workspace} に属します。',
+    'The connection belongs to project {project}.':
+      'この接続はプロジェクト {project} に属します。',
     'Create and sign in': '作成してサインイン',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs など。',
@@ -1126,6 +1132,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace verbinden',
     'The connection belongs to workspace {workspace}.':
       'Die Verbindung gehört zum Arbeitsbereich {workspace}.',
+    'The connection belongs to project {project}.':
+      'Die Verbindung gehört zum Projekt {project}.',
     'Create and sign in': 'Erstellen und anmelden',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs und mehr.',
@@ -1474,6 +1482,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connecter Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'La connexion appartient à l’espace de travail {workspace}.',
+    'The connection belongs to project {project}.':
+      'La connexion appartient au projet {project}.',
     'Create and sign in': 'Créer et se connecter',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs et plus encore.',
