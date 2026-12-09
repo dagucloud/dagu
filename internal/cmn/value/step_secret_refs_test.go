@@ -51,7 +51,7 @@ func TestParamReferenceNames(t *testing.T) {
 		{"bench-${params.DEVICE_ID}", []string{"DEVICE_ID"}},
 		{"${params.A}-${params.B}-${params.A}", []string{"A", "B"}},
 		{"${params.cfg.device} ${params.items[0]}", []string{"cfg", "items"}},
-		{`\${params.A} $1 ${A} ${env.B} ${consts.C}`, nil},
+		{`\${params.A} $params.A $1 ${A} ${env.B} ${consts.C}`, nil},
 		{"${params}", nil},
 		{"", nil},
 	} {

@@ -4174,6 +4174,25 @@ func TestResolveQueue(t *testing.T) {
 				wantErr: ir.ErrQueueNameUndeclaredParam,
 			},
 			{
+				// The queue resolves no unbraced $params.NAME, so the text
+				// is a literal name.
+				name: "UnbracedParamTextIsLiteral",
+				yaml: "params:\n  DEVICE_ID: a\nqueue: 'bench-$params.DEVICE'\n",
+				want: "bench-$params.DEVICE",
+			},
+			{
+				name: "PatternSchemaAcceptsMatchingParam",
+				yaml: "params:\n  type: object\n  additionalProperties: false\n  properties: {}\n  patternProperties:\n    '^DEVICE_':\n      type: string\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithParams("DEVICE_ID=a")},
+				want: "bench-a",
+			},
+			{
+				name:    "PatternSchemaRejectsOtherParam",
+				yaml:    "params:\n  type: object\n  additionalProperties: false\n  properties: {}\n  patternProperties:\n    '^DEVICE_':\n      type: string\nqueue: \"bench-${params.SITE}\"\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameUndeclaredParam,
+			},
+			{
 				// Without named params, a run may pass any name.
 				name: "AnyParamWithoutNamedParams",
 				yaml: "queue: \"bench-${params.DEVICE}\"\n",

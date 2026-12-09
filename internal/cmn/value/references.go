@@ -156,11 +156,12 @@ func EnvReferenceNames(raw string) []string {
 
 // ParamReferenceNames returns the param names that raw refers to with
 // ${params.NAME} or a path below it, such as ${params.NAME.key}, in order and
-// without duplicates. An escaped dollar is not a reference.
+// without duplicates. An escaped dollar and the unbraced $params.NAME are not
+// references.
 func ParamReferenceNames(raw string) []string {
 	var names []string
 	for _, ref := range scanReferences(raw, true) {
-		if ref.Kind != referenceStrict && ref.Kind != referenceEval {
+		if !ref.Braced || (ref.Kind != referenceStrict && ref.Kind != referenceEval) {
 			continue
 		}
 		if ref.Namespace != "params" || len(ref.Segments) < 2 {

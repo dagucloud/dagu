@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -435,8 +436,9 @@ func namedParamNames(entries []dagParamEntry) map[string]struct{} {
 // acceptsParam reports whether a run of the DAG can pass the named param. A
 // name the DAG or its base config declares and an internal runtime param
 // always pass. Any other name passes unless the DAG declares named params, or
-// an inline schema that allows no other property. An external schema decides
-// as the run's params are validated, so any name passes the plan.
+// an inline schema that allows no other property and no pattern the name
+// matches. An external schema decides as the run's params are validated, so
+// any name passes the plan.
 func (p *dagParamPlan) acceptsParam(name string) bool {
 	if isInternalRuntimeParam(name) || isDeclaredRuntimeParam(p.inheritedNames, name) {
 		return true
@@ -446,11 +448,26 @@ func (p *dagParamPlan) acceptsParam(name string) bool {
 		return true
 	case dagParamKindInlineSchema:
 		_, declared := p.schemaProperties[name]
-		return declared || !p.schemaClosed
+		return declared || !p.schemaClosed || p.schemaPatternAllows(name)
 	}
 	declared := namedParamNames(p.entries)
 	_, ok := declared[name]
 	return ok || len(declared) == 0
+}
+
+// schemaPatternAllows reports whether a patternProperties entry of the schema
+// may allow the named param. A pattern Go cannot compile allows it.
+func (p *dagParamPlan) schemaPatternAllows(name string) bool {
+	if p.schema == nil {
+		return false
+	}
+	for pattern := range p.schema.Schema().PatternProperties {
+		re, err := regexp.Compile(pattern)
+		if err != nil || re.MatchString(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // splitPassThroughOverridePairs separates the overrides that skip the DAG's
