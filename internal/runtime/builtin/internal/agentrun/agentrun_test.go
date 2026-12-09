@@ -86,7 +86,7 @@ func TestResultSchemaCheck(t *testing.T) {
 	}{
 		"empty":            {"", ReasonNoResult, ""},
 		"not json":         {`{"verdict":`, ReasonInvalidJSON, ""},
-		"duplicate field":  {`{"verdict":"accept","verdict":"reject"}`, ReasonInvalidJSON, `duplicate field "verdict"`},
+		"duplicate field":  {`{"verdict":"accept","verdict":"reject"}`, ReasonInvalidJSON, "duplicate field"},
 		"unknown field":    {`{"verdict":"accept","extra":1}`, ReasonSchemaMismatch, "extra"},
 		"wrong type":       {`{"verdict":"accept","score":"high"}`, ReasonSchemaMismatch, "score"},
 		"enum":             {`{"verdict":"maybe"}`, ReasonSchemaMismatch, "maybe"},
@@ -177,7 +177,7 @@ func TestCheckExactIntegers(t *testing.T) {
 	}
 	line, err = open.Check([]byte(`{"n":2.5e3}`), keep)
 	require.Nil(t, err)
-	assert.Equal(t, `{"n":2.5e3}`, string(line))
+	assert.Equal(t, `{"n":2500}`, string(line), "published in the form that was checked")
 	for _, raw := range []string{`{"n":1e30}`, `{"n":18446744073709551616.0}`, `{"n":1e400}`, `{"n":1e99999999999999999999}`,
 		`{"n":1e2147483647}`, `{"n":1e9223372036854775807}`} {
 		_, err = open.Check([]byte(raw), keep)
@@ -204,7 +204,7 @@ func TestCheckExactIntegers(t *testing.T) {
 	number := integerSchema(t, map[string]any{"type": "number"})
 	line, err = number.Check([]byte(`{"n":2.5e3}`), keep)
 	require.Nil(t, err)
-	assert.Equal(t, `{"n":2.5e3}`, string(line))
+	assert.Equal(t, `{"n":2500}`, string(line), "published in the form that was checked")
 }
 
 // A deep value costs memory in proportion to its size, and nesting beyond
@@ -262,4 +262,27 @@ func TestCheckRedactsDecodedText(t *testing.T) {
 	_, resultErr = schema.Check([]byte(`{"demo\/key":1,"demo/key":2}`), redact)
 	require.NotNil(t, resultErr)
 	assert.NotContains(t, resultErr.Error(), "demo/key")
+}
+
+// An error quotes no key of a duplicate field, and no digits of a number
+// that redact would hide, so no spelling of a secret reaches it.
+func TestCheckErrorsHoldNoSecret(t *testing.T) {
+	t.Parallel()
+
+	redact := func(text string) string { return strings.ReplaceAll(text, "246810", "***") }
+	schema, err := NewResultSchema(map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           map[string]any{"pin": map[string]any{"type": "integer", "maximum": 5}},
+	})
+	require.NoError(t, err)
+	_, resultErr := schema.Check([]byte(`{"pin":246810}`), redact)
+	require.NotNil(t, resultErr)
+	assert.Equal(t, ReasonSchemaMismatch, resultErr.Reason)
+	assert.NotContains(t, resultErr.Error(), "246810")
+
+	_, resultErr = schema.Check([]byte(`{"x\u000b246810":1,"x\u000b246810":2}`), redact)
+	require.NotNil(t, resultErr)
+	assert.Equal(t, ReasonInvalidJSON, resultErr.Reason)
+	assert.NotContains(t, resultErr.Error(), "246810")
 }

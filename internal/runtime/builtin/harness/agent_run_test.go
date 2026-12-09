@@ -186,14 +186,63 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 // output_schema has the property verdict.
 func newTypedAgentRun(t *testing.T) *cliRun {
 	t.Helper()
+	return newSchemaAgentRun(t, map[string]any{"type": "string", "enum": []any{"accept", "reject"}})
+}
+
+// newSchemaAgentRun prepares an agent.run step of the fake claude whose
+// output_schema has one required property verdict of the schema property,
+// in a run with opts.
+func newSchemaAgentRun(t *testing.T, property map[string]any, opts ...runtime.ContextOption) *cliRun {
+	t.Helper()
 	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."})
 	step.OutputSchema = map[string]any{
 		"type": "object", "additionalProperties": false, "required": []any{"verdict"},
-		"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
+		"properties": map[string]any{"verdict": property},
 	}
-	run, err := setUpStep(t, "claude", step, nil)
+	run, err := setUpStep(t, "claude", step, nil, opts...)
 	require.NoError(t, err)
 	return run
+}
+
+// The line that the step writes, with its line end, and the outputs that it
+// publishes with tool_calls must each fit max_output_size, 1 MiB by default;
+// a typed result that the check passed fails before anything is written
+// when either does not. A result that holds a secret of the run in a number
+// fails the same way (Spec 091, "Typed result").
+func TestAgentRunClaudeTypedResultLimits(t *testing.T) {
+	t.Parallel()
+	text := map[string]any{"type": "string"}
+	for name, tc := range map[string]struct {
+		property map[string]any
+		output   string
+		opts     []runtime.ContextOption
+		want     string
+	}{
+		// {"verdict":"x..."} is 14 bytes of JSON around the text.
+		"line end":   {property: text, output: `{"verdict":"` + strings.Repeat("x", 1<<20-14) + `"}`, want: "above max_output_size"},
+		"tool_calls": {property: text, output: `{"verdict":"` + strings.Repeat("x", 1<<20-15) + `"}`, want: "above max_output_size"},
+		"secret in a number": {
+			property: map[string]any{"type": "integer"}, output: `{"verdict":246810}`,
+			opts: []runtime.ContextOption{runtime.WithSecrets([]string{"PIN=246810"})}, want: "holds the value of a secret",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newSchemaAgentRun(t, tc.property, tc.opts...)
+			_, done := run.start(t, run.ctx)
+			run.finish(t, `{"type":"result","subtype":"success","is_error":false,"structured_output":`+tc.output+`}`, "0")
+
+			err := <-done
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, "stdout", agentErr.Reason)
+			assert.ErrorContains(t, err, tc.want)
+			assert.NotContains(t, err.Error(), "246810")
+			assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
+			assert.Empty(t, run.stdout.String())
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
+		})
+	}
 }
 
 // A step with output_schema passes the schema as one line in --json-schema,
@@ -226,7 +275,7 @@ func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
 	for name, tc := range map[string]struct{ output, reason, want string }{
 		"no structured output": {reason: "no_result"},
 		"null":                 {output: `,"structured_output":null`, reason: "no_result"},
-		"duplicate field":      {output: `,"structured_output":{"verdict":"accept","verdict":"reject"}`, reason: "invalid_json", want: `duplicate field "verdict"`},
+		"duplicate field":      {output: `,"structured_output":{"verdict":"accept","verdict":"reject"}`, reason: "invalid_json", want: "duplicate field"},
 		"unknown field":        {output: `,"structured_output":{"verdict":"accept","extra":1}`, reason: "schema_mismatch", want: "extra"},
 		"off the enum":         {output: `,"structured_output":{"verdict":"maybe"}`, reason: "schema_mismatch", want: "maybe"},
 		// The most that a step publishes is max_output_size, 1 MiB by default.
@@ -265,6 +314,13 @@ func TestAgentRunClaudeSchemaSecret(t *testing.T) {
 	require.NoError(t, err)
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// A number holds a secret as well as a string does.
+	step.OutputSchema["properties"] = map[string]any{"v": map[string]any{"type": "integer", "const": 246810}}
+	run, err = setUpStep(t, "claude", step, nil, runtime.WithSecrets([]string{"PIN=246810"}))
+	require.NoError(t, err)
+	require.ErrorContains(t, run.exec.Run(run.ctx), "the output_schema holds the value of a secret of the run")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 

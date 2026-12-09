@@ -12,17 +12,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"unicode/utf8"
 )
+
+// errDuplicateField is the error of an object that has the same key two
+// times.
+var errDuplicateField = errors.New("the result has a duplicate field")
 
 // decodeStrict decodes one JSON value. Unlike encoding/json it fails on an
 // object that has the same key two times and on text that is not valid UTF-8.
 // It also fails on data after the value. Numbers stay json.Number, so an
 // integer keeps all its digits.
 //
-// The error names the path of the duplicate key.
+// No error quotes a key or a value of the text, since either can hold a
+// secret.
 func decodeStrict(data []byte) (any, error) {
 	if !utf8.Valid(data) {
 		return nil, errors.New("the JSON text is not valid UTF-8")
@@ -34,7 +38,7 @@ func decodeStrict(data []byte) (any, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	value, err := decodeValue(decoder, nil)
+	value, err := decodeValue(decoder)
 	if err != nil {
 		return nil, err
 	}
@@ -44,35 +48,7 @@ func decodeStrict(data []byte) (any, error) {
 	return value, nil
 }
 
-// jsonPath is the place of a value in the decoded text: an object member or
-// a list item of its parent. Each level costs one node, and the text of the
-// path is built only for an error.
-type jsonPath struct {
-	parent *jsonPath
-	key    string
-	index  int
-	item   bool
-}
-
-// String returns the path in the form $.key[index].
-func (p *jsonPath) String() string {
-	var steps []*jsonPath
-	for ; p != nil; p = p.parent {
-		steps = append(steps, p)
-	}
-	var b strings.Builder
-	b.WriteString("$")
-	for _, step := range slices.Backward(steps) {
-		if step.item {
-			fmt.Fprintf(&b, "[%d]", step.index)
-		} else {
-			b.WriteString("." + step.key)
-		}
-	}
-	return b.String()
-}
-
-func decodeValue(decoder *json.Decoder, path *jsonPath) (any, error) {
+func decodeValue(decoder *json.Decoder) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -91,12 +67,12 @@ func decodeValue(decoder *json.Decoder, path *jsonPath) (any, error) {
 			}
 			key, ok := keyToken.(string)
 			if !ok {
-				return nil, fmt.Errorf("at %s: an object key must be a string", path)
+				return nil, errors.New("an object key must be a string")
 			}
 			if _, duplicate := object[key]; duplicate {
-				return nil, fmt.Errorf("duplicate field %q at %s", key, path)
+				return nil, errDuplicateField
 			}
-			value, err := decodeValue(decoder, &jsonPath{parent: path, key: key})
+			value, err := decodeValue(decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -108,8 +84,8 @@ func decodeValue(decoder *json.Decoder, path *jsonPath) (any, error) {
 		return object, nil
 	case '[':
 		list := []any{}
-		for i := 0; decoder.More(); i++ {
-			value, err := decodeValue(decoder, &jsonPath{parent: path, index: i, item: true})
+		for decoder.More() {
+			value, err := decodeValue(decoder)
 			if err != nil {
 				return nil, err
 			}
@@ -120,7 +96,7 @@ func decodeValue(decoder *json.Decoder, path *jsonPath) (any, error) {
 		}
 		return list, nil
 	default:
-		return nil, fmt.Errorf("unexpected delimiter %v at %s", delim, path)
+		return nil, fmt.Errorf("unexpected delimiter %v", delim)
 	}
 }
 
