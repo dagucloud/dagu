@@ -26,7 +26,6 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
@@ -341,7 +340,10 @@ func (c *connectionCLI) command(sub, name string) string {
 	if c.owner.workspace != "" {
 		s += " --workspace " + c.owner.workspace
 	}
-	if c.owner.project != "" && c.owner.project != project.DefaultName {
+	// The project is named even when it is the default one, since
+	// $DAGU_PROJECT or the directory may address another where the command
+	// runs.
+	if c.owner.project != "" {
 		s += " --" + projectFlag.name + " " + c.owner.project
 	}
 	return s + c.contextFlag()
