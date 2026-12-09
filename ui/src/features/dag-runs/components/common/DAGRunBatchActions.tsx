@@ -81,6 +81,21 @@ function DAGRunBatchActions({
   const [useCurrentDagFile, setUseCurrentDagFile] = React.useState(false);
   const [rescheduleSourceLoading, setRescheduleSourceLoading] =
     React.useState(false);
+  const clearSelectionRef = React.useRef<HTMLButtonElement>(null);
+  // True after "Select all loaded" is activated while it holds focus. The
+  // button unmounts once every loaded run is selected, which would drop
+  // keyboard focus to the document.
+  const refocusAfterSelectAllRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!refocusAfterSelectAllRef.current) {
+      return;
+    }
+    refocusAfterSelectAllRef.current = false;
+    if (document.activeElement === document.body) {
+      clearSelectionRef.current?.focus();
+    }
+  });
 
   const summaryText =
     selectedCount === 0
@@ -236,7 +251,11 @@ function DAGRunBatchActions({
             <Button
               variant="ghost"
               size="xs"
-              onClick={onSelectAllLoaded}
+              onClick={(event) => {
+                refocusAfterSelectAllRef.current =
+                  document.activeElement === event.currentTarget;
+                onSelectAllLoaded();
+              }}
               disabled={isRunning}
             >
               <I18nText text={'Select all loaded'} />
@@ -245,6 +264,7 @@ function DAGRunBatchActions({
           {selectedCount > 0 && (
             <>
               <Button
+                ref={clearSelectionRef}
                 variant="ghost"
                 size="xs"
                 onClick={onClearSelection}
