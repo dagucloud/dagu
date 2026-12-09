@@ -6,24 +6,21 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { useDAGsListSSE } from '@/hooks/useDAGsListSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
-import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
 import React, { useCallback, useContext, useMemo, useState } from 'react';
 import { DagLookup, WikiLiveContext, WikiLiveContextValue } from './context';
 
 type DAGFile = components['schemas']['DAGFile'];
 
 type Props = {
-  /** Workspace of the surrounding Wiki page; scopes the DAG list. */
-  workspace: string | null;
   children: React.ReactNode;
 };
 
-// One page covers realistic workspace sizes; refs beyond it resolve
+// One page covers realistic project sizes; refs beyond it resolve
 // not-found. All page-embedded live UI shares this single SSE topic, keeping
 // the per-connection topic budget constant regardless of chip count.
 const DAG_LIST_PER_PAGE = 1000;
 
-export function WikiLiveProvider({ workspace, children }: Props) {
+export function WikiLiveProvider({ children }: Props) {
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
 
@@ -42,9 +39,8 @@ export function WikiLiveProvider({ workspace, children }: Props) {
     () => ({
       remoteNode,
       perPage: DAG_LIST_PER_PAGE,
-      ...workspaceTargetQueryForWorkspace(workspace),
     }),
-    [remoteNode, workspace]
+    [remoteNode]
   );
 
   const enabled = refCount > 0;
@@ -93,8 +89,8 @@ export function WikiLiveProvider({ workspace, children }: Props) {
   );
 
   const value = useMemo<WikiLiveContextValue>(
-    () => ({ workspace, remoteNode, registerRef, lookup }),
-    [workspace, remoteNode, registerRef, lookup]
+    () => ({ remoteNode, registerRef, lookup }),
+    [remoteNode, registerRef, lookup]
   );
 
   return (

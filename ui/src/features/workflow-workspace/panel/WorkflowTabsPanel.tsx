@@ -154,9 +154,7 @@ export function WorkflowTabsPanel({
             />
           </>
         )}
-        {tab === 'wiki' && (
-          <DAGWikiTab dagName={dag.name} workspaceName={workspace} />
-        )}
+        {tab === 'wiki' && <DAGWikiTab dagName={dag.name} />}
         {tab === 'incidents' && (
           <IncidentsTab
             fileName={fileName}

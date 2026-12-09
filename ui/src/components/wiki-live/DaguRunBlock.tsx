@@ -3,7 +3,7 @@
 
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useSimpleToast } from '@/components/ui/simple-toast';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient } from '@/hooks/api';
 import { AlertTriangle, Play } from 'lucide-react';
@@ -147,9 +147,7 @@ export function DaguRunBlock({ source }: Props) {
   const { ts } = useI18n();
   const parsed = useMemo(() => parseBlock(source), [source]);
   const dagRef = typeof parsed === 'string' ? null : parsed.dag;
-  const canExecuteWorkspace = useCanExecuteForWorkspace(
-    live?.workspace ?? null
-  );
+  const canExecuteProject = useCanExecute();
   const [runState, setRunState] = useState<RunState>({ phase: 'idle' });
 
   useEffect(() => {
@@ -179,7 +177,7 @@ export function DaguRunBlock({ source }: Props) {
 
   const lookup = live.lookup(parsed.dag);
   const runEnabled = config.permissions.runDags;
-  const canExecute = canExecuteWorkspace && lookup.state === 'found';
+  const canExecute = canExecuteProject && lookup.state === 'found';
   const posting = runState.phase === 'posting';
 
   const execute = async () => {
@@ -233,7 +231,7 @@ export function DaguRunBlock({ source }: Props) {
             title={
               lookup.state === 'not-found'
                 ? ts('DAG not found: {name}', { name: parsed.dag })
-                : !canExecuteWorkspace
+                : !canExecuteProject
                   ? ts('Requires operator access in this workspace')
                   : undefined
             }

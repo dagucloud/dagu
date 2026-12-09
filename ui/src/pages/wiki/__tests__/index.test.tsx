@@ -6,7 +6,6 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import type { WorkspaceSelection } from '@/lib/workspace';
 import WikiPage from '..';
 
 const testState = vi.hoisted(() => ({
@@ -26,7 +25,6 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: null }),
   useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
 }));
 
 vi.mock('@/contexts/UserPreference', () => ({
@@ -49,10 +47,6 @@ vi.mock('@/hooks/useSSECacheSync', () => ({
   useSSECacheSync: () => undefined,
 }));
 
-vi.mock('@/features/cockpit/hooks/useCockpitState', () => ({
-  useCockpitState: () => ({ selectedTemplate: null, selectTemplate: vi.fn() }),
-}));
-
 vi.mock('@/features/cockpit/components/CockpitToolbar', () => ({
   CockpitToolbar: () => null,
 }));
@@ -66,7 +60,7 @@ vi.mock('../hooks/useWikiPageTemplates', () => ({
   useResolveTemplateContent: () => async () => '',
 }));
 
-function renderWiki(workspaceSelection: WorkspaceSelection) {
+function renderWiki() {
   render(
     <MemoryRouter initialEntries={['/wiki']}>
       <AppBarContext.Provider
@@ -74,7 +68,6 @@ function renderWiki(workspaceSelection: WorkspaceSelection) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaceSelection,
           } as never
         }
       >
@@ -90,11 +83,9 @@ describe('WikiPage', () => {
     testState.post.mockResolvedValue({ error: undefined });
   });
 
-  // Most installations never create a workspace, so the aggregate view is
-  // where they land and must still allow creating pages.
-  it('creates root pages in the default Wiki from the all view', async () => {
+  it('creates root pages from the empty state', async () => {
     const user = userEvent.setup();
-    renderWiki({ kind: 'all' });
+    renderWiki();
 
     await user.click(
       screen.getByRole('button', { name: 'Create your first Wiki page' })
@@ -103,23 +94,7 @@ describe('WikiPage', () => {
     await user.click(screen.getByRole('button', { name: /create/i }));
 
     expect(testState.post).toHaveBeenCalledWith('/wiki', {
-      params: { query: { remoteNode: 'local', workspace: 'default' } },
-      body: { id: 'runbook', content: '' },
-    });
-  });
-
-  it('creates root pages in the selected workspace', async () => {
-    const user = userEvent.setup();
-    renderWiki({ kind: 'workspace', workspace: 'ops' });
-
-    await user.click(
-      screen.getByRole('button', { name: 'Create your first Wiki page' })
-    );
-    await user.type(screen.getByLabelText('Path'), 'runbook');
-    await user.click(screen.getByRole('button', { name: /create/i }));
-
-    expect(testState.post).toHaveBeenCalledWith('/wiki', {
-      params: { query: { remoteNode: 'local', workspace: 'ops' } },
+      params: { query: { remoteNode: 'local' } },
       body: { id: 'runbook', content: '' },
     });
   });

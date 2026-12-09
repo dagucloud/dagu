@@ -6,10 +6,6 @@ import { useOverflowFocusable } from '@/hooks/useOverflowFocusable';
 import { useClient } from '@/hooks/api';
 import { cn } from '@/lib/utils';
 import { encodeWikiPagePathForURL } from '@/pages/wiki/lib/wiki-page-path';
-import {
-  visibleWikiPagePathForWorkspace,
-  workspaceWikiQueryForWorkspace,
-} from '@/lib/workspace';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { components } from '../../../api/v1/schema';
@@ -20,9 +16,6 @@ import { useI18n } from '@/i18n/I18nProvider';
 type SearchMatch = components['schemas']['SearchMatchItem'];
 type DagResult = components['schemas']['DAGSearchPageItem'];
 type WikiPageResult = components['schemas']['WikiPageSearchPageItem'];
-type DAGWorkspaceQuery = {
-  workspace?: string;
-};
 
 type LoadMoreResponse = {
   error?: string;
@@ -38,12 +31,7 @@ type SearchMatchesRequest = () => Promise<{
 }>;
 
 type Props =
-  | {
-      type: 'dag';
-      query: string;
-      results: DagResult[];
-      workspaceQuery?: DAGWorkspaceQuery;
-    }
+  | { type: 'dag'; query: string; results: DagResult[] }
   | { type: 'wiki'; query: string; results: WikiPageResult[] };
 
 type SearchResultItemProps = {
@@ -223,12 +211,9 @@ function SearchResultItem({
 }
 
 // resultLinkSearch returns the query string of a result's link, naming the
-// workspace and the project the result belongs to.
-function resultLinkSearch(workspace?: string, project?: string): string {
+// project the result belongs to.
+function resultLinkSearch(project?: string): string {
   const params = new URLSearchParams();
-  if (workspace) {
-    params.set('workspace', workspace);
-  }
   if (project) {
     params.set('project', project);
   }
@@ -241,15 +226,14 @@ function SearchResult(props: Props) {
   const client = useClient();
   const appBarContext = React.useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const dagWorkspaceQuery = type === 'dag' ? (props.workspaceQuery ?? {}) : {};
 
   const items =
     type === 'dag'
       ? results.map((result) => {
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
+          const linkSearch = resultLinkSearch(result.project);
           const projectQuery = result.project ? { project: result.project } : {};
           return {
-            key: `dag-${result.project ?? ''}-${result.fileName}-${result.workspace ?? ''}-${query}`,
+            key: `dag-${result.project ?? ''}-${result.fileName}-${query}`,
             kind: 'Workflow' as const,
             title: result.name,
             link: `/dags/${encodeURI(result.fileName)}/spec${linkSearch}`,
@@ -265,7 +249,6 @@ function SearchResult(props: Props) {
                       remoteNode,
                       q: query,
                       cursor,
-                      ...dagWorkspaceQuery,
                       ...projectQuery,
                     },
                   },
@@ -274,20 +257,13 @@ function SearchResult(props: Props) {
           };
         })
       : results.map((result) => {
-          const wikiPagePath = visibleWikiPagePathForWorkspace(
-            result.id,
-            result.workspace
-          );
-          const wikiWorkspaceQuery = workspaceWikiQueryForWorkspace(
-            result.workspace
-          );
-          const linkSearch = resultLinkSearch(result.workspace, result.project);
+          const linkSearch = resultLinkSearch(result.project);
           const projectQuery = result.project ? { project: result.project } : {};
           return {
-            key: `wiki-${result.project ?? ''}-${result.id}-${result.workspace ?? ''}-${query}`,
+            key: `wiki-${result.project ?? ''}-${result.id}-${query}`,
             kind: 'Wiki' as const,
             title: result.title,
-            link: `/wiki/${encodeWikiPagePathForURL(wikiPagePath)}${linkSearch}`,
+            link: `/wiki/${encodeWikiPagePathForURL(result.id)}${linkSearch}`,
             initialMatches: result.matches ?? [],
             initialHasMoreMatches: result.hasMoreMatches,
             initialNextCursor: result.nextMatchesCursor,
@@ -297,10 +273,9 @@ function SearchResult(props: Props) {
                   params: {
                     query: {
                       remoteNode,
-                      path: wikiPagePath,
+                      path: result.id,
                       q: query,
                       cursor,
-                      ...wikiWorkspaceQuery,
                       ...projectQuery,
                     },
                   },

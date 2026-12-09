@@ -28,7 +28,7 @@ describe('SearchResult', () => {
     });
   });
 
-  it('loads more DAG matches without workspace query params when omitted', async () => {
+  it('loads more DAG matches', async () => {
     render(
       <MemoryRouter>
         <SearchResult
@@ -73,57 +73,7 @@ describe('SearchResult', () => {
     });
   });
 
-  it('loads more DAG matches with the feed workspace query', async () => {
-    render(
-      <MemoryRouter>
-        <SearchResult
-          type="dag"
-          query="needle"
-          workspaceQuery={{
-            workspace: 'team-a',
-          }}
-          results={[
-            {
-              fileName: 'build',
-              name: 'build',
-              workspace: 'team-a',
-              matches: [
-                {
-                  line: 'needle',
-                  lineNumber: 3,
-                  startLine: 3,
-                },
-              ],
-              hasMoreMatches: true,
-              nextMatchesCursor: 'cursor-1',
-            },
-          ]}
-        />
-      </MemoryRouter>
-    );
-
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Show more matches' })
-    );
-
-    await waitFor(() => {
-      expect(getMock).toHaveBeenCalledTimes(1);
-    });
-
-    expect(getMock).toHaveBeenCalledWith('/search/dags/{fileName}/matches', {
-      params: {
-        path: { fileName: 'build' },
-        query: {
-          remoteNode: 'local',
-          q: 'needle',
-          cursor: 'cursor-1',
-          workspace: 'team-a',
-        },
-      },
-    });
-  });
-
-  it('links DAG results to the result workspace', () => {
+  it('links DAG results to the result project', () => {
     render(
       <MemoryRouter>
         <SearchResult
@@ -133,7 +83,7 @@ describe('SearchResult', () => {
             {
               fileName: 'build',
               name: 'build',
-              workspace: 'team-a',
+              project: 'team-a',
               matches: [
                 {
                   line: 'needle',
@@ -149,10 +99,11 @@ describe('SearchResult', () => {
     );
 
     const link = screen.getByRole('link', { name: /build/i });
-    expect(link.getAttribute('href')).toBe('/dags/build/spec?workspace=team-a');
+    expect(link.getAttribute('href')).toBe('/dags/build/spec?project=team-a');
   });
 
-  it('loads more Wiki page matches with the page workspace query', async () => {
+  // The informational workspace of a result never shortens the page path.
+  it('loads more Wiki page matches by the full page path', async () => {
     render(
       <MemoryRouter>
         <SearchResult
@@ -191,10 +142,9 @@ describe('SearchResult', () => {
       params: {
         query: {
           remoteNode: 'local',
-          path: 'runbooks/deploy',
+          path: 'team-a/runbooks/deploy',
           q: 'needle',
           cursor: 'cursor-1',
-          workspace: 'team-a',
         },
       },
     });

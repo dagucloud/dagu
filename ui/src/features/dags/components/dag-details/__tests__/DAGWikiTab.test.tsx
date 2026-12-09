@@ -14,7 +14,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => false,
+  useCanWrite: () => false,
 }));
 
 vi.mock('@/hooks/api', () => ({

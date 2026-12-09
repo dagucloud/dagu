@@ -11,10 +11,9 @@ import {
 } from '@/api/v1/schema';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { useCanWrite } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 import { CreateWikiPageModal } from '@/pages/wiki/components/CreateWikiPageModal';
 import { encodeWikiPagePathForURL } from '@/pages/wiki/lib/wiki-page-path';
 import {
@@ -29,7 +28,6 @@ type WikiPageMetadataResponse =
 
 type Props = {
   dagName: string;
-  workspaceName?: string;
 };
 
 // Wiki page IDs cannot contain every character a DAG name can; hide the folder
@@ -38,25 +36,10 @@ function isValidWikiPageSegment(name: string): boolean {
   return /^[a-zA-Z0-9_][a-zA-Z0-9_. -]*$/.test(name) && !/[. ]$/.test(name);
 }
 
-function wikiPageLink(
-  item: WikiPageMetadataResponse,
-  fallbackWorkspace: string | null
-) {
-  const workspace = item.workspace ?? fallbackWorkspace;
-  const search = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
-  return `/wiki/${encodeWikiPagePathForURL(item.id)}${search}`;
-}
-
-function WikiPageRow({
-  item,
-  workspace,
-}: {
-  item: WikiPageMetadataResponse;
-  workspace: string | null;
-}) {
+function WikiPageRow({ item }: { item: WikiPageMetadataResponse }) {
   return (
     <Link
-      to={wikiPageLink(item, workspace)}
+      to={`/wiki/${encodeWikiPagePathForURL(item.id)}`}
       className="block px-3 py-1.5 hover:bg-accent border-b border-border last:border-b-0"
     >
       <div className="min-w-0 whitespace-normal break-words text-xs font-medium">
@@ -77,28 +60,23 @@ function WikiPageRow({
   );
 }
 
-function DAGWikiTab({ dagName, workspaceName }: Props) {
+function DAGWikiTab({ dagName }: Props) {
   const config = useConfig();
   const client = useClient();
   const navigate = useNavigate();
   const { showToast } = useSimpleToast();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspace = workspaceName ?? null;
-  const canWriteWorkspace = useCanWriteForWorkspace(workspace);
-  const canWrite = config.permissions.writeDags && canWriteWorkspace;
-  const workspaceQuery = useMemo(
-    () => workspaceWikiQueryForWorkspace(workspace),
-    [workspace]
-  );
+  const canWriteProject = useCanWrite();
+  const canWrite = config.permissions.writeDags && canWriteProject;
 
   const validSegment = isValidWikiPageSegment(dagName);
   const [createOpen, setCreateOpen] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
 
-  // Convention folder under {workspace}/{dagName}/. Running steps receive the
-  // same location as DAG_WIKI_DIR and the deprecated DAG_DOCS_DIR alias.
+  // Convention folder under {dagName}/. Running steps receive the same
+  // location as DAG_WIKI_DIR and the deprecated DAG_DOCS_DIR alias.
   const { data: folderData, mutate: mutateFolder } = useQuery(
     '/wiki',
     validSegment && dagName
@@ -111,7 +89,6 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
               sort: PathsWikiGetParametersQuerySort.mtime,
               order: PathsWikiGetParametersQueryOrder.desc,
               perPage: 50,
-              ...workspaceQuery,
             },
           },
         }
@@ -128,7 +105,6 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
             query: {
               remoteNode,
               target: `dag:${dagName}`,
-              ...workspaceQuery,
             },
           },
         }
@@ -162,7 +138,7 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
           ? runbookTemplate
           : content.split(WIKI_PAGE_TEMPLATE_DAG_NAME).join(dagName);
       const { error } = await client.POST('/wiki', {
-        params: { query: { remoteNode, ...workspaceQuery } },
+        params: { query: { remoteNode } },
         body: { id: path, content: body },
       });
       if (error) {
@@ -172,10 +148,7 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
       setCreateOpen(false);
       showToast('Runbook created');
       mutateFolder();
-      const search = workspace
-        ? `?workspace=${encodeURIComponent(workspace)}`
-        : '';
-      navigate(`/wiki/${encodeWikiPagePathForURL(path)}${search}`);
+      navigate(`/wiki/${encodeWikiPagePathForURL(path)}`);
     } catch (error) {
       setCreateError(
         error instanceof Error ? error.message : 'Failed to create Wiki page'
@@ -238,11 +211,7 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
                 <I18nText text={'In'} /> {dagName}/
               </div>
               {folderWikiPages.map((item) => (
-                <WikiPageRow
-                  key={`${item.workspace ?? ''}/${item.id}`}
-                  item={item}
-                  workspace={workspace}
-                />
+                <WikiPageRow key={item.id} item={item} />
               ))}
             </div>
           )}
@@ -253,11 +222,7 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
                 <I18nText text={'Linking to this DAG'} />
               </div>
               {backlinkWikiPages.map((item) => (
-                <WikiPageRow
-                  key={`bl-${item.workspace ?? ''}/${item.id}`}
-                  item={item}
-                  workspace={workspace}
-                />
+                <WikiPageRow key={`bl-${item.id}`} item={item} />
               ))}
             </div>
           )}
@@ -269,7 +234,6 @@ function DAGWikiTab({ dagName, workspaceName }: Props) {
         onClose={() => setCreateOpen(false)}
         onSubmit={handleCreate}
         parentDir={validSegment ? dagName : ''}
-        workspace={workspace}
         isLoading={createLoading}
         externalError={createError}
       />

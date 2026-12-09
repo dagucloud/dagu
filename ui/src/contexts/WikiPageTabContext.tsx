@@ -15,17 +15,12 @@ export interface WikiPageTab {
   id: string;
   wikiPagePath: string;
   title: string;
-  workspace?: string | null;
 }
 
 interface WikiPageTabContextType {
   tabs: WikiPageTab[];
   activeTabId: string | null;
-  openWikiPage: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
+  openWikiPage: (wikiPagePath: string, title: string) => void;
   closeTab: (tabId: string) => void;
   closeAllTabs: () => void;
   closeOtherTabs: (keepTabId: string) => void;
@@ -33,7 +28,7 @@ interface WikiPageTabContextType {
   getActiveWikiPagePath: () => string | null;
   updateTab: (
     tabId: string,
-    updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title' | 'workspace'>>
+    updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title'>>
   ) => void;
 
   // Draft content persistence
@@ -202,13 +197,10 @@ export function WikiPageTabProvider({
   }, [state.unsavedTabIds, setHasUnsavedChanges]);
 
   const openWikiPage = useCallback(
-    (wikiPagePath: string, title: string, workspace?: string | null) => {
+    (wikiPagePath: string, title: string) => {
       const current = stateRef.current;
-      const normalizedWorkspace = workspace ?? null;
       const existingTab = current.tabs.find(
-        (t) =>
-          t.wikiPagePath === wikiPagePath &&
-          (t.workspace ?? null) === normalizedWorkspace
+        (t) => t.wikiPagePath === wikiPagePath
       );
       if (existingTab) {
         commitState({ ...current, activeTabId: existingTab.id });
@@ -219,7 +211,6 @@ export function WikiPageTabProvider({
         id: generateTabId(),
         wikiPagePath,
         title,
-        workspace: normalizedWorkspace,
       };
       commitState({
         ...current,
@@ -313,9 +304,7 @@ export function WikiPageTabProvider({
   const updateTab = useCallback(
     (
       tabId: string,
-      updates: Partial<
-        Pick<WikiPageTab, 'wikiPagePath' | 'title' | 'workspace'>
-      >
+      updates: Partial<Pick<WikiPageTab, 'wikiPagePath' | 'title'>>
     ) => {
       const current = stateRef.current;
       const nextTabs = current.tabs.map((tab) =>

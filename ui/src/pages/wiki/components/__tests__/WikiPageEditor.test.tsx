@@ -76,7 +76,6 @@ vi.mock('@/components/ui/simple-toast', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -131,11 +130,7 @@ function EditorHarness({
 
   const tab = tabs[0];
   return tab ? (
-    <WikiPageEditor
-      tabId={tab.id}
-      wikiPagePath={wikiPagePath}
-      workspace={null}
-    />
+    <WikiPageEditor tabId={tab.id} wikiPagePath={wikiPagePath} />
   ) : null;
 }
 

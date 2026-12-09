@@ -42,7 +42,6 @@ describe('WikiPageTabProvider', () => {
 
     const draftKey = JSON.stringify({
       remoteNode: 'local',
-      workspace: null,
       tabId,
     });
 
@@ -156,7 +155,6 @@ describe('WikiPageTabProvider', () => {
     const scopedKey = JSON.stringify({
       tabId,
       remoteNode: 'local',
-      workspace: 'default',
     });
 
     act(() => {
