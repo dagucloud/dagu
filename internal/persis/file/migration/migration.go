@@ -348,6 +348,9 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 	if err := m.recordReport(ctx, held); err != nil {
 		return err
 	}
+	// moves counts the moves of every plan, so an install with nothing to
+	// move logs nothing at info level.
+	moves := 0
 	for {
 		plan, err := m.loadOrPlan(ctx, max(m.finished+1, firstPlanVersion), held)
 		if err != nil {
@@ -375,6 +378,7 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 		if err != nil {
 			return err
 		}
+		moves += len(plan.Moves)
 		m.finished = plan.Version
 		if plan.Version >= planVersion {
 			// The origin is fixed when migration finishes, so a project
@@ -390,14 +394,16 @@ func (m *Migrator) migrateLocked(ctx context.Context, ticks <-chan time.Time) er
 			if err := m.publishHeld(progress, held); err != nil {
 				return err
 			}
-			logger.Info(ctx, "Migrated state to projects", slog.Int("moves", len(plan.Moves)))
+			if moves > 0 {
+				logger.Info(ctx, "Migrated state to projects", slog.Int("moves", moves))
+			}
 			m.logReport(ctx)
 			return nil
 		}
 		// A plan of an earlier version is finished; plan the next one. The
 		// status records the finished version before its plan goes, so a
 		// crash in between plans the next version, not this one again.
-		logger.Info(ctx, "Planning the next moves of the migration",
+		logger.Debug(ctx, "Planning the next moves of the migration",
 			slog.Int("from-version", plan.Version), slog.Int("version", planVersion))
 		if err := m.publishHeld(progress, held); err != nil {
 			return err
@@ -429,8 +435,10 @@ func (m *Migrator) makeMoves(ctx context.Context, ticks <-chan time.Time, moves 
 	if err := m.publishHeld(progress, held); err != nil {
 		return Progress{}, err
 	}
-	logger.Info(ctx, "Migrating state to projects",
-		slog.Int("moves", len(moves)), slog.Int("done", len(moved)))
+	if len(moves) > 0 {
+		logger.Info(ctx, "Migrating state to projects",
+			slog.Int("moves", len(moves)), slog.Int("done", len(moved)))
+	}
 
 	for i := 0; i < len(moves); {
 		if _, ok := moved[i]; ok {
