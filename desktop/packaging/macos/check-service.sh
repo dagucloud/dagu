@@ -12,8 +12,9 @@
 # version, both signed with a Developer ID, it also checks that the service
 # keeps running when an update replaces the app and the copy. It registers
 # a login item, so it never runs on a developer's Mac. It drives the app
-# through System Events, which the runner lets osascript control, and
-# clicks the menu bar icon with a posted mouse event.
+# through System Events, which the runner lets osascript control, clicks
+# the menu bar icon with a posted mouse event, and reads the active app
+# from LaunchServices.
 #
 #   check-service.sh <Dagu Desktop.app> [<second build of Dagu Desktop.app>]
 set -eu
@@ -93,14 +94,6 @@ tell_app() {
   } | osascript -
 }
 
-app_in_front() {
-  [ "$(tell_app 'frontmost of dagu')" = true ]
-}
-
-window_in_front() {
-  [ "$(tell_app 'frontmost of dagu and (exists window 1 of dagu)')" = true ]
-}
-
 has_windows() {
   [ "$(tell_app 'count windows of dagu')" -gt 0 ] 2>/dev/null
 }
@@ -109,8 +102,15 @@ no_windows() {
   [ "$(tell_app 'count windows of dagu')" = 0 ]
 }
 
-finder_in_front() {
-  [ "$(osascript -e 'tell application "System Events" to frontmost of process "Finder"')" = true ]
+# Reports whether the process $1 is the active app, as LaunchServices
+# reports it. System Events names Finder as frontmost while an app of the
+# menu bar is active.
+in_front() {
+  lsappinfo info "$(lsappinfo find pid="$1")" | head -n 1 | grep -q '(in front)'
+}
+
+window_in_front() {
+  in_front "$(app_pid)" && has_windows
 }
 
 # Fails unless the app and Dagu still run, and no stop was recorded, after
@@ -122,11 +122,16 @@ kept_running() {
 }
 
 # Copies the page in front with Cmd+A and Cmd+C, and reports whether the
-# copy holds $1.
+# copy holds $1. The page writes the copy after the keys return, so the
+# copy has five seconds to arrive.
 copies() {
   printf '' | pbcopy
   tell_app 'keystroke "a" using command down' 'keystroke "c" using command down'
-  pbpaste | grep -q "$1"
+  for _ in 1 2 3 4 5; do
+    pbpaste | grep -q "$1" && return
+    sleep 1
+  done
+  return 1
 }
 
 pasteboard_holds() {
@@ -188,27 +193,25 @@ lsappinfo info -only ApplicationType "$(lsappinfo find pid="$(app_pid)")" | grep
   fail "the app shows in the Dock"
 
 wait_for 30 has_windows || fail "the app opened no window"
-tell_app 'set frontmost of dagu to true' || fail "cannot bring the app to the front"
-wait_for 10 app_in_front || fail "the app did not come to the front"
-tell_app 'keystroke "q" using command down' || fail "cannot press Cmd+Q"
-wait_for 30 no_windows || fail "Cmd+Q left a window open"
-kept_running "Cmd+Q"
-
-# A window opens in front of the active app on the first click.
-osascript -e 'tell application "Finder" to activate'
-wait_for 10 finder_in_front || fail "Finder did not come to the front"
-choose_in_tray "Open Dagu" || fail "cannot choose Open Dagu in the menu bar"
-wait_for 30 window_in_front || fail "Open Dagu did not bring a window to the front"
-
 osascript -e 'tell application id "sh.dagu.desktop" to quit' || fail "cannot send the quit Apple Event"
 wait_for 30 no_windows || fail "the quit Apple Event left a window open"
 kept_running "the quit Apple Event"
+
+# A window opens in front of the active app on the first click.
+osascript -e 'tell application "Finder" to activate'
+wait_for 10 in_front "$(pgrep -x Finder)" || fail "Finder did not come to the front"
+choose_in_tray "Open Dagu" || fail "cannot choose Open Dagu in the menu bar"
+wait_for 30 window_in_front || fail "Open Dagu did not bring a window to the front"
+
+tell_app 'keystroke "q" using command down' || fail "cannot press Cmd+Q"
+wait_for 30 no_windows || fail "Cmd+Q left a window open"
+kept_running "Cmd+Q"
 
 # The Edit and Window menus handle their keys without a menu bar. The paste
 # waits until Settings has filled its page, which sets the port.
 choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
 wait_for 30 window_in_front || fail "Settings did not come to the front"
-wait_for 30 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
+wait_for 10 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
 printf 54321 | pbcopy
 # Tab focuses the port field, which nothing saves. The app handles the keys
 # in order, and the copy of two pastes differs from what was pasted.

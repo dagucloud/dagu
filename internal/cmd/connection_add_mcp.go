@@ -109,7 +109,7 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 	if len(req.scopes) > 0 {
 		body.Scopes = &req.scopes
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, body)
+	conn, err := c.client.createConnection(ctx, c.owner, body)
 	if err != nil {
 		return err
 	}

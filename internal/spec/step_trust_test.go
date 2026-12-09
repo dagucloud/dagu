@@ -2039,7 +2039,6 @@ tasks:
 	}
 	assert.Equal(t, []string{
 		"field 'steps[0].action': agent.run is not supported in a DAG of type: agent",
-		"field 'steps.review.action': " + agentRunRefused,
 	}, got)
 }
 

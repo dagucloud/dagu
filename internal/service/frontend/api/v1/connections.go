@@ -516,7 +516,7 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // requireWorkspaceExists refuses a connection in a workspace that does not
 // exist, which a workspace created later under that name would inherit.
 func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
-	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil {
+	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionProject() != "" {
 		return nil
 	}
 	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
@@ -533,9 +533,11 @@ func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) 
 	return nil
 }
 
-// connectionWorkspace returns the workspace that raw names, once the caller
-// is found to have a role there that allowed accepts. A caller without
-// access to the workspace finds no connection.
+// connectionWorkspace returns the owner of the connections that raw names,
+// once the caller is found to have a role there that allowed accepts: the
+// workspace raw names, or, while projects are on, the project the API
+// serves, whose connections take no workspace. A caller without access to
+// the owner finds no connection.
 func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return "", errConnectionsUnavailable
@@ -543,6 +545,12 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	ws, err := parseConnectionWorkspace(raw)
 	if err != nil {
 		return "", err
+	}
+	if project := a.connectionProject(); project != "" {
+		if ws != secretpkg.GlobalWorkspace {
+			return "", badConnectionRequest("a project's connection takes no workspace")
+		}
+		ws = project
 	}
 	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 	if err != nil {
@@ -579,7 +587,18 @@ func (a *API) connectionResponse(ctx context.Context, conn *connection.Connectio
 	if err != nil {
 		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
-	return toConnectionResponse(conn, state), nil
+	resp := toConnectionResponse(conn, state)
+	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
+		resp.Workspace = globalConnectionWorkspace
+	}
+	return resp, nil
+}
+
+// connectionProject returns the project whose connections the API serves
+// while projects are on, or "" while they are off, when workspaces own
+// connections.
+func (a *API) connectionProject() string {
+	return a.dagRunMgr.Project()
 }
 
 // storedTokenState returns conn's own token state, or nil when it has none:

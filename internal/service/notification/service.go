@@ -1884,7 +1884,7 @@ func bodyForEvents(events []chatbridge.NotificationEvent, links runLinks) string
 			if i > 0 {
 				b.WriteString("\n\n")
 			}
-			b.WriteString(connectionText(event, links.publicURL))
+			b.WriteString(connectionText(event, links))
 			b.WriteString("\n")
 			continue
 		}
@@ -2126,12 +2126,15 @@ type runLinks struct {
 	publicURL string
 	// project names the project of the runs, or is empty to name none.
 	project string
+	// projects reports that projects are on, so a connection's owner is
+	// its project.
+	projects bool
 }
 
 // runLinks returns the links of the service's runs, which name their
 // project.
 func (s *Service) runLinks() runLinks {
-	return runLinks{publicURL: s.publicURL(), project: s.project}
+	return runLinks{publicURL: s.publicURL(), project: s.project, projects: true}
 }
 
 // run returns the path of the page of the run status reports, or "" when
@@ -2247,7 +2250,7 @@ func webhookPayloadForEvents(events []chatbridge.NotificationEvent, links runLin
 	items := make([]map[string]any, 0, len(events))
 	for _, event := range events {
 		if event.Connection != nil {
-			items = append(items, connectionWebhookItem(event, links.publicURL))
+			items = append(items, connectionWebhookItem(event, links))
 			continue
 		}
 		if event.Status == nil {

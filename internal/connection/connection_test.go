@@ -25,10 +25,11 @@ func TestValidateName(t *testing.T) {
 
 func TestKeyValidate(t *testing.T) {
 	t.Parallel()
-	for _, ws := range []string{"", secret.GlobalWorkspace, "payments"} {
+	// A project may take a name that no workspace may, such as all.
+	for _, ws := range []string{"", secret.GlobalWorkspace, "payments", "default", "all"} {
 		assert.NoError(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), ws)
 	}
-	for _, ws := range []string{"all", "../x", ".other"} {
+	for _, ws := range []string{"../x", ".other", "a b"} {
 		assert.ErrorIs(t, connection.Key{Workspace: ws, Name: "mail"}.Validate(), connection.ErrInvalid, ws)
 	}
 }

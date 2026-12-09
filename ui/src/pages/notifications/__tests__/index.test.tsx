@@ -228,7 +228,7 @@ describe('NotificationsPage', () => {
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
     expect(
-      screen.getByText('Set Global defaults and workspace overrides.')
+      screen.getByText('Set the rules of the selected project.')
     ).toBeVisible();
     expect(
       screen.getByText(
@@ -1168,6 +1168,15 @@ describe('NotificationRulesPage', () => {
         name: 'Add channel',
       })
     ).not.toBeInTheDocument();
+  });
+
+  it('reports the project rules saved', async () => {
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Project rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {

@@ -31,6 +31,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 
 type IncidentsTabProps = {
   fileName: string;
@@ -51,6 +52,7 @@ export default function IncidentsTab({
   fileName,
   onDirtyChange,
 }: IncidentsTabProps): ReactElement {
+  const projectLabel = useProjectLabel();
   const license = useLicense();
   const licensed = hasActiveLicense(license);
   const remoteNode = useRemoteNode();
@@ -214,7 +216,14 @@ export default function IncidentsTab({
             <p className="text-sm text-muted-foreground">
               <I18nTemplate
                 text="This workflow uses {source} routing unless you set a workflow override."
-                values={{ source: <I18nText text="Global" /> }}
+                values={{
+                  source: (
+                    <I18nText
+                      text="{project} project"
+                      values={{ project: projectLabel }}
+                    />
+                  ),
+                }}
               />
             </p>
           </div>

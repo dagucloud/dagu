@@ -417,7 +417,7 @@ describe('WorkflowTabsPanel', () => {
     await user.click(tab('Notifications'));
     expect(await screen.findByText('Workflow notifications')).toBeVisible();
     expect(
-      (await screen.findAllByText(/Global rules/)).length
+      (await screen.findAllByText(/project rules/)).length
     ).toBeGreaterThan(0);
 
     await user.click(tab('Incidents'));

@@ -14,7 +14,18 @@ vi.hoisted(() => {
   }));
 });
 
-import IncidentsPage from '..';
+vi.mock('@/hooks/api', () => ({
+  useClient: () => ({ PUT: vi.fn() }),
+  useQuery: () => ({ isLoading: false, mutate: vi.fn() }),
+}));
+
+vi.mock('@/components/ui/simple-toast', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/components/ui/simple-toast')>()),
+  useSimpleToast: () => ({ showToast: vi.fn() }),
+}));
+
+import IncidentsPage, { IncidentPoliciesPage, IncidentProvidersPage } from '..';
+import { WithProjectsOn } from '@/test/projects';
 
 function renderPage() {
   const setTitle = vi.fn();
@@ -49,8 +60,53 @@ describe('IncidentsPage', () => {
       screen.getByText('Connect PagerDuty or SolarWinds Incident Response.')
     ).toBeVisible();
     expect(
-      screen.getByText('Choose where Global and workspace incidents go.')
+      screen.getByText('Choose where incidents of the selected project go.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Incidents');
+  });
+});
+
+describe('IncidentPoliciesPage', () => {
+  // The selected project's routing has no Global or workspace layer.
+  it('names the selected project', () => {
+    render(
+      <MemoryRouter>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <WithProjectsOn>
+            <IncidentPoliciesPage />
+          </WithProjectsOn>
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText('Effective order is workflow, then project.')
+    ).toBeVisible();
+    expect(screen.getByText('Payments project')).toBeVisible();
+    expect(screen.queryByText('Global')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+  });
+});
+
+describe('IncidentProvidersPage', () => {
+  // Project and workflow routing select connections.
+  it('leaves Global and workspace routing out', () => {
+    render(
+      <MemoryRouter>
+        <AppBarContext.Provider
+          value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+        >
+          <IncidentProvidersPage />
+        </AppBarContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(
+        'Connections are configured once, then selected by project or workflow incident routing.'
+      )
+    ).toBeVisible();
   });
 });

@@ -23,12 +23,7 @@ import dayjs from '@/lib/dayjs';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import { Loader2, PlugZap, RefreshCw, Trash2 } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
-import {
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { MCPSettings } from './MCPSettings';
@@ -70,8 +65,9 @@ export default function ConnectionPage(): React.ReactElement {
 
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
-  const [searchParams] = useSearchParams();
-  const workspace = searchParams.get('workspace') || GLOBAL_WORKSPACE;
+  // The page's project owns its connections, which the API lists under the
+  // global workspace, so a workspace that an older link names is ignored.
+  const workspace = GLOBAL_WORKSPACE;
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
     params: {
@@ -86,10 +82,7 @@ function ConnectionDetails(): React.ReactElement {
       return (
         <NotFoundState
           title={ts('Connection not found')}
-          description={ts('No connection {name} in workspace {workspace}.', {
-            name,
-            workspace,
-          })}
+          description={ts('No connection {name} in this project.', { name })}
           action={{
             to: connectionsPath(workspace),
             label: ts('Back to connections'),
@@ -297,11 +290,6 @@ function ConnectionView({
             {connection.account || (
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
-          </Detail>
-          <Detail label={ts('Workspace')}>
-            {connection.workspace === GLOBAL_WORKSPACE
-              ? ts('Global')
-              : connection.workspace}
           </Detail>
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>

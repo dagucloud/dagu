@@ -43,7 +43,8 @@ Implemented so far:
   `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
-  worker.
+  worker. An `agent.run` step of `claude` uses the same relay in a local
+  run.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
@@ -64,7 +65,7 @@ Implemented so far:
 
 Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration), worker pools in the identity checks, and
-the gateway's use by `agent.run`. The points that are not
+the gateway's use by `agent.run` on a worker. The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model

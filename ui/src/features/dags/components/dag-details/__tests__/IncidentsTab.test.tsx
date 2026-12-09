@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { WithProjectsOn } from '@/test/projects';
 import IncidentsTab from '../IncidentsTab';
 
 const state = vi.hoisted(() => ({
@@ -108,13 +109,27 @@ describe('IncidentsTab', () => {
     expect(row.children[1]).toHaveClass('flex-wrap', 'min-w-0');
   });
 
-  it('inherits the Global routing until an override is configured', async () => {
+  it('names the project whose routing it inherits', () => {
+    render(
+      <MemoryRouter>
+        <WithProjectsOn>
+          <IncidentsTab fileName="example" />
+        </WithProjectsOn>
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.getByText(/uses Payments project routing unless you set/)
+    ).toBeVisible();
+  });
+
+  it('inherits the project routing until an override is configured', async () => {
     const user = userEvent.setup();
     const onDirtyChange = renderTab();
 
     expect(screen.getByText('Workflow incidents')).toBeVisible();
     expect(
-      screen.getByText(/uses Global routing unless you set/)
+      screen.getByText(/uses default project routing unless you set/)
     ).toBeVisible();
     expect(screen.getByText('Parent routing is active.')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeVisible();

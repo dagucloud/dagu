@@ -47,8 +47,7 @@ type streamProjectKey struct{}
 // inStreamProject returns the API of the project of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. Only project topics read with it: the access to one project
-// must not decide what a server-wide topic shows.
+// has lost.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -75,18 +74,6 @@ func asStreamCaller(ctx context.Context) (context.Context, error) {
 		return ctx, err
 	}
 	return authmodel.WithUser(ctx, user), nil
-}
-
-// streamCallerFetch returns a fetcher that reads fetch as the stream's
-// current caller, for a server-wide topic.
-func streamCallerFetch(fetch sse.FetchFunc) sse.FetchFunc {
-	return func(ctx context.Context, identifier string) (any, error) {
-		ctx, err := asStreamCaller(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return fetch(ctx, identifier)
-	}
 }
 
 // streamFetch returns a fetcher that reads with the API of the stream's

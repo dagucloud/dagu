@@ -5,13 +5,6 @@ import { ConnectionStatus } from '@/api/v1/schema';
 import { InlineLoadError } from '@/components/PageStates';
 import { Button } from '@/components/ui/button';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
   Table,
   TableBody,
   TableCell,
@@ -23,10 +16,9 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
-import { workspaceNameFromLabels } from '@/lib/workspace';
 import { Plus } from 'lucide-react';
-import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import React, { useContext, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   ConnectionStatusBadge,
   GLOBAL_WORKSPACE,
@@ -42,8 +34,8 @@ import { NewConnectionDialog } from './NewConnectionDialog';
 const COLUMN_COUNT = 4;
 
 /**
- * Lists the connections of one workspace with their provider, account, and
- * status. The workspace comes from the address, else it is the global one.
+ * Lists the connections of the page's project with their provider, account,
+ * and status.
  */
 export default function ConnectionsPage(): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
@@ -62,24 +54,12 @@ export default function ConnectionsPage(): React.ReactElement {
 
 function ConnectionList(): React.ReactElement {
   const { t, ts } = useI18n();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const workspace = searchParams.get('workspace') || GLOBAL_WORKSPACE;
+  // The page's project owns its connections, which the API lists under the
+  // global workspace.
+  const workspace = GLOBAL_WORKSPACE;
   const { data, error, isLoading, mutate } = useQuery('/connections', {
     params: { query: { workspace, remoteNode: LOCAL_NODE } },
   });
-  // The workspaces that DAGs name by label, and the one of the address.
-  const { data: labelsData } = useQuery('/dags/labels', {
-    params: { query: { remoteNode: LOCAL_NODE } },
-  });
-  const workspaces = useMemo(() => {
-    const names = new Set<string>();
-    for (const label of labelsData?.labels ?? []) {
-      const name = workspaceNameFromLabels([label]);
-      if (name) names.add(name);
-    }
-    if (workspace !== GLOBAL_WORKSPACE) names.add(workspace);
-    return [...names].sort();
-  }, [labelsData?.labels, workspace]);
   const connections = data?.connections ?? [];
   const { canManage } = useConnectionAccess(workspace);
   const [adding, setAdding] = useState(false);
@@ -104,30 +84,11 @@ function ConnectionList(): React.ReactElement {
           <Title>{t('navigation.connections')}</Title>
           <p className="text-sm text-muted-foreground">
             {ts(
-              'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.'
+              'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.'
             )}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Select
-            value={workspace}
-            onValueChange={(value) => setSearchParams({ workspace: value })}
-          >
-            <SelectTrigger
-              className="h-7 w-[180px]"
-              aria-label={ts('Workspace')}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={GLOBAL_WORKSPACE}>{ts('Global')}</SelectItem>
-              {workspaces.map((name) => (
-                <SelectItem key={name} value={name}>
-                  {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           {canManage && (
             <Button size="sm" variant="primary" onClick={() => setAdding(true)}>
               <Plus className="h-4 w-4" />
@@ -168,7 +129,7 @@ function ConnectionList(): React.ReactElement {
                 </TableCell>
               </TableRow>
             ) : connections.length === 0 ? (
-              message(ts('No connections in this workspace.'))
+              message(ts('No connections in this project.'))
             ) : (
               connections.map((connection) => (
                 <TableRow key={connection.name}>

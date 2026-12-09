@@ -924,7 +924,7 @@ export function NotificationOverviewCard({
             <div className="mt-1 text-sm text-muted-foreground">
               <I18nText
                 text={
-                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.'
+                  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.'
                 }
               />
             </div>

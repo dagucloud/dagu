@@ -1,0 +1,10 @@
+working_dir: .
+steps:
+  - name: review
+    action: agent.run
+    stdout: answer.txt
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.

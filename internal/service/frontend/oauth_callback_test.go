@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // A refused callback shows a fixed message, never the code or the state
@@ -240,7 +241,7 @@ func newCallbackConnection(t *testing.T, connections connection.Store, callback 
 	})
 	require.NoError(t, err)
 	conn, err := connections.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Workspace: project.DefaultName,
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
