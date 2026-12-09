@@ -225,30 +225,12 @@ func loginAs(t *testing.T, base, name, password string) string {
 	return answer.Token
 }
 
-// listedProject is a project as /projects lists it.
-type listedProject struct {
-	Name         string    `json:"name"`
-	InPlaceFiles *[]string `json:"inPlaceFiles"`
-}
-
-// listProjects returns the projects that the caller with token lists.
-func listProjects(t *testing.T, base, token string) []listedProject {
-	t.Helper()
-	code, body := authorized(t, http.MethodGet, base+"/projects", token, "")
-	require.Equal(t, http.StatusOK, code, body)
-	var list struct {
-		Projects []listedProject `json:"projects"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &list))
-	return list.Projects
-}
-
 // projectNames returns the names of the projects that the caller with token
 // lists.
 func projectNames(t *testing.T, base, token string) []string {
 	t.Helper()
 	var names []string
-	for _, p := range listProjects(t, base, token) {
+	for _, p := range listedProjects(t, base, token).Projects {
 		names = append(names, p.Name)
 	}
 	return names
@@ -272,9 +254,18 @@ func TestMovedInPlaceFileKeepsHistory(t *testing.T) {
 		// The caller of a server without authentication is an admin, who
 		// sees the files that run in place.
 		inPlace := func() []string {
-			for _, p := range listProjects(t, base, "") {
-				if p.Name == "billing" && p.InPlaceFiles != nil {
-					return *p.InPlaceFiles
+			code, body := authorized(t, http.MethodGet, base+"/projects", "", "")
+			require.Equal(t, http.StatusOK, code, body)
+			var list struct {
+				Projects []struct {
+					Name         string   `json:"name"`
+					InPlaceFiles []string `json:"inPlaceFiles"`
+				} `json:"projects"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(body), &list))
+			for _, p := range list.Projects {
+				if p.Name == "billing" {
+					return p.InPlaceFiles
 				}
 			}
 			return nil
