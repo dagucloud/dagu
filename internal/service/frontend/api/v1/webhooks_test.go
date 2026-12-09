@@ -914,13 +914,11 @@ func TestWebhooks_EnableHMAC_StrictRequiresSignature(t *testing.T) {
 func TestWebhooks_EnableHMAC_NotSupportedReturnsNotImplemented(t *testing.T) {
 	t.Parallel()
 
-	tmpDir := t.TempDir()
-	brokenDataDir := filepath.Join(tmpDir, "broken-data-dir")
-	require.NoError(t, os.WriteFile(brokenDataDir, []byte("not-a-directory"), 0600))
-
+	// A file where the encryption key's directory belongs leaves the
+	// webhook store without an encryptor.
 	server := setupWebhookTestServer(t, func(cfg *config.Config) {
-		cfg.Paths.DataDir = brokenDataDir
-		cfg.Paths.WebhooksDir = filepath.Join(tmpDir, "webhooks")
+		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DataDir, "auth"), []byte("not-a-directory"), 0o600))
 	})
 	token := getWebhookAdminToken(t, server)
 

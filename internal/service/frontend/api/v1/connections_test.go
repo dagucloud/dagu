@@ -1009,11 +1009,11 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			_, err := f.api.ListConnectionTemplates(ctx, apigen.ListConnectionTemplatesRequestObject{})
 			return err
 		}},
-		{"GetNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"GetNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.GetNotificationConnection(ctx, apigen.GetNotificationConnectionRequestObject{})
 			return err
 		}},
-		{"CreateNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CreateNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CreateNotificationConnection(ctx, apigen.CreateNotificationConnectionRequestObject{})
 			return err
 		}},
@@ -1023,31 +1023,31 @@ func TestConnectionEndpointRoles(t *testing.T) {
 			})
 			return err
 		}},
-		{"DeleteNotificationConnection", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"DeleteNotificationConnection", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.DeleteNotificationConnection(ctx, apigen.DeleteNotificationConnectionRequestObject{})
 			return err
 		}},
-		{"StartNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"StartNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.StartNotificationConnectionAuthorization(ctx, apigen.StartNotificationConnectionAuthorizationRequestObject{
 				Body: &apigen.StartConnectionAuthorizationRequest{Mode: new(apigen.ConnectionRedirectMode(""))},
 			})
 			return err
 		}},
-		{"GetNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"GetNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.GetNotificationConnectionAuthorization(ctx, apigen.GetNotificationConnectionAuthorizationRequestObject{
 				Params: apigen.GetNotificationConnectionAuthorizationParams{Session: missing},
 			})
 			return err
 		}},
-		{"CompleteNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CompleteNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CompleteNotificationConnectionAuthorization(ctx, apigen.CompleteNotificationConnectionAuthorizationRequestObject{})
 			return err
 		}},
-		{"ConfirmNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"ConfirmNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.ConfirmNotificationConnectionAuthorization(ctx, apigen.ConfirmNotificationConnectionAuthorizationRequestObject{})
 			return err
 		}},
-		{"CancelNotificationConnectionAuthorization", auth.RoleDeveloper, func(f *connectionsFixture, ctx context.Context) error {
+		{"CancelNotificationConnectionAuthorization", auth.RoleAdmin, func(f *connectionsFixture, ctx context.Context) error {
 			_, err := f.api.CancelNotificationConnectionAuthorization(ctx, apigen.CancelNotificationConnectionAuthorizationRequestObject{
 				Params: apigen.CancelNotificationConnectionAuthorizationParams{Session: missing},
 			})

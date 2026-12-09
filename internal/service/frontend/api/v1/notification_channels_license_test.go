@@ -14,12 +14,11 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	dagucrypto "github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -309,9 +308,8 @@ func TestNotificationChannels_TestDelivery(t *testing.T) {
 }
 
 // A webhook channel's stored headers and HMAC secret go only to the URL
-// they were entered for. A developer who may edit the channel but cannot
-// read its secrets must not be able to point it at another server and
-// receive them there.
+// they were entered for, so a channel pointed at another server sends none
+// of them there.
 func TestNotificationChannels_RetargetDropsSecrets(t *testing.T) {
 	t.Parallel()
 
@@ -325,7 +323,6 @@ func TestNotificationChannels_RetargetDropsSecrets(t *testing.T) {
 
 	server := setupWebhookTestServer(t)
 	adminToken := getWebhookAdminToken(t, server)
-	developerToken := createRuntimeProfileUserToken(t, server, adminToken, "developer-user", "developer1", api.UserRoleDeveloper)
 	webhook := func(url *string, headers *map[string]string, hmacSecret *string) *api.NotificationWebhookTargetInput {
 		return &api.NotificationWebhookTargetInput{
 			Url:                 url,
@@ -347,14 +344,14 @@ func TestNotificationChannels_RetargetDropsSecrets(t *testing.T) {
 	update := func(input api.NotificationChannelInput) api.NotificationChannel {
 		var saved api.NotificationChannel
 		server.Client().Put("/api/v1/notification-channels/"+channel.Id, input).
-			WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
+			WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &saved)
 		require.NotNil(t, saved.Webhook)
 		return saved
 	}
 	testSend := func() delivery {
 		var result api.TestDAGNotificationResponse
 		server.Client().Post("/api/v1/notification-channels/"+channel.Id+"/test", nil).
-			WithBearerToken(developerToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &result)
+			WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &result)
 		require.Len(t, result.Results, 1)
 		require.True(t, result.Results[0].Delivered, testValue(result.Results[0].Error))
 		return <-deliveries
@@ -774,15 +771,9 @@ func TestDAGNotifications_SubscriptionUpdatesWithoutLicense(t *testing.T) {
 func seedReusableNotificationSubscription(t *testing.T, server test.Server, dagName string) notificationmodel.Store {
 	t.Helper()
 
-	key, err := dagucrypto.ResolveKey(server.Config.Paths.DataDir)
+	projectSettings, err := persisfile.NewProjectSettings(server.Config, persisfile.NewServerStores(server.Config), project.DefaultName)
 	require.NoError(t, err)
-	encryptor, err := dagucrypto.NewEncryptor(key)
-	require.NoError(t, err)
-	store, err := persisfile.NewNotificationStore(
-		server.Backend.Collection(persis.CollectionNotifications),
-		server.Backend.Collection(persis.CollectionNotificationChannels),
-		encryptor,
-	)
+	store, err := projectSettings.NotificationStore()
 	require.NoError(t, err)
 
 	channel, err := notificationmodel.NormalizeChannel(&notificationmodel.Channel{
