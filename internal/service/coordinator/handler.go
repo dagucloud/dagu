@@ -132,7 +132,7 @@ var (
 	errNoAvailableWorkers           = errors.New("no available workers")
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
+	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker supports projects", errNoMatchingWorkers)
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )

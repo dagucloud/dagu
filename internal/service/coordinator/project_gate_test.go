@@ -64,7 +64,7 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "no matching worker has projects on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
+	assert.Contains(t, err.Error(), "no matching worker supports projects: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
 	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Projects: true})
 	require.NoError(t, err)
