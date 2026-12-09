@@ -20,7 +20,7 @@
     },
     "public_url": {
       "type": "string",
-      "description": "Public base URL used when generating links back to the Dagu web UI (e.g., 'https://dagu.example.com')."
+      "description": "Public URL of the Dagu web UI, base path included, used when generating links back to it (e.g., 'https://dagu.example.com')."
     },
     "api_base_path": {
       "type": "string",
@@ -285,6 +285,9 @@
     },
     "sse": {
       "$ref": "#/definitions/SSEDef"
+    },
+    "a2a": {
+      "$ref": "#/definitions/A2ADef"
     },
     "git_sync": {
       "$ref": "#/definitions/GitSyncDef"
@@ -893,6 +896,10 @@
         "calendars_dir": {
           "type": "string",
           "description": "Directory of the business calendar files that schedules name."
+        },
+        "a2a_dir": {
+          "type": "string",
+          "description": "Directory of the A2A publishing files, one per published DAG. Default: <dags_dir>/a2a."
         },
         "dag_runs_dir": {
           "type": "string",
@@ -1645,6 +1652,23 @@
         "interval": {
           "type": "string",
           "description": "Monitoring data collection interval. Default: '5s'."
+        }
+      }
+    },
+    "A2ADef": {
+      "type": "object",
+      "description": "Publishing workflows as A2A agents (RFC 023). Requires public_url when enabled.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Serves the published A2A agents (Spec 111). Requires public_url. Default: false.",
+          "default": false
+        },
+        "max_wait": {
+          "type": "string",
+          "description": "Longest wait of a blocking SendMessage, as a duration such as 30s. Default: 30s.",
+          "default": "30s"
         }
       }
     },

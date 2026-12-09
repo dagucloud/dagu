@@ -82,10 +82,9 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Read in v2’s order until the project has a base.yaml of its own.',
     'Run work directories': 'Run work directories',
-    'State of the default project that moved: {count}':
-      'State of the default project that moved: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Nothing of the default project’s state needed to move.',
+    'State that moved into projects: {count}':
+      'State that moved into projects: {count}',
+    'No state needed to move.': 'No state needed to move.',
     'moved to': 'moved to',
     'Stayed where they were:': 'Stayed where they were:',
     'Copy the items of {title}': 'Copy the items of {title}',
@@ -182,10 +181,9 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
     'Run work directories': '运行工作目录',
-    'State of the default project that moved: {count}':
-      '默认项目已移动的状态：{count}',
-    'Nothing of the default project’s state needed to move.':
-      '默认项目的状态无需移动。',
+    'State that moved into projects: {count}':
+      '已移入项目的状态：{count}',
+    'No state needed to move.': '没有需要移动的状态。',
     'moved to': '移至',
     'Stayed where they were:': '保留在原处：',
     'Copy the items of {title}': '复制“{title}”的条目',
@@ -286,10 +284,9 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'プロジェクト自身の base.yaml ができるまで、v2 の順序で読み込みます。',
     'Run work directories': '実行の作業ディレクトリ',
-    'State of the default project that moved: {count}':
-      '移動したデフォルトプロジェクトの状態: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'デフォルトプロジェクトの状態は移動する必要がありませんでした。',
+    'State that moved into projects: {count}':
+      'プロジェクトへ移動した状態: {count}',
+    'No state needed to move.': '移動する必要のある状態はありませんでした。',
     'moved to': '移動先',
     'Stayed where they were:': '元の場所に残ったもの:',
     'Copy the items of {title}': '「{title}」の項目をコピー',
@@ -394,10 +391,9 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Wird in der Reihenfolge von v2 gelesen, bis das Projekt eine eigene base.yaml hat.',
     'Run work directories': 'Arbeitsverzeichnisse der Läufe',
-    'State of the default project that moved: {count}':
-      'Verschobener Status des Standardprojekts: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Vom Status des Standardprojekts musste nichts verschoben werden.',
+    'State that moved into projects: {count}':
+      'In Projekte verschobener Status: {count}',
+    'No state needed to move.': 'Es musste kein Status verschoben werden.',
     'moved to': 'verschoben nach',
     'Stayed where they were:': 'Blieben, wo sie waren:',
     'Copy the items of {title}': 'Einträge von „{title}“ kopieren',
@@ -503,10 +499,9 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Lue dans l’ordre de la v2 jusqu’à ce que le projet ait son propre base.yaml.',
     'Run work directories': 'Répertoires de travail des exécutions',
-    'State of the default project that moved: {count}':
-      'État du projet par défaut déplacé\u00a0: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Rien de l’état du projet par défaut n’a eu besoin d’être déplacé.',
+    'State that moved into projects: {count}':
+      'État déplacé dans les projets\u00a0: {count}',
+    'No state needed to move.': 'Aucun état n’a eu besoin d’être déplacé.',
     'moved to': 'déplacé vers',
     'Stayed where they were:': 'Restés à leur place\u00a0:',
     'Copy the items of {title}': 'Copier les éléments de «\u00a0{title}\u00a0»',

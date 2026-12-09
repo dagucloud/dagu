@@ -153,12 +153,21 @@ func defaultProject() project.Project {
 }
 
 // projectManagerOptions binds a Manager to the project p while projects are
-// on.
-func projectManagerOptions(cfg *config.Config, p project.Project) []runtime.ManagerOption {
+// on. The runs of a project other than the default one get its wiki
+// directory; the default project's runs keep the configured one.
+func projectManagerOptions(cfg *config.Config, p project.Project) ([]runtime.ManagerOption, error) {
 	if !cfg.ProjectsEnabled {
-		return nil
+		return nil, nil
 	}
-	return []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if !strings.EqualFold(p.Name, project.DefaultName) {
+		dir, _, err := file.ProjectWikiDir(cfg, p)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, runtime.WithManagerWikiDir(dir))
+	}
+	return opts, nil
 }
 
 // takesDAGFile reports whether the first argument of the command names a
@@ -355,7 +364,20 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 			return nil, err
 		}
 	}
+	return c.inProject(p)
+}
+
+// inProject returns c, or a copy of c that addresses p when that is another
+// project.
+func (c *Context) inProject(p project.Project) (*Context, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.EqualFold(p.Name, c.project.Name) {
+		return c, nil
+	}
 	stores, err := openProject(c.Context, c.Config, c.serverStores, p, c.storeOptions)
+	if err != nil {
+		return nil, err
+	}
+	managerOpts, err := projectManagerOptions(c.Config, p)
 	if err != nil {
 		return nil, err
 	}
@@ -365,8 +387,7 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, p)...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config, managerOpts...)
 	return &clone, nil
 }
 

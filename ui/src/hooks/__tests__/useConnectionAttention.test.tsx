@@ -15,8 +15,9 @@ vi.mock('@/hooks/useSSECacheSync', () => ({
   sseFallbackOptions: () => ({}),
   useSSECacheSync: () => undefined,
 }));
+const node = vi.hoisted(() => ({ selected: 'local' }));
 vi.mock('@/contexts/RemoteNodeContext', () => ({
-  useRemoteNode: () => 'local',
+  useRemoteNode: () => node.selected,
 }));
 
 // useQuery's swr-openapi type is too deep for tsc to instantiate against
@@ -38,6 +39,7 @@ function renderAttention(connectionsEnabled: boolean) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  node.selected = 'local';
   useQueryMock.mockReturnValue({ data: undefined, mutate: vi.fn() });
   useSSEMock.mockReturnValue({
     data: null,
@@ -77,6 +79,22 @@ describe('useConnectionAttention', () => {
     );
     expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
       params: { query: { remoteNode: 'local' } },
+    });
+  });
+
+  // The project selected for another node may not exist on this server, so
+  // the polled count names this server's default project.
+  it('reads the default project while another node is selected', () => {
+    node.selected = 'remote-1';
+    renderAttention(true);
+
+    expect(useSSEMock).toHaveBeenCalledWith(
+      '/events/connection-attention',
+      false,
+      'local'
+    );
+    expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
+      params: { query: { remoteNode: 'local', project: 'default' } },
     });
   });
 });

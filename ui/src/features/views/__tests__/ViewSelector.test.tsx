@@ -162,7 +162,8 @@ describe('ViewSelector', () => {
   });
 
   it('keeps starring, default selection, and deletion independent', async () => {
-    const user = userEvent.setup();
+    // Let dialog focus and dismissal effects settle between interactions.
+    const user = userEvent.setup({ delay: 0 });
     const props = renderSelector({ defaultViewId: undefined });
 
     await user.click(
@@ -177,17 +178,23 @@ describe('ViewSelector', () => {
     expect(props.onSetPinned).toHaveBeenCalledWith('failed-runs', true);
     expect(props.onSetDefault).not.toHaveBeenCalled();
 
-    await user.click(
-      screen.getByRole('button', {
-        name: 'Make Failed runs the default view',
-      })
-    );
+    const makeDefault = screen.getByRole('button', {
+      name: 'Make Failed runs the default view',
+    });
+    await waitFor(() => expect(makeDefault).toBeEnabled());
+    await user.click(makeDefault);
     expect(props.onSetDefault).toHaveBeenCalledWith('failed-runs');
 
-    await user.click(
-      screen.getByRole('button', { name: 'Delete Failed runs' })
-    );
-    await user.click(screen.getByRole('button', { name: 'Delete view' }));
+    const deleteButton = screen.getByRole('button', {
+      name: 'Delete Failed runs',
+    });
+    await waitFor(() => expect(deleteButton).toBeEnabled());
+    await user.click(deleteButton);
+    expect(props.onDeleteView).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Delete run view?',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Delete view' }));
     expect(props.onDeleteView).toHaveBeenCalledWith('failed-runs');
   });
 

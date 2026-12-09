@@ -49,7 +49,7 @@ Implemented:
   step: the entries of `dags`, the tool map with the category `builtin`, the
   error of the list form of `tools`, and the skills with the errors of
   [Skill errors](#skill-errors). `dagu validate` reports them, and then
-  refuses the step, because no version runs `agent.run` yet
+  refuses a step with one of these keys, because no version runs them yet
   ([Spec 091](091-agent-node.md#status)).
 
 Not implemented yet: the store of the versions of a skill; the key

@@ -73,6 +73,19 @@ func (p *projectAPIs) forget(proj project.Project) {
 	p.forgets[proj.ID]++
 }
 
+// connectionsChanged tells the default project's API, and each project's
+// API kept, that a connection's status may have changed.
+func (p *projectAPIs) connectionsChanged() {
+	p.root().ConnectionsChanged()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, kept := range p.apis {
+		if !key.library {
+			kept.api.ConnectionsChanged()
+		}
+	}
+}
+
 // projectAPIKey names the API of a project, or its library API.
 type projectAPIKey struct {
 	id      string
@@ -359,7 +372,7 @@ type projectSettingServices struct {
 	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository, string) *notificationservice.Service
 	// incidents builds an incident service on a project's store, or is nil
 	// when the server serves no incident policies.
-	incidents func(incident.Store, string) *incidentservice.Service
+	incidents func(store incident.Store, projectID, projectName string) *incidentservice.Service
 	publicURL func() string
 	// wiki returns a project's wiki, or is nil when the server serves no
 	// wiki.
@@ -390,7 +403,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		if store, err := stores.IncidentStore(); err != nil {
 			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
 		} else {
-			svc := s.incidents(store, p.Name)
+			svc := s.incidents(store, p.ID, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
 			incidents = svc
 		}

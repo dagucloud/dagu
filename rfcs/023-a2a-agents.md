@@ -294,8 +294,8 @@ because its task store keeps task state of its own.
 }
 ```
 
-- The interface URL is `public_url` joined with the base path and the
-  agent's path.
+- The interface URL is `public_url`, which includes the base path, joined
+  with the agent's path.
 - `version` is a short digest of the publishing file and the DAG definition,
   so a client can tell when the contract changed.
 - A2A skills carry no input schema, so the parameter schema and the result

@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -129,7 +130,17 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 // out. A directory or file that discovery cannot read is an error, so the
 // DAGs in it are not left unchecked.
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
-	scan, err := filedag.Discover(dir, dagDiscoveryOptions(c.Config))
+	opts := dagDiscoveryOptions(c.Config)
+	// Ownership is of files, so ask about a file the directory would hold.
+	owner, err := c.inProjectOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	// A project's Git sync writes publishing files to <dir>/a2a.
+	if owner.projectStores != nil && !strings.EqualFold(owner.project.Name, project.DefaultName) {
+		opts.SkipRoots = c.Config.DiscoverySkipRootsFor(owner.projectStores.Paths.DAGsDir)
+	}
+	scan, err := filedag.Discover(dir, opts)
 	if err != nil {
 		return nil, err
 	}

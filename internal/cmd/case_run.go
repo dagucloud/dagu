@@ -559,6 +559,10 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 		return nil, err
 	}
 	persistence := newPersistence(server, stores)
+	managerOpts, err := projectManagerOptions(&cfg, c.project)
+	if err != nil {
+		return nil, err
+	}
 
 	clone := *c
 	clone.Context = config.WithConfig(c.Context, &cfg)
@@ -566,8 +570,7 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	// The case's log file is its only log output.
 	clone.Quiet = true
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg,
-		projectManagerOptions(&cfg, c.project)...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg, managerOpts...)
 	clone.serverStores = server
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings

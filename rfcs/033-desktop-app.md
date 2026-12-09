@@ -13,15 +13,16 @@
 
 Ship Dagu Desktop, one signed app for macOS, Windows and Linux. It runs the
 released `dagu` binary under a per-user background service that starts at
-login and keeps scheduling whether the app is open or not. The app is the
-control surface: a menu bar or tray icon, a window that shows the web UI,
-start and stop, and updates. A user installs it like any other app and is
-working in the UI within seconds: no terminal, no service setup, no
+login and keeps scheduling whether the window is open or not. The app is
+the control surface: a menu bar or tray icon, a window that shows the web
+UI, start and stop, and updates. A user installs it like any other app and
+is working in the UI within seconds: no terminal, no service setup, no
 `/setup` page.
 
-Quitting Dagu Desktop closes the window and the tray icon only. Schedules
-keep firing until the user stops Dagu on purpose, and admitted runs keep
-running through stops and updates.
+While Dagu runs in the user's login session, its menu bar or tray icon
+shows. Closing the window leaves Dagu running; quitting Dagu Desktop stops
+Dagu until the app opens again. Admitted runs keep running through stops
+and updates.
 
 The app is built with Tauri v2. It reuses the web UI and does not change
 how the existing installers, Homebrew, npm or Docker install Dagu.
@@ -51,10 +52,10 @@ Dagu is easy to install on a server and hard to install on a workstation:
 - One download per OS that opens to a working UI. The DMG, the Windows
   installer and the AppImage need no admin rights; the Linux packages use
   the system package manager.
-- Dagu runs in the background, whether the app is open or not, and comes
-  back when it exits unexpectedly: on Linux from boot and across logout, on
-  macOS and Windows from login to logout. On Linux this needs a systemd
-  user manager.
+- Dagu runs in the background, whether the window is open or not, and
+  comes back when it exits unexpectedly: on Linux from boot and across
+  logout, on macOS and Windows from login to logout. On Linux this needs a
+  systemd user manager.
 - The tray shows whether the web UI is ready and what the scheduler is
   doing, and lets the user open, stop and start Dagu.
 - Steps see the same commands as the user's terminal, within what each
@@ -115,17 +116,27 @@ dismisses the error.
 - The tray shows the web UI state (ready, starting, stopped, failed) and
   the scheduler state (starting, active, standby, not running). Its menu
   has Open Dagu, Open in Browser, Stop or Start Dagu, Open Data Folder,
-  Show Logs, Check for Updates, Settings and "Quit Dagu Desktop (Dagu keeps
-  running)".
+  Show Logs, Check for Updates, Settings and Quit Dagu Desktop.
 - Stop Dagu stops admitting runs after a confirmation; runs in progress
   keep running. Dagu stays stopped across logins and restarts until Start
   Dagu.
-- The app itself starts at login by default, hidden in the tray. Settings
-  can turn that off without affecting the background service.
+- Quit Dagu Desktop stops Dagu as Stop Dagu does and quits. Dagu stays
+  stopped, also across restarts of the service, until Dagu Desktop opens
+  again, by the user or at login, which starts it. A Dagu that Stop Dagu
+  stopped before stays stopped until Start Dagu. A logout, restart or
+  shutdown quits the app without stopping Dagu. Closing the window leaves
+  the app in the tray.
+- On macOS, the app lives in the menu bar, with no Dock tile and no entry
+  in the app switcher. Cmd+Q and a quit Apple Event, as from a script,
+  close every window and leave the app running.
+- While the background service is registered, the app starts at login,
+  hidden in the tray, so that the icon shows whenever Dagu runs in the
+  login session.
 - The window acts as one Dagu user, the desktop user, and has no Sign out.
   Open in Browser reaches the same server through its normal sign-in page.
 - Without a tray, as on GNOME without an indicator extension, the app stays
-  a normal window whose menu holds the same controls.
+  a normal window whose menu holds the same controls. With no icon to keep,
+  its Quit only ends the app.
 
 ### Existing Dagu install
 
@@ -218,15 +229,15 @@ Dagu Desktop window and tray (Tauri)
  |  WebView -> custom scheme and IPC, in process -> local socket
 ```
 
-The app never runs Dagu as its own child, so closing or crashing the app
-leaves scheduling alone. The host answers `start`, `stop` and `status` from
-the app over private IPC.
+The app never runs Dagu as its own child, so closing the window or a crash
+of the app leaves scheduling alone. The host answers `start`, `stop` and
+`status` from the app over private IPC.
 
-A per-user `settings.json` holds the desired state, the desktop profile,
-the desktop user binding, the port, the coordinator choice and the active
-version, and no credential. It lives in the per-user Desktop folder:
-`~/Library/Application Support/Dagu Desktop`, `~/.local/share/dagu-desktop`
-or `%LOCALAPPDATA%\Dagu Desktop`.
+A per-user `settings.json` holds the desired state, whether Quit set it,
+the desktop profile, the desktop user binding, the port, the coordinator
+choice and the active version, and no credential. It lives in the
+per-user Desktop folder: `~/Library/Application Support/Dagu Desktop`,
+`~/.local/share/dagu-desktop` or `%LOCALAPPDATA%\Dagu Desktop`.
 
 ### Background service per OS
 
@@ -807,13 +818,15 @@ instruction.
   `main` that touch its paths: `cargo fmt`, `clippy`, tests, unsigned
   bundles on every target, and the Linux service tests.
 - **Release service tests** on Linux with systemd, Windows x64 and arm64
-  (interactive logon), and macOS: quit the app and check that a scheduled
-  DAG still runs; stop Dagu and check that a running run finishes; kill the
-  host and check that it returns; interrupt each OS's update handoff and
-  check that it recovers on one version; check that nothing listens on the
-  network for the window; and, for the packages, check that removal waits
-  for the service and an upgrade leaves no marker; an update that needs a
-  state migration waits for active runs.
+  (interactive logon), and macOS: kill the app and check that a scheduled
+  DAG still runs; quit the app and check that Dagu stops, also across a
+  restart of the host, until the app opens again; stop Dagu and check that
+  a running run finishes; kill the host and check that it returns;
+  interrupt each OS's update handoff and check that it recovers on one
+  version; check that nothing listens on the network for the window; and,
+  for the packages, check that removal waits for the service and an
+  upgrade leaves no marker; an update that needs a state migration waits
+  for active runs.
 - **Manual check** before each public release: install, first sign-in,
   `spctl` on the DMG, `apt` and `dnf` install, upgrade and remove, and the
   macOS privacy grant check.
@@ -821,7 +834,7 @@ instruction.
 ## Alternatives
 
 - **The app runs Dagu as its own child.** Simpler, but scheduling would
-  stop whenever the user quits the app.
+  stop whenever the app crashes or updates.
 - **Signing in over TCP with a shared secret, or a loopback reverse proxy
   for the window.** A process that takes the port could capture
   credentials or the window's origin. The socket and the in-process
