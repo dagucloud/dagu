@@ -76,10 +76,11 @@ func NewResultSchema(schema map[string]any) (*ResultSchema, error) {
 
 // Check decodes a result with the strict decoder and validates it against the
 // schema. It returns the result as one line of JSON with the keys in sorted
-// order. An unknown field, a duplicate field and a value of the wrong type fail.
-// The error names the key and the value, cut at 80 bytes.
+// order. No result, or a JSON null, fails with ReasonNoResult. An unknown
+// field, a duplicate field and a value of the wrong type fail. The error names
+// the key and the value, cut at 80 bytes.
 func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil, &ResultError{Reason: ReasonNoResult, Err: errors.New("the agent gave no result")}
 	}
 	decoded, err := decodeStrict(raw)

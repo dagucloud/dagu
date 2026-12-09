@@ -357,7 +357,7 @@ steps:
 }
 
 // A closed schema passes the checks, with no property, with nested objects and
-// with a $ref to a closed definition. The step is still refused.
+// with a $ref to a closed definition, and the step loads with its schema.
 func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
 	t.Parallel()
 
@@ -370,9 +370,10 @@ func TestAgentRunAcceptsAClosedOutputSchema(t *testing.T) {
 		"{ type: object, additionalProperties: false, properties: { email: { type: string }, phone: { type: string } }, " +
 			"anyOf: [{ required: [email] }, { required: [phone] }] }",
 	} {
-		_, err := loadAgentRun(t, t.TempDir(),
+		dag, err := loadAgentRun(t, t.TempDir(),
 			"steps:\n  - action: agent.run\n    output_schema: "+schema+"\n    with: { provider: claude, prompt: hello }\n")
-		requireRefusedOnly(t, err, schema)
+		require.NoError(t, err, schema)
+		assert.Equal(t, "object", dag.Steps[0].OutputSchema["type"], schema)
 	}
 }
 
@@ -851,15 +852,6 @@ steps:
 		require.EqualError(t, err, tc.want, tc.with)
 		require.NotNil(t, dag.Steps[0].AgentRun, "the compiled form stays for dagu validate")
 	}
-
-	_, err = loadAgentRun(t, t.TempDir(), `
-steps:
-  - id: s
-    action: agent.run
-    output_schema: { type: object, additionalProperties: false, properties: { v: { type: string } } }
-    with: { provider: claude, prompt: hello }
-`)
-	require.EqualError(t, err, `field 'steps.s.output_schema': key "output_schema" `+agentRunNotYet)
 
 	// A key refuses by its presence, also with a value that compiles to
 	// nothing.

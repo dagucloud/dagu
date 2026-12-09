@@ -28,6 +28,10 @@ type claudeEvent struct {
 	IsError        bool    `json:"is_error"`
 	Result         *string `json:"result"`
 	APIErrorStatus *int    `json:"api_error_status"`
+
+	// StructuredOutput is the typed result of a step with output_schema,
+	// as the CLI wrote it.
+	StructuredOutput json.RawMessage `json:"structured_output"`
 }
 
 // claudeStream collects what Dagu needs from the lines that the CLI wrote.

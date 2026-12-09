@@ -182,6 +182,74 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 	}
 }
 
+// newTypedAgentRun prepares an agent.run step of the fake claude whose
+// output_schema has the property verdict.
+func newTypedAgentRun(t *testing.T) *cliRun {
+	t.Helper()
+	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."})
+	step.OutputSchema = map[string]any{
+		"type": "object", "additionalProperties": false, "required": []any{"verdict"},
+		"properties": map[string]any{"verdict": map[string]any{"type": "string", "enum": []any{"accept", "reject"}}},
+	}
+	run, err := setUpStep(t, "claude", step, nil)
+	require.NoError(t, err)
+	return run
+}
+
+// A step with output_schema passes the schema as one line in --json-schema,
+// writes the structured output of the result as one line of JSON with its
+// keys sorted, and never reads the text of the result (Spec 091, "Typed
+// result").
+func TestAgentRunClaudeTypedResult(t *testing.T) {
+	t.Parallel()
+	run := newTypedAgentRun(t)
+	_, done := run.start(t, run.ctx)
+	args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+	assert.Equal(t, []string{
+		"--json-schema",
+		`{"additionalProperties":false,"properties":{"verdict":{"enum":["accept","reject"],"type":"string"}},"required":["verdict"],"type":"object"}`,
+		"--setting-sources", "user",
+	}, args[len(args)-4:])
+
+	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep"},{"type":"tool_use","name":"StructuredOutput"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"{\"verdict\":\"reject\"}","structured_output":{ "verdict" : "accept" }}`, "0")
+	require.NoError(t, <-done)
+	assert.Equal(t, `{"verdict":"accept"}`+"\n", run.stdout.String())
+	assert.Equal(t, map[string]any{"tool_calls": []string{"search"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+}
+
+// A typed result that is missing, not valid JSON or off the schema fails the
+// attempt with the kind error and its reason, and publishes nothing (Spec
+// 091, "Typed result").
+func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ output, reason, want string }{
+		"no structured output": {reason: "no_result"},
+		"null":                 {output: `,"structured_output":null`, reason: "no_result"},
+		"duplicate field":      {output: `,"structured_output":{"verdict":"accept","verdict":"reject"}`, reason: "invalid_json", want: `duplicate field "verdict"`},
+		"unknown field":        {output: `,"structured_output":{"verdict":"accept","extra":1}`, reason: "schema_mismatch", want: "extra"},
+		"off the enum":         {output: `,"structured_output":{"verdict":"maybe"}`, reason: "schema_mismatch", want: "maybe"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newTypedAgentRun(t)
+			_, done := run.start(t, run.ctx)
+			run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"{\"verdict\":\"accept\"}"`+tc.output+`}`, "0")
+
+			err := <-done
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, executor.AgentKindError, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.ErrorContains(t, err, tc.want)
+			assert.Equal(t, 1, run.exec.(executor.ExitCoder).ExitCode())
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended error\n")
+			assert.Empty(t, run.stdout.String())
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
+		})
+	}
+}
+
 // workerLogs stands in for the log stream of a run on a worker to its
 // coordinator.
 type workerLogs struct{}

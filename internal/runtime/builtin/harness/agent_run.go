@@ -15,12 +15,14 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -30,7 +32,9 @@ import (
 // step runs as harness.run on its model connection: the adapter of claude
 // points the CLI at the relay of the attempt (Spec 093). The executor
 // passes the flags of Spec 091, keeps the raw stream of the CLI, and takes
-// the result and the failure kind of the attempt from that stream.
+// the result and the failure kind of the attempt from that stream. A step
+// with output_schema writes its typed result to stdout, from which the step
+// publishes each property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -48,6 +52,7 @@ const (
 const (
 	reasonInterrupted = "interrupted"
 	reasonMCPConfig   = "mcp_config"
+	reasonJSONSchema  = "json_schema"
 	reasonStdout      = "stdout"
 )
 
@@ -58,6 +63,9 @@ var errAgentRunOnWorker = errors.New("agent.run is not supported on a worker by 
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
+	// schema checks the typed result. It is nil when the step has no
+	// output_schema.
+	schema *agentrun.ResultSchema
 	// toolCalls are the normalized tool calls of a successful attempt. They
 	// are nil before the attempt succeeds.
 	toolCalls []string
@@ -77,7 +85,15 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	if base.step.AgentRun.Connection == "" {
 		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
 	}
-	return &agentHarness{harnessExecutor: base}, nil
+	agent := &agentHarness{harnessExecutor: base}
+	if base.step.HasOutputSchema() {
+		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", base.step.Name, err)
+		}
+		agent.schema = schema
+	}
+	return agent, nil
 }
 
 // GetOutputs implements executor.OutputsProvider. A successful attempt
@@ -163,13 +179,20 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	defer func() { _ = cleanupStdoutSpool(spool) }()
 
+	var jsonSchema []byte
+	if a.schema != nil {
+		if jsonSchema, err = jsonutil.MarshalUnescaped(a.step.OutputSchema); err != nil {
+			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+		}
+	}
+
 	// The adapter gave the attempt the model of its connection, with its
 	// references resolved.
 	model, _ := cfg.flags["model"].(string)
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools:     run.CLI,
-		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations,
+		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
 	if err != nil {
@@ -190,8 +213,12 @@ func (a *agentHarness) run(ctx context.Context) error {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
-		if result := stream.result.Result; result != nil && *result != "" {
-			if _, err := io.WriteString(a.stdoutWriter(), *result+"\n"); err != nil {
+		result, resultErr := a.resultText(stream.result, masker)
+		if resultErr != nil {
+			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, string(resultErr.Reason), resultErr.Err))
+		}
+		if result != "" {
+			if _, err := io.WriteString(a.stdoutWriter(), result+"\n"); err != nil {
 				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 			}
 		}
@@ -213,6 +240,25 @@ func (a *agentHarness) run(ctx context.Context) error {
 		kind, reason = executor.AgentFailureKind(failure.Reason.Kind()), string(failure.Reason)
 	}
 	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
+}
+
+// resultText returns the text that a successful attempt writes to stdout:
+// the typed result as one line of JSON when the step has output_schema, and
+// else the text of the result message. The typed result comes only from
+// structured_output, never from the text.
+func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker) (string, *agentrun.ResultError) {
+	if a.schema == nil {
+		if result.Result == nil {
+			return "", nil
+		}
+		return *result.Result, nil
+	}
+	// The value comes from the agent, so it can hold the relay secret.
+	line, err := a.schema.Check([]byte(masker.MaskString(string(result.StructuredOutput))))
+	if err != nil {
+		return "", err
+	}
+	return string(line), nil
 }
 
 // runSecrets returns the values of the secrets of the run.
