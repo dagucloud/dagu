@@ -3,10 +3,10 @@
 
 //! The Settings window, a page of the app, and the commands that only it
 //! may call (`capabilities/settings.json`). The page reads and saves the
-//! settings of the service, installs the command line tool, and sets up MCP
-//! clients. The peer token and the browser password never reach it, and
-//! show only in native dialogs when the user asks; API keys go only to the
-//! MCP client's settings.
+//! settings of the service, installs the command line tool, sets up MCP
+//! clients, and opens the third-party notices. The peer token and the
+//! browser password never reach it, and show only in native dialogs when
+//! the user asks; API keys go only to the MCP client's settings.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,9 @@ const REMOVE_ENDING: &str = if cfg!(target_os = "macos") {
     "Dagu Desktop then quits. Delete the AppImage to finish."
 };
 const CANCEL: &str = "Cancel";
+/// The third-party notices that the bundles carry
+/// (`packaging/notices/generate.sh`).
+const NOTICES: &str = "THIRD-PARTY-NOTICES.txt";
 
 /// What the page shows. It holds no credential.
 #[derive(Debug, Serialize)]
@@ -89,6 +92,9 @@ pub(crate) struct View {
     removable: bool,
     /// The label of the button that removes.
     remove_label: &'static str,
+    /// Whether the app bundles the third-party notices, as on macOS and
+    /// Linux.
+    notices: bool,
 }
 
 /// Shows the Settings window, and opens it when it is not open.
@@ -264,6 +270,28 @@ fn remove() -> Result<(), String> {
     Ok(())
 }
 
+/// Opens the third-party notices that the app bundles, with the app that
+/// the user chose for text files.
+#[tauri::command]
+pub(crate) async fn show_notices() -> Result<(), String> {
+    let executable = std::env::current_exe()
+        .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
+    window::open(notices_of(&executable))
+        .map_err(|err| format!("Cannot open the third-party notices: {err}"))
+}
+
+/// Returns the third-party notices of the app at executable: in the app
+/// bundle's Resources on macOS, else beside it.
+fn notices_of(executable: &Path) -> PathBuf {
+    let folder = executable.parent().unwrap_or(Path::new(""));
+    if cfg!(target_os = "macos") {
+        // The app runs from <bundle>.app/Contents/MacOS.
+        folder.with_file_name("Resources").join(NOTICES)
+    } else {
+        folder.join(NOTICES)
+    }
+}
+
 /// Sets a new password for the desktop user, and returns what to tell the
 /// user, with the password.
 fn set_browser_password(app: &AppHandle, user_id: &str) -> Result<String, String> {
@@ -330,6 +358,7 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         mcp_clients: Vec::new(),
         removable: removable(),
         remove_label: REMOVE_LABEL,
+        notices: cfg!(unix),
     }
 }
 

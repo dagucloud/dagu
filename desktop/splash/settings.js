@@ -56,6 +56,7 @@
       client.value = chosen;
     }
     element('mcp-section').hidden = clients.length === 0;
+    element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
     element('remove-app').textContent = view.removeLabel;
   }
@@ -121,6 +122,7 @@
     'show_browser_password',
     'change_browser_password',
     'remove_app',
+    'show_notices',
   ]) {
     element(command.replaceAll('_', '-')).addEventListener('click', () =>
       run(command),

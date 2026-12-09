@@ -142,6 +142,7 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
             tray::settings::remove_app,
+            tray::settings::show_notices,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]

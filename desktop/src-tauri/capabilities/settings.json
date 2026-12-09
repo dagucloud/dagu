@@ -11,6 +11,7 @@
     "allow-change-browser-password",
     "allow-install-cli",
     "allow-set-up-mcp-client",
-    "allow-remove-app"
+    "allow-remove-app",
+    "allow-show-notices"
   ]
 }

@@ -1,0 +1,44 @@
+name: Write the Dagu Desktop notices
+description: >-
+  Installs cargo-about and writes the third-party notices that the macOS and
+  Linux bundles of Dagu Desktop carry (desktop/packaging/notices/generate.sh).
+  It fails on a crate or Go module whose license is not accepted. Callers set
+  up Rust and Go and set DAGU_BINARY to the dagu to ship first.
+
+runs:
+  using: composite
+  steps:
+    # Release assets can be replaced, so the checksums pin the bytes. Bump
+    # CARGO_ABOUT_VERSION and both checksums together.
+    - name: Install cargo-about
+      shell: bash
+      env:
+        CARGO_ABOUT_VERSION: 0.9.3
+      run: |
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          macOS/ARM64)
+            triple=aarch64-apple-darwin
+            sha256=45520df8680978a6e7c4023ace0e3f311c73efc208cd68e5a7f4ed4822fa0349
+            ;;
+          Linux/X64)
+            triple=x86_64-unknown-linux-musl
+            sha256=3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+            ;;
+          *)
+            echo "::error::No cargo-about build for $RUNNER_OS/$RUNNER_ARCH"
+            exit 1
+            ;;
+        esac
+        name="cargo-about-$CARGO_ABOUT_VERSION-$triple"
+        archive="$RUNNER_TEMP/$name.tar.gz"
+        curl -fsSL -o "$archive" \
+          "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$name.tar.gz"
+        echo "$sha256  $archive" | shasum -a 256 -c -
+        mkdir -p "$RUNNER_TEMP/cargo-about"
+        tar -xzf "$archive" -C "$RUNNER_TEMP/cargo-about" --strip-components 1 "$name/cargo-about"
+        echo "$RUNNER_TEMP/cargo-about" >> "$GITHUB_PATH"
+
+    - name: Write the notices
+      shell: bash
+      working-directory: desktop
+      run: sh packaging/notices/generate.sh
