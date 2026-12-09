@@ -37,6 +37,8 @@ import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
 import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
+import { ProjectSelector } from './components/project/ProjectSelector';
+import { useProjects } from './contexts/ProjectContext';
 import { LanguageSelector } from './components/LanguageSelector';
 import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
@@ -491,6 +493,7 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
+  const { enabled: projectsOn } = useProjects();
   const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
@@ -666,24 +669,28 @@ export const mainListItems = React.forwardRef<
 
             return (
               <div className="space-y-2">
-                <WorkspaceSelector
-                  workspaces={workspaces ?? []}
-                  workspaceSelection={
-                    workspaceSelection ?? defaultWorkspaceSelection()
-                  }
-                  onSelectWorkspace={(selection) =>
-                    void selectWorkspace?.(selection)
-                  }
-                  onCreate={async (name) => {
-                    await createWorkspace?.(name);
-                  }}
-                  onDelete={async (id) => {
-                    await deleteWorkspace?.(id);
-                  }}
-                  canWrite={canWrite && isOpen}
-                  variant="sidebar"
-                  collapsed={!isOpen}
-                />
+                {projectsOn ? (
+                  <ProjectSelector collapsed={!isOpen} />
+                ) : (
+                  <WorkspaceSelector
+                    workspaces={workspaces ?? []}
+                    workspaceSelection={
+                      workspaceSelection ?? defaultWorkspaceSelection()
+                    }
+                    onSelectWorkspace={(selection) =>
+                      void selectWorkspace?.(selection)
+                    }
+                    onCreate={async (name) => {
+                      await createWorkspace?.(name);
+                    }}
+                    onDelete={async (id) => {
+                      await deleteWorkspace?.(id);
+                    }}
+                    canWrite={canWrite && isOpen}
+                    variant="sidebar"
+                    collapsed={!isOpen}
+                  />
+                )}
                 {selectableRemoteNodes.length > 1 && (
                   <div className="px-1">
                     <Select

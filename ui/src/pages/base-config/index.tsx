@@ -8,6 +8,7 @@ import { useCanWriteForWorkspace } from '@/contexts/AuthContext';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { workspaceNameForSelection } from '@/lib/workspace';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -36,6 +37,7 @@ function BaseConfigPage(): React.ReactNode {
   );
   const [globalDirty, setGlobalDirty] = React.useState(false);
   const [workspaceDirty, setWorkspaceDirty] = React.useState(false);
+  useHoldUnsavedEdits(globalDirty || workspaceDirty);
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -242,7 +244,7 @@ function BaseConfigPage(): React.ReactNode {
   }, [editable]);
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 space-y-4 p-4">
+    <div className="flex flex-col flex-1 min-h-full space-y-4 p-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.01em]">
           <I18nText text={'Base Configuration'} />

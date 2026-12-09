@@ -114,7 +114,10 @@ type DAGLoadOptions struct {
 
 // DAGRepositoryOptions configures DAG specification loading.
 type DAGRepositoryOptions struct {
-	BaseConfigPath         string
+	BaseConfigPath string
+	// BaseConfigFallback is the base config while BaseConfigPath does not
+	// exist; see spec.WithBaseConfigFallback.
+	BaseConfigFallback     []string
 	WorkspaceBaseConfigDir string
 	// DAGsDir lets a definition that has no file find the skills directory.
 	DAGsDir string

@@ -14,6 +14,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -244,7 +245,7 @@ steps:
 	require.NoError(t, attempt.Write(server.Context, status))
 	require.NoError(t, attempt.Close(server.Context))
 
-	staleAt := time.Now().Add(-2 * time.Minute).UTC()
+	staleAt := time.Now().Add(-2 * dagrun.DefaultStaleLeaseThreshold).UTC()
 	require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
 		AttemptKey:      status.AttemptKey,
 		DAGRun:          ref,
@@ -315,7 +316,7 @@ steps:
 	require.NoError(t, attempt.Write(server.Context, status))
 	require.NoError(t, attempt.Close(server.Context))
 
-	staleAt := time.Now().Add(-2 * time.Minute).UTC()
+	staleAt := time.Now().Add(-2 * dagrun.DefaultStaleLeaseThreshold).UTC()
 	require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
 		AttemptKey:      status.AttemptKey,
 		DAGRun:          ref,

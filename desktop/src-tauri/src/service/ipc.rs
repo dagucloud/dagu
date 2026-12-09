@@ -137,14 +137,18 @@ fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
         io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => NOT_RUNNING.to_owned(),
         _ => format!("Cannot reach the Dagu Desktop service: {err}"),
     };
-    let mut connection = os::connect(run).map_err(unreachable)?;
     let mut data = serde_json::to_vec(request).map_err(|err| err.to_string())?;
     data.push(b'\n');
-    connection.write_all(&data).map_err(unreachable)?;
-    let mut line = String::new();
-    BufReader::new(connection.take(MAX_RESPONSE_SIZE))
-        .read_line(&mut line)
-        .map_err(unreachable)?;
+    let run = run.to_owned();
+    let line = os::within_deadline(move || -> io::Result<String> {
+        let mut connection = os::connect(&run)?;
+        connection.write_all(&data)?;
+        let mut line = String::new();
+        BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut line)?;
+        Ok(line)
+    })
+    .and_then(|line| line)
+    .map_err(unreachable)?;
     match serde_json::from_str::<Response>(&line) {
         Ok(Response {
             status: Some(status),
@@ -156,6 +160,33 @@ fn exchange(run: &Path, request: &Request) -> Result<Status, String> {
         Ok(_) => Err("The Dagu Desktop service sent an empty answer.".to_owned()),
         Err(err) => Err(format!("The Dagu Desktop service answered badly: {err}")),
     }
+}
+
+/// Returns the process of the host of the user, or None when no host serves
+/// the IPC.
+#[cfg(windows)]
+pub(super) fn host_process() -> io::Result<Option<std::os::windows::io::OwnedHandle>> {
+    let run = os::desktop_folder()?.join("run");
+    let mut connection = match os::connect(&run) {
+        Ok(connection) => connection,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let process = os::host_process(&connection)?;
+    let request = Request {
+        command: Command::Status,
+        keep: BTreeMap::new(),
+    };
+    let mut data = serde_json::to_vec(&request)?;
+    data.push(b'\n');
+    // A whole exchange leaves the host no failed connection to log. It
+    // decides nothing: a host that exits or stalls meanwhile is still the
+    // process to wait on.
+    let _ = os::within_deadline(move || {
+        connection.write_all(&data)?;
+        BufReader::new(connection.take(MAX_RESPONSE_SIZE)).read_line(&mut String::new())
+    });
+    Ok(Some(process))
 }
 
 /// Sends request to the host whose runtime folder is run, and returns its

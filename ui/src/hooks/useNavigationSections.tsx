@@ -9,11 +9,13 @@ import {
   FileCode2,
   CalendarDays,
   FileCog,
+  Folders,
   Gauge,
   GitBranch,
   History,
   KeyRound,
   Layers,
+  Library,
   Network,
   Package,
   Plug,
@@ -38,6 +40,8 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
@@ -68,14 +72,20 @@ export function useNavigationSections(): {
   const config = useConfig();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
+  const projectRole = useProjectRole();
+  const { enabled: projectsOn } = useProjects();
+  const remoteNode = useRemoteNode();
+  // While projects are on, these pages work on the selected project.
+  const projectScopedRole =
+    projectRole !== undefined ? projectRole : (user?.role ?? null);
   const canWrite =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canManageNotifications =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canAccessSystemStatus = useCanAccessSystemStatus();
   const canAccessGitSync = useCanAccessGitSync();
   const canManageWebhooks = useCanManageWebhooks();
@@ -96,6 +106,16 @@ export function useNavigationSections(): {
       text: t('navigation.workflows'),
       icon: <Network size={16} />,
     },
+    // The server reads the library on this node alone.
+    ...(projectsOn && remoteNode === 'local'
+      ? [
+          {
+            to: '/library',
+            text: t('navigation.library'),
+            icon: <Library size={16} />,
+          },
+        ]
+      : []),
     {
       to: '/dag-runs',
       text: t('navigation.executions'),
@@ -180,8 +200,9 @@ export function useNavigationSections(): {
           text: t('navigation.webhooks'),
           icon: <Webhook size={16} />,
         },
+        // While projects are on, each project can set up its own sync.
         canAccessGitSync &&
-          config.gitSyncEnabled && {
+          (config.gitSyncEnabled || projectsOn) && {
             to: '/git-sync',
             text: t('navigation.gitSync'),
             icon: <GitBranch size={16} />,
@@ -197,6 +218,11 @@ export function useNavigationSections(): {
       key: 'administration',
       label: t('navigation.administration'),
       items: [
+        projectsOn && {
+          to: '/projects',
+          text: t('navigation.projects'),
+          icon: <Folders size={16} />,
+        },
         config.authMode === 'builtin' && {
           to: '/users',
           text: t('navigation.users'),

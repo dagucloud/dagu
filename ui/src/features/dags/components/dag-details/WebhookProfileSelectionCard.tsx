@@ -16,6 +16,7 @@ import {
 import { Checkbox } from '@/components/ui/checkbox';
 import { useClient } from '../../../../hooks/api';
 import { getQueryErrorMessage } from '../../../../lib/queryErrors';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useProfiles, type RuntimeProfile } from '../../hooks/useProfiles';
 import {
   findUnavailableAllowedProfiles,
@@ -132,6 +133,7 @@ function WebhookProfileSelectionCard({
   const profileSelectionChanged =
     JSON.stringify([...draftAllowedProfiles].sort()) !==
     JSON.stringify([...configuredAllowedProfiles].sort());
+  useHoldUnsavedEdits(profileSelectionChanged);
   const unavailableAllowedProfiles = findUnavailableAllowedProfiles(
     draftAllowedProfiles,
     runtimeProfiles.map((profile) => profile.name)

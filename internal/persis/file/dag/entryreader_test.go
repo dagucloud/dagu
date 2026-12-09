@@ -1263,10 +1263,11 @@ func newRefreshTestReader(t *testing.T, dir string, recursive bool, storeOpts ..
 	store := &countingStore{Store: NewStore(dir, opts...)}
 	repo := persis.NewDAGRepository(store, persis.DAGRepositoryOptions{
 		BaseConfigPath:         store.baseConfigPath,
+		BaseConfigFallback:     store.baseConfigFallback,
 		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
 	})
 	er := NewFileEntryReader(dir, repo, recursive, store.baseConfigPath, store.workspaceBaseConfigDir,
-		WithWatcher(newSilentWatcher))
+		WithWatcher(newSilentWatcher), CheckBaseConfigFallback(store.baseConfigFallback...))
 	events := make(chan persis.DAGChangeEvent, 64)
 	er.events = events
 	require.NoError(t, er.Init(context.Background()))
@@ -1346,9 +1347,12 @@ func TestEntryReaderRefreshLoadsOnlyChangedDAGs(t *testing.T) {
 }
 
 // TestEntryReaderRefreshLoadsAllOnBaseConfigChange verifies a base config
-// change loads every DAG again, since each one merges it.
+// change loads every DAG again, since each one merges it. A fallback base
+// config, which applies while the base config file is missing, counts too,
+// although the reader does not watch it, and stops counting once that file
+// exists.
 func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
-	for _, scope := range []string{"global", "workspace"} {
+	for _, scope := range []string{"global", "workspace", "fallback"} {
 		t.Run(scope, func(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "dags")
@@ -1361,10 +1365,13 @@ func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 			recursive := scope == "workspace"
 			base := filepath.Join(root, "base.yaml")
 			opts := []Option{WithBaseConfig(base)}
-			if recursive {
+			switch scope {
+			case "workspace":
 				workspaces := filepath.Join(root, "workspaces")
 				base = filepath.Join(workspaces, "ops", "base.yaml")
 				opts = []Option{WithWorkspaceBaseConfigDir(workspaces)}
+			case "fallback":
+				opts = []Option{WithBaseConfig(filepath.Join(root, "missing.yaml")), WithBaseConfigFallback(base)}
 			}
 			require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
 			require.NoError(t, os.WriteFile(base, []byte("queue: before\n"), 0600))
@@ -1383,6 +1390,20 @@ func TestEntryReaderRefreshLoadsAllOnBaseConfigChange(t *testing.T) {
 			}
 			assert.Equal(t, []string{"a", "b"}, store.takeLoads())
 
+			require.NoError(t, er.refreshRegistry(ctx))
+			expectNoEvent(t, events, 100*time.Millisecond)
+			assert.Empty(t, store.takeLoads())
+			if scope != "fallback" {
+				return
+			}
+
+			require.NoError(t, os.WriteFile(store.baseConfigPath, []byte("queue: own\n"), 0600))
+			require.NoError(t, er.refreshRegistry(ctx))
+			for range 2 {
+				assert.Equal(t, "own", nextEvent(t, events).DAG.ProcGroup())
+			}
+			store.takeLoads()
+			require.NoError(t, os.WriteFile(base, []byte("queue: ignored\n"), 0600))
 			require.NoError(t, er.refreshRegistry(ctx))
 			expectNoEvent(t, events, 100*time.Millisecond)
 			assert.Empty(t, store.takeLoads())
@@ -2069,4 +2090,39 @@ func (w *removeHoldingWatcher) Close() error {
 	}
 	w.closes.Add(1)
 	return nil
+}
+
+// A reader of a project's files that run in place reads them while the
+// project's DAG directory does not exist, and follows the fix of one that
+// failed to load, a change to it, its removal, and its return to its
+// recorded path, as it follows the files of the directory.
+func TestEntryReaderFilesInPlace(t *testing.T) {
+	t.Parallel()
+	l := newProjectLayout(t)
+	invoices := filepath.Join(l.dags, "invoices.yaml")
+	require.NoError(t, os.WriteFile(invoices, []byte("steps: [\n"), 0o600))
+	writeDAG(t, filepath.Join(l.dags, "cleanup.yaml"))
+	l.inPlace.files["weather"] = []string{sameAs(t, invoices)}
+	require.NoError(t, os.RemoveAll(l.dir("weather")))
+	// The index is kept apart, as a server keeps it, so no write of it
+	// makes the DAG directory.
+	repo := persis.NewDAGRepository(l.store("weather", WithIndexDir(t.TempDir())), persis.DAGRepositoryOptions{})
+	er := NewFileEntryReader(l.dir("weather"), repo, false, "", "", IncludeFilesInPlace(), withResyncInterval(0))
+	require.NoError(t, er.Init(t.Context()))
+	t.Cleanup(er.Stop)
+	require.Empty(t, er.Entries())
+	go er.Start(t.Context())
+
+	writeDAG(t, invoices)
+	expectEvent(t, er.Events(), persis.DAGChangeAdded, "invoices")
+	entries := er.Entries()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "invoices", entries[0].DefinitionID)
+	require.NoError(t, os.WriteFile(invoices, []byte("schedule: \"0 1 * * *\"\n"+projectDAG), 0o600))
+	expectEvent(t, er.Events(), persis.DAGChangeUpdated, "invoices")
+	require.NoError(t, os.Remove(invoices))
+	expectEvent(t, er.Events(), persis.DAGChangeDeleted, "invoices")
+	writeDAG(t, invoices)
+	expectEvent(t, er.Events(), persis.DAGChangeAdded, "invoices")
+	assert.NoDirExists(t, l.dir("weather"))
 }

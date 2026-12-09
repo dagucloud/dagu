@@ -16,6 +16,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/fsnotify/fsnotify"
@@ -27,6 +29,7 @@ const (
 	wikiPollingInterval        = 30 * time.Second
 	schedulerStateFileName     = "state.json"
 	schedulerPauseFileName     = "paused.json"
+	queueIndexFileName         = ".queue-index.json"
 )
 
 type AppEventType string
@@ -37,6 +40,10 @@ const (
 	AppEventTypeQueue      AppEventType = "queue.changed"
 	AppEventTypeScheduler  AppEventType = "scheduler.state.changed"
 	AppEventTypeWiki       AppEventType = "wiki.page.changed"
+
+	// AppEventTypeSharedQueue is a change of a queue that every project
+	// shares, which reaches the queue pages of every project.
+	AppEventTypeSharedQueue AppEventType = "queue.shared.changed"
 )
 
 // AppEvent carries low-volume invalidations that tell the UI what to revalidate.
@@ -821,6 +828,9 @@ type AppStreamConfig struct {
 	// Project holds the directories of the project whose scheduler state,
 	// queue, and suspend flags the stream watches.
 	Project config.ProjectPaths
+	// SharedQueueDir, when set, holds the queues that every project shares,
+	// which the stream watches as it watches the project's queue.
+	SharedQueueDir string
 }
 
 func NewAppStreamService(cfg AppStreamConfig) (*AppStreamService, error) {
@@ -953,8 +963,28 @@ func (s *AppStreamService) start(cfg AppStreamConfig) (*AppStreamService, error)
 			return nil, err
 		}
 	}
+	service.watchSharedQueues(ctx, cfg.SharedQueueDir)
 
 	return service, nil
+}
+
+// watchSharedQueues watches dir, which holds the queues that every project
+// shares. A failure costs only the live updates of those queues.
+func (s *AppStreamService) watchSharedQueues(ctx context.Context, dir string) {
+	if dir == "" {
+		return
+	}
+	// A reset of this watch reads every queue again, in every project.
+	reset := func(reason string) {
+		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: reason})
+	}
+	watcher := newOneLevelDirectoryWatcher(s.mux, dir, false, s.handleSharedQueueEvent, reset)
+	if err := watcher.Start(ctx); err != nil {
+		logger.Warn(ctx, "Failed to watch the queues every project shares; open queue pages miss their changes until other changes refresh them",
+			tag.Dir(dir), tag.Error(err))
+		return
+	}
+	s.watchers = append(s.watchers, watcher)
 }
 
 func uniqueNonEmptyPaths(paths ...string) []string {
@@ -1067,17 +1097,37 @@ func (s *AppStreamService) handleSchedulerStateEvent(_, relPath string, op fsnot
 }
 
 func (s *AppStreamService) handleQueueEvent(_, relPath string, op fsnotify.Op) {
+	if queueName, ok := queueOfFile(relPath); ok {
+		s.coalescer.Enqueue(AppEvent{
+			Type:      AppEventTypeQueue,
+			QueueName: queueName,
+			Reason:    fileEventReason(op),
+		})
+	}
+}
+
+func (s *AppStreamService) handleSharedQueueEvent(_, relPath string, op fsnotify.Op) {
+	// The event names no queue: each wake reads every shared queue, so the
+	// changes of all of them in one window merge into one wake.
+	if _, ok := queueOfFile(relPath); ok {
+		s.coalescer.Enqueue(AppEvent{Type: AppEventTypeSharedQueue, Reason: fileEventReason(op)})
+	}
+}
+
+// queueOfFile returns the name of the queue whose line the file at relPath,
+// in a queue directory, changes. An item waits in its queue, and the
+// queue's index, written after each item that joins or leaves, puts it in
+// line. An admitted record holds a slot of a queue that every project
+// shares.
+func queueOfFile(relPath string) (string, bool) {
 	base := filepath.Base(relPath)
-	if !strings.HasPrefix(base, "item_") || filepath.Ext(base) != ".json" {
-		return
+	queued := strings.HasPrefix(base, "item_") || strings.HasPrefix(base, "admitted_") || base == queueIndexFileName
+	if !queued || filepath.Ext(base) != ".json" {
+		return "", false
 	}
 	// The queue's directory holds its name escaped as a record ID segment.
 	queueName, _, _ := strings.Cut(persisfile.RecordIDFromPath(relPath), "/")
-	s.coalescer.Enqueue(AppEvent{
-		Type:      AppEventTypeQueue,
-		QueueName: queueName,
-		Reason:    fileEventReason(op),
-	})
+	return queueName, true
 }
 
 // wikiPageAttachmentsDirName is the reserved attachment subtree inside the Wiki

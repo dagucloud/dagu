@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import {
+  useCanManageViews,
   useCanWriteForWorkspace,
   useWorkspaceWriteCheck,
 } from '../../contexts/AuthContext';
@@ -53,11 +54,10 @@ import {
   workspaceSelectionKey,
   workspaceSelectionQuery,
 } from '../../lib/workspace';
-import LoadingIndicator from '@/components/ui/loading-indicator';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { LoadErrorState } from '@/components/PageStates';
+import { LoadErrorState, PageLoading } from '@/components/PageStates';
 
 type DAGDefinitionsFilters = WorkflowFilterSet;
 
@@ -291,9 +291,9 @@ function DAGsContent() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageWorkflowViews = useCanWriteForWorkspace(
-    workflowViewScope.workspace
-  );
+  const canManageWorkflowViews = useCanManageViews(workflowViewScope.workspace);
+  // Saved views are kept for the whole server; workflows, per project.
+  const canDeleteDAGs = useCanWriteForWorkspace(workflowViewScope.workspace);
   const canWriteWorkspace = useWorkspaceWriteCheck();
   // The server authorizes a pin or an edit against the workflow's own
   // workspace.
@@ -1250,7 +1250,7 @@ function DAGsContent() {
   );
 
   return (
-    <div>
+    <div className="flex min-h-full flex-col">
       <DAGListHeader onRefresh={refreshFn} />
       {filtersReady && data ? (
         <>
@@ -1281,7 +1281,7 @@ function DAGsContent() {
             isWorkflowViewEdited={isWorkflowViewEdited}
             areWorkflowFiltersSaved={areWorkflowFiltersSaved}
             canManageWorkflowViews={canManageWorkflowViews}
-            canDeleteDAGs={canManageWorkflowViews}
+            canDeleteDAGs={canDeleteDAGs}
             workflowViewError={workflowViewError}
             onSelectWorkflowView={handleSelectWorkflowView}
             onShowAllWorkflows={handleShowAllWorkflows}
@@ -1344,7 +1344,7 @@ function DAGsContent() {
           onRetry={() => void mutate()}
         />
       ) : (
-        <LoadingIndicator />
+        <PageLoading />
       )}
     </div>
   );

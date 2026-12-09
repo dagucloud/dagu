@@ -22,6 +22,10 @@ const (
 	// unticked is how long after a DAG's next run passes without a tick
 	// before the slot counts as missed.
 	unticked = time.Minute
+	// projectSchedulesEvery is how long one read of every project's
+	// scheduler state serves reports, so reports sent early do not read
+	// them again.
+	projectSchedulesEvery = time.Minute
 )
 
 // Scheduler is what the scheduler keeps, for reports. A nil store leaves
@@ -43,10 +47,28 @@ type schedulerHealth struct {
 // schedule is a scheduled DAG in a report: its next run, and the latest
 // slot that came due with what came of it.
 type schedule struct {
-	Workflow    string `json:"workflow"`
-	NextRun     string `json:"next_run"`
-	LastSlot    string `json:"last_slot,omitempty"`
-	LastOutcome string `json:"last_outcome,omitempty"`
+	// Project is zero while projects are off.
+	Project     reportedProject `json:"project,omitzero"`
+	Workflow    string          `json:"workflow"`
+	NextRun     string          `json:"next_run"`
+	LastSlot    string          `json:"last_slot,omitempty"`
+	LastOutcome string          `json:"last_outcome,omitempty"`
+}
+
+// scheduleRead is one read of every project's schedules, and when it was
+// made.
+type scheduleRead struct {
+	schedules []schedule
+	total     int
+	at        time.Time
+}
+
+// scheduledDAG is a DAG the scheduler will start, in its project.
+type scheduledDAG struct {
+	project reportedProject
+	name    string
+	next    time.Time
+	slot    *schedulerstate.ScheduleSlot
 }
 
 // load reads the scheduler's state once for a report; false when there is
@@ -84,17 +106,38 @@ func (s Scheduler) health(ctx context.Context, state *schedulerstate.State, read
 	return &out
 }
 
-// schedulesOf lists the DAGs the scheduler will start as of now, those whose
-// latest slot did not settle first, then the latest slots first, up to the
-// limits, and counts them all. A next run that passed with no tick since is
-// taken as a missed slot.
+// schedulesOf lists the DAGs the scheduler will start as of now, as
+// listSchedules orders and limits them.
 func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
-	type entry struct {
-		name string
-		next time.Time
-		slot *schedulerstate.ScheduleSlot
+	return listSchedules(scheduledIn(state, reportedProject{}, now))
+}
+
+// readProjectSchedules lists the DAGs each project's scheduler will start as
+// of now, as listSchedules orders and limits them across projects. It
+// returns false when the projects or a project's state cannot be read.
+func readProjectSchedules(ctx context.Context, projects []Project, now time.Time) (scheduleRead, bool) {
+	var dags []scheduledDAG
+	for _, p := range projects {
+		if p.Schedules == nil {
+			continue
+		}
+		state, err := p.Schedules.Load(ctx)
+		if err != nil {
+			logger.Debug(ctx, "Failed to read a project's scheduler state for the server report",
+				tag.Name(p.Name), tag.Error(err))
+			return scheduleRead{}, false
+		}
+		dags = append(dags, scheduledIn(state, reportedProject{ID: p.ID, Name: p.Name, DisplayName: p.DisplayName}, now)...)
 	}
-	var entries []entry
+	schedules, total := listSchedules(dags)
+	return scheduleRead{schedules: schedules, total: total, at: now}, true
+}
+
+// scheduledIn returns the DAGs of state, in project, that the scheduler will
+// start as of now. A next run that passed with no tick since is taken as a
+// missed slot.
+func scheduledIn(state *schedulerstate.State, project reportedProject, now time.Time) []scheduledDAG {
+	var dags []scheduledDAG
 	for name, dag := range state.DAGs {
 		if dag.NextRun == nil {
 			continue
@@ -103,27 +146,32 @@ func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
 		if now.Sub(next) > unticked && state.LastTick.Before(next) && (slot == nil || slot.At.Before(next)) {
 			slot = &schedulerstate.ScheduleSlot{At: next, Outcome: schedulerstate.SlotMissed}
 		}
-		entries = append(entries, entry{name: name, next: next, slot: slot})
+		dags = append(dags, scheduledDAG{project: project, name: name, next: next, slot: slot})
 	}
-	slices.SortFunc(entries, func(a, b entry) int {
-		if unsettled := cmp.Compare(settledRank(a.slot), settledRank(b.slot)); unsettled != 0 {
-			return unsettled
-		}
-		if latest := slotTime(b.slot).Compare(slotTime(a.slot)); latest != 0 {
-			return latest
-		}
-		return cmp.Compare(a.name, b.name)
+	return dags
+}
+
+// listSchedules lists dags, those whose latest slot did not settle first,
+// then the latest slots first, up to the limits, and counts them all.
+func listSchedules(dags []scheduledDAG) ([]schedule, int) {
+	slices.SortFunc(dags, func(a, b scheduledDAG) int {
+		return cmp.Or(
+			cmp.Compare(settledRank(a.slot), settledRank(b.slot)),
+			slotTime(b.slot).Compare(slotTime(a.slot)),
+			cmp.Compare(a.name, b.name),
+			cmp.Compare(a.project.Name, b.project.Name),
+		)
 	})
 
-	out := make([]schedule, 0, min(len(entries), maxSchedules))
+	out := make([]schedule, 0, min(len(dags), maxSchedules))
 	size := 0
-	for _, e := range entries {
+	for _, d := range dags {
 		if len(out) == maxSchedules {
 			break
 		}
-		s := schedule{Workflow: e.name, NextRun: formatTime(e.next)}
-		if e.slot != nil {
-			s.LastSlot, s.LastOutcome = formatTime(e.slot.At), string(e.slot.Outcome)
+		s := schedule{Project: d.project, Workflow: d.name, NextRun: formatTime(d.next)}
+		if d.slot != nil {
+			s.LastSlot, s.LastOutcome = formatTime(d.slot.At), string(d.slot.Outcome)
 		}
 		encoded, err := json.Marshal(s)
 		if err != nil || size+len(encoded)+1 > maxSchedulesBytes {
@@ -132,7 +180,7 @@ func schedulesOf(state *schedulerstate.State, now time.Time) ([]schedule, int) {
 		size += len(encoded) + 1
 		out = append(out, s)
 	}
-	return out, len(entries)
+	return out, len(dags)
 }
 
 // settledRank orders a slot that did not settle before any other.

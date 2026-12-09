@@ -365,6 +365,7 @@ func (c *Context) projectBaseConfigOptions() []spec.LoadOption {
 	baseConfig, workspaceDir := c.projectStores.BaseConfig()
 	return []spec.LoadOption{
 		spec.WithBaseConfig(baseConfig),
+		spec.WithBaseConfigFallback(c.projectStores.BaseConfigFallback()...),
 		spec.WithWorkspaceBaseConfigDir(workspaceDir),
 	}
 }

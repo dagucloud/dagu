@@ -5,6 +5,9 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -100,8 +103,8 @@ export const baseChinese = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     '添加通道不会发送通知。请设置规则以开始发送。',
   'Go to Rules': '前往规则',
-  'Choose where workflow updates go and when they are sent.':
-    '选择工作流通知的发送目标和触发时机。',
+  'Choose where this server sends workflow updates, and when.':
+    '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
   'Used unless a workspace or workflow has its own rules.':
@@ -939,7 +942,6 @@ export const baseChinese = {
   'Loading API keys...': '正在加载 API 密钥...',
   'Loading artifacts...': '正在加载工件...',
   'Loading audit logs...': '正在加载审计日志...',
-  'Loading workflow...': '正在加载工作流...',
   'Loading diff...': '正在加载差异...',
   'Loading event feed...': '正在加载事件流...',
   'Loading image preview...': '正在加载图像预览...',
@@ -1505,6 +1507,7 @@ export const baseChinese = {
   'No error recorded': '未记录错误',
   'Run of {time}': '{time} 的运行',
   'Backfill {id}': '回填 {id}',
+  'This run belongs to project {project}': '此运行属于项目 {project}',
   Slot: '时段',
   'the latest fire': '最近一次触发',
   'from the clock': '取自当前时间',
@@ -2716,7 +2719,7 @@ export const baseChinese = {
   'Disconnect this server': '断开此服务器',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     '此服务器将无法使用付费功能，其在 Dagu Console 中的名额将释放给其他服务器。现有 API 密钥仍然有效。',
-  'Could not start connecting to Dagu Console.': '无法开始连接 Dagu Console。',
+  'Could not start connecting to Dagu Cloud.': '无法开始连接 Dagu Cloud。',
   'Could not cancel the request. Try again.': '无法取消请求，请重试。',
   'Expires in {time}': '{time} 后过期',
   'Waiting for approval': '等待批准',
@@ -2762,21 +2765,64 @@ export const baseChinese = {
   'Choose what this server reports': '选择此服务器报告的内容',
   'Choose what to report': '选择报告内容',
   'Dismiss monitoring notice': '关闭监控通知',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    'Dagu Console 会在“服务器”页面显示此服务器的健康状态。同时报告运行状态时，工作流失败会通过电子邮件通知工作区的所有者和管理员。',
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    'Dagu Console 会在“服务器”页面显示此服务器的健康状态，并在服务器宕机时发出通知。同时报告运行状态时，工作流失败也会发出通知。',
   'What to report': '要报告的内容',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    '发送 Dagu 版本、操作系统、架构、进程启动时间、服务数量（持有调度器锁的调度器和已注册的协调器）、调度器最近一次运转的时间和是否已暂停、远程访问允许来自 Dagu Cloud 的调用做到什么程度，以及在付费方案或试用期间，这台机器的 CPU、内存和负载平均值，和数据目录所在磁盘的使用情况。',
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    '发送健康状态字段，以及每个结束的顶层 DAG 运行的状态，附带其失败步骤名称（最多 50 个）和触发方式，还会发送排队中、运行中或等待中的运行列表。每个运行以 DAG 名称、运行 ID、尝试 ID、状态、触发方式，以及排队、开始和结束时间的形式发送，并附带最多 200 个步骤，每个步骤包括名称、状态、开始和结束时间以及重试次数。还会发送每个已计划 DAG 的下次运行时间，以及其最近一次计划运行是否已启动；以及每个有运行的队列：其名称、等待中和运行中的运行数量、可同时运行的数量、下一个运行的排队时间，以及它因等待工作节点而无法启动时的原因。不发送参数、日志或输出。',
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    '每次报告还会像许可证签到一样，携带识别和验证此服务器的信息：协议版本、许可证 ID、服务器 ID 和心跳密钥，以及发送时所选的报告内容。报告运行状态时，还会携带报告器的游标；如有事件丢失，还会携带事件开始丢失的时间。关闭报告时，会再发送最后一次报告，仅携带识别和验证此服务器的信息以及所选的“关闭”，以便 Dagu Console 显示监控已关闭。',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    '从不发送：完整日志、输出、参数、环境变量、步骤命令、DAG YAML、计划表达式以及工作流密钥的值。',
-  'Health and run status (recommended)': '健康状态和运行状态（推荐）',
+  Health: '健康状态',
+  'Run status': '运行状态',
+  'Error messages': '错误消息',
+  'Dagu sends no telemetry.': 'Dagu 不发送遥测数据。',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    '工作流失败或此服务器宕机时发送邮件通知。一台服务器免费。',
+  'Remote MCP through Dagu Cloud': '通过 Dagu Cloud 的远程 MCP',
+  'Remote MCP': '远程 MCP',
+  'Remote MCP role': '远程 MCP 角色',
+  'Off: MCP calls are refused': '关闭：拒绝 MCP 调用',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP 客户端通过 OAuth 连接 Dagu Cloud。Dagu Cloud 经由此服务器发起的出站连接中转调用，因此无需公网 IP 或开放端口。',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '远程 MCP 需要此试用。为期 14 天，无需绑定银行卡。还包括 SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '为期 14 天，无需绑定银行卡。包括远程 MCP、SSO、RBAC、审计日志、事件路由，以及 CPU、内存和磁盘监控。',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu 版本、操作系统、运行时长和服务状态',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU、内存和磁盘使用量（付费计划或试用）',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG 和步骤名称、运行 ID、状态、触发方式和时间',
+  'Queues, next scheduled runs, and workers': '队列、下次计划运行和工作节点',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    '失败步骤的错误消息，每条最多 2 KB，密钥已遮蔽',
+  'Never sent': '从不发送',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    '日志、输出、参数、环境变量、命令、DAG YAML 和密钥值',
+  'Viewer: read DAGs, runs, and logs': '查看者：读取 DAG、运行和日志',
+  'Operator: also run DAGs': '操作员：还可运行 DAG',
+  'Developer: also edit DAGs and run any command':
+    '开发者：还可编辑 DAG 并运行任意命令',
+  'What is sent?': '会发送什么？',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    'Dagu Cloud 会通过电子邮件向工作区的所有者和管理员发送告警。',
+  'Dagu Cloud alerts': 'Dagu Cloud 告警',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
+    '从外部监控此服务器，在其宕机或工作流失败时通知你。一台服务器免费。',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    '此服务器未向 Dagu Cloud 报告任何内容，因此 Dagu Cloud 不会发送告警。',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    '此服务器宕机时发出通知。如需同时接收失败工作流的通知，请报告运行状态。',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    '工作流失败或此服务器宕机时，向工作区的所有者和管理员发送邮件。',
+  Alerts: '告警',
+  'Manage alerts': '管理告警',
+  "Email to the workspace's owners and admins":
+    '发送给工作区所有者和管理员的邮件',
+  'Email, Slack, Teams, PagerDuty, and webhooks':
+    '邮件、Slack、Teams、PagerDuty 和 Webhook',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    '此服务器宕机、工作流失败或定时运行未启动时，向 Dagu Console 中设置的邮件和渠道（如 Slack、Teams、PagerDuty 和 Webhook）发出通知。',
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    '付费计划或试用还会在定时运行未启动或运行过久时发出通知，并可在一处查看你的所有服务器。',
   'Health, run status, and error messages': '健康状态、运行状态和错误消息',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    '发送“健康状态和运行状态”的全部内容，并附带每个失败运行的失败原因：最多 5 个失败步骤和处理程序的错误消息，或运行本身的错误消息，每条从末尾起最多 2 KB。步骤的错误消息末尾可能包含其 stderr 的最后几行，其中工作流密钥的值会被遮蔽。',
   'Not now': '暂不',
   '{plan} plan': '{plan} 套餐',
   'License error': '许可证错误',
@@ -2788,17 +2834,19 @@ export const baseChinese = {
   'Not reporting': '报告中断',
   'Not reporting since {time}': '自 {time} 起未收到报告',
   'Run history paused until {time}': '运行历史已暂停记录，直到 {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console 拒绝了 {time} 发送的报告：{reason}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    '此服务器的许可证、Dagu Console 连接、监控和远程访问。',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    '此服务器的许可证、Dagu Cloud 连接、监控和远程 MCP。',
   'Connected to {workspace}.': '已连接到 {workspace}。',
-  'Connected to Dagu Console.': '已连接到 Dagu Console。',
+  'Connected to Dagu Cloud.': '已连接到 Dagu Cloud。',
   'License activated.': '许可证已激活。',
   Disconnected: '已断开连接',
   'Not connected': '未连接',
   'Copy license ID': '复制许可证 ID',
-  'Could not connect to Dagu Console': '无法连接到 Dagu Console',
+  'Could not connect to Dagu Cloud': '无法连接到 Dagu Cloud',
   'Danger zone': '危险操作',
   'Use a license key': '使用许可证密钥',
   'Use a different license key': '使用其他许可证密钥',
@@ -2829,28 +2877,10 @@ export const baseChinese = {
   Free: '免费',
   'Included in Team and Pro': '包含在 Team 和 Pro 中',
   'Connect to Dagu Cloud': '连接到 Dagu Cloud',
-  'Use this server from MCP clients': '从 MCP 客户端使用此服务器',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP 客户端通过 Dagu Cloud MCP 端点访问此服务器，权限不超过此处选择的角色。需要付费套餐或试用。',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 设置了此项。请在配置中更改并重启 Dagu。',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    '远程访问需要付费套餐或试用。否则 Dagu Cloud 会拒绝 MCP 调用。',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    'Dagu Console 会显示此服务器的运行、失败和趋势，并在工作流失败或服务器停止报告时向你发送电子邮件。',
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    'Dagu Console 会显示此服务器的健康状态，并在服务器停止报告时向你发送电子邮件。',
-  'Reporting starts as soon as the server connects.':
-    '服务器连接后立即开始报告。',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    '一台服务器免费：每 5 分钟报告一次，保留 7 天的运行历史。付费功能保持关闭。',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    '一台服务器免费，并可使用 14 天付费功能。试用结束后：每 5 分钟报告一次，保留 7 天的运行历史。',
   'Connect for free': '免费连接',
   'Connect and start trial': '连接并开始试用',
-  'Also try paid features free for 14 days': '同时免费试用付费功能 14 天',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    '通过 Claude 和 ChatGPT 进行 MCP 访问、审计日志、基于角色的访问控制、单点登录，以及聊天和 Webhook 告警。无需银行卡；试用结束后免费监控仍会保留。',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console 将停止监控此服务器，其免费名额可供其他服务器使用。',
   'The Free plan supports up to 2 API keys.':
@@ -2991,61 +3021,55 @@ export const baseChinese = {
   'DAG name cannot contain spaces': 'DAG 名称不能包含空格',
   'Retried {count}×': '已重试 {count} 次',
   'Get an email if this server stops': '在此服务器停止时收到邮件',
-  'Alerts from this server stop if the server goes down.':
-    '此服务器宕机后，它发出的告警也会停止。',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console 会在工作流失败或此服务器停止上报时向您发送邮件。一台服务器免费。',
   'Set up for free': '免费设置',
   'Getting started': '快速入门',
   'Run a workflow': '运行一个工作流',
   'Create your own workflow': '创建您自己的工作流',
   'Put a workflow on a schedule': '为工作流设置计划',
   'Get alerted when something fails': '在出现失败时收到告警',
-  'The retry example fails once, then succeeds on its retry.':
-    '重试示例会先失败一次，然后在重试时成功。',
   'Start a workflow from the Workflows page.': '从工作流页面启动一个工作流。',
   'Define steps in YAML. Each step runs a command.':
     '用 YAML 定义步骤，每个步骤运行一条命令。',
-  'A schedule runs a workflow while no one is watching.':
-    '计划会在无人值守时运行工作流。',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    '在工作流失败或此服务器停止时通过 Dagu Console 收到邮件，或将失败发送到通知频道。',
-  'Send failures to Slack, email, or a webhook.':
-    '将失败发送到 Slack、邮件或 Webhook。',
-  'Open the retry example': '打开重试示例',
   'Open Workflows': '打开工作流',
   'Scheduling guide': '计划指南',
-  'Add a notification channel': '添加通知频道',
   'Connect an account': '连接账户',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     '只需登录一次 OAuth 账户，工作流即可按名称调用它的 API 和 MCP 工具。',
   'Open Connections': '打开连接',
-  'Connect an AI app': '连接 AI 应用',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    '让 Claude、ChatGPT 或编码智能体通过 MCP 在此运行和编辑工作流。',
-  'Use from Claude or ChatGPT': '在 Claude 或 ChatGPT 中使用',
-  'Set up a coding agent': '设置编码智能体',
-  'Could not change remote access.': '无法更改远程访问。',
-  'Remote access': '远程访问',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    '通过 Dagu Cloud MCP 端点提供此服务器的 MCP 工具。服务器主动连接 Dagu Cloud，不开放入站端口。',
-  'MCP calls are refused.': 'MCP 调用会被拒绝。',
-  'MCP calls read DAGs, runs, and logs.': 'MCP 调用可读取 DAG、运行和日志。',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP 调用可读取 DAG、运行和日志，并可启动、重试和停止运行。',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP 调用还可更改 DAG 定义，因此可以在此机器上运行任意命令。',
-  'Remote access status unavailable': '远程访问状态不可用',
+  'Connect an MCP client': '连接 MCP 客户端',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    '内置示例模拟一个不稳定的 API 调用：第一次失败，自动重试后成功。',
+  'Open the sample': '打开示例',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': '通知渠道',
+  'Local MCP': '本地 MCP',
+  'Free for one server': '一台服务器免费',
+  'Paid plan or trial': '付费计划或试用',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    '从外部监控此服务器，在其宕机或工作流失败时发出通知。',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    '此服务器自行将失败发送到 Slack、Teams、Telegram、邮件或 Webhook。',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    '能访问此服务器的客户端（如 Claude Code）使用 API 密钥连接。',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    '任何位置的客户端（如 ChatGPT）都可通过 Dagu Cloud 以 OAuth 连接。无需开放端口或公网 IP。',
+  'Create an API key': '创建 API 密钥',
+  'Set up remote MCP': '设置远程 MCP',
+  'Create a workflow': '创建工作流',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    '在工作流的 YAML 中添加 cron 计划，调度器会按时启动它。',
+  'Could not change remote MCP.': '无法更改远程 MCP。',
+  'Remote MCP status unavailable': '无法获取远程 MCP 状态',
   Access: '访问',
   Approvals: '审批',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”访问权限。',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”角色。',
   On: '开启',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 和 cloud.remote_approvals 设置了这些选项。请在配置中更改并重启 Dagu。',
   Connected: '已连接',
   'Connecting…': '正在连接…',
-  'Agent activity': '智能体活动',
+  'Recent MCP calls': '最近的 MCP 调用',
   'No calls from Dagu Cloud yet.': '尚无来自 Dagu Cloud 的调用。',
   'MCP URL': 'MCP URL',
   'Copy MCP URL': '复制 MCP URL',
@@ -3069,29 +3093,22 @@ export const baseChinese = {
     '试用期内包含此功能，截至 {date}。选择套餐以继续使用 MCP 客户端。',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     '在 Claude、ChatGPT 和其他 MCP 客户端中使用此服务器',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    '已包含在您的试用中。开启远程访问，然后将 MCP URL 添加到您的客户端。',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    '已包含在您的套餐中。开启远程访问，然后将 MCP URL 添加到您的客户端。',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    '需要付费套餐或试用。14 天试用免费，无需银行卡。',
-  'Turn on remote access, then add the MCP URL to your client.':
-    '开启远程访问，然后将 MCP URL 添加到您的客户端。',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    '已包含在您的试用中。开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    '已包含在您的计划中。开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    '需要付费计划或试用。14 天免费试用无需绑定银行卡。',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    '开启远程 MCP，然后将 MCP URL 添加到您的客户端。',
   'MCP calls need a paid plan or a trial': 'MCP 调用需要付费套餐或试用',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    '在此服务器的工作区拥有付费套餐或试用之前，Dagu Cloud 会拒绝对它的调用。14 天试用免费，无需银行卡。',
-  'Choose remote access': '选择远程访问',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    '在工作区拥有付费计划或试用之前，Dagu Cloud 会拒绝对此服务器的调用。14 天免费试用无需绑定银行卡。',
+  'Choose the remote MCP role': '选择远程 MCP 角色',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'Dagu Cloud 用户在此服务器上获得的最高角色。Dagu Cloud 可以授予更低的角色，但绝不会更高。',
-  'Read DAGs, runs, and logs.': '读取 DAG、运行记录和日志。',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    '还可以启动、排队、重试和停止现有 DAG 的运行，并传入这些 DAG 接受的任意参数。',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    '还可以更改 DAG 定义并运行内联规范。DAG 步骤会运行命令，因此这意味着可以在此机器上运行任意命令。',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程访问会断开连接并终止正在进行的调用。',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    '开发者角色允许可访问此服务器的 Dagu Cloud 用户以运行 Dagu 的用户身份在此机器上运行任意命令。仅在你愿意给予他们此机器的 shell 时才选择它。',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    '调用永远无法访问终端、用户、API 密钥、许可证或这些设置。每次调用都携带 Dagu Cloud 仅为该调用签发的短期断言。关闭远程 MCP 会断开连接并终止正在进行的调用。',
   'Workspaces are removed in v3.0': '工作区将在 v3.0 中移除',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     '这些工作区设置将不再生效，仅限于部分工作区的用户和 API 密钥将变为查看者。',
@@ -3300,5 +3317,8 @@ export const chinese = {
   ...workerAdminMessages['zh-CN'],
   ...inventoryMessages['zh-CN'],
   ...connectionMessages['zh-CN'],
+  ...projectMessages['zh-CN'],
+  ...libraryMessages['zh-CN'],
+  ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

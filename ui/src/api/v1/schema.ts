@@ -870,7 +870,7 @@ export interface paths {
         get: operations["getDAGSpec"];
         /**
          * Update DAG spec
-         * @description Modifies the YAML specification of a DAG definition
+         * @description Modifies the YAML specification of a DAG definition. With library=true, it saves the library DAG of the name, which only an admin may, even where the project has a DAG of that name, and answers 404 when the library has none.
          */
         put: operations["updateDAGSpec"];
         post?: never;
@@ -2566,7 +2566,7 @@ export interface paths {
         };
         /**
          * List all execution queues with summary statistics
-         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing.
+         * @description Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others.
          */
         get: operations["listQueues"];
         put?: never;
@@ -2586,7 +2586,7 @@ export interface paths {
         };
         /**
          * Get summary information for a specific queue
-         * @description Returns queue metadata, running items, and queued counts for the specified queue.
+         * @description Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's.
          */
         get: operations["getQueue"];
         put?: never;
@@ -2606,7 +2606,7 @@ export interface paths {
         };
         /**
          * Get queued items for a specific queue
-         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry.
+         * @description Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's.
          */
         get: operations["listQueueItems"];
         put?: never;
@@ -5945,7 +5945,7 @@ export interface paths {
         };
         /**
          * List projects
-         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
+         * @description Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off.
          */
         get: operations["listProjects"];
         put?: never;
@@ -5955,6 +5955,66 @@ export interface paths {
          */
         post: operations["createProject"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/migration-report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the report of the migration to projects
+         * @description Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it.
+         */
+        get: operations["getProjectsMigrationReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/unattached/{unattachedProjectName}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore the project of unattached state directories
+         * @description Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off.
+         */
+        post: operations["restoreUnattachedProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/projects/unattached/{unattachedProjectName}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete unattached state directories
+         * @description Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off.
+         */
+        delete: operations["deleteUnattachedStateDirs"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8604,6 +8664,8 @@ export interface components {
             name: components["schemas"]["DAGName"];
             /** @description Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels. */
             workspace?: string;
+            /** @description Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects. */
+            project?: string;
             status: components["schemas"]["Status"];
             statusLabel: components["schemas"]["StatusLabel"];
             /** @description RFC 3339 timestamp when the DAG-run was queued */
@@ -10220,15 +10282,21 @@ export interface components {
             queuedCount: number;
             /** @description True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total */
             queuedCountCapped?: boolean;
-            /** @description List of currently running DAG-runs (bounded by maxConcurrency) */
+            /** @description Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share. */
+            hiddenRunningCount?: number;
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml. */
+            hiddenQueuedCount?: number;
+            /** @description List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included. */
             running: components["schemas"]["DAGRunSummary"][];
         };
         /** @description Forward-only paginated queued DAG-run response */
         QueuedDAGRunsPageResponse: {
-            /** @description List of queued DAG-run summaries */
+            /** @description List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see. */
             items: components["schemas"]["DAGRunSummary"][];
             /** @description Opaque cursor for loading the next page of queued DAG-runs */
             nextCursor?: string;
+            /** @description Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml. */
+            hiddenQueuedCount?: number;
         };
         /** @description Summary statistics across all queues */
         QueuesSummary: {
@@ -10240,11 +10308,15 @@ export interface components {
             totalQueued: number;
             /** @description True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound */
             totalQueuedCapped?: boolean;
+            /** @description Sum of the queues' hiddenRunningCount. Set only while projects are on. */
+            totalHiddenRunning?: number;
+            /** @description Sum of the queues' hiddenQueuedCount. Set only while projects are on. */
+            totalHiddenQueued?: number;
             /** @description Sum of all queue maxConcurrency values */
             totalCapacity: number;
             /**
              * Format: float
-             * @description System-wide utilization (totalRunning / totalCapacity * 100)
+             * @description System-wide utilization ((totalRunning + totalHiddenRunning) / totalCapacity * 100). The runs of projects the caller cannot see count, since they hold slots of the queues defined in config.yaml.
              */
             utilizationPercentage: number;
         };
@@ -10313,7 +10385,7 @@ export interface components {
             project: string;
             role: components["schemas"]["UserRole"];
         };
-        /** @description Roles in single projects, read and written only while projects are on. A key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        /** @description Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
         ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
@@ -10443,6 +10515,13 @@ export interface components {
              * @description When Dagu Console stores this server's finished runs again, after its workspace reached the daily limit; absent when the last accepted report was not told of a pause
              */
             runsPausedUntil?: string;
+            /** @description Why Dagu Console refused the last report this server sent, as it answered, with the HTTP status; absent before a refusal and once Dagu Console accepts a report */
+            lastRefusal?: string;
+            /**
+             * Format: date-time
+             * @description When Dagu Console refused the last report; absent with lastRefusal
+             */
+            lastRefusalAt?: string;
         };
         /**
          * @description The highest role calls from Dagu Cloud get on this server: off refuses them, viewer reads DAGs, runs, and logs, operator also starts, enqueues, retries, and stops runs of existing DAGs, and developer also changes DAG definitions and runs inline specs
@@ -10496,6 +10575,7 @@ export interface components {
             password: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
@@ -10503,6 +10583,7 @@ export interface components {
             username?: string;
             role?: components["schemas"]["UserRole"];
             workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
         };
@@ -10514,6 +10595,7 @@ export interface components {
             username: string;
             role: components["schemas"]["UserRole"];
             workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
             authProvider?: components["schemas"]["UserAuthProvider"];
             /** @description Whether the user account is disabled */
             isDisabled?: boolean;
@@ -10866,7 +10948,7 @@ export interface components {
         SyncAutoSyncConfig: {
             enabled: boolean;
             onStartup: boolean;
-            /** @description Sync interval in seconds */
+            /** @description Sync interval in seconds, from 0 to 31536000 (one year). 0 pulls on no schedule. An update with another value is refused with 400. */
             interval: number;
         };
         /** @description Commit configuration */
@@ -12038,8 +12120,10 @@ export interface components {
             createdAt: string;
             state: components["schemas"]["ProjectState"];
             role: components["schemas"]["UserRole"];
+            /** @description The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only */
+            inPlaceFiles?: string[];
         };
-        /** @description A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it */
+        /** @description A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them */
         UnattachedStateDir: {
             path: string;
             /** @description Name of the project the directory records */
@@ -12049,6 +12133,56 @@ export interface components {
             projects: components["schemas"]["Project"][];
             /** @description Listed for admins only */
             unattachedStateDirs?: components["schemas"]["UnattachedStateDir"][];
+            /** @description The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only */
+            warnings?: string[];
+        };
+        /** @description What the migration to projects made of the install, recorded before its first move */
+        MigrationReport: {
+            /** @description The projects made from v2 workspaces, by name */
+            projects: components["schemas"]["MigrationReportProject"][];
+            /** @description The paths of the default project's state that moved */
+            moves: components["schemas"]["MigrationReportMove"][];
+            /** @description The groups of items that need an admin's attention, in the order of their kinds */
+            attention: components["schemas"]["MigrationAttentionGroup"][];
+        };
+        MigrationReportProject: {
+            name: string;
+            /** @description The name of the workspace the project was made from */
+            displayName: string;
+            /** @description The workspace's DAG files, which run in place as the project's */
+            files: string[];
+            /** @description The base config files the project reads, in order */
+            baseConfig: string[];
+            /** @description The project reads its base config in v2's order until its own base.yaml exists */
+            baseConfigV2Order: boolean;
+            /** @description The directory of the project's state */
+            stateDir: string;
+            /** @description The directory of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            runsDir: string;
+            /** @description The directory of the logs of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            logDir: string;
+            /** @description The directory of the artifacts of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            artifactDir: string;
+            /** @description The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart */
+            runWorkDir: string;
+        };
+        MigrationReportMove: {
+            from: string;
+            to: string;
+            /** @description The directories in from that stayed where they were, such as the admin logs in the log directory */
+            stays?: string[];
+        };
+        MigrationAttentionGroup: {
+            /**
+             * @description Identifies the group; its values do not change between releases
+             * @enum {string}
+             */
+            kind: MigrationAttentionGroupKind;
+            /** @description The group's title, as text for people */
+            title: string;
+            /** @description What to do about the items, as text for people */
+            action: string;
+            items: string[];
         };
         WorkspaceDeprecationResponse: {
             /** @description Workspace settings in use, ordered by kind and name */
@@ -12152,6 +12286,8 @@ export interface components {
         OAuthAppId: string;
         /** @description The session handle that starting the session returned. */
         ConnectionSession: string;
+        /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+        UnattachedProjectName: string;
         /** @description Name of the project, matched without regard to case */
         ProjectName: string;
         /** @description Filter entries after this time (ISO 8601 format) */
@@ -15256,6 +15392,8 @@ export interface operations {
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
                 project?: components["parameters"]["ProjectSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off. */
+                library?: components["parameters"]["LibrarySelector"];
             };
             header?: never;
             path: {
@@ -20405,6 +20543,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -20437,6 +20577,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -20481,6 +20623,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Maximum number of queued DAG-runs to return (default 100) */
                 limit?: components["parameters"]["QueueListLimit"];
                 /** @description Opaque cursor for loading the next page of queued DAG-runs */
@@ -32284,6 +32428,187 @@ export interface operations {
             };
         };
     };
+    getProjectsMigrationReport: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The report of the migration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MigrationReport"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Projects are off, or the install has no report */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    restoreUnattachedProject: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+                unattachedProjectName: components["parameters"]["UnattachedProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The project as registered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description The recorded name breaks the rules of a project name; nothing was stored */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No unattached state directory records a project of this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteUnattachedStateDirs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the project that unattached state directories record, as the list of projects gives it */
+                unattachedProjectName: components["parameters"]["UnattachedProjectName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state directories were removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No unattached state directory records a project of this name, or projects are off */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     deleteProject: {
         parameters: {
             query?: {
@@ -33332,6 +33657,27 @@ export enum ProjectState {
     active = "active",
     missing = "missing",
     deleting = "deleting"
+}
+export enum MigrationAttentionGroupKind {
+    path_overlap = "path-overlap",
+    cancelled_run = "cancelled-run",
+    renamed_workspace = "renamed-workspace",
+    file_in_place = "file-in-place",
+    copied_global_setting = "copied-global-setting",
+    library_in_dags_dir = "library-in-dags-dir",
+    link_out_of_dags_dir = "link-out-of-dags-dir",
+    labelled_library_dag = "labelled-library-dag",
+    unsettled_label = "unsettled-label",
+    hidden_label = "hidden-label",
+    later_document = "later-document",
+    shadowed_in_place = "shadowed-in-place",
+    missing_skill = "missing-skill",
+    cross_project_call = "cross-project-call",
+    variable_call_target = "variable-call-target",
+    library_base_config = "library-base-config",
+    shared_dag_name = "shared-dag-name",
+    shared_dag_file_name = "shared-dag-file-name",
+    shared_queue = "shared-queue"
 }
 export enum WorkspaceDeprecationItemKind {
     baseConfig = "baseConfig",

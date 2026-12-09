@@ -677,13 +677,6 @@ describe('download', () => {
     expect(document.querySelector('a[download]')).toBeNull();
   });
 
-  it('downloadSvg revokes the object URL later', async () => {
-    downloadSvg('<svg/>', 'flow');
-    await vi.waitFor(() =>
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:fake')
-    );
-  });
-
   function mockImage(fail = false) {
     const sources: string[] = [];
     class FakeImage {

@@ -179,7 +179,7 @@ type Scheduler struct {
 	// retries of a unit that is still starting.
 	stopRetries <-chan struct{}
 	// dirless reports a unit built for a project found with no DAG
-	// directory, which therefore reads no DAG.
+	// directory, which reads only the files that run in place as its.
 	dirless bool
 	// standby is set while the scheduler waits for the scheduler lock that
 	// another scheduler holds.
@@ -335,15 +335,16 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.planner.cfg.BackfillGuard = scheduler.guardCatchupSlot
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
-				notificationservice.WithConnections(deps.NotificationConnections))
+				notificationservice.WithConnections(deps.NotificationConnections),
+				notificationservice.WithProject(scheduler.projectName()))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps)
-		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps)
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
@@ -440,6 +441,7 @@ func newScheduler(
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
 		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
+		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
 

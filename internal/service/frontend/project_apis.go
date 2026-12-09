@@ -311,6 +311,7 @@ func projectAPIOptions(
 ) ([]apiv1.APIOption, error) {
 	opts := append(slices.Clone(base),
 		apiv1.WithRunDirs(stores.Paths.LogDir, stores.Paths.ArtifactDir),
+		apiv1.WithBaseConfigFallback(stores.BaseConfigFallback()...),
 		apiv1.WithArtifactRepository(stores.ArtifactRepository),
 		apiv1.WithSchedulerStateStore(stores.SchedulerStateStore),
 		apiv1.WithBackfillStore(stores.BackfillStore),
@@ -355,10 +356,10 @@ func projectAPIOptions(
 type projectSettingServices struct {
 	// notifications builds a notification service on a project's stores,
 	// or is nil when the server serves no notification routes.
-	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository) *notificationservice.Service
+	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository, string) *notificationservice.Service
 	// incidents builds an incident service on a project's store, or is nil
 	// when the server serves no incident policies.
-	incidents func(incident.Store) *incidentservice.Service
+	incidents func(incident.Store, string) *incidentservice.Service
 	publicURL func() string
 	// wiki returns a project's wiki, or is nil when the server serves no
 	// wiki.
@@ -378,7 +379,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		if store, err := stores.NotificationStore(); err != nil {
 			logger.Warn(ctx, "Failed to open a project's notification store", tag.Name(p.Name), tag.Error(err))
 		} else {
-			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
+			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
 			notifications = svc
 		}
@@ -389,7 +390,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		if store, err := stores.IncidentStore(); err != nil {
 			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
 		} else {
-			svc := s.incidents(store)
+			svc := s.incidents(store, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
 			incidents = svc
 		}

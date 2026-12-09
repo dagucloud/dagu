@@ -18,6 +18,7 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
   useCanManageCommandChannels: () => commandAccess.canManage,
   useCommandChannelsEnabled: () => true,
+  useCanChangeNotificationChannels: () => true,
 }));
 
 const fetchMock = vi.fn();

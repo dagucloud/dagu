@@ -81,6 +81,9 @@ type ProjectStores struct {
 	libraryState dagrun.StateStore
 	// project is the project's stores in Library, and nil in the project's.
 	project *ProjectStores
+	// ownQueues holds the project's own queues. QueueStore adds the shared
+	// ones to them while projects are on.
+	ownQueues *store.QueueStore
 }
 
 // ProjectStoreOptions configures NewProjectStores. The caches are keyed by
@@ -137,6 +140,9 @@ func NewProjectStores(
 		if dags.baseConfig, err = cfg.ProjectBaseConfig(p.Name); err != nil {
 			return nil, err
 		}
+		if !isDefault && p.MigratedFrom != "" {
+			dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
+		}
 	case isDefault:
 		dags.baseConfig = cfg.Paths.BaseConfig
 		dags.workspaceBaseConfigDir = workspace.BaseConfigDir(paths.DAGsDir)
@@ -189,15 +195,20 @@ func NewProjectStores(
 // the server-wide ones that every project shares while projects are on. A
 // run of the default project records no project.
 func (s *ProjectStores) shareQueues(cfg *config.Config, server *ServerStores, p project.Project) {
-	local, ok := s.QueueStore.(*store.QueueStore)
-	if !ok || server.QueueStore == nil {
+	if server.QueueStore == nil {
 		return
 	}
 	id := p.ID
 	if strings.EqualFold(p.Name, project.DefaultName) {
 		id = ""
 	}
-	s.QueueStore = server.QueueStore.ForProject(id, local, serverQueueNames(cfg))
+	s.QueueStore = server.QueueStore.ForProject(id, s.ownQueues, serverQueueNames(cfg))
+}
+
+// OwnQueueStore returns the project's own queues. While projects are on, it
+// leaves out the queues config.yaml defines, which every project shares.
+func (s *ProjectStores) OwnQueueStore() *store.QueueStore {
+	return s.ownQueues
 }
 
 // serverQueueNames names the queues defined in config.yaml, which every
@@ -234,7 +245,8 @@ func (s *ProjectStores) openRuns(
 	s.DAGRunRepository = newDAGRunRepository(cfg, paths, ephemeralDir, runPaths, dagRunOpts...)
 	s.ArtifactRepository = newArtifactRepository(paths.ArtifactDir, runPaths, artifactOpts...)
 	s.ProcRepository = newProcRepository(cfg, paths.ProcDir)
-	s.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.ownQueues = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.QueueStore = s.ownQueues
 	s.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 }
 
@@ -348,6 +360,28 @@ func (s *ProjectStores) isLibraryDAG(ctx context.Context, path string) (bool, er
 // the base configs of its v2 workspaces. Each is empty when none applies.
 func (s *ProjectStores) BaseConfig() (file, workspaceDir string) {
 	return s.dags.baseConfig, s.dags.workspaceBaseConfigDir
+}
+
+// BaseConfigFallback returns the base config files that apply, each over
+// the one before it, while the file of BaseConfig does not exist: v2's
+// order for a project made from a v2 workspace. It is empty for any other
+// project.
+func (s *ProjectStores) BaseConfigFallback() []string {
+	return s.dags.baseConfigFallback
+}
+
+// migratedBaseConfig returns the base config files that v2 applied to the
+// DAGs of the workspace called name: paths.base_config, then the
+// workspace's own, which a name that breaks v2's workspace name rules,
+// such as default, never had.
+func migratedBaseConfig(cfg *config.Config, name string) []string {
+	var files []string
+	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name)} {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	return files
 }
 
 // OpenDAGRepository opens another repository of the project's DAG files,

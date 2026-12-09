@@ -44,6 +44,55 @@ func TestKeyless(t *testing.T) {
 	}
 }
 
+// A POST /responses body with a top-level background other than false or
+// null, or one that the rule cannot read, is refused with
+// request_not_allowed and never reaches the provider, since a background
+// response runs on, billed, after its stream ends (Spec 094, "Allowed
+// Requests").
+func TestResponsesBackground(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { calls.Add(1) }))
+	defer upstream.Close()
+	src := sourceFor(upstream.URL, connection.ProtocolOpenAIResponses, connection.AuthBearer)
+	g := newGateway(t, src, testLimits(), nil)
+
+	refused := map[string]string{
+		"background":      `{"model":"gpt-5","background":true}`,
+		"spaced":          `{"model":"gpt-5","background": true }`,
+		"repeated key":    `{"background":false,"background":true}`,
+		"letter case":     `{"Background":true}`,
+		"not an object":   `[{"background":true}]`,
+		"two JSON values": `{"model":"gpt-5"}{"background":true}`,
+		"not JSON":        `background=true`,
+		// A provider may read any value but false or null as true.
+		"number": `{"model":"gpt-5","background":1}`,
+		"string": `{"model":"gpt-5","background":"true"}`,
+		"array":  `{"model":"gpt-5","background":[true]}`,
+	}
+	for name, body := range refused {
+		failure := failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{}))
+		require.NotNil(t, failure, name)
+		assert.Equal(t, aigateway.ReasonRequestNotAllowed, failure.Reason, name)
+	}
+	assert.Zero(t, calls.Load(), "no refused request reaches the provider")
+
+	// A refusal never echoes a key that the client chose, which can be of
+	// any size and hold any text.
+	long := strings.Repeat("k", 4096)
+	for _, body := range []string{`{"` + long + `":1,"` + long + `":2}`, `{"BACKGROUND` + long + `":1,"bAckground":true}`} {
+		failure := failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{}))
+		require.NotNil(t, failure)
+		assert.NotContains(t, failure.Error(), "kkkk")
+		assert.NotContains(t, failure.Error(), "bAckground")
+	}
+
+	for _, body := range []string{`{"model":"gpt-5"}`, `{"model":"gpt-5","background":false}`, `{"model":"gpt-5","background":null}`} {
+		require.Nil(t, failureOnly(g.Do(context.Background(), requestFor(connection.ProtocolOpenAIResponses, "/responses", body), &recSink{})), body)
+	}
+	assert.Equal(t, int32(3), calls.Load())
+}
+
 // writeSlowly writes text one byte per flush, so each copy of a secret spans
 // many chunks.
 func writeSlowly(w http.ResponseWriter, text string) {

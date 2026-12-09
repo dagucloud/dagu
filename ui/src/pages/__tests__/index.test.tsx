@@ -842,20 +842,21 @@ describe('DashboardPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // Panels that the checklist then replaces would flash on a new install.
-  it('holds back the empty panels while the checklist loads', () => {
+  // A checklist that came in after the runs would push them down, and
+  // panels that it then replaces would flash on a new install.
+  it('shows the runs only once the checklist is in', () => {
     mockGettingStarted({ status: 'pending' });
     mockDAGList(['example-01-basic-sequential']);
     mockActivity({ activity: makeActivity() });
 
     renderPage();
 
-    expect(screen.getByText('No runs in the last 24 hours')).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Loading...' })).toBeVisible();
     expect(
-      screen.queryByText(/Run one of the example workflows/)
+      screen.queryByText('No runs in the last 24 hours')
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('region', { name: 'Getting started' })
+      screen.queryByText(/Run one of the example workflows/)
     ).not.toBeInTheDocument();
   });
 

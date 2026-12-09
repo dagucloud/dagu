@@ -20,6 +20,10 @@ const (
 	keyFallbacks = "fallbacks"
 )
 
+// keyBackground is the top-level key of a Responses body that asks for a
+// response that runs on after its stream ends.
+const keyBackground = "background"
+
 // modelKeys are the keys that the allowed_models rule reads.
 var modelKeys = []string{keyModel, keyModels, keyFallbacks}
 
@@ -52,9 +56,29 @@ func checkModels(conn string, allowed []string, body []byte) *Failure {
 	return nil
 }
 
+// checkBackground applies the background rule of Spec 094, "Allowed
+// Requests", to a POST /responses body: a top-level background other than
+// false or null gets request_not_allowed, since the provider would keep
+// running and billing the response after its stream ends. A body that the
+// rule cannot read is refused too.
+func checkBackground(body []byte) *Failure {
+	fields, err := topLevelFields(body, []string{keyBackground})
+	if err != nil {
+		return Fail(ReasonRequestNotAllowed, "%s", err)
+	}
+	// A pointer tells null, which leaves it nil, from false. A value that is
+	// not a boolean fails to decode, and a provider may read it as true.
+	var background *bool
+	if raw, ok := fields[keyBackground]; ok && (json.Unmarshal(raw, &background) != nil || (background != nil && *background)) {
+		return Fail(ReasonRequestNotAllowed, "a background response runs on after its stream ends, which the gateway does not allow")
+	}
+	return nil
+}
+
 // topLevelFields returns the top-level fields of body, a JSON object. It fails
 // for a body that is not one object, that repeats a key, or that has a key
-// equal to one of read only when letter case is ignored.
+// equal to one of read only when letter case is ignored. The error never
+// holds a key of the body, which the client chose in any size and text.
 func topLevelFields(body []byte, read []string) (map[string]json.RawMessage, error) {
 	errNotObject := errors.New("the body is not a JSON object")
 	dec := json.NewDecoder(bytes.NewReader(body))
@@ -69,11 +93,11 @@ func topLevelFields(body []byte, read []string) (map[string]json.RawMessage, err
 		}
 		key, _ := tok.(string)
 		if _, ok := fields[key]; ok {
-			return nil, fmt.Errorf("the body repeats the key %q", key)
+			return nil, errors.New("the body repeats a top-level key")
 		}
 		for _, name := range read {
 			if key != name && strings.EqualFold(key, name) {
-				return nil, fmt.Errorf("the body has the key %q, which differs from %q only in letter case", key, name)
+				return nil, fmt.Errorf("the body has a key that differs from %q only in letter case", name)
 			}
 		}
 		var value json.RawMessage

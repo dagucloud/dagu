@@ -86,6 +86,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while projects are on
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -140,6 +141,7 @@ type API struct {
 	projectLifecycle     ProjectLifecycle
 	runLogDir            string                 // Logs of the runs that the API queues
 	runArtifactDir       string                 // Artifacts of the runs that the API queues
+	baseConfigFallback   []string               // The base config while paths.base_config does not exist
 	projectRequests      *projectaccess.Checker // Decides the projects a request may name
 	projectAPIs          func(project.Project) (*API, bool)
 	libraryAPIs          func(project.Project) (*API, bool)
@@ -542,6 +544,14 @@ func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
 	}
 }
 
+// WithBaseConfigFallback sets the base config files that apply while the
+// file at paths.base_config does not exist; see spec.WithBaseConfigFallback.
+func WithBaseConfigFallback(files ...string) APIOption {
+	return func(a *API) {
+		a.baseConfigFallback = files
+	}
+}
+
 // WithRunDirs sets the directories of the logs and artifacts of the runs
 // that the API queues, which are the default project's. Without it, they
 // are paths.log_dir and paths.artifact_dir.
@@ -632,6 +642,15 @@ func WithWikiMutationNotifier(fn func()) APIOption {
 func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 	return func(a *API) {
 		a.dagRunLeaseStore = store
+	}
+}
+
+// WithSharedQueues sets the store of the queues defined in config.yaml,
+// which every project shares while projects are on. The queue paths read
+// those queues' runs of every project the caller can see from it.
+func WithSharedQueues(store queue.SharedQueues) APIOption {
+	return func(a *API) {
+		a.sharedQueues = store
 	}
 }
 

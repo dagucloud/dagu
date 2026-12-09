@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -63,11 +64,14 @@ vi.mock('../../../../../contexts/ConfigContext', () => ({
   }),
 }));
 
+// The paths whose enabled queries are still in flight.
+const loadingPaths = vi.hoisted(() => new Set<string>());
+
 vi.mock('../../../../../hooks/api', () => ({
   useClient: () => client,
-  useQuery: () => ({
+  useQuery: (path: string, init: unknown) => ({
     data: undefined,
-    isLoading: false,
+    isLoading: init !== null && loadingPaths.has(path),
   }),
 }));
 
@@ -96,6 +100,7 @@ function LocationProbe() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  loadingPaths.clear();
   client.GET.mockResolvedValue({ data: { dag: { name: 'example' } } });
   client.POST.mockResolvedValue({ data: { dagRunId: 'created-run' } });
 });
@@ -128,6 +133,7 @@ describe('DAGActions', () => {
           fileName: 'example-file',
           dagRunId: 'created-run',
           remoteNode: 'edge',
+          project: '',
         })
       );
       expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
@@ -163,10 +169,79 @@ describe('DAGActions', () => {
         fileName: 'example-file',
         dagRunId: 'created-run',
         remoteNode: 'local',
+        project: '',
       })
     );
     expect(screen.getByLabelText('Location')).toHaveTextContent('/dags');
   });
+  // A dialog that opened on a placeholder would change its height when the
+  // workflow came in, and a centered dialog would jump.
+  it('opens the Start dialog once its workflow is read', async () => {
+    let answer: (value: unknown) => void = () => {};
+    client.GET.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    render(
+      <MemoryRouter>
+        <DAGActions
+          fileName="example-file"
+          dag={{ name: 'example' }}
+          displayMode="full"
+        />
+      </MemoryRouter>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    // Lets the lazy dialog load.
+    await act(() => import('../../dag-execution/StartDAGModal'));
+    expect(client.GET).toHaveBeenCalledWith(
+      '/dags/{fileName}',
+      expect.anything()
+    );
+    expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+
+    await act(async () => answer({ data: { dag: { name: 'example' } } }));
+    expect(
+      await screen.findByRole('button', { name: 'Submit start' })
+    ).toBeInTheDocument();
+  });
+
+  // The dialog of a workflow that declares dates shows the dates of its
+  // slot. It opens once they are read, so that they do not grow it.
+  it('opens the Start dialog once the dates of its slot are read', async () => {
+    let answer: (value: unknown) => void = () => {};
+    client.GET.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    loadingPaths.add('/dags/{fileName}/slot-preview');
+    const actions = () => (
+      <MemoryRouter>
+        <DAGActions
+          fileName="example-file"
+          dag={{ name: 'example' }}
+          displayMode="full"
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(actions());
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    // Lets the lazy dialog load.
+    await act(() => import('../../dag-execution/StartDAGModal'));
+    await act(async () =>
+      answer({ data: { dag: { name: 'example', dateNames: ['day'] } } })
+    );
+    expect(screen.queryByRole('button', { name: 'Submit start' })).toBeNull();
+
+    loadingPaths.delete('/dags/{fileName}/slot-preview');
+    rerender(actions());
+    expect(
+      await screen.findByRole('button', { name: 'Submit start' })
+    ).toBeInTheDocument();
+  });
+
   it('shows cancel for failed runs with pending auto retries', () => {
     render(
       <DAGActions
@@ -371,7 +446,7 @@ describe('DAGActions', () => {
     // The workflow bar shows the text on a wide bar only (container query):
     // the name stays for the screen reader, and the dialog opens as with the
     // text button.
-    it('shows the Start text on a wide bar only, with its name', () => {
+    it('shows the Start text on a wide bar only, with its name', async () => {
       render(
         <MemoryRouter>
           <DAGActions
@@ -392,11 +467,11 @@ describe('DAGActions', () => {
       );
       fireEvent.click(start);
       expect(
-        screen.getByRole('button', { name: 'Submit start' })
+        await screen.findByRole('button', { name: 'Submit start' })
       ).toBeVisible();
     });
 
-    it('opens the start dialog on request in the copy that has Start only', () => {
+    it('opens the start dialog on request in the copy that has Start only', async () => {
       render(
         <MemoryRouter>
           <DAGContext.Provider value={{ autoOpenStartModal: true } as never}>
@@ -419,7 +494,7 @@ describe('DAGActions', () => {
       );
 
       expect(
-        screen.getAllByRole('button', { name: 'Submit start' })
+        await screen.findAllByRole('button', { name: 'Submit start' })
       ).toHaveLength(1);
     });
   });

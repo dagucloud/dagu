@@ -14,6 +14,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
@@ -1662,6 +1663,39 @@ describe('DAGSpec draft recovery', () => {
     expect(
       screen.queryByRole('status', { name: 'Unsaved draft' })
     ).not.toBeInTheDocument();
+  });
+
+  // Two projects may each have a workflow of the same file name.
+  it('offers only the draft of the selected project', async () => {
+    const draftText = savedSpec + '# infra draft\n';
+    localStorage.setItem(
+      draftKey,
+      JSON.stringify({ text: savedSpec + '# default draft\n', savedAt: 1 })
+    );
+    localStorage.setItem(
+      'dagu:draft:local:infra/example.yaml',
+      JSON.stringify({ text: draftText, savedAt: 1 })
+    );
+    render(
+      <ProjectContext.Provider
+        value={{
+          enabled: true,
+          projects: [],
+          loaded: true,
+          error: null,
+          project: 'infra',
+          selectProject: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        {specTree()}
+      </ProjectContext.Provider>
+    );
+    await settle();
+
+    const banner = screen.getByRole('status', { name: 'Unsaved draft' });
+    fireEvent.click(within(banner).getByRole('button', { name: 'Restore' }));
+    expect(screen.getByLabelText('DAG spec')).toHaveValue(draftText);
   });
 
   it('discards an unsaved draft', async () => {

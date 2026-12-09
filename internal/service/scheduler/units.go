@@ -54,6 +54,7 @@ type scope struct {
 	logDir                 string
 	artifactDir            string
 	baseConfig             string
+	baseConfigFallback     []string // The base config while baseConfig does not exist
 	workspaceBaseConfigDir string
 	slotSeed               string
 }
@@ -81,6 +82,7 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 		logDir:                 stores.Paths.LogDir,
 		artifactDir:            stores.Paths.ArtifactDir,
 		baseConfig:             baseConfig,
+		baseConfigFallback:     stores.BaseConfigFallback(),
 		workspaceBaseConfigDir: workspaceDir,
 		slotSeed:               p.SlotSeed,
 	}
@@ -89,30 +91,13 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // newUnit builds the unit of project p from deps. The unit leaves the
 // lock, health server, and service registration to s, and keeps s's clock
 // and OpenCode host. It replays no missed slot unless projectUnits gives
-// it the recovery window of a takeover. A dirless unit, for a project with
-// no DAG directory whose files only run in place, reads no DAG, runs no
-// restart scanner or folder watcher, and leaves the project's saved schedule state, restart
-// backoff, and backfills for a unit that does.
+// it the recovery window of a takeover. A dirless unit is built for a
+// project found with no DAG directory, whose DAGs are the files that run
+// in place as its; its entry reader reads those alone.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
-	if dirless {
-		deps.EntryReader = newNoEntries()
-		// A planner with no DAG would prune the watermarks and catch-up
-		// slots of the DAGs it cannot read and advance the last tick past
-		// the slots they missed, and the backfill dispatcher would cancel
-		// the pending slots of backfills whose DAG file it cannot find.
-		deps.SchedulerStateStore = noopStateStore{}
-		deps.BackfillStore = nil
-	}
 	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
 	if err != nil {
 		return nil, err
-	}
-	if dirless {
-		// With no DAG to restart, the scanner would only read run events
-		// and clear the project's saved restart backoff; with no DAG that
-		// watches a folder, the folder watcher has nothing to read.
-		unit.restartScanner = nil
-		unit.folderWatcher = nil
 	}
 	unit.dirless = dirless
 	unit.disableHealthServer = true
@@ -515,33 +500,6 @@ func (u *projectUnits) runInPlace(ctx context.Context, projects []project.Projec
 	}
 	return found
 }
-
-// noEntries is the entry reader of a unit whose project has no DAG
-// directory. It lists no DAG and reports no change.
-type noEntries struct {
-	stopped  chan struct{}
-	stopOnce sync.Once
-}
-
-func newNoEntries() *noEntries {
-	return &noEntries{stopped: make(chan struct{})}
-}
-
-func (r *noEntries) Init(context.Context) error { return nil }
-
-func (r *noEntries) Start(ctx context.Context) {
-	select {
-	case <-ctx.Done():
-	case <-r.stopped:
-	}
-}
-
-func (r *noEntries) Stop() { r.stopOnce.Do(func() { close(r.stopped) }) }
-
-func (r *noEntries) Entries() []DAGEntry { return nil }
-
-// Events returns a channel that never delivers.
-func (r *noEntries) Events() <-chan DAGChangeEvent { return nil }
 
 // notExist reports whether path is known not to exist.
 func notExist(path string) bool {

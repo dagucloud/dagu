@@ -123,6 +123,29 @@ func TestStreamTopicsByProject(t *testing.T) {
 	assert.Equal(t, int64(1), fetchCount(fetches, "b"))
 }
 
+// A wake of every scope refetches the topics of its type in each project
+// and in the default one.
+func TestWakeTopicTypeInEveryScope(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	server := newProjectServer(t, mux)
+	var readers []*bufio.Reader
+	for _, project := range []string{"", "a", "b"} {
+		query := url.Values{"topic": {"dag:etl"}}
+		if project != "" {
+			query.Set("project", project)
+		}
+		_, reader := openProjectStream(t, server, query)
+		assert.Contains(t, string(readTestMessage(t, reader).data), `"fetch":1`)
+		readers = append(readers, reader)
+	}
+
+	mux.WakeTopicTypeInEveryScope(TopicTypeDAG)
+	for _, reader := range readers {
+		assert.Contains(t, string(readTestMessage(t, reader).data), `"fetch":2`)
+	}
+}
+
 // A stream whose project cannot be served refuses each project topic with
 // the reason, and still serves the topics of server-wide state.
 func TestStreamRefusesUnservedProject(t *testing.T) {

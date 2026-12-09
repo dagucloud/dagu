@@ -1,0 +1,186 @@
+name: Desktop Window E2E
+
+# Tests the web UI in the engines of the Dagu Desktop window. The webkit job
+# runs the @webkit tests of ui/e2e in Playwright's WebKit, the engine of the
+# window on macOS and Linux. Its pages load over loopback HTTP, so it finds
+# engine differences only, not those of the window's protocol or bridge.
+# The probe job runs a test build of the app (desktop/src-tauri/src/probe)
+# on macOS and Linux: it opens the window itself on a dagu that it starts,
+# and runs a scenario through the protocol, the bridge, the streams, and
+# the downloads. Only the save dialog is stood in for.
+# The workflow runs on main and on demand, not on pull requests: a pull
+# request that touches the window can start it on its branch with
+# `gh workflow run desktop-window-e2e.yaml --ref <branch>`.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "ui/**"
+      - "desktop/**"
+      - "internal/service/frontend/**"
+      - "internal/cmn/desktop/**"
+      - "internal/cmd/**"
+      - "api/v1/**"
+      - ".github/workflows/desktop-window-e2e.yaml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run at a time for each branch, and a newer commit replaces the run
+  # still waiting.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GO_VERSION: "1.27.4"
+  NODE_VERSION: "20"
+  GO_LDFLAGS: -s -w
+
+jobs:
+  webkit:
+    name: WebKit
+    # Playwright does not support the ubuntu-26.04 image yet.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "pnpm"
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: ui
+        run: pnpm install --frozen-lockfile
+
+      # The runner image lacks some libraries that WebKit needs.
+      - name: Install Playwright WebKit
+        working-directory: ui
+        run: pnpm exec playwright install --with-deps webkit
+
+      # The build and the stacks are those of the E2E job of ci.yaml.
+      - name: Run browser E2E tests in WebKit
+        env:
+          CGO_ENABLED: "0"
+          CI: "true"
+          DAGU_LICENSE_PRIVKEY_B64: ${{ secrets.DAGU_LICENSE_PRIVKEY_B64 }}
+          DAGU_E2E_WEBKIT: "true"
+          # Each Playwright worker runs its tests on a Dagu stack of its own.
+          DAGU_E2E_WORKERS: "3"
+          PLAYWRIGHT_FULLY_PARALLEL: "true"
+        run: |
+          make test-e2e-build LDFLAGS="${GO_LDFLAGS}"
+          make test-e2e-run PLAYWRIGHT_TEST_ARGS=--project=webkit
+
+      # The report holds the screenshots, and the trace and video of each
+      # retry. ui/test-results stays out: the stacks keep a license there.
+      - name: Upload the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-webkit
+          path: ui/playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
+
+  probe:
+    name: Window probe on ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      # Windows joins once dagu admits runs inside the job of the runner,
+      # which D30 (#4674) brings; until then every run there is refused.
+      matrix:
+        include:
+          - name: macOS
+            runner: macos-latest
+          - name: Linux
+            runner: ubuntu-24.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Install the Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev xvfb
+
+      # The toolchain comes from desktop/rust-toolchain.toml.
+      - name: Install Rust
+        working-directory: desktop
+        run: rustup toolchain install
+
+      - name: Set up Go
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # No job saves a Go cache for macOS, so there is none to restore.
+      - name: Set up Go
+        if: runner.os == 'macOS'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "pnpm"
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - name: Build the web UI
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+          cp dist/* ../internal/service/frontend/assets/
+
+      - name: Build the probe
+        working-directory: desktop/src-tauri
+        run: cargo build --locked --features probe
+
+      # The probe starts the dagu beside it.
+      - name: Build dagu
+        run: CGO_ENABLED=0 go build -trimpath -ldflags="${GO_LDFLAGS}" -o desktop/src-tauri/target/debug/dagu ./cmd
+
+      # The probe records its fixture profile in the runner's Desktop folder.
+      # Linux shows the window on a virtual display, where the DMA-BUF
+      # renderer of WebKitGTK does not work, with a session bus, without
+      # which WebKitGTK waits for D-Bus calls to time out.
+      - name: Run the probe
+        working-directory: desktop/src-tauri/target/debug
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            WEBKIT_DISABLE_DMABUF_RENDERER=1 xvfb-run -a dbus-run-session -- ./dagu-desktop --probe
+          else
+            ./dagu-desktop --probe
+          fi

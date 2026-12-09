@@ -1319,6 +1319,44 @@ func TestMultiplexerPublishOnWakeEmitsMessageEvenWhenPayloadHashIsUnchanged(t *t
 	}, time.Second, 10*time.Millisecond)
 }
 
+// A wake of every scope sends a topic's payload only when it changed, even
+// for a topic that publishes on wake, which a wake of its scope sends
+// unchanged.
+func TestWakeTopicTypeInEveryScopePublishesChanges(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var revision atomic.Int32
+		mux.RegisterFetcher(TopicTypeQueues, func(context.Context, string) (any, error) {
+			return map[string]int32{"revision": revision.Load()}, nil
+		})
+		mux.SetRefreshMode(TopicTypeQueues, TopicRefreshModeOnDemand)
+		mux.SetPublishOnWake(TopicTypeQueues, true)
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"queues:"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.NotNil(t, result.session.popNext())
+
+		mux.WakeTopicTypeInEveryScope(TopicTypeQueues)
+		synctest.Wait()
+		assert.Nil(t, result.session.popNext(), "an unchanged payload is not sent")
+
+		revision.Add(1)
+		mux.WakeTopicTypeInEveryScope(TopicTypeQueues)
+		synctest.Wait()
+		assert.NotNil(t, result.session.popNext(), "a changed payload is sent")
+
+		mux.WakeTopicType("", TopicTypeQueues)
+		synctest.Wait()
+		assert.NotNil(t, result.session.popNext(), "a wake of the scope sends the unchanged payload")
+	})
+}
+
 func parseControlEvent(t *testing.T, body string) StreamControlEvent {
 	t.Helper()
 

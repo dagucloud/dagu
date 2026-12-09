@@ -31,7 +31,7 @@ func (a *API) queueNameForDAGRun(ctx context.Context, dagRun ir.DAGRunRef) (stri
 
 func mapAbortQueuedDAGRunAPIError(dagName, dagRunID string, err error) error {
 	switch {
-	case errors.Is(err, dagrun.ErrDAGRunIDNotFound), errors.Is(err, dagrun.ErrNoStatusData):
+	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
 		return &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       openapiv1.ErrorCodeNotFound,

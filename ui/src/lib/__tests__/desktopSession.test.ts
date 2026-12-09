@@ -8,11 +8,26 @@ const GENERATION = 'Dagu-Desktop-Generation';
 
 function stubBridge(): DesktopBridge {
   const bridge = {
-    openEventSource: vi.fn(() => ({}) as EventSource),
+    openEventSource: vi.fn(() => new EventTarget() as EventSource),
     openWebSocket: vi.fn(() => ({}) as WebSocket),
+    postStream: vi.fn(),
+    saveDownload: vi.fn(),
+    saveFile: vi.fn(),
   };
   vi.stubGlobal('daguDesktop', bridge);
   return bridge;
+}
+
+// jsdom does not reload, so the reload is read from a stand-in location.
+const realLocation = window.location;
+
+function stubReload() {
+  const reload = vi.fn();
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    value: { origin: realLocation.origin, reload },
+  });
+  return reload;
 }
 
 function meResponse(generation: string): Response {
@@ -49,6 +64,10 @@ describe('desktopSession', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: realLocation,
+    });
   });
 
   describe('in a desktop session', () => {
@@ -94,8 +113,11 @@ describe('desktopSession', () => {
       );
     });
 
-    it('reports a request of an older generation and keeps the page', async () => {
+    // A page without unsaved edits comes back by itself, once for the
+    // change, however many of its requests the server refuses at once.
+    it('reloads once when the server refuses the pinned generation', async () => {
       stubBridge();
+      const reload = stubReload();
       const { session, auth } = await loadModules();
       const listener = vi.fn();
       session.addDesktopSessionChangeListener(listener);
@@ -103,11 +125,47 @@ describe('desktopSession', () => {
       auth.addAuthSessionListener(sessionEvents);
 
       auth.handleAuthResponse(sessionChangedResponse());
-      await vi.waitFor(() =>
-        expect(session.isDesktopSessionChanged()).toBe(true)
-      );
+      auth.handleAuthResponse(sessionChangedResponse());
+      await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+      // Let the second refusal be read too.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(session.isDesktopSessionChanged()).toBe(true);
       expect(listener).toHaveBeenCalledTimes(1);
       expect(sessionEvents).not.toHaveBeenCalled();
+    });
+
+    // A stream refused for an older generation fails like a lost one, so a
+    // failed stream makes the page ask whether its generation still holds.
+    it('checks the generation when an event stream fails', async () => {
+      stubBridge();
+      const reload = stubReload();
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(meResponse('g1'))
+        .mockResolvedValueOnce(meResponse('g1'))
+        .mockResolvedValueOnce(sessionChangedResponse());
+      vi.stubGlobal('fetch', fetchMock);
+      const { session } = await loadModules();
+      await session.startDesktopSession('/api/v1');
+      const stream = session.openEventSource(
+        new URL('/api/v1/events/stream', realLocation.origin)
+      ) as unknown as EventTarget;
+
+      // The server still serves the pinned generation: the page stays.
+      stream.dispatchEvent(new Event('error'));
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      const [url, init] = fetchMock.mock.calls[1]!;
+      expect(url).toBe('/api/v1/auth/me');
+      expect(new Headers(init.headers).get(GENERATION)).toBe('g1');
+      // Let the check end before the stream fails again.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(reload).not.toHaveBeenCalled();
+
+      stream.dispatchEvent(new Event('error'));
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+      expect(fetchMock).toHaveBeenCalledTimes(3);
     });
   });
 

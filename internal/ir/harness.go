@@ -268,21 +268,24 @@ func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConf
 
 // harnessConflictOptions lists, for each CLI with an adapter, the options
 // that change the CLI's provider, base URL, credential, or server, which a
-// model connection decides (Spec 093 "Keys").
+// model connection decides (Spec 093 "Keys"). The settings files that
+// setting-sources loads can set each of them.
 var harnessConflictOptions = map[string][]string{
-	"claude":   {"settings"},
-	"codex":    {"config", "profile", "oss", "local-provider"},
+	"claude":   {"settings", "setting-sources"},
+	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env"},
 	"opencode": {"attach", "managed"},
-	"pi":       {"api-key"},
+	"pi":       {"api-key", "approve", "extension"},
 }
 
 // HarnessConflictingOptions returns the sorted keys of attempt, an attempt
-// of provider on a model connection, that conflict with the connection. An
-// option set to false changes nothing.
+// of provider on a model connection, that conflict with the connection. A
+// key names the option that the CLI reads from its flag, up to an "=" that
+// the flag would carry. An option set to false changes nothing.
 func HarnessConflictingOptions(provider string, attempt map[string]any) []string {
 	var keys []string
 	for key, value := range attempt {
-		option := strings.ReplaceAll(key, "_", "-")
+		name, _, _ := strings.Cut(key, "=")
+		option := strings.ReplaceAll(name, "_", "-")
 		if slices.Contains(harnessConflictOptions[provider], option) && value != false {
 			keys = append(keys, key)
 		}

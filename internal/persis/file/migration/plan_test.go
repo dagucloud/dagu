@@ -296,7 +296,12 @@ func TestRunWaitsForRuns(t *testing.T) {
 		runs  func(func(context.Context) ([]string, error)) Runs
 		phase Phase
 	}{
-		{name: "StopRuns", runs: StopRuns, phase: phaseStoppingRuns},
+		{name: "StopRuns", runs: func(live func(context.Context) ([]string, error)) Runs {
+			return StopRuns(func(ctx context.Context) ([]string, []string, error) {
+				runs, err := live(ctx)
+				return runs, nil, err
+			})
+		}, phase: phaseStoppingRuns},
 		{name: "AwaitRuns", runs: AwaitRuns, phase: phaseWaitingForRuns},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

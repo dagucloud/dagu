@@ -130,6 +130,11 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
+	// queuesMaxInterval bounds how stale a queue list gets while projects are
+	// on. A queue defined in config.yaml lists the runs of other projects,
+	// whose run events, such as a worker starting a run that holds a slot,
+	// wake only their own project's topics.
+	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
 	// come before the topic of a run that was just started exists. A run
@@ -810,11 +815,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		store notification.Store,
 		dags *persis.DAGRepository,
 		runs *persis.DAGRunRepository,
+		projectName string,
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
+			notificationservice.WithProject(projectName),
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
@@ -823,7 +830,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
@@ -831,12 +838,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
 			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
+			incidentservice.WithProject(projectName),
 		)
 	}
 
 	var notificationSvc *notificationservice.Service
 	if stores.Notification != nil && notificationsAvailable {
-		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository)
+		notificationSvc = newNotificationService(stores.Notification, dr, dagRunRepository, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithNotificationService(notificationSvc))
 	} else if stores.Notification != nil {
 		slog.Default().Warn("Notification delivery is unavailable because the event or state store is disabled")
@@ -844,7 +852,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident)
+		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -906,6 +914,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
+			ProjectsEnabled:       cfg.ProjectsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1843,13 +1852,18 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
 }
 
-// newAppStream watches the default project's state where its stores keep it.
+// newAppStream watches the default project's state where its stores keep it,
+// and, while projects are on, the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	return sse.NewAppStreamService(sse.AppStreamConfig{Paths: cfg.Paths, Project: paths})
+	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
+	if cfg.ProjectsEnabled {
+		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
+	}
+	return sse.NewAppStreamService(streamCfg)
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -1929,11 +1943,21 @@ func (srv *Server) startAppStreamInvalidationBridge(ctx context.Context) {
 // bridgeAppEvents wakes, until ctx ends, the topics that the file changes
 // of the default project's directories reach: the default project's, and
 // those of the watched projects that a migration made from a v2 workspace,
-// whose files may stay there. subscribe subscribes to the changes; after a
-// burst that drops the subscription, every file-backed topic reads again.
+// whose files may stay there. A change of the queues every project shares
+// reaches the queue topics of every project. subscribe subscribes to the
+// changes; after a burst that drops the subscription, every file-backed
+// topic reads again.
 func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.Context) (<-chan sse.AppEvent, func())) {
 	events, unsubscribe := subscribe(ctx)
 	go followAppEvents(ctx, subscribe, events, unsubscribe, func(event sse.AppEvent) {
+		if event.Type == sse.AppEventTypeSharedQueue {
+			srv.wakeSharedQueueTopics()
+			return
+		}
+		if event.Type == sse.AppEventTypeReset && srv.projectStreams != nil {
+			// The changes a reset stands for may include the shared queues'.
+			srv.wakeSharedQueueTopics()
+		}
 		srv.wakeMultiplexedTopicsForAppEvent("", event)
 		if srv.projectStreams != nil && wakesInPlaceProjects(event.Type) {
 			for _, scope := range srv.projectStreams.inPlaceScopes() {
@@ -1941,6 +1965,17 @@ func (srv *Server) bridgeAppEvents(ctx context.Context, subscribe func(context.C
 			}
 		}
 	})
+}
+
+// wakeSharedQueueTopics wakes the queue topics of every project for a change
+// of a queue that every project shares, since each project's queue pages
+// show it.
+func (srv *Server) wakeSharedQueueTopics() {
+	if srv.sseMultiplexer == nil {
+		return
+	}
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueues)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeQueueItems)
 }
 
 // wakeMultiplexedTopicsForAppEvent wakes the topics of scope that a file
@@ -1961,7 +1996,7 @@ func (srv *Server) wakeMultiplexedTopicsForAppEvent(scope string, event sse.AppE
 		mux.WakeTopicType(scope, sse.TopicTypeDAGsList)
 		mux.WakeTopicType(scope, sse.TopicTypeDAG)
 		mux.WakeTopicType(scope, sse.TopicTypeServiceDAGs)
-	case sse.AppEventTypeQueue:
+	case sse.AppEventTypeQueue, sse.AppEventTypeSharedQueue:
 		mux.WakeTopicType(scope, sse.TopicTypeQueues)
 		if event.QueueName != "" {
 			mux.WakeTopic(scope, sse.TopicTypeQueueItems, event.QueueName)
@@ -2162,6 +2197,9 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
+		if srv.config != nil && srv.config.ProjectsEnabled {
+			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
+		}
 	}
 }
 

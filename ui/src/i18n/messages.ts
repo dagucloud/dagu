@@ -52,6 +52,20 @@ export const messages = {
     'common.deleteWorkspace': 'Delete Workspace',
     'common.deleteWorkspaceConfirm':
       'Are you sure you want to delete this workspace? This action cannot be undone.',
+    'common.project': 'Project',
+    'common.projectsFailed': 'Projects failed to load: {message}',
+    'common.noProjects':
+      'You have no role in any project. Ask an administrator for one.',
+    'common.projectNotFound':
+      'Project "{project}" does not exist, or you have no role in it.',
+    'common.serverWideRole': 'Server-wide role',
+    'common.serverWideRoleHint': 'Applies to every project.',
+    'common.noServerWideRole': 'None, project roles only',
+    'common.projectRoles': 'Project roles',
+    'common.noProjectRoles': 'No role in a single project.',
+    'common.needRole':
+      'Choose a server-wide role or a role in at least one project.',
+    'common.runsInOtherProjects': 'Runs in other projects: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Go to previous page',
     'common.goToNextPage': 'Go to next page',
@@ -108,6 +122,9 @@ export const messages = {
     'navigation.access': 'Access',
     'navigation.users': 'Users',
     'navigation.apiKeys': 'API Keys',
+    'navigation.projects': 'Projects',
+    'navigation.migrationReport': 'Migration report',
+    'navigation.library': 'Library',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Remote node',
     'navigation.remoteNodes': 'Remote Nodes',
@@ -142,9 +159,11 @@ export const messages = {
     'home.remoteNodesDescription': 'Configure distributed execution targets.',
     'home.terminalDescription': 'Open a server-side shell.',
     'home.licenseDescription':
-      'License, Dagu Console connection, and monitoring.',
+      'License, Dagu Cloud connection, monitoring, and remote MCP.',
     'administration.security': 'Security',
     'administration.usersDescription': 'Manage accounts and roles.',
+    'administration.projectsDescription':
+      'Create and delete projects, and change their display names.',
     'administration.apiKeysDescription': 'Issue access tokens for automation.',
     'administration.profilesDescription':
       'Manage environment profiles and DAG secret refs.',
@@ -236,6 +255,17 @@ export const messages = {
     'common.newWorkspace': '新建工作区',
     'common.deleteWorkspace': '删除工作区',
     'common.deleteWorkspaceConfirm': '确定要删除此工作区吗？此操作无法撤销。',
+    'common.project': '项目',
+    'common.projectsFailed': '项目加载失败：{message}',
+    'common.noProjects': '您在任何项目中都没有角色。请向管理员申请。',
+    'common.projectNotFound': '项目“{project}”不存在，或您在其中没有角色。',
+    'common.serverWideRole': '服务器级角色',
+    'common.serverWideRoleHint': '适用于所有项目。',
+    'common.noServerWideRole': '无，仅项目角色',
+    'common.projectRoles': '项目角色',
+    'common.noProjectRoles': '没有单个项目中的角色。',
+    'common.needRole': '请选择服务器级角色，或至少一个项目中的角色。',
+    'common.runsInOtherProjects': '其他项目中的运行：{count}',
     'common.pagination': '分页',
     'common.goToPreviousPage': '转到上一页',
     'common.goToNextPage': '转到下一页',
@@ -290,6 +320,9 @@ export const messages = {
     'navigation.access': '访问控制',
     'navigation.users': '用户',
     'navigation.apiKeys': 'API 密钥',
+    'navigation.projects': '项目',
+    'navigation.migrationReport': '迁移报告',
+    'navigation.library': '工作流库',
     'navigation.infrastructure': '基础设施',
     'navigation.remoteNode': '远程节点',
     'navigation.remoteNodes': '远程节点',
@@ -320,9 +353,10 @@ export const messages = {
     'home.administrationDescription': '打开访问和基础设施设置。',
     'home.remoteNodesDescription': '配置分布式执行目标。',
     'home.terminalDescription': '打开服务器端 Shell。',
-    'home.licenseDescription': '许可证、Dagu Console 连接和监控。',
+    'home.licenseDescription': '许可证、Dagu Cloud 连接、监控和远程 MCP。',
     'administration.security': '安全',
     'administration.usersDescription': '管理账户和角色。',
+    'administration.projectsDescription': '创建和删除项目，并更改其显示名称。',
     'administration.apiKeysDescription': '为自动化签发访问令牌。',
     'administration.profilesDescription': '管理环境配置和 DAG 密钥引用。',
     'integrations.connectionsDescription':
@@ -413,6 +447,20 @@ export const messages = {
     'common.deleteWorkspace': 'ワークスペースを削除',
     'common.deleteWorkspaceConfirm':
       'このワークスペースを削除しますか？この操作は取り消せません。',
+    'common.project': 'プロジェクト',
+    'common.projectsFailed': 'プロジェクトを読み込めませんでした: {message}',
+    'common.noProjects':
+      'どのプロジェクトにもロールがありません。管理者に依頼してください。',
+    'common.projectNotFound':
+      'プロジェクト「{project}」は存在しないか、そこでのロールがありません。',
+    'common.serverWideRole': 'サーバー全体のロール',
+    'common.serverWideRoleHint': 'すべてのプロジェクトに適用されます。',
+    'common.noServerWideRole': 'なし（プロジェクトのロールのみ）',
+    'common.projectRoles': 'プロジェクトのロール',
+    'common.noProjectRoles': '個別のプロジェクトでのロールはありません。',
+    'common.needRole':
+      'サーバー全体のロールか、少なくとも1つのプロジェクトでのロールを選んでください。',
+    'common.runsInOtherProjects': 'ほかのプロジェクトの実行: {count}',
     'common.pagination': 'ページネーション',
     'common.goToPreviousPage': '前のページへ移動',
     'common.goToNextPage': '次のページへ移動',
@@ -469,6 +517,9 @@ export const messages = {
     'navigation.access': 'アクセス',
     'navigation.users': 'ユーザー',
     'navigation.apiKeys': 'API キー',
+    'navigation.projects': 'プロジェクト',
+    'navigation.migrationReport': '移行レポート',
+    'navigation.library': 'ライブラリ',
     'navigation.infrastructure': 'インフラストラクチャ',
     'navigation.remoteNode': 'リモートノード',
     'navigation.remoteNodes': 'リモートノード',
@@ -500,9 +551,12 @@ export const messages = {
     'home.administrationDescription': 'アクセスとインフラ設定を開きます。',
     'home.remoteNodesDescription': '分散実行先を設定します。',
     'home.terminalDescription': 'サーバー側のシェルを開きます。',
-    'home.licenseDescription': 'ライセンス、Dagu Console との接続、監視。',
+    'home.licenseDescription':
+      'ライセンス、Dagu Cloud との接続、監視、リモート MCP。',
     'administration.security': 'セキュリティ',
     'administration.usersDescription': 'アカウントとロールを管理します。',
+    'administration.projectsDescription':
+      'プロジェクトを作成・削除し、表示名を変更します。',
     'administration.apiKeysDescription':
       '自動化用のアクセストークンを発行します。',
     'administration.profilesDescription':
@@ -596,6 +650,20 @@ export const messages = {
     'common.deleteWorkspace': 'Arbeitsbereich löschen',
     'common.deleteWorkspaceConfirm':
       'Diesen Arbeitsbereich wirklich löschen? Das lässt sich nicht rückgängig machen.',
+    'common.project': 'Projekt',
+    'common.projectsFailed': 'Projekte konnten nicht geladen werden: {message}',
+    'common.noProjects':
+      'Sie haben in keinem Projekt eine Rolle. Bitten Sie einen Administrator darum.',
+    'common.projectNotFound':
+      'Das Projekt „{project}“ existiert nicht, oder Sie haben darin keine Rolle.',
+    'common.serverWideRole': 'Serverweite Rolle',
+    'common.serverWideRoleHint': 'Gilt für jedes Projekt.',
+    'common.noServerWideRole': 'Keine, nur Projektrollen',
+    'common.projectRoles': 'Projektrollen',
+    'common.noProjectRoles': 'Keine Rolle in einem einzelnen Projekt.',
+    'common.needRole':
+      'Wählen Sie eine serverweite Rolle oder eine Rolle in mindestens einem Projekt.',
+    'common.runsInOtherProjects': 'Läufe in anderen Projekten: {count}',
     'common.pagination': 'Seitenauswahl',
     'common.goToPreviousPage': 'Zur vorherigen Seite',
     'common.goToNextPage': 'Zur nächsten Seite',
@@ -653,6 +721,9 @@ export const messages = {
     'navigation.access': 'Zugriff',
     'navigation.users': 'Benutzer',
     'navigation.apiKeys': 'API-Schlüssel',
+    'navigation.projects': 'Projekte',
+    'navigation.migrationReport': 'Migrationsbericht',
+    'navigation.library': 'Bibliothek',
     'navigation.infrastructure': 'Infrastruktur',
     'navigation.remoteNode': 'Entfernter Knoten',
     'navigation.remoteNodes': 'Entfernte Knoten',
@@ -688,9 +759,11 @@ export const messages = {
     'home.remoteNodesDescription': 'Ziele für verteilte Ausführung einrichten.',
     'home.terminalDescription': 'Shell auf dem Server öffnen.',
     'home.licenseDescription':
-      'Lizenz, Verbindung zur Dagu Console und Überwachung.',
+      'Lizenz, Verbindung zu Dagu Cloud, Überwachung und Remote-MCP.',
     'administration.security': 'Sicherheit',
     'administration.usersDescription': 'Konten und Rollen verwalten.',
+    'administration.projectsDescription':
+      'Projekte anlegen und löschen und ihre Anzeigenamen ändern.',
     'administration.apiKeysDescription':
       'Zugriffstoken für Automatisierung ausstellen.',
     'administration.profilesDescription':
@@ -784,6 +857,22 @@ export const messages = {
     'common.deleteWorkspace': 'Supprimer l’espace de travail',
     'common.deleteWorkspaceConfirm':
       'Voulez-vous vraiment supprimer cet espace de travail\u00a0? Cette action est irréversible.',
+    'common.project': 'Projet',
+    'common.projectsFailed':
+      'Impossible de charger les projets\u00a0: {message}',
+    'common.noProjects':
+      'Vous n’avez de rôle dans aucun projet. Demandez-en un à un administrateur.',
+    'common.projectNotFound':
+      'Le projet «\u00a0{project}\u00a0» n’existe pas, ou vous n’y avez aucun rôle.',
+    'common.serverWideRole': 'Rôle sur tout le serveur',
+    'common.serverWideRoleHint': 'S’applique à chaque projet.',
+    'common.noServerWideRole': 'Aucun, rôles de projet seulement',
+    'common.projectRoles': 'Rôles de projet',
+    'common.noProjectRoles': 'Aucun rôle dans un projet en particulier.',
+    'common.needRole':
+      'Choisissez un rôle sur tout le serveur ou un rôle dans au moins un projet.',
+    'common.runsInOtherProjects':
+      'Exécutions dans d’autres projets\u00a0: {count}',
     'common.pagination': 'pagination',
     'common.goToPreviousPage': 'Aller à la page précédente',
     'common.goToNextPage': 'Aller à la page suivante',
@@ -841,6 +930,9 @@ export const messages = {
     'navigation.access': 'Accès',
     'navigation.users': 'Utilisateurs',
     'navigation.apiKeys': 'Clés d’API',
+    'navigation.projects': 'Projets',
+    'navigation.migrationReport': 'Rapport de migration',
+    'navigation.library': 'Bibliothèque',
     'navigation.infrastructure': 'Infrastructure',
     'navigation.remoteNode': 'Nœud distant',
     'navigation.remoteNodes': 'Nœuds distants',
@@ -882,9 +974,11 @@ export const messages = {
       'Configurer les cibles d’exécution distribuée.',
     'home.terminalDescription': 'Ouvrir un shell sur le serveur.',
     'home.licenseDescription':
-      'Licence, connexion à Dagu Console et supervision.',
+      'Licence, connexion à Dagu Cloud, supervision et MCP distant.',
     'administration.security': 'Sécurité',
     'administration.usersDescription': 'Gérer les comptes et les rôles.',
+    'administration.projectsDescription':
+      'Créer et supprimer des projets, et modifier leur nom d’affichage.',
     'administration.apiKeysDescription':
       'Émettre des jetons d’accès pour l’automatisation.',
     'administration.profilesDescription':

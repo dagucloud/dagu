@@ -169,8 +169,9 @@ All methods keep the data folder.
 
 - Windows: the uninstaller stops Dagu and removes the logon task and the
   per-user copies. An installer that replaces the app in place runs the old
-  uninstaller with an explicit replacement argument, which keeps the
-  service for the new app's handoff.
+  uninstaller with `DAGU_DESKTOP_REPLACING=1` in its environment, since
+  the NSIS template builds that command line, and the old uninstaller then
+  keeps the service for the new app's handoff.
 - Linux: package removal stops the service (see Linux packages); the
   AppImage has "Remove Dagu Desktop" in Settings.
 - macOS: Settings has "Remove Background Service". An app deleted without
@@ -186,7 +187,7 @@ All methods keep the data folder.
 | Scheduler on standby | The UI works; the tray names the active scheduler when known. |
 | Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
-| Local transport unavailable | The window offers Open in Browser and says why. |
+| Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
 | Update fails or has a bad signature | The tray says so; a bad update is discarded. |
@@ -228,7 +229,7 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
 | --- | --- | --- |
 | macOS 13+ | `SMAppService.agent` of a separate signed service bundle (below), `RunAtLoad`, `KeepAlive` on failure | launchd |
 | Linux with systemd | user unit (`dagu-desktop.service` for packages, `dagu-desktop-appimage.service` for the AppImage), `KillMode=process`, `Restart=on-failure` | systemd |
-| Windows | Task Scheduler task for the current user: logon trigger plus a five-minute repetition, `IgnoreNew`, no time limit | the repetition trigger |
+| Windows | Task Scheduler task for the current user: logon trigger plus a one-minute repetition, `IgnoreNew`, no time limit | the task's process, which waits on the host; the repetition trigger if that process dies |
 | Linux without systemd (AppImage only) | none: Dagu runs only while the app is open, and the tray says so | not applicable |
 
 - **macOS:** the service is `Dagu Desktop Service.app`, a signed bundle
@@ -245,15 +246,28 @@ or `%LOCALAPPDATA%\Dagu Desktop`.
   lifeline and waits for `start-all`; runs in the unit's cgroup are never
   signaled. The packages require a systemd user manager.
 - **Windows:** the host is a windowless GUI-subsystem executable. When the
-  task's job refuses breakaway, the host relaunches itself with Explorer
-  as its parent process, outside any job, and exits, which ends the
-  task's instance. It waits a bounded time for Explorer's shell window
-  first; if none appears it exits too, and the next repetition tries
-  again. A repetition that finds the host running exits. The host starts
+  task's job refuses breakaway, the task's process relaunches the host
+  with Explorer as its parent process, outside any job, and stays to wait
+  on it; a task's process that finds a host running waits on that host.
+  When the host exits, the task's process starts it again at once, or
+  after a delay that doubles, from 1 second up to 1 minute, while the host
+  keeps exiting within a minute of the wait. It reads `activeVersion` before each
+  start and leaves once that no longer names its copy, so an uninstall or
+  a handoff, which change `activeVersion` before they end the hosts, does
+  not bring the host back. Ending the host from Task Manager starts it
+  again; the app's stop stops the service. The relaunch waits a bounded
+  time for Explorer's shell window first; if none appears the task's
+  process exits, as it does when it dies, and the task starts it again at
+  the next repetition, every minute while the user is signed in.
+  Registering the task again first ends the task's process, since a
+  replaced task keeps its running instance and `IgnoreNew` would skip the
+  start that follows. The host starts
   `start-all` with `CREATE_BREAKAWAY_FROM_JOB`, and runs start the same
   way, so ending the task cannot kill them. `start-all` admits work only
-  when `IsProcessInJob` reports no job at all, else it reports "Run
-  isolation unavailable".
+  outside every job, or inside one that lets its processes start others
+  outside it (`JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK`), as the job that
+  some Windows 11 sessions place every process of the user in does; else
+  it reports "Run isolation unavailable".
 
 #### macOS service check
 
@@ -297,8 +311,8 @@ a failure; real approvals are checked on the signed alpha.
 
 #### Windows service check
 
-The task (logon trigger with a five-minute repetition, `IgnoreNew`, no
-time limit) was run on demand on GitHub-hosted Windows Server 2022,
+The task (logon trigger with a repetition, `IgnoreNew`, no time limit)
+was run on demand on GitHub-hosted Windows Server 2022,
 Server 2025 and Windows 11 25H2 arm64. A runner cannot log in again, so
 the task ran as the runner's administrator; before D30, a check by hand
 covers a real logon of a standard user and Windows 10.
@@ -311,6 +325,9 @@ covers a real logon of a standard user and Windows 10.
   job and survived ending the task. The desktop's `ShellExecute` failed
   on Windows 11 arm64, and on Server 2025 it started the process in a job.
 - **Registration:** a standard user can register the task for itself.
+- **Re-registration:** on Windows 11, `schtasks /Create /F` kept the
+  task's running instance, and `schtasks /End` succeeded whether or not
+  an instance ran.
 
 ### Admission and stop
 
@@ -422,13 +439,20 @@ token to a server it has not identified through the OS.
   adapter. The app's core forwards each request over the verified socket;
   nothing listens on the network for the window, so no other process can
   take its origin.
-- **Streams:** server-sent events, the terminal and any other response the
-  page reads as a stream, such as node test results, go through an adapter
-  over Tauri IPC that relays the socket stream. Downloads, such as the
-  step-log archive, also leave the custom protocol: the core streams them
-  from the socket to the file the user picks. The custom protocol cannot
-  stream: it answers with the whole response, and on macOS and Linux it
-  hands a redirect to the page unfollowed. The core closes a stream when
+- **Streams:** server-sent events, the terminal and node test results,
+  the one streamed response to a request with a body, go through an
+  adapter over Tauri IPC that relays the socket stream. The core sends
+  such a request only to the node test routes, and reads the next chunk
+  from the socket only when the page asks for one, so it reads at most a
+  chunk ahead of a slow page. Downloads also leave the custom protocol:
+  for a download route, such as the step-log archive, the core sends the
+  `GET` and streams the response to the file the user picks in a native
+  dialog; a file that the page builds, such as a graph export, reaches the
+  core as bytes. The WebView itself saves no download reliably: on macOS
+  it cancels a `blob:` download, on Linux it ignores one, and on Windows
+  it saves without asking where. The custom protocol cannot stream: it
+  answers with the whole response, and on macOS and Linux it hands a
+  redirect to the page unfollowed. The core closes a stream when
   the page closes or aborts it, when the page starts loading, and when its
   window closes; Tauri reports no error for messages to a closed page, so
   a page that goes away does not end its streams by itself.
@@ -450,9 +474,11 @@ token to a server it has not identified through the OS.
   browser.
 - **Session change:** the server keeps a generation counter for the
   desktop user and rejects requests from an older generation with a
-  distinct `401`; the window then shows "Dagu restarted. Reload to
-  continue." and keeps the page.
-- **Policy:** pages may call only the adapter's commands; the Content
+  distinct `401`; the window then reloads the page, or, while the page
+  holds unsaved edits, shows "Dagu restarted. Reload to continue." and
+  keeps it.
+- **Policy:** pages may call only the commands of the adapter and of
+  downloads; the Content
   Security Policy limits every fetch to the window's own origin on that
   platform; external links
   open in the default browser after a native confirmation that names the
@@ -565,18 +591,25 @@ instruction.
   active version's copy, host and `dagu` together. Only the handoff changes
   it, so a restart before the handoff starts the previous Dagu.
 - **macOS:** the app copies the new service bundle and hands over
-  (unregister the old agent, register the new one). The app bundle itself
+  (unregister the old agent, register the new one), then removes the old
+  copy; when the new one fails to register, the old one is registered
+  again. The app bundle itself
   is replaced by an atomic exchange; where that is unavailable or the
   folder is not writable, the tray offers the DMG instead.
 - **Windows:** host and `dagu.exe` run from
   `%LOCALAPPDATA%\Dagu Desktop\versions\<version>`, so the installer
-  replaces files nothing holds open. The handoff disables the task, drains
-  the host, points the task at the new copy and enables it, recording each
-  phase.
+  replaces files nothing holds open. The new app, when it starts, copies
+  itself to its version's folder, makes that version active, ends the
+  hosts of the other copies, whose task's process then starts none again,
+  and registers the task for its copy, which starts the new host. Runs
+  started from an old copy keep running, and the app removes a copy once
+  nothing runs from it. `activeVersion` records the handoff: a start that
+  stops part way is finished by the next one.
 - **AppImage:** each version's image lives in its own folder, and a stable
   link names the active one; the unit and launcher entries run the link.
-  The handoff switches the link, so a new image that cannot run leaves the
-  previous one in use.
+  The handoff switches the link and restarts the unit, which ends only the
+  host, then removes the old copy; when the restart fails, the link goes
+  back to the previous image.
 - **Packages:** the package manager replaces the files, and the package
   scripts restart the unit in each running user manager.
 - **State compatibility:** the live handoff, with old runs still writing,
@@ -590,6 +623,32 @@ instruction.
   pinned updater key that names the version, the channels and each
   target's payload hash. The app installs only a payload whose manifest
   matches the feed, its channel and its target, with a newer version.
+- **Feed:** each channel's head is the release tagged `desktop-<channel>`
+  on GitHub Releases, holding `latest.json` and `latest.json.sig`. The
+  manifest is the Tauri updater's static `latest.json` with `channels` and
+  a `sha256` in each entry of `platforms`, keyed by the updater's target
+  (`windows-x86_64`, `darwin-aarch64`, `linux-x86_64`). The signature is
+  made with the updater key and encoded as the updater encodes a payload's
+  signature, so `tauri signer sign` makes both. A payload's signature
+  must bind its version (`--app-version`); the app refuses a payload
+  signed without one. Release builds pin the
+  public key and the channel at build time (`DAGU_DESKTOP_UPDATER_KEY`,
+  `DAGU_DESKTOP_CHANNEL`, `stable` by default); a build without the key
+  does not update itself and its Check for Updates opens the releases
+  page.
+- **Download:** the app checks at start, daily and on Check for Updates.
+  It downloads the payload in the background, checks the payload's
+  signature, which binds the version, and its SHA-256 against the
+  manifest, and keeps it in the Desktop folder for Restart to Update,
+  which checks its hash again before installing it. Checks go on while an
+  update waits, and a newer one replaces it. Quitting the app without
+  installing drops the payload; the next check downloads it again. A
+  failed check shows in the tray until a check succeeds.
+- **Readiness:** when Dagu is not ready a minute after the app handed the
+  service over, the tray says so. Unless the service reported a migration
+  since the handoff, which the previous release cannot read, the menu
+  offers that release (`Get Dagu <version>…`, its release page). A
+  migration that waits for runs is not a failure.
 
 ### Linux packages and repositories
 
@@ -607,8 +666,10 @@ instruction.
   processes do not count. If one remains, removal fails and names the
   user. The marker is cleared when the package manager finishes either
   way. Upgrades never touch it.
-- The release publishes signed apt and yum repositories with `stable` and
-  `preview` components.
+- The release publishes the packages to the apt and yum repositories at
+  https://pkg.dagu.sh, beside the `dagu` server package and signed with
+  the same key, once the desktop job attached them. A stable release goes
+  to the `stable` component and a prerelease to `preview`.
 
 ### Packaging, build and release
 
@@ -628,7 +689,12 @@ instruction.
 - A `desktop` job in `release.yaml` runs after `goreleaser`, wraps the
   published binaries, signs with the existing secrets plus the Tauri
   updater key, and moves each channel head only after every payload is
-  uploaded, never backwards.
+  uploaded, never backwards. A stable release heads `stable` and
+  `preview`; a prerelease heads `preview` and is built for that channel.
+- Release assets: `dagu-desktop_<version>_darwin_universal.dmg` and
+  `.app.tar.gz` (the macOS updater payload),
+  `dagu-desktop_<version>_windows_<amd64|arm64>-setup.exe`, and
+  `dagu-desktop_<version>_linux_amd64` `.AppImage`, `.deb` and `.rpm`.
 - Source lives in `desktop/` (`src-tauri/`, `packaging/`, `splash/`). The
   binary is named `dagu-desktop` to avoid a clash with `dagu` on
   case-insensitive file systems.
@@ -733,6 +799,15 @@ instruction.
   the better trade.
 - **Installing the machine-wide Windows service from the app.** Needs admin
   rights on every install and update; that case stays with Inno Setup.
+- **A LocalSystem launcher that starts the Windows host as the user through
+  an S4U logon,** to run from boot and while signed out. It needs admin
+  rights, and an S4U logon has no access to the network or to encrypted
+  files, so runs would lose shares, Credential Manager and DPAPI.
+- **The same launcher with the user's password stored.** Runs keep the
+  network and the profile but not the desktop or mapped drive letters,
+  which belong to the logon session, and once the password changes the
+  launcher cannot log on again until it is entered again. A later "keep running while signed
+  out" option would take this form, with runs using UNC paths.
 - **No-login local mode** (`auth.mode: none` on loopback). Any local user or
   process could drive Dagu, and roles and the audit log lose their meaning.
 - **Wails v3 or Electron.** Wails was not clearly stable and would need
@@ -740,6 +815,5 @@ instruction.
 
 ## Open questions
 
-- Where the apt and yum repositories and the updater feed are hosted.
 - Whether Linux offers "Keep Dagu running after logout" through
   `loginctl enable-linger`.

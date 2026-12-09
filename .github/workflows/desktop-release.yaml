@@ -1,0 +1,495 @@
+name: Desktop release
+
+# Builds Dagu Desktop for a release that GoReleaser published, around the
+# dagu binaries that release carries, attaches the installers to it, and
+# moves the updater feed (RFC 033 §Updates, §Packaging, build and release).
+# The release workflow calls it after each release. A manual run builds a
+# release that exists again; it publishes only when asked.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build Dagu Desktop for (e.g. v2.29.0)"
+        required: true
+        type: string
+      publish:
+        description: "Attach the installers to the release and move the updater feed"
+        type: boolean
+        default: false
+
+permissions: {}
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  # A called workflow publishes; a manual run only when asked. A called
+  # workflow sees the event of its caller.
+  PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    # The signing secrets and the Azure federated credential belong to this
+    # environment.
+    environment: release
+    # contents: write attaches the installers to the release; id-token:
+    # write lets the Azure login exchange this job's identity.
+    permissions:
+      contents: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS universal
+            runner: macos-latest
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin x86_64-apple-darwin
+            platform: darwin_universal
+            updater-targets: darwin-aarch64 darwin-x86_64
+          - name: Windows x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            platform: windows_amd64
+            updater-targets: windows-x86_64
+          - name: Windows arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            rust-targets: aarch64-pc-windows-msvc
+            platform: windows_arm64
+            updater-targets: windows-aarch64
+          - name: Linux x86_64
+            runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            rust-targets: x86_64-unknown-linux-gnu
+            platform: linux_amd64
+            updater-targets: linux-x86_64
+    env:
+      TARGET: ${{ matrix.target }}
+      PLATFORM: ${{ matrix.platform }}
+      UPDATER_TARGETS: ${{ matrix.updater-targets }}
+      # The public updater key that the app pins. Until it is set, the app
+      # does not update itself and the feed stays as it is.
+      DAGU_DESKTOP_UPDATER_KEY: ${{ vars.DAGU_DESKTOP_UPDATER_KEY }}
+      # sign-windows.sh signs only when the signing account exists.
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      TEAM_ID: 7CVCH78V5K
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # The tag names release assets to download and files to upload, so
+      # only a plain version tag is accepted.
+      - name: Read the version
+        run: |
+          if ! echo "$RELEASE_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::The release tag must look like v1.2.3, got: ${RELEASE_TAG}"
+            exit 1
+          fi
+          version="${RELEASE_TAG#v}"
+          # A prerelease belongs to the preview channel alone.
+          case "$version" in
+            *-*) channel=preview ;;
+            *) channel=stable ;;
+          esac
+          {
+            echo "VERSION=$version"
+            echo "DAGU_DESKTOP_CHANNEL=$channel"
+          } >> "$GITHUB_ENV"
+
+      - name: Install the Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libxdo-dev librsvg2-dev patchelf libfuse2
+
+      - name: Install Rust
+        working-directory: desktop
+        env:
+          RUST_TARGETS: ${{ matrix.rust-targets }}
+        run: |
+          rustup toolchain install
+          rustup target add $RUST_TARGETS
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          package_json_file: desktop/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: "22"
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Set the version
+        working-directory: desktop
+        run: sh packaging/set-version.sh "$VERSION"
+
+      # nfpm builds the Linux packages.
+      - name: Set up Go
+        if: runner.os == 'Linux'
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The app ships the dagu that the release carries, signed as the
+      # release signed it; on macOS the two architectures make one binary.
+      # Paths stay relative: Git's tar on Windows reads "D:" as a host.
+      - name: Download the published dagu
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$PLATFORM" in
+            darwin_universal) archs="darwin_arm64 darwin_amd64" executable=dagu ;;
+            windows_*) archs=$PLATFORM executable=dagu.exe ;;
+            *) archs=$PLATFORM executable=dagu ;;
+          esac
+          dir=.release/dagu
+          for arch in $archs; do
+            asset="dagu_${VERSION}_${arch}.tar.gz"
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$dir"
+            mkdir -p "$dir/$arch"
+            tar -xzf "$dir/$asset" -C "$dir/$arch" "$executable"
+          done
+          if [ "$PLATFORM" = darwin_universal ]; then
+            lipo -create -output "$dir/dagu" "$dir/darwin_arm64/dagu" "$dir/darwin_amd64/dagu"
+          else
+            cp "$dir/$PLATFORM/$executable" "$dir/$executable"
+          fi
+          binary="$PWD/$dir/$executable"
+          if [ "$RUNNER_OS" = Windows ]; then
+            binary=$(cygpath -w "$binary")
+          fi
+          echo "DAGU_BINARY=$binary" >> "$GITHUB_ENV"
+
+      - name: Prepare macOS signing
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/macos-signing
+        with:
+          certificate: ${{ secrets.MACOS_SIGN_P12 }}
+          certificate-password: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          notary-key: ${{ secrets.MACOS_NOTARY_KEY }}
+          team-id: ${{ env.TEAM_ID }}
+
+      - name: Prepare Azure Artifact Signing
+        if: runner.os == 'Windows' && vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: ./.github/actions/artifact-signing
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          account: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ vars.AZURE_SIGNING_PROFILE }}
+
+      # The release configuration adds the updater payloads once the key
+      # exists, and on Windows signs the app, its installer and uninstaller
+      # with Artifact Signing through sign-windows.sh in Git's bash.
+      - name: Write the release configuration
+        run: |
+          config="$PWD/.release/release.conf.json"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export SIGN_BASH=$(cygpath -w "$(command -v bash)")
+            export SIGN_SCRIPT=$(cygpath -w "$GITHUB_WORKSPACE/scripts/ci/sign-windows.sh")
+            config=$(cygpath -w "$config")
+          fi
+          node -e '
+            const key = process.env.DAGU_DESKTOP_UPDATER_KEY;
+            const config = {bundle: {createUpdaterArtifacts: Boolean(key)}};
+            if (key) {
+              config.plugins = {updater: {pubkey: key}};
+            }
+            if (process.env.SIGN_BASH) {
+              config.bundle.windows = {signCommand: {cmd: process.env.SIGN_BASH, args: [process.env.SIGN_SCRIPT, "%1"]}};
+            }
+            require("fs").writeFileSync(process.argv[1], JSON.stringify(config, null, 2));
+          ' "$config"
+          echo "RELEASE_CONFIG=$config" >> "$GITHUB_ENV"
+
+      # On macOS, service-bundle.sh signs dagu and the service bundle; Tauri
+      # signs the app, notarizes and staples it, and signs the DMG. With the
+      # updater key, Tauri signs each updater payload with it, bound to the
+      # version.
+      - name: Bundle
+        working-directory: desktop
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: pnpm exec tauri build --ci --target "$TARGET" --config "$RELEASE_CONFIG" -- --locked
+
+      - name: Notarize the DMG
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        env:
+          APPLE_API_KEY: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: bash packaging/macos/notarize-dmg.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg
+
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID"
+
+      # A broken or missing signature would ship the warning that signing is
+      # meant to remove, so refuse to publish one.
+      - name: Check the signature
+        if: runner.os == 'Windows' && vars.AZURE_SIGNING_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          # Tauri signs the app it packs into the installer and restores the
+          # unsigned build output, so the installer is what to check.
+          $installer = Get-Item "desktop/src-tauri/target/$env:TARGET/release/bundle/nsis/*-setup.exe"
+          foreach ($file in @($installer.FullName)) {
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            Write-Host "${file}: $($signature.Status) $($signature.SignerCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') {
+              throw "$file is not validly signed: $($signature.StatusMessage)"
+            }
+            if (-not $signature.TimeStamperCertificate) {
+              throw "$file is signed but not timestamped."
+            }
+          }
+
+      - name: Build the Linux packages
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKAGES_SIGNING_KEY" ]; then
+            key="$RUNNER_TEMP/packages-signing-key.asc"
+            (umask 077 && printf '%s\n' "$PACKAGES_SIGNING_KEY" >"$key")
+            export RPM_SIGNING_KEY_FILE="$key"
+          fi
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+          PATH="$RUNNER_TEMP/bin:$PATH"
+          DAGU_DESKTOP_BINARY="src-tauri/target/$TARGET/release/dagu-desktop" \
+            sh packaging/linux/build-packages.sh ../.release/assets
+          rm -f "$RUNNER_TEMP/packages-signing-key.asc"
+
+      # Names the installers as the release names its other assets, and
+      # writes the updater entries: each target's payload address, signature
+      # and SHA-256. An attached payload stays (see below), so a rebuild
+      # describes the attached bytes, signed again with the updater key.
+      - name: Collect the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bundle="desktop/src-tauri/target/$TARGET/release/bundle"
+          assets=.release/assets
+          mkdir -p "$assets" .release/platforms
+          name="dagu-desktop_${VERSION}_${PLATFORM}"
+          payload=
+          case "$RUNNER_OS" in
+            macOS)
+              cp "$bundle"/dmg/*.dmg "$assets/$name.dmg"
+              # Tauri makes the macOS updater payload only with the key.
+              if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ]; then
+                payload="$bundle/macos/Dagu Desktop.app.tar.gz" asset="$name.app.tar.gz"
+              fi
+              ;;
+            Windows)
+              payload=$(echo "$bundle"/nsis/*-setup.exe) asset="$name-setup.exe"
+              ;;
+            Linux)
+              payload=$(echo "$bundle"/appimage/*.AppImage) asset="$name.AppImage"
+              ;;
+          esac
+          if [ -n "$payload" ]; then
+            cp "$payload" "$assets/$asset"
+          fi
+          if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ] && [ "$PUBLISH" = true ] &&
+            gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -qxF "$asset"; then
+            mkdir -p .release/attached
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir .release/attached
+            payload=".release/attached/$asset"
+            (cd desktop && pnpm exec tauri signer sign --app-version "$VERSION" "../$payload")
+          fi
+          if [ -n "$DAGU_DESKTOP_UPDATER_KEY" ]; then
+            export URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${asset}"
+            export PAYLOAD="$payload"
+            node -e '
+              const fs = require("fs");
+              const payload = process.env.PAYLOAD;
+              const entry = {
+                url: process.env.URL,
+                signature: fs.readFileSync(payload + ".sig", "utf8").trim(),
+                sha256: require("crypto").createHash("sha256").update(fs.readFileSync(payload)).digest("hex"),
+              };
+              const platforms = Object.fromEntries(process.env.UPDATER_TARGETS.split(" ").map((target) => [target, entry]));
+              fs.writeFileSync(process.argv[1], JSON.stringify(platforms, null, 2));
+            ' ".release/platforms/$PLATFORM.json"
+          fi
+          ls -l "$assets"
+
+      - name: Upload the updater entries
+        if: env.DAGU_DESKTOP_UPDATER_KEY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-platforms-${{ matrix.platform }}
+          path: .release/platforms/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the installers
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dagu-desktop-${{ matrix.platform }}
+          path: .release/assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+      # An attached asset stays as it is, since a published manifest names
+      # its bytes; a rebuild attaches only what the release lacks.
+      - name: Attach the installers to the release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          attached=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          for file in .release/assets/*; do
+            if printf '%s\n' "$attached" | grep -qxF "$(basename "$file")"; then
+              echo "$(basename "$file") is attached already; it stays."
+              continue
+            fi
+            gh release upload "$RELEASE_TAG" "$file" --repo "$GITHUB_REPOSITORY"
+          done
+
+      - name: Remove the signing keychain and the notary key
+        if: always() && runner.os == 'macOS'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/notary"
+
+  # Signs the manifest of the release and makes it the head of each of its
+  # channels that holds an older version, once every payload is attached.
+  feed:
+    name: Move the updater feed
+    needs: build
+    if: vars.DAGU_DESKTOP_UPDATER_KEY != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    # Two releases would race to move a head; they move one after the other.
+    concurrency:
+      group: desktop-feed
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          package_json_file: desktop/package.json
+
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: "22"
+
+      - name: Install the Tauri CLI
+        working-directory: desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Download the updater entries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: desktop-platforms-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/platforms
+
+      # A stable release heads both channels; a prerelease only preview.
+      - name: Sign the manifest
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          case "$version" in
+            *-*) channels=preview ;;
+            *) channels=stable,preview ;;
+          esac
+          echo "CHANNELS=$channels" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/feed"
+          python3 desktop/packaging/release/feed.py manifest "$version" "$channels" \
+            "$RUNNER_TEMP/platforms" >"$RUNNER_TEMP/feed/latest.json"
+          cat "$RUNNER_TEMP/feed/latest.json"
+          (cd desktop && pnpm exec tauri signer sign "$RUNNER_TEMP/feed/latest.json")
+          test -s "$RUNNER_TEMP/feed/latest.json.sig"
+
+      - name: Upload the manifest
+        if: env.PUBLISH != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-feed
+          path: ${{ runner.temp }}/feed/*
+          if-no-files-found: error
+          retention-days: 7
+
+      # A head moves only forward: a release older than the head, such as a
+      # patch of an older line, leaves it. The manifest goes up after its
+      # signature, so a check between the two fails once and the next passes.
+      - name: Move the channel heads
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          feed="$RUNNER_TEMP/feed"
+          for channel in ${CHANNELS//,/ }; do
+            head="desktop-$channel"
+            current="$RUNNER_TEMP/$head"
+            mkdir -p "$current"
+            if ! gh release view "$head" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              # A prerelease never becomes the repository's latest release,
+              # which the install scripts download from.
+              gh release create "$head" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                --prerelease --latest=false --title "Dagu Desktop updates ($channel)" \
+                --notes "The updater feed of the $channel channel of Dagu Desktop."
+            fi
+            # Only a head that lists no manifest is empty; a failed read stops
+            # the run rather than passing for one.
+            manifests=$(gh release view "$head" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '[.assets[] | select(.name == "latest.json")] | length')
+            if [ "$manifests" != 0 ]; then
+              gh release download "$head" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$current"
+            fi
+            if ! python3 desktop/packaging/release/feed.py newer "$version" "$current/latest.json"; then
+              echo "$head holds a version at or above $version; it stays."
+              continue
+            fi
+            gh release upload "$head" "$feed/latest.json.sig" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$head" "$feed/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "$head now offers $version."
+          done

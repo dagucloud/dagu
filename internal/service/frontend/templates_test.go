@@ -255,6 +255,34 @@ func TestDefaultFunctionsExposeLicenseGraceEndsAt(t *testing.T) {
 	})
 }
 
+// A license date built from a JWT claim is in the server's local zone, so the
+// rendered value must name the same instant whatever that zone is.
+func TestDefaultFunctionsKeepLicenseDateInstants(t *testing.T) {
+	t.Parallel()
+
+	expiry := time.Date(2026, time.March, 15, 20, 0, 0, 0, time.UTC)
+	graceDays := 30
+	var checker license.State
+	checker.Update(&license.LicenseClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(expiry.In(time.FixedZone("UTC+9", 9*60*60))),
+		},
+		GraceDays: &graceDays,
+	}, "tok")
+	funcs := defaultFunctions(&funcsConfig{LicenseChecker: &checker})
+
+	for name, want := range map[string]time.Time{
+		"licenseExpiry":      expiry,
+		"licenseGraceEndsAt": expiry.AddDate(0, 0, graceDays),
+	} {
+		fn, ok := funcs[name].(func() string)
+		require.True(t, ok)
+		got, err := time.Parse(time.RFC3339, fn())
+		require.NoError(t, err)
+		assert.True(t, want.Equal(got), "%s: want %s, got %s", name, want, got)
+	}
+}
+
 func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	t.Setenv("DAGU_LICENSE", "invalid-license-token")
 	t.Setenv("DAGU_LICENSE_KEY", "")
@@ -269,4 +297,15 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	licenseError, ok := funcs["licenseError"].(func() string)
 	require.True(t, ok)
 	assert.Contains(t, licenseError(), "License token verification failed")
+}
+
+// The page tells the UI whether projects are on, so it chooses between the
+// project and workspace selectors before its first request.
+func TestBaseTemplateRendersProjectsSwitch(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{ProjectsEnabled: true}),
+		`projectsEnabled: "true" === "true"`)
+	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
+		`projectsEnabled: "false" === "true"`)
 }

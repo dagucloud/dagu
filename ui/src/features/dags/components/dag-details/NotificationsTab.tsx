@@ -23,7 +23,9 @@ import {
   NotificationEventType,
   NotificationProviderType,
 } from '../../../../api/v1/schema';
+import { useCanChangeNotificationChannels } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -87,6 +89,7 @@ function DAGNotificationHeader({
   onResetDAG,
   onSave,
 }: DAGNotificationHeaderProps) {
+  const canChangeChannels = useCanChangeNotificationChannels();
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:justify-between">
@@ -177,13 +180,15 @@ function DAGNotificationHeader({
           <RouteIcon className="h-4 w-4" />
           <I18nText text={'Rules'} />
         </Link>
-        <Link
-          to="/notification-channels"
-          className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          <Mail className="h-4 w-4" />
-          <I18nText text={'Channels'} />
-        </Link>
+        {canChangeChannels && (
+          <Link
+            to="/notification-channels"
+            className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
+          >
+            <Mail className="h-4 w-4" />
+            <I18nText text={'Channels'} />
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -197,10 +202,13 @@ function NotificationsTab({
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const query = useMemo(
-    () => `?remoteNode=${encodeURIComponent(remoteNode)}`,
-    [remoteNode]
-  );
+  const canChangeChannels = useCanChangeNotificationChannels();
+  const project = useRequestProject();
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ remoteNode });
+    if (project) params.set('project', project);
+    return `?${params.toString()}`;
+  }, [project, remoteNode]);
   const {
     draft,
     setDraft,
@@ -549,7 +557,9 @@ function NotificationsTab({
           draft={draft}
           channels={channels}
           testingTargetId={testingTargetId}
-          manageChannelsHref="/notification-channels"
+          manageChannelsHref={
+            canChangeChannels ? '/notification-channels' : undefined
+          }
           onAdd={addSubscription}
           onUpdate={updateSubscription}
           onDelete={setDeleteSubscriptionIndex}

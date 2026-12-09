@@ -18,7 +18,7 @@ import (
 func TestAllow(t *testing.T) {
 	t.Parallel()
 
-	anth, oai := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat
+	anth, oai, resp := connection.ProtocolAnthropicMessages, connection.ProtocolOpenAIChat, connection.ProtocolOpenAIResponses
 	long := strings.Repeat("a", 201)
 	tests := []struct {
 		name     string
@@ -56,7 +56,16 @@ func TestAllow(t *testing.T) {
 		{"openai uses no messages", oai, "POST", "/v1/messages", "", "", aigateway.ReasonPathNotAllowed},
 		{"openai chat has no responses", oai, "POST", "/responses", "", "", aigateway.ReasonPathNotAllowed},
 		{"anthropic has no chat", anth, "POST", "/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
-		{"responses not served", connection.ProtocolOpenAIResponses, "POST", "/responses", "", "", aigateway.ReasonProtocolMismatch},
+		{"responses", resp, "POST", "/responses", "", aigateway.RouteResponses, ""},
+		{"responses models", resp, "GET", "/models", "", aigateway.RouteModels, ""},
+		{"responses one model", resp, "GET", "/models/gpt-5", "", aigateway.RouteModels, ""},
+		{"responses with GET", resp, "GET", "/responses", "", "", aigateway.ReasonMethodNotAllowed},
+		{"responses query", resp, "POST", "/responses", "stream=true", "", aigateway.ReasonPathNotAllowed},
+		{"responses with v1", resp, "POST", "/v1/responses", "", "", aigateway.ReasonPathNotAllowed},
+		{"one response", resp, "GET", "/responses/resp_1", "", "", aigateway.ReasonPathNotAllowed},
+		{"responses compact", resp, "POST", "/responses/compact", "", "", aigateway.ReasonPathNotAllowed},
+		{"responses has no chat", resp, "POST", "/chat/completions", "", "", aigateway.ReasonPathNotAllowed},
+		{"protocol not served", connection.Protocol("other"), "POST", "/responses", "", "", aigateway.ReasonProtocolMismatch},
 		{"connect", anth, "CONNECT", "/v1/messages", "", "", aigateway.ReasonMethodNotAllowed},
 	}
 	for _, tc := range tests {

@@ -19,12 +19,14 @@ mod port;
 pub(crate) mod settings;
 mod status;
 
+use std::fs;
+use std::io;
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use rfd::MessageButtons;
 use serde_json::{Map, Value};
@@ -34,9 +36,10 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
+use crate::update::{self, Offer};
 use crate::window::{self, Locator, Report};
 pub(crate) use port::listens;
-use status::{Control, Observation, View};
+use status::{Control, Observation, View, Web};
 
 /// The argument with which the app starts in the tray, without a window.
 pub(crate) const HIDDEN: &str = "--hidden";
@@ -62,6 +65,10 @@ const OTHER_PORT: &str = "other-port";
 const DATA_FOLDER: &str = "data-folder";
 const LOGS: &str = "logs";
 const UPDATES: &str = "updates";
+const PREVIOUS_RELEASE: &str = "previous-release";
+/// The folder of the data folder where Dagu journals a state migration.
+const MIGRATION_JOURNAL: &str = "migration";
+const RESTART_TO_UPDATE: &str = "restart-to-update";
 const SWITCH: &str = "switch";
 const ALLOW: &str = "allow-login-items";
 const SETTINGS: &str = "settings";
@@ -255,6 +262,9 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         item(RETRY, "Retry", true)?;
         item(OTHER_PORT, "Use Another Port", true)?;
     }
+    if let Some(previous) = &view.previous_release {
+        item(PREVIOUS_RELEASE, &format!("Get Dagu {previous}…"), true)?;
+    }
     if let Registration::Other(_) = view.registration {
         item(SWITCH, "Switch to This Installation", true)?;
     }
@@ -272,7 +282,17 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
     item(DATA_FOLDER, "Open Data Folder", view.data_dir.is_some())?;
     item(LOGS, "Show Logs", true)?;
     separator()?;
-    item(UPDATES, "Check for Updates…", true)?;
+    match &view.update {
+        Offer::Restart(version) => {
+            item(
+                RESTART_TO_UPDATE,
+                &format!("Restart to Update to {version}"),
+                true,
+            )?;
+        }
+        Offer::PackageManager(manager) => line(&format!("Update with {manager}"))?,
+        Offer::Releases | Offer::Check => item(UPDATES, "Check for Updates…", true)?,
+    }
     item(SETTINGS, "Settings…", true)?;
     separator()?;
     let quit = if view.registration == Registration::WhileOpen {
@@ -285,10 +305,26 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
 }
 
 /// Polls every POLL, and at once when asked, until the app exits.
+/// Reports whether Dagu may have journaled a state migration in data_dir
+/// since time. A migration can start and end between two polls, and an
+/// unknown data folder may hold one.
+fn journaled_since(data_dir: Option<&Path>, time: SystemTime) -> bool {
+    let Some(data_dir) = data_dir else {
+        return true;
+    };
+    match fs::metadata(data_dir.join(MIGRATION_JOURNAL)).and_then(|meta| meta.modified()) {
+        Ok(modified) => modified >= time,
+        Err(err) => err.kind() != io::ErrorKind::NotFound,
+    }
+}
+
 fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
     let tray = app.state::<Tray>();
     let mut holders = port::Holders::default();
+    // Whether the server may have migrated its data since this app's
+    // handoff, and whether Dagu became ready after it.
+    let (mut migrated, mut settled) = (false, false);
     loop {
         let other = {
             let mut other = tray.other.lock().unwrap();
@@ -303,7 +339,16 @@ fn run_poller(app: &AppHandle, polls: &Receiver<()>) {
         #[cfg(target_os = "macos")]
         recheck_approval(&tray.registration);
         let registration = *tray.registration.lock().unwrap();
-        let view = observe(&locator, &mut holders, other.as_deref(), registration);
+        let mut view = observe(&locator, &mut holders, other.as_deref(), registration);
+        if let Some(handoff) = service::handoff().filter(|_| !settled) {
+            settled = view.web == Web::Ready;
+            migrated |= view.migrating
+                || journaled_since(view.data_dir.as_deref().map(Path::new), handoff.time);
+            let overdue = handoff.at.elapsed() >= status::HANDOFF_READY;
+            status::after_handoff(&mut view, &handoff.previous, overdue, migrated);
+        }
+        view.update = update::offer(app);
+        view.notices.extend(update::failure(app));
         show_view(app, view);
         if let Err(RecvTimeoutError::Disconnected) = polls.recv_timeout(POLL) {
             return;
@@ -451,9 +496,24 @@ fn act(app: &AppHandle, id: &str) -> Result<(), String> {
             window::open(service::log_file(&desktop))
                 .map_err(|err| format!("Cannot open the logs: {err}"))?;
         }
+        PREVIOUS_RELEASE => {
+            let previous = app
+                .state::<Tray>()
+                .view
+                .lock()
+                .unwrap()
+                .previous_release
+                .clone();
+            if let Some(previous) = previous {
+                window::open(format!("{RELEASES}/tag/v{previous}"))
+                    .map_err(|err| format!("Cannot open the browser: {err}"))?;
+            }
+        }
+        UPDATES if update::offer(app) == Offer::Check => update::check_now(app),
         UPDATES => {
             window::open(RELEASES).map_err(|err| format!("Cannot open the browser: {err}"))?;
         }
+        RESTART_TO_UPDATE => update::restart(app)?,
         #[cfg(target_os = "linux")]
         SWITCH => show_registration(app, service::systemd::switch()?),
         #[cfg(target_os = "macos")]

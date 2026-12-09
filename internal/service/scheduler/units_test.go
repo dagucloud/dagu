@@ -188,8 +188,8 @@ func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
 }
 
 // A failed read of the records of the files that run in place keeps a
-// running unit that reads no DAG and starts none, so a missing project
-// stays stopped, and a project whose DAG directory goes stops as before.
+// running dirless unit and starts none, so a missing project stays
+// stopped, and a project whose DAG directory goes stops as before.
 func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
@@ -203,39 +203,23 @@ func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	f.inPlace.fail.Store(true)
 	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
 	f.awaitPasses(t, 2)
-	assert.True(t, f.units.isRunning(billing.ID), "a running unit that reads no DAG")
+	assert.True(t, f.units.isRunning(billing.ID), "a running dirless unit")
 	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
 	assert.False(t, f.units.isRunning(weather.ID), "a project whose DAG directory is gone")
 }
 
-// The unit of a project with no DAG directory leaves the project's saved
-// schedule state and restart backoff as they are, so the slots its DAGs
-// missed are still replayed once the directory returns.
-func TestProjectUnitsKeepStateWithoutDAGDirectory(t *testing.T) {
+// A project with no DAG directory schedules the files that run in place
+// as its, as for a v2 workspace that migration made a project, so none of
+// its DAGs stops being scheduled at the upgrade.
+func TestProjectUnitsScheduleFilesInPlace(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
-	billing, _ := f.migrate(t, "billing", "invoices")
-	lastTick := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
-	f.saveLastTick(t, billing, "invoices", lastTick)
-	backoff := f.server.RestartBackoffStore.ForProject(billing.ID)
-	saved := map[string]schedulerstate.RestartBackoff{"invoices": {RunID: "run-1", Failures: 2}}
-	require.NoError(t, backoff.Save(context.Background(), saved))
+	billing, file := f.migrate(t, "billing", "invoices")
+	require.NoError(t, os.WriteFile(file, []byte("schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n"), 0o600))
 
 	f.registry.show(f.defaults, billing)
-	f.requireRunning(t, billing.ID)
-	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
-	// The restart scanner of a unit saves its backoff as it starts.
-	require.Never(t, func() bool {
-		got, err := backoff.Load(context.Background())
-		return err != nil || len(got) == 0
-	}, 500*time.Millisecond, 10*time.Millisecond, "the saved restart backoff is cleared")
-
-	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, billing, persisfile.ProjectStoreOptions{})
-	require.NoError(t, err)
-	state, err := stores.SchedulerStateStore.Load(context.Background())
-	require.NoError(t, err)
-	assert.True(t, state.LastTick.Equal(lastTick), "last tick %v", state.LastTick)
-	assert.Contains(t, state.DAGs, "invoices")
+	f.requireDirless(t, billing.ID, true)
+	assert.Equal(t, "billing/invoices", f.nextRun(t), "the slot of the minute the unit starts in")
 }
 
 // After a takeover, a unit replays the slots its project missed within the
@@ -608,9 +592,13 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		return nil, errors.New("the unit cannot be built")
 	}
 	baseConfig, workspaceDir := stores.BaseConfig()
+	var readerOpts []filedag.EntryReaderOption
+	if p.MigratedFrom != "" {
+		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
+	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir),
+			false, baseConfig, workspaceDir, readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,

@@ -192,7 +192,7 @@ describe('license presentation', () => {
     const view = renderLicense({ community: true, valid: false });
     expect(
       screen.getByRole('link', { name: 'Start free trial' })
-    ).toHaveAttribute('href', '/settings?trial=1#monitoring');
+    ).toHaveAttribute('href', '/settings#monitoring');
     expect(screen.getByRole('link', { name: 'View plans' })).toHaveAttribute(
       'href',
       expect.stringContaining('content=audit')
