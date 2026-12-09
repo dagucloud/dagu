@@ -4187,6 +4187,13 @@ func TestResolveQueue(t *testing.T) {
 				want: "bench-a",
 			},
 			{
+				// Metadata loads of the DAG store skip schema validation.
+				name: "PatternSchemaAcceptsMatchingParamWithoutSchemaValidation",
+				yaml: "params:\n  type: object\n  additionalProperties: false\n  properties: {}\n  patternProperties:\n    '^DEVICE_':\n      type: string\nqueue: \"bench-${params.DEVICE_ID}\"\n",
+				opts: []LoadOption{WithoutEval(), SkipSchemaValidation()},
+				want: "bench-${params.DEVICE_ID}",
+			},
+			{
 				name:    "PatternSchemaRejectsOtherParam",
 				yaml:    "params:\n  type: object\n  additionalProperties: false\n  properties: {}\n  patternProperties:\n    '^DEVICE_':\n      type: string\nqueue: \"bench-${params.SITE}\"\n",
 				opts:    []LoadOption{WithoutEval()},

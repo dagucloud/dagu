@@ -458,10 +458,7 @@ func (p *dagParamPlan) acceptsParam(name string) bool {
 // schemaPatternAllows reports whether a patternProperties entry of the schema
 // may allow the named param. A pattern Go cannot compile allows it.
 func (p *dagParamPlan) schemaPatternAllows(name string) bool {
-	if p.schema == nil {
-		return false
-	}
-	for pattern := range p.schema.Schema().PatternProperties {
+	for _, pattern := range p.schemaPatterns {
 		re, err := regexp.Compile(pattern)
 		if err != nil || re.MatchString(name) {
 			return true
