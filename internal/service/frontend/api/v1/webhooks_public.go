@@ -256,10 +256,10 @@ func (a *API) checkPublicWebhookLimit(ctx context.Context, hooks webhookManager,
 
 // countPublicWebhooks returns how many webhooks have public URLs, which
 // one relay connection holds for every project: the default project's, and
-// while projects are on, those of each other project whose webhooks can be
-// read. A project whose webhooks cannot be read, as one missing for now, is
-// left out rather than keep every project from turning a URL on; the relay
-// then leaves out the newest URLs past the limit.
+// those of each other project whose webhooks can be read. A project whose
+// webhooks cannot be read, as one missing for now, is left out rather than
+// keep every project from turning a URL on; the relay then leaves out the
+// newest URLs past the limit.
 func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 	webhooks, err := a.authService.ListWebhooks(ctx)
 	if err != nil {

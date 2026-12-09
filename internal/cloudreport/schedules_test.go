@@ -253,10 +253,10 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	assert.Nil(t, decodeSchedules(t, nextReport(t, clock, console)).Schedules)
 }
 
-// While projects are on, every project's schedules are listed in one
-// order, each with its project, up to the limits across projects, and the
-// total counts them all. A project without its stores lists none, and one
-// whose state cannot be read leaves the schedules out.
+// Every project's schedules are listed in one order, each with its
+// project, up to the limits across projects, and the total counts them
+// all. A project without its stores lists none, and one whose state cannot
+// be read leaves the schedules out.
 func TestSchedulesAcrossProjects(t *testing.T) {
 	t.Parallel()
 
@@ -323,8 +323,8 @@ func (s countedSchedulerState) Load(ctx context.Context) (*schedulerstate.State,
 	return s.fakeSchedulerState.Load(ctx)
 }
 
-// While projects are on, reports sent within a minute of a read of the
-// projects' schedules and queues reuse it.
+// Reports sent within a minute of a read of the projects' schedules and
+// queues reuse it.
 func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -350,9 +350,9 @@ func TestReportReadsProjectsAtMostEveryMinute(t *testing.T) {
 	assert.Equal(t, 2, queues.reads)
 }
 
-// While projects are off, a report speaks protocol 2 and lists the
-// schedules and queues as before, naming no project.
-func TestReportProjectsOff(t *testing.T) {
+// Without projects, a report speaks protocol 2 and lists the server's
+// schedules and queues, naming no project.
+func TestReportWithoutProjects(t *testing.T) {
 	t.Parallel()
 
 	tick := testClockStart.Add(-time.Minute)

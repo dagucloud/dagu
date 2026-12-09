@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// newProjectGateHandler returns a handler with projects on that serves
-// project weather, and dispatches a weather task with dispatch.
+// newProjectGateHandler returns a handler that serves project weather, and
+// dispatches a weather task with dispatch.
 func newProjectGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()

@@ -24,8 +24,9 @@ func (a *API) ProjectsEnabled() bool {
 // to that project, so the handlers called on that API check the caller's
 // role there and record the project in audit entries. With library, the API
 // serves the library DAGs that run in the project. A project the caller
-// cannot see is not found, as one that does not exist. While projects are
-// off, it returns a and ctx, and ignores name and library.
+// cannot see is not found, as one that does not exist. While
+// ProjectsEnabled is false, it returns a and ctx, and ignores name and
+// library.
 func (a *API) InProject(ctx context.Context, name string, library bool) (*API, context.Context, error) {
 	if !a.ProjectsEnabled() {
 		return a, ctx, nil

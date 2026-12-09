@@ -102,9 +102,8 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 }
 
 // refuseOlderCoordinator records and logs that the coordinator member
-// answered a poll or heartbeat of a worker with projects on without
-// projects. The task it answered with, if any, is not run: its claim lapses
-// and the task returns to the queue.
+// answered a poll or heartbeat without projects. The task it answered with,
+// if any, is not run: its claim lapses and the task returns to the queue.
 func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
 	if cli.older.refuse(member, time.Now()) {
 		logger.Warn(ctx, "Taking no task from a coordinator that answers without projects: it runs a Dagu version older than this worker's; upgrade it to the worker's version",

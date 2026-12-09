@@ -18,8 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 )
 
-// searchesProjects holds the IDs of the operations that, while projects are
-// on, search every project the caller can see when the request names none.
+// searchesProjects holds the IDs of the operations that search every
+// project the caller can see when the request names none.
 var searchesProjects = map[string]bool{
 	"SearchDAGFeed":      true,
 	"SearchWikiPageFeed": true,
@@ -65,9 +65,9 @@ type projectSearchPage[T any] struct {
 // results. ctx addresses the project.
 type projectSearch[T any] func(ctx context.Context, target *API, cursor string, limit int) (projectSearchPage[T], error)
 
-// allProjectsSearchKey marks a REST search that names no project while
-// projects are on. Other callers of the search handlers, such as MCP,
-// carry no mark and search the default project.
+// allProjectsSearchKey marks a REST search that names no project. Other
+// callers of the search handlers, such as MCP, carry no mark and search the
+// default project.
 type allProjectsSearchKey struct{}
 
 // searchesAllProjects reports whether a search request reaches every
@@ -217,9 +217,9 @@ func decodeProjectSearchCursor(scope, raw string) (projectSearchCursor, error) {
 
 // projectSearchCursor returns the cursor that the store of a one-project
 // search resumes from, and what turns the store's next cursor into the one
-// the response gives. While projects are on, a search that names a project
-// gives cursors that name it too, in the form of a search across projects,
-// so a cursor never resumes a search of another project.
+// the response gives. A search that names a project gives cursors that
+// name it too, in the form of a search across projects, so a cursor never
+// resumes a search of another project.
 func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (string, func(*string) *string, error) {
 	keep := func(next *string) *string { return next }
 	access, ok := projectScopeFrom(ctx)
@@ -347,8 +347,8 @@ func searchProject[T any](
 }
 
 // bindMatchesCursor returns next, a cursor of more snippets of one search
-// result, naming the project of the request while projects are on, so the
-// snippets resume only in that project.
+// result, naming the project of the request, so the snippets resume only in
+// that project.
 func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string) *string {
 	access, ok := projectScopeFrom(ctx)
 	if !ok || a.projectRequests == nil || next == nil || *next == "" {

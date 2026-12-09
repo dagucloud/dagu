@@ -17,13 +17,13 @@ import (
 
 // apiKeyManager is the caller of an API key route and the keys it manages.
 //
-// An admin manages every key. While projects are on, a manager of a project
-// also manages each key whose only roles are grants on projects in which the
-// caller is manager, up to the manager role, and that is a service account
-// or owned by the caller. A key with a server-wide role, a workspace grant,
-// or another user as owner needs an admin.
+// An admin manages every key. A manager of a project also manages each key
+// whose only roles are grants on projects in which the caller is manager,
+// up to the manager role, and that is a service account or owned by the
+// caller. A key with a server-wide role, a workspace grant, or another user
+// as owner needs an admin.
 type apiKeyManager struct {
-	// user is the caller while projects are on and roles apply to it.
+	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
 	// projectsOn reports that the API surface of projects is on.
@@ -33,7 +33,7 @@ type apiKeyManager struct {
 }
 
 // apiKeyManager returns what the caller of an API key route manages. While
-// projects are off, the caller must be an admin, as before projects.
+// the API surface of projects is off, the caller must be an admin.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
 	if a.projectAccess == nil {
 		if err := a.requireAdmin(ctx); err != nil {
@@ -149,7 +149,7 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.ProjectG
 }
 
 // toAPIKey converts key, naming each project of its grants that the caller
-// can see. Grants are left out while projects are off.
+// can see. Grants are left out while the API surface of projects is off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.ProjectGrants = m.namedGrants(key.ProjectGrants)
@@ -157,7 +157,8 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the project of each of grants that the caller can see.
-// It returns nil while projects are off or when there are no grants.
+// It returns nil while the API surface of projects is off or when there are
+// no grants.
 func (m *apiKeyManager) namedGrants(projectGrants []auth.ProjectGrant) *api.ProjectGrants {
 	if m == nil || !m.projectsOn || len(projectGrants) == 0 {
 		return nil

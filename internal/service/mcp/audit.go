@@ -449,9 +449,9 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 	return &mcpsdk.ReadResourceResult{Contents: []*mcpsdk.ResourceContents{content}}, nil
 }
 
-// withMCPResourceSourceContext records a resource read in ctx. While projects
-// are on, a Wiki URI names a project, which the read's audit entries record
-// apart, so it is no workspace.
+// withMCPResourceSourceContext records a resource read in ctx. With
+// projects, a Wiki URI names a project, which the read's audit entries
+// record apart, so it is no workspace.
 func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest, projects bool) context.Context {
 	source := ensureMCPSourceContext(ctx)
 	source.MCPAction = "read_resource"

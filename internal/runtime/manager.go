@@ -117,7 +117,7 @@ type Manager struct {
 	nowFunc              func() time.Time
 	latestAttemptOptions persis.DAGRunLatestAttemptOptions
 	// project names the project whose runs the Manager handles. It is
-	// empty while projects are off.
+	// empty without WithManagerProject.
 	project string
 	// library reports that the Manager handles the runs of the library DAGs
 	// of its project.

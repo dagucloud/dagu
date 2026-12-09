@@ -33,8 +33,8 @@ import (
 )
 
 // ServerStores holds the stores that every project shares, kept in
-// paths.data_dir whether or not projects are on. A store that writes when
-// it opens, such as one that needs the encryption key, opens on each call.
+// paths.data_dir. A store that writes when it opens, such as one that
+// needs the encryption key, opens on each call.
 type ServerStores struct {
 	ServiceRegistry serviceregistry.ServiceRegistry
 	// ProjectReleases records in this process's service registry entries
@@ -52,7 +52,7 @@ type ServerStores struct {
 	// project's DAGs.
 	Calendars *spec.CalendarSource
 	// QueueStore holds the queues defined in config.yaml, which every
-	// project shares. It is nil while projects are off.
+	// project shares.
 	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config

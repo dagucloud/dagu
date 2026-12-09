@@ -62,8 +62,8 @@ func TestProjectStoresKeepProjectsApart(t *testing.T) {
 	assert.NoDirExists(t, opened["weather"].Paths.DAGsDir, "creating the project makes its DAG directory, not opening its stores")
 }
 
-// While projects are on, a project's own queues leave out the queues
-// config.yaml defines, which every project shares.
+// A project's own queues leave out the queues config.yaml defines, which
+// every project shares.
 func TestProjectStoresOnOwnQueues(t *testing.T) {
 	ctx := context.Background()
 	cfg := projectStoresConfig(t)
@@ -143,8 +143,8 @@ func TestProjectStoresMapV2RunPaths(t *testing.T) {
 	}
 }
 
-// With projects on, a run of the default project writes its log in the
-// project's log directory, and its record reads that file back.
+// A run of the default project writes its log in the project's log
+// directory, and its record reads that file back.
 func TestProjectStoresOnDefaultRunLog(t *testing.T) {
 	ctx := context.Background()
 	cfg := projectStoresConfig(t)
@@ -160,8 +160,8 @@ func TestProjectStoresOnDefaultRunLog(t *testing.T) {
 	assert.FileExists(t, readRun(t, stores.DAGRunRepository).Log)
 }
 
-// With projects on, a DAG edit in the default project bumps the change
-// marker that the scheduler polls.
+// A DAG edit in the default project bumps the change marker that the
+// scheduler polls.
 func TestProjectStoresOnDAGChangeMarker(t *testing.T) {
 	ctx := context.Background()
 	cfg := projectStoresConfig(t)
@@ -175,10 +175,9 @@ func TestProjectStoresOnDAGChangeMarker(t *testing.T) {
 	assert.FileExists(t, marker)
 }
 
-// With projects on, each project, the default one included, keeps its run
-// events, the state of its notification and incident monitors, and its DAG
-// change marker in its own state directory, whatever
-// paths.event_store_dir says.
+// Each project, the default one included, keeps its run events, the state
+// of its notification and incident monitors, and its DAG change marker in
+// its own state directory, whatever paths.event_store_dir says.
 func TestProjectSettingsOnKeepProjectState(t *testing.T) {
 	cfg := projectStoresConfig(t)
 	cfg.Paths.EventStoreDir = filepath.Join(t.TempDir(), "events")
@@ -194,8 +193,8 @@ func TestProjectSettingsOnKeepProjectState(t *testing.T) {
 	}
 }
 
-// With projects on, the default project and another project each hold a
-// webhook for a DAG of the same name, each in its own settings.
+// The default project and another project each hold a webhook for a DAG of
+// the same name, each in its own settings.
 func TestProjectSettingsOnKeepWebhooksApart(t *testing.T) {
 	ctx := context.Background()
 	cfg := projectStoresConfig(t)

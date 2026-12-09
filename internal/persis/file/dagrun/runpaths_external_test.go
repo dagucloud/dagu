@@ -28,7 +28,7 @@ const runPathsDAG = "etl"
 var runPathsStartedAt = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 // runPathsFixture is a v2 install and the state directory its default
-// project uses once projects are on.
+// project uses once migrated.
 type runPathsFixture struct {
 	runsDir string
 	project runpath.Dirs

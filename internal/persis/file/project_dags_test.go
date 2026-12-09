@@ -44,9 +44,9 @@ func openProject(t *testing.T, cfg *config.Config, server *persisfile.ServerStor
 	return stores
 }
 
-// With projects on, each project's DAG repository finds the library DAGs
-// it lacks, and an explicit start of a library DAG is refused only in a
-// project that has a DAG of the same name.
+// Each project's DAG repository finds the library DAGs it lacks, and an
+// explicit start of a library DAG is refused only in a project that has a
+// DAG of the same name.
 func TestProjectStoresLibraryDAGs(t *testing.T) {
 	cfg := projectStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")

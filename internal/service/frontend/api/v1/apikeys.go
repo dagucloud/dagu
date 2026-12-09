@@ -227,9 +227,9 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 	}
 
-	// While projects are on, the key's current grants decide who may change
-	// it and how its workspace access is checked. The lock keeps the key as
-	// read here until the update writes it.
+	// While the API surface of projects is on, the key's current grants
+	// decide who may change it and how its workspace access is checked. The
+	// lock keeps the key as read here until the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
 	var currentKey *auth.APIKey

@@ -30,8 +30,8 @@ import (
 
 const projectHookSpec = "steps:\n  - name: s\n    command: echo hi\n"
 
-// projectWebhookServer is a server with projects on, whose
-// webhook requests reach every registered project.
+// projectWebhookServer is a server whose webhook requests reach every
+// registered project.
 type projectWebhookServer struct {
 	test.Server
 	stores *persisfile.ServerStores

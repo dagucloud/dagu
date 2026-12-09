@@ -156,7 +156,7 @@ func runCoordinator(ctx *Context, _ []string) error {
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
 // from prepareCoordinatorPeerCA. The given stores are the default project's;
-// projects, nil while projects are off, holds the others'.
+// projects holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,

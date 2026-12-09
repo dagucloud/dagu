@@ -20,8 +20,8 @@ import (
 // A worker that predates projects would run another project's task as one
 // of the default project, so it claims only default-project tasks.
 
-// servesProjects reports whether the coordinator has projects on, and so
-// serves the tasks of every project.
+// servesProjects reports whether the coordinator has a ProjectSource, and
+// so serves the tasks of every project.
 func (h *Handler) servesProjects() bool {
 	return h != nil && h.projects != nil
 }

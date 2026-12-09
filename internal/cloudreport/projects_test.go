@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, reports speak protocol 3: every project's runs, oldest
+// With projects, reports speak protocol 3: every project's runs, oldest
 // first whatever their project, each naming its project, so that one DAG
 // name in two projects is two workflows.
 func TestReportProjectRuns(t *testing.T) {
@@ -158,8 +158,9 @@ func TestReportProjectsGapEarliest(t *testing.T) {
 	assert.Equal(t, &reportGap{Since: "2026-10-10T09:01:00Z"}, decodeFinished(t, gap).Gap)
 }
 
-// Turning projects on starts every project at its newest event, and reports
-// the runs that finished since the last report without projects as a gap.
+// A reporter given projects after a report without them starts every
+// project at its newest event, and reports the runs that finished since
+// that report as a gap.
 func TestReportProjectsTurnedOn(t *testing.T) {
 	t.Parallel()
 
@@ -408,7 +409,7 @@ func (p *projectStores) feed() *eventFeed {
 	return newEventFeed(p.server.events(), p.projects)
 }
 
-// start starts a reporter of feed at the runs level with projects on, and
+// start starts a reporter of feed at the runs level with p's projects, and
 // returns it and its clock once it waits.
 func (p *projectStores) start(
 	ctx context.Context,

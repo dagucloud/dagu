@@ -25,9 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// wikiFixture is a server with projects on whose default wiki directory
-// holds the page home and, in the v2 directory of workspace ops, the page
-// runbook. Migration made project ops from that workspace.
+// wikiFixture is a server whose default wiki directory holds the page home
+// and, in the v2 directory of workspace ops, the page runbook. Migration
+// made project ops from that workspace.
 type wikiFixture struct {
 	cfg      *config.Config
 	registry *projectregistry.Registry

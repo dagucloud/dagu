@@ -31,9 +31,9 @@ import (
 
 const projectTestDAG = "steps:\n  - id: hello\n    run: echo hello\n"
 
-// setupProjectDAGsServer starts a server with projects on and the projects
-// payments and infra. The default project has cleanup, payments has etl,
-// and infra has etl and report.
+// setupProjectDAGsServer starts a server with the projects payments and
+// infra. The default project has cleanup, payments has etl, and infra has
+// etl and report.
 func setupProjectDAGsServer(t *testing.T) (test.Server, string) {
 	t.Helper()
 	return setupProjectDAGsServerWith(t, func(*config.Config) {})

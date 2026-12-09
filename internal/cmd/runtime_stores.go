@@ -27,9 +27,8 @@ type executionStores struct {
 	SecretStore  secret.Store
 	ProfileStore profile.Store
 	// SecretResolver and ProfileResolver resolve a run's secrets and
-	// profiles in the command's project alone while projects are on. Both
-	// are nil while projects are off, and a run then adds the layers of the
-	// workspace its DAG's label names.
+	// profiles in the command's project alone. Each is nil while its store
+	// is.
 	SecretResolver       providers.ReferenceResolver
 	ProfileResolver      profile.RuntimeResolver
 	Connections          agent.ConnectionChecker

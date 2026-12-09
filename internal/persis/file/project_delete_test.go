@@ -32,8 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-// deleteFixture is a data directory with projects on and the project
-// weather created.
+// deleteFixture is a data directory with the project weather created.
 type deleteFixture struct {
 	cfg      *config.Config
 	server   *persisfile.ServerStores

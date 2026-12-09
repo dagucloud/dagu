@@ -26,8 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
 
-// While projects are on, each stream serves one project, as each REST
-// request does:
+// Each stream serves one project, as each REST request does:
 //
 //	stream ?project=infra ──▶ resolveStreamProject: the caller's access,
 //	                          the project's API, scope = project ID
@@ -49,8 +48,8 @@ type streamProjectKey struct{}
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
 // has lost. Only project topics read with it: the access to one project
-// must not decide what a server-wide topic shows. While projects are off,
-// it returns the API and ctx unchanged.
+// must not decide what a server-wide topic shows. While the API's
+// ProjectsEnabled is false, it returns the API and ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -65,8 +64,8 @@ func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Con
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while projects are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Without a stream caller, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {

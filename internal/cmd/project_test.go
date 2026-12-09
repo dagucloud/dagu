@@ -502,9 +502,8 @@ func TestProjectListInPlaceProject(t *testing.T) {
 }
 
 // TestStartGivesStepsTheProject proves Spec 102 "Steps": each step of a run
-// gets DAGU_PROJECT set to the run's project while projects are on, and
-// none while they are off. It sets the environment, so it does not run in
-// parallel.
+// gets DAGU_PROJECT set to the run's project, the default one included. It
+// sets the environment, so it does not run in parallel.
 func TestStartGivesStepsTheProject(t *testing.T) {
 	t.Setenv(runenv.EnvKeyProject, "")
 	out := t.TempDir()

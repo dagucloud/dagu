@@ -59,8 +59,8 @@ This process runs continuously in the foreground until terminated.
 var schedulerFlags = []commandLineFlag{dagsFlag, projectsDirFlag}
 
 // newScheduler builds the scheduler of every project: the default one from
-// the command's stores and deps, and, while projects are on, each other
-// project that projects holds from its own stores.
+// the command's stores and deps, and each other project that projects
+// holds from its own stores.
 func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfile.ProjectStoreCache) (*scheduler.Scheduler, error) {
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
@@ -78,9 +78,9 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
-	// While projects are on, the entry readers of every project share one
-	// file watcher, so the number of projects does not count against the
-	// host's limit on inotify instances.
+	// The entry readers of every project share one file watcher, so the
+	// number of projects does not count against the host's limit on
+	// inotify instances.
 	var watchers *filenotify.Shared
 	if projects != nil {
 		watchers = filenotify.NewShared(newFileWatcher)

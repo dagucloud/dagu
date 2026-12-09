@@ -130,10 +130,10 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
-	// queuesMaxInterval bounds how stale a queue list gets while projects are
-	// on. A queue defined in config.yaml lists the runs of other projects,
-	// whose run events, such as a worker starting a run that holds a slot,
-	// wake only their own project's topics.
+	// queuesMaxInterval bounds how stale a queue list gets. A queue defined
+	// in config.yaml lists the runs of other projects, whose run events,
+	// such as a worker starting a run that holds a slot, wake only their own
+	// project's topics.
 	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
@@ -184,7 +184,7 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
-	// projectSyncs runs the projects' git syncs while projects are on.
+	// projectSyncs runs the projects' git syncs.
 	projectSyncs         *projectSyncs
 	listener             net.Listener
 	onReady              func(url string)
@@ -216,7 +216,7 @@ type Server struct {
 	socketUser auth.SocketUser
 
 	// projectAPIs serves the APIs of the projects other than the default
-	// one, and projectStreams their live updates, while projects are on.
+	// one, and projectStreams their live updates.
 	projectAPIs    *projectAPIs
 	projectStreams *projectStreams
 	// socketServer serves the local socket while it listens, and
@@ -323,8 +323,8 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-// toOIDCPolicy converts policy. projects is the project registry, which is
-// nil while projects are off.
+// toOIDCPolicy converts policy. projects is the project registry; a nil one
+// maps no project grants.
 func toOIDCPolicy(policy config.OIDCPolicy, projects project.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
 		GroupsClaim:            policy.RoleMapping.GroupsClaim,
@@ -475,8 +475,8 @@ type ServerConfig struct {
 	LicenseManager       *license.Manager
 	ResourceService      *resource.Service
 	Stores               Stores
-	// ProjectStores holds the stores of every project while projects are
-	// on. It is nil while they are off.
+	// ProjectStores holds the stores of every project, which NewServer
+	// requires.
 	ProjectStores *persisfile.ProjectStoreCache
 }
 
@@ -561,8 +561,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		auditStore = closer
 	}
 	eventSvc := stores.Event
-	// While projects are on, git_sync leaves out what the projects sync,
-	// and starts once the projects are known.
+	// git_sync leaves out what the projects sync, and starts once the
+	// projects are known.
 	var projectGitSyncs *projectSyncs
 	if setup.ProjectStores != nil {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
@@ -1130,9 +1130,8 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 }
 
 // initSyncService creates and returns a Git sync service if enabled.
-// inventories are the default project's node inventories, or nil. While
-// projects are on, projects is not nil: the service leaves out what they
-// sync, and they start it.
+// inventories are the default project's node inventories, or nil. With
+// projects, the service leaves out what they sync, and they start it.
 func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil

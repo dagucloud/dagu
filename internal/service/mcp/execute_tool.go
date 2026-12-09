@@ -96,7 +96,7 @@ type executeInput struct {
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
 	AddWorker addWorkerInput
-	// Project names the project of the action while projects are on.
+	// Project names the project of the action.
 	Project string
 	// Library addresses the library DAGs that run in the project.
 	Library bool
@@ -528,8 +528,8 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. While projects
-// are on, it takes project and library too.
+// parseExecuteToolInput parses the execute tool's arguments. With projects,
+// it takes project and library too.
 func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)

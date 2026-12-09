@@ -49,8 +49,7 @@ type WebhookProject struct {
 }
 
 // WebhookProjects finds the projects other than the default one that webhook
-// requests reach while projects are on. Implementations are safe for
-// concurrent use.
+// requests reach. Implementations are safe for concurrent use.
 type WebhookProjects interface {
 	// Get returns the registered project called name, given in any case. It
 	// returns an error wrapping project.ErrNotFound when no such project is

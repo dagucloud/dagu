@@ -17,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// setupProjectsAuthServer starts a server with projects on and registers
-// the named projects. The default project gets no example DAGs.
+// setupProjectsAuthServer starts a server and registers the named
+// projects. The default project gets no example DAGs.
 func setupProjectsAuthServer(t *testing.T, projects ...string) test.Server {
 	t.Helper()
 	return setupProjectsAuthServerWith(t, func(*config.Config) {}, projects...)
@@ -31,8 +31,8 @@ func setupProjectsAuthServerWith(t *testing.T, mutate func(*config.Config), proj
 	return setupBuiltinAuthServerWith(t, projectsOn(t, mutate, projects...)...)
 }
 
-// projectsOn returns the options of a server with projects on, mutate
-// applied to its configuration, and projects registered before it starts.
+// projectsOn returns the options of a server with mutate applied to its
+// configuration and projects registered before it starts.
 func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) []test.HelperOption {
 	t.Helper()
 	return []test.HelperOption{

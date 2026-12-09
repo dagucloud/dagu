@@ -30,7 +30,7 @@ import (
 )
 
 // projectSyncs runs the git sync of each project other than the default
-// one, and git_sync, while projects are on. It follows the store cache:
+// one, and git_sync. It follows the store cache:
 //
 //	project's stores open    -> read its git sync settings; when enabled,
 //	                            start its service in the background

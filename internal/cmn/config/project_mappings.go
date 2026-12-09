@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Keys of the role mappings of OIDC and proxy authentication. While projects
-// are on, each workspace key is read as its project key until v3.1.
+// Keys of the role mappings of OIDC and proxy authentication. Each workspace
+// key is read as its project key until v3.1.
 const (
 	oidcRoleMappingKey        = "auth.oidc.role_mapping."
 	proxyRoleMappingKey       = "auth.proxy.role_mapping."

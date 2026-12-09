@@ -9,7 +9,7 @@
 //
 //	./etl/dag-run_.../dag-run_....log   relative to the project's log or
 //	                                    artifact directory; written only
-//	                                    while projects are on
+//	                                    in a project's run records
 //	/srv/dagu/logs/etl/...              absolute; read under the project's
 //	                                    directory when it lies under a v2
 //	                                    directory

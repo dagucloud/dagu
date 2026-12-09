@@ -12,7 +12,7 @@ import (
 )
 
 // layout is a v2 install and the directories of its default project after
-// projects are on.
+// migration.
 type layout struct {
 	project runpath.Dirs
 	legacy  runpath.Dirs
@@ -53,7 +53,7 @@ func TestStoreAsGiven(t *testing.T) {
 	assert.False(t, m.StoresRelative())
 }
 
-func TestResolveRelativeWithProjectsOff(t *testing.T) {
+func TestResolveRelativeStoringAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.project, l.project, false)
 

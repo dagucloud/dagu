@@ -61,8 +61,7 @@ type ProjectLifecycle interface {
 }
 
 // WithProjectLifecycle sets what creates and deletes projects. The
-// /projects paths answer only with it and project access set, while
-// projects are on.
+// /projects paths answer only with it and project access set.
 func WithProjectLifecycle(l ProjectLifecycle) APIOption {
 	return func(a *API) {
 		a.projectLifecycle = l

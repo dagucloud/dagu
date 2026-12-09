@@ -31,10 +31,9 @@ const (
 	projectScanChunk = 100
 )
 
-// ServerQueueStore holds the queues defined in config.yaml while projects
-// are on: the items of every project's runs, each recording its project,
-// and the runs admitted to each queue. Its QueueStore methods address every
-// project's items.
+// ServerQueueStore holds the queues defined in config.yaml: the items of
+// every project's runs, each recording its project, and the runs admitted
+// to each queue. Its QueueStore methods address every project's items.
 type ServerQueueStore struct {
 	*QueueStore
 }
