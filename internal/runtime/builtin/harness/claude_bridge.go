@@ -155,7 +155,7 @@ const (
 // keeps nothing but the line that it reads. It reads through a handle of its
 // own, so it never moves the file position that the CLI writes at.
 func bridgeUnreached(path string, exited <-chan struct{}) bool {
-	spool, err := os.Open(path)
+	spool, err := os.Open(path) //nolint:gosec // path is the stdout spool that the attempt created.
 	if err != nil {
 		return false
 	}
