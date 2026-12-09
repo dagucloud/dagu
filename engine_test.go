@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/stretchr/testify/require"
 )
@@ -179,7 +180,7 @@ func TestEngineRunResolvesV2Connections(t *testing.T) {
 	}{
 		{name: "Global", connection: "shared"},
 		{name: "Workspace", label: "labels: [workspace=ops]\n", connection: "work"},
-		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared"`},
+		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared" in workspace "ops"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -233,17 +234,7 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 	ctx := context.Background()
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = dataDir
-	backend := file.NewBackend(cfg.Paths)
-	enc, err := file.NewServerStores(cfg).Encryptor()
-	require.NoError(t, err)
-	store, err := file.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
-		backend.Collection(persis.CollectionConnections),
-		backend.Collection(persis.CollectionConnectionTokens),
-		backend.Collection(persis.CollectionConnectionCatalogs),
-		backend.Lock(persis.CollectionConnections),
-		enc,
-	)
+	store, err := file.V2ConnectionStore(cfg, workspace)
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
 		Name: "google-" + name, Provider: connection.ProviderGoogle, Kind: connection.AppKindBYO,
@@ -251,7 +242,7 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: workspace, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
+		Project: project.DefaultName, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)

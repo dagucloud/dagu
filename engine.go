@@ -465,32 +465,13 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				SecretStore:          file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
 				ProfileStore:         file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
 				MaterializationStore: filematerialization.New(filepath.Join(cfg.Paths.DataDir, "materializations")),
-				OpenConnectionStore: func() (connection.Store, error) {
-					return engineConnectionStore(cfg, backend)
+				OpenConnectionStore: func(workspace string) (connection.Store, error) {
+					return file.V2ConnectionStore(cfg, workspace)
 				},
 				ConnectionLocks: file.NewServerStores(cfg).ConnectionLocks(),
 			}
 		},
 	}, nil
-}
-
-// engineConnectionStore opens the connections of the engine's data
-// directory as v2 keeps them: each workspace's under connections/, and
-// those of DAGs without a workspace label under the .global workspace. The
-// engine has no projects, so its runs resolve connections as v2 runs do.
-func engineConnectionStore(cfg *config.Config, backend *file.Backend) (connection.Store, error) {
-	enc, err := file.NewServerStores(cfg).Encryptor()
-	if err != nil {
-		return nil, err
-	}
-	return file.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
-		backend.Collection(persis.CollectionConnections),
-		backend.Collection(persis.CollectionConnectionTokens),
-		backend.Collection(persis.CollectionConnectionCatalogs),
-		backend.Lock(persis.CollectionConnections),
-		enc,
-	)
 }
 
 func fileEngineDAGRepository(_ context.Context, cfg *config.Config, opts iengine.DAGRepositoryFactoryOptions) (*persis.DAGRepository, error) {
