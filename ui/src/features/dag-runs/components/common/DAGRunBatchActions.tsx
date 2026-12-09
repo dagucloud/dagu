@@ -229,18 +229,20 @@ function DAGRunBatchActions({
         >
           {summaryText}
         </div>
-        {/* Bulk actions appear only once there is something to act on. */}
+        {/* Select all stays until every loaded run is selected; bulk actions
+            appear only once there is something to act on. */}
         <div className="flex flex-wrap items-center gap-2">
-          {selectedCount === 0 ? (
+          {selectedCount < loadedCount && (
             <Button
               variant="ghost"
               size="xs"
               onClick={onSelectAllLoaded}
-              disabled={loadedCount === 0 || isRunning}
+              disabled={isRunning}
             >
               <I18nText text={'Select all loaded'} />
             </Button>
-          ) : (
+          )}
+          {selectedCount > 0 && (
             <>
               <Button
                 variant="ghost"
