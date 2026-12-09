@@ -185,7 +185,7 @@ function renderPage() {
           } as never
         }
       >
-        <MemoryRouter initialEntries={['/connections?workspace=ops']}>
+        <MemoryRouter initialEntries={['/connections']}>
           <Routes>
             <Route path="/connections" element={<ConnectionsPage />} />
             <Route path="/connections/:name" element={<ConnectionPage />} />
@@ -275,7 +275,7 @@ describe('NewConnectionDialog', () => {
     mocks.routes['POST /connections'] = () => ({});
     mocks.routes['GET /connections/{name}'] = () => ({
       name: 'work',
-      workspace: 'ops',
+      project: 'ops',
       provider: ConnectionProviderName.google,
       app: 'agent-web',
       grant: ConnectionGrant.authorization_code,
@@ -421,11 +421,11 @@ describe('NewConnectionDialog', () => {
     ).toBeDisabled();
   });
 
-  it('flags a name the workspace already has', async () => {
+  it('flags a name the project already has', async () => {
     const user = userEvent.setup();
     routes([app({})]);
     mocks.routes['GET /connections'] = () => ({
-      connections: [{ name: 'work', workspace: 'ops' }],
+      connections: [{ name: 'work', project: 'ops' }],
     });
 
     renderPage();
@@ -444,7 +444,7 @@ describe('NewConnectionDialog', () => {
     ).toBeVisible();
     expect(
       within(dialog).getByRole('link', { name: 'Open it' })
-    ).toHaveAttribute('href', '/connections/work?workspace=ops');
+    ).toHaveAttribute('href', '/connections/work');
     expect(within(dialog).getByRole('button', { name: 'Next' })).toBeDisabled();
   });
 
@@ -529,7 +529,7 @@ async function fill(
 function createdConnectionRoute(grant: ConnectionGrant) {
   mocks.routes['GET /connections/{name}'] = () => ({
     name: 'work',
-    workspace: 'ops',
+    project: 'ops',
     provider: ConnectionProviderName.oauth2,
     app: 'example',
     grant,
@@ -964,7 +964,7 @@ function mcpApp(overrides: Partial<OAuthApp> = {}): OAuthApp {
 function createdMCPRoute() {
   mocks.routes['GET /connections/{name}'] = () => ({
     name: 'linear',
-    workspace: 'ops',
+    project: 'ops',
     provider: ConnectionProviderName.mcp,
     app: 'cimd-1',
     grant: ConnectionGrant.authorization_code,

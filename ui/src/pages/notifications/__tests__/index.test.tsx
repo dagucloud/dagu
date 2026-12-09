@@ -56,7 +56,7 @@ vi.mock('@/hooks/useConnectionAttention', () => ({
   useConnectionAttention: () => ({
     needsReconnect: 0,
     refreshTokenExpiring: 0,
-    workspaces: [],
+    signedIn: 0,
   }),
 }));
 
@@ -777,7 +777,7 @@ describe('Notification connection', () => {
   };
   const connection = {
     name: 'notifications',
-    workspace: '',
+    project: '',
     provider: 'oauth2',
     app: 'app-1',
     grant: 'authorization_code',

@@ -166,7 +166,7 @@ beforeEach(() => {
   useConnectionAttentionMock.mockReturnValue({
     needsReconnect: 0,
     refreshTokenExpiring: 0,
-    workspaces: [],
+    signedIn: 0,
   });
   useAuthMock.mockReturnValue({
     user: { id: '1', username: 'admin', role: UserRole.admin },
@@ -333,15 +333,14 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
-      workspaces: ['dev', 'ops'],
+      signedIn: 2,
     });
     renderMenu('/cockpit', {}, {}, false);
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
-    // The link opens a workspace that holds one of the connections.
-    expect(link).toHaveAttribute('href', '/connections?workspace=dev');
+    expect(link).toHaveAttribute('href', '/connections');
     expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
   });
 
@@ -349,7 +348,7 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 1,
       refreshTokenExpiring: 3,
-      workspaces: ['ops'],
+      signedIn: 4,
     });
     renderMenu('/cockpit', {}, {}, false);
 
@@ -358,7 +357,7 @@ describe('sidebar menu', () => {
     ).getByRole('link', {
       name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
     });
-    expect(link).toHaveAttribute('href', '/connections?workspace=ops');
+    expect(link).toHaveAttribute('href', '/connections');
     expect(link).toHaveAttribute(
       'title',
       'Connections needing reconnect: 1\nConnections whose sign-in ends within two days or has ended: 3'
@@ -371,7 +370,7 @@ describe('sidebar menu', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 1,
-      workspaces: ['ops'],
+      signedIn: 1,
     });
     renderMenu('/cockpit', {}, {}, false);
 
@@ -384,13 +383,13 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
-  // The notification connection belongs to no workspace, so Notifications
+  // The notification connection belongs to no project, so Notifications
   // carries its badge and Integrations does not count it.
   it('marks Notifications while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
-      workspaces: [],
+      signedIn: 0,
       notificationConnection: 'needs_reconnect',
     });
     renderMenu('/cockpit', {}, {}, false);

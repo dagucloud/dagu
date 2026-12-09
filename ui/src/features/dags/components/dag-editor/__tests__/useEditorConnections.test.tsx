@@ -35,7 +35,7 @@ function renderConnections(remoteNode: string, spec: string) {
       {children}
     </ConfigContext.Provider>
   );
-  return renderHook(() => useEditorConnections('', remoteNode, spec), {
+  return renderHook(() => useEditorConnections(remoteNode, spec), {
     wrapper,
   });
 }
@@ -65,9 +65,7 @@ describe('useEditorConnections', () => {
 
     const [path, init, options] = lastQuery();
     expect(path).toBe('/connections');
-    expect(init).toEqual({
-      params: { query: { workspace: 'global', remoteNode: 'local' } },
-    });
+    expect(init).toEqual({ params: { query: { remoteNode: 'local' } } });
     expect(options).toMatchObject({ shouldRetryOnError: false });
   });
 

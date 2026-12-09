@@ -166,12 +166,12 @@ describe('GettingStartedChecklist', () => {
     ).toBeVisible();
   });
 
-  it('links the account step to the workspace connections', () => {
-    renderChecklist([{ id: 'account', done: false, workspace: 'ops' }]);
+  it('links the account step to the connections', () => {
+    renderChecklist([{ id: 'account', done: false }]);
 
     expect(
       screen.getByRole('link', { name: 'Open Connections' })
-    ).toHaveAttribute('href', '/connections?workspace=ops');
+    ).toHaveAttribute('href', '/connections');
   });
 
   it('points at the Workflows page without the sample', () => {

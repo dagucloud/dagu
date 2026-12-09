@@ -39,10 +39,6 @@ const mocks = vi.hoisted(() => ({
   routes: {} as Record<string, Handler>,
   events: [] as string[],
   role: 'manager',
-  // The user's workspace grants; undefined gives the role in every one.
-  workspaceAccess: undefined as
-    | { all: boolean; grants: { workspace: string; role: string }[] }
-    | undefined,
 }));
 
 /** A handler's answer that the client reports as an API error. */
@@ -96,9 +92,7 @@ vi.mock('@/hooks/api', async () => {
   };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: () => ({
-    user: { role: mocks.role, workspaceAccess: mocks.workspaceAccess },
-  }),
+  useAuth: () => ({ user: { role: mocks.role } }),
   useIsAdmin: () => mocks.role === 'admin',
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -108,7 +102,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'work',
-    workspace: 'ops',
+    project: 'ops',
     provider: ConnectionProviderName.google,
     app: 'app-1',
     grant: ConnectionGrant.authorization_code,
@@ -164,7 +158,6 @@ beforeEach(() => {
   mocks.routes = {};
   mocks.events = [];
   mocks.role = UserRole.manager;
-  mocks.workspaceAccess = undefined;
 });
 
 afterEach(() => {
@@ -233,7 +226,7 @@ function cancelled(): unknown[] {
 }
 
 async function openDialog(user: ReturnType<typeof userEvent.setup>) {
-  renderAt('/connections/work?workspace=ops');
+  renderAt('/connections/work');
   await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
   const dialog = await screen.findByRole('dialog');
   await within(dialog).findByText(CALLBACK_URI);
@@ -241,7 +234,7 @@ async function openDialog(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe('ConnectionsPage', () => {
-  it('lists the workspace connections', async () => {
+  it('lists the connections', async () => {
     mocks.routes['GET /connections'] = () => ({
       connections: [
         connection(),
@@ -253,10 +246,10 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const link = await screen.findByRole('link', { name: 'work' });
-    expect(link).toHaveAttribute('href', '/connections/work?workspace=ops');
+    expect(link).toHaveAttribute('href', '/connections/work');
     const row = link.closest('tr')!;
     expect(within(row).getByText('Google Workspace')).toBeVisible();
     expect(within(row).getByText('ops@example.com')).toBeVisible();
@@ -288,7 +281,7 @@ describe('ConnectionsPage', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const row = async (name: string) =>
       (await screen.findByRole('link', { name })).closest('tr')!;
@@ -306,31 +299,35 @@ describe('ConnectionsPage', () => {
   });
 });
 
-/** The user a manager of the selected project. */
-const PROJECTS_ON = {
-  projects: [{ name: 'default', role: UserRole.manager }],
-  loaded: true,
-  error: null,
-  project: 'default',
-  selectProject: vi.fn(),
-  refresh: vi.fn(),
-} as unknown as ProjectContextValue;
+/** The selected project, default, with the user's role in it. */
+function inProject(role: UserRole): ProjectContextValue {
+  return {
+    projects: [{ name: 'default', role }],
+    loaded: true,
+    error: null,
+    project: 'default',
+    selectProject: vi.fn(),
+    refresh: vi.fn(),
+  } as unknown as ProjectContextValue;
+}
 
-// The page's project owns its connections: the workspace an older link
-// names is ignored rather than refused by the API.
+/** The user a manager of the selected project. */
+const PROJECTS_ON = inProject(UserRole.manager);
+
+// The page's project owns its connections. The client adds the selected
+// project to each request, so the pages name no other scope.
 describe('Connections in a project', () => {
-  it('lists the project connections from an older link', async () => {
+  it('lists the project connections', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return { connections: [connection({ workspace: 'global' })] };
+      return { connections: [connection({ project: 'default' })] };
     };
 
-    renderAt('/connections?workspace=ops', PROJECTS_ON);
+    renderAt('/connections', PROJECTS_ON);
 
     expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
-    expect(queries).toEqual([{ workspace: 'global', remoteNode: 'local' }]);
-    expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
+    expect(queries).toEqual([{ remoteNode: 'local' }]);
 
     await userEvent
       .setup()
@@ -340,19 +337,18 @@ describe('Connections in a project', () => {
     ).toBeVisible();
   });
 
-  it('opens a project connection from an older link', async () => {
+  it('opens a project connection', async () => {
     const queries: unknown[] = [];
     mocks.routes['GET /connections/{name}'] = ({ params }) => {
       queries.push((params as { query: unknown }).query);
-      return connection({ workspace: 'global' });
+      return connection({ project: 'default' });
     };
     mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
 
-    renderAt('/connections/work?workspace=ops', PROJECTS_ON);
+    renderAt('/connections/work', PROJECTS_ON);
 
     expect(await screen.findByText('ops@example.com')).toBeVisible();
-    expect(queries[0]).toEqual({ workspace: 'global', remoteNode: 'local' });
-    expect(screen.queryByText('Workspace')).toBeNull();
+    expect(queries[0]).toEqual({ remoteNode: 'local' });
   });
 });
 
@@ -372,7 +368,7 @@ describe('ConnectionPage', () => {
         ],
       });
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(
       await screen.findByText(
@@ -443,7 +439,7 @@ describe('ConnectionPage', () => {
       return connection();
     };
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText(redirectUri)).toBeVisible();
@@ -512,7 +508,7 @@ describe('ConnectionPage', () => {
       callbackUri: recorded,
     });
     const user = userEvent.setup();
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
 
@@ -726,7 +722,7 @@ describe('ConnectionPage', () => {
   });
 
   // Done offers the starter DAGs, which become DAGs of the connection's
-  // workspace.
+  // project.
   it('creates a DAG from a starter once connected', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -784,7 +780,6 @@ describe('ConnectionPage', () => {
 
     await waitFor(() => expect(created?.name).toBe('ops-call'));
     expect(created?.spec).toContain('connection: work');
-    expect(created?.spec).toContain('workspace=ops');
   });
 
   it('links to sign-in when the popup is blocked', async () => {
@@ -866,7 +861,7 @@ describe('Device code sign-in', () => {
   }
 
   async function startSignIn(user: ReturnType<typeof userEvent.setup>) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
     const dialog = await screen.findByRole('dialog');
     await user.click(
@@ -997,7 +992,7 @@ describe('OAuth2 connection page', () => {
     const user = userEvent.setup();
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     expect(await screen.findByText('Example')).toBeVisible();
     await user.click(
       screen.getByRole('button', { name: 'Edit scopes and hosts' })
@@ -1032,7 +1027,7 @@ describe('OAuth2 connection page', () => {
     oauth2Routes(ConnectionGrant.client_credentials);
     mocks.routes['POST /connections/{name}/token'] = () => connection();
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: 'Reconnect' }));
 
     await waitFor(() =>
@@ -1050,7 +1045,7 @@ describe('OAuth2 connection page', () => {
     mocks.role = UserRole.viewer;
     oauth2Routes(ConnectionGrant.authorization_code);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText('app-1')).toBeVisible();
     expect(mocks.events).not.toContain('GET /oauth-apps/{appId}');
@@ -1064,7 +1059,7 @@ describe('OAuth2 connection page', () => {
       'urn:example:read,write',
     ]);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -1090,7 +1085,7 @@ describe('OAuth2 connection page', () => {
     mocks.role = UserRole.admin;
     oauth2Routes(ConnectionGrant.client_credentials);
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(
       await screen.findByRole('button', { name: 'Edit scopes and hosts' })
     );
@@ -1140,7 +1135,7 @@ describe('MCP connection page', () => {
   it('shows the server URL and client kind', async () => {
     mcpRoutes(mcpConnection({ grantedScopes: ['read', 'offline_access'] }));
 
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
 
     expect(await screen.findByText(MCP_URL)).toBeVisible();
     expect(
@@ -1196,7 +1191,7 @@ describe('MCP connection page', () => {
     user: ReturnType<typeof userEvent.setup>,
     button: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name: button }));
     const dialog = await screen.findByRole('dialog');
     await user.click(
@@ -1391,7 +1386,7 @@ describe('Tools panel', () => {
     user: ReturnType<typeof userEvent.setup>,
     name: string
   ) {
-    renderAt('/connections/work?workspace=ops');
+    renderAt('/connections/work');
     await user.click(await screen.findByRole('button', { name }));
   }
 
@@ -1459,7 +1454,7 @@ describe('Tools panel', () => {
       expect.objectContaining({
         params: {
           path: { name: 'work', call: 'c1' },
-          query: { workspace: 'ops', remoteNode: 'local' },
+          query: { remoteNode: 'local' },
         },
         body: { action: 'accept', content: { remember: true } },
       }),
@@ -1591,22 +1586,20 @@ describe('Tools panel', () => {
     expect(await screen.findByText('The call has ended.')).toBeVisible();
   });
 
-  // The role that counts is the one in the connection's workspace, ops.
+  // The role that counts is the one in the page's project; while requests
+  // name no project, the server-wide role.
   it.each([
-    { role: UserRole.viewer, grant: undefined, tryIt: false },
-    { role: UserRole.admin, grant: UserRole.viewer, tryIt: false },
-    { role: UserRole.viewer, grant: UserRole.developer, tryIt: true },
+    { role: UserRole.viewer, projectRole: undefined, tryIt: false },
+    { role: UserRole.admin, projectRole: UserRole.viewer, tryIt: false },
+    { role: UserRole.viewer, projectRole: UserRole.developer, tryIt: true },
   ])(
-    'offers Try it only to a developer of the workspace: $role, ops $grant',
-    async ({ role, grant, tryIt }) => {
+    'offers Try it only to a developer of the project: $role, $projectRole',
+    async ({ role, projectRole, tryIt }) => {
       mocks.role = role;
-      if (grant) {
-        mocks.workspaceAccess = {
-          all: false,
-          grants: [{ workspace: 'ops', role: grant }],
-        };
-      }
-      renderAt('/connections/work?workspace=ops');
+      renderAt(
+        '/connections/work',
+        projectRole ? inProject(projectRole) : undefined
+      );
       expect(await screen.findByText('Connected')).toBeVisible();
 
       if (!tryIt) {

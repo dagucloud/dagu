@@ -65,7 +65,7 @@ describe('useConnectionAttention', () => {
     expect(result.current).toEqual({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
-      workspaces: [],
+      signedIn: 0,
     });
   });
 

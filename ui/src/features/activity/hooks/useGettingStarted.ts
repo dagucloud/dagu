@@ -14,11 +14,7 @@ import { useQuery } from '@/hooks/api';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useStoredValue } from '@/hooks/useStoredValue';
 import { isLicenseManagedByEnv } from '@/lib/license';
-import {
-  GLOBAL_WORKSPACE,
-  LOCAL_NODE,
-  useConnectionAccess,
-} from '@/pages/connections/shared';
+import { LOCAL_NODE, useConnectionAccess } from '@/pages/connections/shared';
 import {
   DAG_SAMPLE_SIZE,
   progressFromSample,
@@ -40,7 +36,7 @@ export type GettingStartedStep =
   | { id: 'create'; done: boolean }
   | { id: 'schedule'; done: boolean }
   | { id: 'alert'; done: boolean; canConnect: boolean; canAddChannel: boolean }
-  | { id: 'account'; done: boolean; workspace: string }
+  | { id: 'account'; done: boolean }
   | { id: 'ai'; done: boolean; canUseCloud: boolean; canCreateKey: boolean };
 
 export type GettingStarted =
@@ -64,11 +60,9 @@ export function useGettingStarted(): GettingStarted {
   const remoteNode = selectedRemoteNode || 'local';
   const { authMode, connectionsEnabled } = useConfig();
   // Connections are kept on each server, so the step counts only the local
-  // server's, in the global workspace, which serves DAGs without a workspace
-  // label. It shows only while the experimental connections are on.
-  const connectionWorkspace = GLOBAL_WORKSPACE;
-  const { canManage: canManageConnections } =
-    useConnectionAccess(connectionWorkspace);
+  // server's, in the selected project. It shows only while the experimental
+  // connections are on.
+  const { canManage: canManageConnections } = useConnectionAccess();
   const hasAccountStep =
     connectionsEnabled === true &&
     canManageConnections &&
@@ -196,16 +190,9 @@ export function useGettingStarted(): GettingStarted {
     if (hasAlertStep) {
       steps.push({ id: 'alert', done: alerted, canConnect, canAddChannel });
     }
-    // Left out, as the AI app step is, when the read fails or comes from a
-    // server too old to count signed-in connections.
-    if (hasAccountStep && attention?.signedIn) {
-      steps.push({
-        id: 'account',
-        done: attention.signedIn.some(
-          (entry) => entry.workspace === connectionWorkspace
-        ),
-        workspace: connectionWorkspace,
-      });
+    // Left out, as the AI app step is, when the read fails.
+    if (hasAccountStep && attention) {
+      steps.push({ id: 'account', done: attention.signedIn > 0 });
     }
     if ((canUseCloud || canCreateKey) && !aiUnknown) {
       steps.push({ id: 'ai', done: connectedAI, canUseCloud, canCreateKey });
