@@ -41,10 +41,12 @@ type migrationHealth struct {
 // migrate while a run runs. It cancels no run: it reports on its report pipe
 // and answers health on TCP and on the socket with the run it waits for,
 // naming itself and its admission on the socket only, and every other
-// request with 503, while the desktop CLI refuses to migrate.
-// Closing the lifeline ends the wait with nothing migrated. The next service,
-// on port 0, migrates once the run finishes and serves at the URL it
-// reported while it waited, and the run has succeeded.
+// request with 503, while the desktop CLI refuses to migrate. Meanwhile its
+// private discovery record names it, and the start lock is free. Closing
+// the lifeline ends the wait with nothing migrated and removes the record.
+// The next service, on port 0, migrates once the run finishes and serves at
+// the URL it reported while it waited, with its record, and the run has
+// succeeded.
 func TestMigrationWaitsForRuns(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -88,9 +90,17 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	result := install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains(refused)
+	private := filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
+	r := readRecord(t, private)
+	assert.Equal(t, report.URL, r.URL)
+	assert.True(t, r.LocalSocket)
+	startLock, err := fileutil.TryLockFile(t.Context(), filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock"), 0o600)
+	require.NoError(t, err, "the start lock is held while the migration waits")
+	require.NoError(t, startLock.Unlock())
 
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
+	assert.NoFileExists(t, private)
 	install.run(t, projectsEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
 
 	service, lifeline, pipe = install.startReportingService(t, migrationEnv(0))
@@ -101,6 +111,9 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
 	requireExit(t, run, 0)
 	pollHealth(t, service, http.DefaultClient, api, func(h migrationHealth) bool { return h.Status == "healthy" })
+	private = filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
+	require.Eventually(t, func() bool { return fileutil.FileExists(private) },
+		harness.WaitTimeout(t), 50*time.Millisecond, "the service wrote no record once it migrated")
 	result = install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "Succeeded")

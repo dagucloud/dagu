@@ -313,6 +313,11 @@ The start lock orders the starts, stops, and discovery of one profile.
   [discovery records](#discovery-records), and again at exit while it
   closes its listeners and removes its records. It holds it at no other
   time.
+- The listeners of the migration gate of a server whose state waits for a
+  [migration](#migration-wait) count as its listeners: the server frees
+  the start lock once the gate listens and its records are written, and
+  takes it again to close the gate and remove the records, then keeps it
+  until its own listeners listen.
 - A socket server takes the start lock before the profile lock. Under the
   start lock, before it opens a listener, a server that takes the profile
   lock exits with code 1 and
@@ -777,6 +782,9 @@ Rules:
 - A server writes its records once per start, with no heartbeat, and
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
+- A server whose state waits for a [migration](#migration-wait) writes
+  them also while its migration gate listens, without `coordinator`, and
+  removes them when the gate closes.
 - When it starts, a server removes the records in both folders that name
   its host and a process that no longer runs, and the shared records of
   other hosts whose process started more than 24 hours ago or that lack
