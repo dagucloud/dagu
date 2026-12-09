@@ -50,7 +50,8 @@ const (
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
-	// Requires: Core, Paths, Coordinator
+	// Requires: Core, Paths, Coordinator, Queues (its first start may migrate
+	// queued runs)
 	ServiceCoordinator
 
 	// ServiceAgent is for the DAG runtime executor.
@@ -173,7 +174,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
 	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
-	ServiceCoordinator: SectionCoordinator | SectionProc,
+	ServiceCoordinator: SectionCoordinator | SectionProc | SectionQueues,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
 
