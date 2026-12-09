@@ -456,7 +456,9 @@ func storedDAGHasNonDefaultWorkingDir(dag *ir.DAG) bool {
 // service: its current definition, which the scheduler follows, or the snapshot
 // once the definition is gone.
 func serviceDefinition(ctx *Context, snapshot *ir.DAG) *ir.DAG {
-	current, err := spec.Load(ctx, snapshot.Name, append(ctx.projectLoadOptions(),
+	// A definition that cannot be read is left to the snapshot.
+	target, _ := ctx.dagTarget(snapshot.Name)
+	current, err := spec.Load(ctx, target, append(ctx.projectLoadOptions(),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),

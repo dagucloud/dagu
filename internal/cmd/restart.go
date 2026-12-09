@@ -63,8 +63,9 @@ func runRestart(ctx *Context, args []string) error {
 
 	// The scheduler follows the current definition, so it decides whether the
 	// DAG is a service. The snapshot of a run decides only once the definition
-	// is gone.
-	current, loadErr := spec.Load(ctx, args[0], ctx.projectLoadOptions()...)
+	// is gone, so a definition that cannot be read is left to the snapshot.
+	target, _ := ctx.dagTarget(args[0])
+	current, loadErr := spec.Load(ctx, target, ctx.projectLoadOptions()...)
 	if loadErr == nil && current.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(current.Name, current.RestartPolicy)
 	}

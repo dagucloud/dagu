@@ -194,7 +194,7 @@ func runTest(ctx *Context, args []string) error {
 	var updateErrs []error
 	for _, file := range selection.files {
 		// A test file runs in the project of the DAG it tests.
-		fileCtx, err := ctx.inProjectOf(file.path)
+		fileCtx, err := ctx.inProjectOf(testedDAGFile(file.path))
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
@@ -293,18 +293,21 @@ type testSelection struct {
 // each test file argument, the test files beside each DAG file argument and
 // beside the DAG file of each DAG name, and every test file under each
 // directory argument, or under root when there is no argument. Its DAG
-// files are the DAG files that DAG discovery finds in those directories. An
-// argument that is no existing path is a DAG name, resolved under root as
-// dagu start resolves it. A directory argument under which nothing is
-// selected is an error.
+// files are the DAG files that DAG discovery finds in those directories.
+// With no argument, it also selects each file that runs in place as the
+// addressed project's, and the test files beside it. An argument that is no
+// existing path is a DAG name, resolved under root as dagu start resolves
+// it. A directory argument under which nothing is selected is an error.
 func selectTestFiles(ctx *Context, root string, args []string) (testSelection, error) {
 	selection := testSelection{selected: selectedFiles{}}
 	if len(args) == 0 {
-		if _, err := os.Stat(root); errors.Is(err, fs.ErrNotExist) {
-			return selection, nil
+		// A DAGs directory that is missing or holds nothing selects nothing.
+		if _, err := os.Stat(root); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := selection.addDir(ctx, root); err != nil {
+				return selection, err
+			}
 		}
-		// A DAGs directory that holds nothing selects nothing.
-		if _, err := selection.addDir(ctx, root); err != nil {
+		if err := ctx.addFilesInPlace(&selection); err != nil {
 			return selection, err
 		}
 	}
@@ -377,7 +380,11 @@ func selectArgument(ctx *Context, root, arg string, selection *testSelection) er
 	info, err := os.Stat(arg)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		dagPath, err := namedDAGFile(ctx, root, arg)
+		target, err := ctx.dagTarget(arg)
+		if err != nil {
+			return err
+		}
+		dagPath, err := namedDAGFile(ctx, root, target)
 		if err != nil {
 			return err
 		}
@@ -407,20 +414,29 @@ var dagTestFileSuffixes = []string{".test.yaml", ".test.yml"}
 // dagPath, which arg names. It fails, naming the command that writes one,
 // when there is none.
 func addDAGTestFiles(arg, dagPath string, add func(string) error) error {
-	base := fileutil.TrimYAMLFileExtension(dagPath)
-	found := false
-	for _, suffix := range dagTestFileSuffixes {
-		if path := base + suffix; fileutil.IsFile(path) {
-			found = true
-			if err := add(path); err != nil {
-				return err
-			}
-		}
-	}
-	if !found {
+	files := testFilesBeside(dagPath)
+	if len(files) == 0 {
 		return fmt.Errorf("%s has no test file; write one with: dagu test --init %s", arg, dagPath)
 	}
+	for _, path := range files {
+		if err := add(path); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// testFilesBeside returns the test files beside the DAG file at dagPath
+// that exist.
+func testFilesBeside(dagPath string) []string {
+	base := fileutil.TrimYAMLFileExtension(dagPath)
+	var files []string
+	for _, suffix := range dagTestFileSuffixes {
+		if path := base + suffix; fileutil.IsFile(path) {
+			files = append(files, path)
+		}
+	}
+	return files
 }
 
 // namedDAGFile returns the DAG file that dagu start runs for name, with

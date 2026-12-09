@@ -4,6 +4,7 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,6 +154,86 @@ func TestCLITestSelectsProject(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "forecast.test.yaml")
 	require.NotContains(t, result.Stdout(), "cleanup.test.yaml")
+}
+
+// inPlaceTestReport is the JSON report of dagu test (Spec 101).
+type inPlaceTestReport struct {
+	Cases []struct {
+		File   string `json:"file"`
+		Result string `json:"result"`
+	} `json:"cases"`
+	UntestedDAGs []string `json:"untested_dags"`
+}
+
+// TestCLIFilesInPlace proves Spec 102 "CLI" for the files that run in place
+// as project billing's, which v2 workspace billing became: a command finds
+// such a file by its DAG name in billing, and dagu test with no argument
+// selects it and the test file beside it in billing alone. That test file,
+// given by path or by its DAG's name, runs in billing, with billing's base
+// config.
+func TestCLIFilesInPlace(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	// Migration records each path absolute, with its symbolic links
+	// resolved, so the home is spelled that way.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	out := t.TempDir()
+	env := []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_PROJECTS=true"}
+	write := func(rel, content string) string {
+		path := filepath.Join(home, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	write("base.yaml", "env:\n  - MARK: default\n")
+	write("dags/workspaces/billing/base.yaml", "env:\n  - MARK: billing\n")
+	invoices := write("dags/invoices.yaml", fmt.Sprintf(
+		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", filepath.ToSlash(filepath.Join(out, "invoices"))))
+	payments := write("dags/payments.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+	write("dags/invoices.test.yaml", "cases:\n  - name: billing settings\n    mocks:\n      record: {}\n"+
+		"    expect:\n      steps:\n        record:\n          called_with:\n            env:\n              MARK: billing\n")
+
+	// The registry is written as migration writes it.
+	registry, err := json.Marshal(map[string]any{
+		"schema_version": 1,
+		"projects": []map[string]any{{
+			"id": "0f6c2a71-3b9e-4c55-8d0e-6a1f2b3c4d5e", "name": "billing", "display_name": "billing",
+			"created_at": "2026-01-01T00:00:00Z", "migrated_from": "billing",
+			"slot_seed": filepath.Join(home, "data"), "in_place_files": []string{invoices, payments},
+		}},
+	})
+	require.NoError(t, err)
+	write("data/projects.json", string(registry))
+
+	dagu.RunWithEnv(env, "start", "--project", "billing", "invoices").ExpectExitCode(0)
+	data, err := os.ReadFile(filepath.Join(out, "invoices"))
+	require.NoError(t, err)
+	require.Equal(t, "billing", string(data))
+
+	inHome := dagu.InDir(home)
+	report := func(args ...string) inPlaceTestReport {
+		t.Helper()
+		result := inHome.RunWithEnv(env, append([]string{"test", "--format=json"}, args...)...)
+		result.ExpectExitCode(0)
+		var got inPlaceTestReport
+		require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &got), result.Stdout())
+		return got
+	}
+	got := report("--project", "billing")
+	require.Len(t, got.Cases, 1)
+	require.Equal(t, "dags/invoices.test.yaml", got.Cases[0].File)
+	require.Equal(t, []string{"dags/payments.yaml"}, got.UntestedDAGs)
+
+	got = report()
+	require.Empty(t, got.Cases, "the default project selects no test of billing's")
+	require.Empty(t, got.UntestedDAGs)
+
+	for _, arg := range [][]string{{"dags/invoices.test.yaml"}, {"--project", "billing", "invoices"}} {
+		got = report(arg...)
+		require.Len(t, got.Cases, 1, arg)
+		require.Equal(t, "pass", got.Cases[0].Result, arg)
+	}
 }
 
 // TestCLIProjectsOff proves that with projects off the CLI is as before:

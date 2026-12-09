@@ -183,7 +183,11 @@ func runCalendarFires(ctx *Context, args []string) error {
 		return fmt.Errorf("--count must be a positive integer")
 	}
 
-	dag, err := spec.Load(ctx, args[0], append(ctx.projectLoadOptions(),
+	target, err := ctx.dagTarget(args[0])
+	if err != nil {
+		return err
+	}
+	dag, err := spec.Load(ctx, target, append(ctx.projectLoadOptions(),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),

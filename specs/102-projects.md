@@ -510,6 +510,9 @@ Rules:
   belongs to. A file that belongs to no project and lies outside the
   library, such as one in a temporary directory, runs in the addressed
   project.
+- A DAG name resolves in the addressed project: in its DAG directory, then
+  among its files that run in place. A name never resolves to a library
+  DAG, which a command reaches by path.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
@@ -524,10 +527,11 @@ Rules:
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
-- `dagu test` with no argument selects the test files under the addressed
-  project's DAG directory and beside its files that run in place. A test
-  file given by path runs in the project of the DAG it tests. Spec 101
-  defines the rest of `dagu test`.
+- `dagu test` with no argument selects the addressed project's DAG files,
+  in its DAG directory and running in place as its, and the test files that
+  test them, under its DAG directory and beside its files that run in
+  place. A test file runs in the project of the DAG it tests, also when
+  given by path. Spec 101 defines the rest of `dagu test`.
 
 #### Steps
 

@@ -656,7 +656,11 @@ func parseBackfillStartFlags(ctx *Context) (backfillStartOptions, error) {
 }
 
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {
-	dag, err := spec.Load(ctx, name, append(ctx.projectLoadOptions(),
+	target, err := ctx.dagTarget(name)
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.Load(ctx, target, append(ctx.projectLoadOptions(),
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
 	)...)

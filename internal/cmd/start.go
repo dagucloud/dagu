@@ -499,7 +499,10 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 // Parameters come from args after "--", else the --params flag, else stdin
 // when --params-stdin is enabled.
 func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, string, error) {
-	dagPath := args[0]
+	dagPath, err := ctx.dagTarget(args[0])
+	if err != nil {
+		return nil, "", err
+	}
 
 	loadOpts := ctx.projectLoadOptions()
 	if definitionID := dagDefinitionIDFromEnv(); definitionID != "" {

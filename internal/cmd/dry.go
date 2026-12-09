@@ -252,7 +252,11 @@ func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
 		loadOpts = append(loadOpts, spec.WithParams(stringutil.RemoveQuotes(params)))
 	}
 
-	dag, err := spec.Load(ctx, args[0], loadOpts...)
+	target, err := ctx.dagTarget(args[0])
+	if err != nil {
+		return nil, err
+	}
+	dag, err := spec.Load(ctx, target, loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 	}

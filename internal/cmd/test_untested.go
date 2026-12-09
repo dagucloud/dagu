@@ -36,6 +36,15 @@ func testedDAGFile(path string) string {
 	return base + ".yaml"
 }
 
+// projectFile returns the DAG file whose project the selected file at path
+// runs in: the DAG file a test file tests, or the DAG file itself.
+func projectFile(path string) string {
+	if spec.IsTestFile(path) {
+		return testedDAGFile(path)
+	}
+	return path
+}
+
 // checkDAGsWithoutTests loads each DAG file of s that no selected test
 // file tests as the DAG of a test file loads, and reports it as an invalid
 // file when it fails to load, else as a DAG without tests. The child DAG
