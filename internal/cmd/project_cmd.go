@@ -26,6 +26,7 @@ func Project() *cobra.Command {
 		Use:   projectCommandName,
 		Short: "Create, list, and delete projects",
 	}
+	initFlags(cmd)
 	cmd.AddCommand(projectCreateCommand(), projectListCommand(), projectDeleteCommand())
 	return cmd
 }
