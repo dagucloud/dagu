@@ -5,7 +5,9 @@ package migration
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +96,37 @@ func TestConnectionsPlannerMovesConnections(t *testing.T) {
 	all, err := conns.ListAll(ctx)
 	require.NoError(t, err)
 	assert.Len(t, all, 3, "each connection exists once")
+}
+
+// A v2 connections directory that is a link is read where it points, so
+// the connections it holds move too.
+func TestConnectionsPlannerReadsLinkedDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symbolic links needs a privilege on Windows")
+	}
+	t.Parallel()
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	data := cfg.Paths.DataDir
+	elsewhere := filepath.Join(root, "elsewhere")
+	require.NoError(t, os.MkdirAll(elsewhere, 0o750))
+	require.NoError(t, os.MkdirAll(data, 0o750))
+	require.NoError(t, os.Symlink(elsewhere, filepath.Join(data, "connections")))
+	v2 := *cfg
+	v2.ProjectsEnabled = false
+	v2Conns, err := persisfile.NewServerStores(&v2).ConnectionStore()
+	require.NoError(t, err)
+	_, err = v2Conns.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work-google", Provider: connection.ProviderGoogle, App: "app-1",
+		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
+
+	report := &Report{}
+	require.NoError(t, addConnectionMoves(cfg, workspacePlan{names: map[string]string{"ops": "ops"}}, report))
+	assert.Contains(t, report.Moves, ReportMove{
+		From: filepath.Join(data, "connections", "ops"),
+		To:   filepath.Join(data, "projects", "ops", "settings", "connections"),
+	})
 }

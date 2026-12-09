@@ -304,8 +304,13 @@ func V2ConnectionDirs(cfg *config.Config, projectOf func(workspace string) (stri
 	}
 	dataDir := cfg.Paths.DataDir
 	// A connection's records are named <workspace segment>/<name>, so the
-	// workspace of a segment is the one its connections name.
-	recs, err := NewCollection(filepath.Join(dataDir, connectionsDirName)).collect("", nil, nil)
+	// workspace of a segment is the one its connections name. A linked
+	// directory is read where it points, since a walk does not follow it.
+	root := filepath.Join(dataDir, connectionsDirName)
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	recs, err := NewCollection(root).collect("", nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("list the connections: %w", err)
 	}
