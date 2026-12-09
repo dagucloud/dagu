@@ -213,6 +213,16 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: the prompt holds the value of a secret of the run, which never goes in the arguments of the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// A shell pattern passes as written, so it cannot hold a secret either.
+	shell := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Builtin: &ir.BuiltinTools{Shell: &ir.BuiltinShell{Allow: []string{"git diff *"}, Deny: []string{"git push s3cr3t-value"}}},
+	}})
+	run, err = setUpStep(t, "claude", shell, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: the tools.builtin.shell.deny[0] holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
 // The builtin tools of a step become --tools, --allowedTools and
