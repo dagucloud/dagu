@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -64,14 +65,11 @@ func runEnqueue(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to get queue override: %w", err)
 	}
 
-	dag, _, err := loadDAGWithParams(ctx, args, false)
+	dag, _, err := loadDAGWithParams(ctx, args, false, spec.WithQueue(queueOverride))
 	if err != nil {
 		return err
 	}
 
-	if queueOverride != "" {
-		dag.Queue = queueOverride
-	}
 	if err := applyWorkerLabelsOverride(ctx, dag); err != nil {
 		return err
 	}

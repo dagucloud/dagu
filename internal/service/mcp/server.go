@@ -1338,6 +1338,40 @@ func (svc *Service) unsubscribe(ctx context.Context, req *mcpsdk.UnsubscribeRequ
 	return nil
 }
 
+// keepConnectedSessions drops the watcher's sessions that ended without
+// unsubscribing, and stops the watcher when none is left. A session that ends
+// leaves the server's session list, as it leaves the SDK's own subscriptions.
+// It reports whether the watcher still has a session to notify.
+func (svc *Service) keepConnectedSessions(uri string, id uint64) bool {
+	if svc.server == nil {
+		return true
+	}
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	watcher, ok := svc.watchers[uri]
+	if !ok || watcher.id != id {
+		// The last subscriber unsubscribed and stopped this watcher.
+		return false
+	}
+	// A session joins the server's list when it connects, before it can
+	// subscribe, so every subscriber still connected is listed here.
+	connected := make(map[*mcpsdk.ServerSession]struct{})
+	for session := range svc.server.Sessions() {
+		connected[session] = struct{}{}
+	}
+	for session := range watcher.sessions {
+		if _, ok := connected[session]; !ok {
+			delete(watcher.sessions, session)
+		}
+	}
+	if len(watcher.sessions) > 0 {
+		return true
+	}
+	watcher.cancel()
+	delete(svc.watchers, uri)
+	return false
+}
+
 // watchState tracks whether the current waiting checkpoint has already been
 // announced, so a checkpoint notifies once rather than once per poll.
 type watchState struct {
@@ -1382,6 +1416,9 @@ func (svc *Service) watchRunResource(ctx context.Context, uri string, id uint64)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if !svc.keepConnectedSessions(uri, id) {
+				return
+			}
 			status, err := svc.runStatus(ctx, uri)
 			if err != nil {
 				consecutiveErrors++

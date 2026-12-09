@@ -166,7 +166,7 @@ func (r QueueRequest) validate() error {
 	if r.DAGRunID == "" {
 		return fmt.Errorf("dag-run ID is required")
 	}
-	return nil
+	return ir.ValidateQueueName(r.queueName())
 }
 
 func (r QueueRequest) now() time.Time {
