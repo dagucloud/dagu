@@ -33,12 +33,21 @@ func withSessionIdleTimeout(next http.Handler, server *mcpsdk.Server, timeout ti
 			// An initialize request: the session it starts is named in the
 			// response, and its idle time starts once the response is sent.
 			next.ServeHTTP(w, r)
-			if id := w.Header().Get(sessionIDHeader); id != "" && idle.begin(id) {
-				idle.end(id)
+			if id := w.Header().Get(sessionIDHeader); id != "" {
+				if tracked, _ := idle.begin(id); tracked {
+					idle.end(id)
+				}
 			}
 			return
 		}
-		if !idle.begin(id) {
+		tracked, ending := idle.begin(id)
+		if ending {
+			// The session is closing; answer as the SDK does for one that has
+			// ended, so the request does not start on it.
+			http.Error(w, "session not found", http.StatusNotFound)
+			return
+		}
+		if !tracked {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -63,20 +72,26 @@ type idleSession struct {
 	// gen identifies the current idle period, so a timer that fires after a
 	// request began does not end the session.
 	gen uint64
+	// ending is set while the session is being closed.
+	ending bool
 }
 
-// begin records a request of session id. It reports false, and records
-// nothing, when the server has no such session.
-func (s *idleSessions) begin(id string) bool {
+// begin records a request of session id and reports whether it did. It
+// records nothing when the server has no such session, or when the session is
+// closing, which it reports as ending.
+func (s *idleSessions) begin(id string) (tracked, ending bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	session, ok := s.sessions[id]
 	if !ok {
 		if s.find(id) == nil {
-			return false
+			return false, false
 		}
 		session = &idleSession{}
 		s.sessions[id] = session
+	}
+	if session.ending {
+		return false, true
 	}
 	if session.timer != nil {
 		session.timer.Stop()
@@ -84,7 +99,7 @@ func (s *idleSessions) begin(id string) bool {
 	}
 	session.gen++
 	session.inFlight++
-	return true
+	return true, false
 }
 
 // end records that a request of session id finished, and starts its idle time
@@ -111,11 +126,14 @@ func (s *idleSessions) expire(id string, session *idleSession, gen uint64) {
 		s.mu.Unlock()
 		return
 	}
-	delete(s.sessions, id)
+	session.ending = true
 	s.mu.Unlock()
 	if ended := s.find(id); ended != nil {
 		_ = ended.Close()
 	}
+	s.mu.Lock()
+	delete(s.sessions, id)
+	s.mu.Unlock()
 }
 
 func (s *idleSessions) find(id string) *mcpsdk.ServerSession {
