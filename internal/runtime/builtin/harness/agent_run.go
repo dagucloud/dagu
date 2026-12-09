@@ -43,6 +43,8 @@ var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
 var _ executor.StdoutLogAware = (*agentHarness)(nil)
 var _ executor.SkillDefinitionProvider = (*agentHarness)(nil)
+var _ executor.ToolDefinitionProvider = (*agentHarness)(nil)
+var _ executor.SubRunProvider = (*agentHarness)(nil)
 
 const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
@@ -75,6 +77,10 @@ type agentHarness struct {
 	stdoutLog string
 	// skills records the skills that the attempt mounted.
 	skills []ir.SkillDefinition
+	// tools records the effective catalog of the tool bridge, and subRuns
+	// the child run of each call of the bridge.
+	tools   []ir.ToolDefinition
+	subRuns []ir.SubDAGRun
 }
 
 // newAgentHarness returns the executor of the agent.run step of base. The
@@ -112,6 +118,14 @@ func (a *agentHarness) GetOutputs() map[string]any {
 // GetSkillDefinitions implements executor.SkillDefinitionProvider: the name,
 // the description and the hash of each skill that the step mounted.
 func (a *agentHarness) GetSkillDefinitions() []ir.SkillDefinition { return a.skills }
+
+// GetToolDefinitions implements executor.ToolDefinitionProvider: the
+// effective catalog of the tool bridge, each tool with its source dag:<name>.
+func (a *agentHarness) GetToolDefinitions() []ir.ToolDefinition { return a.tools }
+
+// GetSubRuns implements executor.SubRunProvider: the child run of each call
+// of the tool bridge.
+func (a *agentHarness) GetSubRuns() []ir.SubDAGRun { return a.subRuns }
 
 // SetStdoutLog implements executor.StdoutLogAware: the stream file goes
 // next to the stdout log.
@@ -182,6 +196,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.tools = toolDefinitions(registry, secrets)
 
 	cfg := a.configs[0]
 	conn, err := a.startModelConnection(ctx, cfg)
@@ -196,7 +211,10 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return err
 	}
 	if bridge != nil {
-		defer func() { _ = bridge.Close() }()
+		defer func() {
+			_ = bridge.Close()
+			a.subRuns = bridge.SubRuns()
+		}()
 		secrets = append(secrets, bridge.Secret())
 	}
 	masker := masking.NewValueMasker(secrets)

@@ -36,6 +36,7 @@ import (
 type childRuns struct {
 	mu         sync.Mutex
 	runs       []childRun
+	runIDs     []string
 	hold       chan struct{}
 	stubborn   bool
 	cancelHold chan struct{}
@@ -70,6 +71,7 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
 		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
+	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
 	c.mu.Unlock()
 	switch {
@@ -302,6 +304,12 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
+
+	runs.mu.Lock()
+	ids := runs.runIDs
+	runs.mu.Unlock()
+	assert.Equal(t, []ir.SubDAGRun{{DAGRunID: ids[0], DAGName: "lookup"}, {DAGRunID: ids[1], DAGName: "quiet"}, {DAGRunID: ids[2], DAGName: "boom"}},
+		bridge.SubRuns(), "the record names the child run of each call, with no input value")
 }
 
 // A call runs the definition that the catalog checked, also when the DAG of
@@ -416,6 +424,7 @@ func TestBridgeMaxToolCalls(t *testing.T) {
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
 	assert.Len(t, runs.recorded(), 2)
+	assert.Len(t, bridge.SubRuns(), 2)
 	listed, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	assert.Len(t, listed.Tools, 3)

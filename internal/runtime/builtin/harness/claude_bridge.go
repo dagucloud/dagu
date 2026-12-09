@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -47,6 +49,21 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegis
 		}
 	}
 	return registry, nil
+}
+
+// toolDefinitions returns the record of the effective catalog of registry,
+// with secrets masked in the descriptions. It returns nil when registry is
+// nil.
+func toolDefinitions(registry *agenttools.ToolRegistry, secrets []string) []ir.ToolDefinition {
+	if registry == nil {
+		return nil
+	}
+	tools := registry.ToolDefinitions()
+	masker := masking.NewValueMasker(secrets)
+	for i := range tools {
+		tools[i].Description = masker.MaskString(tools[i].Description)
+	}
+	return tools
 }
 
 // startBridge starts the tool bridge of the attempt for registry, whose secret

@@ -161,7 +161,8 @@ func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // secret of the attempt, each tool is the allow rule mcp__dagu__<name>, a call
 // runs the DAG as a child run and returns its outputs, a call over
 // max_tool_calls gets an error result, and the step's logs, stream file and
-// outputs mask the secret. The config and the listener end with the attempt.
+// outputs mask the secret. The record holds the catalog and the child run of
+// the call. The config and the listener end with the attempt.
 func TestAgentRunClaudeToolBridge(t *testing.T) {
 	t.Parallel()
 	stdoutLog := filepath.Join(t.TempDir(), "review.out")
@@ -231,6 +232,17 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 {"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, map[string]any{"tool_calls": []string{"lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+	tools := run.exec.(executor.ToolDefinitionProvider).GetToolDefinitions()
+	require.Len(t, tools, 1)
+	assert.Equal(t, "lookup", tools[0].Name)
+	assert.Equal(t, "Look up a ticket", tools[0].Description)
+	assert.Equal(t, "dag:lookup", tools[0].Source)
+	assert.NotContains(t, tools[0].Parameters, "TICKET", "the record has no fixed input")
+	subRuns := run.exec.(executor.SubRunProvider).GetSubRuns()
+	require.Len(t, subRuns, 1, "the refused call started no child run")
+	assert.Equal(t, "lookup", subRuns[0].DAGName)
+	assert.NotEmpty(t, subRuns[0].DAGRunID)
+	assert.Empty(t, subRuns[0].Params, "the record has no input value")
 	stream, err := os.ReadFile(stdoutLog + agentStreamSuffix)
 	require.NoError(t, err)
 	assert.NotContains(t, string(stream), secret)

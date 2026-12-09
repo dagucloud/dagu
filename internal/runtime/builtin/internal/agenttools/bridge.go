@@ -24,6 +24,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -115,6 +116,8 @@ type Bridge struct {
 	attempted, serving int
 	// conns holds the state of each open connection.
 	conns map[net.Conn]http.ConnState
+	// subRuns records the child run of each call, in the order of the calls.
+	subRuns []ir.SubDAGRun
 
 	closed    atomic.Bool
 	closeOnce sync.Once
@@ -223,6 +226,14 @@ func (b *Bridge) Secret() string { return b.secret }
 
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
+
+// SubRuns lists the child run of each call that started one, in the order of
+// the calls. Each names the run and its DAG, and holds no input value.
+func (b *Bridge) SubRuns() []ir.SubDAGRun {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]ir.SubDAGRun(nil), b.subRuns...)
+}
 
 // Close stops the bridge: it refuses each later request and answers 401 to
 // each open request whose response has not started, ends the open calls and
@@ -457,6 +468,11 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Function: llmpkg.ToolCallFunction{Name: name},
 	}})
 	call := results[0]
+	if call.SubRun.DAGRunID != "" {
+		b.mu.Lock()
+		b.subRuns = append(b.subRuns, ir.SubDAGRun{DAGRunID: call.SubRun.DAGRunID, DAGName: call.SubRun.DAGName})
+		b.mu.Unlock()
+	}
 	text := call.Result.Content
 	switch {
 	case call.Result.Error != "":
