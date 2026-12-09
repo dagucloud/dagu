@@ -503,7 +503,7 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	if selection.Configured != "" {
 		source = "dag"
 	} else if selection.Effective != "" {
-		source = "workspace"
+		source = "project"
 	}
 	return map[string]any{
 		"dagName":           name,

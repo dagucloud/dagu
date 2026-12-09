@@ -340,12 +340,13 @@ func TestDAGProfileChanges(t *testing.T) {
 	require.Equal(t, "none", data["source"])
 }
 
-func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
+// A DAG without a default profile of its own runs with its project's.
+func TestReadDAGProfileUsesProjectDefault(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
-	require.NoError(t, dagStore.Create(ctx, "workspace-dag", []byte("name: workspace-dag\nlabels: [workspace=ops]\nsteps: []\n")))
+	require.NoError(t, dagStore.Create(ctx, "project-dag", []byte("name: project-dag\nsteps: []\n")))
 	backend := persisttestutil.NewMemoryBackend()
 	settingsStore, err := persiststore.NewDAGSettingsStore(backend.Collection(persis.CollectionDAGSettings))
 	require.NoError(t, err)
@@ -354,9 +355,7 @@ func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
 	runtimeProfile, err := profile.New(profile.CreateInput{Name: "fudosan"}, time.Now())
 	require.NoError(t, err)
 	require.NoError(t, profileStore.Create(ctx, runtimeProfile))
-	ref, err := profile.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	defaults, err := profile.NewInherited(ref, profile.InheritedCreateInput{}, time.Now())
+	defaults, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Now())
 	require.NoError(t, err)
 	defaults.DefaultProfile = runtimeProfile.Name
 	require.NoError(t, profileStore.Create(ctx, defaults))
@@ -377,14 +376,14 @@ func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
 	)
 	session := connectTestClient(t, ctx, NewServer(api))
 
-	result := callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAGProfile, Name: "workspace-dag"})
+	result := callTool(t, ctx, session, toolRead, readInput{Target: readTargetDAGProfile, Name: "project-dag"})
 	require.False(t, result.IsError)
 	data, ok := structuredMap(t, result)["data"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, "workspace-dag", data["dagName"])
+	require.Equal(t, "project-dag", data["dagName"])
 	require.Nil(t, data["configuredProfile"])
 	require.Equal(t, "fudosan", data["effectiveProfile"])
-	require.Equal(t, "workspace", data["source"])
+	require.Equal(t, "project", data["source"])
 }
 
 func TestProfileScopedScheduleWarning(t *testing.T) {
