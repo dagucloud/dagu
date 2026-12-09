@@ -182,8 +182,11 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
         Err(err) => tell(app, err),
     }
     #[cfg(windows)]
-    service::task::ensure()
-        .map_err(|err| format!("Cannot register the Dagu Desktop service. {err}"))?;
+    {
+        service::task::ensure()
+            .map_err(|err| format!("Cannot register the Dagu Desktop service. {err}"))?;
+        tray::show_registration(app, service::Registration::Registered);
+    }
     tray::poll_now(app);
     let username = bind_desktop_user(app, &desktop, &locator);
     if let Candidate::Imported { report, .. } = candidate {
