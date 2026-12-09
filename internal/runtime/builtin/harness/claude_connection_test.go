@@ -237,12 +237,23 @@ func (r *cliRun) start(t *testing.T, ctx context.Context) (map[string]string, <-
 		defer close(finished)
 		done <- r.exec.Run(ctx)
 	}()
+	// The CLI writes env when it starts. Only the deadline of the test binary
+	// bounds the wait, which a slow runner can make long; a step that ends
+	// first fails the test at once.
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
 	var data []byte
-	require.Eventually(t, func() bool {
+	for {
 		var err error
-		data, err = os.ReadFile(filepath.Join(r.out, "env"))
-		return err == nil
-	}, 10*time.Second, 20*time.Millisecond, "the CLI did not start")
+		if data, err = os.ReadFile(filepath.Join(r.out, "env")); err == nil {
+			break
+		}
+		select {
+		case <-finished:
+			require.FailNow(t, "the step ended before the CLI started", "%v", <-done)
+		case <-tick.C:
+		}
+	}
 	env := map[string]string{}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if key, value, ok := strings.Cut(line, "="); ok {

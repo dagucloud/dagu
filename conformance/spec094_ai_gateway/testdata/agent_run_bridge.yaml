@@ -1,0 +1,30 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: answer.txt
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Review the change.
+      dags:
+        - name: lookup
+          params:
+            TICKET: t-42
+  - id: check
+    depends: [review]
+    untrusted: false
+    env:
+      - TOOL_CALLS: ${steps.review.outputs.tool_calls}
+    with: { shell: bash }
+    run: printf '%s\n' "$TOOL_CALLS"
+    stdout: tool_calls.txt
+---
+name: lookup
+description: Look up a ticket
+params: [TICKET]
+steps:
+  - run: echo "ticket $TICKET"
+    output: ANSWER

@@ -741,6 +741,11 @@ func loadInProcessDAG(
 	switch {
 	case target != "":
 		dag, err = spec.Load(ctx, target, loadOpts...)
+	case len(req.DAG.YamlData) > 0 && req.DAG.SourceFile != "":
+		// An in-memory definition, such as the pinned tool of an agent.run
+		// step, keeps the file-relative defaults of the file it was written
+		// at, without a read of that file.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, req.DAG.SourceFile, loadOpts...)
 	case len(req.DAG.YamlData) > 0:
 		dag, err = spec.LoadYAML(ctx, req.DAG.YamlData, loadOpts...)
 	default:

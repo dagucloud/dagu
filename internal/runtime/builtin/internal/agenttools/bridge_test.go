@@ -4,126 +4,226 @@
 package agenttools
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// bridgeRegistry offers the tools echo and fail of an MCP test server, with the
-// label docs: the tool names are docs_echo and docs_fail. A call of the bridge
-// reaches that server, so no DAG loader is needed.
-func bridgeRegistry(t *testing.T, serverURL string, allow ...string) *ToolRegistry {
-	t.Helper()
+// childRuns stands in for the runner of child runs. It records each run and
+// answers with the outputs of the DAG, no output for the DAG "quiet", or a
+// failure for the DAG "boom". A run
+// waits while hold is set, until its context ends or hold is closed; with
+// stubborn, only until hold is closed. A cancel waits for cancelHold when set.
+type childRuns struct {
+	mu         sync.Mutex
+	runs       []childRun
+	hold       chan struct{}
+	stubborn   bool
+	cancelHold chan struct{}
 
-	registry, err := BuildToolRegistry(catalogContext(t, nil), &ir.LLMConfig{ToolEntries: []ir.ToolEntry{{
-		Kind: ir.ToolEntryMCP,
-		Name: "docs",
-		MCP:  &ir.MCPToolSource{URL: serverURL, Allow: allow},
-	}}})
-	require.NoError(t, err)
-	return registry
+	running, peak atomic.Int32
 }
 
-func startBridge(t *testing.T, registry *ToolRegistry, mutate func(*BridgeOptions)) *Bridge {
-	t.Helper()
+type childRun struct {
+	dag, params string
+	// trusted is true when the child run has no untrusted step in its context.
+	trusted bool
+	// parentWorkDir is the work directory of the run of the untrusted step
+	// that started the child run.
+	parentWorkDir string
+	// workDir is the work directory that the parent gives the child run.
+	workDir string
+	// definition is the text of the definition that the child run loads,
+	// baseConfig its base config, location its file and sourceFile the file
+	// its relative paths resolve against.
+	definition, baseConfig, location, sourceFile string
+}
 
-	opts := BridgeOptions{Registry: registry, DAGRunID: "run-1", Step: "ask"}
-	if mutate != nil {
-		mutate(&opts)
+func (c *childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
+
+func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	now := c.running.Add(1)
+	defer c.running.Add(-1)
+	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
-	bridge, err := StartBridge(context.Background(), opts)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = bridge.Close() })
+	c.mu.Lock()
+	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
+	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
+		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
+		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
+	hold := c.hold
+	c.mu.Unlock()
+	switch {
+	case hold != nil && c.stubborn:
+		<-hold
+	case hold != nil:
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	switch req.DAG.Name {
+	case "boom":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, nil
+	case "quiet":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}, nil
+	}
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded,
+		Outputs: map[string]string{"answer": "42"}}, nil
+}
+
+func (*childRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
+	return nil, nil
+}
+
+func (c *childRuns) Cancel(context.Context, executor.SubWorkflowCancelRequest) error {
+	if c.cancelHold != nil {
+		<-c.cancelHold
+	}
+	return nil
+}
+
+func (c *childRuns) recorded() []childRun {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]childRun(nil), c.runs...)
+}
+
+const (
+	// testWorkDir is the work directory of the run of the tests of the bridge.
+	testWorkDir = "/tmp/run-1"
+	// relaySecret stands for the relay secret of the attempt.
+	relaySecret = "relay-secret-value"
+)
+
+// definedDAG is a tool DAG with the text of its definition, which a child
+// run of the bridge loads.
+func definedDAG(name, description string, params ...string) *ir.DAG {
+	dag := toolDAG(name, description, params...)
+	dag.YamlData = []byte("name: " + name + "\nsteps:\n  - run: echo " + name + "\n")
+	dag.SourceFile = "/srv/dags/" + name + ".yaml"
+	dag.Location = os.DevNull
+	return dag
+}
+
+// startTestBridge starts a bridge for the local DAGs lookup, quiet and boom,
+// as the tools of an untrusted step. The entry lookup fixes the input ID.
+func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
+	t.Helper()
+	bridge, _ := startTestBridgeWith(t, runs)
 	return bridge
 }
 
-// withBridgeSession connects to the bridge as a CLI agent does.
-func withBridgeSession(t *testing.T, bridge *Bridge, fn func(context.Context, *mcpsdk.ClientSession)) {
+// startTestBridgeWith is startTestBridge that also returns the local DAGs of
+// the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir.DAG) {
+	t.Helper()
+
+	locals := map[string]*ir.DAG{
+		"lookup": definedDAG("lookup", "Look up a ticket", "ID"),
+		"boom":   definedDAG("boom", "Always fails"),
+		"quiet":  definedDAG("quiet", "Publishes nothing"),
+	}
+	base := executor.WithSubWorkflowRunner(context.Background(), runs)
+	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
+	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	require.NoError(t, err)
+	ctx = untrusted.WithStep(ctx, step)
+
+	registry, err := BuildAgentToolRegistry(ctx, []ir.ToolEntry{
+		{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup", Params: map[string]ir.ToolParam{"ID": {Value: "c-42"}}},
+		dagEntry("boom"),
+		dagEntry("quiet"),
+	})
+	require.NoError(t, err)
+	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = bridge.Close() })
+	return bridge, locals
+}
+
+// bearer adds the header Authorization to each request.
+type bearer struct{ token string }
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+b.token)
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// connect opens an MCP session with the bridge as the CLI does.
+func connect(t *testing.T, bridge *Bridge) (context.Context, *mcpsdk.ClientSession) {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	headers := map[string]string{"Authorization": "Bearer " + bridge.Secret()}
-	err := withMCPSession(ctx, bridge.URL(), headers, func(ctx context.Context, session *mcpsdk.ClientSession) error {
-		fn(ctx, session)
-		return nil
-	})
+	t.Cleanup(cancel)
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "cli", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint:             bridge.URL(),
+		HTTPClient:           &http.Client{Transport: bearer{token: bridge.Secret()}},
+		DisableStandaloneSSE: true,
+		MaxRetries:           -1,
+	}, nil)
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return ctx, session
 }
 
-func callBridge(t *testing.T, bridge *Bridge, name string, args map[string]any) *mcpsdk.CallToolResult {
+func call(t *testing.T, ctx context.Context, session *mcpsdk.ClientSession, name string, args map[string]any) (string, bool) {
 	t.Helper()
 
-	var result *mcpsdk.CallToolResult
-	withBridgeSession(t, bridge, func(ctx context.Context, session *mcpsdk.ClientSession) {
-		var err error
-		result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
-		require.NoError(t, err)
-	})
-	return result
-}
-
-func resultText(result *mcpsdk.CallToolResult) string {
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
+	require.NoError(t, err)
 	var parts []string
 	for _, content := range result.Content {
 		if text, ok := content.(*mcpsdk.TextContent); ok {
 			parts = append(parts, text.Text)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n"), result.IsError
 }
 
-// The bridge answers on the loopback address only, at the path /mcp, and the URL
-// carries no secret.
-func TestBridgeAddress(t *testing.T) {
+// initializeRequest is the first request of an MCP session.
+const initializeRequest = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+
+// The bridge listens on 127.0.0.1 at the path /mcp with a new secret of 32
+// random bytes, and answers 401 to a request without the secret.
+func TestBridgeAuth(t *testing.T) {
 	t.Parallel()
 
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
-
-	host, port, err := net.SplitHostPort(strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath))
-	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1", host)
-	assert.NotEqual(t, "0", port)
-	assert.True(t, strings.HasSuffix(bridge.URL(), "/mcp"))
-	assert.NotContains(t, bridge.URL(), bridge.Secret())
-}
-
-// Each bridge has its own secret of 32 random bytes.
-func TestBridgeSecretIsRandom(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	registry := bridgeRegistry(t, server.URL, "echo")
-	first := startBridge(t, registry, nil)
-	second := startBridge(t, registry, nil)
-
-	assert.NotEqual(t, first.Secret(), second.Secret())
+	first := startTestBridge(t, &childRuns{})
+	second := startTestBridge(t, &childRuns{})
+	assert.True(t, strings.HasPrefix(first.URL(), "http://127.0.0.1:"), first.URL())
+	assert.True(t, strings.HasSuffix(first.URL(), BridgePath), first.URL())
 	assert.Len(t, first.Secret(), 43, "32 bytes in base64url without padding")
-}
+	assert.NotEqual(t, first.Secret(), second.Secret())
+	assert.NotContains(t, first.URL(), first.Secret())
 
-// A request without the secret, or with another value, gets the status 401. The
-// secret opens the bridge.
-func TestBridgeRefusesRequestsWithoutTheSecret(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
-	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
-
+	var lastSession string
 	post := func(authorization string) int {
-		req, err := http.NewRequest(http.MethodPost, bridge.URL(), strings.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, first.URL(), strings.NewReader(initializeRequest))
 		require.NoError(t, err)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
@@ -132,206 +232,187 @@ func TestBridgeRefusesRequestsWithoutTheSecret(t *testing.T) {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		require.NoError(t, err)
-		defer func() { _ = resp.Body.Close() }()
+		_ = resp.Body.Close()
+		lastSession = resp.Header.Get("Mcp-Session-Id")
 		return resp.StatusCode
 	}
-
 	assert.Equal(t, http.StatusUnauthorized, post(""))
-	assert.Equal(t, http.StatusUnauthorized, post("Bearer wrong"))
-	assert.Equal(t, http.StatusUnauthorized, post(bridge.Secret()), "the scheme Bearer is required")
-	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+bridge.Secret()+"x"))
-	assert.Equal(t, http.StatusOK, post("Bearer "+bridge.Secret()))
+	assert.Equal(t, http.StatusUnauthorized, post(first.Secret()), "the scheme Bearer is required")
+	assert.Equal(t, http.StatusUnauthorized, post("Bearer "+second.Secret()), "the secret of another attempt")
+	assert.Equal(t, http.StatusOK, post("Bearer "+first.Secret()))
+	assert.Empty(t, lastSession, "the bridge keeps no session")
 }
 
-// tools/list returns the effective catalog: the name, the description and the
-// input schema of each tool. The MCP server lists the tools sorted by name.
-func TestBridgeListsTheCatalog(t *testing.T) {
+// tools/list returns the catalog with no input, since the entries fix every
+// input. A call runs the DAG that the catalog checked as a trusted child run in
+// a work directory of its own, with the fixed inputs, and returns the outputs
+// as JSON, {} for none. An unknown tool, a call with arguments and a failed
+// child run give a result with isError true that holds no secret, and the
+// bridge keeps serving.
+func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "fail", "echo"), nil)
+	runs := &childRuns{}
+	bridge := startTestBridge(t, runs)
+	assert.Equal(t, []string{"lookup", "boom", "quiet"}, bridge.ToolNames())
+	ctx, session := connect(t, bridge)
 
-	withBridgeSession(t, bridge, func(ctx context.Context, session *mcpsdk.ClientSession) {
-		listed, err := session.ListTools(ctx, nil)
-		require.NoError(t, err)
-		require.Len(t, listed.Tools, 2)
-		assert.Equal(t, "docs_echo", listed.Tools[0].Name)
-		assert.Equal(t, "docs_fail", listed.Tools[1].Name)
-		assert.Equal(t, "Echo the text", listed.Tools[0].Description)
-		schema, ok := listed.Tools[0].InputSchema.(map[string]any)
-		require.True(t, ok)
-		assert.Equal(t, "object", schema["type"])
-		assert.Contains(t, schema["properties"], "text")
-	})
-	assert.Equal(t, []string{"docs_fail", "docs_echo"}, bridge.ToolNames(), "ToolNames keeps the order of the catalog")
-}
-
-// A call runs the tool and returns its text. A tool that fails gives a result
-// with isError true, and the bridge keeps serving.
-func TestBridgeCallsTheTool(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo", "fail"), nil)
-
-	ok := callBridge(t, bridge, "docs_echo", map[string]any{"text": "hi"})
-	assert.False(t, ok.IsError)
-	assert.Equal(t, "echo: hi", resultText(ok))
-
-	failed := callBridge(t, bridge, "docs_fail", map[string]any{"text": "x"})
-	assert.True(t, failed.IsError)
-	assert.Equal(t, "boom", resultText(failed))
-}
-
-// A name outside the catalog gives a result with isError true.
-func TestBridgeUnknownToolIsAnErrorResult(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
-
-	result := callBridge(t, bridge, "hidden", nil)
-	assert.True(t, result.IsError)
-	assert.Equal(t, `tool "hidden" not found`, resultText(result))
-}
-
-// A result above the limit is cut, and stays valid UTF-8.
-func TestBridgeCutsTheResult(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), func(o *BridgeOptions) { o.ResultMaxBytes = 60 })
-
-	result := callBridge(t, bridge, "docs_echo", map[string]any{"text": strings.Repeat("é", 100)})
-	text := resultText(result)
-	assert.LessOrEqual(t, len(text), 60)
-	assert.Contains(t, text, "[truncated:")
-	assert.True(t, strings.ToValidUTF8(text, "") == text)
-}
-
-// A call over max_tool_calls gets an error result. The limit counts the calls of
-// one attempt.
-func TestBridgeMaxToolCalls(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), func(o *BridgeOptions) { o.MaxToolCalls = 2 })
-
-	for range 2 {
-		assert.False(t, callBridge(t, bridge, "docs_echo", map[string]any{"text": "a"}).IsError)
-	}
-	over := callBridge(t, bridge, "docs_echo", map[string]any{"text": "a"})
-	assert.True(t, over.IsError)
-	assert.Contains(t, resultText(over), "limit of 2 tool calls")
-	assert.Equal(t, 2, bridge.Calls(), "a refused call does not run")
-}
-
-// The default of max_tool_calls is 100.
-func TestBridgeDefaultMaxToolCalls(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
-	assert.Equal(t, 100, bridge.MaxToolCalls())
-	assert.Equal(t, DefaultMaxToolCalls, bridge.MaxToolCalls())
-}
-
-// The bridge runs one call at a time, also when the agent sends many at once.
-func TestBridgeRunsOneCallAtATime(t *testing.T) {
-	t.Parallel()
-
-	var running, peak, total atomic.Int32
-	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "slow", Version: "v0"}, nil)
-	type in struct {
-		Text string `json:"text"`
-	}
-	mcpsdk.AddTool(upstream, &mcpsdk.Tool{Name: "slow", Description: "Slow tool"},
-		func(_ context.Context, _ *mcpsdk.CallToolRequest, _ in) (*mcpsdk.CallToolResult, any, error) {
-			now := running.Add(1)
-			for {
-				seen := peak.Load()
-				if now <= seen || peak.CompareAndSwap(seen, now) {
-					break
-				}
-			}
-			time.Sleep(60 * time.Millisecond)
-			running.Add(-1)
-			total.Add(1)
-			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "done"}}}, nil, nil
-		})
-	handler := mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return upstream }, nil)
-	httpServer := httptest.NewServer(handler)
-	t.Cleanup(httpServer.Close)
-
-	bridge := startBridge(t, bridgeRegistry(t, httpServer.URL, "slow"), nil)
-	withBridgeSession(t, bridge, func(ctx context.Context, session *mcpsdk.ClientSession) {
-		var wg sync.WaitGroup
-		for range 4 {
-			wg.Go(func() {
-				result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs_slow", Arguments: map[string]any{"text": "x"}})
-				assert.NoError(t, err)
-				assert.False(t, result.IsError)
-			})
+	listed, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, listed.Tools, 3)
+	var lookup *mcpsdk.Tool
+	for _, tool := range listed.Tools {
+		if tool.Name == "lookup" {
+			lookup = tool
 		}
-		wg.Wait()
-	})
-	assert.Equal(t, int32(4), total.Load())
-	assert.Equal(t, int32(1), peak.Load())
+	}
+	require.NotNil(t, lookup)
+	assert.Equal(t, "Look up a ticket", lookup.Description)
+	schema, err := json.Marshal(lookup.InputSchema)
+	require.NoError(t, err)
+	assert.NotContains(t, string(schema), `"ID"`, "a fixed input is not in the schema")
+
+	text, isError := call(t, ctx, session, "lookup", nil)
+	assert.False(t, isError)
+	assert.JSONEq(t, `{"answer":"42"}`, text)
+	text, isError = call(t, ctx, session, "quiet", map[string]any{})
+	assert.False(t, isError)
+	assert.Equal(t, "{}", text)
+
+	for _, tc := range []struct {
+		name, tool string
+		args       map[string]any
+		want       string
+	}{
+		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
+		{"arguments", "lookup", map[string]any{"ID": "other"}, "tool call refused: a tool of agent.run takes no arguments until D03 (#4189) decides how a tool DAG reads an input that the agent sets"},
+		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
+	} {
+		text, isError := call(t, ctx, session, tc.tool, tc.args)
+		assert.True(t, isError, tc.name)
+		assert.Equal(t, tc.want, text, tc.name)
+	}
+	text, isError = call(t, ctx, session, "x"+relaySecret, nil)
+	assert.True(t, isError)
+	assert.NotContains(t, text, relaySecret, "an unknown name is masked")
+
+	recorded := runs.recorded()
+	require.Len(t, recorded, 3, "a refused call starts no child run")
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
+		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
+	assert.Equal(t, "boom", recorded[2].dag)
 }
 
-// After Close the listener is gone: a new connection fails, also with the
-// secret. Close can run twice.
-func TestBridgeCloseStopsTheListener(t *testing.T) {
+// A call runs the definition that the catalog checked, also when the DAG of
+// the name changes after the bridge started: the checked text with no file to
+// read again, with relative paths of the file where it was written, and with
+// its base config, an empty one when it had none, so that no base config file
+// that appears later applies.
+func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
+	runs := &childRuns{}
+	bridge, locals := startTestBridgeWith(t, runs)
+	changed := definedDAG("lookup", "Changed")
+	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
+	locals["lookup"] = changed
+	ctx, session := connect(t, bridge)
+
+	_, isError := call(t, ctx, session, "lookup", nil)
+	require.False(t, isError)
+	recorded := runs.recorded()
+	require.Len(t, recorded, 1)
+	assert.Equal(t, "name: lookup\nsteps:\n  - run: echo lookup\n", recorded[0].definition)
+	assert.Empty(t, recorded[0].location)
+	assert.Equal(t, "/srv/dags/lookup.yaml", recorded[0].sourceFile)
+	assert.Equal(t, "{}\n", recorded[0].baseConfig)
+}
+
+// Close stops the listener while the stop of a child run still waits for its
+// cleanup, and returns once that stop ends.
+func TestBridgeCloseDrainsBesideTheChildStop(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{hold: make(chan struct{}), stubborn: true, cancelHold: make(chan struct{})}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
+	go func() { _, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"}) }()
+	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
+
+	closed := make(chan error, 1)
+	go func() { closed <- bridge.Close() }()
+	require.Eventually(t, func() bool {
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			return false
+		}
+		_ = listener.Close()
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "the listener stops while the child stop waits")
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the child stop ended")
+	default:
+	}
+	close(runs.cancelHold)
+	close(runs.hold)
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("Close did not return")
+	}
+}
+
+// The bridge runs one call at a time, also when the agent sends several at
+// once, and refuses each call over the default limit of 100 calls with an
+// error result, without a child run.
+func TestBridgeLimits(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{hold: make(chan struct{})}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			_, isError := call(t, ctx, session, "lookup", nil)
+			assert.False(t, isError)
+		})
+	}
+	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
+	close(runs.hold)
+	wg.Wait()
+	assert.Equal(t, int32(1), runs.peak.Load())
+
+	for range defaultMaxToolCalls - 3 {
+		_, isError := call(t, ctx, session, "lookup", nil)
+		require.False(t, isError)
+	}
+	text, isError := call(t, ctx, session, "lookup", nil)
+	assert.True(t, isError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 100 tool calls", text)
+	assert.Len(t, runs.recorded(), defaultMaxToolCalls)
+}
+
+// Close ends an open call and its child run, and returns once no listener
+// remains. A request after Close gets no answer of the bridge.
+func TestBridgeClose(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{hold: make(chan struct{})}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
 	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
 
-	conn, err := net.Dial("tcp", address)
-	require.NoError(t, err)
-	_ = conn.Close()
-
-	require.NoError(t, bridge.Close())
-	require.NoError(t, bridge.Close())
-
-	_, err = net.DialTimeout("tcp", address, time.Second)
-	require.Error(t, err, "no listener remains")
-}
-
-// A call that runs when the bridge closes ends with the bridge.
-func TestBridgeCloseEndsAnOpenCall(t *testing.T) {
-	t.Parallel()
-
-	release := make(chan struct{})
-	started := make(chan struct{}, 1)
-	upstream := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "hang", Version: "v0"}, nil)
-	type in struct{}
-	mcpsdk.AddTool(upstream, &mcpsdk.Tool{Name: "hang", Description: "Waits"},
-		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ in) (*mcpsdk.CallToolResult, any, error) {
-			started <- struct{}{}
-			select {
-			case <-release:
-			case <-ctx.Done():
-			}
-			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "late"}}}, nil, nil
-		})
-	httpServer := httptest.NewServer(mcpsdk.NewStreamableHTTPHandler(func(*http.Request) *mcpsdk.Server { return upstream }, nil))
-	t.Cleanup(func() { close(release); httpServer.Close() })
-
-	bridge := startBridge(t, bridgeRegistry(t, httpServer.URL, "hang"), nil)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		headers := map[string]string{"Authorization": "Bearer " + bridge.Secret()}
-		_ = withMCPSession(ctx, bridge.URL(), headers, func(ctx context.Context, session *mcpsdk.ClientSession) error {
-			_, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "docs_hang"})
-			return nil
-		})
+		_, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
 	}()
-	<-started
+	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
 
 	closed := make(chan error, 1)
 	go func() { closed <- bridge.Close() }()
@@ -341,41 +422,55 @@ func TestBridgeCloseEndsAnOpenCall(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Close did not return while a call was open")
 	}
+	assert.Equal(t, int32(0), runs.running.Load(), "the child run ended before Close returned")
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the client call did not end")
+		t.Fatal("the open call did not end")
 	}
+	require.NoError(t, bridge.Close(), "Close can run twice")
+
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
 }
 
-// A bridge needs a catalog with a tool.
-func TestStartBridgeNeedsATool(t *testing.T) {
+// Close answers 401 to a request that has the secret and still sends its
+// body, and stops the listener.
+func TestBridgeCloseAnswersAnOpenRequest(t *testing.T) {
 	t.Parallel()
 
-	_, err := StartBridge(context.Background(), BridgeOptions{})
-	require.Error(t, err)
-	_, err = StartBridge(context.Background(), BridgeOptions{Registry: &ToolRegistry{}})
-	require.Error(t, err)
+	bridge := startTestBridge(t, &childRuns{})
+	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
+	conn, err := net.Dial("tcp", address)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = io.WriteString(conn, "POST "+BridgePath+" HTTP/1.1\r\nHost: "+address+"\r\nAuthorization: Bearer "+bridge.Secret()+
+		"\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: 1000\r\n\r\n{\"jsonrpc\"")
+	require.NoError(t, err)
+	// The bridge has the request once it tracks it as active.
+	require.Eventually(t, func() bool { return activeConns(bridge) > 0 }, 10*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, bridge.Close())
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	listener, err := net.Listen("tcp", address)
+	require.NoError(t, err, "no listener of the bridge remains on its port")
+	_ = listener.Close()
 }
 
-// A tool whose input schema is not an object cannot join the MCP server. The
-// bridge does not start, and no listener stays open.
-func TestStartBridgeFailsForASchemaThatIsNotAnObject(t *testing.T) {
-	t.Parallel()
-
-	registry := NewRegistryWithSchema("odd", map[string]any{"type": "string"})
-	bridge, err := StartBridge(context.Background(), BridgeOptions{Registry: registry})
-	require.Error(t, err)
-	assert.Nil(t, bridge)
-	assert.Contains(t, err.Error(), `the tool "odd" cannot join the tool bridge`)
-}
-
-// The secret never appears in an error of the bridge.
-func TestBridgeErrorsDoNotCarryTheSecret(t *testing.T) {
-	t.Parallel()
-
-	server, _ := mcpTestServer(t)
-	bridge := startBridge(t, bridgeRegistry(t, server.URL, "echo"), nil)
-	result := callBridge(t, bridge, "missing", nil)
-	assert.NotContains(t, resultText(result), bridge.Secret())
+func activeConns(b *Bridge) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	active := 0
+	for _, state := range b.conns {
+		if state == http.StateActive {
+			active++
+		}
+	}
+	return active
 }

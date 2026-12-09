@@ -117,17 +117,34 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 	return ctx
 }
 
+// childRunKey holds the work directory of the run of the untrusted step that
+// started a child run.
+type childRunKey struct{}
+
 // ForChildRun returns ctx for a child run that an untrusted step starts, such
-// as a DAG tool of the tool bridge. The child run is trusted (D-050): its
-// processes do not get the rules of the untrusted step. An untrusted step of
-// the child run cannot get isolation, because the parent step holds the
-// restricted user.
-func ForChildRun(ctx context.Context) context.Context {
+// as a DAG tool of the tool bridge. workDir is the work directory of the run
+// of the untrusted step. The child run is trusted: its processes do not get
+// the rules of the untrusted step. An untrusted step of the child run still
+// cannot get isolation, because the parent step holds the restricted user.
+func ForChildRun(ctx context.Context, workDir string) context.Context {
 	if FromContext(ctx) == nil {
 		return ctx
 	}
-	ctx = context.WithValue(ctx, childRunKeyType{}, true)
+	ctx = context.WithValue(ctx, childRunKey{}, workDir)
 	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
+}
+
+// ParentWorkDir returns the work directory of the run of the untrusted step
+// that started the child run of ctx, and false outside such a child run. The
+// untrusted step can change that directory while the child run runs, so its
+// trusted steps get the protections of a trusted step of a run with an
+// untrusted step.
+func ParentWorkDir(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	workDir, ok := ctx.Value(childRunKey{}).(string)
+	return workDir, ok
 }
 
 // FromContext returns the untrusted step of ctx, or nil for a trusted step.
@@ -298,21 +315,6 @@ func setEnv(env []string, key, value string) []string {
 		result = append(result, entry)
 	}
 	return append(result, key+"="+value)
-}
-
-// WriteFile writes a file of the attempt that only the restricted user can
-// read, such as the config of the tool bridge, and returns its path. The file
-// belongs to the restricted user and has the mode 0400 (Spec 092, "Files of the
-// attempt"). Without isolation, it returns an error: the caller keeps its own
-// file.
-func (s *Step) WriteFile(name string, data []byte) (string, error) {
-	if !s.Isolated() {
-		return "", errors.New("untrusted: the step has no isolation")
-	}
-	if name == "" || filepath.Base(name) != name || name == "." || name == ".." {
-		return "", fmt.Errorf("untrusted step %q: invalid file name %q", s.name, name)
-	}
-	return s.iso.writeOwnedFile(name, data)
 }
 
 // handoffSuffix ends the name of the file next to the work directory that

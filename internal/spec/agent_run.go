@@ -189,8 +189,8 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
 // step that this version checks and does not run yet: a provider other than
-// the built-in claude, and the keys dags and max_tool_calls of a claude
-// step. The field of each error starts with at.
+// the built-in claude, and the key max_tool_calls of a claude step. The field
+// of each error starts with at.
 func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
 	if run.Provider == "" {
 		return nil
@@ -200,16 +200,11 @@ func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) i
 			"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
 			run.Provider, claudeProvider))}
 	}
-	cli := run.CLI
-	if cli == nil {
-		cli = &ir.AgentCLIConfig{}
-	}
 	var errs ir.ErrorList
 	for _, later := range []struct {
 		field, key string
 		used       bool
 	}{
-		{"with.dags", "dags", len(cli.Tools) > 0},
 		{"with.max_tool_calls", "max_tool_calls", run.MaxToolCalls > 0},
 	} {
 		if later.used {
@@ -385,18 +380,6 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 	}
 	cli.Skills = skills
 	run.CLI = cli
-	// A key that compiles to nothing, such as dags: [], leaves nothing that
-	// agentRunRefusals sees, so its refusal comes here.
-	for _, key := range []struct {
-		name  string
-		empty bool
-	}{
-		{"dags", len(cli.Tools) == 0},
-	} {
-		if key.empty && src.has(key.name) {
-			errs = append(errs, agentRunNotYet(src.field(key.name), key.name))
-		}
-	}
 	return errs
 }
 

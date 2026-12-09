@@ -25,8 +25,6 @@ import (
 const (
 	fieldOutputSchema = "output_schema"
 	fieldWebSearch    = "llm.web_search"
-	fieldDAGs         = "llm.dags"
-	fieldTools        = "llm.tools"
 )
 
 // validateStep checks the chat settings that the generic step checks leave
@@ -47,10 +45,7 @@ func validateToolNames(step ir.Step) error {
 		return nil
 	}
 	for i, entry := range cfg.ToolEntries {
-		if entry.Kind != ir.ToolEntryDAG {
-			continue
-		}
-		path := agenttools.EntryPath(entry, fieldDAGs, fieldTools, i)
+		path := agenttools.EntryPath(entry, i)
 		switch name := entry.ToolName(); name {
 		case agenttools.LoadSkillToolName:
 			return ir.NewValidationError(path, entry.Name,
@@ -94,7 +89,7 @@ func validateOutputSchema(step ir.Step) error {
 		}
 		for i, entry := range cfg.ToolEntries {
 			if entry.ToolName() == agentstep.RespondToolName {
-				return ir.NewValidationError(agenttools.EntryPath(entry, fieldDAGs, fieldTools, i), entry.Name, reservedToolError())
+				return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name, reservedToolError())
 			}
 		}
 	}

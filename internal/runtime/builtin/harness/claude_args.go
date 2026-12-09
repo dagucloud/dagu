@@ -25,6 +25,9 @@ type claudeInvocation struct {
 	// tools holds the tool keys of the step. It is nil when the step has
 	// none.
 	tools *ir.AgentCLIConfig
+	// bridgeRules are the allow rules of the tools of the tool bridge. They
+	// are nil when the attempt has no bridge.
+	bridgeRules []string
 	// mcpConfig is the path of the MCP config of the attempt.
 	mcpConfig string
 	// agentDir is the agent directory of the mounted skills. It is empty
@@ -72,9 +75,9 @@ func (c claudeInvocation) args() []string {
 }
 
 // toolArgs returns --tools with the built-in tools of the step, then the
-// allow and the deny rules of those tools (Spec 091, "Flags of the claude
-// provider"). Each rule is one argument. The shell tool is allowed only
-// through its patterns.
+// allow rules of those tools and of the tool bridge, and the deny rules
+// (Spec 091, "Flags of the claude provider"). Each rule is one argument. The
+// shell tool is allowed only through its patterns.
 func (c claudeInvocation) toolArgs() []string {
 	var names, allow, deny []string
 	if c.tools != nil && c.tools.Builtin != nil {
@@ -108,6 +111,7 @@ func (c claudeInvocation) toolArgs() []string {
 		names = append(names, claudeSkillTool)
 		allow = append(allow, claudeSkillTool)
 	}
+	allow = append(allow, c.bridgeRules...)
 	args := []string{"--tools", strings.Join(names, ",")}
 	if len(allow) > 0 {
 		args = append(append(args, "--allowedTools"), allow...)

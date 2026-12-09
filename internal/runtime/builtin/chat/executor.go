@@ -16,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -91,10 +90,6 @@ type Executor struct {
 	// filesChars is how many characters of text with.files gave the
 	// conversation, named when a provider refuses the request's length.
 	filesChars int
-
-	// mcpRelay is the relay of the named MCP servers of the step. It lives for the
-	// step, and Close ends it.
-	mcpRelay *aigatewayold.Relay
 
 	// Tool calling support
 	toolRegistry *agenttools.ToolRegistry
@@ -205,27 +200,13 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 
 	// Initialize tool registry if tools are configured
 	if cfg.HasTools() || cfg.HasSkills() {
-		var buildOpts agenttools.BuildOptions
-		if step.AIMCPServers() != nil {
-			// A named MCP server is reached through the relay of the gateway. The relay
-			// lives until the step ends.
-			relay, err := startMCPRelay(ctx, step, e.stderr)
-			if err != nil {
-				return nil, err
-			}
-			e.mcpRelay = relay
-			buildOpts.MCPRelay = &agenttools.MCPRelay{URL: relay.URL(), Secret: relay.Secret()}
-		}
-		registry, err := agenttools.BuildToolRegistryWith(ctx, cfg, buildOpts)
+		registry, err := agenttools.BuildToolRegistry(ctx, cfg)
 		if err != nil {
-			_ = e.Close()
 			return nil, fmt.Errorf("failed to initialize tool registry: %w", err)
 		}
 		e.toolRegistry = registry
-		// A tool's name comes from its DAG or its server, known only once the
-		// catalog is built.
-		if registry.HasTool(agentstep.RespondToolName) && step.HasOutputSchema() {
-			_ = e.Close()
+		// A tool's name comes from its DAG, which is known only once loaded.
+		if _, ok := registry.GetDAGByToolName(agentstep.RespondToolName); ok && step.HasOutputSchema() {
 			return nil, reservedToolError()
 		}
 	}
@@ -233,22 +214,12 @@ func newChatExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 	if step.HasOutputSchema() {
 		answer, err := newAnswerSchema(step.OutputSchema)
 		if err != nil {
-			_ = e.Close()
 			return nil, err
 		}
 		e.answer = answer
 	}
 
 	return e, nil
-}
-
-// Close ends the relay of the named MCP servers of the step. It can run more than
-// once.
-func (e *Executor) Close() error {
-	if e.mcpRelay == nil {
-		return nil
-	}
-	return e.mcpRelay.Close()
 }
 
 // SetStdout sets the stdout writer.
@@ -609,7 +580,7 @@ func (e *Executor) runSimpleForModel(ctx context.Context, provider llmpkg.Provid
 
 	req := &llmpkg.ChatRequest{
 		Model:       cfg.Model,
-		Messages:    e.toolRegistry.SkillSet().Apply(toLLMMessages(maskedForProvider), maskSecretText(ctx)),
+		Messages:    toLLMMessages(maskedForProvider),
 		Temperature: cfg.Temperature,
 		MaxTokens:   cfg.MaxTokens,
 		TopP:        cfg.TopP,

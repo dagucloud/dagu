@@ -808,10 +808,11 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, git opens a bare repository only when
-	// the command names it (Spec 103, "Protections for later trusted steps").
+	// In a run with an untrusted step, and in a child run that an untrusted
+	// step started, git opens a bare repository only when the command names it
+	// (Spec 103, "Protections for later trusted steps").
 	hasUntrustedStep := dag.HasUntrustedStep()
-	if hasUntrustedStep {
+	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
 		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
