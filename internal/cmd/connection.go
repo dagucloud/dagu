@@ -48,7 +48,7 @@ var (
 // Connection returns the command group for connections (Spec 107 §CLI). It
 // stays hidden while connections are experimental.
 func Connection() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:     "connection",
 		Aliases: []string{"connections"},
 		Hidden:  true,
@@ -61,8 +61,6 @@ Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this
 host's configuration describes, which must be running. No command prints
 a client secret, API key, refresh token, or access token.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(connectionProvidersCommand())

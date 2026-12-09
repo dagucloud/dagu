@@ -964,6 +964,18 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 	return cmd
 }
 
+// newCommandGroup returns cmd, a group of subcommands, which run without
+// one prints its help. It takes the base flags and reads no configuration
+// or state, so printing help never migrates state.
+func newCommandGroup(cmd *cobra.Command) *cobra.Command {
+	initFlags(cmd)
+	cmd.SilenceUsage = true
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		return cmd.Help()
+	}
+	return cmd
+}
+
 // genRunID creates a new auto-generated dag-run ID.
 func genRunID() (string, error) {
 	return ir.NewDAGRunID()

@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -89,6 +91,38 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
 		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
+}
+
+// A command group run without a subcommand, or with --help, only prints its
+// help: it neither migrates nor creates any state, even with projects on.
+func TestHelpReadsNoState(t *testing.T) {
+	t.Parallel()
+	commands := []*cobra.Command{Nodes(), Secret(), Profile(), Connection(), Computer(), Browser(),
+		Backfill(), Calendar(), HumanTask(), Xlsx()}
+	for _, args := range [][]string{
+		{"nodes"}, {"secret"}, {"profile"}, {"connection"}, {"connection", "add"}, {"connection", "apps"},
+		{"computer"}, {"computer", "cache"}, {"browser"}, {"browser", "cache"}, {"browser", "session"},
+		{"browser", "writes"}, {"backfill"}, {"calendar"}, {"human-task"}, {"xlsx", "cache"},
+		{"nodes", "--help"}, {"secret", "--help"}, {"profile", "--help"}, {"connection", "--help"},
+	} {
+		h := newProjectsHome(t, true)
+		before := treeOf(t, h.home)
+		stdout, stderr, err := h.runDagu(t, commands, args...)
+		require.NoError(t, err, "%v: %s", args, stderr)
+		assert.Contains(t, stdout, "Usage:", args)
+		assert.Equal(t, before, treeOf(t, h.home), args)
+	}
+}
+
+// treeOf returns the paths under root.
+func treeOf(t *testing.T, root string) []string {
+	t.Helper()
+	var paths []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
+		paths = append(paths, path)
+		return err
+	}))
+	return paths
 }
 
 // noLiveRuns stops no run: the test's data directory has none.
