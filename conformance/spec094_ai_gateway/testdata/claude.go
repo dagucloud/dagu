@@ -33,8 +33,8 @@ import (
 // stderr, calls the tool lookup twice with no argument, writes the secret
 // and the text and error flag of each result to bridge.txt, and the stream
 // has the calls. With the prompt unreachedPrompt, the event gives dagu the
-// status failed, and the CLI writes its MCP config path and the bridge URL to
-// unreached.txt and waits until it is stopped.
+// status failed, and the CLI writes its MCP config path, the bridge URL and
+// its secret to unreached.txt and waits until it is stopped.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -139,7 +139,8 @@ func printInit() *mcpServer {
 		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"connected"}]}`)
 		return &server
 	}
-	report := fmt.Sprintf("mcp_config=%s\nurl=%s\n", path, server.URL)
+	report := fmt.Sprintf("mcp_config=%s\nurl=%s\nsecret=%s\n", path, server.URL,
+		strings.TrimPrefix(server.Headers["Authorization"], "Bearer "))
 	if err := os.WriteFile("unreached.txt", []byte(report), 0o600); err != nil {
 		fail(err)
 	}

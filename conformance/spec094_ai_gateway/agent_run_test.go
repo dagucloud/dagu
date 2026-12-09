@@ -4,11 +4,11 @@
 package spec094_ai_gateway_test
 
 import (
-	"net"
 	"net/http"
 	"strings"
 	"testing"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -170,9 +170,28 @@ func TestLocalAgentRunToolBridge(t *testing.T) {
 		unreached[key] = value
 	}
 	require.NoFileExists(t, unreached["mcp_config"], "the MCP config ends with the attempt")
-	listener, err := net.Listen("tcp", strings.TrimSuffix(strings.TrimPrefix(unreached["url"], "http://"), "/mcp"))
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+	// The port can serve another listener by now, so the check is a failed
+	// MCP session with the secret of the attempt, not a free port.
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "check", Version: "v0"}, nil)
+	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+		Endpoint:             unreached["url"],
+		HTTPClient:           &http.Client{Transport: bearer(unreached["secret"])},
+		DisableStandaloneSSE: true,
+		MaxRetries:           -1,
+	}, nil)
+	if err == nil {
+		_ = session.Close()
+	}
+	require.Error(t, err, "the bridge no longer answers")
+}
+
+// bearer adds the header Authorization with its token to each request.
+type bearer string
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // An agent.run step with output_schema passes the schema to claude in

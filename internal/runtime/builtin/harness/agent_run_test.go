@@ -254,6 +254,22 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	_ = listener.Close()
 }
 
+// requireBridgeClosed checks that no MCP server answers at url with secret.
+// The port of a closed bridge can serve another listener of a parallel test,
+// so the check is a failed MCP session, not a free port.
+func requireBridgeClosed(t *testing.T, url, secret string) {
+	t.Helper()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
+	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+		Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport{token: secret}},
+		DisableStandaloneSSE: true, MaxRetries: -1,
+	}, nil)
+	if err == nil {
+		_ = session.Close()
+	}
+	require.Error(t, err, "the bridge no longer answers")
+}
+
 // newBridgeAgentRun prepares an agent.run step of the fake claude with the
 // DAG tool lookup.
 func newBridgeAgentRun(t *testing.T) *cliRun {
@@ -319,14 +335,13 @@ func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
 			assert.NoFileExists(t, args[slices.Index(args, "--mcp-config")+1], "the MCP config ends with the attempt")
 			var config struct {
 				MCPServers map[string]struct {
-					URL string `json:"url"`
+					URL     string            `json:"url"`
+					Headers map[string]string `json:"headers"`
 				} `json:"mcpServers"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
-			address := strings.TrimSuffix(strings.TrimPrefix(config.MCPServers["dagu"].URL, "http://"), "/mcp")
-			listener, err := net.Listen("tcp", address)
-			require.NoError(t, err, "no listener of the bridge remains on its port")
-			_ = listener.Close()
+			server := config.MCPServers["dagu"]
+			requireBridgeClosed(t, server.URL, strings.TrimPrefix(server.Headers["Authorization"], "Bearer "))
 		})
 	}
 }
