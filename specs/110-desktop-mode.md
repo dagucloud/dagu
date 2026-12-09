@@ -236,8 +236,8 @@ The runtime folder is `run/` in the Desktop folder.
   home is not managed.
 - A process that uses the runtime folder creates it, and the Desktop
   folder, private when they are missing. A server that takes no
-  [profile lock](#profile-lock) uses it only when it exists, so installs
-  without Dagu Desktop get no new folder.
+  [profile lock](#profile-lock), and the [MCP bridge](#mcp-bridge), use it
+  only when it exists, so installs without Dagu Desktop get no new folder.
 - A process that finds the runtime folder or the Desktop folder breaking a
   rule above does not use it:
   - A socket server and the [MCP bridge](#mcp-bridge) exit with code 1 and
@@ -776,7 +776,10 @@ Rules:
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
 - When it starts, a server removes the records in both folders that name
-  its host and a process that no longer runs.
+  its host and a process that no longer runs, and the shared records of
+  other hosts whose process started more than 24 hours ago or that lack
+  `startedAt`. A server cannot check a process of another host, and that
+  host may never return, as with the pods of a shared volume.
 - A reader treats a record whose process no longer runs as absent.
 - The shared record is for information only. Other accounts or hosts may
   write its folder, so a reader never connects to a server because a shared
