@@ -23,6 +23,7 @@ const COMMANDS: &[&str] = &[
     "show_browser_password",
     "change_browser_password",
     "remove_app",
+    "show_notices",
     "read_welcome",
     "keep_credentials",
     "install_cli",
