@@ -2,13 +2,7 @@
 
 ## Status
 
-Not implemented.
-
-Until v3.0, the behavior of this spec sits behind an undocumented switch
-that is off by default ([Decisions](#decisions)). With the switch off, Dagu
-reads and writes the same files, and serves the same API, CLI, and UI, as it
-does without this spec. Conformance tests for this spec turn the switch on.
-From v3.0, projects are always on and the switch is gone.
+Implemented.
 
 ## Scope
 
@@ -84,7 +78,7 @@ Some cases need a step, and the preview lists each before the upgrade:
 | ID | Closed | Decision |
 | --- | --- | --- |
 | GI | 2026-11-24 | Incident providers stay server-wide, and only admins change them, as with notification channels. A project's incident policies name providers. See [Settings](#settings). |
-| GL | 2026-11-24 | The behavior of this spec lands on `main` behind an undocumented switch that is off by default. v3.0 turns projects on and removes the switch. See [Status](#status). |
+| GL | 2026-11-24 | The behavior of this spec landed on `main` behind an undocumented switch that was off by default. v3.0 turned projects on and removed the switch. |
 
 ## Related Specs
 
@@ -566,7 +560,6 @@ Rules:
   which only admins make.
 - `/projects/migration-report` returns the [migration report](#report) to
   admins, and `404` when the install has none.
-- While projects are off, `/projects` answers `404` to every request.
 
 #### MCP
 
@@ -920,10 +913,10 @@ Rules:
 - Delete is refused when a live process has not released the project
   within 45 seconds. A process that ended without leaving the service
   registry stops counting as live within 30 seconds.
-- Each server, scheduler, and coordinator process, while projects are on,
-  is listed in the service registry, where it records the projects it has
-  released. One that cannot be listed does not start. Each mark is new, so a release recorded for an earlier delete
-  does not count.
+- Each server, scheduler, and coordinator process is listed in the service
+  registry, where it records the projects it has released. One that cannot
+  be listed does not start. Each mark is new, so a release recorded for an
+  earlier delete does not count.
 - The checks above run again once every process has released the project,
   right before anything is removed.
 - One create or delete of a project runs at a time, across every process
@@ -1089,11 +1082,10 @@ Rules:
   Each says why in its log, and the workers page shows it.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
-- Every coordinator that shares a data directory has the same projects
-  setting, and while projects are on, every one of them is v3.0 or later.
-  A coordinator older than v3.0 sharing the data directory of one with
-  projects on is not supported: migration waits for such coordinators to
-  stop, and afterwards they read a layout that no longer exists.
+- Every coordinator that shares a data directory is v3.0 or later. A
+  coordinator older than v3.0 sharing the data directory of a v3.0 one is
+  not supported: migration waits for such coordinators to stop, and
+  afterwards they read a layout that no longer exists.
 - The scheduler sends a project's scheduled and queued runs to workers as
   that project's. Queue limits count the runs on workers of each project's
   queue apart from another project's queue of the same name.
@@ -1535,7 +1527,7 @@ Rules:
   authentication keeps v2's meaning, `viewer` on the default project,
   beside `workspace_mappings`, and, when no mappings are set, on a data
   directory migrated from v2. Beside `project_mappings`, and on a data
-  directory created with projects on, it gives no role. OIDC
+  directory created by v3.0 or later, it gives no role. OIDC
   authentication's built-in default is `all` either way.
 - The server warns at startup for each workspace key it reads, and names
   the project key and value to use instead. It does not suggest renaming
@@ -1714,7 +1706,6 @@ needs attention:
   recorded, or says that the install is migrated when it has none, and
   changes nothing. While a migration that has moved state has not
   finished, it refuses, since the next start finishes that migration.
-- While projects are off, the command does not exist.
 - Like every local command, it refuses a context other than the local one,
   whether `--context` or the current context selects it.
 - It shows the names and display names of the projects, the moves, each
@@ -1893,8 +1884,6 @@ The error names the conflict and how to fix it.
 
 ### Migration
 
-- A process with projects off on a `<data_dir>` that migration finished
-  logs a warning at startup: it does not see the migrated state.
 - While migration waits or runs, the health endpoint answers `200` with
   progress, and every other request gets `503`.
 - When free space is short, migration moves nothing and waits, and the
