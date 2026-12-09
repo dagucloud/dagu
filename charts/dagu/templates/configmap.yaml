@@ -176,17 +176,16 @@ data:
       data_dir: /data
       tools_dir: /data/tools
       dags_dir: /data/dags
+      # DAG directories of the projects other than the default one. Not
+      # /data/projects, which holds every project's state.
+      projects_dir: /data/dag-projects
       log_dir: /data/logs
       base_config: /data/base.yaml
-      suspend_flags_dir: /data/suspend
       admin_logs_dir: /data/admin/logs
       dag_runs_dir: /data/dag-runs
       dag_run_work_dir: /data/dag-run-work
-      queue_dir: /data/queue
-      proc_dir: /data/proc
       service_registry_dir: /data/services
       api_keys_dir: /data/api-keys
-      webhooks_dir: /data/webhooks
       users_dir: /data/users
 
     # Auth
