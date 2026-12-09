@@ -44,6 +44,7 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		},
 	}
 	r.Group(func(r chi.Router) {
+		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)

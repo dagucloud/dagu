@@ -289,6 +289,7 @@ func TestA2AAuthentication(t *testing.T) {
 		assert.Equal(t, "a2a", deref(entry.Surface))
 		assert.Equal(t, "a2a_request", deref(entry.ResourceType))
 		assert.Equal(t, "denied", deref(entry.Result))
+		assert.NotEmpty(t, deref(entry.IpAddress), "refusal %s has no client IP", entry.Action)
 		var details struct {
 			Reason string `json:"denial_reason"`
 		}
