@@ -85,8 +85,10 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		}
 		// A DAG file found in a directory that belongs to no project, as
 		// that of a caller outside every project, runs in the project as
-		// its caller does.
-		if owner.Project == "" && dir != "" {
+		// its caller does. A caller's directory is absolute; a relative
+		// one, as the "." of a queued run that has no file, is the
+		// process's working directory, which no caller chose.
+		if owner.Project == "" && filepath.IsAbs(dir) {
 			dirOwner, err := scope.owners.OfIn(ctx, scope.name, dir)
 			if err != nil {
 				return false, err

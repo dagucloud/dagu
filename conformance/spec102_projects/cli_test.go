@@ -294,7 +294,7 @@ func TestCLIFilesOutsideProjects(t *testing.T) {
 
 	validate := dagu.RunWithEnv(env, "validate", "checks")
 	validate.ExpectExitCode(1)
-	require.Contains(t, validate.Stderr(), "checks/etl/daily.yaml: field 'depends'")
+	require.Contains(t, validate.Stderr(), filepath.FromSlash("checks/etl/daily.yaml")+": field 'depends'")
 
 	test := dagu.RunWithEnv(append(env, "DAGU_DAGS_DIR="+filepath.Join(work, "suite")), "test")
 	test.ExpectExitCode(0)

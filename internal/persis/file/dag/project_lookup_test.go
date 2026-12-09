@@ -227,6 +227,20 @@ func TestProjectLookupCallerOutsideProjects(t *testing.T) {
 	assert.ErrorContains(t, err, `is in neither project "weather" nor the library`)
 }
 
+// A relative search directory, as the "." of a queued run that has no
+// file, is the process's working directory, which no caller chose, so the
+// lookup does not take a DAG file from it. Not parallel: it changes the
+// working directory.
+func TestProjectLookupRelativeSearchPath(t *testing.T) {
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	writeDAG(t, filepath.Join(outside, "child.yaml"))
+	t.Chdir(outside)
+
+	_, err := l.store(project.DefaultName, WithSearchPaths([]string{".", l.library})).Get(t.Context(), "child")
+	require.ErrorIs(t, err, persis.ErrDAGNotFound)
+}
+
 // The default project's DAG directory may hold the other DAG roots. Files
 // there belong to the innermost root, so the default project does not reach
 // by path a project's DAG, or a file in paths.projects_dir that no project
