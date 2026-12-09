@@ -21,10 +21,12 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/a2ainbound"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,6 +56,8 @@ type a2aEnv struct {
 	server test.Server
 	admin  string
 	dir    string
+	// admission admits runs until a test closes it.
+	admission *intake.Gate
 }
 
 type a2aKey struct {
@@ -63,6 +67,7 @@ type a2aKey struct {
 
 func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
 	t.Helper()
+	admission := new(intake.Gate)
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
@@ -73,7 +78,10 @@ func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
 			cfg.Server.A2A = config.A2AConfig{Enabled: enabled, MaxWait: 2 * time.Second}
 			cfg.Paths.A2ADir = filepath.Join(cfg.Paths.DAGsDir, "a2a")
 		}),
-		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC, license.FeatureAudit))),
+		test.WithServerOptions(
+			frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC, license.FeatureAudit)),
+			frontend.WithAPIOption(apiv1.WithAdmission(admission)),
+		),
 	)
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{Username: "admin", Password: "adminpass"}).
 		ExpectStatus(http.StatusOK).Send(t)
@@ -82,7 +90,7 @@ func newA2AEnv(t *testing.T, enabled bool) *a2aEnv {
 	var login api.LoginResponse
 	resp.Unmarshal(t, &login)
 
-	env := &a2aEnv{server: server, admin: login.Token, dir: server.Config.Paths.A2ADir}
+	env := &a2aEnv{server: server, admin: login.Token, dir: server.Config.Paths.A2ADir, admission: admission}
 	require.NoError(t, os.MkdirAll(env.dir, 0o750))
 	env.writeDAG(t, "hello", a2aDAGSpec)
 	env.writeDAG(t, "boom", a2aFailingSpec)
@@ -181,7 +189,8 @@ func (e *a2aEnv) rpcRaw(token, agent, method string, params any) ([]byte, error)
 type a2aReply struct {
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
-		Code int `json:"code"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
 	} `json:"error"`
 }
 
@@ -485,6 +494,26 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// While Dagu admits no run, a new message is refused with the reason, as a
+// busy agent is, and queues nothing; a replay still answers with its task.
+func TestA2AClosedAdmissionRefusesNewMessages(t *testing.T) {
+	env := newA2AEnv(t, true)
+	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c1", map[string]any{"PROMPT": "x"}, nil)))
+
+	const reason = "Dagu is stopping and admits no new runs"
+	env.admission.Close(reason)
+	refused := env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c2", map[string]any{"PROMPT": "x"}, nil))
+	requireRPCError(t, refused, codeUnsupportedOps)
+	assert.Contains(t, refused.Error.Message, reason)
+
+	replay := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("c1", map[string]any{"PROMPT": "x"}, nil)))
+	assert.Equal(t, task.ID, replay.ID)
+	items, err := env.server.QueueStore.List(env.server.Context, "hello")
+	require.NoError(t, err)
+	assert.Len(t, items, 1, "the refused message queued no run")
 }
 
 func TestA2AConcurrentDuplicatesStartOneRun(t *testing.T) {

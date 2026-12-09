@@ -59,7 +59,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 
 ### SendMessage
 
-Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, and while `queues.enabled` is false. A caller with no access to the default project is refused as without permission. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
+Admission rules: A new message answers `UnsupportedOperationError` while the DAG is a service (`restart_policy`) that already runs, as REST enqueue answers 409, while `queues.enabled` is false, and while Dagu admits no new runs, such as while it stops; the answer then carries the reason REST answers with 503. A caller with no access to the default project is refused as without permission. Admissions of one message are serialized within a server process, so a replay answers only after the first request committed or rolled back its run.
 
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run. A refusal by ordinary enqueue validation names no cause, since parameter evaluators may print private output.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
@@ -114,7 +114,7 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 | Unknown, retired (card), deleted, or not permitted agent | HTTP 404 |
 | Body over 1 MiB | HTTP 413 |
 | Invalid message or params, or `messageId` reused with other params | `InvalidParamsError` |
-| `taskId`, new message to a retired agent, or an unsupported method | `UnsupportedOperationError` |
+| `taskId`, a new message to a retired agent or one the admission rules refuse, or an unsupported method | `UnsupportedOperationError` |
 | Unknown, foreign, or not permitted task | `TaskNotFoundError` |
 | Cancel of a terminal task | `TaskNotCancelableError` |
 | Store or queue failure | `InternalError` |
@@ -122,5 +122,5 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, and unsupported methods.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates.
 - Pending: service-account key rotation (RFC 036) keeps task ownership.
