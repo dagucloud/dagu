@@ -533,8 +533,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 	}
 }
 
-// WithProjectAccess sets the project access checker. Setting it turns on the
-// API surface of projects, which stays off without it.
+// WithProjectAccess sets the project access checker.
 func WithProjectAccess(c *projectaccess.Checker) APIOption {
 	return func(a *API) {
 		a.projectAccess = c

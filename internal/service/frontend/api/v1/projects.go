@@ -70,7 +70,7 @@ func WithProjectLifecycle(l ProjectLifecycle) APIOption {
 
 // ListProjects lists the projects the caller has a role in.
 func (a *API) ListProjects(ctx context.Context, _ api.ListProjectsRequestObject) (api.ListProjectsResponseObject, error) {
-	caller, err := a.projectsCaller(ctx)
+	caller, err := a.projectCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -224,26 +224,9 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 	return api.DeleteUnattachedStateDirs204Response{}, nil
 }
 
-// projectsCaller returns the user whose access the /projects paths check:
-// the caller, or an admin when roles do not apply to the caller. The paths
-// are not found on an API given no project registry.
-func (a *API) projectsCaller(ctx context.Context) (*auth.User, error) {
-	if a.projectAccess == nil || a.projectLifecycle == nil {
-		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "not found"}
-	}
-	if !a.rolesApply(ctx) {
-		return &auth.User{Role: auth.RoleAdmin}, nil
-	}
-	user, ok := auth.UserFromContext(ctx)
-	if !ok {
-		return nil, errAuthRequired
-	}
-	return user, nil
-}
-
-// projectsAdmin is projectsCaller for a path that only admins may use.
+// projectsAdmin is projectCaller for a path that only admins may use.
 func (a *API) projectsAdmin(ctx context.Context) (*auth.User, error) {
-	caller, err := a.projectsCaller(ctx)
+	caller, err := a.projectCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

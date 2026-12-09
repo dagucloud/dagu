@@ -48,8 +48,7 @@ type streamProjectKey struct{}
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
 // has lost. Only project topics read with it: the access to one project
-// must not decide what a server-wide topic shows. While the API's
-// ProjectsEnabled is false, it returns the API and ctx unchanged.
+// must not decide what a server-wide topic shows.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {

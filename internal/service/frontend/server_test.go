@@ -37,6 +37,7 @@ import (
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -139,7 +140,7 @@ func TestRegisterDedicatedSSEFetchersUsesEventStoreInvalidationForRunTopics(t *t
 			t.Cleanup(mux.Shutdown)
 
 			srv := &Server{
-				apiV1:        &apiv1.API{},
+				apiV1:        projectsAPI(t),
 				eventService: eventstore.New(nil),
 				appStream:    testAppStream(t),
 			}
@@ -379,7 +380,7 @@ func TestSSERejectsInvalidDAGRunsTopic(t *testing.T) {
 	mux := sse.NewMultiplexer(sse.StreamConfig{HeartbeatInterval: time.Hour}, nil)
 	t.Cleanup(mux.Shutdown)
 
-	srv := &Server{apiV1: &apiv1.API{}}
+	srv := &Server{apiV1: projectsAPI(t)}
 	srv.registerDedicatedSSEFetchers(mux)
 
 	var fetches atomic.Int64
@@ -879,6 +880,20 @@ func projectSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores 
 	}
 }
 
+// projectsAPI returns an API that serves the default project of a registry
+// of its own, as the API of every server does.
+func projectsAPI(t *testing.T) *apiv1.API {
+	t.Helper()
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	var a *apiv1.API
+	serve := func(project.Project) (*apiv1.API, bool) { return a, true }
+	a = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, nil, nil,
+		apiv1.WithProjectAPIs(registry, serve, nil, nil))
+	return a
+}
+
 // newServeConfig returns the smallest configuration Serve runs with on the
 // IPv4 loopback address.
 func newServeConfig() *config.Config {
@@ -1355,8 +1370,8 @@ func TestRunChangesTopicNeedsTheEventService(t *testing.T) {
 		return firstTopicEvent(t, srv, "dagrunchanges:all")
 	}
 
-	assert.Contains(t, stream(&Server{apiV1: &apiv1.API{}}), `"code":"unsupported_topic"`)
-	body := stream(&Server{apiV1: &apiv1.API{}, eventService: eventstore.New(nil)})
+	assert.Contains(t, stream(&Server{apiV1: projectsAPI(t)}), `"code":"unsupported_topic"`)
+	body := stream(&Server{apiV1: projectsAPI(t), eventService: eventstore.New(nil)})
 	assert.NotContains(t, body, "unsupported_topic")
 	assert.Contains(t, body, topicEvent("dagrunchanges:all"))
 }
