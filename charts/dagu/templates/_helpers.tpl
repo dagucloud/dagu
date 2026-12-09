@@ -39,7 +39,15 @@
 {{- end }}
 
 {{- define "dagu.distributedConfigChecksum" -}}
-{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "projectsDir" (include "dagu.projectsDir" .) "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- end }}
+
+{{- /*
+paths.projects_dir. The fallback covers helm upgrade --reuse-values from a
+chart without config.projectsDir, whose stored values lack the key.
+*/ -}}
+{{- define "dagu.projectsDir" -}}
+{{- default "/data/dag-projects" .Values.config.projectsDir -}}
 {{- end }}
 
 {{- define "dagu.imageTag" -}}

@@ -270,6 +270,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "projectsDir": {
+          "type": "string",
+          "pattern": "^/"
         }
       },
       "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]

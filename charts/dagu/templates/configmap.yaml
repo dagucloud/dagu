@@ -176,9 +176,7 @@ data:
       data_dir: /data
       tools_dir: /data/tools
       dags_dir: /data/dags
-      # DAG directories of the projects other than the default one. Not
-      # /data/projects, which holds every project's state.
-      projects_dir: /data/dag-projects
+      projects_dir: {{ include "dagu.projectsDir" . | quote }}
       log_dir: /data/logs
       base_config: /data/base.yaml
       admin_logs_dir: /data/admin/logs

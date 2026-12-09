@@ -61,6 +61,11 @@ config:
     trustedProxies: []
   envPassthrough: []
   envPassthroughPrefixes: []
+  # DAG directories of the projects other than the default one, rendered
+  # as paths.projects_dir. Keep it on the volume and apart from
+  # /data/projects, which holds every project's state: Dagu 3.0 refuses
+  # to start when the two overlap.
+  projectsDir: /data/dag-projects
 
 # Extra container environment variables applied to all Dagu deployments.
 # Use this together with config.envPassthrough/config.envPassthroughPrefixes
