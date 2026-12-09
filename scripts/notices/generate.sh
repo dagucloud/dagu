@@ -44,7 +44,8 @@ github.com/alibabacloud-go/endpoint-util v1.1.0
 # https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8165,
 # plus brotli.txt, which that misses, from the brotli revision in PDFium's
 # DEPS, and emscripten.txt and musl.txt from that Emscripten, whose C
-# library the module links. Another version fails until they are checked
+# library the module links. freetype.txt is converted from Latin-1 to UTF-8,
+# the encoding of the notices. Another version fails until they are checked
 # for it.
 PDFIUM_CHECKED="github.com/klippa-app/go-pdfium v1.21.5"
 # The licenses that the npm packages may use, as SPDX names them
