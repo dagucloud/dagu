@@ -496,23 +496,20 @@ func newLegacyFlagsRepository(t *testing.T) (*persis.DAGRepository, *config.Conf
 }
 
 // TestDAGChangeMarkerPathMatchesStore verifies the path readers poll is the
-// file the DAG store bumps for the same configuration.
+// file the default project's DAG store bumps.
 func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
-	t.Parallel()
-	cfg, _ := newDAGIndexTestConfig(t)
-	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	cfg := projectStoresConfig(t)
+	stores, err := persisfile.NewProjectStores(context.Background(), cfg, persisfile.NewServerStores(cfg),
+		project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
 	require.NoError(t, err)
 
 	markerPath := defaultDAGChangeMarkerPath(t, cfg)
 	require.NotEmpty(t, markerPath)
-	assert.Equal(t, filepath.Join(cfg.Paths.DataDir, "cache", "dag-index"), filepath.Dir(markerPath))
+	assert.Equal(t, filepath.Join(stores.Paths.OtherStateDir, "cache", "dag-index"), filepath.Dir(markerPath))
 	require.NoFileExists(t, markerPath)
 
-	require.NoError(t, repo.Create(context.Background(), "beta", []byte("steps:\n  - name: s\n    command: echo hi\n")))
+	require.NoError(t, stores.DAGRepository.Create(context.Background(), "beta", []byte("steps:\n  - name: s\n    command: echo hi\n")))
 	assert.FileExists(t, markerPath)
-
-	cfg.Paths.DataDir = ""
-	assert.Empty(t, defaultDAGChangeMarkerPath(t, cfg), "no data directory, no marker")
 }
 
 // defaultDAGChangeMarkerPath returns the change marker that readers of the

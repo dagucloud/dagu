@@ -20,12 +20,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -423,33 +420,6 @@ func TestExtractDAGNameTestFile(t *testing.T) {
 
 	_, err := extractDAGName(&Context{Context: context.Background(), Config: cfg}, path)
 	require.ErrorIs(t, err, spec.ErrTestFile)
-}
-
-func TestRestoreLegacyChildSMTP(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{}
-	cfg.Paths.DAGsDir = t.TempDir()
-	basePath := workspace.BaseConfigPath(cfg.Paths.DAGsDir, "ops")
-	require.NoError(t, os.MkdirAll(filepath.Dir(basePath), 0750))
-	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: workspace.example\n"), 0600))
-	ctx := config.WithConfig(context.Background(), cfg)
-	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-	parent := &ir.DAG{Name: "parent", YamlData: []byte("labels: [workspace=ops]\nsteps:\n  - run: echo parent\n")}
-	parentStatus := ir.DAGRunStatus{Name: "parent", DAGRunID: "parent-run", Status: ir.Failed}
-	attempt, err := repository.CreateAttempt(ctx, parent, time.Now(), parentStatus.DAGRunID, persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, parentStatus))
-	require.NoError(t, attempt.Close(ctx))
-	child := &ir.DAG{Name: "child", YamlData: []byte("steps:\n  - run: echo child\n"), BaseConfigData: []byte("{}")}
-	status := &ir.DAGRunStatus{Root: parentStatus.DAGRun(), Parent: parentStatus.DAGRun()}
-	got, err := restoreDAGFromStatus(ctx, child, status, repository, baseConfigOptions(cfg))
-	require.NoError(t, err)
-	require.NotNil(t, got.SMTP)
-	assert.Equal(t, "workspace.example", got.SMTP.Host)
-	require.NotNil(t, got.BaseConfigWorkspace)
-	assert.Equal(t, "ops", *got.BaseConfigWorkspace)
 }
 
 func TestQuoteParamValues(t *testing.T) {

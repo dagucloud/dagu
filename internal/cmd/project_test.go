@@ -166,14 +166,13 @@ func TestProjectEnqueue(t *testing.T) {
 	}
 }
 
-func TestProjectFlagHidden(t *testing.T) {
+// Commands that address a project take --project and list it in usage.
+func TestProjectFlag(t *testing.T) {
 	t.Parallel()
 
-	for _, command := range []*cobra.Command{Start(), Status(), Test(), Validate(), Server()} {
-		flag := command.Flags().Lookup(projectFlag.name)
-		require.NotNil(t, flag, command.Name())
-		assert.True(t, flag.Hidden, command.Name())
-		assert.NotContains(t, command.UsageString(), "--"+projectFlag.name, command.Name())
+	for _, command := range []*cobra.Command{Start(), Status(), Test(), Validate()} {
+		require.NotNil(t, command.Flags().Lookup(projectFlag.name), command.Name())
+		assert.Contains(t, command.UsageString(), "--"+projectFlag.name, command.Name())
 	}
 }
 
