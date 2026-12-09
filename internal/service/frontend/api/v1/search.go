@@ -114,7 +114,6 @@ func toDAGSearchFeedResponse(result *pagination.CursorResult[persis.DAGSearchRes
 
 func toWikiPageSearchPageItem(
 	item wiki.PageSearchResult,
-	workspaceName string,
 	visibility wikiWorkspaceVisibility,
 ) api.WikiPageSearchPageItem {
 	result := api.WikiPageSearchPageItem{
@@ -122,7 +121,7 @@ func toWikiPageSearchPageItem(
 		Title:             item.Title,
 		Description:       item.Description,
 		Tags:              wikiPageTagsValue(item.Tags),
-		Workspace:         wikiWorkspaceValue(workspaceName, item.ID, visibility, false),
+		Workspace:         wikiWorkspaceValue(item.ID, visibility, false),
 		HasMoreMatches:    item.HasMoreMatches,
 		NextMatchesCursor: optionalString(item.NextMatchesCursor),
 		Matches:           toSearchMatchItems(item.Matches),
@@ -135,11 +134,10 @@ func toWikiPageSearchPageItem(
 
 func toWikiPageSearchFeedResponse(
 	result *pagination.CursorResult[wiki.PageSearchResult],
-	workspaceName string,
 	visibility wikiWorkspaceVisibility,
 ) api.WikiPageSearchFeedResponse {
 	items, hasMore, nextCursor := mapCursorItems(result, func(item wiki.PageSearchResult) api.WikiPageSearchPageItem {
-		return toWikiPageSearchPageItem(item, workspaceName, visibility)
+		return toWikiPageSearchPageItem(item, visibility)
 	})
 	return api.WikiPageSearchFeedResponse{
 		Results:    items,
@@ -169,10 +167,7 @@ func (a *API) SearchDAGFeed(ctx context.Context, request api.SearchDAGFeedReques
 	if a.searchesAllProjects(ctx) {
 		return a.searchDAGFeedInProjects(ctx, request, query)
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	cursor, bind, err := a.projectSearchCursor(ctx, dagSearchScope(ctx, request.Params, query), valueOf(request.Params.Cursor))
 	if err != nil {
 		return nil, err
@@ -258,7 +253,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 	a.workspaceWikiMu.RLock()
 	defer a.workspaceWikiMu.RUnlock()
 
-	workspaceName, visibility, err := a.wikiReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiWorkspaceVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +274,6 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 		Limit:            normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultLimit),
 		Query:            query,
 		MatchLimit:       searchPreviewMatchesLimit,
-		PathPrefix:       workspaceName,
 		FilterPrefix:     filterPrefix,
 		Tags:             valueOf(request.Params.Tags),
 		ExcludePathRoots: visibility.excludedPathRoots(),
@@ -291,7 +285,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 		logger.Error(ctx, "Failed to search Wiki pages", tag.Error(err))
 		return nil, internalError(err)
 	}
-	if workspaceName == "" && !visibility.all {
+	if !visibility.all {
 		items := result.Items[:0]
 		for _, item := range result.Items {
 			if visibility.visible(item.ID) {
@@ -301,7 +295,7 @@ func (a *API) SearchWikiPageFeed(ctx context.Context, request api.SearchWikiPage
 		result.Items = items
 	}
 
-	response := toWikiPageSearchFeedResponse(result, workspaceName, visibility)
+	response := toWikiPageSearchFeedResponse(result, visibility)
 	response.NextCursor = bind(response.NextCursor)
 	if scope, ok := projectScopeFrom(ctx); ok {
 		for i := range response.Results {
@@ -350,12 +344,12 @@ func dagSearchScope(ctx context.Context, params api.SearchDAGFeedParams, query s
 	if inLibraryScope(ctx) {
 		kind = "library"
 	}
-	return strings.Join([]string{kind, query, valueOf(params.Labels), string(valueOf(params.Workspace))}, "\x00")
+	return strings.Join([]string{kind, query, valueOf(params.Labels)}, "\x00")
 }
 
 // wikiSearchScope names a Wiki page search by its query and filters.
 func wikiSearchScope(params api.SearchWikiPageFeedParams, query string) string {
-	scope := []string{"wiki", query, string(valueOf(params.Workspace)), string(valueOf(params.Prefix))}
+	scope := []string{"wiki", query, string(valueOf(params.Prefix))}
 	return strings.Join(append(scope, valueOf(params.Tags)...), "\x00")
 }
 
@@ -384,10 +378,7 @@ func (a *API) SearchDagMatches(ctx context.Context, request api.SearchDagMatches
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	scope := dagMatchesScope(ctx, request.FileName, query, valueOf(request.Params.Labels))
 	cursor, err := a.matchesCursor(ctx, scope, valueOf(request.Params.Cursor))
 	if err != nil {
@@ -432,14 +423,12 @@ func (a *API) SearchWikiPageMatches(ctx context.Context, request api.SearchWikiP
 	if err := validateWikiPagePath(request.Params.Path); err != nil {
 		return nil, err
 	}
-	workspaceName, visibility, err := a.wikiPointReadScopeForParams(ctx, request.Params.Workspace)
+	visibility, err := a.wikiPointReadVisibility(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if workspaceName == "" && !visibility.all {
-		if !visibility.visible(request.Params.Path) {
-			return nil, errWikiPageNotFound
-		}
+	if !visibility.visible(request.Params.Path) {
+		return nil, errWikiPageNotFound
 	}
 
 	query, err := validateSearchQuery(request.Params.Q)
@@ -452,27 +441,11 @@ func (a *API) SearchWikiPageMatches(ctx context.Context, request api.SearchWikiP
 	if err != nil {
 		return nil, err
 	}
-	matchOpts := wiki.SearchPageMatchesOptions{
-		Cursor:     cursor,
-		Limit:      normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultMatchLimit),
-		Query:      query,
-		PathPrefix: workspaceName,
-	}
-	result, err := a.wikiStore.SearchMatches(ctx, request.Params.Path, matchOpts)
-	if err != nil && errors.Is(err, pagination.ErrInvalidCursor) && workspaceName != "" && cursor != "" {
-		// Aggregate-search cursors encode an empty path prefix. Replaying the
-		// workspace-qualified ID preserves the authorized Wiki page scope.
-		aggregatePath, scopeErr := scopedWikiPagePath(workspaceName, request.Params.Path)
-		if scopeErr == nil {
-			aggregateOpts := matchOpts
-			aggregateOpts.PathPrefix = ""
-			if aggregateResult, aggregateErr := a.wikiStore.SearchMatches(ctx, aggregatePath, aggregateOpts); aggregateErr == nil {
-				response := toSearchMatchesResponse(aggregateResult)
-				response.NextCursor = a.bindMatchesCursor(ctx, scope, response.NextCursor)
-				return api.SearchWikiPageMatches200JSONResponse(response), nil
-			}
-		}
-	}
+	result, err := a.wikiStore.SearchMatches(ctx, request.Params.Path, wiki.SearchPageMatchesOptions{
+		Cursor: cursor,
+		Limit:  normalizeSearchLimit(valueOf(request.Params.Limit), searchDefaultMatchLimit),
+		Query:  query,
+	})
 	if err != nil {
 		switch {
 		case errors.Is(err, wiki.ErrPageNotFound):

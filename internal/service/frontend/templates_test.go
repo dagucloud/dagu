@@ -11,7 +11,6 @@ import (
 	"text/template"
 	"time"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
@@ -105,11 +104,11 @@ func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
 	initialWorkspacesJSON, ok := funcs["initialWorkspacesJSON"].(func() string)
 	require.True(t, ok)
 
-	var workspaces []apiv1.WorkspaceResponse
+	var workspaces []initialWorkspace
 	err := json.Unmarshal([]byte(initialWorkspacesJSON()), &workspaces)
 	require.NoError(t, err)
 	require.Len(t, workspaces, 1)
-	assert.Equal(t, "ws-1", workspaces[0].Id)
+	assert.Equal(t, "ws-1", workspaces[0].ID)
 	assert.Equal(t, "ops", workspaces[0].Name)
 	require.NotNil(t, workspaces[0].Description)
 	assert.Equal(t, "Operations", *workspaces[0].Description)

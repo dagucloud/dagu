@@ -777,10 +777,7 @@ func (a *API) ListDAGRuns(ctx context.Context, request api.ListDAGRunsRequestObj
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	if err := a.scopeToBackfill(ctx, &opts.query); err != nil {
 		return nil, err
@@ -827,10 +824,7 @@ func (a *API) ListDAGRunsByName(ctx context.Context, request api.ListDAGRunsByNa
 	if err != nil {
 		return nil, err
 	}
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
-	if err != nil {
-		return nil, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	var dagRunID string
 	if request.Params.DagRunId != nil {
@@ -5851,11 +5845,7 @@ func (a *API) dagRunListOptionsFromQueryString(ctx context.Context, queryString 
 		return dagRunListOptions{}, err
 	}
 
-	workspaceParam := workspaceParamFromValues(params)
-	workspaceFilter, err := a.workspaceFilterForParams(ctx, workspaceParam)
-	if err != nil {
-		return dagRunListOptions{}, err
-	}
+	workspaceFilter := a.workspaceFilterForContext(ctx)
 	opts.query.WorkspaceFilter = workspaceFilter
 	if err := a.scopeToBackfill(ctx, &opts.query); err != nil {
 		return dagRunListOptions{}, err

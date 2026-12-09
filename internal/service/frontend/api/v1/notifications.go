@@ -17,7 +17,6 @@ import (
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	notificationservice "github.com/dagucloud/dagu/v2/internal/service/notification"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 var errNotificationManagementNotAvailable = &Error{
@@ -493,27 +492,6 @@ func (a *API) requireCommandChannelAccess(ctx context.Context) error {
 		return errCommandChannelsDisabled
 	}
 	return nil
-}
-
-func (a *API) resolveNotificationRouteWorkspace(ctx context.Context, name string) (string, error) {
-	if a.workspaceStore == nil {
-		return "", workspaceStoreUnavailable()
-	}
-	workspaceName, err := validateWorkspaceParam(name)
-	if err != nil {
-		return "", err
-	}
-	if workspaceName == "" {
-		return "", badWorkspaceError("workspace name is required")
-	}
-	ws, err := a.workspaceStore.GetByName(ctx, workspaceName)
-	if err != nil {
-		if errors.Is(err, workspace.ErrWorkspaceNotFound) {
-			return "", workspaceResourceNotFound()
-		}
-		return "", err
-	}
-	return ws.Name, nil
 }
 
 func (a *API) ensureDAGExists(ctx context.Context, dagName string) error {

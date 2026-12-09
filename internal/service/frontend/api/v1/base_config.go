@@ -13,10 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 var (
@@ -107,20 +105,6 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 func (a *API) requireBaseConfigManagement() error {
 	if a.baseConfigStore == nil || a.baseConfigProvider == nil {
 		return ErrBaseConfigNotAvailable
-	}
-	return nil
-}
-
-func (a *API) requireWorkspaceConfigWrite(ctx context.Context, workspaceName string) error {
-	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspaceName)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return workspaceResourceNotFound()
-	}
-	if !role.CanWrite() {
-		return errInsufficientPermissions
 	}
 	return nil
 }

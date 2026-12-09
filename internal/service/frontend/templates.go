@@ -17,8 +17,8 @@ import (
 	"strings"
 	"sync"
 	"text/template"
+	"time"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -145,6 +145,15 @@ type UpdateStatus struct {
 	WebUpgradeAvailable bool
 }
 
+// initialWorkspace is a workspace in the page's initial configuration.
+type initialWorkspace struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Description *string    `json:"description,omitempty"`
+	CreatedAt   *time.Time `json:"createdAt,omitempty"`
+	UpdatedAt   *time.Time `json:"updatedAt,omitempty"`
+}
+
 type funcsConfig struct {
 	NavbarColor           string
 	NavbarTitle           string
@@ -204,13 +213,13 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			if err != nil {
 				return "[]"
 			}
-			response := make([]apiv1.WorkspaceResponse, 0, len(workspaces))
+			response := make([]initialWorkspace, 0, len(workspaces))
 			for _, ws := range workspaces {
 				if ws == nil {
 					continue
 				}
-				item := apiv1.WorkspaceResponse{
-					Id:   ws.ID,
+				item := initialWorkspace{
+					ID:   ws.ID,
 					Name: ws.Name,
 				}
 				if ws.Description != "" {

@@ -134,7 +134,7 @@ func TestIncidentManagement_ProviderTestErrors(t *testing.T) {
 	assert.Contains(t, *resp.Result.Error, "secret-token")
 }
 
-func TestIncidentManagement_GlobalWorkspaceAndDAGPolicySets(t *testing.T) {
+func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t,
@@ -161,7 +161,7 @@ func TestIncidentManagement_GlobalWorkspaceAndDAGPolicySets(t *testing.T) {
 	messageTemplate := "Dagu DAG {{dag.name}} failed"
 	descriptionTemplate := "Run {{run.id}} failed\n{{run.link}}"
 	dedupKeyTemplate := "dagu:{{workspace}}:{{dag.name}}"
-	globalResp := server.Client().Put("/api/v1/incident-policies/global", api.IncidentPolicySetInput{
+	globalResp := server.Client().Put("/api/v1/incident-policies/project", api.IncidentPolicySetInput{
 		Enabled:       true,
 		InheritParent: false,
 		Policies: []api.IncidentPolicyInput{{
@@ -183,20 +183,6 @@ func TestIncidentManagement_GlobalWorkspaceAndDAGPolicySets(t *testing.T) {
 	assert.Equal(t, "global-policy", globalSet.Policies[0].Id)
 	assert.True(t, globalSet.Policies[0].ResolveOnRecovery)
 	assert.Equal(t, incidentmodel.DefaultDedupKeyTemplate, globalSet.Policies[0].DedupKeyTemplate)
-
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{
-		Name: "ops",
-	}).ExpectStatus(http.StatusCreated).Send(t)
-	workspaceResp := server.Client().Put("/api/v1/incident-policies/workspaces/ops", api.IncidentPolicySetInput{
-		Enabled:       true,
-		InheritParent: true,
-		Policies:      []api.IncidentPolicyInput{},
-	}).ExpectStatus(http.StatusOK).Send(t)
-	var workspaceSet api.IncidentPolicySet
-	workspaceResp.Unmarshal(t, &workspaceSet)
-	assert.Equal(t, api.IncidentPolicyScopeWorkspace, workspaceSet.Scope)
-	assert.Equal(t, "ops", testValue(workspaceSet.Workspace))
-	assert.True(t, workspaceSet.InheritParent)
 
 	dagName := "daily-report"
 	createTestDAG(t, server, "", dagName)
@@ -232,5 +218,5 @@ func TestIncidentManagement_GlobalWorkspaceAndDAGPolicySets(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 	var list api.IncidentPolicySetListResponse
 	listResp.Unmarshal(t, &list)
-	require.Len(t, list.PolicySets, 3)
+	require.Len(t, list.PolicySets, 2)
 }

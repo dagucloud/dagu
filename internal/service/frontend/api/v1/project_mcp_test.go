@@ -228,8 +228,7 @@ func TestProjectParam_MCPWiki(t *testing.T) {
 func TestProjectParam_MCPWorkspaceWikiPage(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "ops")
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_change", map[string]any{

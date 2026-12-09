@@ -59,9 +59,6 @@ func (a *API) ListAuditLogs(ctx context.Context, request api.ListAuditLogsReques
 	if request.Params.ResourceId != nil {
 		filter.ResourceID = *request.Params.ResourceId
 	}
-	if request.Params.Workspace != nil {
-		filter.Workspace = *request.Params.Workspace
-	}
 	if request.Params.CredentialId != nil {
 		filter.CredentialID = *request.Params.CredentialId
 	}

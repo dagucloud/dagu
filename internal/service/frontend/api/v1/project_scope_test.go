@@ -25,11 +25,20 @@ import (
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const projectTestDAG = "steps:\n  - id: hello\n    run: echo hello\n"
+
+// createWorkspace stores the v2 workspace name in server's data directory.
+func createWorkspace(t *testing.T, server test.Server, name string) {
+	t.Helper()
+	store, err := file.NewServerStores(server.Config).WorkspaceStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Create(t.Context(), workspace.NewWorkspace(name, "")))
+}
 
 // setupProjectDAGsServer starts a server with the projects payments and
 // infra. The default project has cleanup, payments has etl, and infra has

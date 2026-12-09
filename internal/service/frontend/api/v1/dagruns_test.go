@@ -574,16 +574,14 @@ func TestStepLogFormAuth(t *testing.T) {
 	code, _, _ := postLogForm(t, server, "/api/v1/dags", token)
 	assert.Equal(t, http.StatusUnauthorized, code)
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "private"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "private")
 	seedLatestDAGRunStatus(t, server, &ir.DAG{Name: "saved", Labels: ir.NewLabels([]string{"workspace=private"})}, "run", ir.Succeeded, seedDAGRunStatusOptions{})
 	path := "/api/v1/dag-runs/saved/run/steps/log/download"
 	code, _, body := postLogForm(t, server, path, token)
 	require.Equal(t, http.StatusOK, code)
 	require.Empty(t, readLogArchive(t, body))
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "other"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "other")
 	keyRequest := newCreateAPIKeyRequest("other-workspace", api.UserRoleViewer)
 	keyRequest.WorkspaceAccess = &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{{Workspace: "other", Role: api.UserRoleViewer}}}
 	var key api.CreateAPIKeyResponse

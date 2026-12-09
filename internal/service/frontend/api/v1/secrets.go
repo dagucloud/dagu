@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -16,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -66,11 +64,8 @@ func (a *API) ListSecrets(ctx context.Context, request api.ListSecretsRequestObj
 		return nil, secretStoreUnavailable()
 	}
 
-	workspaceFilter, err := parseSecretWorkspaceSelector(request.Params.Workspace, false)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireSecretManageForWorkspace(ctx, *workspaceFilter); err != nil {
+	globalWorkspace := secretpkg.GlobalWorkspace
+	if err := a.requireSecretManageForWorkspace(ctx, globalWorkspace); err != nil {
 		return nil, err
 	}
 
@@ -79,7 +74,7 @@ func (a *API) ListSecrets(ctx context.Context, request api.ListSecretsRequestObj
 		return nil, err
 	}
 
-	secrets, err := a.secretStore.List(ctx, secretpkg.ListOptions{Workspace: workspaceFilter})
+	secrets, err := a.secretStore.List(ctx, secretpkg.ListOptions{Workspace: &globalWorkspace})
 	if err != nil {
 		return nil, fmt.Errorf("failed to list secrets: %w", err)
 	}
@@ -115,15 +110,7 @@ func (a *API) CreateSecret(ctx context.Context, request api.CreateSecretRequestO
 	}
 
 	body := request.Body
-	workspaceName, err := parseSecretWorkspaceForMutation(body.Workspace)
-	if err != nil {
-		return api.CreateSecret400JSONResponse(secretBadRequestError(err.Error())), nil
-	}
-	// A project's runs read only the project's secrets, never a workspace's.
-	if a.inOtherProject() && !secretpkg.IsGlobalWorkspace(workspaceName) {
-		return api.CreateSecret400JSONResponse(secretBadRequestError("a project's secret takes no workspace")), nil
-	}
-	if err := a.requireSecretManageForWorkspace(ctx, workspaceName); err != nil {
+	if err := a.requireSecretManageForWorkspace(ctx, secretpkg.GlobalWorkspace); err != nil {
 		return nil, err
 	}
 
@@ -141,7 +128,7 @@ func (a *API) CreateSecret(ctx context.Context, request api.CreateSecretRequestO
 	now := time.Now().UTC()
 	actor := currentActorID(ctx)
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace:              workspaceName,
+		Workspace:              secretpkg.GlobalWorkspace,
 		Ref:                    body.Ref,
 		Description:            valueOf(body.Description),
 		ProviderType:           providerType,
@@ -168,7 +155,7 @@ func (a *API) CreateSecret(ctx context.Context, request api.CreateSecretRequestO
 
 	if err := a.secretStore.Create(ctx, sec, initialValue); err != nil {
 		if errors.Is(err, secretpkg.ErrAlreadyExists) {
-			return api.CreateSecret409JSONResponse(secretConflictError("Secret with this workspace and ref already exists")), nil
+			return api.CreateSecret409JSONResponse(secretConflictError("Secret with this ref already exists")), nil
 		}
 		if isSecretValidationError(err) {
 			return api.CreateSecret400JSONResponse(secretBadRequestError(err.Error())), nil
@@ -401,42 +388,6 @@ func (a *API) requireSecretManageForWorkspace(ctx context.Context, workspaceName
 func (a *API) canManageSecretWorkspace(ctx context.Context, workspaceName string) bool {
 	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspaceName)
 	return err == nil && ok && role.CanManageAudit()
-}
-
-func parseSecretWorkspaceSelector(raw *string, allowAll bool) (*string, error) {
-	if raw == nil {
-		if allowAll {
-			return nil, nil
-		}
-		globalWorkspace := secretpkg.GlobalWorkspace
-		return &globalWorkspace, nil
-	}
-	value := strings.TrimSpace(*raw)
-	switch value {
-	case "", "global":
-		globalWorkspace := secretpkg.GlobalWorkspace
-		return &globalWorkspace, nil
-	case "default":
-		return nil, badSecretRequest("workspace cannot be default for secrets; use global")
-	case "all":
-		if allowAll {
-			return nil, nil
-		}
-		return nil, badSecretRequest("workspace cannot be all")
-	default:
-		if err := workspace.ValidateName(value); err != nil {
-			return nil, badSecretRequest(err.Error())
-		}
-		return &value, nil
-	}
-}
-
-func parseSecretWorkspaceForMutation(raw *string) (string, error) {
-	workspaceName, err := parseSecretWorkspaceSelector(raw, false)
-	if err != nil {
-		return "", err
-	}
-	return *workspaceName, nil
 }
 
 func secretPagination(limitParam, offsetParam *int) (int, int, error) {
