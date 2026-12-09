@@ -12,10 +12,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/skill"
 )
@@ -41,13 +43,19 @@ const (
 	mountFilePerm = 0o400
 )
 
+// agentDirName is the agent directory in the folder of the attempt. The
+// removal of that folder also removes an agent directory that the CLI renamed
+// inside it.
+const agentDirName = "agent"
+
 // mountSkills copies the whole folder of each skill from skillsDir into
 // <agent directory>/.claude/skills/<name>/, in a new folder of the attempt
 // that the CLI of step can read and cannot change. Each skill must still have
 // the version that the run names: a skill that changed, is gone or is refused
-// fails the mount. It returns the agent directory with the func that removes
-// it, or "" when there is no skill.
-func mountSkills(step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error) {
+// fails the mount. The end of ctx stops the mount. It returns the agent
+// directory with the func that removes the folder of the attempt, or "" when
+// there is no skill. A failed mount leaves nothing.
+func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error) {
 	if len(skills) == 0 {
 		return "", func() error { return nil }, nil
 	}
@@ -58,7 +66,7 @@ func mountSkills(step *untrusted.Step, skillsDir string, skills []ir.SkillEntry)
 	if err != nil {
 		return "", nil, fmt.Errorf("create the agent directory: %w", err)
 	}
-	err = copySkills(dir, skill.NewStore(skillsDir), skills)
+	err = copySkills(ctx, dir, skill.NewStore(skillsDir), skills)
 	if err == nil {
 		err = step.ShareReadOnlyTree(dir)
 	}
@@ -66,28 +74,31 @@ func mountSkills(step *untrusted.Step, skillsDir string, skills []ir.SkillEntry)
 		_ = remove()
 		return "", nil, err
 	}
-	return dir, remove, nil
+	return filepath.Join(dir, agentDirName), remove, nil
 }
 
-// copySkills writes the files of each skill below dir. Every write stays in
-// dir, whatever the name of a file.
-func copySkills(dir string, store *skill.Store, skills []ir.SkillEntry) error {
+// copySkills writes the files of each skill below the agent directory in dir.
+// Every write stays in dir, whatever the name of a file.
+func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir.SkillEntry) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
 	for _, entry := range skills {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		sk, err := readMountedSkill(store, entry)
 		if err != nil {
 			return err
 		}
-		folder := path.Join(claudeSkillsDir, sk.Name)
+		folder := path.Join(agentDirName, claudeSkillsDir, sk.Name)
 		if err := root.MkdirAll(filepath.FromSlash(folder), mountDirPerm); err != nil {
 			return fmt.Errorf("skill %q: create its folder: %w", sk.Name, err)
 		}
 		for _, file := range sk.Files {
-			if err := copySkillFile(root, sk, folder, file.Path); err != nil {
+			if err := copySkillFile(ctx, root, sk, folder, file.Path); err != nil {
 				return fmt.Errorf("skill %q: file %s: %w", sk.Name, file.Path, pathCause(err))
 			}
 		}
@@ -105,8 +116,15 @@ func readMountedSkill(store *skill.Store, entry ir.SkillEntry) (*skill.Skill, er
 	case err != nil:
 		return nil, fmt.Errorf("skill %q: %w", entry.Name, pathCause(err))
 	}
-	if err := sk.Err(); err != nil {
-		return nil, err
+	// The issues are named by their rules: a message can quote the content of
+	// a file, which can hold a secret of the run.
+	if issues := sk.Errors(); len(issues) > 0 {
+		rules := make([]string, len(issues))
+		for i, issue := range issues {
+			rules[i] = issue.Rule
+		}
+		return nil, fmt.Errorf("skill %q is refused because it no longer follows the Agent Skills format: rules %s",
+			entry.Name, strings.Join(rules, ", "))
 	}
 	if entry.Hash == "" {
 		return nil, fmt.Errorf("the run names no version of the skill %q", entry.Name)
@@ -120,7 +138,7 @@ func readMountedSkill(store *skill.Store, entry ir.SkillEntry) (*skill.Skill, er
 
 // copySkillFile copies the file rel of sk, with the bytes that its hash
 // covers, to folder/rel in root.
-func copySkillFile(root *os.Root, sk *skill.Skill, folder, rel string) error {
+func copySkillFile(ctx context.Context, root *os.Root, sk *skill.Skill, folder, rel string) error {
 	target := path.Join(folder, rel)
 	if err := root.MkdirAll(filepath.FromSlash(path.Dir(target)), mountDirPerm); err != nil {
 		return err
@@ -134,8 +152,50 @@ func copySkillFile(root *os.Root, sk *skill.Skill, folder, rel string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(dst, src)
+	_, err = io.Copy(dst, ctxReader{ctx: ctx, r: src})
 	return errors.Join(err, dst.Close())
+}
+
+// ctxReader ends a read with the error of ctx once ctx ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+// mountSkills mounts the skills of an attempt as the func mountSkills does.
+// A stop of the step ends the mount as the end of ctx does, with the reason
+// interrupted. The error of a failed mount holds no value of masker.
+func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, func() error, error) {
+	a.mu.Lock()
+	if a.stopRequested {
+		a.mu.Unlock()
+		return "", nil, executor.NewAgentError(executor.AgentKindError, 1, reasonInterrupted, context.Canceled)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	a.skillCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		cancel()
+		a.mu.Lock()
+		a.skillCancel = nil
+		a.mu.Unlock()
+	}()
+	dir, remove, err := mountSkills(ctx, untrusted.FromContext(ctx), skillsDir(ctx), skills)
+	if err != nil {
+		reason := reasonSkillsMount
+		if ctx.Err() != nil {
+			reason = reasonInterrupted
+		}
+		return "", nil, executor.NewAgentError(executor.AgentKindError, 1, reason, errors.New(masker.MaskString(err.Error())))
+	}
+	return dir, remove, nil
 }
 
 // skillsDir returns the skills directory of the run's project, or "" when

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -282,6 +283,11 @@ func TestIsolatedStepShareReadOnlyTree(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(sub, "scripts"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(sub, "SKILL.md"), []byte("guide\n"), 0o400))
 	require.NoError(t, os.WriteFile(filepath.Join(sub, "scripts", "run.sh"), []byte("echo hi\n"), 0o400))
+	// A file whose path in the skill has 512 bytes, the most of Spec 096, is
+	// deeper than the walks of the work directory go.
+	deep := filepath.Join(append([]string{sub, "assets"}, slices.Repeat([]string{"a"}, 252)...)...)
+	require.NoError(t, os.MkdirAll(deep, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(deep, "f"), nil, 0o400))
 	require.NoError(t, step.ShareReadOnlyTree(dir))
 	for _, path := range []string{filepath.Join(dir, ".claude"), sub, filepath.Join(sub, "SKILL.md"), filepath.Join(sub, "scripts", "run.sh")} {
 		info, err := os.Lstat(path)

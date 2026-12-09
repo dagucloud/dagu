@@ -1092,6 +1092,11 @@ func (iso *isolation) shareReadOnly(path string) error {
 	return nil
 }
 
+// maxSharedTreeDepth bounds the folders of a tree that the worker shares. The
+// tree is a copy that the worker wrote, such as a skill, whose path of up to
+// 512 bytes has up to 256 folders below a short prefix of the caller.
+const maxSharedTreeDepth = maxWalkDepth + 16
+
 // shareReadOnlyTree gives each folder and regular file of the tree at dir the
 // worker as owner and the group of the restricted user, with the mode 0750 for
 // a folder and 0440 for a file, so that the restricted user reads them and
@@ -1101,7 +1106,7 @@ func (iso *isolation) shareReadOnlyTree(dir string) error {
 	if err := iso.checkTraversable(dir); err != nil {
 		return stepError(iso.step, "share", dir, err)
 	}
-	err := walkFD(dir, func(e *fsEntry) (bool, error) {
+	err := walkFDDepth(dir, maxSharedTreeDepth, func(e *fsEntry) (bool, error) {
 		mode := uint32(0o440)
 		switch {
 		case e.isDir():

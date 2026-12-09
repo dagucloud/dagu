@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -101,9 +102,12 @@ func TestAgentRunClaudeSkills(t *testing.T) {
 		return nil
 	}))
 
+	// The CLI can move the agent directory; the folder of the attempt holds
+	// it, and ends with the attempt all the same.
+	require.NoError(t, os.Rename(agentDir, agentDir+"-moved"))
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"ok"}`, "0")
 	require.NoError(t, <-done)
-	assert.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
+	assert.NoDirExists(t, filepath.Dir(agentDir), "the agent directory ends with the attempt")
 	assert.Equal(t, []ir.SkillDefinition{
 		{Name: "guide", Description: "Read the guide. Use when asked.", Hash: guide.Hash},
 		{Name: "tone", Description: "How to talk.", Hash: tone.Hash},
@@ -125,7 +129,8 @@ func TestAgentRunClaudeNoSkills(t *testing.T) {
 
 // The mount copies only the version of a skill that the run names, from a
 // folder that still follows Spec 096. Otherwise the attempt fails with the
-// reason skills_mount before the CLI starts.
+// reason skills_mount before the CLI starts, and the error holds no secret of
+// the run, also when the folder does.
 func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	t.Parallel()
 	if goruntime.GOOS == "windows" {
@@ -156,6 +161,13 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 			},
 			want: `skill "guide" is refused`,
 		},
+		"renamed": {
+			change: func(t *testing.T, folder string) {
+				require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+					[]byte("---\nname: guide-s3cr3t-value\ndescription: Read the guide.\n---\nBody.\n"), 0o600))
+			},
+			want: `skill "guide" is refused because it no longer follows the Agent Skills format: rules name-folder`,
+		},
 		"no skills directory": {noDir: true, want: "this run has no skills directory"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -165,7 +177,7 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 			if tc.change != nil {
 				tc.change(t, filepath.Join(skillsDir, "guide"))
 			}
-			var opts []runtime.ContextOption
+			opts := []runtime.ContextOption{runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"})}
 			if !tc.noDir {
 				opts = append(opts, runtime.WithSkillsDir(skillsDir))
 			}
@@ -176,7 +188,26 @@ func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 			assert.Equal(t, reasonSkillsMount, agentErr.Reason)
 			assert.ErrorContains(t, err, tc.want)
 			assert.NotContains(t, err.Error(), skillsDir, "the error names no folder of the server")
+			assert.NotContains(t, err.Error(), "s3cr3t-value")
 			assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 		})
 	}
+}
+
+// A mount whose context ends stops, and leaves no folder behind.
+func TestMountSkillsCanceled(t *testing.T) {
+	skillsDir := t.TempDir()
+	guide := writeSkillFolder(t, skillsDir, "guide", guideFiles)
+	tmp := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, tmp)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, _, err := mountSkills(ctx, nil, skillsDir, []ir.SkillEntry{guide})
+	require.ErrorIs(t, err, context.Canceled)
+	entries, err := os.ReadDir(tmp)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }

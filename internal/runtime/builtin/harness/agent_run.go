@@ -197,11 +197,15 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if run.CLI != nil {
 		skills = run.CLI.Skills
 	}
-	agentDir, removeAgentDir, err := mountSkills(untrusted.FromContext(ctx), skillsDir(ctx), skills)
+	agentDir, removeAgentDir, err := a.mountSkills(ctx, skills, masker)
 	if err != nil {
-		return executor.NewAgentError(executor.AgentKindError, 1, reasonSkillsMount, err)
+		return err
 	}
-	defer func() { _ = removeAgentDir() }()
+	defer func() {
+		if err := removeAgentDir(); err != nil {
+			_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the agent directory: %v\n", pathCause(err))
+		}
+	}()
 	a.skills = skillDefinitions(skills, masker)
 
 	spool, err := newStdoutSpool()
