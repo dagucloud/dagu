@@ -30,7 +30,11 @@ var withoutConnectionSchema = []textReplacement{
 	{`, "connections", "connection"]`, `]`},
 	{"node name for the node target, connection name for the connection target, or reference topic name.", "node name for the node target, or reference topic name."},
 	{"nodes (labels, inventory, name, page, perPage), and connections (page, perPage).", "and nodes (labels, inventory, name, page, perPage)."},
-	{" For connections and connection: global (when omitted) or a workspace name; default is not accepted.", ""},
+	{`
+			"workspace": {
+				"type": "string",
+				"description": "Workspace of the connections and connection targets: global (when omitted) or a workspace name; default is not accepted."
+			},`, ""},
 }
 
 // withoutConnectionText holds the mentions of connections in the
@@ -42,7 +46,7 @@ var withoutConnectionText = []textReplacement{
 	{"DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, node, and connection.", "DAG name, node name, or reference topic name. Required for dag, dag_spec, dag_profile, run, run_logs, step_log, foreach_items, foreach_item, and node."},
 	{"Forbidden for references, dags, runs, nodes, inventories, and connections.", "Forbidden for references, dags, runs, nodes, and inventories."},
 	{"foreach_items, nodes, and connections.\n", "foreach_items, and nodes.\n"},
-	{" For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.", ""},
+	{"- workspace: for connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted. Forbidden for other targets.\n", ""},
 }
 
 var connectionLinePrefixes = []string{"- Connections:", "- connections ", "- connection ", "- connections:"}

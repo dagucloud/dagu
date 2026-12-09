@@ -113,7 +113,7 @@ func TestReadAuditMetadataWorkbookPath(t *testing.T) {
 		assert.NotContains(t, value, "pw-not-logged")
 	}
 
-	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Workspace: "default", Path: "guides/intro"})
+	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Path: "guides/intro"})
 	assert.Equal(t, "guides/intro", wiki.Attributes["doc_path"])
 	assert.NotContains(t, wiki.Attributes, "workbook_path")
 }

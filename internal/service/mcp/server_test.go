@@ -1342,22 +1342,20 @@ func TestWikiPagePromptsIncludeRequiredUpsertFields(t *testing.T) {
 		{
 			name: "dagu_create_wiki_page",
 			arguments: map[string]string{
-				"workspace": "operations",
-				"path":      "runbooks/restart",
-				"goal":      "Describe a safe restart.",
+				"path": "runbooks/restart",
+				"goal": "Describe a safe restart.",
 			},
 			request:        "Describe a safe restart.",
-			wantFieldBlock: "mode=preview, type=upsert_wiki_page, workspace=operations, path=runbooks/restart, and content set to the complete drafted Markdown",
+			wantFieldBlock: "mode=preview, type=upsert_wiki_page, path=runbooks/restart, and content set to the complete drafted Markdown",
 		},
 		{
 			name: "dagu_edit_wiki_page",
 			arguments: map[string]string{
-				"workspace": "operations",
-				"path":      "runbooks/restart",
-				"change":    "Add the rollback steps.",
+				"path":   "runbooks/restart",
+				"change": "Add the rollback steps.",
 			},
 			request:        "Add the rollback steps.",
-			wantFieldBlock: "mode=preview, type=upsert_wiki_page, workspace=operations, path=runbooks/restart, and content set to the complete edited Markdown",
+			wantFieldBlock: "mode=preview, type=upsert_wiki_page, path=runbooks/restart, and content set to the complete edited Markdown",
 		},
 	}
 	for _, test := range tests {

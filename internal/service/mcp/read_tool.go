@@ -96,7 +96,7 @@ type readInput struct {
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
 	Query        string `json:"query,omitempty" jsonschema:"URL query string for list targets, for example page=1&perPage=100 or status=running."`
-	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."`
+	Workspace    string `json:"workspace,omitempty" jsonschema:"Workspace of the connections and connection targets: global (when omitted) or a workspace name; default is not accepted."`
 	Path         string `json:"path,omitempty" jsonschema:"Wiki page path without the .md extension (required for wiki_page), or a workbook file path the server can read (required for workbook)."`
 	Password     string `json:"password,omitempty" jsonschema:"Password of a protected workbook. Optional for workbook; not recorded in the audit log."`
 	Search       string `json:"search,omitempty" jsonschema:"Search text. Required for wiki_search and dag_search."`
@@ -104,7 +104,7 @@ type readInput struct {
 	Cursor       string `json:"cursor,omitempty" jsonschema:"Opaque cursor returned by wiki_search or dag_search."`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum search results to return, from 1 to 50."`
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
-	Project      string `json:"project,omitempty" jsonschema:"Project to read while projects are on. Defaults to default."`
+	Project      string `json:"project,omitempty" jsonschema:"Project to read. Defaults to default."`
 	Library      bool   `json:"library,omitempty" jsonschema:"Read the library DAGs that run in the project, and their runs there."`
 	// space is the part of the wiki a Wiki target addresses.
 	space wikiSpace
@@ -158,7 +158,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"workspace": {
 				"type": "string",
-				"description": "Workspace: all, default, or a workspace name. Required for wiki_page and optional for wiki, wiki_search, and dag_search. For connections and connection: global (when omitted) or a workspace name; default is not accepted."
+				"description": "Workspace of the connections and connection targets: global (when omitted) or a workspace name; default is not accepted."
 			},
 			"path": {
 				"type": "string",
@@ -320,7 +320,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetWikiPage:
 		if err = svc.requireAPI(); err == nil {
 			var page daguapi.WikiPageResponse
-			page, err = svc.getWikiPage(ctx, input.space, input.Path)
+			page, err = svc.getWikiPage(ctx, input.Path)
 			if err == nil {
 				data = normalizeWikiPage(page, input.space)
 			}
@@ -690,25 +690,21 @@ func canonicalReadTarget(target string) string {
 	}
 }
 
-// parseReadResourceURI parses a resource URI of the read tool. With
-// projects, the first segment of a wiki URI names a project, and a DAG or
-// run URI names its project with the project and library query parameters.
+// parseReadResourceURI parses a resource URI of the read tool. The first
+// segment of a wiki URI names a project. With projects, a DAG or run URI
+// names its project with the project and library query parameters.
 func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolError) {
-	if !projects {
-		input, readErr := parseResourceURI(rawURI)
-		if readErr == nil {
-			input.space = wikiSpace{name: input.Workspace}
-		}
-		return input, readErr
-	}
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
 		return readInput{}, readErr
 	}
 	switch resource.host {
 	case readTargetWiki, legacyReadTargetDocs:
-		return parseProjectWikiURI(resource)
+		return parseProjectWikiURI(resource, projects)
 	case readTargetDAGs, readTargetRuns:
+		if !projects {
+			return parseResourceURI(rawURI)
+		}
 		ref, rest, problem := splitProjectQuery(resource.query)
 		if problem != "" {
 			return readInput{}, invalidResourceURI(rawURI, problem)
@@ -731,10 +727,10 @@ func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolErr
 	}
 }
 
-// parseProjectWikiURI parses a wiki URI that names a project:
-// dagu://wiki and dagu://wiki/{project} list a project's pages, the default
-// project's for the first, and dagu://wiki/{project}/{path} reads a page.
-func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) {
+// parseProjectWikiURI parses a wiki URI: dagu://wiki and
+// dagu://wiki/{project} list a project's pages, the default project's for
+// the first, and dagu://wiki/{project}/{path} reads a page.
+func parseProjectWikiURI(resource readResourcePath, projects bool) (readInput, *readToolError) {
 	rawURI := resource.rawURI
 	switch len(resource.segments) {
 	case 0, 1:
@@ -745,7 +741,7 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 		if len(resource.segments) == 1 {
 			input.Project = resource.segments[0]
 		}
-		input.space = wikiSpace{name: input.ref().projectName(), project: true}
+		input.space = wikiSpace{name: input.ref().projectName()}
 		input.URI = uriWithQuery(input.space.collectionURI(), resource.query)
 		if len(resource.segments) == 0 {
 			input.URI = uriWithQuery(readResourceWikiCollectionURI, resource.query)
@@ -760,7 +756,7 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 			Project: resource.segments[0],
 			Path:    resource.segments[1],
 		}
-		if err := validateTargetReadInput(&input, true); err != nil {
+		if err := validateTargetReadInput(&input, projects); err != nil {
 			err.Code = readErrorInvalidResourceURI
 			err.URI = rawURI
 			err.Field = ""
@@ -772,7 +768,8 @@ func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) 
 	}
 }
 
-// parseResourceURI parses a resource URI as it reads without projects.
+// parseResourceURI parses a reference, DAG, or run resource URI as it reads
+// without projects.
 func parseResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
@@ -818,54 +815,6 @@ func parseResourceURI(rawURI string) (readInput, *readToolError) {
 			}, nil
 		default:
 			return readInput{}, invalidResourceURI(rawURI, "Unsupported DAG resource path.")
-		}
-	case readTargetWiki, legacyReadTargetDocs:
-		switch len(resource.segments) {
-		case 0:
-			if err := validateReadQuery(readTargetWiki, resource.query, true, rawURI); err != nil {
-				return readInput{}, err
-			}
-			return readInput{
-				Target:    readTargetWiki,
-				Workspace: "all",
-				Query:     resource.query,
-				URI:       uriWithQuery(readResourceWikiCollectionURI, resource.query),
-			}, nil
-		case 1:
-			if resource.segments[0] == "all" {
-				return readInput{}, invalidResourceURI(rawURI, "Use dagu://wiki for the all-workspaces collection.")
-			}
-			if err := validateReadQuery(readTargetWiki, resource.query, true, rawURI); err != nil {
-				return readInput{}, err
-			}
-			return readInput{
-				Target:    readTargetWiki,
-				Workspace: resource.segments[0],
-				Query:     resource.query,
-				URI:       uriWithQuery(wikiCollectionURI(resource.segments[0]), resource.query),
-			}, nil
-		case 2:
-			if resource.query != "" {
-				return readInput{}, invalidResourceURI(rawURI, "Wiki page resources do not support query parameters.")
-			}
-			if resource.segments[0] == "all" {
-				return readInput{}, invalidResourceURI(rawURI, "A Wiki page resource requires a concrete workspace.")
-			}
-			input := readInput{
-				Target:    readTargetWikiPage,
-				Workspace: resource.segments[0],
-				Path:      resource.segments[1],
-				URI:       wikiPageURI(resource.segments[0], resource.segments[1]),
-			}
-			if err := validateTargetReadInput(&input, false); err != nil {
-				err.Code = readErrorInvalidResourceURI
-				err.URI = rawURI
-				err.Field = ""
-				return readInput{}, err
-			}
-			return input, nil
-		default:
-			return readInput{}, invalidResourceURI(rawURI, "Unsupported Wiki resource path.")
 		}
 	case readTargetRuns:
 		switch {
@@ -1034,19 +983,11 @@ func validateReadProject(input *readInput) *readToolError {
 	}
 	switch {
 	case isWikiReadTarget(input.Target):
-		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to Wiki targets while projects are on: name the project with project, "+
-				"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.")
-		}
-		input.space = wikiSpace{name: input.ref().projectName(), project: true}
+		input.space = wikiSpace{name: input.ref().projectName()}
 		if input.Target == readTargetWikiSearch && input.Project == "" {
 			input.space.name, input.acrossProjects = "", true
 		}
 	case input.Target == readTargetDAGSearch:
-		if input.Workspace != "" {
-			return refuse(readFieldWorkspace, "The workspace field does not apply to dag_search while projects are on: name the project with project, "+
-				"or omit it to search every project you can see.")
-		}
 		input.acrossProjects = input.Project == "" && !input.Library
 	}
 	return nil
@@ -1054,18 +995,12 @@ func validateReadProject(input *readInput) *readToolError {
 
 // wikiCollectionURIOf returns the URI of the Wiki collection input lists.
 func (input readInput) wikiCollectionURIOf() string {
-	if input.space.project {
-		return input.space.collectionURI()
-	}
-	return wikiCollectionURI(input.Workspace)
+	return input.space.collectionURI()
 }
 
 // wikiPageURIOf returns the URI of the Wiki page at path of input's space.
 func (input readInput) wikiPageURIOf(path string) string {
-	if input.space.project {
-		return input.space.pageURI(input.space.name, path)
-	}
-	return wikiPageURI(input.Workspace, path)
+	return input.space.pageURI(input.space.name, path)
 }
 
 // validateTargetReadInput checks the fields of input for its target and
@@ -1076,19 +1011,19 @@ func validateTargetReadInput(input *readInput, projects bool) *readToolError {
 		if err := validateReadProject(input); err != nil {
 			return err
 		}
+	} else if isWikiReadTarget(input.Target) {
+		input.space = wikiSpace{name: input.ref().projectName()}
 	}
-	if err := validateTargetFields(input, projects); err != nil {
+	if err := validateTargetFields(input); err != nil {
 		return err
 	}
 	if projects {
 		input.URI = input.ref().scopeURI(input.URI)
-	} else {
-		input.space = wikiSpace{name: input.Workspace}
 	}
 	return nil
 }
 
-func validateTargetFields(input *readInput, projects bool) *readToolError {
+func validateTargetFields(input *readInput) *readToolError {
 	stepTarget := input.Target == readTargetStepLog || input.Target == readTargetForeachItems || input.Target == readTargetForeachItem
 	if input.StepName != "" && !stepTarget {
 		return invalidTargetField(input.Target, readFieldStepName)
@@ -1102,9 +1037,7 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 	if input.BodyStepName != "" && input.Target != readTargetStepLog {
 		return invalidTargetField(input.Target, readFieldBodyStepName)
 	}
-	workspaceTarget := input.Target == readTargetWiki || input.Target == readTargetWikiPage ||
-		input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch ||
-		input.Target == readTargetConnections || input.Target == readTargetConnection
+	workspaceTarget := input.Target == readTargetConnections || input.Target == readTargetConnection
 	searchTarget := input.Target == readTargetWikiSearch || input.Target == readTargetDAGSearch
 	if input.Workspace != "" && !workspaceTarget {
 		return invalidTargetField(input.Target, readFieldWorkspace)
@@ -1195,9 +1128,6 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" && !projects {
-			input.Workspace = "all"
-		}
 		if input.Search == "" {
 			return missingTargetField(input.Target, readFieldSearch)
 		}
@@ -1207,9 +1137,6 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		}
 		if input.DAGRunID != "" {
 			return invalidTargetField(input.Target, readFieldDAGRunID)
-		}
-		if input.Workspace == "" && !projects {
-			input.Workspace = "all"
 		}
 		if input.Prefix != "" {
 			values, err := url.ParseQuery(input.Query)
@@ -1252,12 +1179,6 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" && !projects {
-			return missingTargetField(input.Target, readFieldWorkspace)
-		}
-		if input.Workspace == "all" {
-			return invalidTargetValue(input.Target, readFieldWorkspace, "The workspace field must identify default or one named workspace for target wiki_page.")
-		}
 		if input.Path == "" {
 			return missingTargetField(input.Target, readFieldPath)
 		}
@@ -1274,9 +1195,6 @@ func validateTargetFields(input *readInput, projects bool) *readToolError {
 		}
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
-		}
-		if input.Workspace == "" && !projects {
-			input.Workspace = "all"
 		}
 		if input.Search == "" {
 			return missingTargetField(input.Target, readFieldSearch)
@@ -2547,7 +2465,7 @@ func readResourceLinks(uri string) []resourceLink {
 				uri:         resource.rawURI,
 				name:        "wiki",
 				title:       "Wiki",
-				description: "Workspace-aware Wiki collection.",
+				description: "Wiki collection.",
 				mimeType:    resourceMIMEJSON,
 			}}
 		}

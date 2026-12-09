@@ -116,7 +116,7 @@ Authoring rules:
 The server intentionally exposes three tools.
 
 - dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, DAG-runs, logs, list views, node inventories, connections, and reference resources.
-- dagu_change: preview or apply DAG YAML, DAG default profile, and workspace-aware Wiki changes.
+- dagu_change: preview or apply DAG YAML, DAG default profile, and Wiki changes.
 - dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, or add a worker on another host.
 
 Detailed tool references:
@@ -167,7 +167,7 @@ Fields:
 - item: foreach item path. Required for foreach_item; optional for step_log together with bodyStepName. A top-level item is its index; an item of a nested foreach is the foreachParent its body step reports, a dot, and the index, such as 2.inner.0.
 - bodyStepName: body step inside a foreach item for step_log. Requires item. Forbidden for other targets.
 - query: URL query string without a leading question mark. Allowed for dags, wiki, runs, run_logs, step_log, foreach_items, nodes, and connections.
-- workspace: all, default, or a workspace name. Optional for wiki, wiki_search, and dag_search; omitted means all accessible workspaces. Required for wiki_page, where all is not allowed. For connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted.
+- workspace: for connections and connection, global (when omitted; the connections of DAGs without a workspace label) or a workspace name; default is not accepted. Forbidden for other targets.
 - path: Wiki page path without .md, required for wiki_page; or a workbook file path on the server, required for workbook.
 - password: optional for workbook, the password of a protected workbook. Forbidden for other targets. It is not recorded in the audit log.
 - search: search text. Required for wiki_search and dag_search.
@@ -184,10 +184,10 @@ Targets:
 - dag reads DAG details.
 - dag_spec reads the current DAG YAML.
 - dag_profile reads the DAG's configured profile, effective profile, and source. The source is dag, workspace, or none.
-- dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search and workspace unchanged.
-- wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the workspace or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
+- dag_search searches DAG definition content and returns matching DAGs with line-level snippets. Continue with nextCursor while keeping search unchanged.
+- wiki lists the Wiki tree or a flat page list. In tree mode, page and perPage select direct children of the Wiki root or prefix, and each returned directory includes its descendants. In flat mode, they select individual pages.
 - wiki_page reads one Markdown Wiki page.
-- wiki_search searches accessible Wiki pages in stable path order. Continue with nextCursor while keeping search, workspace, and prefix unchanged.
+- wiki_search searches accessible Wiki pages in stable path order. Continue with nextCursor while keeping search and prefix unchanged.
 - workbook inspects an .xlsx file on the server: for each sheet its used range, detected data block, header row, headers, whether it is hidden, how many of its rows are hidden by a filter or by hand, column types, a profile of each column over up to 5000 rows (filled, blank, distinct, the values when a few repeat, min and max, and odd cells that do not read as the type, such as 未定 in a number column), row count, tables, and five typed sample rows; plus named ranges and the date system. The path is any file the server process can read and is recorded in the audit log. An optional password opens a protected workbook and is not recorded. Use the result to write xlsx.read with the right sheet, range, columns, and types.
 - runs lists DAG-runs.
 - run reads one DAG-run. With subRunId, it reads the child run under the identified root run. A finished run carries its step outputs under outputs (bounded; see outputsOmitted and outputsError), so read the run before digging through step logs for a result. A run that failed before any step started carries the reason under error.
@@ -219,7 +219,7 @@ Output:
 - Structured output has target, data, references, and uri when the read has a canonical resource URI.
 - Child run and step-log URIs use dagu://runs/{name}/{dagRunId}/sub/{subRunId} under the root run address.
 - Reference URIs in references point to built-in guidance resources.
-- Wiki list and search entries include canonical dagu://wiki/{workspace}/{path} URIs. Nested page paths are encoded as one URI segment.
+- Wiki list and search entries include canonical dagu://wiki/{project}/{path} URIs. Nested page paths are encoded as one URI segment.
 - Wiki search output includes result snippets, modification times, hasMore, and nextCursor when another page is available.
 
 Errors:
@@ -250,7 +250,6 @@ Fields:
 - spec: complete DAG YAML. Required for upsert_dag.
 - newName: destination DAG name. Required for rename_dag.
 - profile: selectable runtime profile name. Required for set_dag_profile and forbidden for clear_dag_profile.
-- workspace: default or a named workspace. Required for Wiki changes; all is not allowed.
 - path: Wiki page or directory path without .md. Required for Wiki changes.
 - content: full Markdown content. Required for upsert_wiki_page; empty content is allowed.
 - newPath: destination Wiki page or directory path. Required for rename_wiki_page.
@@ -258,7 +257,7 @@ Fields:
 Mode behavior:
 
 - preview validates the requested operation and reads the required current state without writing.
-- apply repeats validation and performs the requested operation through Dagu's API; Wiki operations remain workspace-aware.
+- apply repeats validation and performs the requested operation through Dagu's API.
 - set_dag_profile and clear_dag_profile change server-side DAG settings, not YAML. The scheduler reads the change on its next minute tick.
 - rename_dag changes the stored DAG identifier without rewriting the YAML name or historical runs.
 - delete_dag removes the DAG definition using Dagu's existing deletion behavior.
@@ -270,7 +269,7 @@ Output:
 - Successful result text describes the previewed or applied change.
 - DAG output has dagName, valid, and applied. Definition changes include dagUri while the target exists. Profile changes include profile, which is null when clearing.
 - A valid upsert with profile-scoped schedules includes warning code profile_scoped_schedule_requires_default and the sorted profile names. Set a matching effective default with set_dag_profile when the schedule should be active.
-- Wiki output has workspace, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
+- Wiki output has project, path, valid, applied, and wikiPageUri when the target is a page. docUri remains as a compatibility alias.
 
 Errors:
 
@@ -449,16 +448,12 @@ func promptEditDAG(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromp
 }
 
 // promptWikiPage returns the URI of the page a Wiki prompt names, and the
-// text that passes its workspace or project to dagu_change.
+// text that passes its project and path to dagu_change.
 func promptWikiPage(req *mcpsdk.GetPromptRequest, projects bool) (string, string) {
 	path := strings.TrimSpace(req.Params.Arguments["path"])
-	if projects {
-		ref, project := promptProject(req, projects)
-		space := wikiSpace{name: ref.projectName(), project: true}
-		return space.pageURI(space.name, path), strings.TrimPrefix(project, ", ") + ", path=" + path
-	}
-	workspace := strings.TrimSpace(req.Params.Arguments["workspace"])
-	return wikiPageURI(workspace, path), "workspace=" + workspace + ", path=" + path
+	ref, project := promptProject(req, projects)
+	space := wikiSpace{name: ref.projectName()}
+	return space.pageURI(space.name, path), strings.TrimPrefix(project, ", ") + ", path=" + path
 }
 
 func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
