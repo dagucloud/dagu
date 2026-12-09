@@ -132,6 +132,7 @@ func pathSettingValues(paths PathsConfig) map[string]string {
 		"paths.event_store_dir":      paths.EventStoreDir,
 		"paths.base_config":          paths.BaseConfig,
 		"paths.calendars_dir":        paths.CalendarsDir,
+		"paths.a2a_dir":              paths.A2ADir,
 		"paths.dag_runs_dir":         paths.DAGRunsDir,
 		"paths.dag_run_work_dir":     paths.DAGRunWorkDir,
 		"paths.queue_dir":            paths.QueueDir,
