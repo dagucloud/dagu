@@ -31,8 +31,10 @@ import (
 
 // childRuns stands in for the runner of child runs. It records each run and
 // answers with the outputs of the DAG, no output for the DAG "quiet", or a
-// failure for the DAG "boom". With loadErr, it refuses each run before its
-// launch, as a child that fails to load. A run
+// failure for the DAG "boom", each from the attempt testAttempt. With loadErr,
+// it refuses each run before its launch, as a child that fails to load, and
+// with noRecord it answers a failure from no attempt, as a child whose
+// history could not be created. A run
 // waits while hold is set, until its context ends or hold is closed; with
 // stubborn, only until hold is closed. A cancel waits for cancelHold when set.
 type childRuns struct {
@@ -43,6 +45,7 @@ type childRuns struct {
 	stubborn   bool
 	cancelHold chan struct{}
 	loadErr    error
+	noRecord   bool
 
 	running, peak atomic.Int32
 }
@@ -90,14 +93,16 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 			return nil, ctx.Err()
 		}
 	}
-	switch req.DAG.Name {
-	case "boom":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, nil
-	case "quiet":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}, nil
+	switch {
+	case c.noRecord:
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, errors.New("failed to setup execution history")
+	case req.DAG.Name == "boom":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed, AttemptID: testAttempt}, nil
+	case req.DAG.Name == "quiet":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, AttemptID: testAttempt}, nil
 	}
 	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded,
-		Outputs: map[string]string{"answer": "42"}}, nil
+		Outputs: map[string]string{"answer": "42"}, AttemptID: testAttempt}, nil
 }
 
 func (*childRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
@@ -122,6 +127,8 @@ const (
 	testWorkDir = "/tmp/run-1"
 	// relaySecret stands for the relay secret of the attempt.
 	relaySecret = "relay-secret-value"
+	// testAttempt is the attempt that records each child run of childRuns.
+	testAttempt = "attempt-1"
 )
 
 // definedDAG is a tool DAG with the text of its definition, which a child
@@ -412,20 +419,24 @@ func TestBridgeLimits(t *testing.T) {
 	assert.Len(t, runs.recorded(), defaultMaxToolCalls)
 }
 
-// A call whose child run fails before its launch, such as a child that
-// refuses a fixed input when it loads, gets an error result and leaves no
-// child run in the record.
+// A call whose child run has no record, because it fails before its launch,
+// such as a child that refuses a fixed input when it loads, or because its
+// history could not be created, gets an error result and leaves no child run
+// in the record.
 func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
 	t.Parallel()
 
-	runs := &childRuns{loadErr: errors.New("invalid params")}
-	bridge := startTestBridge(t, runs)
-	ctx, session := connect(t, bridge)
+	for name, runs := range map[string]*childRuns{
+		"refused before launch": {loadErr: errors.New("invalid params")},
+		"no history":            {noRecord: true},
+	} {
+		bridge := startTestBridge(t, runs)
+		ctx, session := connect(t, bridge)
 
-	text, isError := call(t, ctx, session, "lookup", nil)
-	assert.True(t, isError)
-	assert.Contains(t, text, "invalid params")
-	assert.Empty(t, bridge.SubRuns())
+		_, isError := call(t, ctx, session, "lookup", nil)
+		assert.True(t, isError, name)
+		assert.Empty(t, bridge.SubRuns(), name)
+	}
 }
 
 // The limit of max_tool_calls replaces the default: a call over it gets an

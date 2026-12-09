@@ -138,7 +138,7 @@ func (toolRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { r
 
 func (r toolRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	r.params <- req.Params
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}}, nil
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}, AttemptID: "attempt-1"}, nil
 }
 
 func (toolRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
