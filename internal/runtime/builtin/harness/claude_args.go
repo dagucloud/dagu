@@ -27,6 +27,9 @@ type claudeInvocation struct {
 	tools *ir.AgentCLIConfig
 	// mcpConfig is the path of the MCP config of the attempt.
 	mcpConfig string
+	// agentDir is the agent directory of the mounted skills. It is empty
+	// when the step has no skill.
+	agentDir string
 	// maxTurns is nil when the step has no key max_tool_iterations.
 	maxTurns *int
 	// jsonSchema is the output_schema of the step as one line of JSON. It
@@ -56,6 +59,9 @@ func (c claudeInvocation) args() []string {
 	}
 	args = append(args, c.toolArgs()...)
 	args = append(args, "--strict-mcp-config", "--mcp-config", c.mcpConfig)
+	if c.agentDir != "" {
+		args = append(args, "--add-dir", c.agentDir)
+	}
 	if c.maxTurns != nil {
 		args = append(args, "--max-turns", strconv.Itoa(*c.maxTurns))
 	}
@@ -96,6 +102,11 @@ func (c claudeInvocation) toolArgs() []string {
 				deny = append(deny, "Bash("+pattern+")")
 			}
 		}
+	}
+	// The tool Skill reads the mounted skills, which --tools would remove.
+	if c.agentDir != "" {
+		names = append(names, claudeSkillTool)
+		allow = append(allow, claudeSkillTool)
 	}
 	args := []string{"--tools", strings.Join(names, ",")}
 	if len(allow) > 0 {
