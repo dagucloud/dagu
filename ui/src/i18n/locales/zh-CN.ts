@@ -2441,6 +2441,8 @@ export const baseChinese = {
   'Sibling Properties ({count})': '同级属性（{count}）',
   'Step id does not exist': '步骤 ID 不存在',
   'Supporting files': '支持文件',
+  'A2A publishing file': 'A2A 发布文件',
+  'A2A publishing files': 'A2A 发布文件',
   synced: '已同步',
   viewer: '查看者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':

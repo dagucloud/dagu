@@ -2536,6 +2536,8 @@ export const baseGerman = {
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
   'Supporting files': 'Zusatzdateien',
+  'A2A publishing file': 'A2A-Veröffentlichungsdatei',
+  'A2A publishing files': 'A2A-Veröffentlichungsdateien',
   synced: 'abgeglichen',
   viewer: 'Betrachter',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':

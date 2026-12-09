@@ -2578,6 +2578,8 @@ export const baseFrench = {
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
   'Supporting files': 'Fichiers annexes',
+  'A2A publishing file': 'fichier de publication A2A',
+  'A2A publishing files': 'fichiers de publication A2A',
   synced: 'synchronisé',
   viewer: 'lecteur',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
