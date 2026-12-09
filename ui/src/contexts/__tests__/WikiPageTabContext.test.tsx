@@ -111,6 +111,39 @@ describe('WikiPageTabProvider', () => {
     expect(localStorage.getItem(legacyKey)).toBe(legacyState);
   });
 
+  // Tabs and drafts saved under a v2 workspace selection survive the
+  // upgrade to the project key.
+  it('restores tabs and drafts from the previous storage key', () => {
+    const previousKey = 'dagu_wiki_tabs:v2';
+    const storageKey = 'dagu_wiki_tabs:v3';
+    localStorage.setItem(
+      previousKey,
+      JSON.stringify({
+        tabs: [
+          { id: 'kept', wikiPagePath: 'runbooks/deploy', title: 'Deploy' },
+        ],
+        activeTabId: 'kept',
+        drafts: [['kept', 'unsaved draft']],
+        unsavedTabIds: ['kept'],
+      })
+    );
+
+    const { result } = renderHook(() => useWikiPageTabContext(), {
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <WikiPageTabProvider
+          storageKey={storageKey}
+          previousStorageKey={previousKey}
+        >
+          {children}
+        </WikiPageTabProvider>
+      ),
+    });
+
+    expect(result.current.activeTabId).toBe('kept');
+    expect(result.current.getDraft('kept')).toBe('unsaved draft');
+    expect(localStorage.getItem(storageKey)).not.toBeNull();
+  });
+
   it('does not restore another user storage scope', () => {
     const userAKey = 'dagu_wiki_tabs:{"userId":"user-a"}';
     const userBKey = 'dagu_wiki_tabs:{"userId":"user-b"}';
