@@ -159,14 +159,14 @@ func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // An attempt of a step with dags serves the DAG tools through the tool bridge
 // of Spec 091: the MCP config has the server dagu on 127.0.0.1 with the
 // secret of the attempt, each tool is the allow rule mcp__dagu__<name>, a call
-// runs the DAG as a child run and returns its outputs, and the step's logs,
-// stream file and outputs mask the secret. The config and the listener end
-// with the attempt.
+// runs the DAG as a child run and returns its outputs, a call over
+// max_tool_calls gets an error result, and the step's logs, stream file and
+// outputs mask the secret. The config and the listener end with the attempt.
 func TestAgentRunClaudeToolBridge(t *testing.T) {
 	t.Parallel()
 	stdoutLog := filepath.Join(t.TempDir(), "review.out")
 	run := newAgentRun(t, ir.AgentRun{
-		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.", MaxToolCalls: 1,
 		CLI: &ir.AgentCLIConfig{
 			Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
 				Params: map[string]ir.ToolParam{"TICKET": {Value: "t-42"}}}},
@@ -221,6 +221,10 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	assert.False(t, result.IsError)
 	assert.JSONEq(t, `{"answer":"42"}`, result.Content[0].(*mcpsdk.TextContent).Text)
 	assert.Equal(t, `{"TICKET":"t-42"}`, <-runs.params)
+	result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 1 tool calls", result.Content[0].(*mcpsdk.TextContent).Text)
 	_ = session.Close()
 
 	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}

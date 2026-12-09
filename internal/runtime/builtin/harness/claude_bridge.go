@@ -59,6 +59,7 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 	bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{
 		Registry:       registry,
 		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
+		MaxToolCalls:   a.step.AgentRun.MaxToolCalls,
 		Secrets:        secrets,
 		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
 		Step:           a.step.Name,

@@ -130,13 +130,13 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 // as the tools of an untrusted step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
-	bridge, _ := startTestBridgeWith(t, runs)
+	bridge, _ := startTestBridgeWith(t, runs, 0)
 	return bridge
 }
 
-// startTestBridgeWith is startTestBridge that also returns the local DAGs of
-// the run.
-func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir.DAG) {
+// startTestBridgeWith is startTestBridge with the limit maxToolCalls, which
+// also returns the local DAGs of the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Bridge, map[string]*ir.DAG) {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
@@ -158,7 +158,8 @@ func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir
 		dagEntry("quiet"),
 	})
 	require.NoError(t, err)
-	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
+	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
+		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge, locals
@@ -312,7 +313,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, locals := startTestBridgeWith(t, runs)
+	bridge, locals := startTestBridgeWith(t, runs, 0)
 	changed := definedDAG("lookup", "Changed")
 	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
 	locals["lookup"] = changed
@@ -395,6 +396,29 @@ func TestBridgeLimits(t *testing.T) {
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 100 tool calls", text)
 	assert.Len(t, runs.recorded(), defaultMaxToolCalls)
+}
+
+// The limit of max_tool_calls replaces the default: a call over it gets an
+// error result that names the limit and starts no child run, and the bridge
+// goes on answering.
+func TestBridgeMaxToolCalls(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge, _ := startTestBridgeWith(t, runs, 2)
+	ctx, session := connect(t, bridge)
+
+	for range 2 {
+		_, isError := call(t, ctx, session, "lookup", nil)
+		require.False(t, isError)
+	}
+	text, isError := call(t, ctx, session, "lookup", nil)
+	assert.True(t, isError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
+	assert.Len(t, runs.recorded(), 2)
+	listed, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	assert.Len(t, listed.Tools, 3)
 }
 
 // Close ends an open call and its child run, and returns once no listener
