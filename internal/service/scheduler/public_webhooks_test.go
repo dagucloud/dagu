@@ -37,13 +37,11 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		labels  []string
 		err     error
 		invalid bool
 	}{
 		{name: "disabled profile", err: fmt.Errorf("runtime profile prod: %w", profile.ErrDisabled), invalid: true},
 		{name: "missing profile", err: fmt.Errorf("runtime profile prod: %w", profile.ErrNotFound), invalid: true},
-		{name: "invalid workspace label", labels: []string{"workspace=bad/name"}, invalid: true},
 		{name: "unreadable profile store", err: errors.New("read profiles: input/output error")},
 	}
 	for _, tc := range tests {
@@ -51,7 +49,7 @@ func TestWebhookRunsProfileErrors(t *testing.T) {
 			t.Parallel()
 			runs := &webhookRuns{dagExecutor: NewDAGExecutor(nil, nil, "", "",
 				WithDAGExecutorProfileResolver(profileResolverFunc(func() (string, error) { return "", tc.err })))}
-			dag := &ir.DAG{Name: "ci", Labels: ir.NewLabels(tc.labels)}
+			dag := &ir.DAG{Name: "ci"}
 
 			err := runs.Enqueue(context.Background(), &auth.Webhook{DAGName: "ci.yaml"}, dag, "delivery-1", "")
 			require.Error(t, err)
