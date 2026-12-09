@@ -750,3 +750,22 @@ func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
 		assert.NotContains(t, stderr, "agent.yaml")
 	}
 }
+
+// Publishing files in paths.a2a_dir name DAGs of the default project, so
+// validating them for another project still resolves there.
+func TestProjectValidatePublishingResolvesDefaultDAGs(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	write := func(rel, content string) string {
+		path := filepath.Join(h.dags, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	write("work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	write("projects/weather/work.yaml", "steps:\n  - run: echo ok\n")
+	agent := write("a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", agent)
+	require.NoError(t, err, stderr)
+}

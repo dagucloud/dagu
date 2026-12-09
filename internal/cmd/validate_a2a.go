@@ -59,7 +59,13 @@ type publishingFile struct {
 // in lexicographic order of their paths. An argument that is no publishing
 // file, or a directory with none, is an error.
 func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
-	dags := ctx.Persistence.DAGRepository
+	// Publishing files name DAGs of the default project, whatever project
+	// the command addresses.
+	owner, err := ctx.inProjectOf(filepath.Join(ctx.Config.Paths.DAGsDir, directoryProbe))
+	if err != nil {
+		return nil, err
+	}
+	dags := owner.Persistence.DAGRepository
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
