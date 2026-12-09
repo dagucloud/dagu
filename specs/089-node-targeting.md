@@ -278,10 +278,7 @@ and a mistake fails the request:
 A narrowed run is dispatched as any run is, and a run dispatched to a
 worker carries its list there. A run of any project may name a worker
 node, since every project shares them; it may not name another project's
-inventory node (`node "web1" is not a node of the project`). The scheduler
-does not yet send a queued run of a project other than the default one to
-a worker, so such a run bound to a worker node fails when it leaves the
-queue.
+inventory node (`node "web1" is not a node of the project`).
 
 The run keeps the list, spelled as the inventory spells the names, in its
 status. Queued runs, retries, edit-and-retry runs, and `dagu restart` keep

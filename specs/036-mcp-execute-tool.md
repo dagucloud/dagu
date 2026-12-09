@@ -39,8 +39,8 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields outside this table and `project` and
+`library` ([Projects](#projects)) fail with `invalid_tool_input`.
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |

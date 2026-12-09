@@ -40,8 +40,8 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields outside this table and the table of
+[Projects](#projects) fail with `invalid_tool_input`.
 
 | Field | Type | Allowed in mode | Required rule | Meaning |
 | --- | --- | --- | --- | --- |
@@ -62,8 +62,9 @@ Tool input is a JSON object. Fields outside this table fail with
 | `limit` | integer | Target mode only. | Optional for `wiki_search` and `dag_search`, from `1` through `50`; forbidden for all other targets. | Maximum number of search results. |
 | `uri` | string | URI mode only. | Required for URI mode. | Direct `dagu://` resource URI. Query parameters for URI mode live inside this value. |
 
-Supported fields other than `limit`, when present and not `null`, must be
-strings, and `limit` must be an integer. `null` is treated as absent. String
+Supported fields other than `limit` and `library`, when present and not
+`null`, must be strings, `limit` must be an integer, and `library` must be a
+boolean. `null` is treated as absent. String
 field values other than `password` are trimmed of leading and trailing
 whitespace. The trimmed value is the effective value used for mode selection,
 resource lookup, returned `target`, returned `uri`, and error fields. A string
