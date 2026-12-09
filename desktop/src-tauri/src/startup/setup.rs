@@ -141,7 +141,7 @@ pub(super) fn bind(
 /// the host starts, restarts, or runs it and its socket can listen. The OS
 /// service manager may start the host after the app, so a host that does
 /// not answer yet is waited for during READY_QUICKLY.
-fn ready(locator: &Locator) -> bool {
+pub(super) fn ready(locator: &Locator) -> bool {
     let started = Instant::now();
     loop {
         if locator.verify().is_ok() {

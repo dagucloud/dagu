@@ -218,9 +218,17 @@ fn start(app: &AppHandle) -> Result<(), Quit> {
 
 /// Opens Dagu, as Open Dagu does. While the socket does not accept the
 /// desktop user, it binds one first, which asks an administrator to sign
-/// in.
+/// in. A service that does not answer yet is waited for, so that what
+/// shows Dagu is chosen once it answers.
 pub(crate) fn open(app: &AppHandle) {
     let locator = Arc::clone(&app.state::<Arc<Locator>>());
+    if locator.report().is_err() {
+        // The window says why Dagu is not available meanwhile.
+        window::show(app);
+        if !setup::ready(&locator) {
+            return;
+        }
+    }
     if locator
         .report()
         .is_ok_and(|report| report.refused.is_some())
