@@ -83,8 +83,10 @@ const LOGIND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The version of this app, which names its copy.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Orders registering and removing in this process. It turns true once the
-/// service is removed, after which the process registers nothing.
+/// Orders registering, installing updates, and removing in this process,
+/// so that a handoff removes no copy that an update is writing. It turns
+/// true once the service is removed, after which the process registers
+/// nothing and writes no copy.
 static REMOVED: Mutex<bool> = Mutex::new(false);
 
 /// An installation of the app.
@@ -254,7 +256,8 @@ pub(crate) fn launcher() -> Option<PathBuf> {
 /// update never replaces a copy. It returns None for an image elsewhere,
 /// which the update replaces.
 pub(crate) fn install_update(payload: &[u8], version: &str) -> Result<Option<PathBuf>, String> {
-    let Some(Installation::AppImage(image)) = Installation::current() else {
+    let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(Installation::AppImage(image)) = Installation::current().filter(|_| !*removed) else {
         return Ok(None);
     };
     let versions = os::desktop_folder()
