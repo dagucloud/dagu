@@ -73,16 +73,18 @@ type resourceWatcher struct {
 
 // NewHTTPHandler returns a Streamable HTTP MCP handler backed by the Dagu API.
 // Clients on protocol revision 2026-07-28 or later are served without a
-// session; clients on earlier revisions initialize one. Open event streams
-// carry periodic SSE comments so proxies keep them open.
+// session; clients on earlier revisions initialize one. A session ends after
+// an hour with no request in flight; an open event stream counts as one. Open
+// event streams carry periodic SSE comments so proxies keep them open.
 func NewHTTPHandler(api *frontendapi.API) http.Handler {
-	return newHTTPHandler(NewServer(api), sseHeartbeatInterval)
+	return newHTTPHandler(NewServer(api), sseHeartbeatInterval, sessionIdleTimeout)
 }
 
-// newHTTPHandler serves server to clients of every protocol revision and
-// writes an SSE comment on open event streams every heartbeat.
-func newHTTPHandler(server *mcpsdk.Server, heartbeat time.Duration) http.Handler {
-	sessions := newSessionHandler(server)
+// newHTTPHandler serves server to clients of every protocol revision, writes
+// an SSE comment on open event streams every heartbeat, and ends a session
+// once none of its requests has been in flight for idle.
+func newHTTPHandler(server *mcpsdk.Server, heartbeat, idle time.Duration) http.Handler {
+	sessions := withSessionIdleTimeout(newSessionHandler(server), server, idle)
 	sessionless := newSessionlessHandler(server)
 	return withSSEHeartbeat(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every request of a sessionless revision names it in this header. A
