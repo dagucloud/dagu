@@ -227,7 +227,7 @@ func (b *Bridge) Secret() string { return b.secret }
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
 
-// SubRuns lists the child run of each call that started one, in the order of
+// SubRuns lists the child run of each call whose run exists, in the order of
 // the calls. Each names the run and its DAG, and holds no input value.
 func (b *Bridge) SubRuns() []ir.SubDAGRun {
 	b.mu.Lock()
@@ -468,7 +468,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Function: llmpkg.ToolCallFunction{Name: name},
 	}})
 	call := results[0]
-	if call.SubRun.DAGRunID != "" {
+	if call.Started {
 		b.mu.Lock()
 		b.subRuns = append(b.subRuns, ir.SubDAGRun{DAGRunID: call.SubRun.DAGRunID, DAGName: call.SubRun.DAGName})
 		b.mu.Unlock()

@@ -33,6 +33,9 @@ type ToolCallResult struct {
 	// Failed is set when the call did not succeed: the result has an error, or
 	// the child run ended with a status other than success.
 	Failed bool
+	// Started is set when the runner reports that the child run exists, also
+	// when it failed. A call that fails before its launch leaves it unset.
+	Started bool
 }
 
 // failedRunText starts the content of a result when the child run of a tool
@@ -88,11 +91,12 @@ func (e *ToolExecutor) ExecuteToolCalls(ctx context.Context, toolCalls []llmpkg.
 	results := make([]ToolCallResult, 0, len(toolCalls))
 
 	for _, tc := range toolCalls {
-		result, subRun := e.executeToolCall(ctx, tc)
+		result, subRun, started := e.executeToolCall(ctx, tc)
 		results = append(results, ToolCallResult{
-			Result: result,
-			SubRun: subRun,
-			Failed: result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
+			Result:  result,
+			SubRun:  subRun,
+			Started: started,
+			Failed:  result.Error != "" || strings.HasPrefix(result.Content, failedRunText),
 		})
 	}
 
@@ -109,8 +113,9 @@ func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
 	return truncateToolText(text, e.resultMaxBytes)
 }
 
-// executeToolCall executes a single tool call and returns the result with sub-DAG run info.
-func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) (ir.ToolResult, ir.SubDAGRun) {
+// executeToolCall executes a single tool call and returns the result with
+// sub-DAG run info, and whether the runner reports that the child run exists.
+func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) (ir.ToolResult, ir.SubDAGRun, bool) {
 	toolName := tc.Function.Name
 
 	ctx = logger.WithValues(ctx,
@@ -121,7 +126,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 
 	info, found := e.registry.tools[toolName]
 	if found && info.Skills != nil {
-		return executeSkillToolCall(tc, info), ir.SubDAGRun{}
+		return executeSkillToolCall(tc, info), ir.SubDAGRun{}, false
 	}
 
 	// Get the DAG for this tool
@@ -132,7 +137,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			ToolCallID: tc.ID,
 			Name:       toolName,
 			Error:      fmt.Sprintf("tool %q not found", toolName),
-		}, ir.SubDAGRun{}
+		}, ir.SubDAGRun{}, false
 	}
 
 	// Parse the arguments from JSON string
@@ -144,7 +149,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 				ToolCallID: tc.ID,
 				Name:       toolName,
 				Error:      fmt.Sprintf("failed to parse arguments: %v", err),
-			}, ir.SubDAGRun{}
+			}, ir.SubDAGRun{}, false
 		}
 	}
 
@@ -157,7 +162,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			ToolCallID: tc.ID,
 			Name:       toolName,
 			Error:      fmt.Sprintf("tool %q has no input %q", toolName, name),
-		}, ir.SubDAGRun{}
+		}, ir.SubDAGRun{}, false
 	}
 	args = applyFixedArgs(args, e.registry.tools[toolName].Fixed)
 
@@ -178,7 +183,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			ToolCallID: tc.ID,
 			Name:       toolName,
 			Error:      fmt.Sprintf("failed to create executor: %v", err),
-		}, ir.SubDAGRun{}
+		}, ir.SubDAGRun{}, false
 	}
 	defer func() {
 		if cleanErr := subDAGExec.Cleanup(ctx); cleanErr != nil {
@@ -224,7 +229,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 			ToolCallID: tc.ID,
 			Name:       toolName,
 			Error:      fmt.Sprintf("execution failed: %v", err),
-		}, subRun
+		}, subRun, result != nil
 	}
 
 	// Format the result content from DAG outputs
@@ -239,7 +244,7 @@ func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) 
 		ToolCallID: tc.ID,
 		Name:       toolName,
 		Content:    content,
-	}, subRun
+	}, subRun, true
 }
 
 // noBaseConfig pins a definition that had no base config: an empty base,

@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -30,7 +31,8 @@ import (
 
 // childRuns stands in for the runner of child runs. It records each run and
 // answers with the outputs of the DAG, no output for the DAG "quiet", or a
-// failure for the DAG "boom". A run
+// failure for the DAG "boom". With loadErr, it refuses each run before its
+// launch, as a child that fails to load. A run
 // waits while hold is set, until its context ends or hold is closed; with
 // stubborn, only until hold is closed. A cancel waits for cancelHold when set.
 type childRuns struct {
@@ -40,6 +42,7 @@ type childRuns struct {
 	hold       chan struct{}
 	stubborn   bool
 	cancelHold chan struct{}
+	loadErr    error
 
 	running, peak atomic.Int32
 }
@@ -74,6 +77,9 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
 	c.mu.Unlock()
+	if c.loadErr != nil {
+		return nil, c.loadErr
+	}
 	switch {
 	case hold != nil && c.stubborn:
 		<-hold
@@ -404,6 +410,22 @@ func TestBridgeLimits(t *testing.T) {
 	assert.True(t, isError)
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 100 tool calls", text)
 	assert.Len(t, runs.recorded(), defaultMaxToolCalls)
+}
+
+// A call whose child run fails before its launch, such as a child that
+// refuses a fixed input when it loads, gets an error result and leaves no
+// child run in the record.
+func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{loadErr: errors.New("invalid params")}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+
+	text, isError := call(t, ctx, session, "lookup", nil)
+	assert.True(t, isError)
+	assert.Contains(t, text, "invalid params")
+	assert.Empty(t, bridge.SubRuns())
 }
 
 // The limit of max_tool_calls replaces the default: a call over it gets an
