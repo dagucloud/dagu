@@ -39,19 +39,20 @@ type connectionField struct {
 }
 
 // connectionIssues returns one warning for each connection that dag
-// declares and its workspace lacks, for each that fails the admission
-// checks, and for each field that names a connection of a provider the
-// field cannot use, located in doc, the DAG's first YAML document. It reads
-// the record of each connection dag declares once, and no token state. It
-// reports nothing while connections are off, when dag declares none, or
-// when the caller has no role in the workspace.
+// declares and its owner lacks, for each that fails the admission checks,
+// and for each field that names a connection of a provider the field
+// cannot use, located in doc, the DAG's first YAML document. The owner is
+// the API's project while projects are on, and otherwise the DAG's
+// workspace. It reads the record of each connection dag declares once, and
+// no token state. It reports nothing while connections are off, when dag
+// declares none, or when the caller has no role in the owner.
 func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]any) []api.ValidationIssue {
 	if dag == nil || len(dag.Connections) == 0 || !a.ConnectionsEnabled() || a.connectionStore == nil {
 		return nil
 	}
 	fields := connectionFields(dag, doc)
-	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
+	ws, ok := a.dagConnectionOwner(dag)
+	if !ok {
 		issues := make([]api.ValidationIssue, 0, len(dag.Connections))
 		for _, ref := range dag.Connections {
 			issues = append(issues, connectionIssue(firstField(fields, ref.Name), fmt.Sprintf(
@@ -59,8 +60,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		}
 		return issues
 	}
-	ws := secretpkg.NormalizeWorkspace(label)
-	// The result reveals which connections the workspace has.
+	// The result reveals which connections the owner has.
 	if role, ok, err := a.effectiveRoleForWorkspace(ctx, ws); err != nil || !ok || !role.IsSet() {
 		return nil
 	}
@@ -72,7 +72,7 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		case err == nil:
 			byName[ref.Name] = conn
 		case errors.Is(err, connection.ErrNotFound):
-			issues = append(issues, connectionIssue(firstField(fields, ref.Name), missingConnectionMessage(ref, ws)))
+			issues = append(issues, connectionIssue(firstField(fields, ref.Name), a.missingConnectionMessage(ref, ws)))
 		default:
 			// A record that cannot be read is skipped; the others are still
 			// checked.
@@ -99,6 +99,19 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 		}
 	}
 	return issues
+}
+
+// dagConnectionOwner returns the owner of the connections that a run of dag
+// uses: the API's project while projects are on, and otherwise the DAG's
+// workspace, secretpkg.GlobalWorkspace for a DAG without the label. It
+// reports false when the DAG's workspace labels name no single valid
+// workspace.
+func (a *API) dagConnectionOwner(dag *ir.DAG) (string, bool) {
+	if project := a.connectionProject(); project != "" {
+		return project, true
+	}
+	label, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	return secretpkg.NormalizeWorkspace(label), state != workspace.WorkspaceLabelInvalid
 }
 
 // oauthBlockDeprecations are what the editor says of a mail oauth block,
@@ -191,11 +204,14 @@ func connectionFits(consumer string, provider connection.Provider) bool {
 	}
 }
 
-// missingConnectionMessage says that ws lacks ref's connection and what
-// fails because of it.
-func missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
+// missingConnectionMessage says that ws, a workspace or the API's project,
+// lacks ref's connection and what fails because of it.
+func (a *API) missingConnectionMessage(ref ir.ConnectionRef, ws string) string {
 	where := fmt.Sprintf("workspace %q", ws)
-	if ws == secretpkg.GlobalWorkspace {
+	switch {
+	case ws == a.connectionProject():
+		where = fmt.Sprintf("project %q", ws)
+	case ws == secretpkg.GlobalWorkspace:
 		where = "the connections of DAGs without a workspace label"
 	}
 	effect := "a run fails before its first step"
