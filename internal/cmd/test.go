@@ -194,7 +194,11 @@ func runTest(ctx *Context, args []string) error {
 	var updateErrs []error
 	for _, file := range selection.files {
 		// A test file runs in the project of the DAG it tests.
-		fileCtx, err := ctx.inProjectOf(projectFile(file.path))
+		projectFile, err := ctx.projectFile(file.path)
+		if err != nil {
+			return &exitStatusError{code: testExitInvalid, err: err}
+		}
+		fileCtx, err := ctx.inProjectOf(projectFile)
 		if err != nil {
 			return &exitStatusError{code: testExitInvalid, err: err}
 		}
