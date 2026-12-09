@@ -59,9 +59,9 @@ type migrationServer struct {
 // was migrated, since the process then does not see it. In desktop mode only
 // the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
 // a server, scheduler, or coordinator answers its health endpoint with the
-// progress and the identity of the server's instance, and every other
-// request with 503; a socket server answers on its local socket too, and
-// the desktop service's health reports admission closed.
+// progress, and every other request with 503. A socket server answers on its
+// local socket too, where health also names the server's instance and, in
+// the desktop service, reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
