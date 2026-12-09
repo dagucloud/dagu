@@ -371,7 +371,8 @@ export default function ProfilesPage(): React.ReactNode {
     appBarContext.workspaceSelection
   );
   const canManageWorkspaceDefaults = useCanWriteForWorkspace(
-    selectedWorkspaceName
+    selectedWorkspaceName,
+    { requireWriteDags: false }
   );
 
   const [error, setError] = useState<string | null>(null);

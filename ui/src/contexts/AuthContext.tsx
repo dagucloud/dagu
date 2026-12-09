@@ -289,7 +289,8 @@ export function useCanWrite(): boolean {
   const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
   const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   return roleAtLeast(roleIn(user, workspace), UserRole.developer);
 }
@@ -306,17 +307,28 @@ export function useCanWriteCalendars(): boolean {
   return roleAtLeast(user?.role ?? null, UserRole.developer);
 }
 
-export function useCanWriteForWorkspace(workspace?: string | null): boolean {
-  return useWorkspaceWriteCheck()(workspace);
+export function useCanWriteForWorkspace(
+  workspace?: string | null,
+  options?: WorkspaceWriteOptions
+): boolean {
+  return useWorkspaceWriteCheck(options)(workspace);
 }
+
+/**
+ * `requireWriteDags: false` is for actions whose endpoints do not depend on
+ * `permissions.write_dags` (workspace profile defaults): only
+ * the role decides in builtin mode.
+ */
+export type WorkspaceWriteOptions = { requireWriteDags?: boolean };
 
 /**
  * Returns a check for whether the current user can write in a workspace, for
  * lists whose items belong to different workspaces.
  */
-export function useWorkspaceWriteCheck(): (
+export function useWorkspaceWriteCheck(options?: WorkspaceWriteOptions): (
   workspace?: string | null
 ) => boolean {
+  const requireWriteDags = options?.requireWriteDags ?? true;
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
@@ -325,10 +337,11 @@ export function useWorkspaceWriteCheck(): (
   return useCallback(
     (workspace?: string | null) => {
       if (authMode !== 'builtin') return writeDags;
+      if (requireWriteDags && !writeDags) return false;
       if (!user) return false;
       return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
     },
-    [authMode, roleIn, user, writeDags]
+    [authMode, requireWriteDags, roleIn, user, writeDags]
   );
 }
 

@@ -15,6 +15,8 @@ import {
   useCanExecuteForWorkspace,
   useCanManageWebhooks,
   useCanTestNodes,
+  useCanWrite,
+  useCanWriteForWorkspace,
   useCanWriteGitSync,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
@@ -74,6 +76,61 @@ describe('execute permission hooks', () => {
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.canExecute).toBe(expected);
       expect(result.current.canExecuteForWorkspace).toBe(expected);
+    }
+  );
+});
+
+// The server refuses DAG and wiki writes when write_dags is off, whatever the
+// user's role, so edit controls must follow it in builtin auth too.
+describe('write permission hooks', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { writeDags: true, expected: true },
+    { writeDags: false, expected: false },
+  ])(
+    'returns $expected for a developer when writeDags is $writeDags',
+    async ({ writeDags, expected }) => {
+      localStorage.setItem(TOKEN_KEY, 'token');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              user: { id: 'u1', username: 'dev', role: UserRole.developer },
+            }),
+            { status: 200 }
+          )
+        )
+      );
+      const config = {
+        apiURL: '/api/v1',
+        authMode: 'builtin',
+        setupRequired: false,
+        permissions: { writeDags, runDags: true },
+      } as unknown as Config;
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <ConfigContext.Provider value={config}>
+          <AuthProvider>{children}</AuthProvider>
+        </ConfigContext.Provider>
+      );
+      const { result } = renderHook(
+        () => ({
+          user: useAuth().user,
+          canWrite: useCanWrite(),
+          canWriteForWorkspace: useCanWriteForWorkspace(''),
+          roleOnly: useCanWriteForWorkspace('', { requireWriteDags: false }),
+        }),
+        { wrapper }
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.canWrite).toBe(expected);
+      expect(result.current.canWriteForWorkspace).toBe(expected);
+      expect(result.current.roleOnly).toBe(true);
     }
   );
 });
