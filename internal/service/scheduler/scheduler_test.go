@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/robfig/cron/v3"
@@ -34,6 +35,16 @@ func setupSchedulerWithoutDAGs(t *testing.T) *test.Scheduler {
 	th := test.SetupScheduler(t, test.WithDAGsDir(t.TempDir()))
 	th.ServiceRegistry = nil
 	return th
+}
+
+// useV2SuspendFlags gives th a DAG repository on the v2 suspend-flag
+// directories. The default project's repository has no legacy suspend flags,
+// so only a v2 one gives the scheduler's migration of them work to do.
+func useV2SuspendFlags(t *testing.T, th *test.Scheduler) {
+	t.Helper()
+	dagRepository, err := file.NewDAGRepository(th.Config, file.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	th.DAGRepository = dagRepository
 }
 
 func schedulerDependencies(th *test.Scheduler, entryReader scheduler.EntryReader) scheduler.Dependencies {
@@ -207,6 +218,7 @@ func TestFileLockPreventsMultipleInstances(t *testing.T) {
 	entryReader := newMockJobManager()
 
 	th := setupSchedulerWithoutDAGs(t)
+	useV2SuspendFlags(t, th)
 
 	// Create first scheduler instance
 	sc1, err := scheduler.New(th.Config, schedulerDependencies(th, entryReader))
@@ -528,6 +540,7 @@ func TestSchedulerMigrationBeforeEntryReader(t *testing.T) {
 	t.Parallel()
 
 	th := setupSchedulerWithoutDAGs(t)
+	useV2SuspendFlags(t, th)
 	legacyFlag := filepath.Join(th.Config.Paths.SuspendFlagsDirLegacy, "alpha.suspend")
 	primaryFlag := filepath.Join(th.Config.Paths.SuspendFlagsDir, "alpha.suspend")
 	require.NoError(t, os.MkdirAll(filepath.Dir(legacyFlag), 0o750))
@@ -547,6 +560,7 @@ func TestSchedulerMigrationFailureReleasesLock(t *testing.T) {
 	t.Parallel()
 
 	th := setupSchedulerWithoutDAGs(t)
+	useV2SuspendFlags(t, th)
 	legacy := th.Config.Paths.SuspendFlagsDirLegacy
 	require.NoError(t, os.MkdirAll(legacy, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(legacy, "alpha.suspend"), nil, 0o600))
