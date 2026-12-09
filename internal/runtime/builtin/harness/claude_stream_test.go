@@ -5,6 +5,9 @@ package harness
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,8 +60,9 @@ func TestClaudeStreamLines(t *testing.T) {
 }
 
 // The first event system/init tells whether the CLI reached the server dagu
-// of the tool bridge: only the status connected counts. onInit runs once,
-// also when the event spans writes, and a later event changes nothing.
+// of the tool bridge: only the status connected counts, also when the event
+// spans writes, and a later event changes nothing. bridgeUnreached, which
+// follows the stdout file of a running CLI, gives the same verdict.
 func TestClaudeStreamInit(t *testing.T) {
 	t.Parallel()
 	for servers, connected := range map[string]bool{
@@ -69,19 +73,43 @@ func TestClaudeStreamInit(t *testing.T) {
 		`[{"name":"dagu_gateway","status":"connected"}]`:                              false,
 		`[]`: false,
 	} {
-		calls := 0
 		stream := &claudeStream{}
-		stream.onInit = func() { calls++ }
-		line := `{"type":"system","subtype":"init","mcp_servers":` + servers + "}\n"
-		_, _ = stream.Write([]byte(line[:20]))
-		_, _ = stream.Write([]byte(line[20:]))
-		_, _ = stream.Write([]byte(`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"` + map[bool]string{true: "failed", false: "connected"}[connected] + `"}]}` + "\n"))
+		text := "not json\n" + `{"type":"system","subtype":"init","mcp_servers":` + servers + "}\n" +
+			`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"` + map[bool]string{true: "failed", false: "connected"}[connected] + `"}]}` + "\n"
+		_, _ = stream.Write([]byte(text[:30]))
+		_, _ = stream.Write([]byte(text[30:]))
 		stream.Flush()
 		assert.True(t, stream.initSeen, servers)
 		assert.Equal(t, connected, stream.bridgeConnected, servers)
-		assert.Equal(t, 1, calls, servers)
+
+		spool := filepath.Join(t.TempDir(), "stdout")
+		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
+		file, err := os.Open(spool)
+		require.NoError(t, err)
+		assert.Equal(t, !connected, bridgeUnreached(file, nil), servers)
+		_ = file.Close()
 	}
 	assert.False(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).initSeen)
+}
+
+// bridgeUnreached gives no verdict for a CLI that exits before its event
+// system/init, or whose stream has no such event in its first
+// maxInitWatchBytes.
+func TestBridgeUnreachedNoInit(t *testing.T) {
+	t.Parallel()
+	exited := make(chan struct{})
+	close(exited)
+	for name, text := range map[string]string{
+		"exited":     `{"type":"result","subtype":"success","is_error":false}` + "\n",
+		"over limit": strings.Repeat("x", maxInitWatchBytes) + "\n" + `{"type":"system","subtype":"init","mcp_servers":[]}` + "\n",
+	} {
+		spool := filepath.Join(t.TempDir(), "stdout")
+		require.NoError(t, os.WriteFile(spool, []byte(text), 0o600))
+		file, err := os.Open(spool)
+		require.NoError(t, err)
+		assert.False(t, bridgeUnreached(file, exited), name)
+		_ = file.Close()
+	}
 }
 
 // classifyClaude follows the tables of Spec 091, "Failure kinds".

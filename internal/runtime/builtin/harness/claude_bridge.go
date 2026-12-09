@@ -4,9 +4,12 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -124,4 +127,51 @@ func bridgeAllowRules(bridge *agenttools.Bridge) []string {
 		rules = append(rules, bridgeToolPrefix+name)
 	}
 	return rules
+}
+
+const (
+	// maxInitWatchBytes bounds the part of the stream that bridgeUnreached
+	// reads for the event system/init, which the CLI writes first.
+	maxInitWatchBytes = 1 << 20
+	// initWatchInterval is the wait of bridgeUnreached for more output.
+	initWatchInterval = 50 * time.Millisecond
+)
+
+// bridgeUnreached follows spool, the stdout of the running CLI, from its
+// start, and reports whether the first event system/init does not give the
+// server of the tool bridge the status connected. It returns false once
+// exited is closed, or after maxInitWatchBytes with no such event, and keeps
+// nothing but the line that it reads.
+func bridgeUnreached(spool *os.File, exited <-chan struct{}) bool {
+	tick := time.NewTicker(initWatchInterval)
+	defer tick.Stop()
+	buf := make([]byte, 32<<10)
+	var line []byte
+	var offset int64
+	for offset < maxInitWatchBytes {
+		n, err := spool.ReadAt(buf[:min(int64(len(buf)), maxInitWatchBytes-offset)], offset)
+		offset += int64(n)
+		for chunk := buf[:n]; len(chunk) > 0; {
+			end := bytes.IndexByte(chunk, '\n')
+			if end < 0 {
+				line = append(line, chunk...)
+				break
+			}
+			line = append(line, chunk[:end]...)
+			chunk = chunk[end+1:]
+			if event, ok := parseEvent(line); ok && event.isInit() {
+				return !event.bridgeConnected()
+			}
+			line = line[:0]
+		}
+		if n > 0 && err == nil {
+			continue
+		}
+		select {
+		case <-exited:
+			return false
+		case <-tick.C:
+		}
+	}
+	return false
 }

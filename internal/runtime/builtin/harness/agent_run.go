@@ -11,11 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -52,10 +50,6 @@ const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
 	// of the CLI, next to the stdout log of the step.
 	agentStreamSuffix = ".stream.jsonl"
-	// cliOutputDrain bounds the read of the output of the CLI after it
-	// exits. A process that the CLI left can hold its pipes open; the
-	// bound leaves room to parse the last line of the stream.
-	cliOutputDrain = 5 * time.Second
 )
 
 // Reasons of a failed attempt of Spec 091, "Failure kinds".
@@ -260,23 +254,14 @@ func (a *agentHarness) run(ctx context.Context) error {
 		tools: run.CLI, bridgeRules: bridgeAllowRules(bridge),
 		mcpConfig: mcpConfig, agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
-	stream := &claudeStream{}
-	// A CLI that did not reach the bridge stops when it reports so in its
-	// event system/init (Spec 091, "Check at start").
-	var unreached chan struct{}
-	if bridge != nil {
-		unreached = make(chan struct{})
-		stream.onInit = func() {
-			if !stream.bridgeConnected {
-				close(unreached)
-			}
-		}
-	}
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, stream, unreached, conn)
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, bridge != nil, conn)
 	if err != nil {
 		return err
 	}
-	stream.Flush()
+	stream, err := parseStream(spool)
+	if err != nil {
+		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
+	}
 	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
 
 	if ctx.Err() != nil || a.isStopRequested() {
@@ -284,6 +269,8 @@ func (a *agentHarness) run(ctx context.Context) error {
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := classifyClaude(exitCode, stream)
+	// The stream decides the check at start, so the result does not depend
+	// on whether the early stop of runCLI came first.
 	bridgeFailed := bridge != nil && stream.initSeen && !stream.bridgeConnected
 	if outcome.kind == executor.AgentKindOK && !bridgeFailed {
 		if saveErr != nil {
@@ -422,11 +409,12 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 }
 
 // runCLI runs claude with args on the relay of conn, with its stdout in
-// stream and spool, and keeps the tail of its stderr in stderrTail. It
-// returns the exit code and the error of the process, or err when the CLI
-// did not start. The step's timeout or cancel stops the CLI with the exit
-// code 124, and the close of unreached stops it at once.
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, stream *claudeStream, unreached <-chan struct{}, conn *modelConnection) (exitCode int, waitErr, err error) {
+// spool, and keeps the tail of its stderr in stderrTail. It returns the
+// exit code and the error of the process, or err when the CLI did not
+// start. The step's timeout or cancel stops the CLI with the exit code 124.
+// With watchBridge, it also stops the CLI once its event system/init does
+// not report the tool bridge as connected (Spec 091, "Check at start").
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -441,8 +429,6 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Stdout = io.MultiWriter(stream, spool)
-	cmd.WaitDelay = cliOutputDrain
 	cmd.Env = conn.environ(cmd.Env)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -466,6 +452,22 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
+	var unreached chan struct{}
+	if watchBridge {
+		unreached = make(chan struct{})
+		exited := make(chan struct{})
+		watched := make(chan struct{})
+		defer func() {
+			close(exited)
+			<-watched
+		}()
+		go func() {
+			defer close(watched)
+			if bridgeUnreached(spool, exited) {
+				close(unreached)
+			}
+		}()
+	}
 	for {
 		select {
 		case <-ctx.Done():
@@ -477,13 +479,22 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 			unreached = nil
 			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 		case waitErr := <-waitDone:
-			// The CLI exited with 0; only a process it left held a pipe.
-			if errors.Is(waitErr, exec.ErrWaitDelay) {
-				waitErr = nil
-			}
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}
+}
+
+// parseStream reads the stream of the CLI from spool.
+func parseStream(spool *os.File) (*claudeStream, error) {
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	stream := &claudeStream{}
+	if _, err := io.Copy(stream, spool); err != nil {
+		return nil, err
+	}
+	stream.Flush()
+	return stream, nil
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

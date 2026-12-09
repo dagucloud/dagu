@@ -254,18 +254,6 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	_ = listener.Close()
 }
 
-// A process that the CLI leaves and that holds its stdout does not keep the
-// attempt from ending: the step ends with the result of the CLI.
-func TestAgentRunClaudeLingeringOutput(t *testing.T) {
-	t.Parallel()
-	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
-	require.NoError(t, os.WriteFile(filepath.Join(run.out, "linger"), nil, 0o600))
-	_, done := run.start(t, run.ctx)
-	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
-	require.NoError(t, <-done)
-	assert.Equal(t, "Looks good.\n", run.stdout.String())
-}
-
 // newBridgeAgentRun prepares an agent.run step of the fake claude with the
 // DAG tool lookup.
 func newBridgeAgentRun(t *testing.T) *cliRun {
