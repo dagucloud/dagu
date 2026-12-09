@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -127,6 +128,10 @@ func TestAgentRunClaudeNoSkills(t *testing.T) {
 // reason skills_mount before the CLI starts.
 func TestAgentRunClaudeSkillsMountFailure(t *testing.T) {
 	t.Parallel()
+	if goruntime.GOOS == "windows" {
+		// The fake CLI is a shell script, and a link needs a privilege there.
+		t.Skip("the fake CLI is a shell script")
+	}
 	for name, tc := range map[string]struct {
 		// change alters the skills directory after the load of the run.
 		change func(t *testing.T, folder string)

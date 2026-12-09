@@ -101,8 +101,9 @@ func TestLocalAgentRunSkills(t *testing.T) {
 	require.Contains(t, args, " --model claude-sonnet-4-6 --tools Skill --allowedTools Skill --strict-mcp-config --mcp-config ")
 	_, agentDir, ok := strings.Cut(args, " --add-dir ")
 	require.True(t, ok, args)
-	agentDir, rest, _ := strings.Cut(agentDir, " ")
-	require.Equal(t, "--setting-sources user", rest)
+	// The path of the directory can hold a space, so only the last flag is cut.
+	agentDir, ok = strings.CutSuffix(agentDir, " --setting-sources user")
+	require.True(t, ok, args)
 	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
 }
 

@@ -52,7 +52,8 @@ the modes with and without isolation, the reason `skills_mount`, and `skillDefin
 of the step. Until the store of the versions of [Spec 090](090-agent-tools.md#skill-list) exists,
 the mount reads each skill from the skills directory when the attempt starts. A skill whose hash is
 no longer the version that the run names fails the attempt with `skills_mount`, and the error names
-the skill.
+the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
+there with `skills_mount` before its CLI starts.
 
 Not implemented: the tool bridge and the MCP gateway of the step; the other admission errors of
 Spec 093; the UI contract; and the conformance tests in `conformance/spec091_agent_node/`.
