@@ -183,26 +183,11 @@ func (s *QueueStore) retryAdmissionState(ctx context.Context, name string, prior
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if idx, ok, err := s.cachedQueueIndexLocked(ctx, name); err != nil {
-		return queue.RetryAdmissionPresent, err
-	} else if ok {
-		if idx.findItemOffset(itemID) >= 0 {
-			return queue.RetryAdmissionIndexed, nil
-		}
-		return queue.RetryAdmissionPresent, nil
-	}
-	idxRec, err := s.col.Get(ctx, queueIndexRecordID(name))
-	if errors.Is(err, persis.ErrNotFound) || errors.Is(err, persis.ErrCorrupt) {
-		return queue.RetryAdmissionPresent, nil
-	}
-	if err != nil {
+	idx, ok, err := s.loadQueueIndexLocked(ctx, name)
+	if err != nil && !errors.Is(err, persis.ErrCorrupt) {
 		return queue.RetryAdmissionPresent, err
 	}
-	idx, valid := queueIndexFromRecord(idxRec)
-	if !valid {
-		return queue.RetryAdmissionPresent, nil
-	}
-	if idx.findItemOffset(itemID) >= 0 {
+	if err == nil && ok && idx.findItemOffset(itemID) >= 0 {
 		return queue.RetryAdmissionIndexed, nil
 	}
 	return queue.RetryAdmissionPresent, nil

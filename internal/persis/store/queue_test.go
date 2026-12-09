@@ -125,6 +125,27 @@ func TestRetryAdmissionState(t *testing.T) {
 	assert.Equal(t, queue.RetryAdmissionAbsent, state)
 }
 
+// A store that has read a queue's index must see an admission that another
+// store, as another process is, indexes afterwards.
+func TestRetryAdmissionStateSeesOtherStore(t *testing.T) {
+	col := file.NewCollection(t.TempDir())
+	reader, writer := store.NewQueueStore(col), store.NewQueueStore(col)
+	first := queue.RetryAdmissionIdentity{ID: "resume-first", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
+	second := queue.RetryAdmissionIdentity{ID: "resume-second", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:04.123456789Z"}
+
+	_, err := writer.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-1"), first)
+	require.NoError(t, err)
+	state, err := reader.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-1"), first)
+	require.NoError(t, err)
+	require.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	_, err = writer.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-2"), second)
+	require.NoError(t, err)
+	state, err = reader.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-2"), second)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+}
+
 func queueRef(name, id string) ir.DAGRunRef {
 	return ir.NewDAGRunRef(name, id)
 }

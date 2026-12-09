@@ -2643,6 +2643,10 @@ func (a *API) toDAGRunDetailsWithSpecSource(ctx context.Context, attempt dagrun.
 	return details
 }
 
+// resolveHumanTaskResumePending corrects the resume-pending flags of a queued
+// run whose resume the dispatcher has not acknowledged: a resume whose queue
+// item is listed is not pending. A queue read that fails keeps the run
+// pending, so recovery stays offered; repeating a resume is idempotent.
 func (a *API) resolveHumanTaskResumePending(
 	ctx context.Context,
 	dag *ir.DAG,
