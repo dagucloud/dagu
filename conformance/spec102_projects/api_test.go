@@ -144,11 +144,9 @@ func TestAPIProjectSettings(t *testing.T) {
 func TestAPICalendarInUseAcrossProjects(t *testing.T) {
 	t.Parallel()
 	in := newProjectsInstall(t)
+	// The install has no library directory, which holds no DAGs then.
 	calendars := filepath.Join(in.home, "calendars")
-	// The default project's DAGs include the library's.
-	for _, dir := range []string{calendars, filepath.Join(in.home, "library")} {
-		require.NoError(t, os.MkdirAll(dir, 0o750))
-	}
+	require.NoError(t, os.MkdirAll(calendars, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(calendars, "trading-days.yaml"), []byte("holidays: []\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "settle.yaml"),
 		[]byte("calendar: trading-days\nschedule: \"0 9 * * *\"\nsteps:\n  - run: \"true\"\n"), 0o600))
