@@ -474,8 +474,10 @@ type EventStoreConfig struct {
 type DAGRunsConfig struct {
 	// RetentionDays is how many days the scheduler keeps a finished DAG run,
 	// whether or not its DAG runs again. A DAG keeps its runs for its own
-	// hist_retention_days when that is longer.
-	RetentionDays int // Default: 0; 0 = keep forever
+	// hist_retention_days when that is longer. 0 turns this removal off; a
+	// DAG still removes its own runs past hist_retention_days when it
+	// starts a run.
+	RetentionDays int // Default: 0
 }
 
 // WebhooksConfig contains configuration for webhook trigger endpoints.

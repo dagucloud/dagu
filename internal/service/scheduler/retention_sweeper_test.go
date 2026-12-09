@@ -17,7 +17,8 @@ import (
 
 // The sweep removes the finished runs past the server's retention of a DAG
 // that does not run again and of a DAG whose definition is gone. It keeps
-// what a DAG's own retention keeps, and every active run.
+// what a DAG's own retention keeps, also for another definition that shares
+// its run history, and every active run.
 func TestRetentionSweeper(t *testing.T) {
 	t.Parallel()
 
@@ -53,15 +54,19 @@ func TestRetentionSweeper(t *testing.T) {
 		return ids
 	}
 
-	for _, dagName := range []string{"idle", "audit", "service", "deleted"} {
+	for _, dagName := range []string{"idle", "audit", "service", "deleted", "shared"} {
 		createRun(dagName, dagName+"-done", ir.Succeeded)
 	}
+	createRun("gone.dag", "gone-done", ir.Succeeded)
 	createRun("deleted", "deleted-running", ir.Running)
 
 	entries := []DAGEntry{
 		{DAG: &ir.DAG{Name: "idle", HistRetentionDays: 3}},
 		{DAG: &ir.DAG{Name: "audit", HistRetentionDays: 365}},
 		{DAG: &ir.DAG{Name: "service", HistRetentionRuns: 100}},
+		// The store keeps the runs of these two names together.
+		{DAG: &ir.DAG{Name: "shared", HistRetentionDays: 3}},
+		{DAG: &ir.DAG{Name: "shared.yaml", HistRetentionDays: 365}},
 	}
 	sweeper := newRetentionSweeper(repository, func() []DAGEntry { return entries }, 7)
 	// Ten days on, every run is past the server's seven days.
@@ -73,4 +78,6 @@ func TestRetentionSweeper(t *testing.T) {
 	require.Equal(t, []string{"audit-done"}, runIDs("audit"))
 	require.Equal(t, []string{"service-done"}, runIDs("service"))
 	require.Equal(t, []string{"deleted-running"}, runIDs("deleted"))
+	require.Empty(t, runIDs("gone.dag"))
+	require.Equal(t, []string{"shared-done"}, runIDs("shared"))
 }

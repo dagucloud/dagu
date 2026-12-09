@@ -591,22 +591,6 @@ func (store *Store) RemoveOldDAGRuns(ctx context.Context, req persis.DAGRunReten
 	return refs, err
 }
 
-// DAGNames implements persis.DAGRunStore.
-func (store *Store) DAGNames(ctx context.Context, exclude []string) ([]string, error) {
-	roots, err := store.listRoot(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-	excluded := dagDirNames(exclude)
-	names := make([]string, 0, len(roots))
-	for _, root := range roots {
-		if _, skip := excluded[root.prefix]; !skip {
-			names = append(names, root.prefix)
-		}
-	}
-	return names, nil
-}
-
 // RemoveDAGRun removes a DAG run and all of its attempts.
 func (store *Store) RemoveDAGRun(ctx context.Context, req persis.DAGRunRemoveRequest) error {
 	dagRun := req.DAGRun

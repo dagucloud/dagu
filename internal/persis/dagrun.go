@@ -40,9 +40,6 @@ type DAGRunStore interface {
 	ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error)
 	FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRunID string) (dagrun.Attempt, error)
 	RemoveOldDAGRuns(ctx context.Context, req DAGRunRetentionRequest) ([]ir.DAGRunRef, error)
-	// DAGNames returns the names of the DAGs that hold runs, leaving out
-	// the names in exclude. It includes a DAG whose definition is gone.
-	DAGNames(ctx context.Context, exclude []string) ([]string, error)
 	RemoveDAGRun(ctx context.Context, req DAGRunRemoveRequest) error
 	// PruneArtifacts removes artifact directories and index records that no
 	// surviving DAG run points to.

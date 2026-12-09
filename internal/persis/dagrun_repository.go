@@ -466,12 +466,6 @@ func dagRunRefIDs(refs []ir.DAGRunRef) []string {
 	return ids
 }
 
-// DAGNames returns the names of the DAGs that hold runs, leaving out the
-// names in exclude. It includes a DAG whose definition is gone.
-func (r *DAGRunRepository) DAGNames(ctx context.Context, exclude []string) ([]string, error) {
-	return r.store.DAGNames(ctx, exclude)
-}
-
 // RemoveDAGRun removes a DAG run and all of its attempts.
 func (r *DAGRunRepository) RemoveDAGRun(ctx context.Context, ref ir.DAGRunRef, options DAGRunRemoveOptions) error {
 	if ref.ID == "" {

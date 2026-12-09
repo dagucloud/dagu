@@ -526,22 +526,6 @@ func TestRepository(t *testing.T) {
 		require.NoDirExists(t, workDirs["dagrun-id-2"])
 		require.NoDirExists(t, workDirs["dagrun-id-3"])
 	})
-	t.Run("DAGNames", func(t *testing.T) {
-		th := setupTestRepository(t)
-
-		ts := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
-		for _, name := range []string{"alpha", "beta", "gamma"} {
-			th.CreateAttemptWithDAG(t, ts, name+"-run", ir.Succeeded, &ir.DAG{Name: name})
-		}
-
-		names, err := th.Repository.DAGNames(th.Context, nil)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"alpha", "beta", "gamma"}, names)
-
-		names, err = th.Repository.DAGNames(th.Context, []string{"beta"})
-		require.NoError(t, err)
-		assert.Equal(t, []string{"alpha", "gamma"}, names)
-	})
 	t.Run("RemoveOldWithOlderThanCutoff", func(t *testing.T) {
 		th := setupTestRepository(t)
 

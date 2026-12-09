@@ -1730,7 +1730,7 @@
       "properties": {
         "retention_days": {
           "type": "integer",
-          "description": "Number of days the scheduler keeps a finished DAG run, whether or not its DAG runs again. A DAG keeps its runs for its own hist_retention_days when that is longer. 0 keeps runs forever. Default: 0.",
+          "description": "Number of days the scheduler keeps a finished DAG run, whether or not its DAG runs again. A DAG keeps its runs for its own hist_retention_days when that is longer. 0 turns this removal off, and a DAG still removes its own runs past hist_retention_days when it starts a run. Default: 0.",
           "minimum": 0
         }
       }

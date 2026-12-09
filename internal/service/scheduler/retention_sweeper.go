@@ -61,39 +61,48 @@ func (r *retentionSweeper) sweep(ctx context.Context) {
 
 	// keepRuns marks a DAG that keeps a number of runs instead of days.
 	const keepRuns = -1
-	retention := make(map[string]int)
+	type policy struct {
+		name string
+		days int
+	}
+	// Definitions can share one run history, under one name or under names
+	// the store keeps together: the longest retention among them applies.
+	histories := make(map[string]policy)
+	var defined []string
 	for _, entry := range r.entries() {
 		dag := entry.DAG
 		if dag == nil || dag.Name == "" {
 			continue
 		}
+		defined = append(defined, dag.Name)
 		days := max(r.retentionDays, dag.HistRetentionDays)
 		if dag.HistRetentionRuns > 0 {
 			days = keepRuns
 		}
-		// Definitions that share a name share their runs: the longest
-		// retention among them applies.
-		if known, ok := retention[dag.Name]; ok && (known == keepRuns || (days != keepRuns && days <= known)) {
+		history := dag.Name
+		if dir, ok := r.dagRunRepository.RunHistoryDir(dag.Name); ok {
+			history = dir
+		}
+		if known, ok := histories[history]; ok && (known.days == keepRuns || (days != keepRuns && days <= known.days)) {
 			continue
 		}
-		retention[dag.Name] = days
+		histories[history] = policy{name: dag.Name, days: days}
 	}
 
-	defined := make([]string, 0, len(retention))
 	removed := 0
-	for name, days := range retention {
-		defined = append(defined, name)
-		if days != keepRuns {
-			removed += r.remove(ctx, name, days, started)
+	for _, p := range histories {
+		if p.days != keepRuns {
+			removed += r.remove(ctx, p.name, p.days, started)
 		}
 	}
 
-	names, err := r.dagRunRepository.DAGNames(ctx, defined)
+	// The newest run of each remaining DAG names a DAG without a definition.
+	orphans, err := r.dagRunRepository.LatestStatuses(ctx, persis.DAGRunLatestStatusesQuery{ExcludeDAGNames: defined})
 	if err != nil {
 		logger.Warn(ctx, "Failed to list the DAGs that hold runs", tag.Error(err))
 	}
-	for _, name := range names {
-		removed += r.remove(ctx, name, r.retentionDays, started)
+	for _, status := range orphans {
+		removed += r.remove(ctx, status.Name, r.retentionDays, started)
 	}
 
 	if removed > 0 {
