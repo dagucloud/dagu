@@ -1273,7 +1273,7 @@ func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
 		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
 			return false, nil
 		}
-		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.dagsDir)
 		if err != nil {
 			return false, fmt.Errorf("resolve the queue of the run: %w", err)
 		}
