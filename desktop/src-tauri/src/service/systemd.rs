@@ -28,12 +28,16 @@
 //! starts the host itself, and the host ends with the app. While the package scripts remove
 //! the package, no host of the package starts.
 //!
+//! An update of an app that runs from a copy writes the copy of the new
+//! version and restarts from it, so the copy that the unit runs stays as it
+//! is until the handoff.
+//!
 //! Registration turns on lingering, so that logind starts the user manager
 //! at boot and keeps it after logout, and the unit with it. Removing the
 //! service of the AppImage turns it off again if registration turned it on.
 
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
@@ -243,6 +247,23 @@ pub(crate) fn launcher() -> Option<PathBuf> {
     Some(link.ok().filter(|link| link.is_file()).unwrap_or(image))
 }
 
+/// Writes payload, the image of version that an update downloaded, as the
+/// copy of version when the running AppImage is one of the copies, and
+/// returns that copy for the app to restart from. Until the new app hands
+/// the service over, the unit runs the copy that the link names, so an
+/// update never replaces a copy. It returns None for an image elsewhere,
+/// which the update replaces.
+pub(crate) fn install_update(payload: &[u8], version: &str) -> Result<Option<PathBuf>, String> {
+    let Some(Installation::AppImage(image)) = Installation::current() else {
+        return Ok(None);
+    };
+    let versions = os::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?
+        .join(VERSIONS);
+    install_copy(&image, &versions, payload, version)
+        .map_err(|err| format!("Cannot install the update: {err}"))
+}
+
 impl Installation {
     /// Returns the installation of the running app, or None when neither a
     /// package nor an AppImage installed it, as for a development build.
@@ -429,7 +450,7 @@ fn install_image(
     let active = if owned { active_version(&path)? } else { None };
     let previous = active
         .filter(|previous| previous != version && versions.join(previous).join(IMAGE).is_file());
-    copy_image(image, &versions, version)?;
+    copy_image(|| File::open(image), &versions, version)?;
     if previous.is_none() {
         set_active_version(&path, Some(version))?;
     }
@@ -437,30 +458,50 @@ fn install_image(
     Ok(previous)
 }
 
-/// Copies image to `<version>/` in versions, whole or not at all, unless
-/// that copy exists.
-fn copy_image(image: &Path, versions: &Path, version: &str) -> io::Result<()> {
+/// Writes payload as the copy of version in versions, as install_update
+/// does, when image is one of the copies there.
+fn install_copy(
+    image: &Path,
+    versions: &Path,
+    payload: &[u8],
+    version: &str,
+) -> io::Result<Option<PathBuf>> {
+    // The AppImage runtime names the image with its links resolved.
+    if !fs::canonicalize(versions).is_ok_and(|copies| image.starts_with(copies)) {
+        return Ok(None);
+    }
+    copy_image(|| Ok(payload), versions, version)?;
+    Ok(Some(versions.join(version).join(IMAGE)))
+}
+
+/// Writes the image that open reads to `<version>/` in versions, whole or
+/// not at all, unless that copy exists.
+fn copy_image<R: Read>(
+    open: impl FnOnce() -> io::Result<R>,
+    versions: &Path,
+    version: &str,
+) -> io::Result<()> {
     let copy = versions.join(version);
     if copy.exists() {
         return Ok(());
     }
     os::create_private_dir(versions)?;
     let temp = versions.join(format!(".{version}.{}.tmp", std::process::id()));
-    let made = fill_copy(image, &temp).and_then(|()| fs::rename(&temp, &copy));
+    let made = fill_copy(open, &temp).and_then(|()| fs::rename(&temp, &copy));
     if made.is_err() {
         let _ = fs::remove_dir_all(&temp);
     }
     made
 }
 
-fn fill_copy(image: &Path, folder: &Path) -> io::Result<()> {
+fn fill_copy<R: Read>(open: impl FnOnce() -> io::Result<R>, folder: &Path) -> io::Result<()> {
     os::create_private_dir(folder)?;
     let mut copy = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(IMAGE_MODE)
         .open(folder.join(IMAGE))?;
-    io::copy(&mut File::open(image)?, &mut copy)?;
+    io::copy(&mut open()?, &mut copy)?;
     copy.sync_all()
 }
 
@@ -803,6 +844,48 @@ mod tests {
         assert_eq!(
             manager.commands().last().map(String::as_str),
             Some("restart dagu-desktop-appimage.service")
+        );
+    }
+
+    // An update of the app that runs from a copy writes the copy of the new
+    // version, so the unit runs the previous image until the new app, started
+    // from its copy, hands the service over.
+    #[test]
+    fn update_keeps_the_running_copy() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[]);
+        register_with(&appimage, &places, &manager, "1.0.0", false).unwrap();
+        let versions = places.desktop.join(VERSIONS);
+        let running = fs::canonicalize(versions.join("1.0.0").join(IMAGE)).unwrap();
+        let link = places.desktop.join(IMAGE);
+
+        let copy = install_copy(&running, &versions, b"image-2", "1.1.0").unwrap();
+
+        assert_eq!(copy, Some(versions.join("1.1.0").join(IMAGE)));
+        assert_eq!(fs::read(&link).unwrap(), b"image-1");
+        assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.0.0"
+        );
+
+        let updated = Installation::AppImage(copy.unwrap());
+        register_with(&updated, &places, &manager, "1.1.0", false).unwrap();
+
+        assert_eq!(fs::read(&link).unwrap(), b"image-2");
+        assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.1.0"
+        );
+        assert!(!versions.join("1.0.0").exists());
+
+        // The update replaces any other image in place.
+        let Installation::AppImage(downloaded) = &appimage else {
+            unreachable!()
+        };
+        assert_eq!(
+            install_copy(downloaded, &versions, b"image-3", "1.2.0").unwrap(),
+            None
         );
     }
 
