@@ -302,8 +302,6 @@ func initEncryptedStores(
 			stores.Connect = connectEngine
 			stores.ConnectEvents = connectEvents
 		}
-	} else {
-		stores.StoredConnections = server.StoredConnectionStore
 	}
 
 	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)

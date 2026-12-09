@@ -69,10 +69,6 @@ type Stores struct {
 	// encrypted storage or while connections are off, as Connect,
 	// ToolCatalog, and ConnectEvents are.
 	Connections connection.Store
-	// StoredConnections opens the connections that an earlier run stored,
-	// or returns nil when there are none. It is set while connections are
-	// off, so workspace deletes and renames still check them.
-	StoredConnections func() (connection.Store, error)
 	// Connect runs connect sessions.
 	Connect *connect.Engine
 	// ToolCatalog reads the tool catalogs of connections. It is the

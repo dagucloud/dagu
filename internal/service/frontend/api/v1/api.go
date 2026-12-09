@@ -118,7 +118,6 @@ type API struct {
 	workspaceWikiMu      sync.RWMutex
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
-	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	toolCalls            toolCalls // Try it calls in flight
@@ -392,16 +391,6 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 		a.connectionStore = store
 		a.connectEngine = engine
 		a.toolCatalog = catalog
-	}
-}
-
-// WithStoredConnections returns an APIOption that sets what opens the
-// connections stored by an earlier run while the API has no connection
-// store. Workspace deletes and renames check them. open returns nil when
-// none are stored.
-func WithStoredConnections(open func() (connection.Store, error)) APIOption {
-	return func(a *API) {
-		a.storedConnections = open
 	}
 }
 

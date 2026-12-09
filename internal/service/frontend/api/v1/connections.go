@@ -513,38 +513,6 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 	a.logAudit(ctx, audit.CategoryConnection, "connection_token_revoke", details)
 }
 
-// requireNoConnections refuses to delete or rename workspaceName while it
-// owns connections. Either would orphan them, and a workspace created later
-// under the old name would inherit them.
-func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
-	store := a.connectionStore
-	if store == nil && a.storedConnections != nil {
-		var err error
-		if store, err = a.storedConnections(); err != nil {
-			return fmt.Errorf("failed to open the stored connections: %w", err)
-		}
-	}
-	if store == nil {
-		return nil
-	}
-	conns, err := store.List(ctx, workspaceName)
-	if err != nil {
-		return fmt.Errorf("failed to list the workspace's connections: %w", err)
-	}
-	if len(conns) == 0 {
-		return nil
-	}
-	names := make([]string, len(conns))
-	for i, conn := range conns {
-		names[i] = conn.Name
-	}
-	return &Error{
-		HTTPStatus: http.StatusConflict,
-		Code:       api.ErrorCodeConflict,
-		Message:    fmt.Sprintf("Workspace %q owns connections %s. Remove them first", workspaceName, strings.Join(names, ", ")),
-	}
-}
-
 // requireWorkspaceExists refuses a connection in a workspace that does not
 // exist, which a workspace created later under that name would inherit.
 func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
