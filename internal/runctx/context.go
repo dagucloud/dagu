@@ -91,6 +91,10 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
+	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// from which an agent.run step mounts its skills. It is empty when the
+	// run has none.
+	SkillsDir string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -617,6 +621,13 @@ type ModelTransport interface {
 func WithModelGateway(gateway ModelGateway) ContextOption {
 	return func(o *contextOptions) {
 		o.ModelGateway = gateway
+	}
+}
+
+// WithSkillsDir sets the skills directory of the run's project.
+func WithSkillsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillsDir = dir
 	}
 }
 

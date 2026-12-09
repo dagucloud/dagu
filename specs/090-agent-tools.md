@@ -49,16 +49,20 @@ Implemented:
   step: the entries of `dags`, the tool map with the category `builtin`, the
   error of the list form of `tools`, and the skills with the errors of
   [Skill errors](#skill-errors). `dagu validate` reports them, and then
-  refuses a step with `dags` or `skills`, because no version runs them yet
+  refuses a step with `dags`, because no version runs it yet
   ([Spec 091](091-agent-node.md#status)).
+- The runtime of the key `skills` of an `agent.run` step of the provider
+  `claude` in a local run: the mount of
+  [Spec 091](091-agent-node.md#skills). For now the mount reads each skill
+  from the skills directory when the attempt starts, and fails when the
+  skill no longer has the version that the run names.
 - The runtime of [The builtin category](#the-builtin-category) on a step of
   the provider `claude`: the flags of
   [Spec 091](091-agent-node.md#flags-of-the-claude-provider).
 
 Not implemented yet: the store of the versions of a skill; the key
 `tool_for`; the inline entry of
-`mcp_servers`; and the runtime of the keys `dags` and `skills` of
-`agent.run`. Each change that implements a part of this spec updates this
+`mcp_servers`; and the runtime of the key `dags` of `agent.run`. Each change that implements a part of this spec updates this
 status.
 
 ## Scope

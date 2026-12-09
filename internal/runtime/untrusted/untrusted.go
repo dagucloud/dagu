@@ -389,6 +389,18 @@ func (s *Step) ShareReadOnly(path string) error {
 	return s.iso.shareReadOnly(path)
 }
 
+// ShareReadOnlyTree lets the restricted user read each folder and regular file
+// of the tree at dir, a folder that ReadOnlyDir made, and change none of them;
+// only the worker and the members of the restricted group can read them. No
+// file gets the execute permission. The end of ctx stops the share with its
+// error. Without isolation, it does nothing.
+func (s *Step) ShareReadOnlyTree(ctx context.Context, dir string) error {
+	if !s.Isolated() {
+		return nil
+	}
+	return s.iso.shareReadOnlyTree(ctx, dir)
+}
+
 func writeLine(w io.Writer, line string) {
 	if w == nil {
 		return

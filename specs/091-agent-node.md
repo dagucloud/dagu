@@ -7,8 +7,8 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `dags`, `skills`, `max_tool_calls` and `mcp_servers`. A DAG with
-such a step does not load, so Dagu never saves, queues or runs it.
+built-in `claude`, and the keys `dags`, `max_tool_calls` and `mcp_servers`. A DAG with such a step
+does not load, so Dagu never saves, queues or runs it.
 
 The checks are:
 
@@ -47,9 +47,16 @@ file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and 
 `connection_required`. A step on a worker fails before its CLI starts, since an agent worker of
 [Spec 092](092-agent-workers.md) runs it.
 
-Not implemented: the tool bridge, the mount of the skills and the MCP gateway of the step; the other
-admission errors of Spec 093; the UI contract; and the conformance tests in
-`conformance/spec091_agent_node/`.
+The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
+the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
+of the step. Until the store of the versions of [Spec 090](090-agent-tools.md#skill-list) exists,
+the mount reads each skill from the skills directory when the attempt starts. A skill whose hash is
+no longer the version that the run names fails the attempt with `skills_mount`, and the error names
+the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
+there with `skills_mount` before its CLI starts.
+
+Not implemented: the tool bridge and the MCP gateway of the step; the other admission errors of
+Spec 093; the UI contract; and the conformance tests in `conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).

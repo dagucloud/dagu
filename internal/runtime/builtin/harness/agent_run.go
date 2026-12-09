@@ -41,6 +41,7 @@ import (
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
 var _ executor.StdoutLogAware = (*agentHarness)(nil)
+var _ executor.SkillDefinitionProvider = (*agentHarness)(nil)
 
 const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
@@ -73,6 +74,8 @@ type agentHarness struct {
 	toolCalls []string
 	// stdoutLog is the stdout log of the step, or "" when it has none.
 	stdoutLog string
+	// skills records the skills that the attempt mounted.
+	skills []ir.SkillDefinition
 }
 
 // newAgentHarness returns the executor of the agent.run step of base. The
@@ -106,6 +109,10 @@ func (a *agentHarness) GetOutputs() map[string]any {
 	}
 	return map[string]any{ir.AgentToolCallsOutput: a.toolCalls}
 }
+
+// GetSkillDefinitions implements executor.SkillDefinitionProvider: the name,
+// the description and the hash of each skill that the step mounted.
+func (a *agentHarness) GetSkillDefinitions() []ir.SkillDefinition { return a.skills }
 
 // SetStdoutLog implements executor.StdoutLogAware: the stream file goes
 // next to the stdout log.
@@ -186,6 +193,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	defer func() { _ = removeMCPConfig() }()
 
+	var skills []ir.SkillEntry
+	if run.CLI != nil {
+		skills = run.CLI.Skills
+	}
+	agentDir, removeAgentDir, err := a.mountSkills(ctx, skills, masker)
+	defer func() {
+		if err := removeAgentDir(); err != nil {
+			_, _ = fmt.Fprintf(conn.stepLog, "agent: remove the agent directory: %v\n", pathCause(err))
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	a.skills = skillDefinitions(skills, masker)
+
 	spool, err := newStdoutSpool()
 	if err != nil {
 		return fmt.Errorf("agent.run: create the stdout spool: %w", err)
@@ -198,7 +220,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools:     run.CLI,
-		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+		mcpConfig: mcpConfig, agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
 	if err != nil {

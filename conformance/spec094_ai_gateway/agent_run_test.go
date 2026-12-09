@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // An agent.run step of claude on a model connection runs in a local run:
@@ -72,6 +73,38 @@ func TestLocalAgentRunBuiltinTools(t *testing.T) {
 
 	require.Contains(t, cliValues(t, dagu)["args"],
 		" --model claude-sonnet-4-6 --tools Read,Grep,Glob,Bash --allowedTools Read Grep Glob Bash(git diff *) --disallowedTools Bash(git push *) --strict-mcp-config --mcp-config ")
+}
+
+// An agent.run step with skills mounts the whole folder of each skill, with
+// the original bytes of SKILL.md, in the agent directory that claude gets with
+// --add-dir beside the tool Skill, and removes the directory when the attempt
+// ends (Spec 091 §Skills).
+func TestLocalAgentRunSkills(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	// The skills directory is the folder skills of the DAGs directory.
+	env = append(claudeEnv(t, dagu, env), "DAGU_DAGS_DIR="+dagu.ProjectPath("."))
+	result := dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", "agent_run_skills.yaml")
+	result.ExpectExitCode(0)
+
+	dagu.ExpectTextFileContent("mounted.txt",
+		"review-guide/SKILL.md\nreview-guide/assets/logo.txt\nreview-guide/references/checklist.md\n")
+	original, err := fileutil.ReadFile(dagu.ProjectPath("skills/review-guide/SKILL.md"))
+	require.NoError(t, err)
+	mounted, err := fileutil.ReadFile(dagu.ProjectPath("mounted-review-guide.md"))
+	require.NoError(t, err)
+	require.Equal(t, string(original), string(mounted))
+
+	args := cliValues(t, dagu)["args"]
+	require.Contains(t, args, " --model claude-sonnet-4-6 --tools Skill --allowedTools Skill --strict-mcp-config --mcp-config ")
+	_, agentDir, ok := strings.Cut(args, " --add-dir ")
+	require.True(t, ok, args)
+	// The path of the directory can hold a space, so only the last flag is cut.
+	agentDir, ok = strings.CutSuffix(agentDir, " --setting-sources user")
+	require.True(t, ok, args)
+	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
 }
 
 // An agent.run step with output_schema passes the schema to claude in

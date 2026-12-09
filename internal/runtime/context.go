@@ -122,6 +122,8 @@ var (
 	WithConnections = runctx.WithConnections
 	// WithModelGateway sets the gateway of the run's model requests.
 	WithModelGateway = runctx.WithModelGateway
+	// WithSkillsDir sets the skills directory of the run's project.
+	WithSkillsDir = runctx.WithSkillsDir
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.
