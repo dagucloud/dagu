@@ -374,6 +374,23 @@ func (s *Step) TempDir(pattern string) (dir string, remove func() error, err err
 	return dir, func() error { return removeOwnDir(dir) }, nil
 }
 
+// ReadOnlyDir makes a new empty folder for files that the worker writes for
+// the step's processes, which they can read and cannot write, rename, or
+// replace, and returns it with the func that removes it. With isolation, the
+// folder is in the private folder of the step and belongs to the user of the
+// worker. A step without isolation, and a trusted step (a nil Step), get a
+// folder in the temp folder of the system.
+func (s *Step) ReadOnlyDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.readOnlyDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
 // removeOwnDir removes dir, a folder of the process's own user, also when a
 // process left a folder in it that its owner cannot write or read.
 func removeOwnDir(dir string) error {

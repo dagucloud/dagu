@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
@@ -282,11 +283,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return licenseStatus().Plan
 		},
 		"licenseExpiry": func() string {
-			status := licenseStatus()
-			if status.Expiry.IsZero() {
-				return ""
-			}
-			return status.Expiry.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().Expiry)
 		},
 		"licenseFeatures": func() string {
 			features := licenseStatus().Features
@@ -303,11 +300,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return boolStr(licenseStatus().GracePeriod)
 		},
 		"licenseGraceEndsAt": func() string {
-			status := licenseStatus()
-			if status.GraceEndsAt.IsZero() {
-				return ""
-			}
-			return status.GraceEndsAt.Format("2006-01-02T15:04:05Z")
+			return stringutil.FormatTimeSeconds(licenseStatus().GraceEndsAt)
 		},
 		"licenseCommunity": func() string {
 			return boolStr(licenseStatus().Community)

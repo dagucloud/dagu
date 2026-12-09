@@ -2839,6 +2839,8 @@ export const baseChinese = {
   'Not reporting': '报告中断',
   'Not reporting since {time}': '自 {time} 起未收到报告',
   'Run history paused until {time}': '运行历史已暂停记录，直到 {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console 拒绝了 {time} 发送的报告：{reason}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':

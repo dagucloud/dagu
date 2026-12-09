@@ -1632,6 +1632,26 @@ describe('LicensePage', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('says why Dagu Console refused the last report', async () => {
+      const at = new Date();
+      serveMonitoring({
+        level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
+        configured: false,
+        chosen: true,
+        noticeDismissed: false,
+        lastRefusal: 'unsupported report protocol 3 (HTTP 400)',
+        lastRefusalAt: at.toISOString(),
+      });
+      const card = await findMonitoringCard();
+
+      expect(
+        await within(card).findByText(
+          `Dagu Console refused the report sent at ${dayjs(at).format('YYYY-MM-DD HH:mm')}: unsupported report protocol 3 (HTTP 400)`
+        )
+      ).toBeVisible();
+    });
+
     it('is not offered for a license that does not check in', () => {
       const get = vi.fn().mockReturnValue(new Promise(() => {}));
       useClientMock.mockReturnValue({ GET: get, POST: vi.fn() } as never);

@@ -26146,6 +26146,13 @@ components:
           type: string
           format: date-time
           description: "When Dagu Console stores this server's finished runs again, after its workspace reached the daily limit; absent when the last accepted report was not told of a pause"
+        lastRefusal:
+          type: string
+          description: "Why Dagu Console refused the last report this server sent, as it answered, with the HTTP status; absent before a refusal and once Dagu Console accepts a report"
+        lastRefusalAt:
+          type: string
+          format: date-time
+          description: "When Dagu Console refused the last report; absent with lastRefusal"
       required:
         - level
         - auditLevel

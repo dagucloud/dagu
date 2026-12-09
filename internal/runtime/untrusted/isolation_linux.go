@@ -745,6 +745,27 @@ func (iso *isolation) writeOwnedFile(name string, data []byte) (string, error) {
 	return path, nil
 }
 
+// readOnlyDir makes a new folder in the private folder of the step, which
+// the restricted user can pass and cannot write, so it cannot rename or
+// replace the folder. The folder keeps the user of the worker as owner and
+// gets the group of the restricted user with the mode 0750, so that the
+// restricted user reads it and cannot write in it.
+func (iso *isolation) readOnlyDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.privateDir, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.privateDir, err)
+	}
+	if err := os.Lchown(dir, iso.workerUID, int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	if err := os.Chmod(dir, 0o750); err != nil { //nolint:gosec // The group is the restricted user's, which reads the folder and cannot write it.
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the mode of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
+}
+
 // prepare applies the isolation to cmd. The caller calls release once the
 // start of cmd returns.
 func (iso *isolation) prepare(cmd *exec.Cmd, env []string) (release func(), err error) {
