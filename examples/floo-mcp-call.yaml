@@ -1,0 +1,41 @@
+# Calls one tool on Floo's remote MCP server (Streamable HTTP) without an
+# LLM. Floo builds and runs production web apps with your agent: hosting,
+# Postgres, auth, scheduled jobs and storage, managed through MCP.
+# Docs: https://getfloo.com/docs/guides/mcp
+#
+# The endpoint needs a Floo API key, sent as a header that reads a Dagu
+# secret backed by the FLOO_KEY environment variable:
+#   secrets:
+#     - name: FLOO_KEY
+#       provider: env
+#       key: FLOO_KEY
+
+secrets:
+  - name: FLOO_KEY
+    provider: env
+    key: FLOO_KEY
+
+params:
+  - APP_NAME: my-app
+
+steps:
+  # plan_deploy is where a Floo deploy starts: it decides where the app's
+  # code lives (your GitHub repository, or hosted by Floo), creates nothing,
+  # and its answer names the next tool to call.
+  - id: plan
+    action: mcp.call
+    with:
+      url: https://api.getfloo.com/mcp
+      tool: plan_deploy
+      headers:
+        Authorization: Bearer ${FLOO_KEY}
+      arguments:
+        app: "${APP_NAME}"
+    timeout_sec: 60
+    output: PLAN
+
+  - id: consume
+    depends: plan
+    env:
+      - CONTENT: ${PLAN.content}
+    run: printf '%s\n' "$CONTENT"
