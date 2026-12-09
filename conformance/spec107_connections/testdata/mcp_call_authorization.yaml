@@ -1,4 +1,3 @@
-labels: [workspace=ops]
 steps:
   - id: whoami
     action: mcp.call

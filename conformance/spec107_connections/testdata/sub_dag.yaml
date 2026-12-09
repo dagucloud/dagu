@@ -3,7 +3,6 @@ steps:
     call: child
 ---
 name: child
-labels: [workspace=ops]
 working_dir: .
 steps:
   - name: first

@@ -16,7 +16,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/connection"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const (
@@ -60,7 +60,7 @@ func TestConnectionCLI(t *testing.T) {
 	add.ExpectStderrNotContains(cliClientSecret)
 
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: "work"})
+	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: "work"})
 	require.NoError(t, err)
 	state, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestConnectionCLI(t *testing.T) {
 	// connections.
 	inUse := dagu.RunWithEnv(env, "connection", "apps", "remove", "work")
 	inUse.ExpectNonZeroExitCode()
-	inUse.ExpectStderrContains("is used by connections global/work")
+	inUse.ExpectStderrContains("is used by connections default/work")
 
 	// Try it prints the output an mcp.call step writes, here the auth
 	// error of a connection that never signed in, and fails.
@@ -166,7 +166,7 @@ func TestModelConnectionCLI(t *testing.T) {
 	require.Contains(t, rotate.Stdout(), "Replaced the key of connection anthropic-main.")
 
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: secret.GlobalWorkspace, Name: "anthropic-main"})
+	conn, err := store.Get(ctx, connection.Key{Workspace: project.DefaultName, Name: "anthropic-main"})
 	require.NoError(t, err)
 	state, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)
