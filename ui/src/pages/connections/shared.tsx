@@ -16,7 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole } from '@/contexts/ProjectContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
@@ -151,13 +151,20 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace (Spec 107, Permissions).
+ * manager in some workspace, or, while projects are on, in some project
+ * (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const { enabled, projects } = useProjects();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
+  if (enabled) {
+    return projects.some((project) =>
+      roleAtLeast(project.role, UserRole.manager)
+    );
+  }
   return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
     roleAtLeast(grant.role, UserRole.manager)
   );

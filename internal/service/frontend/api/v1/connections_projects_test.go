@@ -58,3 +58,20 @@ func TestConnectionsInProjects(t *testing.T) {
 	server.Client().Get("/api/v1/connections/work?project=default").
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
 }
+
+// While projects are on, a manager of some project reads the OAuth apps
+// its connections use, and a viewer does not.
+func TestOAuthAppsReadByProjectManager(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
+	token := getAdminToken(t, server)
+	manager := createAPIKey(t, server, token, newProjectAPIKeyRequest("weather-manager",
+		api.ProjectGrant{Project: "weather", Role: api.UserRoleManager}))
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("weather-viewer",
+		api.ProjectGrant{Project: "weather", Role: api.UserRoleViewer}))
+
+	server.Client().Get("/api/v1/oauth-apps").
+		WithBearerToken(manager.Key).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Get("/api/v1/oauth-apps").
+		WithBearerToken(viewer.Key).ExpectStatus(http.StatusForbidden).Send(t)
+}
