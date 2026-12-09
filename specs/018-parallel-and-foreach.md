@@ -95,9 +95,9 @@ An item run is one represented child DAG run or enqueue request created by
   body, in every item source form, and never adds `parallel` or `foreach` to a
   step.
 
-- The nearest `defaults.max_concurrent` wins: the DAG, then the workspace base
-  configuration, then the global base configuration. Setting other `defaults`
-  fields does not reset an inherited `max_concurrent`.
+- The nearest `defaults.max_concurrent` wins: the DAG, then its project's base
+  configuration ([Spec 102](102-projects.md#base-config)). Setting other
+  `defaults` fields does not reset an inherited `max_concurrent`.
 
 - `max_concurrent` does not limit normal top-level graph scheduling outside the
   owning expansion step.

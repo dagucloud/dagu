@@ -75,9 +75,8 @@ standard Markdown, so external editors and git tooling keep working.
 
 - The forms are `[[target]]`, `[[target#anchor]]`, `[[target|label]]`, and
   `[[target#anchor|label]]`.
-- A target without a colon is a Wiki page reference, resolved relative to the
-  containing page's workspace scope; a target equal to a full stored ID
-  also resolves.
+- A target without a colon is a Wiki page reference, resolved in the
+  containing page's project ([Spec 102](102-projects.md#wiki)).
 - A target containing a colon is a scheme target. The `dag:` scheme addresses
   a DAG by name: `[[dag:name]]`. Other schemes are reserved.
 - Wiki links inside fenced code blocks and inline code spans must be inert.

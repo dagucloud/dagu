@@ -13,8 +13,8 @@ lists nodes and inventories ([Spec 021](021-mcp-read-tool.md)). Worker
 nodes are listed and forgotten through the commands and the API, and
 conformance covers listing them; going offline and forgetting are
 covered by Go tests, since a worker goes offline only after the
-coordinator's detection interval. With projects on, each project's
-inventories and trusted host keys are reached over the API with `project`;
+coordinator's detection interval. Each project's inventories and trusted
+host keys are reached over the API with `project`;
 Go tests cover them, and conformance covers listing a worker node in a
 project. Git sync applies an inventory file, and Go tests cover it. Further
 sections are added as they land ([RFC 012](../rfcs/012-node-inventory.md)).
@@ -405,8 +405,8 @@ line per node as its test ends: `<name>  passed  <fingerprint>  <time>` or
 
 ### Projects
 
-With projects on ([Spec 102](102-projects.md)), inventories and trusted
-host keys belong to a project. Worker nodes belong to none: every project
+Inventories and trusted host keys belong to a project
+([Spec 102](102-projects.md)). Worker nodes belong to none: every project
 lists them beside its own inventory nodes.
 
 - The API paths of this spec, `/nodes`, `/node-labels`, `/inventories`,
