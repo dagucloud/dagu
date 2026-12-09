@@ -2362,6 +2362,38 @@ func TestPullKeepsDAGInPublishingDirectory(t *testing.T) {
 	assert.NotContains(t, status.Items, "a2a/ops")
 }
 
+// A DAG in the publishing directory that Git no longer tracks was deleted
+// upstream, so the pull removes its local copy rather than leaving it among
+// the publishing files.
+func TestPullRemovesDeletedDAGInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yml", "steps: []\n", "DAG")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	cfg := &gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"}
+	newService := func(opts ...gitsync.ServiceOption) gitsync.Service {
+		return gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, opts...)
+	}
+	// Before the upgrade, a2a/ in the DAGs directory was an ordinary folder.
+	_, err := newService(gitsync.WithA2ADir(filepath.Join(root, "agents"))).Pull(ctx)
+	require.NoError(t, err)
+	local := filepath.Join(dagsDir, "a2a", "ops.yml")
+	require.FileExists(t, local)
+
+	removePullExternalTestFile(t, remoteRepo, "a2a/ops.yml", "remove DAG")
+	result, err := newService().Pull(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, result.Deleted, "a2a/ops")
+	assert.NoFileExists(t, local)
+}
+
 // A move of a DAG into the publishing directory is refused: a later pull
 // would skip that file and remove the local copy.
 func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {

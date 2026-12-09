@@ -474,7 +474,9 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	}
 	items := make([]repoSyncItem, 0, len(trackedFiles))
 	itemByID := make(map[string]repoSyncItem, len(trackedFiles))
+	tracked := make(map[string]struct{}, len(trackedFiles))
 	for _, trackedFile := range trackedFiles {
+		tracked[trackedFile.Path] = struct{}{}
 		item, ok := s.repoFileItem(trackedFile)
 		if !ok {
 			continue
@@ -511,7 +513,7 @@ func (s *serviceImpl) syncFilesToLocal(_ context.Context, pullResult *PullResult
 	if err := s.forgetMovedWikiEdits(state, items, repoFileSet); err != nil {
 		return localSyncResult{}, err
 	}
-	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, pullResult.CurrentCommit)
+	deleted, deleteConflicts, err := s.syncRemoteDeletes(state, repoFileSet, tracked, pullResult.CurrentCommit)
 	if err != nil {
 		return localSyncResult{}, err
 	}
@@ -796,6 +798,17 @@ func (s *serviceImpl) inA2ADir(dagID string) bool {
 	return path.Dir(dagID) == filepath.ToSlash(rel)
 }
 
+// dagTracked reports whether tracked, the repository paths Git tracks,
+// holds the file of a DAG item.
+func (s *serviceImpl) dagTracked(tracked map[string]struct{}, itemID string, itemState *SyncItemState) bool {
+	repoPath, err := s.itemRepoPath(itemID, SyncItemKindDAG, itemState.FileExtension)
+	if err != nil {
+		return false
+	}
+	_, ok := tracked[repoPath]
+	return ok
+}
+
 func (s *serviceImpl) trackedItemRepoPaths() (map[string][]string, error) {
 	trackedFiles, err := s.gitClient.ListTrackedFiles()
 	if err != nil {
@@ -861,7 +874,7 @@ func (s *serviceImpl) forgetMovedWikiEdits(state *State, items []repoSyncItem, r
 // syncRemoteDeletes removes unchanged local copies of tracked items that the
 // remote no longer contains. Locally changed items become conflicts so their
 // content is never lost; untracked items are local-only and left alone.
-func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]struct{}, remoteCommit string) ([]string, []string, error) {
+func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet, tracked map[string]struct{}, remoteCommit string) ([]string, []string, error) {
 	var deleted []string
 	var conflicts []string
 	for itemID, itemState := range state.Items {
@@ -879,9 +892,10 @@ func (s *serviceImpl) syncRemoteDeletes(state *State, repoFileSet map[string]str
 			delete(state.Items, itemID)
 			continue
 		}
-		if itemState.Kind == SyncItemKindDAG && s.inA2ADir(itemID) {
-			// The DAG stopped being a sync item when the publishing
-			// directory took its folder. Its local copy is left as it is.
+		if itemState.Kind == SyncItemKindDAG && s.inA2ADir(itemID) && s.dagTracked(tracked, itemID, itemState) {
+			// Git still tracks the DAG, which stopped being a sync item when
+			// the publishing directory took its folder. Its local copy is
+			// left as it is.
 			delete(state.Items, itemID)
 			continue
 		}
