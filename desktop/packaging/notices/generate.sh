@@ -3,10 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Writes the third-party notices that the bundles of Dagu Desktop carry and
-# Settings opens: the licenses of the Rust crates and standard library that
-# the app links, of its Lucide menu icons, and of the Go modules and
-# standard library of the dagu that it ships, as ../cmd builds for this
-# system. A crate or module under a license that about.toml or GO_ACCEPTED
+# Settings opens: the GPL that Dagu Desktop and dagu are under, then the
+# licenses of the Rust crates and standard library that the app links, of
+# its Lucide menu icons, and of the Go modules and standard library of the
+# dagu that it ships, as ../cmd builds for this system. A crate or module under a license that about.toml or GO_ACCEPTED
 # does not accept fails it, so that none ships unnoticed. Runs from
 # desktop/ with cargo-about on PATH; tauri.macos.conf.json,
 # tauri.linux.conf.json and packaging/linux/nfpm.yaml put the file into the
@@ -85,20 +85,29 @@ awk '
 	cat <<'EOF'
 Third-party notices of Dagu Desktop
 
-Dagu Desktop includes the third-party software below, each under the
+Dagu Desktop and the dagu that it ships are licensed under the GNU General
+Public License, version 3 or later, whose text is the first part below.
+They include the third-party software in the other parts, each under the
 license reproduced with it. The source code of each Rust crate and Go
 module listed is available from crates.io or proxy.golang.org under its
 name and version.
 EOF
+
+	part "GNU General Public License, version 3"
+	cat ../LICENSE
 
 	part "Rust crates of Dagu Desktop"
 	cargo about generate --locked --fail --manifest-path src-tauri/Cargo.toml \
 		--config "$config/about.toml" "$config/about.hbs"
 
 	part "Rust standard library in Dagu Desktop"
-	printf '\n%s\n%s\n\n' "The standard library of Rust $(rustc --version | cut -d ' ' -f 2) is licensed under the" \
-		"Apache License 2.0 below, or the MIT license."
-	cat "$(rustc --print sysroot)/share/doc/rust/licenses/Apache-2.0.txt"
+	rust_licenses=$(rustc --print sysroot)/share/doc/rust/licenses
+	printf '\n%s\n%s\n%s\n\n' "The standard library of Rust $(rustc --version | cut -d ' ' -f 2) is licensed under the" \
+		"Apache License 2.0 below, or the MIT license. Its Unicode tables are under" \
+		"the Unicode License v3 after it."
+	cat "$rust_licenses/Apache-2.0.txt"
+	printf '\n'
+	cat "$rust_licenses/Unicode-3.0.txt"
 
 	part "Lucide icons (https://lucide.dev) in the menus of Dagu Desktop"
 	cat src-tauri/icons/menu/LICENSE
