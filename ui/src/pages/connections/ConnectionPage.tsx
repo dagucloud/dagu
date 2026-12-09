@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
@@ -119,6 +120,7 @@ function ConnectionView({
   const navigate = useNavigate();
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess();
+  const projectLabel = useProjectLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -287,6 +289,7 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
+          <Detail label={ts('Project')}>{projectLabel}</Detail>
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>
               {dayjs(connection.refreshedAt).format('MMM D, YYYY HH:mm')}

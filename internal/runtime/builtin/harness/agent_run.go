@@ -4,7 +4,9 @@
 package harness
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,12 +17,14 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -30,7 +34,9 @@ import (
 // step runs as harness.run on its model connection: the adapter of claude
 // points the CLI at the relay of the attempt (Spec 093). The executor
 // passes the flags of Spec 091, keeps the raw stream of the CLI, and takes
-// the result and the failure kind of the attempt from that stream.
+// the result and the failure kind of the attempt from that stream. A step
+// with output_schema writes its typed result to stdout, from which the step
+// publishes each property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -48,6 +54,7 @@ const (
 const (
 	reasonInterrupted = "interrupted"
 	reasonMCPConfig   = "mcp_config"
+	reasonJSONSchema  = "json_schema"
 	reasonStdout      = "stdout"
 )
 
@@ -58,6 +65,9 @@ var errAgentRunOnWorker = errors.New("agent.run is not supported on a worker by 
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
+	// schema checks the typed result. It is nil when the step has no
+	// output_schema.
+	schema *agentrun.ResultSchema
 	// toolCalls are the normalized tool calls of a successful attempt. They
 	// are nil before the attempt succeeds.
 	toolCalls []string
@@ -77,7 +87,15 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	if base.step.AgentRun.Connection == "" {
 		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
 	}
-	return &agentHarness{harnessExecutor: base}, nil
+	agent := &agentHarness{harnessExecutor: base}
+	if base.step.HasOutputSchema() {
+		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
+		if err != nil {
+			return nil, fmt.Errorf("step %q: %w", base.step.Name, err)
+		}
+		agent.schema = schema
+	}
+	return agent, nil
 }
 
 // GetOutputs implements executor.OutputsProvider. A successful attempt
@@ -142,6 +160,17 @@ func (a *agentHarness) run(ctx context.Context) error {
 			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
 		}
 	}
+	var jsonSchema []byte
+	if a.schema != nil {
+		if jsonSchema, err = jsonutil.MarshalUnescaped(a.step.OutputSchema); err != nil {
+			return executor.NewAgentError(executor.AgentKindError, 1, reasonJSONSchema, err)
+		}
+		// The schema argument is checked as it is passed, in each spelling
+		// of a secret that the masker knows, its JSON escapes included.
+		if text := string(jsonSchema); masking.NewValueMasker(secrets).MaskString(text) != text {
+			return errors.New("agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
+		}
+	}
 
 	cfg := a.configs[0]
 	conn, err := a.startModelConnection(ctx, cfg)
@@ -169,7 +198,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools:     run.CLI,
-		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations,
+		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
 	if err != nil {
@@ -190,16 +219,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
-		if result := stream.result.Result; result != nil && *result != "" {
-			if _, err := io.WriteString(a.stdoutWriter(), *result+"\n"); err != nil {
+		// A tool name comes from the agent, so it can hold the relay secret.
+		toolCalls := make([]string, 0, len(stream.toolCalls))
+		for _, name := range stream.toolCalls {
+			toolCalls = append(toolCalls, masker.MaskString(name))
+		}
+		stdout, resultErr := a.resultText(stream.result, masker, toolCalls, outputLimit(ctx))
+		if resultErr != nil {
+			return a.endAttempt(conn, resultErr)
+		}
+		if stdout != "" {
+			if _, err := io.WriteString(a.stdoutWriter(), stdout); err != nil {
 				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 			}
 		}
-		// A tool name comes from the agent, so it can hold the relay secret.
-		a.toolCalls = make([]string, 0, len(stream.toolCalls))
-		for _, name := range stream.toolCalls {
-			a.toolCalls = append(a.toolCalls, masker.MaskString(name))
-		}
+		a.toolCalls = toolCalls
 		return nil
 	}
 
@@ -213,6 +247,72 @@ func (a *agentHarness) run(ctx context.Context) error {
 		kind, reason = executor.AgentFailureKind(failure.Reason.Kind()), string(failure.Reason)
 	}
 	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
+}
+
+// resultText returns the exact text that a successful attempt writes to
+// stdout, with its line end, or "" for none: the typed result as one line of
+// JSON when the step has output_schema, and else the text of the result
+// message. The typed result comes only from structured_output, never from
+// the text. A typed result above limit bytes, the most that the step can
+// publish, fails before Dagu decodes it, and the checked text fails when it,
+// or its properties with toolCalls, are above limit.
+func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
+	if a.schema == nil {
+		if result.Result == nil || *result.Result == "" {
+			return "", nil
+		}
+		return *result.Result + "\n", nil
+	}
+	tooLarge := func(size int) *executor.AgentError {
+		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+			fmt.Errorf("the typed result needs %d bytes, above max_output_size of %d bytes", size, limit))
+	}
+	if len(result.StructuredOutput) > limit {
+		return "", tooLarge(len(result.StructuredOutput))
+	}
+	// The value comes from the agent, so it can hold the relay secret.
+	line, err := a.schema.Check(result.StructuredOutput, masker.MaskString)
+	if err != nil {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
+	}
+	// The text leaves Dagu as written, line end included, so a secret that
+	// the check kept in any spelling, such as the digits of a number, fails
+	// the attempt.
+	text := string(line) + "\n"
+	if masker.MaskString(text) != text {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+			errors.New("the typed result holds the value of a secret of the run"))
+	}
+	outputs, sizeErr := publishedSize(line, toolCalls)
+	if sizeErr != nil {
+		return "", executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, sizeErr)
+	}
+	if size := max(len(text), outputs); size > limit {
+		return "", tooLarge(size)
+	}
+	return text, nil
+}
+
+// publishedSize returns the size of the outputs that the step publishes from
+// line, the checked typed result, with toolCalls.
+func publishedSize(line []byte, toolCalls []string) (int, error) {
+	decoder := json.NewDecoder(bytes.NewReader(line))
+	decoder.UseNumber()
+	var outputs map[string]any
+	if err := decoder.Decode(&outputs); err != nil {
+		return 0, err
+	}
+	outputs[ir.AgentToolCallsOutput] = toolCalls
+	data, err := jsonutil.MarshalUnescaped(outputs)
+	return len(data), err
+}
+
+// outputLimit returns the most bytes that a step of the run can publish.
+func outputLimit(ctx context.Context) int {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.DAG != nil && rCtx.DAG.MaxOutputSize > 0 {
+		return rCtx.DAG.MaxOutputSize
+	}
+	return ir.DefaultMaxOutputSize
 }
 
 // runSecrets returns the values of the secrets of the run.
