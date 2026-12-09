@@ -39,25 +39,22 @@ func exitOnLostLock(cause error) {
 // on the same storage that caused the loss, so a watchdog ends the process if
 // it does not finish in time.
 func (s *Scheduler) selfFence(ctx context.Context, cause error) {
-	lost := s.abandonLock(cause)
+	s.abandonLock(cause)
 	logger.Error(ctx, "Scheduler lock lost, self-fencing", tag.Error(cause))
 
-	s.armFenceWatchdog(lost)
+	s.armFenceWatchdog(s.lockLostError())
 	s.Stop(ctx)
 }
 
-// abandonLock records that the scheduler can no longer hold its lock and
-// returns the error Start then reports, which names the first cause
-// recorded. It clears lockHeld, so releaseDirLock skips Unlock: a scheduler
-// that lost ownership must not remove a replacement lock acquired by another
-// process, and Unlock can block on the storage that caused the loss.
-func (s *Scheduler) abandonLock(cause error) error {
+// abandonLock records that the scheduler can no longer hold its lock, for
+// Start to report with the first cause recorded. It clears lockHeld, so
+// releaseDirLock skips Unlock: a scheduler that lost ownership must not
+// remove a replacement lock acquired by another process, and Unlock can
+// block on the storage that caused the loss.
+func (s *Scheduler) abandonLock(cause error) {
 	lost := fmt.Errorf("%w: %v", ErrLockLost, cause)
-	if !s.lockLost.CompareAndSwap(nil, &lost) {
-		lost = *s.lockLost.Load()
-	}
+	s.lockLost.CompareAndSwap(nil, &lost)
 	s.lockHeld.Store(false)
-	return lost
 }
 
 // renewLeaseBeforeFlush renews the scheduler lock and reports whether the
