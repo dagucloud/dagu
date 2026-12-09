@@ -176,7 +176,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 	for _, arg := range checked {
-		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(arg.text, secret) }) {
+		if holdsSecret(arg.text, secrets) {
 			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
 		}
 	}
@@ -192,7 +192,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		}
 	}
 
-	registry, err := a.bridgeCatalog(ctx)
+	registry, err := a.bridgeCatalog(ctx, secrets)
 	if err != nil {
 		return err
 	}
@@ -393,6 +393,11 @@ func runSecrets(ctx context.Context) []string {
 		}
 	}
 	return values
+}
+
+// holdsSecret reports whether text holds one of secrets.
+func holdsSecret(text string, secrets []string) bool {
+	return slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(text, secret) })
 }
 
 // keepsAgentKind reports whether a failure of kind keeps its kind when the

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
@@ -34,8 +35,9 @@ const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
 // bridgeCatalog builds the effective catalog of the DAG tools of the step. It
 // returns nil when the step has no DAG tool. An error fails the step before
-// its CLI starts.
-func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegistry, error) {
+// its CLI starts, also when a tool or DAG name holds one of secrets: the
+// record and the arguments of the CLI hold these names.
+func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	if cli == nil || len(cli.Tools) == 0 {
 		return nil, nil
@@ -43,6 +45,15 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegis
 	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools)
 	if err != nil {
 		return nil, fmt.Errorf("agent.run: %w", err)
+	}
+	for i, entry := range cli.Tools {
+		names := []string{entry.Name, entry.DAG}
+		if dag, ok := registry.GetDAGByToolName(entry.ToolName()); ok {
+			names = append(names, dag.Name)
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return holdsSecret(name, secrets) }) {
+			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
+		}
 	}
 	for _, tool := range registry.ToLLMTools() {
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
