@@ -70,10 +70,9 @@ jobs:
         with:
           node-version: "22"
 
-      # The web UI part covers the production dependencies alone.
       - name: Write the web UI notices
         run: |
-          pnpm --dir ui install --frozen-lockfile --prod
+          pnpm --dir ui install --frozen-lockfile
           sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
           echo "DAGU_WEB_UI_NOTICES=$RUNNER_TEMP/web-ui-notices.txt" >> "$GITHUB_ENV"
 

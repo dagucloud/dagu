@@ -108,10 +108,19 @@ go_licenses() {
 		"$tmp/go-licenses" "$@" ./cmd --ignore "$ignored")
 }
 
+# Writes what pnpm lists of the packages of the UI in $1 with option $2 to
+# $3. pnpm reports its errors there too.
+list_licenses() {
+	if ! (cd "$1" && pnpm licenses list "$2" --json) >"$3"; then
+		cat "$3" >&2
+		exit 1
+	fi
+}
+
 # Writes the web UI part to $2 from the UI in $1.
 write_ui() {
-	(cd "$1" && pnpm licenses list --prod --json) >"$tmp/prod.json"
-	(cd "$1" && pnpm licenses list --dev --json) >"$tmp/dev.json"
+	list_licenses "$1" --prod "$tmp/prod.json"
+	list_licenses "$1" --dev "$tmp/dev.json"
 	# One line per package: name, version, license and directory.
 	jq -n -r --slurpfile prod "$tmp/prod.json" --slurpfile dev "$tmp/dev.json" --arg build "$UI_BUILD" '
 		($build | split(" ")) as $names
