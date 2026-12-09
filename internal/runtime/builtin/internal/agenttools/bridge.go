@@ -250,7 +250,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	b.mu.Lock()
 	if b.closed.Load() {
 		b.mu.Unlock()
-		return errorResult("the tool bridge is closed"), nil
+		return b.errorResult("the tool bridge is closed"), nil
 	}
 	b.calls.Add(1)
 	b.attempted++
@@ -260,13 +260,13 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 
 	name := req.Params.Name
 	if over {
-		return errorResult(fmt.Sprintf("tool call refused: the attempt reached the limit of %d tool calls", defaultMaxToolCalls)), nil
+		return b.errorResult(fmt.Sprintf("tool call refused: the attempt reached the limit of %d tool calls", defaultMaxToolCalls)), nil
 	}
 	if _, ok := b.known[name]; !ok {
-		return errorResult(fmt.Sprintf("tool %q not found", name)), nil
+		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
 	if b.holdsSecret(req.Params.Arguments) {
-		return errorResult("tool call refused: the arguments hold the secret of the tool bridge"), nil
+		return b.errorResult("tool call refused: the arguments hold the secret of the tool bridge"), nil
 	}
 
 	select {
@@ -274,7 +274,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-b.ctx.Done():
-		return errorResult("the tool bridge is closed"), nil
+		return b.errorResult("the tool bridge is closed"), nil
 	}
 	defer func() { <-b.sem }()
 
@@ -314,9 +314,11 @@ func (b *Bridge) holdsSecret(arguments json.RawMessage) bool {
 	return strings.Contains(buildParamString(args), b.secret)
 }
 
-func errorResult(text string) *mcpsdk.CallToolResult {
+// errorResult returns a result with isError true and text, cut at the result
+// limit.
+func (b *Bridge) errorResult(text string) *mcpsdk.CallToolResult {
 	return &mcpsdk.CallToolResult{
-		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: text}},
+		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: truncateToolText(text, b.executor.resultMaxBytes)}},
 		IsError: true,
 	}
 }

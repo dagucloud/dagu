@@ -273,13 +273,23 @@ func checkUntrustedExecutor(ctx context.Context, node *Node, cmd executor.Execut
 // path in the work directory of the run cannot pass a symbolic link, which an
 // untrusted step could have made to a file of the worker (Spec 103). In a
 // child run that an untrusted step started, the same holds for the work
-// directory of the run of that step.
+// directory of the run of that step, which holds the work directory of the
+// child run. No untrusted step of such a child run gets the restricted user,
+// so only that step can have made a link.
 func OpenStepFile(ctx context.Context, path string, flags int, perm os.FileMode) (*os.File, error) {
-	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.HasUntrustedStep {
-		return untrusted.OpenWorkFile(rCtx.RunWorkDir, path, flags, perm)
-	}
 	if workDir, ok := untrusted.ParentWorkDir(ctx); ok {
 		return untrusted.OpenWorkFile(workDir, path, flags, perm)
 	}
+	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.HasUntrustedStep {
+		return untrusted.OpenWorkFile(rCtx.RunWorkDir, path, flags, perm)
+	}
 	return os.OpenFile(path, flags, perm) // #nosec G304 -- the path comes from the workflow.
+}
+
+// guardedStepFiles reports whether the step files of ctx open through
+// OpenStepFile: in a run with an untrusted step, and in a child run that an
+// untrusted step started.
+func guardedStepFiles(ctx context.Context) bool {
+	_, childOfUntrusted := untrusted.ParentWorkDir(ctx)
+	return untrustedRun(ctx) || childOfUntrusted
 }
