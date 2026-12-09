@@ -260,7 +260,6 @@ func TestAgentRunClaudeLingeringOutput(t *testing.T) {
 	t.Parallel()
 	run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."}, nil)
 	require.NoError(t, os.WriteFile(filepath.Join(run.out, "linger"), nil, 0o600))
-	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(run.out, "linger.done"), nil, 0o600) })
 	_, done := run.start(t, run.ctx)
 	run.finish(t, `{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
 	require.NoError(t, <-done)
