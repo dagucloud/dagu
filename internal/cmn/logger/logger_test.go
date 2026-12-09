@@ -458,9 +458,14 @@ func TestLogger_WithMasking(t *testing.T) {
 		if debug {
 			opts = append(opts, WithDebug())
 		}
+		hide := func(secret string) func(string) string {
+			return func(s string) string { return strings.ReplaceAll(s, secret, "*******") }
+		}
 		ctx := WithLogger(context.Background(), NewLogger(opts...))
-		ctx = WithMasking(ctx, func(s string) string { return strings.ReplaceAll(s, "s3cret", "*******") })
+		ctx = WithMasking(ctx, hide("s3cret"))
 		ctx = WithValues(ctx, slog.String("step", "use s3cret"))
+		// A run nested in another masks the secrets of both.
+		ctx = WithMasking(ctx, hide("t0ken"))
 
 		Info(ctx, "connect with s3cret",
 			slog.Any("err", errors.New("dial s3cret")),
@@ -468,12 +473,12 @@ func TestLogger_WithMasking(t *testing.T) {
 			slog.Any("payload", []byte("body s3cret")),
 			slog.Int("retry", 1),
 		)
-		FromContext(ctx).Write("raw s3cret")
+		FromContext(ctx).Write("raw s3cret t0ken")
 
-		if strings.Contains(output.String(), "s3cret") {
-			t.Errorf("debug=%v: log holds the secret: %s", debug, output.String())
+		if strings.Contains(output.String(), "s3cret") || strings.Contains(output.String(), "t0ken") {
+			t.Errorf("debug=%v: log holds a secret: %s", debug, output.String())
 		}
-		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "body *******", "retry=1", "raw *******"} {
+		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "body *******", "retry=1", "raw ******* *******"} {
 			if !strings.Contains(output.String(), want) {
 				t.Errorf("debug=%v: log is missing %q: %s", debug, want, output.String())
 			}

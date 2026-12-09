@@ -26,12 +26,18 @@ func masked(l Logger, mask func(string) string) Logger {
 	if !ok {
 		return &maskingLogger{logger: l, mask: mask}
 	}
+	// Records pass through the handlers of every layer. Write bypasses
+	// them, so it applies the mask of every layer itself.
+	writeMask := mask
+	if inner := app.mask; inner != nil {
+		writeMask = func(text string) string { return inner(mask(text)) }
+	}
 	return &appLogger{
 		logger:         slog.New(&maskingHandler{handler: app.logger.Handler(), mask: mask}),
 		guardedHandler: app.guardedHandler,
 		quiet:          app.quiet,
 		debug:          app.debug,
-		mask:           mask,
+		mask:           writeMask,
 	}
 }
 
