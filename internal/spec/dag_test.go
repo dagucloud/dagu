@@ -4115,6 +4115,12 @@ func TestResolveQueue(t *testing.T) {
 				want: "nightly batch",
 			},
 			{
+				// An unknown $NAME stays as written, as in worker_selector.
+				name: "UnknownDollarNameStaysAsWritten",
+				yaml: "queue: \"team$DAGU_TEST_UNSET_QUEUE_PART\"\n",
+				want: "team$DAGU_TEST_UNSET_QUEUE_PART",
+			},
+			{
 				name:    "StaticQueueRejectsPathSeparator",
 				yaml:    "queue: team/a\n",
 				wantErr: ir.ErrQueueNameInvalidChars,

@@ -1020,14 +1020,8 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
-	switch {
-	case resolved == "":
-		err = errors.New("queue resolved to an empty value")
-	case cmnvalue.HasAnyReference(resolved):
-		err = ir.ErrQueueNameUnresolved
-	}
-	if err != nil {
-		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+	if resolved == "" {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
 		return
 	}
 	s.setQueue(raw, resolved)
