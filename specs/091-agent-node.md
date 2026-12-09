@@ -395,7 +395,8 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
 - Each name in `required` is in `properties`.
 - No property is named `tool_calls`.
 - Each top-level property has a name that an output reference can name: a letter, then letters,
-  digits or `_`. The top level has no `patternProperties`.
+  digits or `_`. The top level has no `patternProperties`, `$ref`, `$dynamicRef` or
+  `$recursiveRef`.
 - The step has no other form of named outputs that would replace a property: no `stdout.outputs`,
   no object form of `output`, and no entry of `outputs` named as a property.
 - The schema uses the keywords of JSON Schema draft 07 or draft 2020-12, such as `definitions` or
@@ -410,10 +411,14 @@ reads JSON from the free text field `result`.
 **Validation.** Dagu validates the value against the schema. An unknown field or a duplicate field
 is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
 an integer with all its digits; an integer outside the 64-bit range is a `schema_mismatch`, because
-it cannot be checked exactly. A number with a fraction is checked and published as the nearest
-64-bit float. Text that is not valid UTF-8 is `invalid_json`. Dagu masks the secrets of the run in
-each decoded key and string before the check. A result above `max_output_size` fails with the
-reason `stdout` before Dagu decodes it.
+it cannot be checked exactly. Dagu publishes each number in the form that it checked: an integer in
+plain digits, a number with a fraction as the nearest 64-bit float. Text that is not valid UTF-8 is
+`invalid_json`. Dagu masks the secrets of the run in each decoded key and string before the check,
+and an error quotes no key of a duplicate field and no masked text. A result whose line still holds
+a secret, such as in a number, fails with the reason `stdout`, and so does a result above
+`max_output_size`, or whose line with its line end or whose outputs with `tool_calls` are above it,
+before Dagu writes it. The schema argument holds no secret of the run in any spelling, or the step
+fails before its CLI starts.
 
 | Reason | Case |
 | --- | --- |

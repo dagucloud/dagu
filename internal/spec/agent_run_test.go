@@ -336,6 +336,7 @@ func TestAgentRunOutputSchemaMustBeClosed(t *testing.T) {
 		{"tool_calls property", "type: object\n      additionalProperties: false\n      properties: { tool_calls: { type: array } }", "tool_calls"},
 		// A later step reads each property by name, and only by name.
 		{"name not addressable", "type: object\n      additionalProperties: false\n      properties: { release-id: { type: string } }", `property "release-id" must match`},
+		{"top-level $ref", "type: object\n      additionalProperties: false\n      properties: { verdict: { type: string } }\n      $ref: \"#/definitions/other\"\n      definitions: { other: { type: object, additionalProperties: false, properties: { tool_calls: { type: array } } } }", "$ref at the top level"},
 		{"top-level patternProperties", "type: object\n      additionalProperties: false\n      properties: {}\n      patternProperties: { \"^t\": { type: array } }", "patternProperties"},
 		{"not an object", "type: string", "type: object"},
 		// A schema with no type but a keyword of objects describes an object.

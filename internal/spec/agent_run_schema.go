@@ -19,7 +19,8 @@ const maxAgentSchemaBytes = 100000
 // The rules are: type object with properties, additionalProperties false in
 // each object schema, each name of required in properties, no property named
 // tool_calls at the top level, each top-level property named as an output,
-// no patternProperties at the top level, and at most maxAgentSchemaBytes bytes.
+// no patternProperties or reference at the top level, and at most
+// maxAgentSchemaBytes bytes.
 func validateAgentOutputSchema(schema map[string]any) error {
 	data, err := json.Marshal(schema)
 	if err != nil {
@@ -46,8 +47,12 @@ func validateAgentOutputSchema(schema map[string]any) error {
 				name, declaredOutputNamePattern)
 		}
 	}
-	if _, ok := schema["patternProperties"]; ok {
-		return fmt.Errorf("output_schema must not have patternProperties at the top level; each output is a named property")
+	// A pattern names no output, and a reference makes another schema the
+	// top level, which draft 07 reads in place of these properties.
+	for _, keyword := range []string{"patternProperties", "$ref", "$dynamicRef", "$recursiveRef"} {
+		if _, ok := schema[keyword]; ok {
+			return fmt.Errorf("output_schema must not have %s at the top level; each output is a named property of the top level", keyword)
+		}
 	}
 	if err := validateClosedSchemaNode(schema, "output_schema"); err != nil {
 		return err
