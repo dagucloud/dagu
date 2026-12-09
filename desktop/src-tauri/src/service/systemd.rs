@@ -545,9 +545,12 @@ fn remove_with(places: &Places, manager: &dyn Manager) -> Result<(), String> {
         manager.systemctl(&["daemon-reload"])?;
     }
     // The service of the package, when it owns the service, still needs
-    // lingering.
-    if !manager.enabled(PACKAGE_UNIT) {
-        unlinger(manager, &settings_file(&places.desktop))?;
+    // lingering. Lingering left on keeps only an idle user manager, so a
+    // failure does not fail the removal, whose files are gone already.
+    if !manager.enabled(PACKAGE_UNIT)
+        && let Err(err) = unlinger(manager, &settings_file(&places.desktop))
+    {
+        eprintln!("Dagu Desktop: cannot turn off lingering: {err}");
     }
     Ok(())
 }
