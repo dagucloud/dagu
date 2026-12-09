@@ -6,12 +6,14 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -80,9 +82,10 @@ func TestWarnMigratedWithProjectsOff(t *testing.T) {
 }
 
 // In desktop mode, a process other than the desktop service refuses state
-// that needs a migration and migrates nothing.
+// that needs a migration and migrates nothing. It replaces the runtime
+// folder check, so it does not run in parallel.
 func TestDesktopCLIDoesNotMigrate(t *testing.T) {
-	t.Parallel()
+	useRuntimeFolderCheck(t, func(desktop.ProfileID) error { return nil })
 	cfg := v2StopperConfig(t)
 	cfg.Desktop = &config.DesktopMode{}
 
@@ -91,6 +94,32 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	require.EqualError(t, err, "The data in "+cfg.Paths.DataDir+
 		" needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.")
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
+}
+
+// Dagu Desktop runs no profile whose runtime folder it cannot use, such as
+// one whose socket path is longer than the OS allows, so a process in
+// desktop mode migrates that profile's state as other processes do. It
+// replaces the runtime folder check, so it does not run in parallel.
+func TestDesktopCLIMigratesWhereDesktopCannotRun(t *testing.T) {
+	useRuntimeFolderCheck(t, func(desktop.ProfileID) error {
+		return &desktop.UnusableRuntimeFolderError{Path: "/run", Err: errors.New("the socket path is too long")}
+	})
+	cfg := v2StopperConfig(t)
+	cfg.Desktop = &config.DesktopMode{}
+
+	require.NoError(t, migrateState(context.Background(), "status", commandScopeContextAware, cfg, migrationServer{}))
+
+	done, err := migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Done()
+	require.NoError(t, err)
+	assert.True(t, done)
+}
+
+// useRuntimeFolderCheck makes check the runtime folder check until the test
+// ends.
+func useRuntimeFolderCheck(t *testing.T, check func(desktop.ProfileID) error) {
+	t.Helper()
+	checkRuntimeFolder = check
+	t.Cleanup(func() { checkRuntimeFolder = desktop.CheckRuntimeFolder })
 }
 
 // A command group run without a subcommand, or with --help, only prints its
