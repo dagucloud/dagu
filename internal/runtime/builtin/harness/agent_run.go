@@ -143,7 +143,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		prompt: prompt, model: model, effort: run.Effort, system: system,
 		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations,
 	}.args()
-	tail, exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
 	if err != nil {
 		return err
 	}
@@ -169,7 +169,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, which names what the author must change.
-	cause := conn.failed(formatProcessFailure(errors.New(outcome.detail), tail, ""))
+	cause := conn.failed(formatProcessFailure(errors.New(outcome.detail), a.stderrTail.Tail(), ""))
 	reason := outcome.reason
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
 		reason = string(failure.Reason)
@@ -185,35 +185,35 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 }
 
 // runCLI runs claude with args on the relay of conn, with its stdout in
-// spool. It returns the tail of the CLI's stderr, the exit code and the
-// error of the process, or err when the CLI did not start. The step's
-// timeout or cancel stops the CLI with the exit code 124.
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, conn *modelConnection) (tail string, exitCode int, waitErr, err error) {
+// spool, and keeps the tail of its stderr in stderrTail. It returns the
+// exit code and the error of the process, or err when the CLI did not
+// start. The step's timeout or cancel stops the CLI with the exit code 124.
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
 	if a.stopRequested {
 		a.mu.Unlock()
-		return "", 0, nil, context.Canceled
+		return 0, nil, context.Canceled
 	}
 	tw := executor.NewTailWriterWithEncoding(conn.stepLog, 0, runtime.GetEnv(ctx).LogEncodingCharset)
 	a.stderrTail = tw
 	cmd, err := a.invocationCommand(ctx, cfg, args, nil, spool, tw)
 	if err != nil {
 		a.mu.Unlock()
-		return "", 0, nil, err
+		return 0, nil, err
 	}
 	cmd.Env = conn.environ(cmd.Env)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
 			a.mu.Unlock()
-			return "", 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
+			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
 		}
 	}
 	process, err := untrusted.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		a.mu.Unlock()
-		return "", 0, nil, formatProcessFailure(err, tw.Tail(), "")
+		return 0, nil, formatProcessFailure(err, tw.Tail(), "")
 	}
 	a.process = process
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
@@ -230,9 +230,9 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 	case <-ctx.Done():
 		_ = a.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
 		<-waitDone
-		return tw.Tail(), 124, ctx.Err(), nil
+		return 124, ctx.Err(), nil
 	case waitErr := <-waitDone:
-		return tw.Tail(), exitCodeFromError(waitErr), waitErr, nil
+		return exitCodeFromError(waitErr), waitErr, nil
 	}
 }
 
