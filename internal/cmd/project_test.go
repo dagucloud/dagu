@@ -625,6 +625,57 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 	assert.Empty(t, readOut(t, cleanup))
 }
 
+// TestStartGivesStepsTheProjectWiki proves Spec 102 "Steps": a step gets
+// DAG_WIKI_DIR in the wiki of its run's project. A project that migration
+// made from a workspace has its wiki in the workspace's folder of the
+// default wiki directory until its own wiki directory exists. It sets the
+// environment, so it does not run in parallel.
+func TestStartGivesStepsTheProjectWiki(t *testing.T) {
+	t.Setenv(runenv.EnvKeyProject, "")
+	h := newProjectsHome(t, true)
+	out := t.TempDir()
+	writeDAG := func(rel, header string) (path, record string) {
+		name := strings.TrimSuffix(filepath.Base(rel), ".yaml")
+		record = filepath.Join(out, name)
+		target := filepath.ToSlash(record)
+		run := test.ForOS(
+			"printf '%s' \"$"+runenv.EnvKeyDAGWikiDir+"\" > '"+target+"'",
+			"Set-Content -NoNewline -LiteralPath '"+target+"' -Value ([string]$env:"+runenv.EnvKeyDAGWikiDir+")",
+		)
+		path = filepath.Join(h.dags, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(header+"steps:\n  - run: "+strconv.Quote(run)+"\n"), 0o600))
+		return path, record
+	}
+	wikiDirOf := func(t *testing.T, record string, args ...string) string {
+		t.Helper()
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start"}, args...)...)
+		require.NoError(t, err, stderr)
+		data, err := os.ReadFile(record)
+		require.NoError(t, err)
+		return string(data)
+	}
+	_, forecast := writeDAG("projects/weather/forecast.yaml", "")
+	_, cleanup := writeDAG("cleanup.yaml", "")
+	// Migration leaves the workspace's files in place, with their labels.
+	invoicesFile, invoices := writeDAG("invoices.yaml", "labels: [workspace=billing]\n")
+	real, err := filepath.EvalSymlinks(invoicesFile)
+	require.NoError(t, err)
+	_, err = projectregistry.New(filepath.Join(h.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{real}})
+	require.NoError(t, err)
+	defaults, err := NewContext(h.command(t, "status", ""), nil)
+	require.NoError(t, err)
+	wiki := defaults.Config.Paths.WikiDir
+	projects := defaults.Config.Paths.ProjectsDir
+
+	assert.Equal(t, filepath.Join(projects, "weather", "wiki", "forecast"), wikiDirOf(t, forecast, "--project", "weather", "forecast"))
+	assert.Equal(t, filepath.Join(wiki, "cleanup"), wikiDirOf(t, cleanup, "cleanup"))
+	assert.Equal(t, filepath.Join(wiki, "billing", "invoices"), wikiDirOf(t, invoices, "--project", "billing", invoicesFile))
+	require.NoError(t, os.MkdirAll(filepath.Join(projects, "billing", "wiki"), 0o750))
+	assert.Equal(t, filepath.Join(projects, "billing", "wiki", "invoices"), wikiDirOf(t, invoices, "--project", "billing", invoicesFile))
+}
+
 // A run sent to a worker carries the project the command addresses, so the
 // coordinator records it there, and that project's base config alone. The
 // default project's runs carry no project, as they did before projects.
