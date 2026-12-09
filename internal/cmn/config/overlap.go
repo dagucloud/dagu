@@ -78,9 +78,8 @@ func (c *Config) CheckProjectPaths() error {
 // that is, contains, or lies inside a state root, or that is another DAG
 // root.
 func (c *Config) PathOverlaps() []string {
-	overlaps := c.pathOverlaps()
-	descs := make([]string, 0, len(overlaps))
-	for _, o := range overlaps {
+	var descs []string
+	for _, o := range c.pathOverlaps() {
 		descs = append(descs, o.desc)
 	}
 	return descs
