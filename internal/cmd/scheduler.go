@@ -292,7 +292,7 @@ func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, ba
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
-		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
+		filedag.SkipRoots(ctx.Config.DiscoverySkipRootsFor(dagsDir)),
 	}, extra...)
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))

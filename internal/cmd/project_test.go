@@ -652,3 +652,49 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 	assert.FileExists(t, shared)
 	assert.FileExists(t, filepath.Join(h.dags, "projects", "weather", "forecast.yaml"))
 }
+
+// A project's a2a folder holds the publishing files its Git sync writes, so
+// validating the project's directory does not read them as DAGs.
+func TestProjectValidateSkipsPublishingFolder(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+	f, err := os.OpenFile(h.config, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = f.WriteString("dag_discovery:\n  recursive: true\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	weather := filepath.Join(h.dags, "projects", "weather")
+	require.NoError(t, os.MkdirAll(filepath.Join(weather, "a2a"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(weather, "forecast.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(weather, "a2a", "agent.yaml"), []byte("dag: forecast\n"), 0o600))
+
+	// A child that links to a library DAG does not change who owns the
+	// directory.
+	if err := os.Symlink(h.file(t, "library/shared.yaml"), filepath.Join(weather, "x.yaml")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	for _, args := range [][]string{{"validate", "--project=weather", weather}, {"validate", weather}} {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, args...)
+		require.NoError(t, err, stderr)
+		assert.NotContains(t, stderr, "agent.yaml")
+	}
+}
+
+// Publishing files in paths.a2a_dir name DAGs of the default project, so
+// validating them for another project still resolves there.
+func TestProjectValidatePublishingResolvesDefaultDAGs(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t)
+	write := func(rel, content string) string {
+		path := filepath.Join(h.dags, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	write("work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
+	write("projects/weather/work.yaml", "steps:\n  - run: echo ok\n")
+	agent := write("a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
+
+	_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=weather", agent)
+	require.NoError(t, err, stderr)
+}

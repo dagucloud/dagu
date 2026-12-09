@@ -2507,6 +2507,8 @@ export const baseEnglish = {
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
   'Supporting files': 'Supporting files',
+  'A2A publishing file': 'A2A publishing file',
+  'A2A publishing files': 'A2A publishing files',
   synced: 'synced',
   viewer: 'viewer',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':

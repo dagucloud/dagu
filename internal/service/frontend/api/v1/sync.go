@@ -842,7 +842,7 @@ func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension st
 			return itemID + fileExtension
 		}
 		return itemID + ".md"
-	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar:
+	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing:
 	}
 	if strings.EqualFold(fileExtension, ".yml") {
 		return itemID + ".yml"
@@ -901,6 +901,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindDoc
 	case gitsync.SyncItemKindCalendar:
 		return api.SyncItemKindCalendar
+	case gitsync.SyncItemKindA2APublishing:
+		return api.SyncItemKindA2aPublishing
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag

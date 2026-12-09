@@ -227,18 +227,29 @@ func (c *Config) ProjectBaseConfig(name string) (string, error) {
 	return filepath.Join(paths.DAGsDir, projectBaseConfigFileName), nil
 }
 
-// DiscoverySkipRoots returns paths.dags_dir, paths.projects_dir, and
-// paths.alt_dags_dir. DAG discovery skips each of them that it finds below
-// the directory it scans, so each DAG file belongs to one project or to the
-// library.
+// DiscoverySkipRoots returns the directories that DAG discovery skips when it
+// finds them below the directory it scans: paths.dags_dir, paths.projects_dir,
+// and paths.alt_dags_dir, so each DAG file belongs to one project or to the
+// library, and paths.a2a_dir, which holds publishing files rather than DAGs.
 func (c *Config) DiscoverySkipRoots() []string {
 	var roots []string
-	for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir} {
+	for _, dir := range []string{c.Paths.DAGsDir, c.Paths.ProjectsDir, c.Paths.AltDAGsDir, c.Paths.A2ADir} {
 		if dir != "" {
 			roots = append(roots, dir)
 		}
 	}
 	return roots
+}
+
+// DiscoverySkipRootsFor returns DiscoverySkipRoots for a scan of dagsDir. A
+// project's DAG directory is not paths.dags_dir, and its Git sync writes
+// publishing files to <dir>/a2a, so that folder is skipped too.
+func (c *Config) DiscoverySkipRootsFor(dagsDir string) []string {
+	roots := c.DiscoverySkipRoots()
+	if dagsDir == "" || filepath.Clean(dagsDir) == filepath.Clean(c.Paths.DAGsDir) {
+		return roots
+	}
+	return append(roots, filepath.Join(dagsDir, "a2a"))
 }
 
 // ProjectWarnings returns the warnings that a process serving projects logs

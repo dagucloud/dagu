@@ -16,7 +16,9 @@ use rfd::MessageButtons;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
 
-use super::{login, poll_now, restart, save, tell};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::login;
+use super::{poll_now, restart, save, tell};
 use crate::service::credentials::{BROWSER_PASSWORD, Credentials, Keychain, Store};
 use crate::service::settings::{self, Settings};
 #[cfg(target_os = "linux")]
@@ -63,7 +65,6 @@ const CANCEL: &str = "Cancel";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct View {
-    open_at_login: bool,
     port: Option<u16>,
     /// The address a browser opens, while TCP listens.
     url: Option<String>,
@@ -86,24 +87,20 @@ pub(crate) struct View {
 
 /// Shows the Settings window, and opens it when it is not open.
 pub(super) fn open(app: &AppHandle) {
-    super::window_opening(app);
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        return;
-    }
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-        .title(TITLE)
-        .inner_size(SIZE.0, SIZE.1)
-        .resizable(false)
-        .center()
-        .devtools(cfg!(debug_assertions))
-        // The page loads nothing but its own files.
-        .on_navigation(is_page);
-    #[cfg(windows)]
-    let builder = window::shared_settings(builder);
-    if let Err(err) = builder.build() {
+    let shown = window::present(app.get_webview_window(LABEL), || {
+        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
+            .title(TITLE)
+            .inner_size(SIZE.0, SIZE.1)
+            .resizable(false)
+            .center()
+            .devtools(cfg!(debug_assertions))
+            // The page loads nothing but its own files.
+            .on_navigation(is_page);
+        #[cfg(windows)]
+        let builder = window::shared_settings(builder);
+        builder.build()
+    });
+    if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open Settings: {err}");
     }
 }
@@ -151,13 +148,6 @@ pub(crate) async fn save_coordinator(app: AppHandle, enabled: bool) -> Result<()
     restart()?;
     poll_now(&app);
     Ok(())
-}
-
-/// Saves whether the app starts at login, and makes it so.
-#[tauri::command]
-pub(crate) async fn save_open_at_login(enabled: bool) -> Result<(), String> {
-    save(|settings| settings::set_open_at_login(settings, enabled))?;
-    login::apply(enabled).map_err(|err| format!("Cannot change the login item: {err}"))
 }
 
 /// Shows the peer token in a native dialog.
@@ -311,7 +301,6 @@ fn view(settings: &Settings, url: Option<String>, coordinator_address: Option<St
         .map(|data| in_folder(Path::new(data), &PEER_CA_FILE))
         .filter(|ca| ca.is_file());
     View {
-        open_at_login: settings.open_at_login.unwrap_or(true),
         port: settings.port,
         url,
         coordinator: settings.coordinator.enabled,
@@ -403,7 +392,6 @@ mod tests {
 
         assert_eq!(page["coordinatorAddress"], "127.0.0.1:50055");
         assert_eq!(page["port"], 8080);
-        assert_eq!(page["openAtLogin"], true);
         let ca = coordinator.join("peer-ca.crt");
         assert_eq!(page["caFile"], ca.to_str().unwrap());
         assert!(!page.to_string().contains("generated-1"));
