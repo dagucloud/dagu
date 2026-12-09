@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
@@ -165,14 +166,16 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		pauses,
 	)
 	server, err := frontend.NewServer(frontend.ServerConfig{
-		Context:              srv.Context,
-		Config:               srv.Config,
-		DAGRepository:        srv.DAGRepository,
-		DAGRunRepository:     srv.DAGRunRepository,
-		ArtifactRepository:   srv.ArtifactRepository,
-		ProcRepository:       srv.ProcRepository,
-		QueueStore:           srv.QueueStore,
-		DAGRunManager:        srv.DAGRunMgr,
+		Context:            srv.Context,
+		Config:             srv.Config,
+		DAGRepository:      srv.DAGRepository,
+		DAGRunRepository:   srv.DAGRunRepository,
+		ArtifactRepository: srv.ArtifactRepository,
+		ProcRepository:     srv.ProcRepository,
+		QueueStore:         srv.QueueStore,
+		// The server's API serves the default project, as a dagu server's
+		// does.
+		DAGRunManager:        runtimepkg.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtimepkg.WithManagerProject(project.DefaultName)),
 		CoordinatorClient:    cc,
 		ServiceRegistry:      srv.ServiceRegistry,
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,
