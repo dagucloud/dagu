@@ -229,6 +229,16 @@ jobs:
           ' "$config"
           echo "RELEASE_CONFIG=$config" >> "$GITHUB_ENV"
 
+      # The AppImage carries libraries that linuxdeploy copies from the
+      # runner. A first, unsigned bundle shows which, so that the notices
+      # that the release bundle carries cover them.
+      - name: Add the AppImage libraries to the notices
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          pnpm exec tauri build --ci --target "$TARGET" -- --locked
+          sh packaging/linux/appimage-notices.sh "src-tauri/target/$TARGET/release/bundle/appimage/Dagu Desktop.AppDir"
+
       # On macOS, service-bundle.sh signs dagu and the service bundle; Tauri
       # signs the app, notarizes and staples it, and signs the DMG. With the
       # updater key, Tauri signs each updater payload with it, bound to the

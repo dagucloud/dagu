@@ -206,6 +206,18 @@ jobs:
         working-directory: desktop/src-tauri
         run: cargo test --locked
 
+      # The AppImage carries libraries that linuxdeploy copies from the
+      # runner. A first bundle shows which, so that the notices that the
+      # next one carries cover them.
+      - name: Add the AppImage libraries to the notices
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          pnpm exec tauri build --ci --target "$TARGET" -- --locked
+          sh packaging/linux/appimage-notices.sh "src-tauri/target/$TARGET/release/bundle/appimage/Dagu Desktop.AppDir"
+
       - name: Bundle
         working-directory: desktop
         env:

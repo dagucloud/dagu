@@ -6,12 +6,17 @@
 # Settings opens: the GPL that Dagu Desktop and dagu are under, then the
 # licenses of the Rust crates and standard library that the app links, of
 # its Lucide menu icons, and of the Go modules and standard library of the
-# dagu that it ships, as ../cmd builds for this system. A crate or module under a license that about.toml or GO_ACCEPTED
-# does not accept fails it, so that none ships unnoticed. Runs from
-# desktop/ with cargo-about on PATH; tauri.macos.conf.json,
-# tauri.linux.conf.json and packaging/linux/nfpm.yaml put the file into the
-# bundles.
+# dagu that it ships. A crate or module under a license that about.toml or
+# GO_ACCEPTED does not accept fails it, so that none ships unnoticed, and so
+# does a dagu that embeds other Go modules than ../cmd builds here, which
+# the notices would not describe. Runs from desktop/ with cargo-about on
+# PATH; tauri.macos.conf.json, tauri.linux.conf.json and
+# packaging/linux/nfpm.yaml put the file into the bundles.
+#
+#   DAGU_BINARY  the dagu to ship, built for this system
 set -eu
+
+: "${DAGU_BINARY:?Set DAGU_BINARY to the dagu executable to ship}"
 
 GO_LICENSES=github.com/google/go-licenses/v2@v2.0.1
 # The licenses that the Go modules may use, as go-licenses names them
@@ -63,6 +68,14 @@ cut -d ' ' -f 3 "$tmp/libraries" >"$tmp/printed"
 (cd .. && CGO_ENABLED=0 go list -deps \
 	-f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' ./cmd) >"$tmp/packages"
 sort -u "$tmp/packages" >"$tmp/modules"
+go version -m "$DAGU_BINARY" >"$tmp/buildinfo"
+awk '$1 == "dep" { print $2, $3 }' "$tmp/buildinfo" | sort >"$tmp/shipped"
+cut -d ' ' -f 1,2 "$tmp/modules" | sort >"$tmp/built"
+if ! cmp -s "$tmp/built" "$tmp/shipped"; then
+	echo "generate.sh: $DAGU_BINARY embeds other Go modules than ../cmd builds:" >&2
+	diff "$tmp/built" "$tmp/shipped" >&2 || true
+	exit 1
+fi
 # go-licenses ignores every package whose path starts with an ignored one,
 # so each module that it ignored must be one of those checked.
 awk '
@@ -116,12 +129,14 @@ EOF
 	while read -r path version license; do
 		entry "$path $version" "$license"
 	done <"$tmp/libraries"
-	# A module may keep more licenses and a NOTICE file, which Apache-2.0
-	# asks to pass on, beside the license file that go-licenses read.
+	# A module may keep more licenses, copyright notices, and a NOTICE file,
+	# which Apache-2.0 asks to pass on, beside the license file that
+	# go-licenses read.
 	while read -r path version dir; do
 		for file in "$dir"/*; do
 			case ${file##*/} in
-			[Ll][Ii][Cc][Ee][Nn][CcSs][Ee]* | [Cc][Oo][Pp][Yy][Ii][Nn][Gg]* | [Nn][Oo][Tt][Ii][Cc][Ee]*) ;;
+			[Ll][Ii][Cc][Ee][Nn][CcSs][Ee]* | [Cc][Oo][Pp][Yy][Ii][Nn][Gg]* | \
+				[Cc][Oo][Pp][Yy][Rr][Ii][Gg][Hh][Tt]* | [Nn][Oo][Tt][Ii][Cc][Ee]*) ;;
 			*) continue ;;
 			esac
 			if [ -f "$file" ] && ! grep -qxF "$file" "$tmp/printed"; then
