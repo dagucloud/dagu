@@ -2885,6 +2885,22 @@ queues:
 	}
 }
 
+// A coordinator started first migrates v2 state, which keeps the runs
+// queued in each configured queue where the scheduler reads them.
+func TestLoad_CoordinatorQueueConfig(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+queues:
+  config:
+    - name: batch
+      max_active_runs: 2
+`), 0o600))
+
+	cfg := testLoad(t, WithConfigFile(configFile), WithService(ServiceCoordinator))
+	assert.True(t, cfg.Queues.Enabled)
+	assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
+}
+
 func TestLoad_MetricsAccess(t *testing.T) {
 	t.Run("MetricsAccessPublic", func(t *testing.T) {
 		cfg := loadFromYAML(t, `
