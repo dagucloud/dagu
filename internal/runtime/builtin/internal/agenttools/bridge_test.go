@@ -359,20 +359,16 @@ func TestBridgeCloseDrainsBesideTheChildStop(t *testing.T) {
 	runs := &childRuns{hold: make(chan struct{}), stubborn: true, cancelHold: make(chan struct{})}
 	bridge := startTestBridge(t, runs)
 	ctx, session := connect(t, bridge)
-	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
 	go func() { _, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"}) }()
 	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
 
 	closed := make(chan error, 1)
 	go func() { closed <- bridge.Close() }()
-	require.Eventually(t, func() bool {
-		listener, err := net.Listen("tcp", address)
-		if err != nil {
-			return false
-		}
-		_ = listener.Close()
-		return true
-	}, 10*time.Second, 10*time.Millisecond, "the listener stops while the child stop waits")
+	select {
+	case <-bridge.served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listener did not stop while the child stop waited")
+	}
 	select {
 	case <-closed:
 		t.Fatal("Close returned before the child stop ended")
@@ -473,7 +469,6 @@ func TestBridgeClose(t *testing.T) {
 	runs := &childRuns{hold: make(chan struct{})}
 	bridge := startTestBridge(t, runs)
 	ctx, session := connect(t, bridge)
-	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
 
 	done := make(chan struct{})
 	go func() {
@@ -497,10 +492,7 @@ func TestBridgeClose(t *testing.T) {
 		t.Fatal("the open call did not end")
 	}
 	require.NoError(t, bridge.Close(), "Close can run twice")
-
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+	requireStoppedServing(t, bridge)
 }
 
 // Close answers 401 to a request that has the secret and still sends its
@@ -525,10 +517,19 @@ func TestBridgeCloseAnswersAnOpenRequest(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	requireStoppedServing(t, bridge)
+}
 
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+// requireStoppedServing checks that the bridge no longer serves: its Serve
+// returns only once its listener is closed. A test does not bind the
+// released port instead, which a parallel test can take.
+func requireStoppedServing(t *testing.T, b *Bridge) {
+	t.Helper()
+	select {
+	case <-b.served:
+	default:
+		t.Fatal("the listener of the bridge remains")
+	}
 }
 
 func activeConns(b *Bridge) int {

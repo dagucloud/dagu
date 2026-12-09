@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -248,10 +247,7 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(stream), secret)
 	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
-	address := strings.TrimSuffix(strings.TrimPrefix(server.URL, "http://"), "/mcp")
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+	requireBridgeClosed(t, server.URL, secret)
 }
 
 // requireBridgeClosed checks that no MCP server answers at url with secret.
