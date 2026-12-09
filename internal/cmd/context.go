@@ -475,8 +475,11 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		})
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
-	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
-		projectManagerOptions(cfg, addressed)...)
+	managerOpts, err := projectManagerOptions(cfg, addressed)
+	if err != nil {
+		return nil, err
+	}
+	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg, managerOpts...)
 
 	// Initialize license manager for server commands
 	var licMgr *license.Manager

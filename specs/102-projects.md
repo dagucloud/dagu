@@ -543,8 +543,15 @@ Rules:
 - Every step that runs on the server runs with `DAGU_PROJECT` set to the name
   of its run's project. A `dagu` command in the step addresses that project
   from any working directory.
+- Every step that runs on the server gets `DAG_WIKI_DIR` set to the folder
+  named after its DAG in its run's project's wiki: `wiki/` in the
+  project's DAG directory, or for a project that migration made, `<wiki>/X/`
+  until that `wiki/` exists (see
+  [Wiki of Migrated Projects](#wiki-of-migrated-projects)). A step of the
+  default project gets the folder v2 gave it.
 - A step on a worker does not get `DAGU_PROJECT`. Its `dagu` commands read
-  the worker's own Dagu home.
+  the worker's own Dagu home, and its `DAG_WIKI_DIR` is under the worker's
+  own wiki directory.
 
 #### API
 
