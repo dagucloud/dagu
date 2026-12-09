@@ -63,8 +63,8 @@ the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-c
 (#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
 the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent, and a
 call with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
-is not a command step that runs on this host or has `approval`, if the DAG has `type: agent`, or if
-the child run would go to a worker. A child run of a call runs the definition and the base config
+is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
+shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
 Not implemented: the key `max_tool_calls`, the check at start and the record of the tool bridge; the

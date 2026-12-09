@@ -744,3 +744,24 @@ func (s *localDAGRunStore) FindSubAttempt(_ context.Context, root ir.DAGRunRef, 
 	}
 	return s.subAttempt, nil
 }
+
+// An in-memory child definition with the file it was written at loads with the
+// defaults of that file, its working directory and its location, without a
+// read of the file, which does not exist here.
+func TestLoadInProcessDAGAtSourceFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	source := filepath.Join(dir, "tool.yaml")
+	dag, err := subflow.LoadInProcessDAG(context.Background(), executor.SubWorkflowRequest{
+		DAG: &ir.DAG{
+			Name: "tool", YamlData: []byte("steps:\n  - run: echo hi\n"),
+			SourceFile: source, BaseConfigData: []byte("{}\n"),
+		},
+		RunID:      "child-1",
+		RootDAGRun: ir.NewDAGRunRef("parent", "run-1"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, dir, dag.WorkingDir)
+	require.Equal(t, source, dag.Location)
+}

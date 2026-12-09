@@ -42,6 +42,7 @@ func TestBuildAgentToolRegistryRefuses(t *testing.T) {
 		{"foreach body", withStep(ir.Step{Name: "each", Foreach: &ir.ForeachConfig{Steps: []ir.Step{{Name: "s", SubDAG: &ir.SubDAG{Name: "x"}}}}}), notCommand},
 		{"approval", withStep(ir.Step{Name: "s", Approval: &ir.ApprovalConfig{}}), `step "s" has approval`},
 		{"foreach approval", withStep(ir.Step{Name: "s", Approval: &ir.ApprovalConfig{}, Foreach: &ir.ForeachConfig{Steps: []ir.Step{{Name: "b"}}}}), `step "s" has approval`},
+		{"more DAGs in the file", func(dag *ir.DAG) { dag.LocalDAGs = map[string]*ir.DAG{"other": {Name: "other"}} }, "its file holds more than one DAG"},
 		{"agent DAG", func(dag *ir.DAG) { dag.Type = ir.TypeAgent }, "a DAG of type agent"},
 		{"dag container", func(dag *ir.DAG) { dag.Container = &ir.Container{} }, "it runs its steps in a container or over SSH"},
 		{"worker", func(dag *ir.DAG) { dag.WorkerSelector = map[string]string{"gpu": "true"} }, "its child run would go to a worker"},

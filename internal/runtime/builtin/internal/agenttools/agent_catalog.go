@@ -33,6 +33,9 @@ func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) er
 	if dag.Container != nil || dag.SSH != nil {
 		return fmt.Errorf("tool DAG %q: it runs its steps in a container or over SSH, which a tool DAG of agent.run cannot do yet", dag.Name)
 	}
+	if len(dag.LocalDAGs) > 0 {
+		return fmt.Errorf("tool DAG %q: its file holds more than one DAG, whose bases a call cannot pin yet; a tool DAG of agent.run must be the only DAG of its file", dag.Name)
+	}
 	if dag.IsAgent() {
 		return fmt.Errorf("tool DAG %q: a DAG of type agent can wait for a person after the call ends, which a tool DAG of agent.run cannot do yet", dag.Name)
 	}
