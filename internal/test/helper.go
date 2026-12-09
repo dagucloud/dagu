@@ -414,6 +414,9 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		require.NoError(t, err)
 		require.NoError(t, baseConfigStore.Initialize())
 	}
+	// The default project's stores add no example DAGs to the test's DAG
+	// directory, as its run processes do not.
+	cfg.Core.SkipExamples = true
 
 	backend := file.NewBackend(cfg.Paths)
 	serviceMonitor := file.NewServiceRegistry(cfg)
