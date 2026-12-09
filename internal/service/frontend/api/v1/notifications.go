@@ -111,7 +111,7 @@ func (a *API) ListNotificationRoutes(ctx context.Context, _ api.ListNotification
 	}, nil
 }
 
-func (a *API) GetGlobalNotificationRoutes(ctx context.Context, _ api.GetGlobalNotificationRoutesRequestObject) (api.GetGlobalNotificationRoutesResponseObject, error) {
+func (a *API) GetProjectNotificationRoutes(ctx context.Context, _ api.GetProjectNotificationRoutesRequestObject) (api.GetProjectNotificationRoutesResponseObject, error) {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -119,10 +119,10 @@ func (a *API) GetGlobalNotificationRoutes(ctx context.Context, _ api.GetGlobalNo
 	if err != nil {
 		return nil, err
 	}
-	return api.GetGlobalNotificationRoutes200JSONResponse(toAPINotificationRouteSet(routeSet)), nil
+	return api.GetProjectNotificationRoutes200JSONResponse(toAPINotificationRouteSet(routeSet)), nil
 }
 
-func (a *API) UpdateGlobalNotificationRoutes(ctx context.Context, request api.UpdateGlobalNotificationRoutesRequestObject) (api.UpdateGlobalNotificationRoutesResponseObject, error) {
+func (a *API) UpdateProjectNotificationRoutes(ctx context.Context, request api.UpdateProjectNotificationRoutesRequestObject) (api.UpdateProjectNotificationRoutesResponseObject, error) {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -145,59 +145,7 @@ func (a *API) UpdateGlobalNotificationRoutes(ctx context.Context, request api.Up
 		"scope":  saved.Scope,
 		"routes": len(saved.Routes),
 	})
-	return api.UpdateGlobalNotificationRoutes200JSONResponse(toAPINotificationRouteSet(saved)), nil
-}
-
-func (a *API) GetWorkspaceNotificationRoutes(ctx context.Context, request api.GetWorkspaceNotificationRoutesRequestObject) (api.GetWorkspaceNotificationRoutesResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
-		return nil, err
-	}
-	workspaceName, err := a.resolveNotificationRouteWorkspace(ctx, string(request.WorkspaceName))
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireWorkspaceVisible(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	routeSet, err := a.notificationService.GetRouteSet(ctx, notificationmodel.RouteScopeWorkspace, workspaceName)
-	if err != nil {
-		return nil, err
-	}
-	return api.GetWorkspaceNotificationRoutes200JSONResponse(toAPINotificationRouteSet(routeSet)), nil
-}
-
-func (a *API) UpdateWorkspaceNotificationRoutes(ctx context.Context, request api.UpdateWorkspaceNotificationRoutesRequestObject) (api.UpdateWorkspaceNotificationRoutesResponseObject, error) {
-	if err := a.requireNotificationManagement(ctx); err != nil {
-		return nil, err
-	}
-	if request.Body == nil {
-		return nil, badNotificationRequest("request body is required")
-	}
-	workspaceName, err := a.resolveNotificationRouteWorkspace(ctx, string(request.WorkspaceName))
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireWorkspaceConfigWrite(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	routeSet := notificationRouteSetFromRequest(notificationmodel.RouteScopeWorkspace, workspaceName, *request.Body)
-	saved, err := a.notificationService.SaveRouteSet(ctx, routeSet, getCreatorID(ctx))
-	if err != nil {
-		switch {
-		case errors.Is(err, notificationmodel.ErrChannelNotFound):
-			return nil, notificationNotFound(err.Error())
-		case notificationRequestError(err):
-			return nil, badNotificationRequest(err.Error())
-		default:
-			return nil, err
-		}
-	}
-	a.logAudit(ctx, audit.CategoryNotification, "notification_route_set_update", map[string]any{
-		"scope":     saved.Scope,
-		"workspace": saved.Workspace,
-		"routes":    len(saved.Routes),
-	})
-	return api.UpdateWorkspaceNotificationRoutes200JSONResponse(toAPINotificationRouteSet(saved)), nil
+	return api.UpdateProjectNotificationRoutes200JSONResponse(toAPINotificationRouteSet(saved)), nil
 }
 
 func (a *API) ListNotificationChannels(ctx context.Context, _ api.ListNotificationChannelsRequestObject) (api.ListNotificationChannelsResponseObject, error) {

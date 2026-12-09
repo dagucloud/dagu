@@ -1157,7 +1157,6 @@ paths:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/LibrarySelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: "name"
           in: "query"
           required: false
@@ -2954,7 +2953,6 @@ paths:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSearchSelector"
         - $ref: "#/components/parameters/LibrarySelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: "q"
           in: "query"
           required: true
@@ -2992,14 +2990,13 @@ paths:
   /search/wiki:
     get:
       summary: "Search Wiki pages"
-      description: "Returns cursor-based Wiki page search results in stable path order. Use nextCursor only with the same query, workspace, and prefix."
+      description: "Returns cursor-based Wiki page search results in stable path order. Use nextCursor only with the same query, project, and prefix."
       operationId: "searchWikiPageFeed"
       tags:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSearchSelector"
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/WikiPagePrefix"
         - name: "q"
           in: "query"
@@ -3063,7 +3060,6 @@ paths:
           schema:
             type: "string"
           description: "Filter DAG matches by labels (comma-separated). Returns matches only when the DAG matches ALL terms. Each term is `key`, `key=value`, or a glob of either with `*` and `?`, and a leading `!` negates it. An invalid term returns HTTP 400."
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/SearchCursor"
         - $ref: "#/components/parameters/SearchMatchLimit"
       responses:
@@ -3102,7 +3098,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: "path"
           in: "query"
           description: "Wiki page path (may include slashes for nested pages)"
@@ -3153,7 +3148,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/DateTimeFrom"
         - $ref: "#/components/parameters/DateTimeTo"
         - $ref: "#/components/parameters/ArtifactDAGName"
@@ -3190,7 +3184,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
           description: "A successful response"
@@ -3216,7 +3209,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
           description: "A successful response"
@@ -3248,7 +3240,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - $ref: "#/components/parameters/DateTimeFrom"
         - $ref: "#/components/parameters/DateTimeTo"
@@ -3356,10 +3347,9 @@ paths:
         Lists the DAG files whose root runs changed lately, as the run events
         that this server reads tell, so that a DAG list reads the activity of
         those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-        same feed, at most once a minute. While projects are on, the feed is
-        of the project that `project` names, and lists every file of it to a
-        caller who can see the project. While they are off, a file is listed
-        when the caller can see the run, by the workspace label of the run.
+        same feed, at most once a minute. The feed is of the project that
+        `project` names, and lists every file of it to a caller who can see
+        the project.
       operationId: "getDAGRunChanges"
       tags:
         - "dags"
@@ -3403,7 +3393,6 @@ paths:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/LibrarySelector"
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - name: "name"
           in: "query"
@@ -3827,7 +3816,6 @@ paths:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/LibrarySelector"
-        - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
           description: "A successful response"
@@ -6829,7 +6817,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
           description: "A successful response"
@@ -6847,7 +6834,7 @@ paths:
   /queues:
     get:
       summary: "List all execution queues with summary statistics"
-      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others."
+      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. The list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others."
       operationId: "listQueues"
       tags:
         - "queues"
@@ -6871,7 +6858,7 @@ paths:
   /queues/{name}:
     get:
       summary: "Get summary information for a specific queue"
-      description: "Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's."
+      description: "Returns queue metadata, running items, and queued counts for the specified queue. A queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's."
       operationId: "getQueue"
       tags:
         - "queues"
@@ -6907,7 +6894,7 @@ paths:
   /queues/{name}/items:
     get:
       summary: "Get queued items for a specific queue"
-      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's."
+      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. A queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's."
       operationId: "listQueueItems"
       tags:
         - "queues"
@@ -7490,7 +7477,7 @@ paths:
   /notification-routes:
     get:
       summary: "List notification routes"
-      description: "Returns global and workspace notification channel routes. Developer, manager, or admin only."
+      description: "Returns the notification channel routes of the project. Developer, manager, or admin only."
       operationId: "listNotificationRoutes"
       tags:
         - "notifications"
@@ -7517,11 +7504,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /notification-routes/global:
+  /notification-routes/project:
     get:
-      summary: "Get global notification routes"
-      description: "Returns global default notification channel routes. Default DAGs use global routes; named workspaces can inherit or opt out. Developer, manager, or admin only."
-      operationId: "getGlobalNotificationRoutes"
+      summary: "Get project notification routes"
+      description: "Returns the notification channel routes of the project. Developer, manager, or admin only."
+      operationId: "getProjectNotificationRoutes"
       tags:
         - "notifications"
       parameters:
@@ -7529,7 +7516,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
-          description: "Global notification route set"
+          description: "Project notification route set"
           content:
             application/json:
               schema:
@@ -7548,9 +7535,9 @@ paths:
                 $ref: "#/components/schemas/Error"
 
     put:
-      summary: "Update global notification routes"
-      description: "Replaces global default notification channel routes. Route channel IDs must reference notification channels. Developer, manager, or admin only."
-      operationId: "updateGlobalNotificationRoutes"
+      summary: "Update project notification routes"
+      description: "Replaces the notification channel routes of the project. Route channel IDs must reference notification channels. Developer, manager, or admin only."
+      operationId: "updateProjectNotificationRoutes"
       tags:
         - "notifications"
       parameters:
@@ -7564,7 +7551,7 @@ paths:
               $ref: "#/components/schemas/NotificationRouteSetInput"
       responses:
         "200":
-          description: "Global notification route set updated"
+          description: "Project notification route set updated"
           content:
             application/json:
               schema:
@@ -7583,97 +7570,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Referenced notification channel was not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /notification-routes/workspaces/{workspaceName}:
-    get:
-      summary: "Get workspace notification routes"
-      description: "Returns notification channel routes for one named workspace. Workspace routes can inherit global defaults. Developer, manager, or admin only."
-      operationId: "getWorkspaceNotificationRoutes"
-      tags:
-        - "notifications"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-      responses:
-        "200":
-          description: "Workspace notification route set"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NotificationRouteSet"
-        "403":
-          description: "Forbidden - insufficient permissions"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace was not found or is not visible"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-    put:
-      summary: "Update workspace notification routes"
-      description: "Replaces notification channel routes for one named workspace. Route channel IDs must reference notification channels. Developer, manager, or admin only."
-      operationId: "updateWorkspaceNotificationRoutes"
-      tags:
-        - "notifications"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/NotificationRouteSetInput"
-      responses:
-        "200":
-          description: "Workspace notification route set updated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/NotificationRouteSet"
-        "400":
-          description: "Invalid notification route set"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Forbidden - insufficient permissions"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace or referenced notification channel was not found"
           content:
             application/json:
               schema:
@@ -8183,7 +8079,7 @@ paths:
   /incident-policies:
     get:
       summary: "List incident routing"
-      description: "Returns global, workspace, and DAG incident routing. Developer, manager, or admin only."
+      description: "Returns the incident routing of the project and its DAGs. Developer, manager, or admin only."
       operationId: "listIncidentPolicies"
       tags:
         - "incidents"
@@ -8210,11 +8106,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /incident-policies/global:
+  /incident-policies/project:
     get:
-      summary: "Get global incident routing"
-      description: "Returns global incident routing. Global routing is used unless a workspace or DAG override is configured. Developer, manager, or admin only."
-      operationId: "getGlobalIncidentPolicies"
+      summary: "Get project incident routing"
+      description: "Returns the incident routing of the project, which a DAG uses unless it overrides it. Developer, manager, or admin only."
+      operationId: "getProjectIncidentPolicies"
       tags:
         - "incidents"
       parameters:
@@ -8222,7 +8118,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
-          description: "Global incident routing"
+          description: "Project incident routing"
           content:
             application/json:
               schema:
@@ -8241,9 +8137,9 @@ paths:
                 $ref: "#/components/schemas/Error"
 
     put:
-      summary: "Update global incident routing"
-      description: "Replaces global incident routing. Route provider IDs must reference incident providers. Developer, manager, or admin only."
-      operationId: "updateGlobalIncidentPolicies"
+      summary: "Update project incident routing"
+      description: "Replaces the incident routing of the project. Route provider IDs must reference incident providers. Developer, manager, or admin only."
+      operationId: "updateProjectIncidentPolicies"
       tags:
         - "incidents"
       parameters:
@@ -8257,7 +8153,7 @@ paths:
               $ref: "#/components/schemas/IncidentPolicySetInput"
       responses:
         "200":
-          description: "Global incident routing updated"
+          description: "Project incident routing updated"
           content:
             application/json:
               schema:
@@ -8276,97 +8172,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Referenced incident provider was not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /incident-policies/workspaces/{workspaceName}:
-    get:
-      summary: "Get workspace incident routing"
-      description: "Returns incident routing for one named workspace. Workspace routing can inherit global routing. Developer, manager, or admin only."
-      operationId: "getWorkspaceIncidentPolicies"
-      tags:
-        - "incidents"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-      responses:
-        "200":
-          description: "Workspace incident routing"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IncidentPolicySet"
-        "403":
-          description: "Forbidden - requires an active Dagu license or trial"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace was not found or is not visible"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-    put:
-      summary: "Update workspace incident routing"
-      description: "Replaces incident routing for one named workspace. Route provider IDs must reference incident providers. Developer, manager, or admin only."
-      operationId: "updateWorkspaceIncidentPolicies"
-      tags:
-        - "incidents"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/IncidentPolicySetInput"
-      responses:
-        "200":
-          description: "Workspace incident routing updated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/IncidentPolicySet"
-        "400":
-          description: "Invalid incident routing"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Forbidden - requires an active Dagu license or trial"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace or referenced incident provider was not found"
           content:
             application/json:
               schema:
@@ -9219,7 +9024,7 @@ paths:
   /dags/{fileName}/pin:
     put:
       summary: "Pin a DAG"
-      description: "Pins the DAG to the top of the DAG list for all users. Requires write access to the DAG's workspace; allowed when Git sync is read-only. Pinning an already pinned DAG succeeds."
+      description: "Pins the DAG to the top of the DAG list for all users. Requires write access to the DAG's project; allowed when Git sync is read-only. Pinning an already pinned DAG succeeds."
       operationId: "pinDAG"
       tags:
         - "dags"
@@ -9251,7 +9056,7 @@ paths:
 
     delete:
       summary: "Unpin a DAG"
-      description: "Removes the DAG's pin for all users. Requires write access to the DAG's workspace; allowed when Git sync is read-only. Unpinning a DAG that is not pinned succeeds."
+      description: "Removes the DAG's pin for all users. Requires write access to the DAG's project; allowed when Git sync is read-only. Unpinning a DAG that is not pinned succeeds."
       operationId: "unpinDAG"
       tags:
         - "dags"
@@ -9437,7 +9242,7 @@ paths:
   /dags/{fileName}/incidents:
     get:
       summary: "Get DAG incident routing"
-      description: "Returns DAG-level incident routing override settings. Missing settings mean this DAG inherits workspace or global routing. Developer, manager, or admin only."
+      description: "Returns DAG-level incident routing override settings. Missing settings mean this DAG inherits the project's routing. Developer, manager, or admin only."
       operationId: "getDAGIncidents"
       tags:
         - "incidents"
@@ -9521,7 +9326,7 @@ paths:
 
     delete:
       summary: "Delete DAG incident routing"
-      description: "Removes DAG-level incident routing override settings so the DAG inherits workspace or global routing. Developer, manager, or admin only."
+      description: "Removes DAG-level incident routing override settings so the DAG inherits the project's routing. Developer, manager, or admin only."
       operationId: "deleteDAGIncidents"
       tags:
         - "incidents"
@@ -9605,12 +9410,6 @@ paths:
         - name: resourceId
           in: query
           description: "Filter by resource ID"
-          required: false
-          schema:
-            type: string
-        - name: workspace
-          in: query
-          description: "Filter by canonical workspace"
           required: false
           schema:
             type: string
@@ -11071,7 +10870,7 @@ paths:
   /calendars/{name}:
     get:
       summary: "Get a business calendar"
-      description: "Returns a calendar's file content, its problems, and the calendars and DAGs that depend on it. DAGs in workspaces the caller cannot see are not listed."
+      description: "Returns a calendar's file content, its problems, and the calendars and DAGs that depend on it. DAGs in projects the caller cannot see are not listed."
       operationId: "getCalendar"
       tags:
         - "dags"
@@ -11314,141 +11113,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "403":
           description: "Requires developer role or above"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /settings/workspaces/{workspaceName}/base-config:
-    get:
-      summary: "Get workspace base configuration"
-      description: "Returns the workspace-scoped base DAG configuration YAML. Requires access to the workspace."
-      operationId: "getWorkspaceBaseConfig"
-      tags:
-        - "settings"
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "200":
-          description: "Workspace base configuration"
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  spec:
-                    type: string
-                    description: "The workspace base configuration in YAML format"
-                  errors:
-                    type: array
-                    items:
-                      type: string
-                    description: "List of validation errors in the configuration"
-                required:
-                  - spec
-                  - errors
-        "400":
-          description: "Invalid workspace"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Insufficient permissions"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Unexpected error"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-    put:
-      summary: "Update workspace base configuration"
-      description: "Updates the workspace-scoped base DAG configuration YAML. Validates before saving. Requires write access to the workspace."
-      operationId: "updateWorkspaceBaseConfig"
-      tags:
-        - "settings"
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                spec:
-                  type: string
-                  description: "The workspace base configuration in YAML format"
-              required:
-                - spec
-      responses:
-        "200":
-          description: "Workspace base configuration updated successfully"
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  errors:
-                    type: array
-                    items:
-                      type: string
-                    description: "List of validation warnings"
-                required:
-                  - errors
-        "400":
-          description: "Invalid configuration"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Insufficient permissions"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
           content:
             application/json:
               schema:
@@ -11992,7 +11656,7 @@ paths:
       summary: "List Wiki pages"
       description: |
         Returns Wiki pages as a tree structure or flat list. All authenticated users can browse.
-        In tree mode, page and perPage apply to direct children of the selected workspace or prefix;
+        In tree mode, page and perPage apply to direct children of the selected project or prefix;
         each returned directory includes its descendants. In flat mode, they apply to individual Wiki pages.
       operationId: "listWikiPages"
       tags:
@@ -12000,7 +11664,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/WikiPagePrefix"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/WikiPagesPerPage"
@@ -12063,7 +11726,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
       requestBody:
         required: true
         content:
@@ -12109,7 +11771,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: q
           in: query
           description: "Search query"
@@ -12149,7 +11810,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: target
           in: query
           description: "Wiki page path or scheme-prefixed wiki-link target (for example dag:name)"
@@ -12182,7 +11842,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12219,7 +11878,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12264,7 +11922,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12327,7 +11984,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12378,7 +12034,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12414,7 +12069,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12459,7 +12113,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Wiki page path (may include slashes for nested pages)"
@@ -12492,7 +12145,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
         - name: path
           in: query
           description: "Current Wiki page or directory path (may include slashes for nested pages)"
@@ -12544,7 +12196,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - $ref: "#/components/parameters/Workspace"
       requestBody:
         required: true
         content:
@@ -12833,11 +12484,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /profiles/_global:
+  /profiles/_defaults:
     get:
-      summary: "Get global runtime profile defaults"
-      description: "Returns the global inherited runtime profile layer. Secret values are never returned."
-      operationId: "getGlobalRuntimeProfileDefaults"
+      summary: "Get project runtime profile defaults"
+      description: "Returns the runtime profile defaults of the project, which every run of the project inherits. Secret values are never returned."
+      operationId: "getRuntimeProfileDefaults"
       tags:
         - "profiles"
       security:
@@ -12848,7 +12499,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
-          description: "Global runtime profile defaults"
+          description: "Project runtime profile defaults"
           content:
             application/json:
               schema:
@@ -12872,8 +12523,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
     patch:
-      summary: "Update global runtime profile defaults"
-      operationId: "updateGlobalRuntimeProfileDefaults"
+      summary: "Update project runtime profile defaults"
+      operationId: "updateRuntimeProfileDefaults"
       tags:
         - "profiles"
       security:
@@ -12890,7 +12541,7 @@ paths:
               $ref: "#/components/schemas/UpdateInheritedRuntimeProfileRequest"
       responses:
         "200":
-          description: "Global runtime profile defaults updated"
+          description: "Project runtime profile defaults updated"
           content:
             application/json:
               schema:
@@ -12920,11 +12571,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /profiles/_global/variables/{key}:
+  /profiles/_defaults/variables/{key}:
     put:
-      summary: "Set global runtime profile default variable"
-      description: "Creates or updates a non-secret environment variable in the global inherited runtime profile layer."
-      operationId: "setGlobalRuntimeProfileDefaultVariable"
+      summary: "Set project runtime profile default variable"
+      description: "Creates or updates a non-secret environment variable in the runtime profile defaults of the project."
+      operationId: "setRuntimeProfileDefaultVariable"
       tags:
         - "profiles"
       security:
@@ -12946,7 +12597,7 @@ paths:
               $ref: "#/components/schemas/SetRuntimeProfileVariableRequest"
       responses:
         "200":
-          description: "Global runtime profile default variable set"
+          description: "Project runtime profile default variable set"
           content:
             application/json:
               schema:
@@ -12976,11 +12627,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /profiles/_global/secrets/{key}:
+  /profiles/_defaults/secrets/{key}:
     put:
-      summary: "Set global runtime profile default secret"
-      description: "Creates or rotates a Dagu-managed secret value in the global inherited runtime profile layer. Plaintext values are write-only."
-      operationId: "setGlobalRuntimeProfileDefaultSecret"
+      summary: "Set project runtime profile default secret"
+      description: "Creates or rotates a Dagu-managed secret value in the runtime profile defaults of the project. Plaintext values are write-only."
+      operationId: "setRuntimeProfileDefaultSecret"
       tags:
         - "profiles"
       security:
@@ -13002,7 +12653,7 @@ paths:
               $ref: "#/components/schemas/SetRuntimeProfileSecretRequest"
       responses:
         "200":
-          description: "Global runtime profile default secret set"
+          description: "Project runtime profile default secret set"
           content:
             application/json:
               schema:
@@ -13032,10 +12683,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
-  /profiles/_global/entries/{key}:
+  /profiles/_defaults/entries/{key}:
     delete:
-      summary: "Delete global runtime profile default entry"
-      operationId: "deleteGlobalRuntimeProfileDefaultEntry"
+      summary: "Delete project runtime profile default entry"
+      operationId: "deleteRuntimeProfileDefaultEntry"
       tags:
         - "profiles"
       security:
@@ -13051,7 +12702,7 @@ paths:
         - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
-          description: "Global runtime profile default entry deleted"
+          description: "Project runtime profile default entry deleted"
         "400":
           description: "Invalid request"
           content:
@@ -13072,300 +12723,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Runtime profile default entry not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /profiles/_workspaces/{workspaceName}:
-    get:
-      summary: "Get workspace runtime profile defaults"
-      description: "Returns the workspace inherited runtime profile layer. Secret values are never returned."
-      operationId: "getWorkspaceRuntimeProfileDefaults"
-      tags:
-        - "profiles"
-      security:
-        - apiToken: []
-        - basicAuth: []
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "200":
-          description: "Workspace runtime profile defaults"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InheritedRuntimeProfileResponse"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Not authorized"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-    patch:
-      summary: "Update workspace runtime profile defaults"
-      operationId: "updateWorkspaceRuntimeProfileDefaults"
-      tags:
-        - "profiles"
-      security:
-        - apiToken: []
-        - basicAuth: []
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateInheritedRuntimeProfileRequest"
-      responses:
-        "200":
-          description: "Workspace runtime profile defaults updated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InheritedRuntimeProfileResponse"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Not authorized"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /profiles/_workspaces/{workspaceName}/variables/{key}:
-    put:
-      summary: "Set workspace runtime profile default variable"
-      description: "Creates or updates a non-secret environment variable in the workspace inherited runtime profile layer."
-      operationId: "setWorkspaceRuntimeProfileDefaultVariable"
-      tags:
-        - "profiles"
-      security:
-        - apiToken: []
-        - basicAuth: []
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - name: key
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/RuntimeProfileKey"
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetRuntimeProfileVariableRequest"
-      responses:
-        "200":
-          description: "Workspace runtime profile default variable set"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InheritedRuntimeProfileResponse"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Not authorized"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /profiles/_workspaces/{workspaceName}/secrets/{key}:
-    put:
-      summary: "Set workspace runtime profile default secret"
-      description: "Creates or rotates a Dagu-managed secret value in the workspace inherited runtime profile layer. Plaintext values are write-only."
-      operationId: "setWorkspaceRuntimeProfileDefaultSecret"
-      tags:
-        - "profiles"
-      security:
-        - apiToken: []
-        - basicAuth: []
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - name: key
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/RuntimeProfileKey"
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/SetRuntimeProfileSecretRequest"
-      responses:
-        "200":
-          description: "Workspace runtime profile default secret set"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/InheritedRuntimeProfileResponse"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Not authorized"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /profiles/_workspaces/{workspaceName}/entries/{key}:
-    delete:
-      summary: "Delete workspace runtime profile default entry"
-      operationId: "deleteWorkspaceRuntimeProfileDefaultEntry"
-      tags:
-        - "profiles"
-      security:
-        - apiToken: []
-        - basicAuth: []
-      parameters:
-        - name: workspaceName
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/WorkspaceName"
-        - name: key
-          in: path
-          required: true
-          schema:
-            $ref: "#/components/schemas/RuntimeProfileKey"
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "204":
-          description: "Workspace runtime profile default entry deleted"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "401":
-          description: "Not authenticated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "403":
-          description: "Not authorized"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "404":
-          description: "Workspace or runtime profile default entry not found"
           content:
             application/json:
               schema:
@@ -14783,12 +14140,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
-        - name: workspace
-          in: query
-          description: "Single secret scope. Use global for workspace-less secrets or a workspace name. Omit for global. all and default are not supported for secrets."
-          required: false
-          schema:
-            type: string
         - name: limit
           in: query
           required: false
@@ -14831,7 +14182,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     post:
       summary: "Create a secret"
-      description: "Creates Dagu-managed secret metadata in global scope or a named workspace and optionally writes an initial value. Plaintext values are write-only."
+      description: "Creates Dagu-managed secret metadata in the project and optionally writes an initial value. Plaintext values are write-only."
       operationId: "createSecret"
       tags:
         - "secrets"
@@ -15870,195 +15221,10 @@ paths:
         default:
           $ref: "#/components/responses/ConnectionError"
 
-  /workspaces:
-    get:
-      summary: "List all workspaces"
-      operationId: "listWorkspaces"
-      tags:
-        - "workspaces"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "200":
-          description: "List of workspaces"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkspaceListResponse"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-    post:
-      summary: "Create a workspace"
-      description: |
-        Creates a workspace. An existing Wiki folder spelled exactly as the
-        workspace name becomes the workspace's Wiki: its pages leave the
-        default Wiki and only users with access to the workspace see them.
-        An existing Wiki page with the workspace name is a conflict, and so
-        is a Wiki folder that differs in letter case or is a symlink.
-      operationId: "createWorkspace"
-      tags:
-        - "workspaces"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateWorkspaceRequest"
-      responses:
-        "201":
-          description: "Workspace created"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkspaceResponse"
-        "400":
-          description: "Invalid request"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: "Name exists, or conflicts with a Wiki page, a case-variant folder, or a symlink"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /workspaces/deprecation:
-    get:
-      summary: "List workspace settings that v3.0 moves into projects"
-      description: "Lists the workspace settings in use that v3.0 moves into projects. Admin only."
-      operationId: "getWorkspaceDeprecation"
-      tags:
-        - "workspaces"
-      parameters:
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "200":
-          description: "Workspace settings in use"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkspaceDeprecationResponse"
-        default:
-          description: "Generic error response"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
-  /workspaces/{workspaceId}:
-    get:
-      summary: "Get workspace by ID"
-      operationId: "getWorkspace"
-      tags:
-        - "workspaces"
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "200":
-          description: "Workspace details"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkspaceResponse"
-        "404":
-          description: "Not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-    patch:
-      summary: "Update a workspace"
-      description: |
-        Updates a workspace. A rename moves the workspace's Wiki folder, the
-        real folder spelled exactly as the current name, to the new name. A
-        folder that differs in letter case or is a symlink stays. When the
-        workspace has no Wiki folder, an existing Wiki folder spelled
-        exactly as the new name becomes its Wiki, and only
-        users with access to the workspace see those pages. A rename
-        conflicts with a Wiki page named after either name, with a Wiki
-        folder under the new name when the workspace has its own, and with a
-        Wiki folder under the new name that differs in letter case or is a
-        symlink.
-      operationId: "updateWorkspace"
-      tags:
-        - "workspaces"
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - $ref: "#/components/parameters/RemoteNode"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UpdateWorkspaceRequest"
-      responses:
-        "200":
-          description: "Workspace updated"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/WorkspaceResponse"
-        "404":
-          description: "Not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: "Name exists, or conflicts with a Wiki page, a second folder, a case variant, or a symlink"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-    delete:
-      summary: "Delete a workspace"
-      operationId: "deleteWorkspace"
-      tags:
-        - "workspaces"
-      parameters:
-        - name: workspaceId
-          in: path
-          required: true
-          schema:
-            type: string
-        - $ref: "#/components/parameters/RemoteNode"
-      responses:
-        "204":
-          description: "Workspace deleted"
-        "404":
-          description: "Not found"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "409":
-          description: "Workspace still contains Wiki pages"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-
   /projects:
     get:
       summary: "List projects"
-      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
+      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential."
       operationId: "listProjects"
       tags:
         - "projects"
@@ -16071,12 +15237,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ProjectListResponse"
-        "404":
-          description: "Projects are off"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         default:
           description: "Generic error response"
           content:
@@ -16085,7 +15245,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     post:
       summary: "Create a project"
-      description: "Registers a project. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist. Every server, scheduler, and coordinator starts using the project without a restart. Admin only, and audited. Not found while projects are off."
+      description: "Registers a project. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist. Every server, scheduler, and coordinator starts using the project without a restart. Admin only, and audited."
       operationId: "createProject"
       tags:
         - "projects"
@@ -16116,12 +15276,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        "404":
-          description: "Projects are off"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
         "409":
           description: "A project of that name exists in any case, a state directory of that name records another project, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored"
           content:
@@ -16138,7 +15292,7 @@ paths:
   /projects/migration-report:
     get:
       summary: "Get the report of the migration to projects"
-      description: "Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it."
+      description: "Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found when the install has no report, as when a release without the report migrated it."
       operationId: "getProjectsMigrationReport"
       tags:
         - "projects"
@@ -16158,7 +15312,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "Projects are off, or the install has no report"
+          description: "The install has no report"
           content:
             application/json:
               schema:
@@ -16173,7 +15327,7 @@ paths:
   /projects/unattached/{unattachedProjectName}/restore:
     post:
       summary: "Restore the project of unattached state directories"
-      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off."
+      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited."
       operationId: "restoreUnattachedProject"
       tags:
         - "projects"
@@ -16200,7 +15354,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No unattached state directory records a project of this name, or projects are off"
+          description: "No unattached state directory records a project of this name"
           content:
             application/json:
               schema:
@@ -16221,7 +15375,7 @@ paths:
   /projects/unattached/{unattachedProjectName}:
     delete:
       summary: "Delete unattached state directories"
-      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off."
+      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited."
       operationId: "deleteUnattachedStateDirs"
       tags:
         - "projects"
@@ -16238,7 +15392,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No unattached state directory records a project of this name, or projects are off"
+          description: "No unattached state directory records a project of this name"
           content:
             application/json:
               schema:
@@ -16259,7 +15413,7 @@ paths:
   /projects/{projectName}:
     patch:
       summary: "Change a project's display name"
-      description: "Changes the display name of the project, the default project included. Only the registry changes. Admin only, and audited. Not found while projects are off."
+      description: "Changes the display name of the project, the default project included. Only the registry changes. Admin only, and audited."
       operationId: "updateProject"
       tags:
         - "projects"
@@ -16292,7 +15446,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No project has this name, or projects are off"
+          description: "No project has this name"
           content:
             application/json:
               schema:
@@ -16305,7 +15459,7 @@ paths:
                 $ref: "#/components/schemas/Error"
     delete:
       summary: "Delete a project"
-      description: "Marks the project deleting, waits until every live server, scheduler, and coordinator has released it, and removes its DAG directory, its state directories, its grants, each API key left with no role, and its registry entry. A refused delete changes nothing, and `message` says why. Admin only, and audited. Not found while projects are off."
+      description: "Marks the project deleting, waits until every live server, scheduler, and coordinator has released it, and removes its DAG directory, its state directories, its grants, each API key left with no role, and its registry entry. A refused delete changes nothing, and `message` says why. Admin only, and audited."
       operationId: "deleteProject"
       tags:
         - "projects"
@@ -16322,7 +15476,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "No project has this name, or projects are off"
+          description: "No project has this name"
           content:
             application/json:
               schema:
@@ -16418,21 +15572,11 @@ components:
         maximum: 200
         default: 50
 
-    Workspace:
-      name: workspace
-      in: query
-      description: "Workspace selector. For list and search APIs, use all, default, or a workspace name. Omitted means all."
-      required: false
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 64
-        pattern: "^[A-Za-z0-9_-]+$"
 
     LibrarySelector:
       name: library
       in: query
-      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off."
+      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. A value that is not a boolean answers 400."
       required: false
       schema:
         type: string
@@ -16440,7 +15584,7 @@ components:
     ProjectSearchSelector:
       name: project
       in: query
-      description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
+      description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see. A project the caller cannot see answers 404, as a missing one does."
       required: false
       schema:
         type: string
@@ -16448,7 +15592,7 @@ components:
     ProjectSelector:
       name: project
       in: query
-      description: "Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
+      description: "Name of the project the request addresses, matched without regard to case. Omitted means the default project. A project the caller cannot see answers 404, as a missing one does."
       required: false
       schema:
         type: string
@@ -16465,7 +15609,7 @@ components:
     WikiPagePrefix:
       name: prefix
       in: query
-      description: "Optional Wiki page path prefix within the selected workspace"
+      description: "Optional Wiki page path prefix within the selected project"
       required: false
       schema:
         $ref: "#/components/schemas/WikiPagePath"
@@ -21861,7 +21005,7 @@ components:
           description: "Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels."
         project:
           type: string
-          description: "Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
+          description: "Name of the project the DAG-run belongs to. Set only on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
         status:
           $ref: "#/components/schemas/Status"
         statusLabel:
@@ -23198,7 +22342,7 @@ components:
           description: "Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels."
         project:
           type: string
-          description: "Project the result belongs to. Set only while projects are on."
+          description: "Project the result belongs to."
         library:
           type: boolean
           description: "True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it."
@@ -23256,7 +22400,7 @@ components:
           description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
         project:
           type: string
-          description: "Project the result belongs to. Set only while projects are on."
+          description: "Project the result belongs to."
         modifiedAt:
           type: string
           format: date-time
@@ -24388,7 +23532,7 @@ components:
           description: "True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise."
         defaultProjectOnly:
           type: boolean
-          description: "True when projects are on and the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise."
+          description: "True when the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise."
         environment:
           $ref: "#/components/schemas/HostEnvironment"
       required:
@@ -24884,15 +24028,15 @@ components:
           description: "True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total"
         hiddenRunningCount:
           type: integer
-          description: "Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share."
+          description: "Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only for a queue defined in config.yaml, whose limit the runs of every project share."
           minimum: 0
         hiddenQueuedCount:
           type: integer
-          description: "Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml."
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only for a queue defined in config.yaml."
           minimum: 0
         running:
           type: array
-          description: "List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included."
+          description: "List of currently running DAG-runs (bounded by maxConcurrency). A queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
       required:
@@ -24908,7 +24052,7 @@ components:
       properties:
         items:
           type: array
-          description: "List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see."
+          description: "List of queued DAG-run summaries. A queue defined in config.yaml lists the waiting runs of every project the caller can see."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
         nextCursor:
@@ -24916,7 +24060,7 @@ components:
           description: "Opaque cursor for loading the next page of queued DAG-runs"
         hiddenQueuedCount:
           type: integer
-          description: "Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml."
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only for a queue defined in config.yaml."
           minimum: 0
       required:
         - items
@@ -24942,11 +24086,11 @@ components:
           description: "True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound"
         totalHiddenRunning:
           type: integer
-          description: "Sum of the queues' hiddenRunningCount. Set only while projects are on."
+          description: "Sum of the queues' hiddenRunningCount."
           minimum: 0
         totalHiddenQueued:
           type: integer
-          description: "Sum of the queues' hiddenQueuedCount. Set only while projects are on."
+          description: "Sum of the queues' hiddenQueuedCount."
           minimum: 0
         totalCapacity:
           type: integer
@@ -25075,7 +24219,7 @@ components:
 
     ProjectGrant:
       type: object
-      description: "Role granted in one project. Read and written only while projects are on."
+      description: "Role granted in one project."
       properties:
         project:
           type: string
@@ -25088,7 +24232,7 @@ components:
 
     ProjectGrants:
       type: array
-      description: "Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
+      description: "Roles in single projects. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
       items:
         $ref: "#/components/schemas/ProjectGrant"
 
@@ -26366,7 +25510,7 @@ components:
         defaultProfile:
           allOf:
             - $ref: "#/components/schemas/RuntimeProfileOverride"
-          description: "Workspace default runtime profile. Only valid for workspace defaults. Empty string clears the setting; omit to leave it unchanged."
+          description: "Default runtime profile of the project, used when a run and its DAG select none. Empty string clears the setting; omit to leave it unchanged."
 
     SetRuntimeProfileVariableRequest:
       type: object
@@ -26442,22 +25586,15 @@ components:
           type: string
           format: date-time
 
-    InheritedRuntimeProfileScope:
-      type: string
-      enum:
-        - global
-        - workspace
-
     InheritedRuntimeProfileName:
       type: string
-      description: "Non-selectable inherited profile layer name."
-      pattern: "^_global$|^_workspaces/[A-Za-z0-9_-]+$"
+      description: "Name of the project's runtime profile defaults, which no run selects."
+      pattern: "^_defaults$"
 
     InheritedRuntimeProfileResponse:
       type: object
       required:
         - name
-        - scope
         - status
         - protected
         - entries
@@ -26467,14 +25604,10 @@ components:
           description: "Persistent record ID. Omitted until the inherited layer is first saved."
         name:
           $ref: "#/components/schemas/InheritedRuntimeProfileName"
-        scope:
-          $ref: "#/components/schemas/InheritedRuntimeProfileScope"
-        workspace:
-          $ref: "#/components/schemas/WorkspaceName"
         defaultProfile:
           allOf:
             - $ref: "#/components/schemas/RuntimeProfileName"
-          description: "Workspace default runtime profile used when a run and DAG do not select a profile."
+          description: "Default runtime profile of the project, used when a run and its DAG select none."
         description:
           type: string
         status:
@@ -26525,9 +25658,6 @@ components:
         - ref
         - providerType
       properties:
-        workspace:
-          type: string
-          description: "Secret scope for management. Use global for workspace-less secrets or a workspace name. Omit for global."
         ref:
           type: string
           description: "Secret ref used from DAG YAML, for example prod/db-password."
@@ -28472,53 +27602,6 @@ components:
         - message
         - errors
 
-    CreateWorkspaceRequest:
-      type: object
-      required:
-        - name
-      properties:
-        name:
-          $ref: "#/components/schemas/WorkspaceName"
-        description:
-          type: string
-
-    UpdateWorkspaceRequest:
-      type: object
-      properties:
-        name:
-          $ref: "#/components/schemas/WorkspaceName"
-        description:
-          type: string
-
-    WorkspaceResponse:
-      type: object
-      required:
-        - id
-        - name
-      properties:
-        id:
-          type: string
-        name:
-          $ref: "#/components/schemas/WorkspaceName"
-        description:
-          type: string
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-
-    WorkspaceListResponse:
-      type: object
-      required:
-        - workspaces
-      properties:
-        workspaces:
-          type: array
-          items:
-            $ref: "#/components/schemas/WorkspaceResponse"
-
     CreateProjectRequest:
       type: object
       required:
@@ -28735,40 +27818,6 @@ components:
           items:
             type: string
 
-    WorkspaceDeprecationResponse:
-      type: object
-      required:
-        - items
-      properties:
-        items:
-          type: array
-          description: "Workspace settings in use, ordered by kind and name"
-          items:
-            $ref: "#/components/schemas/WorkspaceDeprecationItem"
-
-    WorkspaceDeprecationItem:
-      type: object
-      required:
-        - kind
-        - name
-      properties:
-        kind:
-          type: string
-          enum:
-            - baseConfig
-            - secret
-            - profileEntry
-            - notificationRoute
-            - incidentPolicy
-            - configKey
-            - user
-            - apiKey
-            - wikiDirectory
-        name:
-          type: string
-          description: "The setting, such as a workspace, a secret and its workspace, or a username"
-
-# Apply security requirements globally
 security:
   - apiToken: []
   - basicAuth: []

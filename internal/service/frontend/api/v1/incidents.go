@@ -192,7 +192,7 @@ func (a *API) ListIncidentPolicies(ctx context.Context, _ api.ListIncidentPolici
 	}, nil
 }
 
-func (a *API) GetGlobalIncidentPolicies(ctx context.Context, _ api.GetGlobalIncidentPoliciesRequestObject) (api.GetGlobalIncidentPoliciesResponseObject, error) {
+func (a *API) GetProjectIncidentPolicies(ctx context.Context, _ api.GetProjectIncidentPoliciesRequestObject) (api.GetProjectIncidentPoliciesResponseObject, error) {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -200,10 +200,10 @@ func (a *API) GetGlobalIncidentPolicies(ctx context.Context, _ api.GetGlobalInci
 	if err != nil {
 		return nil, err
 	}
-	return api.GetGlobalIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(policySet)), nil
+	return api.GetProjectIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(policySet)), nil
 }
 
-func (a *API) UpdateGlobalIncidentPolicies(ctx context.Context, request api.UpdateGlobalIncidentPoliciesRequestObject) (api.UpdateGlobalIncidentPoliciesResponseObject, error) {
+func (a *API) UpdateProjectIncidentPolicies(ctx context.Context, request api.UpdateProjectIncidentPoliciesRequestObject) (api.UpdateProjectIncidentPoliciesResponseObject, error) {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return nil, err
 	}
@@ -223,56 +223,7 @@ func (a *API) UpdateGlobalIncidentPolicies(ctx context.Context, request api.Upda
 		"policies": len(saved.Policies),
 		"enabled":  saved.Enabled,
 	})
-	return api.UpdateGlobalIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(saved)), nil
-}
-
-func (a *API) GetWorkspaceIncidentPolicies(ctx context.Context, request api.GetWorkspaceIncidentPoliciesRequestObject) (api.GetWorkspaceIncidentPoliciesResponseObject, error) {
-	if err := a.requireIncidentManagement(ctx); err != nil {
-		return nil, err
-	}
-	workspaceName, err := a.resolveNotificationRouteWorkspace(ctx, string(request.WorkspaceName))
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireWorkspaceVisible(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	policySet, err := a.incidentService.GetPolicySet(ctx, incidentmodel.PolicyScopeWorkspace, workspaceName, "")
-	if err != nil {
-		return nil, err
-	}
-	return api.GetWorkspaceIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(policySet)), nil
-}
-
-func (a *API) UpdateWorkspaceIncidentPolicies(ctx context.Context, request api.UpdateWorkspaceIncidentPoliciesRequestObject) (api.UpdateWorkspaceIncidentPoliciesResponseObject, error) {
-	if err := a.requireIncidentManagement(ctx); err != nil {
-		return nil, err
-	}
-	if request.Body == nil {
-		return nil, badIncidentRequest("request body is required")
-	}
-	workspaceName, err := a.resolveNotificationRouteWorkspace(ctx, string(request.WorkspaceName))
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireWorkspaceConfigWrite(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	policySet := incidentPolicySetFromRequest(incidentmodel.PolicyScopeWorkspace, workspaceName, "", *request.Body)
-	saved, err := a.incidentService.SavePolicySet(ctx, policySet, getCreatorID(ctx))
-	if err != nil {
-		if respErr := incidentPolicyError(err); respErr != nil {
-			return nil, respErr
-		}
-		return nil, err
-	}
-	a.logAudit(ctx, audit.CategoryIncident, "incident_policy_set_update", map[string]any{
-		"scope":     saved.Scope,
-		"workspace": saved.Workspace,
-		"policies":  len(saved.Policies),
-		"enabled":   saved.Enabled,
-	})
-	return api.UpdateWorkspaceIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(saved)), nil
+	return api.UpdateProjectIncidentPolicies200JSONResponse(toAPIIncidentPolicySet(saved)), nil
 }
 
 func (a *API) GetDAGIncidents(ctx context.Context, request api.GetDAGIncidentsRequestObject) (api.GetDAGIncidentsResponseObject, error) {
