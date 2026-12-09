@@ -26,32 +26,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// projectFlag addresses a project. It stays hidden while projects are
+// projectFlag addresses a project.
 // experimental.
 var projectFlag = commandLineFlag{
-	name:   "project",
-	usage:  "Project to address (default: $DAGU_PROJECT, else the project of the current directory, else default)",
-	hidden: true,
+	name:  "project",
+	usage: "Project to address (default: $DAGU_PROJECT, else the project of the current directory, else default)",
 }
 
-// errProjectFlagUnknown is how a command refuses --project while projects
-// are off, as it did before the flag existed.
-var errProjectFlagUnknown = errors.New("unknown flag: --project")
-
 // checkProjectFlag refuses --project for a command that serves every
-// project or that runs on a worker. While projects are off, it accepts only
-// the default project, which a parent started while projects were on still
-// names, and refuses any other as the unknown flag it was.
-func checkProjectFlag(cmd *cobra.Command, cfg *config.Config) error {
+// project or that runs on a worker.
+func checkProjectFlag(cmd *cobra.Command) error {
 	flag := cmd.Flags().Lookup(projectFlag.name)
 	if flag == nil || !flag.Changed {
 		return nil
-	}
-	if !cfg.ProjectsEnabled {
-		if strings.EqualFold(strings.TrimSpace(flag.Value.String()), project.DefaultName) {
-			return nil
-		}
-		return errProjectFlagUnknown
 	}
 	if servesProjects(cmd.Name()) || cmd.Name() == "worker" {
 		return fmt.Errorf("dagu %s serves every project and takes no --project", cmd.Name())
@@ -152,12 +139,8 @@ func defaultProject() project.Project {
 	return project.Project{Name: project.DefaultName}
 }
 
-// projectManagerOptions binds a Manager to the project p while projects are
-// on.
-func projectManagerOptions(cfg *config.Config, p project.Project) []runtime.ManagerOption {
-	if !cfg.ProjectsEnabled {
-		return nil
-	}
+// projectManagerOptions binds a Manager to the project p.
+func projectManagerOptions(p project.Project) []runtime.ManagerOption {
 	return []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
 }
 
@@ -192,7 +175,7 @@ func loadsDAGFile(commandName string) bool {
 // does not load until its workspace label is settled.
 func (c *Context) checkDAGFile(args []string) error {
 	name := commandFamilyName(c.Command)
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 || !takesDAGFile(name) {
+	if c.projectStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.projectPaths().DAGsDir)
@@ -219,9 +202,9 @@ func (c *Context) checkDAGFile(args []string) error {
 // name found as the loader finds it, when its workspace label keeps it from
 // loading: a label migration could not place in a project, or one that
 // names a project made from a v2 workspace. The error says how to settle
-// the label. It refuses nothing while projects are off.
+// the label.
 func (c *Context) refuseBlocked(target string) error {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if c.projectStores == nil {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
@@ -259,7 +242,7 @@ func (c *Context) checkLibraryEnqueue() error {
 // ownFiles keeps the selected files that lie in the addressed project's DAG
 // directory and in no project nested in it.
 func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if c.projectStores == nil {
 		return files, nil
 	}
 	var err error
@@ -274,7 +257,7 @@ func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 // DAG directory holds path when that is another project. A path in the
 // library, or in no project's DAG directory, stays in the addressed project.
 func (c *Context) inProjectOf(path string) (*Context, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if c.projectStores == nil {
 		return c, nil
 	}
 	owner, err := c.projectOf(path)
@@ -298,7 +281,7 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 	clone.settings = stores.ProjectSettings
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, p)...)
+		projectManagerOptions(p)...)
 	return &clone, nil
 }
 
@@ -309,16 +292,14 @@ func (c *Context) isBaseConfig(path string) (bool, error) {
 	if c.projectStores == nil {
 		return false, nil
 	}
-	file, _ := c.projectStores.BaseConfig()
-	if c.Config.ProjectsEnabled {
-		owner, err := c.projectOf(path)
-		if err != nil {
+	file := c.projectStores.BaseConfig()
+	owner, err := c.projectOf(path)
+	if err != nil {
+		return false, err
+	}
+	if owner != "" && !strings.EqualFold(owner, c.project.Name) {
+		if file, err = c.Config.ProjectBaseConfig(owner); err != nil {
 			return false, err
-		}
-		if owner != "" && !strings.EqualFold(owner, c.project.Name) {
-			if file, err = c.Config.ProjectBaseConfig(owner); err != nil {
-				return false, err
-			}
 		}
 	}
 	if file == "" || !strings.EqualFold(filepath.Base(path), filepath.Base(file)) {
@@ -362,11 +343,9 @@ func (c *Context) projectBaseConfigOptions() []spec.LoadOption {
 	if c.projectStores == nil {
 		return baseConfigOptions(c.Config)
 	}
-	baseConfig, workspaceDir := c.projectStores.BaseConfig()
 	return []spec.LoadOption{
-		spec.WithBaseConfig(baseConfig),
+		spec.WithBaseConfig(c.projectStores.BaseConfig()),
 		spec.WithBaseConfigFallback(c.projectStores.BaseConfigFallback()...),
-		spec.WithWorkspaceBaseConfigDir(workspaceDir),
 	}
 }
 
@@ -376,15 +355,11 @@ func (c *Context) projectBaseConfigFile() string {
 	if c.projectStores == nil {
 		return c.Config.Paths.BaseConfig
 	}
-	baseConfig, _ := c.projectStores.BaseConfig()
-	return baseConfig
+	return c.projectStores.BaseConfig()
 }
 
 // baseConfigOptions returns the options that apply the default project's
 // base config to a DAG it loads.
 func baseConfigOptions(cfg *config.Config) []spec.LoadOption {
-	return []spec.LoadOption{
-		spec.WithBaseConfig(cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(cfg.WorkspaceBaseConfigDir()),
-	}
+	return []spec.LoadOption{spec.WithBaseConfig(cfg.Paths.BaseConfig)}
 }

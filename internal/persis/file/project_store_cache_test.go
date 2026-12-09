@@ -225,7 +225,7 @@ func TestProjectStoreCacheRetriesFailedOpenWithoutChange(t *testing.T) {
 // where another process reads it.
 func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	weather, err := registry.Create(ctx, project.CreateInput{Name: "weather"})
@@ -262,7 +262,7 @@ func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 // directory of settings it cannot read.
 func TestProjectStoreCacheStoredGitSync(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	defaults, err := persisfile.NewProjectStores(ctx, cfg, server, project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})

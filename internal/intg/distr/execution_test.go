@@ -867,9 +867,9 @@ steps:
 	})
 }
 
-// With projects on, the coordinator stores the log and artifact paths of a
-// worker's run relative to its directories, and they still name the files
-// the worker sent.
+// The coordinator stores the log and artifact paths of a worker's run
+// relative to its directories, and they still name the files the worker
+// sent.
 func TestExecution_RunPathsWithProjects(t *testing.T) {
 	parallelUnlessWindows(t)
 
@@ -888,9 +888,7 @@ steps:
 `+artifactStepShellYAML()+`    command: |
 `+indentYAMLBlock(artifactWriteCommand(artifact, false), 6)+`
     depends: [echo]
-`, withLogPersistence(), withArtifactPersistence(), withConfigMutator(func(c *config.Config) {
-		c.ProjectsEnabled = true
-	}))
+`, withLogPersistence(), withArtifactPersistence())
 	defer f.cleanup()
 
 	require.NoError(t, f.enqueue())

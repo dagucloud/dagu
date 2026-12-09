@@ -476,21 +476,15 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
 	}
-	// While projects are off, the project mapping variables are not read.
-	projects := l.v.GetBool(projectsSwitchKey)
-	if projects {
-		if err := l.loadOIDCProjectMappingsEnv(); err != nil {
-			return nil, err
-		}
+	if err := l.loadOIDCProjectMappingsEnv(); err != nil {
+		return nil, err
 	}
 	if l.requires(SectionServer) {
 		if err := l.loadTrustedProxyMappingsEnv(); err != nil {
 			return nil, err
 		}
-		if projects {
-			if err := l.loadTrustedProxyProjectMappingsEnv(); err != nil {
-				return nil, err
-			}
+		if err := l.loadTrustedProxyProjectMappingsEnv(); err != nil {
+			return nil, err
 		}
 		if err := l.validateTrustedProxyConfigKeys(); err != nil {
 			return nil, err
@@ -578,7 +572,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadPathsConfig(&cfg, def); err != nil {
 		return nil, err
 	}
-	cfg.ProjectsEnabled = l.v.GetBool(projectsSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
@@ -2671,9 +2664,6 @@ type envBinding struct {
 	// secret marks a setting that carries a credential, which workflow steps
 	// never inherit; see IsCredentialEnv.
 	secret bool
-	// projects marks a setting that Settings reports only while projects
-	// are on.
-	projects bool
 }
 
 var envBindings = []envBinding{
@@ -2802,7 +2792,7 @@ var envBindings = []envBinding{
 	{key: "auth.oidc.role_mapping.groups_claim", env: "AUTH_OIDC_GROUPS_CLAIM"},
 	{key: "auth.oidc.role_mapping.group_mappings", env: "AUTH_OIDC_GROUP_MAPPINGS"},
 	{key: "auth.oidc.role_mapping.default_workspace_access", env: "AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS"},
-	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS", projects: true},
+	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS"},
 	{key: "auth.oidc.role_mapping.role_attribute_path", env: "AUTH_OIDC_ROLE_ATTRIBUTE_PATH"},
 	{key: "auth.oidc.role_mapping.role_attribute_strict", env: "AUTH_OIDC_ROLE_ATTRIBUTE_STRICT"},
 	{key: "auth.oidc.role_mapping.skip_org_role_sync", env: "AUTH_OIDC_SKIP_ORG_ROLE_SYNC"},
@@ -2815,7 +2805,7 @@ var envBindings = []envBinding{
 	{key: "auth.proxy.auto_signup", env: "AUTH_PROXY_AUTO_SIGNUP", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_role", env: "AUTH_PROXY_DEFAULT_ROLE", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_workspace_access", env: "AUTH_PROXY_DEFAULT_WORKSPACE_ACCESS", requires: SectionServer},
-	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer, projects: true},
+	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.require_mapping", env: "AUTH_PROXY_REQUIRE_MAPPING", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.skip_org_role_sync", env: "AUTH_PROXY_SKIP_ORG_ROLE_SYNC", requires: SectionServer},
 	// Auth (builtin)
@@ -2833,7 +2823,7 @@ var envBindings = []envBinding{
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
 	{key: "paths.dags_dir", env: "DAGS_DIR", isPath: true},
-	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true, projects: true},
+	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true},
 	{key: "paths.alt_dags_dir", env: "ALT_DAGS_DIR", isPath: true},
 	{key: "paths.wiki_dir", env: "WIKI_DIR", isPath: true},
 	{key: "paths.docs_dir", env: "DOCS_DIR", isPath: true},

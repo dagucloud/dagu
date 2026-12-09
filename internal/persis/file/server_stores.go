@@ -80,12 +80,8 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	projects := projectregistry.New(cfg.Paths.DataDir)
 	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
-	var queues *store.ServerQueueStore
-	if cfg.ProjectsEnabled {
-		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
-	}
 	return &ServerStores{
-		QueueStore:      queues,
+		QueueStore:      store.NewServerQueueStore(backend.Collection(persis.CollectionQueue)),
 		ServiceRegistry: registry,
 		ProjectReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(

@@ -464,7 +464,7 @@ func (p *projectStreams) openAppStream(ctx context.Context, proj project.Project
 	}
 	paths := p.srv.config.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.WikiDir = ""
 	if p.wikiDir != nil {
 		dir, err := p.wikiDir(ctx, proj)

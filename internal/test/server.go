@@ -191,13 +191,9 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 	return server, nil
 }
 
-// followProjects keeps the stores of every registered project open while
-// projects are on, and returns them. It returns nil while projects are off.
-// The cache stops before the test's directories are removed.
+// followProjects keeps the stores of every registered project open and
+// returns them. The cache stops before the test's directories are removed.
 func (srv *Server) followProjects(t *testing.T, server *file.ServerStores) (*file.ProjectStoreCache, error) {
-	if !srv.Config.ProjectsEnabled {
-		return nil, nil
-	}
 	open := func(ctx context.Context, p project.Project) (*file.ProjectStores, error) {
 		return file.NewProjectStores(ctx, srv.Config, server, p, file.ProjectStoreOptions{})
 	}

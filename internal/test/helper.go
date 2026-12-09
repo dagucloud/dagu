@@ -394,26 +394,13 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	// state of a project other than the default one; see
 	// config.Config.ProjectPaths.
 	cfg.Paths.Explicit = config.ExplicitPaths{
-		LogDir:          cfg.Paths.LogDir != "",
-		ArtifactDir:     cfg.Paths.ArtifactDir != "",
-		DAGRunsDir:      cfg.Paths.DAGRunsDir != "",
-		DAGRunWorkDir:   cfg.Paths.DAGRunWorkDir != "",
-		QueueDir:        cfg.Paths.QueueDir != "",
-		SuspendFlagsDir: cfg.Paths.SuspendFlagsDir != "",
-		ProcDir:         cfg.Paths.ProcDir != "",
+		LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
+		QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
 	}
-	if cfg.ProjectsEnabled {
-		// The config file that subprocesses read sets each of these paths,
-		// which places the default project's state under them.
-		cfg.Paths.Explicit = config.ExplicitPaths{
-			LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
-			QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
-		}
-		// A first start migrates the data directory before any service
-		// registers. Services that a test starts in-process skip that step,
-		// and a command would take them for v2 ones and wait.
-		require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	}
+	// A first start migrates the data directory before any service
+	// registers. Services that a test starts in-process skip that step, and
+	// a command would take them for v2 ones and wait.
+	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
 
 	ctx = config.WithConfig(ctx, cfg)
 	// The rest writes only under this test's home.
@@ -428,26 +415,17 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		require.NoError(t, baseConfigStore.Initialize())
 	}
 
-	dagRepository, err := file.NewDAGRepository(cfg, file.WithDAGSkipExamples(true))
-	require.NoError(t, err)
-	dagRunRepository := file.NewDAGRunRepository(cfg)
-	artifactRepository := file.NewArtifactRepository(cfg)
-	procRepository := newProcRepository(cfg)
 	backend := file.NewBackend(cfg.Paths)
-	var queueStore queue.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
-	var stateStore dagrun.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 	serviceMonitor := file.NewServiceRegistry(cfg)
-	if cfg.ProjectsEnabled {
-		// The default project's stores open on its own paths, as in the
-		// subprocesses.
-		stores, err := file.NewProjectStores(ctx, cfg, file.NewServerStores(cfg),
-			project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
-		require.NoError(t, err)
-		dagRepository, err = stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
-		require.NoError(t, err)
-		dagRunRepository, artifactRepository = stores.DAGRunRepository, stores.ArtifactRepository
-		procRepository, queueStore, stateStore = stores.ProcRepository, stores.QueueStore, stores.StateStore
-	}
+	// The default project's stores open on its own paths, as in the
+	// subprocesses.
+	stores, err := file.NewProjectStores(ctx, cfg, file.NewServerStores(cfg),
+		project.Project{Name: project.DefaultName}, file.ProjectStoreOptions{})
+	require.NoError(t, err)
+	dagRepository, err := stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	dagRunRepository, artifactRepository := stores.DAGRunRepository, stores.ArtifactRepository
+	procRepository, queueStore, stateStore := stores.ProcRepository, stores.QueueStore, stores.StateStore
 	workerHeartbeatStore := store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats))
 	leaseCollection := backend.Collection(persis.CollectionDAGRunLeases)
 	activeRunCollection := backend.Collection(persis.CollectionActiveDistributedRuns)
@@ -531,10 +509,6 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
 	}
-	if cfg.ProjectsEnabled {
-		// A subprocess must serve projects as its parent does.
-		configData["experimental_projects"] = true
-	}
 
 	paths := map[string]any{
 		"dags_dir":             cfg.Paths.DAGsDir,
@@ -554,10 +528,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"executable":           cfg.Paths.Executable,
 	}
 	configData["paths"] = paths
-	if cfg.ProjectsEnabled {
-		configData["experimental_projects"] = true
-		paths["projects_dir"] = cfg.Paths.ProjectsDir
-	}
+	paths["projects_dir"] = cfg.Paths.ProjectsDir
 	if cfg.Paths.AltDAGsDir != "" {
 		// A subprocess finds the library DAGs its parent finds.
 		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
@@ -762,7 +733,6 @@ func (h Helper) DAG(t *testing.T, yamlContent string) DAG {
 	if h.Config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(h.Config.Paths.BaseConfig))
 	}
-	loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(h.Config.WorkspaceBaseConfigDir()))
 	dag, err := spec.Load(h.Context, testFile, loadOpts...)
 	require.NoError(t, err, "failed to load test DAG")
 

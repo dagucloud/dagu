@@ -38,7 +38,7 @@ type wikiFixture struct {
 func newWikiFixture(t *testing.T) *wikiFixture {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:     filepath.Join(root, "dags"),
 		ProjectsDir: filepath.Join(root, "projects"),

@@ -123,7 +123,7 @@ func (a *API) recentFires(ctx context.Context, fileName string, dag *ir.DAG) *[]
 	if dag == nil || len(dag.Schedule) == 0 {
 		return nil
 	}
-	profile, err := a.runProfileForDAG(ctx, fileName, dagWorkspaceName(dag), nil)
+	profile, err := a.runProfileForDAG(ctx, fileName, nil)
 	if err != nil {
 		profile = ""
 	}
@@ -181,7 +181,7 @@ func (a *API) PreviewDAGSlot(ctx context.Context, request api.PreviewDAGSlotRequ
 		return nil, err
 	}
 	// The profile a start would use: the one named, else the DAG's default.
-	profile, err := a.runProfileForDAG(ctx, request.FileName, dagWorkspaceName(dag), request.Params.Profile)
+	profile, err := a.runProfileForDAG(ctx, request.FileName, request.Params.Profile)
 	if err != nil {
 		return nil, err
 	}

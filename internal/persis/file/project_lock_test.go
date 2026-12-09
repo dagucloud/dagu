@@ -63,7 +63,7 @@ func TestLifecycleLockUncheckable(t *testing.T) {
 // another process took over registers and makes nothing.
 func TestCreateProjectLockTakenOver(t *testing.T) {
 	ctx := context.Background()
-	cfg := &config.Config{ProjectsEnabled: true, Paths: config.PathsConfig{
+	cfg := &config.Config{Paths: config.PathsConfig{
 		DAGsDir:     filepath.Join(t.TempDir(), "dags"),
 		ProjectsDir: filepath.Join(t.TempDir(), "projects"),
 		DataDir:     t.TempDir(),

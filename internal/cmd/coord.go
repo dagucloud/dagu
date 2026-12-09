@@ -304,7 +304,6 @@ func newCoordinator(
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
 		ModelGateway:              models,
 		Projects:                  coordinatorProjectSource(cfg, projects),
-		ProjectsEnabled:           cfg.ProjectsEnabled,
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,
 		AgentSessionCleanupQueue:  persistence.AgentSessionCleanupQueue,

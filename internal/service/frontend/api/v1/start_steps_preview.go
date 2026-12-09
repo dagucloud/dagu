@@ -41,7 +41,7 @@ func (a *API) PreviewExecuteDAG(ctx context.Context, request api.PreviewExecuteD
 	if err != nil {
 		return nil, err
 	}
-	profileName, err := a.runProfileForDAG(ctx, request.FileName, dagWorkspaceName(dag), request.Body.Profile)
+	profileName, err := a.runProfileForDAG(ctx, request.FileName, request.Body.Profile)
 	if err != nil {
 		return nil, err
 	}

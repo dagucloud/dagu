@@ -11,8 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const projectsOn = "experimental_projects: true\n"
-
 const workspaceAccessYAML = `
 auth:
   mode: builtin
@@ -38,50 +36,8 @@ auth:
       default_workspace_access: all
 `
 
-// With projects off, the project keys are not read and the workspace keys
-// keep their v2 meaning with no warning.
-func TestLoad_ProjectAccessKeysWhileProjectsOff(t *testing.T) {
-	cfg := loadFromYAML(t, workspaceAccessYAML+`
-      project_mappings:
-        Team:
-          - project: payments
-            role: viewer
-`)
-
-	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
-	require.Nil(t, oidc.ProjectMappings)
-	require.Empty(t, oidc.DefaultProjectAccess)
-	require.Nil(t, proxy.ProjectMappings)
-	require.Empty(t, proxy.DefaultProjectAccess)
-	require.Equal(t, map[string][]OIDCWorkspaceGrant{"sre": {{Workspace: "payments", Role: "operator"}}}, oidc.WorkspaceMappings)
-	require.Equal(t, OIDCDefaultWorkspaceAccessNone, oidc.DefaultWorkspaceAccess)
-	require.Equal(t, TrustedProxyDefaultWorkspaceAccessAll, proxy.DefaultWorkspaceAccess)
-	for _, warning := range cfg.Warnings {
-		require.NotContains(t, warning, "project")
-	}
-}
-
-// With projects off, the project mapping variables are not read, so a value
-// v2 never parsed cannot stop the config from loading.
-func TestLoad_ProjectMappingEnvironmentWhileProjectsOff(t *testing.T) {
-	t.Setenv("DAGU_AUTH_OIDC_PROJECT_MAPPINGS", "not json")
-	t.Setenv("DAGU_AUTH_PROXY_PROJECT_MAPPINGS", "not json")
-
-	cfg := loadFromYAML(t, "auth:\n  mode: builtin\n")
-	require.Nil(t, cfg.Server.Auth.OIDC.RoleMapping.ProjectMappings)
-	require.Nil(t, cfg.Server.Auth.Proxy.RoleMapping.ProjectMappings)
-
-	configFile := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(configFile, []byte("auth:\n  mode: builtin\n"), 0600))
-	_, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, false).Load()
-	require.NoError(t, err)
-
-	err = loadWithErrorFromYAML(t, projectsOn+"auth:\n  mode: builtin\n")
-	require.ErrorContains(t, err, "DAGU_AUTH_OIDC_PROJECT_MAPPINGS")
-}
-
 func TestLoad_ProjectAccessKeys(t *testing.T) {
-	cfg := loadFromYAML(t, projectsOn+`
+	cfg := loadFromYAML(t, `
 auth:
   mode: builtin
   oidc:
@@ -122,7 +78,7 @@ auth:
 }
 
 func TestLoad_ProjectAccessDefaults(t *testing.T) {
-	cfg := loadFromYAML(t, projectsOn+"auth:\n  mode: builtin\n")
+	cfg := loadFromYAML(t, "auth:\n  mode: builtin\n")
 
 	require.Equal(t, projectAccessAll, cfg.Server.Auth.OIDC.RoleMapping.DefaultProjectAccess)
 	require.Equal(t, projectAccessNone, cfg.Server.Auth.Proxy.RoleMapping.DefaultProjectAccess)
@@ -132,7 +88,7 @@ func TestLoad_ProjectAccessDefaults(t *testing.T) {
 // on the default project, which v2 showed to every user limited to
 // workspaces. Workspace names differing in case only are two workspaces.
 func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
-	cfg := loadFromYAML(t, projectsOn+workspaceAccessYAML)
+	cfg := loadFromYAML(t, workspaceAccessYAML)
 
 	oidc, proxy := cfg.Server.Auth.OIDC.RoleMapping, cfg.Server.Auth.Proxy.RoleMapping
 	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
@@ -171,7 +127,7 @@ func TestLoad_WorkspaceKeysReadAsProjectKeys(t *testing.T) {
 // keeps v2's built-in none, which gave an unmatched user viewer on the DAGs
 // without a workspace.
 func TestLoad_ProxyWorkspaceMappingsKeepBuiltInDefault(t *testing.T) {
-	cfg := loadFromYAML(t, projectsOn+`
+	cfg := loadFromYAML(t, `
 auth:
   mode: builtin
   proxy:
@@ -202,21 +158,21 @@ auth:
     enabled: true
     headers: {user: X-User, groups: X-Groups}
 `
-	cfg := loadFromYAML(t, projectsOn+proxyYAML)
+	cfg := loadFromYAML(t, proxyYAML)
 	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
 
-	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      default_project_access: none\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      default_project_access: none\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 
 	// An explicit project_mappings, even empty, is the project key, whose
 	// default gives no role.
-	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      project_mappings: {}\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      project_mappings: {}\n")
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 
 	// An empty workspace_mappings maps nothing, so it is no reason to keep
 	// v2's meaning.
-	cfg = loadFromYAML(t, projectsOn+proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
+	cfg = loadFromYAML(t, proxyYAML+"    role_mapping:\n      workspace_mappings: {}\n")
 	require.True(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessBuiltIn)
 	require.False(t, cfg.Server.Auth.Proxy.RoleMapping.DefaultAccessFromWorkspaceKey)
 	require.Contains(t, cfg.Warnings, "auth.proxy.role_mapping.workspace_mappings maps no group; "+
@@ -224,7 +180,7 @@ auth:
 }
 
 func TestLoad_WorkspaceKeysReadAsProjectKeysFromEnvironment(t *testing.T) {
-	cfg := loadWithEnv(t, projectsOn+"auth:\n  mode: builtin\n", map[string]string{
+	cfg := loadWithEnv(t, "auth:\n  mode: builtin\n", map[string]string{
 		"DAGU_AUTH_OIDC_WORKSPACE_MAPPINGS":      `{"sre":[{"workspace":"payments","role":"viewer"}]}`,
 		"DAGU_AUTH_OIDC_DEFAULT_PROJECT_ACCESS":  "none",
 		"DAGU_AUTH_PROXY_PROJECT_MAPPINGS":       `{"Team":[{"project":"payments","role":"manager"}]}`,
@@ -346,7 +302,7 @@ auth:
 			for key, value := range tt.env {
 				t.Setenv(key, value)
 			}
-			err := loadWithErrorFromYAML(t, projectsOn+tt.yaml)
+			err := loadWithErrorFromYAML(t, tt.yaml)
 			require.ErrorContains(t, err, tt.wantErr)
 		})
 	}
@@ -365,7 +321,7 @@ auth:
       default_project_access: none
 `), 0600))
 
-	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, true).Load()
+	policy, err := NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}).Load()
 	require.NoError(t, err)
 	require.Equal(t, map[string][]ProjectMappingGrant{"sre": {
 		{Project: "payments", Role: "developer"}, {Project: "default", Role: "viewer"},
@@ -373,8 +329,4 @@ auth:
 	require.Equal(t, projectAccessNone, policy.RoleMapping.DefaultProjectAccess)
 	require.False(t, policy.RoleMapping.DefaultAccessFromWorkspaceKey, "default_project_access is the project key")
 
-	// While projects are off, the workspace rules apply and the project key
-	// does not stand in for default_workspace_access.
-	_, err = NewOIDCPolicyLoader([]string{configFile}, OIDCPolicy{}, false).Load()
-	require.ErrorContains(t, err, "defaultWorkspaceAccess must be explicitly set")
 }

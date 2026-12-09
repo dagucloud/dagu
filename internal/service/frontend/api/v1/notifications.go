@@ -510,23 +510,19 @@ func (a *API) requireNotificationManagement(ctx context.Context) error {
 }
 
 // requireChannelManagement guards changing a notification channel or the
-// notification settings. While projects are on, both are server-wide, and
-// only admins change them.
+// notification settings. Both are server-wide, and only admins change them.
 func (a *API) requireChannelManagement(ctx context.Context) error {
 	if err := a.requireNotificationManagement(ctx); err != nil {
 		return err
 	}
-	if a.config != nil && a.config.ProjectsEnabled {
-		return a.requireAdmin(ctx)
-	}
-	return nil
+	return a.requireAdmin(ctx)
 }
 
 // deliveryDetailsVisible reports whether the caller sees how a notification
-// channel or an incident provider delivers. While projects are on, only
-// admins do; other users see its name and type.
+// channel or an incident provider delivers. Only admins do; other users see
+// its name and type.
 func (a *API) deliveryDetailsVisible(ctx context.Context) bool {
-	return a.config == nil || !a.config.ProjectsEnabled || a.requireAdmin(ctx) == nil
+	return a.requireAdmin(ctx) == nil
 }
 
 // deliveryErrorsVisible reports whether the caller sees the error of a failed

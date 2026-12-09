@@ -187,7 +187,6 @@ steps:
 	projectHandler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRepository: dagRepository, DAGRunRepository: repository, DAGRunLeaseStore: leaseStore,
 		ProfileStore: profileStore, SecretStore: secretStore, StaleLeaseThreshold: time.Minute,
-		ProjectsEnabled: true,
 	})
 	projectResp, err := projectHandler.ResolveRuntimeProfile(ctx, valid)
 	require.NoError(t, err)

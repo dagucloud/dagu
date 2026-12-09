@@ -210,7 +210,7 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 		return nil, err
 	}
 
-	resolver := h.secretReferenceResolver(ctx, req.GetWorkspace())
+	resolver := secretpkg.NewProjectReferenceResolver(h.stores(ctx).SecretStore)
 	if req.GetCheckOnly() {
 		if err := resolver.CheckReferenceAccessibility(ctx, ref); err != nil {
 			return nil, secretReferenceRPCError(err)
@@ -223,15 +223,6 @@ func (h *Handler) ResolveSecretReference(ctx context.Context, req *coordinatorv1
 		return nil, secretReferenceRPCError(err)
 	}
 	return &coordinatorv1.ResolveSecretReferenceResponse{Value: value}, nil
-}
-
-// secretReferenceResolver returns the resolver for a request that names
-// workspace. While projects are on, the workspace adds no layer.
-func (h *Handler) secretReferenceResolver(ctx context.Context, workspace string) *secretpkg.ReferenceResolver {
-	if h.projectsEnabled {
-		return secretpkg.NewProjectReferenceResolver(h.stores(ctx).SecretStore)
-	}
-	return secretpkg.NewReferenceResolver(h.stores(ctx).SecretStore, workspace)
 }
 
 func (h *Handler) authorizeSecretReference(ctx context.Context, req *coordinatorv1.ResolveSecretReferenceRequest, ref secretref.Ref) error {

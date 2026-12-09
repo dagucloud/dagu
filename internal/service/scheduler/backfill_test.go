@@ -140,7 +140,7 @@ func TestLiveRunningCheckerIgnoresBackfillRuns(t *testing.T) {
 // fixedProfile resolves every DAG's default profile to one name.
 type fixedProfile string
 
-func (p fixedProfile) ResolveProfile(context.Context, string, string) (string, error) {
+func (p fixedProfile) ResolveProfile(context.Context, string) (string, error) {
 	return string(p), nil
 }
 

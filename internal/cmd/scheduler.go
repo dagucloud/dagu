@@ -87,7 +87,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	}
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
-			ctx.Config.Paths.BaseConfig, ctx.Config.WorkspaceBaseConfigDir(),
+			ctx.Config.Paths.BaseConfig, "",
 			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
@@ -146,7 +146,7 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	if err != nil {
 		return scheduler.Dependencies{}, err
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	server := ctx.serverStores
 	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
 	// Only migration records files that run in place.
@@ -154,9 +154,9 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+		baseConfig, "", stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
+		append(projectManagerOptions(p), runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore

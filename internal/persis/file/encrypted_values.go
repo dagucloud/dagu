@@ -30,17 +30,14 @@ var encryptedCollections = []string{
 
 // HoldsEncryptedValues reports whether a store of the data folder of cfg
 // that encrypts values with the store key holds a record: a store every
-// project shares, the store of a registered project, whether or not projects
-// are on, or a store where v2 keeps state. It creates nothing.
+// project shares, the store of a registered project, or a store where v2
+// keeps state. It creates nothing.
 func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error) {
 	backends := []*Backend{newServerBackend(cfg.Paths), NewProjectBackend(v2ProjectPaths(cfg.Paths))}
 	projects, err := projectregistry.New(cfg.Paths.DataDir).List(ctx)
 	if err != nil {
 		return false, err
 	}
-	// A project keeps its records after projects are turned off.
-	projectsOn := *cfg
-	projectsOn.ProjectsEnabled = true
 	names := []string{project.DefaultName}
 	for _, p := range projects {
 		if !slices.Contains(names, p.Name) {
@@ -48,7 +45,7 @@ func HoldsEncryptedValues(ctx context.Context, cfg *config.Config) (bool, error)
 		}
 	}
 	for _, name := range names {
-		paths, err := ProjectStorePaths(&projectsOn, name)
+		paths, err := ProjectStorePaths(cfg, name)
 		if err != nil {
 			return false, err
 		}

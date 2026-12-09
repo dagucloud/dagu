@@ -306,7 +306,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.ProjectsEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore)
 	}
 	scheduler, err := newScheduler(
 		cfg,

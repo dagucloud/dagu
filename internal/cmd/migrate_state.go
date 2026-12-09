@@ -48,19 +48,13 @@ type migrationServer struct {
 // migrateState moves v2 state into the state directories of projects before
 // the command opens a store, or waits for the process that does. It does
 // nothing for a worker, which keeps no state of its own, and for a command
-// that reads no state. While projects are off, it only warns when the state
-// was migrated, since the process then does not see it. In desktop mode only
-// the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
+// that reads no state. In desktop mode only the desktop service migrates, and it cancels no run (Spec 110). Meanwhile
 // a server, scheduler, or coordinator answers its health endpoint with the
 // progress and the identity of the server's instance, and every other
 // request with 503; a socket server answers on its local socket too, and
 // the desktop service's health reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
-		return nil
-	}
-	if !cfg.ProjectsEnabled {
-		warnMigrated(ctx, cfg)
 		return nil
 	}
 	migrator := migration.New(cfg, file.NewServiceRegistry(cfg), migrationRuns(cfg))
@@ -149,19 +143,6 @@ func reportGate(ctx context.Context, cfg *config.Config, server migrationServer,
 	}
 	server.report.send(ctx, newLaunchReport(ctx, server.instance.id, url, tcpErr, socketErr, cfg.Paths.DataDir))
 	return nil
-}
-
-// warnMigrated warns when the state in paths.data_dir was migrated to
-// projects, which a process with projects off neither reads nor writes.
-func warnMigrated(ctx context.Context, cfg *config.Config) {
-	if cfg.Paths.DataDir == "" {
-		return
-	}
-	if done, err := migration.New(cfg, nil, migration.Runs{}).Done(); err == nil && done {
-		logger.Warn(ctx, "The state in paths.data_dir was migrated to projects; with projects off, "+
-			"this process does not see it and writes to the directories that migration emptied",
-			tag.Dir(cfg.Paths.DataDir))
-	}
 }
 
 // The gate endpoints of a server, in order.

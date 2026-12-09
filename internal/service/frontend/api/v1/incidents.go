@@ -347,16 +347,13 @@ func (a *API) requireIncidentManagement(ctx context.Context) error {
 	return a.requireLicensedIncidentManagement()
 }
 
-// requireProviderManagement guards changing an incident provider. While
-// projects are on, providers are server-wide, and only admins change them.
+// requireProviderManagement guards changing an incident provider. Providers
+// are server-wide, and only admins change them.
 func (a *API) requireProviderManagement(ctx context.Context) error {
 	if err := a.requireIncidentManagement(ctx); err != nil {
 		return err
 	}
-	if a.config != nil && a.config.ProjectsEnabled {
-		return a.requireAdmin(ctx)
-	}
-	return nil
+	return a.requireAdmin(ctx)
 }
 
 func incidentRequestError(err error) bool {

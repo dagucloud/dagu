@@ -26,7 +26,7 @@ import (
 
 type profileResolverFunc func() (string, error)
 
-func (f profileResolverFunc) ResolveProfile(context.Context, string, string) (string, error) {
+func (f profileResolverFunc) ResolveProfile(context.Context, string) (string, error) {
 	return f()
 }
 

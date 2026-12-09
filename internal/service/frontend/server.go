@@ -605,12 +605,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
-	if cfg.ProjectsEnabled && stores.Projects == nil {
+	if stores.Projects == nil {
 		return nil, errors.New("project registry is not configured")
 	}
-	if stores.Projects != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
-	}
+	apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	if stores.ProjectLifecycle != nil {
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
 	}
@@ -638,17 +636,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
 			roleMapping := authmapping.Config{
-				DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
-				GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
-				WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
-				Strict:                 trustedProxy.RoleMapping.RequireMapping,
-			}
-			if cfg.ProjectsEnabled {
-				roleMapping.Projects = stores.Projects
-				roleMapping.ProjectMappings = toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings)
-				roleMapping.DefaultProjectAccess = trustedProxy.RoleMapping.DefaultProjectAccess
-				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
+				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
+				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
+				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
+				DefaultWorkspaceAccess:        trustedProxy.RoleMapping.DefaultWorkspaceAccess,
+				Strict:                        trustedProxy.RoleMapping.RequireMapping,
+				Projects:                      stores.Projects,
+				ProjectMappings:               toProjectGrantConfigs(trustedProxy.RoleMapping.ProjectMappings),
+				DefaultProjectAccess:          trustedProxy.RoleMapping.DefaultProjectAccess,
+				DefaultAccessFromWorkspaceKey: trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey,
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
@@ -695,11 +691,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			oidcButtonLabel = oidcCfg.ButtonLabel
 			configPolicy := oidcCfg.Policy()
 			policy := toOIDCPolicy(configPolicy, stores.Projects)
-			loader := config.NewOIDCPolicyLoader(
-				cfg.Paths.ConfigFilesUsed,
-				configPolicy,
-				cfg.ProjectsEnabled,
-			)
+			loader := config.NewOIDCPolicyLoader(cfg.Paths.ConfigFilesUsed, configPolicy)
 
 			provisionCfg := oidcprovision.Config{
 				Issuer:         oidcCfg.Issuer,
@@ -819,7 +811,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
 		}
@@ -837,7 +828,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			incidentservice.WithProject(projectName),
 		)
 	}
@@ -914,7 +904,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        cfg.GitSync.Enabled,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			ProjectsEnabled:       cfg.ProjectsEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1853,17 +1842,17 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 }
 
 // newAppStream watches the default project's state where its stores keep it,
-// and, while projects are on, the queues that every project shares.
+// and the queues that every project shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.ProjectStorePaths(cfg, project.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Project: paths}
-	if cfg.ProjectsEnabled {
-		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
-	}
-	return sse.NewAppStreamService(streamCfg)
+	return sse.NewAppStreamService(sse.AppStreamConfig{
+		Paths:          cfg.Paths,
+		Project:        paths,
+		SharedQueueDir: persisfile.SharedQueueDir(cfg.Paths),
+	})
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -2197,9 +2186,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
-		if srv.config != nil && srv.config.ProjectsEnabled {
-			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
-		}
+		registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 	}
 }
 

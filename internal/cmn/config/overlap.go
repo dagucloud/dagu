@@ -14,7 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// With projects on, DAG roots and state never share a directory:
+// DAG roots and state never share a directory:
 //
 //	DAG roots    paths.dags_dir, paths.projects_dir, paths.alt_dags_dir
 //	state roots  <data_dir>/projects, each path set apart, and the
@@ -39,11 +39,8 @@ const (
 )
 
 // CheckProjectPaths returns an error that names every overlap PathOverlaps
-// reports while projects are on. It returns nil while projects are off.
+// reports.
 func (c *Config) CheckProjectPaths() error {
-	if !c.ProjectsEnabled {
-		return nil
-	}
 	overlaps := c.PathOverlaps()
 	if len(overlaps) == 0 {
 		return nil
@@ -55,7 +52,7 @@ func (c *Config) CheckProjectPaths() error {
 
 // PathOverlaps describes each DAG root that is or contains paths.data_dir,
 // that is, contains, or lies inside a state root, or that is another DAG
-// root. It reports them whether or not projects are on.
+// root.
 func (c *Config) PathOverlaps() []string {
 	fs := newLookups()
 	roots := locatePaths(c.dagRoots(), fs)

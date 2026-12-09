@@ -24,7 +24,7 @@ import (
 // leaves the registry as it was.
 func TestCreateProject(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	create := func(name string) (project.Project, error) {
 		return persisfile.CreateProject(ctx, cfg, registry, project.CreateInput{Name: name})
@@ -61,7 +61,7 @@ func TestCreateProject(t *testing.T) {
 // the records it wrote, so a retry succeeds once the cause is gone.
 func TestCreateProjectRollsBackRecords(t *testing.T) {
 	ctx := context.Background()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.Explicit.LogDir = true
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	blocker := filepath.Join(cfg.Paths.LogDir, ".projects")

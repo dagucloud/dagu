@@ -61,13 +61,11 @@ func (c *Context) runtimeStores() executionStores {
 		recorder := c.connectionStatusRecorder(eventstore.SourceServiceCLI)
 		stores.Connections = agent.NewStoreConnectionChecker(c.serverStores.ConnectionStore, c.serverStores.ConnectionLocks(), recorder.Record)
 	}
-	if c.Config.ProjectsEnabled {
-		if stores.SecretStore != nil {
-			stores.SecretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
-		}
-		if stores.ProfileStore != nil {
-			stores.ProfileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
-		}
+	if stores.SecretStore != nil {
+		stores.SecretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+	}
+	if stores.ProfileStore != nil {
+		stores.ProfileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
 	}
 	return stores
 }

@@ -66,7 +66,6 @@ func setupProjectWebhookServer(t *testing.T, projects ...project.CreateInput) *p
 	late := &lateWebhookProjects{}
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin
 			cfg.Server.Auth.Builtin.Token.Secret = "jwt-secret-key"
 			cfg.Server.Auth.Builtin.Token.TTL = 24 * time.Hour

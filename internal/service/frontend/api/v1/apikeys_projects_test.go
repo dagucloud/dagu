@@ -37,7 +37,6 @@ func projectsOn(t *testing.T, mutate func(*config.Config), projects ...string) [
 	t.Helper()
 	return []test.HelperOption{
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
 			mutate(cfg)
 		}),

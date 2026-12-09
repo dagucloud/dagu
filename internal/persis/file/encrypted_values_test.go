@@ -18,41 +18,30 @@ import (
 )
 
 // TestHoldsEncryptedValues shows that a record of a store that encrypts
-// values with the store key counts, whether v2, a registered project, or
-// every project keeps it, and that the records of other stores do not.
+// values with the store key counts, whether the default project, a
+// registered project, or every project keeps it, and that the records of
+// other stores do not.
 func TestHoldsEncryptedValues(t *testing.T) {
 	ctx := context.Background()
-	for _, tc := range []struct {
-		name       string
-		projectsOn bool
-		project    string
-	}{
-		{name: "V2", project: project.DefaultName},
-		{name: "Project", projectsOn: true, project: "weather"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := projectStoresConfig(t, tc.projectsOn)
-			if tc.projectsOn {
-				_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: tc.project})
+	for _, name := range []string{project.DefaultName, "weather"} {
+		t.Run(name, func(t *testing.T) {
+			cfg := projectStoresConfig(t)
+			if name != project.DefaultName {
+				_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: name})
 				require.NoError(t, err)
 			}
-			stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: tc.project}, persisfile.ProjectStoreOptions{})
+			stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: name}, persisfile.ProjectStoreOptions{})
 			require.NoError(t, err)
 			writeRunState(t, stores, "plain")
 			assertEncryptedValues(t, cfg, false)
 
 			writeSecret(t, stores, "hunter2")
 			assertEncryptedValues(t, cfg, true)
-			if tc.projectsOn {
-				// The project's records stay after projects are turned off.
-				cfg.ProjectsEnabled = false
-				assertEncryptedValues(t, cfg, true)
-			}
 		})
 	}
 
 	t.Run("Server", func(t *testing.T) {
-		cfg := projectStoresConfig(t, true)
+		cfg := projectStoresConfig(t)
 		assertEncryptedValues(t, cfg, false)
 
 		apps := persisfile.NewBackend(cfg.Paths).Collection(persis.CollectionOAuthApps)

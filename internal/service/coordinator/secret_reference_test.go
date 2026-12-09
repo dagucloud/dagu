@@ -341,7 +341,6 @@ steps:
 		DAGRunRepository:    dagRunRepository,
 		DAGRunLeaseStore:    leaseStore,
 		StaleLeaseThreshold: time.Minute,
-		ProjectsEnabled:     true,
 	})
 	request := &coordinatorv1.ResolveSecretReferenceRequest{
 		Name:       "MY_SECRET",

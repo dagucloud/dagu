@@ -396,16 +396,14 @@ steps:
 	require.Equal(t, masking.DefaultMaskString+"|", test.StatusOutputValue(t, &status, "RESULT"))
 }
 
-// TestSubCmdBuilderProject pins the arguments of every command. With
-// projects off, a builder builds exactly the commands it built before
-// projects. With them on, each command addresses a project with --project,
-// so a child never addresses one by its working directory.
+// TestSubCmdBuilderProject pins the arguments of every command. Each
+// command addresses a project with --project, so a child never addresses one
+// by its working directory.
 func TestSubCmdBuilderProject(t *testing.T) {
 	t.Parallel()
-	newBuilder := func(projects bool) *launcher.SubCmdBuilder {
+	newBuilder := func() *launcher.SubCmdBuilder {
 		return launcher.NewSubCmdBuilder(&config.Config{
-			ProjectsEnabled: projects,
-			Paths:           config.PathsConfig{Executable: "/usr/bin/dagu", ConfigFileUsed: "/etc/dagu/config.yaml"},
+			Paths: config.PathsConfig{Executable: "/usr/bin/dagu", ConfigFileUsed: "/etc/dagu/config.yaml"},
 		})
 	}
 	dag := &ir.DAG{Name: "etl", Location: "/dags/etl.yaml"}
@@ -414,9 +412,8 @@ func TestSubCmdBuilderProject(t *testing.T) {
 		builder *launcher.SubCmdBuilder
 		flags   []string
 	}{
-		{name: "ProjectsOff", builder: newBuilder(false)},
-		{name: "ProjectsOn", builder: newBuilder(true), flags: []string{"--project=default"}},
-		{name: "ForProject", builder: newBuilder(true).ForProject("weather"), flags: []string{"--project=weather"}},
+		{name: "Default", builder: newBuilder(), flags: []string{"--project=default"}},
+		{name: "ForProject", builder: newBuilder().ForProject("weather"), flags: []string{"--project=weather"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

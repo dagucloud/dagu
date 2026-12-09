@@ -574,9 +574,9 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool) (*ir.DAG, 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With projects off the check passes every file.
+	// parameters.
 	checked := false
-	if !isSubDAGRun && ctx.Config.ProjectsEnabled {
+	if !isSubDAGRun {
 		meta, err := spec.Load(ctx, dagPath, append(ctx.projectLoadOptions(),
 			spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())...)
 		if err == nil {

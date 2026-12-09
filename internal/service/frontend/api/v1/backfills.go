@@ -170,7 +170,7 @@ func (a *API) GetDAGMissedSlots(ctx context.Context, request api.GetDAGMissedSlo
 	}
 	var profile string
 	if slices.ContainsFunc(dag.Schedule, func(s ir.Schedule) bool { return s.Profile != "" }) {
-		if profile, err = a.defaultRunProfileName(ctx, request.FileName, dagWorkspaceName(dag)); err != nil {
+		if profile, err = a.defaultRunProfileName(ctx, request.FileName); err != nil {
 			return nil, err
 		}
 	}

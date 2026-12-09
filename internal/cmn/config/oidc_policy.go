@@ -17,17 +17,13 @@ import (
 type OIDCPolicyLoader struct {
 	configFiles []string
 	fallback    OIDCPolicy
-	projects    bool
 }
 
 // NewOIDCPolicyLoader creates a loader for the files used at startup.
-// projects reports whether projects are on, which decides the mapping keys
-// the loader reads.
-func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy, projects bool) *OIDCPolicyLoader {
+func NewOIDCPolicyLoader(configFiles []string, fallback OIDCPolicy) *OIDCPolicyLoader {
 	return &OIDCPolicyLoader{
 		configFiles: append([]string(nil), configFiles...),
 		fallback:    fallback,
-		projects:    projects,
 	}
 }
 
@@ -65,10 +61,8 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	if err := configLoader.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return OIDCPolicy{}, err
 	}
-	if l.projects {
-		if err := configLoader.loadOIDCProjectMappingsEnv(); err != nil {
-			return OIDCPolicy{}, err
-		}
+	if err := configLoader.loadOIDCProjectMappingsEnv(); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	var def Definition
@@ -82,20 +76,16 @@ func (l *OIDCPolicyLoader) Load() (OIDCPolicy, error) {
 	}
 	configLoader.setAuthDefaults(&cfg)
 	roleMapping := &cfg.Server.Auth.OIDC.RoleMapping
-	if l.projects {
-		// Startup already warned about each workspace key read in place.
-		if _, err := configLoader.readOIDCProjectAccess(roleMapping); err != nil {
-			return OIDCPolicy{}, err
-		}
-	} else {
-		roleMapping.ProjectMappings, roleMapping.DefaultProjectAccess, roleMapping.DefaultAccessFromWorkspaceKey = nil, "", false
+	// Startup already warned about each workspace key read in place.
+	if _, err := configLoader.readOIDCProjectAccess(roleMapping); err != nil {
+		return OIDCPolicy{}, err
 	}
 
 	policy := cfg.Server.Auth.OIDC.Policy()
 	if _, err := auth.ParseRole(policy.RoleMapping.DefaultRole); err != nil {
 		return OIDCPolicy{}, fmt.Errorf("OIDC roleMapping.defaultRole: %w", err)
 	}
-	if err := validateOIDCMappings(policy.RoleMapping, l.projects); err != nil {
+	if err := validateOIDCProjectMappings(policy.RoleMapping); err != nil {
 		return OIDCPolicy{}, err
 	}
 	return policy, nil

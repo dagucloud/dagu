@@ -27,15 +27,11 @@ type V2StateDir struct {
 }
 
 // DefaultProjectV2StateDirs returns each directory, or file, where v2 keeps
-// state of the default project, paired with where its store keeps it while
-// projects are on. It is empty while projects are off, since the stores then
-// keep the v2 directories. The items of every queue, those defined in
-// config.yaml included, stay with the default project's queue; a later
-// step moves those of config.yaml's queues into the server-wide store.
+// state of the default project, paired with where its store keeps it. The
+// items of every queue, those defined in config.yaml included, stay with
+// the default project's queue; a later step moves those of config.yaml's
+// queues into the server-wide store.
 func DefaultProjectV2StateDirs(cfg *config.Config) []V2StateDir {
-	if !cfg.ProjectsEnabled {
-		return nil
-	}
 	v2 := v2ProjectPaths(cfg.Paths)
 	// The default project always resolves.
 	to, _ := ProjectStorePaths(cfg, project.DefaultName)

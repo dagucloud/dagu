@@ -527,7 +527,7 @@ func newIdleUnitsFixture(t *testing.T, recovery time.Duration) *unitsFixture {
 	t.Helper()
 	root := t.TempDir()
 	data := filepath.Join(root, "data")
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Core.Location = time.UTC
 	cfg.Queues.Enabled = true
@@ -591,14 +591,14 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 	if f.failOpen[p.Name] {
 		return nil, errors.New("the unit cannot be built")
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	var readerOpts []filedag.EntryReaderOption
 	if p.MigratedFrom != "" {
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir, readerOpts...),
+			false, baseConfig, "", readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -848,7 +848,7 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.Location = time.UTC
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:     filepath.Join(root, "dags"),
@@ -868,10 +868,10 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	}))
 
 	process := &Scheduler{clock: time.Now, dagExecutor: &DAGExecutor{}}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir),
+			false, baseConfig, ""),
 		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:     stores.DAGRepository,
 		DAGRunRepository:  stores.DAGRunRepository,

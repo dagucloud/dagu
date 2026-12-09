@@ -279,7 +279,6 @@ func setupSharedQueueServer(t *testing.T, wrap func(*store.ServerQueueStore) que
 	shared := &sharedQueuesProxy{}
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
-			cfg.ProjectsEnabled = true
 			cfg.Core.SkipExamples = true
 			cfg.Queues.Enabled = true
 			cfg.Queues.Config = []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}

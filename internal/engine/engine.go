@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
@@ -49,10 +49,8 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	applyOptions(cfg, opts)
-	if cfg.ProjectsEnabled {
-		// The engine keeps runs where v2 does and migrates nothing, while
-		// a server with projects on reads them from each project's state.
-		return nil, errors.New("the embedded engine does not support projects: turn experimental_projects off")
+	if err := refuseProjectsDataDir(cfg); err != nil {
+		return nil, err
 	}
 
 	log := logger.NewLogger(logger.WithQuiet())
@@ -99,6 +97,24 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		dagRepositoryFactory: persistence.DAGRepositoryFactory,
 		runtimeStoresFactory: persistence.RuntimeStoresFactory,
 	}, nil
+}
+
+// refuseProjectsDataDir refuses a data directory that a Dagu server or CLI
+// has migrated to projects. The engine keeps its runs and settings in the
+// directories the paths settings name and reads no project's, so a server
+// would not see the runs it records there.
+func refuseProjectsDataDir(cfg *config.Config) error {
+	if cfg.Paths.DataDir == "" {
+		return nil
+	}
+	done, err := migration.New(cfg, nil, migration.Runs{}).Done()
+	if err != nil {
+		return fmt.Errorf("read the migration state of data directory %s: %w", cfg.Paths.DataDir, err)
+	}
+	if done {
+		return fmt.Errorf("data directory %s holds the projects of a Dagu server, which the embedded engine does not read; set Options.DataDir to a directory of the engine's own", cfg.Paths.DataDir)
+	}
+	return nil
 }
 
 func (e *Engine) Close(ctx context.Context) error {

@@ -212,7 +212,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	if err := cfg.CheckProjectPaths(); err != nil {
 		return nil, err
 	}
-	if err := checkProjectFlag(cmd, cfg); err != nil {
+	if err := checkProjectFlag(cmd); err != nil {
 		return nil, err
 	}
 	ctx = config.WithConfig(ctx, cfg)
@@ -450,7 +450,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultProject()
-	if cfg.ProjectsEnabled && !servesProjects(cmd.Name()) && !managesProjects(commandName) {
+	if !servesProjects(cmd.Name()) && !managesProjects(commandName) {
 		if addressed, err = addressedProject(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -476,7 +476,7 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 	}
 	persistence := desktopCoord.persistence(newPersistence(serverStores, projectStores))
 	drm := runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, cfg,
-		projectManagerOptions(cfg, addressed)...)
+		projectManagerOptions(addressed)...)
 
 	// Initialize license manager for server commands
 	var licMgr *license.Manager
@@ -941,9 +941,6 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// it, so no step of the run inherits it.
 		runPlaced := claimRunPlaced()
 		ctx, err := NewContext(cmd, flags)
-		if errors.Is(err, errProjectFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
-		}
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil

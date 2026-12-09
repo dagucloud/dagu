@@ -291,6 +291,7 @@ func TestLoad_Env(t *testing.T) {
 					RoleMapping: OIDCRoleMapping{
 						DefaultRole:            "viewer",
 						DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
+						DefaultProjectAccess:   projectAccessAll,
 					},
 				},
 				Proxy: AuthTrustedProxy{
@@ -301,6 +302,8 @@ func TestLoad_Env(t *testing.T) {
 						DefaultWorkspaceAccess: TrustedProxyDefaultWorkspaceAccessNone,
 						RequireMapping:         false,
 						SkipOrgRoleSync:        false,
+						DefaultProjectAccess:   projectAccessNone,
+						DefaultAccessBuiltIn:   true,
 					},
 				},
 				Builtin: AuthBuiltin{
@@ -1247,6 +1250,7 @@ scheduler:
 					RoleMapping: OIDCRoleMapping{
 						DefaultRole:            "viewer",
 						DefaultWorkspaceAccess: OIDCDefaultWorkspaceAccessAll,
+						DefaultProjectAccess:   projectAccessAll,
 					},
 				},
 				Proxy: AuthTrustedProxy{
@@ -1257,6 +1261,8 @@ scheduler:
 						DefaultWorkspaceAccess: TrustedProxyDefaultWorkspaceAccessNone,
 						RequireMapping:         false,
 						SkipOrgRoleSync:        false,
+						DefaultProjectAccess:   projectAccessNone,
+						DefaultAccessBuiltIn:   true,
 					},
 				},
 				Builtin: AuthBuiltin{
@@ -1515,21 +1521,6 @@ paths:
 		})
 
 		assert.Equal(t, resolvedTestPath(t, "/env/dag-run-work"), cfg.Paths.DAGRunWorkDir)
-	})
-}
-
-func TestLoad_ProjectsSwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ProjectsEnabled)
-	})
-
-	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_projects: true\n").ProjectsEnabled)
-	})
-
-	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_PROJECTS": "true"})
-		assert.True(t, cfg.ProjectsEnabled)
 	})
 }
 
@@ -2093,33 +2084,6 @@ auth:
 	}, cfg.Server.Auth.OIDC.RoleMapping.WorkspaceMappings)
 	require.Equal(t, OIDCDefaultWorkspaceAccessNone, cfg.Server.Auth.OIDC.RoleMapping.DefaultWorkspaceAccess)
 	require.True(t, cfg.Server.Auth.OIDC.RoleMapping.WorkspaceAccessPolicyActive())
-}
-
-func TestLoad_OIDCWorkspaceMappingsRequiresExplicitDefaultFromYAML(t *testing.T) {
-	err := loadWithErrorFromYAML(t, `
-auth:
-  mode: builtin
-  oidc:
-    role_mapping:
-      workspace_mappings:
-        sre-team:
-          - workspace: payments
-            role: viewer
-`)
-
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "defaultWorkspaceAccess must be explicitly set")
-}
-
-func TestLoad_OIDCWorkspaceMappingsRequiresExplicitDefaultFromEnvironment(t *testing.T) {
-	t.Setenv(
-		"DAGU_AUTH_OIDC_WORKSPACE_MAPPINGS",
-		`{"sre-team":[{"workspace":"payments","role":"viewer"}]}`,
-	)
-
-	err := loadWithErrorFromYAML(t, "# minimal config")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "defaultWorkspaceAccess must be explicitly set")
 }
 
 func TestLoad_OIDCWorkspaceMappingsEnvironmentOverridesYAML(t *testing.T) {

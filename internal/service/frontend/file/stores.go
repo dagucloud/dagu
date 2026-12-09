@@ -114,9 +114,7 @@ func initStores(
 		}
 	}
 
-	if cfg.ProjectsEnabled {
-		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
-	}
+	stores.Projects = projectregistry.New(cfg.Paths.DataDir)
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
@@ -140,18 +138,16 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *projectWikis
-	if cfg.ProjectsEnabled && wikiStore != nil {
+	if wikiStore != nil {
 		// The API addresses the default project's wiki.
 		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.ProjectWiki = wikis.projectStore
 		stores.ProjectWikiDir = wikis.dirOf
 	}
-	if cfg.ProjectsEnabled {
-		// A delete edits the grants through the stores the API serves, so
-		// their indexes stay current.
-		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
-	}
+	// A delete edits the grants through the stores the API serves, so their
+	// indexes stay current.
+	stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {

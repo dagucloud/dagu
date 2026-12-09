@@ -22,9 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With projects on, the runs of two projects that hold a secret, profile
-// defaults, and a profile of the same names each resolve their own
-// project's values, whatever workspace a run names.
+// The runs of two projects that hold a secret, profile defaults, and a
+// profile of the same names each resolve their own project's values,
+// whatever workspace a run names.
 func TestRuntimeStoresResolveInProject(t *testing.T) {
 	t.Parallel()
 
@@ -53,12 +53,12 @@ func TestRuntimeStoresResolveInProject(t *testing.T) {
 	}
 }
 
-// runtimeStoresConfig returns a config with projects on and its paths in a
-// temporary directory.
+// runtimeStoresConfig returns a config with its paths in a temporary
+// directory.
 func runtimeStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{ProjectsEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.ProjectsDir = filepath.Join(root, "projects")
 	cfg.Paths.DataDir = filepath.Join(root, "data")

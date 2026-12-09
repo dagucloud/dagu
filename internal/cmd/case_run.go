@@ -567,7 +567,7 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 	clone.Quiet = true
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, &cfg,
-		projectManagerOptions(&cfg, c.project)...)
+		projectManagerOptions(c.project)...)
 	clone.serverStores = server
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings

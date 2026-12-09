@@ -111,11 +111,9 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
-	if helper.Config.ProjectsEnabled {
-		// A coordinator with projects on serves every project, as the
-		// command's does; this one has no project other than the default.
-		cfg.Projects = defaultProjectOnly{}
-	}
+	// A coordinator serves every project, as the command's does; this one
+	// has no project other than the default.
+	cfg.Projects = defaultProjectOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,

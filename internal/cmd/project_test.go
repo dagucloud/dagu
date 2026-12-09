@@ -36,7 +36,7 @@ type projectsHome struct {
 	dags   string
 }
 
-func newProjectsHome(t *testing.T, switchOn bool) projectsHome {
+func newProjectsHome(t *testing.T) projectsHome {
 	t.Helper()
 	home := t.TempDir()
 	dags := filepath.Join(home, "dags")
@@ -44,9 +44,6 @@ func newProjectsHome(t *testing.T, switchOn bool) projectsHome {
 		"  dags_dir: " + strconv.Quote(dags) + "\n" +
 		"  projects_dir: " + strconv.Quote(filepath.Join(dags, "projects")) + "\n" +
 		"  alt_dags_dir: " + strconv.Quote(filepath.Join(dags, "library")) + "\n"
-	if switchOn {
-		content += "experimental_projects: true\n"
-	}
 	configPath := filepath.Join(home, "config.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o600))
 	registry := projectregistry.New(filepath.Join(home, "data"))
@@ -87,7 +84,7 @@ func (h projectsHome) file(t *testing.T, rel string) string {
 // directory, then the default project. It sets the environment and the
 // working directory, so it does not run in parallel.
 func TestAddressedProject(t *testing.T) {
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	weatherDir := filepath.Join(h.dags, "projects", "weather")
 	require.NoError(t, os.MkdirAll(filepath.Join(weatherDir, "etl"), 0o750))
 	require.NoError(t, os.MkdirAll(filepath.Join(h.dags, "projects", "stray"), 0o750))
@@ -135,42 +132,11 @@ func TestAddressedProject(t *testing.T) {
 	})
 }
 
-// TestProjectsOff proves the dark rule: with projects off, --project is the
-// unknown flag it was, DAGU_PROJECT and the current directory change
-// nothing, and runs bind to no project.
-func TestProjectsOff(t *testing.T) {
-	h := newProjectsHome(t, false)
-	t.Setenv(runenv.EnvKeyProject, "nowhere")
-	t.Chdir(filepath.Join(h.dags, "projects", "weather"))
-
-	_, err := NewContext(h.command(t, "status", "weather"), nil)
-	require.ErrorIs(t, err, errProjectFlagUnknown)
-	assert.EqualError(t, err, "unknown flag: --project")
-
-	ctx, err := NewContext(h.command(t, "status", ""), nil)
-	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Project())
-	assert.Equal(t, h.dags, ctx.projectPaths().DAGsDir)
-	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "projects/weather/forecast.yaml")}))
-
-	// A child that a parent started while projects were on still names the
-	// default project.
-	ctx, err = NewContext(h.command(t, "status", "default"), nil)
-	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Project())
-
-	// Each command keeps its own handling of a flag error.
-	_, _, err = h.runDagu(t, []*cobra.Command{Test()}, "test", "--project", "weather")
-	var exit *exitStatusError
-	require.ErrorAs(t, err, &exit)
-	assert.Equal(t, testExitInvalid, exit.ExitStatus())
-}
-
 // TestProjectCommandsAddressNoProject proves that DAGU_PROJECT naming a
 // project not created yet does not keep dagu project from creating it. It
 // sets the environment, so it does not run in parallel.
 func TestProjectCommandsAddressNoProject(t *testing.T) {
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	t.Setenv(runenv.EnvKeyProject, "ops")
 
 	for _, args := range [][]string{{"project", "create", "ops"}, {"project", "list"}} {
@@ -186,7 +152,7 @@ func TestProjectCommandsAddressNoProject(t *testing.T) {
 // default one waits in that project's queue and not in the default one's.
 func TestProjectEnqueue(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	h.file(t, "projects/weather/forecast.yaml")
 
 	_, _, err := h.runDagu(t, []*cobra.Command{Enqueue()}, "enqueue", "--project", "weather", "forecast")
@@ -213,7 +179,7 @@ func TestProjectFlagHidden(t *testing.T) {
 
 func TestProjectFlagRefusedByServices(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 
 	for _, name := range []string{"server", "scheduler", "coordinator", "start-all", "worker"} {
 		_, err := NewContext(h.command(t, name, "weather"), nil)
@@ -226,7 +192,7 @@ func TestProjectFlagRefusedByServices(t *testing.T) {
 // library or in no project's DAG directory runs in the addressed project.
 func TestCheckDAGFile(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	ctx, err := NewContext(h.command(t, "start", "weather"), nil)
 	require.NoError(t, err)
 
@@ -305,7 +271,7 @@ func (h projectsHome) block(t *testing.T, paths ...string) {
 // label.
 func TestProjectBlockedDAGArgument(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	path := h.blockedDAG(t, "typo")
 
 	for _, args := range [][]string{
@@ -335,7 +301,7 @@ func TestProjectBlockedDAGArgument(t *testing.T) {
 // which it reads only the DAG name.
 func TestProjectBlockedDAGReplay(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	path := h.labelledDAG(t, "typo")
 	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=saved", "typo")
 	require.NoError(t, err)
@@ -353,7 +319,7 @@ func TestProjectBlockedDAGReplay(t *testing.T) {
 // one that does not load, and the error names the label.
 func TestProjectBlockedDAGFiles(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	tested, untested := h.labelledDAG(t, "typo"), h.labelledDAG(t, "untested")
 	h.block(t, tested, untested)
 	require.NoError(t, os.WriteFile(filepath.Join(h.dags, "typo.test.yaml"), []byte("cases:\n  - name: runs\n    expect:\n      status: succeeded\n"), 0o600))
@@ -393,7 +359,7 @@ func TestProjectBlockedDAGFiles(t *testing.T) {
 // project's, and a test file given by path runs in its own project.
 func TestProjectTestFiles(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	own := h.file(t, "ops/cleanup.test.yaml")
 	weather := h.file(t, "projects/weather/forecast.test.yaml")
 	h.file(t, "library/abc.test.yaml")
@@ -429,7 +395,7 @@ func TestProjectTestFiles(t *testing.T) {
 // with that base config, so a step type it defines resolves.
 func TestProjectBaseConfigNotSelected(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	intraday := filepath.Join(h.dags, "projects", "intraday")
 	forecast := filepath.Join(intraday, "forecast.yaml")
 	require.NoError(t, os.WriteFile(forecast, []byte("steps:\n  - type: greet\n"), 0o600))
@@ -465,42 +431,9 @@ func (h projectsHome) runDagu(t *testing.T, commands []*cobra.Command, args ...s
 	return out.String(), errOut.String(), err
 }
 
-// TestProjectCommandOff proves the dark rule for dagu project: with projects
-// off, the root help does not list it, and running it prints what an
-// unknown command prints.
-// It replaces how help ends the process, so it does not run in parallel.
-func TestProjectCommandOff(t *testing.T) {
-	h := newProjectsHome(t, false)
-	exitCode := 0
-	exitProjectHelp = func(code int) { exitCode = code }
-	t.Cleanup(func() { exitProjectHelp = os.Exit })
-
-	_, before, beforeErr := h.runDagu(t, []*cobra.Command{Version()}, "project", "list")
-	require.Error(t, beforeErr)
-	require.Contains(t, before, `unknown command "project" for "dagu"`)
-	for _, args := range [][]string{{"project"}, {"project", "list"}, {"project", "create", "ops"}, {"project", "delete", "weather"}} {
-		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Project()}, args...)
-		require.EqualError(t, err, beforeErr.Error(), args)
-		assert.Equal(t, before, stderr, args)
-	}
-	for _, args := range [][]string{{"project", "--help"}, {"project", "create", "--help"}} {
-		exitCode = 0
-		stdout, stderr, _ := h.runDagu(t, []*cobra.Command{Version(), Project()}, args...)
-		assert.Equal(t, 1, exitCode, args)
-		assert.Equal(t, before, stderr, args)
-		assert.Empty(t, stdout, args)
-	}
-
-	root := &cobra.Command{Use: "dagu"}
-	root.AddCommand(Version(), Project())
-	assert.NotContains(t, root.UsageString(), projectCommandName)
-	assert.NoDirExists(t, filepath.Join(h.dags, "projects", "ops"))
-	assert.DirExists(t, filepath.Join(h.dags, "projects", "weather"))
-}
-
 func TestProjectCommands(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	commands := []*cobra.Command{Project()}
 
 	stdout, _, err := h.runDagu(t, commands, "project", "create", "ops")
@@ -540,7 +473,7 @@ func TestProjectCommands(t *testing.T) {
 // directory in its place.
 func TestProjectListInPlaceProject(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	file := h.file(t, "invoices.yaml")
 	real, err := filepath.EvalSymlinks(file)
 	require.NoError(t, err)
@@ -592,7 +525,7 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 		return string(data)
 	}
 
-	on := newProjectsHome(t, true)
+	on := newProjectsHome(t)
 	forecast := writeDAG(t, on, "projects/weather/forecast.yaml")
 	cleanup := writeDAG(t, on, "cleanup.yaml")
 	_, stderr, err := on.runDagu(t, []*cobra.Command{Start()}, "start", "--project", "weather", "forecast")
@@ -617,12 +550,6 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 	_, stderr, err = on.runDagu(t, []*cobra.Command{Start()}, "start", "cleanup")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, "default", readOut(t, cleanup))
-
-	off := newProjectsHome(t, false)
-	cleanup = writeDAG(t, off, "cleanup.yaml")
-	_, stderr, err = off.runDagu(t, []*cobra.Command{Start()}, "start", "cleanup")
-	require.NoError(t, err, stderr)
-	assert.Empty(t, readOut(t, cleanup))
 }
 
 // A run sent to a worker carries the project the command addresses, so the
@@ -630,7 +557,7 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 // default project's runs carry no project, as they did before projects.
 func TestProjectDispatch(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	stop := errors.New("stop after dispatch")
 	defaultBase := "env:\n  - FROM_DEFAULT_BASE: \"1\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(h.home, "base.yaml"), []byte(defaultBase), 0o600))
@@ -660,7 +587,7 @@ func TestProjectDispatch(t *testing.T) {
 // and paths.base_config only in the default project.
 func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	for path, host := range map[string]string{
 		filepath.Join(h.home, "base.yaml"):                        "server.example",
 		filepath.Join(h.dags, "projects", "weather", "base.yaml"): "weather.example",
@@ -689,7 +616,7 @@ func TestRestoreRunDAGUsesProjectBaseConfig(t *testing.T) {
 // DAG counts the runs of every project.
 func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 	t.Parallel()
-	h := newProjectsHome(t, true)
+	h := newProjectsHome(t)
 	h.file(t, "projects/weather/forecast.yaml")
 	shared := h.file(t, "library/shared.yaml")
 	projectID := func(name string) string {

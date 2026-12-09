@@ -43,7 +43,7 @@ type deleteFixture struct {
 
 func newDeleteFixture(t *testing.T) *deleteFixture {
 	t.Helper()
-	cfg := projectStoresConfig(t, true)
+	cfg := projectStoresConfig(t)
 	cfg.Paths.UsersDir = filepath.Join(cfg.Paths.DataDir, "users")
 	cfg.Paths.APIKeysDir = filepath.Join(cfg.Paths.DataDir, "apikeys")
 	registry := projectregistry.New(cfg.Paths.DataDir)

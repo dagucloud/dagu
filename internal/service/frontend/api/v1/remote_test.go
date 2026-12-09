@@ -312,7 +312,7 @@ func TestRemoteNodeProjectListNeedsAdmin(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"projects":[]}`))
 		})
-		status := serveRemoteNodeRequestWith(t, remote, &config.Config{ProjectsEnabled: true}, tc.user,
+		status := serveRemoteNodeRequestWith(t, remote, &config.Config{}, tc.user,
 			http.MethodGet, "/api/v1/projects", "", nil)
 		assert.Equal(t, tc.wantCall, called.Load(), tc.user.Role)
 		if !tc.wantCall {
@@ -331,7 +331,7 @@ func TestRemoteNodeProjectDeleteNeedsDAGWrites(t *testing.T) {
 			called.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 		})
-		cfg := &config.Config{ProjectsEnabled: true}
+		cfg := &config.Config{}
 		cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: writes}
 		status := serveRemoteNodeRequestWith(t, remote, cfg, admin, http.MethodDelete, "/api/v1/projects/ops", "", nil)
 		assert.Equal(t, writes, called.Load(), "DAG writes %t", writes)

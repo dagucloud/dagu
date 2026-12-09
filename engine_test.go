@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/stretchr/testify/require"
@@ -164,42 +165,25 @@ steps:
 	}
 }
 
-// An embedded run reads the secret and profile default of the workspace its
-// DAG's label names, as in v2. With projects on, the engine refuses to
-// start, since it would keep runs where a server with projects on does not
-// read them.
+// An embedded run reads the secret and profile default of the engine's own
+// settings, as a run of a project does, never those of the workspace its
+// DAG's label names.
 func TestEngineRunProjectSettings(t *testing.T) {
 	testBinary, err := os.Executable()
 	require.NoError(t, err, "Executable()")
-	for _, tc := range []struct {
-		name       string
-		projectsOn bool
-		scope      string
-	}{
-		{name: "ProjectsOn", projectsOn: true},
-		{name: "ProjectsOff", projectsOn: false, scope: "workspace"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
-			defer cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
 
-			home := t.TempDir()
-			dataDir := filepath.Join(home, "data")
-			seedEngineSettings(t, dataDir)
-			configFile := filepath.Join(home, "config.yaml")
-			require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "experimental_projects: %t\n", tc.projectsOn), 0o600))
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	seedEngineSettings(t, dataDir)
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
 
-			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DataDir: dataDir})
-			if tc.projectsOn {
-				require.ErrorContains(t, err, "does not support projects")
-				return
-			}
-			require.NoError(t, err, "New()")
-			defer func() {
-				require.NoError(t, engine.Close(context.Background()))
-			}()
-
-			run, err := engine.RunYAML(ctx, fmt.Appendf(nil, `
+	run, err := engine.RunYAML(ctx, fmt.Appendf(nil, `
 name: embedded-settings
 labels: [workspace=ops]
 secrets:
@@ -212,14 +196,34 @@ steps:
       args:
         - -test.run=TestEngineRunProjectSettingsHelper
     env:
-      DAGU_ENGINE_SETTINGS_HELPER: %q
-`, testBinary, tc.scope))
-			require.NoError(t, err, "RunYAML()")
-			status, err := run.Wait(ctx)
-			require.NoError(t, err, "Wait()")
-			require.Equal(t, "succeeded", status.Status, "a step read a value from the wrong settings")
-		})
-	}
+      DAGU_ENGINE_SETTINGS_HELPER: project
+`, testBinary))
+	require.NoError(t, err, "RunYAML()")
+	status, err := run.Wait(ctx)
+	require.NoError(t, err, "Wait()")
+	require.Equal(t, "succeeded", status.Status, "a step read a value from the wrong settings")
+}
+
+// An engine refuses a data directory that a Dagu server migrated to
+// projects, since a server would not see the runs it records there, and
+// names the option that gives it a directory of its own.
+func TestEngineRefusesProjectsDataDir(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	noRuns := migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
+	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noRuns).Run(ctx))
+
+	_, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.ErrorContains(t, err, "Options.DataDir")
+
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: filepath.Join(home, "engine")})
+	require.NoError(t, err, "New() with a data directory of its own")
+	require.NoError(t, engine.Close(context.Background()))
 }
 
 // TestEngineRunProjectSettingsHelper is the step of
@@ -234,9 +238,9 @@ func TestEngineRunProjectSettingsHelper(t *testing.T) {
 	require.Equal(t, scope, os.Getenv("TIER"))
 }
 
-// seedEngineSettings gives the global scope, which is the default project's
-// with projects on, and workspace ops the secret api/token and the profile
-// default TIER, each with a value that names its scope.
+// seedEngineSettings gives the global scope, which is the engine's own, and
+// workspace ops the secret api/token and the profile default TIER, each with
+// a value that names its scope.
 func seedEngineSettings(t *testing.T, dataDir string) {
 	t.Helper()
 	ctx := context.Background()

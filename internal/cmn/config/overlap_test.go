@@ -152,7 +152,7 @@ func TestPathOverlaps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			cfg := projectsTestConfig(t, true)
+			cfg := projectsTestConfig(t)
 			want := tc.edit(filepath.Dir(cfg.Paths.DataDir), &cfg.Paths)
 			assert.Equal(t, want, cfg.PathOverlaps())
 		})
@@ -166,7 +166,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("Symlink", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		link := filepath.Join(t.TempDir(), "home")
@@ -180,7 +180,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("MissingBelowSymlink", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		link := filepath.Join(t.TempDir(), "data")
 		symlinkOrSkip(t, cfg.Paths.DataDir, link)
@@ -196,7 +196,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// target, so the first start, which would create the target, refuses.
 	t.Run("LinkToMissingDir", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		projectsLink := filepath.Join(t.TempDir(), "projects")
@@ -219,7 +219,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// for a path that exists.
 	t.Run("LinkToMissingDirThroughLink", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		live := filepath.Join(cfg.Paths.DataDir, "auth", "live")
 		require.NoError(t, os.MkdirAll(live, 0750))
@@ -237,7 +237,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 
 	t.Run("LetterCase", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		require.NoError(t, os.MkdirAll(cfg.Paths.DataDir, 0750))
 		upper := filepath.Join(root, "DATA")
@@ -257,7 +257,7 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 	// form on APFS.
 	t.Run("OtherName", func(t *testing.T) {
 		t.Parallel()
-		cfg := projectsTestConfig(t, true)
+		cfg := projectsTestConfig(t)
 		root := filepath.Dir(cfg.Paths.DataDir)
 		dir, otherName := othername.Mkdir(t, root)
 		cfg.Paths.DataDir = dir
@@ -273,26 +273,21 @@ func TestPathOverlapsByIdentity(t *testing.T) {
 func TestCheckProjectPaths(t *testing.T) {
 	t.Parallel()
 
-	overlapping := func(enabled bool) *config.Config {
-		cfg := projectsTestConfig(t, enabled)
+	overlapping := func() *config.Config {
+		cfg := projectsTestConfig(t)
 		cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DataDir, "projects")
 		cfg.Paths.AltDAGsDir = cfg.Paths.DAGsDir
 		return cfg
 	}
 
-	t.Run("Off", func(t *testing.T) {
+	t.Run("WithoutOverlap", func(t *testing.T) {
 		t.Parallel()
-		assert.NoError(t, overlapping(false).CheckProjectPaths())
+		assert.NoError(t, projectsTestConfig(t).CheckProjectPaths())
 	})
 
-	t.Run("OnWithoutOverlap", func(t *testing.T) {
+	t.Run("NamesOverlapsAndFix", func(t *testing.T) {
 		t.Parallel()
-		assert.NoError(t, projectsTestConfig(t, true).CheckProjectPaths())
-	})
-
-	t.Run("OnNamesOverlapsAndFix", func(t *testing.T) {
-		t.Parallel()
-		cfg := overlapping(true)
+		cfg := overlapping()
 		assert.EqualError(t, cfg.CheckProjectPaths(),
 			"DAG directories must not share a directory with state or with each other:\n"+
 				"  "+overlap("paths.dags_dir", cfg.Paths.DAGsDir, "is", "paths.alt_dags_dir", "")+"\n"+
