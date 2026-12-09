@@ -71,8 +71,7 @@ func mountSkills(ctx context.Context, step *untrusted.Step, skillsDir string, sk
 	if err == nil {
 		err = step.ShareReadOnlyTree(ctx, dir)
 	}
-	// A stop during a read that ctx cannot interrupt, such as the hash walk of
-	// one skill in Store.Read, still fails the mount here.
+	// A stop that comes after the last check of a step still fails the mount.
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -94,7 +93,7 @@ func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		sk, err := readMountedSkill(store, entry)
+		sk, err := readMountedSkill(ctx, store, entry)
 		if err != nil {
 			return err
 		}
@@ -116,8 +115,8 @@ func copySkills(ctx context.Context, dir string, store *skill.Store, skills []ir
 
 // readMountedSkill reads the folder of entry and checks that it is the
 // version that the run names.
-func readMountedSkill(store *skill.Store, entry ir.SkillEntry) (*skill.Skill, error) {
-	sk, err := store.Read(entry.Name)
+func readMountedSkill(ctx context.Context, store *skill.Store, entry ir.SkillEntry) (*skill.Skill, error) {
+	sk, err := store.ReadContext(ctx, entry.Name)
 	switch {
 	case errors.Is(err, skill.ErrNotFound):
 		return nil, fmt.Errorf("skill %q no longer exists in the skills directory", entry.Name)
