@@ -132,7 +132,7 @@ var reservedDirs = []string{spec.SkillsDirName, workspace.BaseConfigDirName}
 func (c *Context) dagFilesIn(dir string) ([]foundFile, error) {
 	opts := dagDiscoveryOptions(c.Config)
 	// Ownership is of files, so ask about a file the directory would hold.
-	owner, err := c.inProjectOf(filepath.Join(dir, directoryProbe))
+	owner, err := c.inProjectOf(filepath.Join(dir, ".dagu-owner-probe.yaml"))
 	if err != nil {
 		return nil, err
 	}

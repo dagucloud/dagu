@@ -61,11 +61,11 @@ type publishingFile struct {
 func selectPublishing(ctx *Context, args []string) ([]publishingFile, error) {
 	// Publishing files name DAGs of the default project, whatever project
 	// the command addresses.
-	owner, err := ctx.inProjectOf(filepath.Join(ctx.Config.Paths.DAGsDir, directoryProbe))
+	defaultCtx, err := ctx.inProject(defaultProject())
 	if err != nil {
 		return nil, err
 	}
-	dags := owner.Persistence.DAGRepository
+	dags := defaultCtx.Persistence.DAGRepository
 	load := func(ctx context.Context, name string) (*ir.DAG, error) {
 		return dags.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	}
