@@ -228,7 +228,7 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	}
 	printLabeled(c.term.out, "", []labeledValue{
 		{"Name", conn.Name},
-		{"Workspace", conn.Workspace},
+		c.ownerRow(conn),
 		{"Provider", string(conn.Provider)},
 		{"App", app},
 		{"Status", status},
@@ -250,12 +250,21 @@ func (c *connectionCLI) show(ctx context.Context, name string) error {
 	return nil
 }
 
+// ownerRow labels the owner of conn: the project this CLI acts in, or the
+// workspace that holds conn.
+func (c *connectionCLI) ownerRow(conn *api.Connection) labeledValue {
+	if c.owner.project != "" {
+		return labeledValue{"Project", c.owner.project}
+	}
+	return labeledValue{"Workspace", conn.Workspace}
+}
+
 // showModel prints a model connection, which has no app, account, or
 // scopes, and says how to replace a rejected key.
 func (c *connectionCLI) showModel(conn *api.Connection, status string) {
 	printLabeled(c.term.out, "", append([]labeledValue{
 		{"Name", conn.Name},
-		{"Workspace", conn.Workspace},
+		c.ownerRow(conn),
 		{"Provider", string(conn.Provider)},
 		{"Status", status},
 	}, modelRows(conn)...))

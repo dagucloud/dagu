@@ -668,11 +668,15 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 }
 
 // While projects are on, a command in the local context acts on the
-// connections of the project it addresses, and refuses --workspace.
+// connections of the project it addresses, names that project, and
+// refuses --workspace.
 func TestConnectionCLIInProject(t *testing.T) {
 	t.Parallel()
+	conn := testModelConnection()
+	conn.Workspace = "global"
 	fake, client := newFakeConnectionAPI(t, map[string]any{
-		"GET /api/v1/connections": api.ConnectionListResponse{Connections: []api.Connection{}},
+		"GET /api/v1/connections":                api.ConnectionListResponse{Connections: []api.Connection{}},
+		"GET /api/v1/connections/anthropic-main": conn,
 	})
 	served, err := url.Parse(client.baseURL)
 	require.NoError(t, err)
@@ -691,6 +695,12 @@ func TestConnectionCLIInProject(t *testing.T) {
 	require.NoError(t, c.list(ctx))
 	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
 	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops'.\n", out.String())
+
+	out = &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.show(ctx, "anthropic-main"))
+	assert.Regexp(t, `Project:\s+ops\n`, out.String())
+	assert.NotContains(t, out.String(), "Workspace:")
 
 	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
 	_, err = newConnectionCLI(ctx)
