@@ -350,6 +350,7 @@ steps:
 			ir.WithLogFilePath(logPath),
 			ir.WithTriggerSubject(subject),
 			ir.WithRetryDisabled(true),
+			ir.WithA2AContextID("ctx-1"),
 		)
 		writeStatus(t, th.Context, attempt, status)
 
@@ -362,6 +363,7 @@ steps:
 		require.Equal(t, ir.Succeeded, got.Status)
 		require.True(t, got.RetryDisabled)
 		require.Equal(t, subject, got.TriggerSubject)
+		require.Equal(t, "ctx-1", got.A2AContextID)
 	})
 
 	t.Run("QueueDispatchRetryTriggerCreatesNewAttempt", func(t *testing.T) {

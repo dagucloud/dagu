@@ -47,6 +47,8 @@ const (
 	// directory set apart, as v2 keeps them, they could take the name of
 	// another project's runs directory.
 	ephemeralRunsDirName = "dag-runs-ephemeral"
+	// projectWikiDirName is the wiki directory in a project's DAG directory.
+	projectWikiDirName = "wiki"
 )
 
 // ProjectStores holds the stores of one project, each opened on the
@@ -456,6 +458,30 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 // these directories.
 func ProjectStorePaths(cfg *config.Config, name string) (config.ProjectPaths, error) {
 	return cfg.ProjectPaths(name)
+}
+
+// ProjectWikiDir returns the directory that holds the wiki pages of p, a
+// registered project other than the default one: wiki/ in its DAG
+// directory. For a project that migration made from a v2 workspace, it is
+// the workspace's directory under the default wiki directory until that
+// wiki/ exists, and inPlace is set.
+func ProjectWikiDir(cfg *config.Config, p project.Project) (dir string, inPlace bool, err error) {
+	paths, err := ProjectStorePaths(cfg, p.Name)
+	if err != nil {
+		return "", false, err
+	}
+	dir = filepath.Join(paths.DAGsDir, projectWikiDirName)
+	if p.MigratedFrom == "" {
+		return dir, false, nil
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && info.IsDir():
+		return dir, false, nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", false, fmt.Errorf("inspect %s: %w", dir, err)
+	}
+	return filepath.Join(cfg.Paths.WikiDir, p.MigratedFrom), true, nil
 }
 
 // ProjectSchedulerStateDir returns the directory of the project's scheduler

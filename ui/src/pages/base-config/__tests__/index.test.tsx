@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { hasUnsavedEdits } from '@/lib/unsavedEdits';
+import { WithProjectsOn } from '@/test/projects';
 import BaseConfigPage from '..';
 
 vi.mock('@/hooks/api', () => ({
@@ -54,7 +55,9 @@ vi.mock('@/features/dags/components/dag-editor/DAGEditorWithDocs', () => ({
 
 const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 
-function renderPage() {
+function renderPage(
+  wrapper?: React.JSXElementConstructor<{ children: ReactNode }>
+) {
   render(
     <AppBarContext.Provider
       value={
@@ -66,7 +69,8 @@ function renderPage() {
       }
     >
       <BaseConfigPage />
-    </AppBarContext.Provider>
+    </AppBarContext.Provider>,
+    { wrapper }
   );
 }
 
@@ -88,6 +92,22 @@ describe('BaseConfigPage', () => {
 
     expect(screen.getByRole('status')).toBeInTheDocument();
     expect(screen.queryByTestId('base-config-editor')).toBeNull();
+  });
+
+  // While projects are on, the page edits the selected project's base
+  // config.
+  it('names the selected project while projects are on', () => {
+    useQueryMock.mockReturnValue({
+      data: { spec: '' },
+      error: undefined,
+      mutate: vi.fn(),
+    } as never);
+
+    renderPage(WithProjectsOn);
+
+    expect(
+      screen.getByText('Payments project defaults inherited by its workflows')
+    ).toBeVisible();
   });
 
   it('opens the editor with the loaded config', () => {

@@ -155,8 +155,12 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
 		baseConfig, "", stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	if err != nil {
+		return scheduler.Dependencies{}, err
+	}
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(p), runtime.WithLatestStatusAllHistory())...)
+		append(managerOpts, runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore

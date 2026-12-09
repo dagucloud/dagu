@@ -10,6 +10,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { workspaceNameForSelection } from '@/lib/workspace';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { I18nText } from '@/i18n/I18nText';
@@ -127,8 +128,14 @@ function BaseConfigPage(): React.ReactNode {
     activeScope === 'workspace'
       ? `inmemory://dagu/base-config.workspace.${selectedWorkspace}.yaml`
       : 'inmemory://dagu/base-config.global.yaml';
+  // While projects are on, the page edits the selected project's base config.
+  const projectLabel = useProjectLabel();
   const activeLabel =
-    activeScope === 'workspace' ? `${selectedWorkspace} Workspace` : 'Global';
+    activeScope === 'workspace'
+      ? `${selectedWorkspace} Workspace`
+      : projectLabel
+        ? `${projectLabel} project`
+        : 'Global';
 
   const handleChange = useCallback(
     (newValue?: string) => {
@@ -254,6 +261,11 @@ function BaseConfigPage(): React.ReactNode {
             <I18nText
               text="{workspace} overrides layered on top of global defaults"
               values={{ workspace: selectedWorkspace ?? '' }}
+            />
+          ) : projectLabel ? (
+            <I18nText
+              text="{project} project defaults inherited by its workflows"
+              values={{ project: projectLabel }}
             />
           ) : (
             <I18nText text={'Global defaults inherited by all workflows'} />

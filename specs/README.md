@@ -109,6 +109,7 @@ It must not be treated as product behavior until implementation catches up.
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
+| [111: A2A Agents (Inbound)](111-a2a-agents.md) | Partially implemented |
 
 **Writing guidelines:**
 
