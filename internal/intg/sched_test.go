@@ -130,10 +130,7 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	dag, err := th.DAGRepository.GetDetails(th.Context, dagName, persis.DAGLoadOptions{})
 	require.NoError(t, err)
 
-	// Seed the legacy location to exercise migration before scheduling starts.
-	require.NoError(t, os.MkdirAll(th.Config.Paths.SuspendFlagsDirLegacy, 0o755))
-	suspendFlag := filepath.Join(th.Config.Paths.SuspendFlagsDirLegacy, dag.SuspendFlagName()+".suspend")
-	require.NoError(t, os.WriteFile(suspendFlag, []byte{}, 0o644))
+	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), true))
 	suspended, err := th.DAGRepository.IsSuspended(th.Context, dag.FileName())
 	require.NoError(t, err)
 	require.True(t, suspended)

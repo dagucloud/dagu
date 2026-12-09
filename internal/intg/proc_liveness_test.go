@@ -116,7 +116,7 @@ func createFailedRun(t *testing.T, th test.Command, dag *ir.DAG, dagRunID string
 	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag, time.Now(), dagRunID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	logFile := filepath.Join(th.Config.Paths.LogDir, dag.Name, dagRunID+".log")
+	logFile := filepath.Join(th.ProjectPaths.LogDir, dag.Name, dagRunID+".log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logFile), 0o750))
 
 	status := ir.NewStatusBuilder(dag).Create(
