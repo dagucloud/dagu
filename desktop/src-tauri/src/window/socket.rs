@@ -31,6 +31,8 @@ const RECORDS_FOLDER: &str = "web-servers";
 /// The path of the REST API without `base_path` or `api_base_path`.
 const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
+/// The route of the user that a request acts as.
+const CURRENT_USER: &str = "auth/me";
 /// The route of API keys in the REST API, which MCP setup uses on macOS
 /// and Linux.
 #[cfg(unix)]
@@ -190,6 +192,17 @@ struct SchedulerPause {
     paused: bool,
 }
 
+/// The user that a request acts as, which the server reports.
+#[derive(Deserialize)]
+struct CurrentUser {
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct User {
+    username: String,
+}
+
 /// The error reply of the REST API.
 #[derive(Deserialize)]
 struct ApiError {
@@ -291,7 +304,7 @@ impl Locator {
     /// §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
         let (socket, server, health) = self.reach()?;
-        let target = format!("{}/auth/me", server.api_path.trim_end_matches('/'));
+        let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));
         Ok(Report {
             health,
             url: server.url,
@@ -321,6 +334,23 @@ impl Locator {
     #[cfg(windows)]
     pub(super) fn browser_url(&self) -> Option<String> {
         self.report().ok()?.url
+    }
+
+    /// Returns the username of the desktop user, as the server reads it.
+    pub(crate) fn desktop_username(&self) -> Result<String, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{CURRENT_USER}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        let current: CurrentUser =
+            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        Ok(current.user.username)
     }
 
     /// Sets the password of the user user_id to password, as the desktop
