@@ -1344,6 +1344,7 @@ the default project's state moves too.
 | Notification routes and incident policies of `X` | Project `X`'s routes and policies |
 | Global secrets, profiles, profile defaults, notification routes, and incident policies | The default project's. See [Settings of Migrated Projects](#settings-of-migrated-projects) |
 | Notification channels, notification settings, and incident providers | Server-wide |
+| Connections of `X`, and of DAGs without a `workspace` label, with their token state and tool catalogs | Project `X`'s connections, and the default project's, in its `settings/`. OAuth apps and the notification connection stay server-wide. See [Spec 107](107-connections.md#v30) |
 | Per-DAG wiki directory `<wiki>/X/<dag>`, and pages under `<wiki>/X/` | Project `X`'s wiki, read and written where it is |
 | User or API key with roles in `X` | Grants on project `X` |
 | User or API key with `workspace_access.all: false` | No server-wide role, and `viewer` on the default project |

@@ -15450,6 +15450,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -15470,6 +15471,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15497,6 +15499,8 @@ paths:
       operationId: "getConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection"
@@ -15512,6 +15516,8 @@ paths:
       operationId: "updateConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15533,6 +15539,8 @@ paths:
       operationId: "deleteConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Connection removed"
@@ -15613,6 +15621,8 @@ paths:
       operationId: "startConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -15636,6 +15646,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Session status"
@@ -15653,6 +15664,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Session cancelled"
@@ -15670,6 +15682,8 @@ paths:
       operationId: "completeConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15693,6 +15707,8 @@ paths:
       operationId: "confirmConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15720,6 +15736,8 @@ paths:
       operationId: "fetchConnectionToken"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection connected"
@@ -15741,6 +15759,8 @@ paths:
       operationId: "importConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15768,6 +15788,8 @@ paths:
       operationId: "testConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "One result per service"
@@ -15790,6 +15812,7 @@ paths:
       tags:
         - "connections"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: server
           in: query
           description: "The service whose tools to list. Omitted, every MCP service of the connection."
@@ -15822,6 +15845,8 @@ paths:
       operationId: "callConnectionTool"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15854,6 +15879,8 @@ paths:
       operationId: "answerConnectionToolCall"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -16682,7 +16709,7 @@ components:
     ConnectionWorkspace:
       name: workspace
       in: query
-      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name."
+      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it."
       required: false
       schema:
         type: string
@@ -26890,7 +26917,7 @@ components:
           type: string
         workspace:
           type: string
-          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name."
+          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project."
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
@@ -28631,7 +28658,7 @@ components:
             $ref: "#/components/schemas/MigrationReportProject"
         moves:
           type: array
-          description: "The paths of the default project's state that moved"
+          description: "The paths of v2's state that moved into projects"
           items:
             $ref: "#/components/schemas/MigrationReportMove"
         attention:

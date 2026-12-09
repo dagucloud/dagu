@@ -34,11 +34,13 @@ var errNoWorkspace = errors.New("the DAG's workspace labels name no single valid
 // the run's first step, and hands the declared connections to the run.
 type ConnectionChecker interface {
 	// CheckConnection returns an error that names the connection when a run
-	// of a DAG in workspace cannot use ref. The workspace is empty for a DAG
-	// without a workspace label.
+	// whose connections are those of workspace cannot use ref. The
+	// workspace is the run's project while projects are on, and otherwise
+	// its DAG's workspace, empty for a DAG without a workspace label.
 	CheckConnection(ctx context.Context, workspace string, ref ir.ConnectionRef) error
-	// Connections returns where a run of a DAG in workspace gets the
-	// connections it declares and their tokens.
+	// Connections returns where a run whose connections are those of
+	// workspace, as CheckConnection takes it, gets the connections it
+	// declares and their tokens.
 	Connections(workspace string) runtime.Connections
 }
 
@@ -311,8 +313,9 @@ func (a *Agent) newModelGateway() runtime.ModelGateway {
 
 // runConnections returns where the run gets its connections, or nil when
 // the run checks none or is a workflow test case, which reads no
-// connection record. A DAG whose labels name no workspace gets none of
-// them. A DAG that uses a model connection gets them even when it declares
+// connection record. A run in a project gets its project's connections.
+// Otherwise a DAG whose labels name no workspace gets none of them. A DAG
+// that uses a model connection gets them even when it declares
 // none, as a harness.run step whose provider is a reference finds the
 // connection it inherits only at set-up. Every call returns the same value,
 // so the run's steps and its notifications read each connection record
@@ -329,6 +332,9 @@ func (a *Agent) newRunConnections() runtime.Connections {
 	if len(a.dag.Connections) == 0 && !slices.Contains(spec.ConnectionConsumers(a.dag), spec.ConnectionConsumerModel) {
 		return nil
 	}
+	if project := a.dagRunMgr.Project(); project != "" {
+		return a.connectionChecker.Connections(project)
+	}
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	if state == workspace.WorkspaceLabelInvalid {
 		return refusedConnections{err: errNoWorkspace}
@@ -343,10 +349,15 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 	if a.connectionChecker == nil || a.testSideEffects != nil {
 		return nil
 	}
+	project := a.dagRunMgr.Project()
 	name, state := workspace.WorkspaceLabelFromLabels(a.dag.Labels)
 	var errs []error
 	for _, ref := range a.dag.Connections {
 		if ref.CheckAtUse {
+			continue
+		}
+		if project != "" {
+			errs = append(errs, a.checkProjectConnection(ctx, project, ref))
 			continue
 		}
 		// A malformed or ambiguous label names no workspace, and only a DAG
@@ -360,4 +371,14 @@ func (a *Agent) checkConnections(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkProjectConnection checks ref among the connections of project, the
+// run's project.
+func (a *Agent) checkProjectConnection(ctx context.Context, project string, ref ir.ConnectionRef) error {
+	err := a.connectionChecker.CheckConnection(ctx, project, ref)
+	if errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, project)
+	}
+	return err
 }
