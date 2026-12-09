@@ -29,6 +29,7 @@ import {
 } from '@/features/artifacts/lib/artifactViews';
 import { ViewSelector } from '@/features/views/ViewSelector';
 import {
+  defaultViewOfScope,
   viewMatchesScope,
   viewScopeForSelection,
 } from '@/features/views/viewScope';
@@ -276,8 +277,9 @@ function Artifacts() {
     () => scopedArtifactViews.map(artifactsFilterViewFromView),
     [scopedArtifactViews]
   );
-  const defaultArtifactViewId = scopedArtifactViews.find(
-    (view) => view.isDefault
+  const defaultArtifactViewId = defaultViewOfScope(
+    scopedArtifactViews,
+    artifactViewScope
   )?.id;
   const [activeArtifactViewId, setActiveArtifactViewId] = React.useState<
     string | null

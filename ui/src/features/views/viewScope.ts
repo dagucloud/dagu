@@ -32,18 +32,32 @@ export function viewScopeForSelection(
   };
 }
 
+type ScopedView = { workspace?: string; workspaceScope?: ViewWorkspaceScope };
+
 /**
  * Reports whether the view belongs to the scope. The all scope holds every
  * view, whatever workspace scope it was saved with: projects replace
  * workspace scopes, so each view of a project stays listed.
  */
-export function viewMatchesScope(
-  view: { workspace?: string; workspaceScope?: ViewWorkspaceScope },
-  scope: ViewScope
-): boolean {
-  if (scope.workspaceScope === ViewWorkspaceScope.all) {
-    return true;
-  }
+export function viewMatchesScope(view: ScopedView, scope: ViewScope): boolean {
+  return (
+    scope.workspaceScope === ViewWorkspaceScope.all ||
+    viewSavedInScope(view, scope)
+  );
+}
+
+/**
+ * Returns the default view among views of the scope. A default saved with
+ * the scope itself comes before one saved with another workspace scope.
+ */
+export function defaultViewOfScope<
+  T extends ScopedView & { isDefault?: boolean },
+>(views: T[], scope: ViewScope): T | undefined {
+  const defaults = views.filter((view) => view.isDefault);
+  return defaults.find((view) => viewSavedInScope(view, scope)) ?? defaults[0];
+}
+
+function viewSavedInScope(view: ScopedView, scope: ViewScope): boolean {
   const workspaceScope =
     view.workspaceScope ||
     (view.workspace ? ViewWorkspaceScope.workspace : ViewWorkspaceScope.all);

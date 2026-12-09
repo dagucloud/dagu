@@ -35,6 +35,7 @@ import {
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
 import {
+  defaultViewOfScope,
   viewMatchesScope,
   viewScopeForSelection,
 } from '../../features/views/viewScope';
@@ -320,8 +321,9 @@ function DAGsContent() {
     () => scopedWorkflowViews.map(workflowFilterViewFromView),
     [scopedWorkflowViews]
   );
-  const defaultWorkflowViewId = scopedWorkflowViews.find(
-    (view) => view.isDefault
+  const defaultWorkflowViewId = defaultViewOfScope(
+    scopedWorkflowViews,
+    workflowViewScope
   )?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]

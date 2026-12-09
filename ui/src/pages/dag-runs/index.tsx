@@ -49,6 +49,7 @@ import {
 import { ViewSelector } from '../../features/views/ViewSelector';
 import { BackfillRunsFilter } from '../../features/backfills/components/BackfillRunsFilter';
 import {
+  defaultViewOfScope,
   viewMatchesScope,
   viewScopeForSelection,
 } from '../../features/views/viewScope';
@@ -256,7 +257,7 @@ function DAGRuns() {
     () => scopedRunViews.map(dagRunsFilterViewFromView),
     [scopedRunViews]
   );
-  const defaultRunViewId = scopedRunViews.find((view) => view.isDefault)?.id;
+  const defaultRunViewId = defaultViewOfScope(scopedRunViews, runViewScope)?.id;
   const [activeRunViewId, setActiveRunViewId] = React.useState<string | null>(
     null
   );
