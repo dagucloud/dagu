@@ -416,11 +416,8 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 }
 
 // promptProject returns the project a prompt names and the text that passes
-// it to a tool call; without projects, it returns neither.
-func promptProject(req *mcpsdk.GetPromptRequest, projects bool) (projectRef, string) {
-	if !projects {
-		return projectRef{}, ""
-	}
+// it to a tool call.
+func promptProject(req *mcpsdk.GetPromptRequest) (projectRef, string) {
 	ref := projectRef{name: strings.TrimSpace(req.Params.Arguments[fieldProject])}
 	if ref.name == "" {
 		return ref, ""
@@ -428,62 +425,62 @@ func promptProject(req *mcpsdk.GetPromptRequest, projects bool) (projectRef, str
 	return ref, ", project=" + ref.name
 }
 
-func promptCreateDAG(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptCreateDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create a Dagu DAG from the user's request."
 	}
-	_, project := promptProject(req, projects)
+	_, project := promptProject(req)
 	return promptResult("Create a Dagu DAG", "Use dagu://reference/authoring. Draft a YAML spec for this goal: "+goal+"\n\nCall dagu_change with mode=preview"+project+" first. Apply only when the user wants the file written.")
 }
 
-func promptEditDAG(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptEditDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested DAG edit."
 	}
-	ref, project := promptProject(req, projects)
+	ref, project := promptProject(req)
 	return promptResult("Edit a Dagu DAG", "Read "+ref.scopeURI(dagSpecURI(name))+", make only this change: "+change+"\n\nValidate with dagu_change mode=preview"+project+". Apply only when the user wants the edit written.")
 }
 
 // promptWikiPage returns the URI of the page a Wiki prompt names, and the
 // text that passes its project and path to dagu_change.
-func promptWikiPage(req *mcpsdk.GetPromptRequest, projects bool) (string, string) {
+func promptWikiPage(req *mcpsdk.GetPromptRequest) (string, string) {
 	path := strings.TrimSpace(req.Params.Arguments["path"])
-	ref, project := promptProject(req, projects)
+	ref, project := promptProject(req)
 	space := wikiSpace{name: ref.projectName()}
 	return space.pageURI(space.name, path), strings.TrimPrefix(project, ", ") + ", path=" + path
 }
 
-func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptCreateWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create the Wiki page requested by the user."
 	}
-	_, fields := promptWikiPage(req, projects)
+	_, fields := promptWikiPage(req)
 	return promptResult(
 		"Create a Dagu Wiki page",
 		"Draft Markdown for this goal: "+goal+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete drafted Markdown. Apply only when the user wants the page written.",
 	)
 }
 
-func promptEditWikiPage(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptEditWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested Wiki page edit."
 	}
-	uri, fields := promptWikiPage(req, projects)
+	uri, fields := promptWikiPage(req)
 	return promptResult(
 		"Edit a Dagu Wiki page",
 		"Read "+uri+", preserve unrelated content, and make only this change: "+change+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete edited Markdown. Apply only when the user wants the edit written.",
 	)
 }
 
-func promptDebugRun(req *mcpsdk.GetPromptRequest, projects bool) *mcpsdk.GetPromptResult {
+func promptDebugRun(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	dagRunID := strings.TrimSpace(req.Params.Arguments["dagRunId"])
-	ref, project := promptProject(req, projects)
+	ref, project := promptProject(req)
 	runURI := ref.scopeURI(runURI(name, dagRunID))
 	logsURI := ref.scopeURI(runLogsURI(name, dagRunID))
 	return promptResult("Debug a Dagu run", "Read "+runURI+" and "+logsURI+". Identify the failing step, summarize the likely cause, and propose the smallest next action. Use dagu_execute action=retry or action=stop"+project+" only when the user asks for it.")

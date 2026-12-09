@@ -220,7 +220,7 @@ type readResourcePath struct {
 }
 
 func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-	input, readErr := parseReadToolInput(req.Params.Arguments, svc.projectsEnabled())
+	input, readErr := parseReadToolInput(req.Params.Arguments)
 	// While connections are off, their targets read as unknown, before
 	// any check of their fields.
 	target := input.Target
@@ -252,12 +252,11 @@ func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 	return result, nil
 }
 
-// readScope returns ctx addressing the project input reads while calls name
-// projects. A search that names no project covers every project the caller
-// can see.
+// readScope returns ctx addressing the project input reads. A search that
+// names no project covers every project the caller can see.
 func (svc *Service) readScope(ctx context.Context, input readInput) (context.Context, error) {
 	switch {
-	case !svc.projectsEnabled() || !readTargetTakesProject(input.Target):
+	case !readTargetTakesProject(input.Target):
 		return ctx, nil
 	case input.acrossProjects:
 		return acrossProjects(ctx), nil
@@ -513,9 +512,8 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	}
 }
 
-// parseReadToolInput parses the read tool's arguments. With projects, it
-// takes project and library too.
-func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToolError) {
+// parseReadToolInput parses the read tool's arguments.
+func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -530,8 +528,7 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 	library := false
 	emptyTarget := false
 	for field, value := range fields {
-		projectField := projects && (field == fieldProject || field == fieldLibrary)
-		if !isReadInputField(field) && !projectField {
+		if !isReadInputField(field) {
 			return readInput{}, &readToolError{
 				Code:    readErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -617,7 +614,7 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 		if limit != 0 {
 			return readInput{}, invalidToolInput("URI mode cannot be combined with target-mode fields.", readFieldLimit)
 		}
-		return parseReadResourceURI(values[readFieldURI], projects)
+		return parseReadResourceURI(values[readFieldURI])
 	}
 
 	target := canonicalReadTarget(values[readFieldTarget])
@@ -647,7 +644,7 @@ func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToo
 		Project:      values[fieldProject],
 		Library:      library,
 	}
-	if err := validateTargetReadInput(&input, projects); err != nil {
+	if err := validateTargetReadInput(&input); err != nil {
 		return readInput{}, err
 	}
 	return input, nil
@@ -670,7 +667,9 @@ func isReadInputField(field string) bool {
 		readFieldPrefix,
 		readFieldCursor,
 		readFieldLimit,
-		readFieldURI:
+		readFieldURI,
+		fieldProject,
+		fieldLibrary:
 		return true
 	default:
 		return false
@@ -691,20 +690,17 @@ func canonicalReadTarget(target string) string {
 }
 
 // parseReadResourceURI parses a resource URI of the read tool. The first
-// segment of a wiki URI names a project. With projects, a DAG or run URI
-// names its project with the project and library query parameters.
-func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolError) {
+// segment of a wiki URI names a project. A DAG or run URI names its project
+// with the project and library query parameters.
+func parseReadResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
 		return readInput{}, readErr
 	}
 	switch resource.host {
 	case readTargetWiki, legacyReadTargetDocs:
-		return parseProjectWikiURI(resource, projects)
+		return parseProjectWikiURI(resource)
 	case readTargetDAGs, readTargetRuns:
-		if !projects {
-			return parseResourceURI(rawURI)
-		}
 		ref, rest, problem := splitProjectQuery(resource.query)
 		if problem != "" {
 			return readInput{}, invalidResourceURI(rawURI, problem)
@@ -730,7 +726,7 @@ func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolErr
 // parseProjectWikiURI parses a wiki URI: dagu://wiki and
 // dagu://wiki/{project} list a project's pages, the default project's for
 // the first, and dagu://wiki/{project}/{path} reads a page.
-func parseProjectWikiURI(resource readResourcePath, projects bool) (readInput, *readToolError) {
+func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) {
 	rawURI := resource.rawURI
 	switch len(resource.segments) {
 	case 0, 1:
@@ -756,7 +752,7 @@ func parseProjectWikiURI(resource readResourcePath, projects bool) (readInput, *
 			Project: resource.segments[0],
 			Path:    resource.segments[1],
 		}
-		if err := validateTargetReadInput(&input, projects); err != nil {
+		if err := validateTargetReadInput(&input); err != nil {
 			err.Code = readErrorInvalidResourceURI
 			err.URI = rawURI
 			err.Field = ""
@@ -768,8 +764,8 @@ func parseProjectWikiURI(resource readResourcePath, projects bool) (readInput, *
 	}
 }
 
-// parseResourceURI parses a reference, DAG, or run resource URI as it reads
-// without projects.
+// parseResourceURI parses a reference, DAG, or run resource URI whose query
+// holds no project parameters.
 func parseResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
@@ -1003,23 +999,16 @@ func (input readInput) wikiPageURIOf(path string) string {
 	return input.space.pageURI(input.space.name, path)
 }
 
-// validateTargetReadInput checks the fields of input for its target and
-// fills in their defaults. With projects, it checks the project fields
-// too.
-func validateTargetReadInput(input *readInput, projects bool) *readToolError {
-	if projects {
-		if err := validateReadProject(input); err != nil {
-			return err
-		}
-	} else if isWikiReadTarget(input.Target) {
-		input.space = wikiSpace{name: input.ref().projectName()}
+// validateTargetReadInput checks the fields of input, its project fields
+// included, for its target and fills in their defaults.
+func validateTargetReadInput(input *readInput) *readToolError {
+	if err := validateReadProject(input); err != nil {
+		return err
 	}
 	if err := validateTargetFields(input); err != nil {
 		return err
 	}
-	if projects {
-		input.URI = input.ref().scopeURI(input.URI)
-	}
+	input.URI = input.ref().scopeURI(input.URI)
 	return nil
 }
 

@@ -90,7 +90,7 @@ func changeToolInputSchema() json.RawMessage {
 			"type": {
 				"type": "string",
 				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page"],
-				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. Any other field is rejected for that change type."
+				"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -131,7 +131,7 @@ func (svc *Service) changeTool(ctx context.Context, req *mcpsdk.CallToolRequest)
 		raw = req.Params.Arguments
 	}
 
-	input, changeErr := parseChangeToolInput(raw, svc.projectsEnabled())
+	input, changeErr := parseChangeToolInput(raw)
 	if changeErr != nil {
 		return changeErrorResult(changeErr), nil
 	}
@@ -488,9 +488,8 @@ func wikiPageChangeOutput(input changeInput) map[string]any {
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. With projects,
-// it takes project.
-func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *changeToolError) {
+// parseChangeToolInput parses the change tool's arguments.
+func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -512,7 +511,7 @@ func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *cha
 
 	for _, field := range keys {
 		value := fields[field]
-		if !isChangeInputField(field) && (!projects || field != fieldProject) {
+		if !isChangeInputField(field) {
 			return changeInput{}, &changeToolError{
 				Code:    changeErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -572,7 +571,7 @@ func parseChangeToolInput(raw json.RawMessage, projects bool) (changeInput, *cha
 		err.Code = changeErrorUnsupportedChangeType
 		return input, err
 	}
-	if err := validateChangeInput(input, fields, projects); err != nil {
+	if err := validateChangeInput(input, fields); err != nil {
 		return input, err
 	}
 	input.space = wikiSpace{name: input.ref().projectName()}
@@ -589,7 +588,8 @@ func isChangeInputField(field string) bool {
 		changeFieldProfile,
 		changeFieldPath,
 		changeFieldContent,
-		changeFieldNewPath:
+		changeFieldNewPath,
+		fieldProject:
 		return true
 	default:
 		return false
@@ -625,11 +625,11 @@ func canonicalChangeType(changeType string) string {
 	}
 }
 
-func validateChangeInput(input changeInput, fields map[string]json.RawMessage, projects bool) *changeToolError {
+func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *changeToolError {
 	allowed := map[string]bool{
 		changeFieldMode: true,
 		changeFieldType: true,
-		fieldProject:    projects,
+		fieldProject:    true,
 	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)
