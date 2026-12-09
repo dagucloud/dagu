@@ -236,34 +236,36 @@ func (c *Context) refuseBlocked(target string) error {
 }
 
 // dagTarget returns what a command loads for target, a DAG name or the path
-// of a DAG file. A name that the top of the addressed project's DAG
-// directory lacks resolves as the project's DAG store resolves it, which
-// also finds the files that run in place as the project's, to that file. A
-// name never resolves to a library DAG, which a command reaches by path.
-// Any other target is returned as it is. A file that the lookup finds but
-// cannot read is an error, returned with target.
+// of a DAG file: for a name that the addressed project's DAG directory
+// lacks, the existing file of that name that runs in place as the
+// project's. Any other target is returned as it is.
 func (c *Context) dagTarget(target string) (string, error) {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.ContainsAny(target, `/\`) {
 		return target, nil
 	}
 	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
 	if err != nil || fileutil.FileExists(path) {
 		return target, nil
 	}
-	dag, err := c.projectStores.DAGRepository.GetMetadata(c, target)
-	switch {
-	case errors.Is(err, persis.ErrDAGBlocked):
-		return target, err
-	case errors.Is(err, persis.ErrDAGNotFound), errors.Is(err, os.ErrNotExist):
-		return target, nil
-	case err != nil:
-		return target, fmt.Errorf("failed to load DAG %s: %w", target, err)
-	}
-	owner, err := c.projectOf(dag.Location)
-	if err != nil || !strings.EqualFold(owner, c.project.Name) {
+	files, err := c.inPlaceFiles()
+	if err != nil {
 		return target, err
 	}
-	return dag.Location, nil
+	name := fileutil.TrimYAMLFileExtension(target)
+	for _, file := range files {
+		// A record stays while its file is absent.
+		if fileutil.TrimYAMLFileExtension(filepath.Base(file)) == name && fileutil.IsFile(file) {
+			return file, nil
+		}
+	}
+	return target, nil
+}
+
+// inPlaceFiles returns the recorded paths of the files that run in place as
+// the addressed project's, whether or not each exists.
+func (c *Context) inPlaceFiles() ([]string, error) {
+	records := projectregistry.New(c.Config.Paths.DataDir).InPlace(c.Config.Paths.ProjectsDir)
+	return records.InPlaceFiles(c, c.project.Name)
 }
 
 // projectOf returns the name of the project the file at path belongs to,
@@ -307,13 +309,11 @@ func (c *Context) addFilesInPlace(s *testSelection) error {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return nil
 	}
-	records := projectregistry.New(c.Config.Paths.DataDir).InPlace(c.Config.Paths.ProjectsDir)
-	files, err := records.InPlaceFiles(c, c.project.Name)
+	files, err := c.inPlaceFiles()
 	if err != nil {
 		return err
 	}
 	for _, path := range files {
-		// A record stays while its file is absent.
 		if !fileutil.IsFile(path) {
 			continue
 		}
