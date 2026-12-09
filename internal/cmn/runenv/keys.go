@@ -46,6 +46,10 @@ const (
 	// EnvKeyDAGParamsJSONCompat exposes the resolved parameters encoded as JSON.
 	EnvKeyDAGParamsJSONCompat = "DAGU_PARAMS_JSON"
 
+	// EnvKeyWebhookPayloadFile holds the path to the file with the request
+	// body of a webhook run.
+	EnvKeyWebhookPayloadFile = "WEBHOOK_PAYLOAD_FILE"
+
 	// EnvKeyDAGWikiDir holds the per-DAG Wiki directory path.
 	EnvKeyDAGWikiDir = "DAG_WIKI_DIR"
 

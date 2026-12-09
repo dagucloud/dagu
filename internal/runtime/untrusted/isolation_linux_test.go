@@ -1691,3 +1691,110 @@ func testFailedStartKeepsTheCleanup(t *testing.T, failAfterExit bool) {
 	require.Error(t, err)
 	requireWaitReturns(t, firstProcess)
 }
+
+// sharingIsolation returns the isolation of a step whose restricted group is
+// the group of the test process, so that the copy needs no privilege.
+func sharingIsolation(t *testing.T) *isolation {
+	t.Helper()
+	return &isolation{
+		step:       "verify",
+		gid:        uint32(os.Getegid()), //nolint:gosec // A group ID fits in uint32.
+		workerUID:  os.Geteuid(),
+		privateDir: t.TempDir(),
+	}
+}
+
+// The copy holds the bytes of the file, in the private folder of the step,
+// with a mode that lets no one write it. The file of the worker keeps its mode.
+func TestShareReadOnlyCopy(t *testing.T) {
+	t.Parallel()
+
+	payloads := map[string][]byte{
+		"Empty":  {},
+		"JSON":   []byte(`{"event":"push"}`),
+		"Binary": bytes.Repeat([]byte("A\x00B"), 90_000),
+	}
+	for name, payload := range payloads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			iso := sharingIsolation(t)
+			src := filepath.Join(t.TempDir(), "payload")
+			require.NoError(t, os.WriteFile(src, payload, 0o600))
+
+			shared, err := iso.shareReadOnlyCopy(src)
+			require.NoError(t, err)
+
+			assert.Equal(t, iso.privateDir, filepath.Dir(shared))
+			got, err := os.ReadFile(shared) //nolint:gosec // A file of the test.
+			require.NoError(t, err)
+			assert.Equal(t, payload, got)
+			info, err := os.Lstat(shared)
+			require.NoError(t, err)
+			assert.Equal(t, fs.FileMode(0o440), info.Mode())
+			info, err = os.Lstat(src)
+			require.NoError(t, err)
+			assert.Equal(t, fs.FileMode(0o600), info.Mode())
+		})
+	}
+}
+
+// Only a regular file is copied: a link could name any file of the worker, and
+// the read of a FIFO could wait for ever.
+func TestShareReadOnlyCopyNeedsRegularFile(t *testing.T) {
+	t.Parallel()
+
+	iso := sharingIsolation(t)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, []byte("secret"), 0o600))
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.Symlink(target, link))
+	fifo := filepath.Join(dir, "fifo")
+	require.NoError(t, unix.Mkfifo(fifo, 0o600))
+
+	for _, path := range []string{link, fifo, dir, filepath.Join(dir, "missing")} {
+		_, err := iso.shareReadOnlyCopy(path)
+		require.Error(t, err, path)
+	}
+	entries, err := os.ReadDir(iso.privateDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+// The restricted user reads the copy of a file whose folder it cannot enter,
+// as the payload file of a webhook run, and can neither write the copy nor
+// change its mode. The copy goes at the end of the step, and the file stays.
+func TestIsolatedStepReadsSharedCopy(t *testing.T) {
+	requireIsolation(t)
+
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	srcDir, err := os.MkdirTemp("", "dagu-webhook-test-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(srcDir) })
+	src := filepath.Join(srcDir, "payload")
+	// A payload over 128 KiB does not fit in one environment variable.
+	payload := strings.Repeat("webhook-chunk-", 12_000)
+	require.NoError(t, os.WriteFile(src, []byte(payload), 0o600))
+
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+	shared, err := step.ShareReadOnlyCopy(src)
+	require.NoError(t, err)
+
+	script := strings.Join([]string{
+		`cat "$SRC" >/dev/null 2>&1 && echo src:read || echo src:denied`,
+		`wc -c <"$SHARED" | tr -d ' '`,
+		`(printf x >>"$SHARED") 2>/dev/null && echo write:done || echo write:denied`,
+		`chmod 600 "$SHARED" 2>/dev/null && echo chmod:done || echo chmod:denied`,
+		`rm -f "$SHARED" 2>/dev/null; test -e "$SHARED" && echo remove:denied || echo remove:done`,
+	}, "\n")
+	out := runAs(t, WithStep(ctx, step), workDir, script, "SRC="+src, "SHARED="+shared)
+	assert.Equal(t, fmt.Sprintf("src:denied\n%d\nwrite:denied\nchmod:denied\nremove:denied\n", len(payload)), out)
+
+	require.NoError(t, step.End(ctx))
+	assert.NoFileExists(t, shared)
+	got, err := os.ReadFile(src) //nolint:gosec // A file of the test.
+	require.NoError(t, err)
+	assert.Equal(t, payload, string(got))
+}

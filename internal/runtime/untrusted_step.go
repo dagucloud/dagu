@@ -5,12 +5,14 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -48,11 +50,35 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 		env.Scope = env.Scope.WithEntries(map[string]string{"HOME": home, "TMPDIR": home}, cmnvalue.EnvSourceStepEnv)
 		ctx = WithEnv(ctx, env)
 	}
-	ctx, err = shareUntrustedWebhookPayload(ctx, session)
-	if err != nil {
-		return ctx, nil, err
+	if session.Isolated() {
+		env, err = shareWebhookPayload(env, GetDAGContext(ctx).WebhookPayloadFile, session.ShareReadOnlyCopy)
+		if err != nil {
+			return ctx, nil, errors.Join(err, session.End(ctx))
+		}
+		ctx = WithEnv(ctx, env)
 	}
 	return ctx, session, nil
+}
+
+// shareWebhookPayload points WEBHOOK_PAYLOAD_FILE of an isolated step at a
+// copy of payloadFile that share returns: the restricted user cannot enter the
+// folder of the file of the worker. Only the file that the run made is shared.
+// A WEBHOOK_PAYLOAD_FILE that the workflow set to another path stays as it is,
+// so that neither the workflow nor the output of an untrusted step can name a
+// file of the worker for the restricted user to read.
+func shareWebhookPayload(env Env, payloadFile string, share func(path string) (string, error)) (Env, error) {
+	if payloadFile == "" {
+		return env, nil
+	}
+	if current, _ := env.Scope.Get(runenv.EnvKeyWebhookPayloadFile); current != payloadFile {
+		return env, nil
+	}
+	shared, err := share(payloadFile)
+	if err != nil {
+		return env, err
+	}
+	env.Scope = env.Scope.WithEntry(runenv.EnvKeyWebhookPayloadFile, shared, cmnvalue.EnvSourceStepEnv)
+	return env, nil
 }
 
 // withTrustedHome gives a trusted step of an isolated run a private HOME when

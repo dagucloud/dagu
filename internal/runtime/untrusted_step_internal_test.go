@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/require"
@@ -272,4 +275,58 @@ func TestRunAbortedSurvivesFailedCapture(t *testing.T) {
 	err := node.Execute(ctx)
 	require.ErrorContains(t, err, "output exceeded maximum size limit")
 	require.ErrorIs(t, err, untrusted.ErrRunAborted)
+}
+
+// An isolated step reads the webhook payload through a copy, since the
+// restricted user cannot enter the folder of the file of the worker.
+func TestShareWebhookPayload(t *testing.T) {
+	t.Parallel()
+
+	const payloadFile, sharedFile = "/tmp/dagu-webhook-1/payload", "/tmp/dagu-untrusted-1/shared-1"
+	envWith := func(value string, source cmnvalue.EnvSource) Env {
+		scope := cmnvalue.NewEnvScope(nil, false).WithEntry(runenv.EnvKeyWebhookPayloadFile, value, source)
+		return Env{Scope: scope}
+	}
+	share := func(path string) (string, error) {
+		require.Equal(t, payloadFile, path)
+		return sharedFile, nil
+	}
+	noShare := func(path string) (string, error) {
+		t.Errorf("shared %s", path)
+		return "", nil
+	}
+
+	t.Run("PointsTheVariableAtTheCopy", func(t *testing.T) {
+		t.Parallel()
+		env, err := shareWebhookPayload(envWith(payloadFile, cmnvalue.EnvSourceDAGEnv), payloadFile, share)
+		require.NoError(t, err)
+		require.Contains(t, env.AllEnvs(), runenv.EnvKeyWebhookPayloadFile+"="+sharedFile)
+	})
+
+	// A path from the workflow, which the output of an untrusted step can
+	// set, names no file to copy.
+	t.Run("KeepsAPathOfTheWorkflow", func(t *testing.T) {
+		t.Parallel()
+		for _, source := range []cmnvalue.EnvSource{cmnvalue.EnvSourceDAGEnv, cmnvalue.EnvSourceStepEnv, cmnvalue.EnvSourceOutput} {
+			env, err := shareWebhookPayload(envWith("/etc/shadow", source), payloadFile, noShare)
+			require.NoError(t, err)
+			require.Contains(t, env.AllEnvs(), runenv.EnvKeyWebhookPayloadFile+"=/etc/shadow")
+		}
+	})
+
+	t.Run("SharesNothingWithoutAPayload", func(t *testing.T) {
+		t.Parallel()
+		env, err := shareWebhookPayload(envWith("/etc/shadow", cmnvalue.EnvSourceDAGEnv), "", noShare)
+		require.NoError(t, err)
+		require.Contains(t, env.AllEnvs(), runenv.EnvKeyWebhookPayloadFile+"=/etc/shadow")
+	})
+
+	t.Run("FailsWhenTheCopyFails", func(t *testing.T) {
+		t.Parallel()
+		copyErr := errors.New("copy failed")
+		_, err := shareWebhookPayload(envWith(payloadFile, cmnvalue.EnvSourceDAGEnv), payloadFile, func(string) (string, error) {
+			return "", copyErr
+		})
+		require.ErrorIs(t, err, copyErr)
+	})
 }

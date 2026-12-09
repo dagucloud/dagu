@@ -94,8 +94,9 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
-	// WebhookPayloadFile is the worker-created webhook payload path for the
-	// run (WEBHOOK_PAYLOAD_FILE). Unlike the variable, a step cannot change it.
+	// WebhookPayloadFile is the file with the request body of a webhook run
+	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
+	// it.
 	WebhookPayloadFile string
 	// HasUntrustedStep reports whether a step of DAG is untrusted.
 	HasUntrustedStep bool
@@ -650,8 +651,8 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
-// WithWebhookPayloadFile records the worker-created webhook payload file path
-// for the run so isolated steps only expose that file.
+// WithWebhookPayloadFile sets the file with the request body of a webhook
+// run, which the steps read through WEBHOOK_PAYLOAD_FILE.
 func WithWebhookPayloadFile(path string) ContextOption {
 	return func(o *contextOptions) {
 		o.webhookPayloadFile = path
@@ -695,6 +696,9 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	if options.webhookPayloadFile != "" {
+		selectedEnvs[runenv.EnvKeyWebhookPayloadFile] = options.webhookPayloadFile
+	}
 	// Mixed toolsets carry a separate complete environment for skill steps.
 	// Consume its transport keys here; they must never reach subprocesses.
 	for key, value := range selectedEnvs {

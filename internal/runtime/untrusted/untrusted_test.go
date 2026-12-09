@@ -77,3 +77,12 @@ func TestFilterEnv(t *testing.T) {
 	assert.Equal(t, []string{"PATH=/bin", "DAGU_OUTPUT_FILE=/out", "DAG_RUN_ID=1", "DAGUX=kept"}, got)
 	assert.NotNil(t, filterEnv(nil))
 }
+
+// Without isolation the step reads the file of the worker as it is.
+func TestShareReadOnlyCopyWithoutIsolation(t *testing.T) {
+	t.Parallel()
+
+	got, err := (&Step{name: "verify"}).ShareReadOnlyCopy("/tmp/dagu-webhook-1/payload")
+	require.NoError(t, err)
+	assert.Equal(t, "/tmp/dagu-webhook-1/payload", got)
+}
