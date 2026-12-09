@@ -28,7 +28,10 @@ type dagParamPlan struct {
 	schema           *jsonschema.Resolved
 	schemaOrder      []string
 	schemaProperties map[string]*jsonschema.Schema
-	schemaClosed     bool
+	// schemaPatterns holds the patternProperties patterns of an inline
+	// schema, also when the load skips schema validation.
+	schemaPatterns []string
+	schemaClosed   bool
 	// inheritedNames holds the named params the base config declares and the
 	// DAG does not. Overrides of them pass through without validation.
 	inheritedNames map[string]struct{}
