@@ -194,11 +194,12 @@ func TestResolveTokenSecret(t *testing.T) {
 func TestNewStoresFailsWhenEventStorageIsUnavailable(t *testing.T) {
 	t.Parallel()
 
+	// The default project's event store is under paths.data_dir.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("not a directory"), 0o600))
 	cfg := &config.Config{
 		EventStore: config.EventStoreConfig{Enabled: true},
-		Paths:      config.PathsConfig{EventStoreDir: filepath.Join(blocker, "events")},
+		Paths:      config.PathsConfig{DataDir: blocker},
 	}
 
 	_, err := newStores(t, cfg)
