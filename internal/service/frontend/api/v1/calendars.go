@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
 	"slices"
@@ -479,8 +480,10 @@ func (a *API) calendarDAGs(ctx context.Context, every bool) ([]calendarDAG, erro
 				Message:    fmt.Sprintf("project %s: its DAGs cannot be read yet; retry in a few seconds", p.Name),
 			}
 		}
-		items, err := listCalendarDAGs(ctx, repo, strings.EqualFold(p.Name, project.DefaultName))
-		if err != nil {
+		isDefault := strings.EqualFold(p.Name, project.DefaultName)
+		items, err := listCalendarDAGs(ctx, repo, isDefault)
+		// A missing project, whose DAG directory is gone, has no DAGs.
+		if err != nil && (isDefault || !errors.Is(err, fs.ErrNotExist)) {
 			return nil, fmt.Errorf("project %s: %w", p.Name, err)
 		}
 		seen := slices.ContainsFunc(visible, func(v projectaccess.Access) bool { return v.Project.ID == p.ID })

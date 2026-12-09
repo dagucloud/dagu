@@ -257,6 +257,13 @@ func TestCalendarUsageAcrossProjects(t *testing.T) {
 	resp := server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).Send(t)
 	require.Equal(t, http.StatusConflict, resp.Response.StatusCode())
 	assert.Equal(t, `calendar "ops" is in use: used by DAG nightly (project infra)`, errorMessage(t, resp))
+
+	// A missing project, whose DAG directory is gone, has no DAG to use the
+	// calendar.
+	require.NoError(t, os.RemoveAll(infra.DAGsDir))
+	assert.Empty(t, usedBy(adminToken))
+	server.Client().Delete("/api/v1/calendars/ops").WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNoContent).Send(t)
 }
 
 func TestCalendarWritePermissions(t *testing.T) {
