@@ -293,7 +293,7 @@ own, which reads the default project's base config first
 | Setting | A project's DAG uses |
 | --- | --- |
 | Secret | The project's secret of that name |
-| Profile | The project's defaults, then the selected profile. A profile named by a run resolves in the project |
+| Profile | The project's defaults, then the selected profile: the run's, else its DAG's default, else the project's default, which migration takes from the workspace's. A profile named by a run resolves in the project |
 | Notification routes | The project's routes, which send to server-wide channels |
 | Incident policies | The DAG's policy, then the project's, the DAG's inheriting the project's as in v2 |
 
@@ -382,6 +382,9 @@ with the old one's.
   `/profiles/_global/*` paths and the `?workspace=` parameter are removed.
   A client that wrote v2's global entries there gets an error instead of
   writing only the default project's.
+- A project's routes, policies, and profile defaults are at
+  `/notification-routes/project`, `/incident-policies/project`, and
+  `/profiles/_defaults/*`, each with `project`.
 - Local runs start their child process with `--project`. `DAGU_HOME` stays the
   server root, so the child still reads `config.yaml`.
 - Every step that runs on the server runs with `DAGU_PROJECT` set to its

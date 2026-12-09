@@ -22,7 +22,14 @@ vi.mock('@/hooks/useNavigationSections', () => ({
       {
         key: 'monitor',
         label: 'Monitor',
-        items: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+        items: [
+          {
+            to: '/event-logs',
+            text: 'Events',
+            icon: null,
+            subpages: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+          },
+        ],
       },
     ],
   }),
@@ -101,6 +108,7 @@ describe('CommandPalette', () => {
     );
   });
 
+  // A page that the sidebar leaves to its hub page is still listed.
   it('filters pages and offers a content search for the query', async () => {
     renderPalette();
 

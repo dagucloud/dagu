@@ -23,8 +23,8 @@ Implemented so far:
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
 - [The RPC](#the-rpc) for `chat.completion` and for an attempt of
-  `claude`, `codex`, or `opencode` in a `harness.run` step on a worker. A
-  step on a worker sends each model request over its own
+  `claude`, `codex`, `opencode`, or `pi` in a `harness.run` step on a
+  worker. A step on a worker sends each model request over its own
   `RelayModelRequest` stream to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
   seconds while the stream is open, and the same allowed requests,
@@ -39,8 +39,8 @@ Implemented so far:
   the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
-- [The Relay](#the-relay) for an attempt of `claude`, `codex`, or
-  `opencode` in a `harness.run` step: the relay of the attempt, its
+- [The Relay](#the-relay) for an attempt of `claude`, `codex`,
+  `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
   worker.
@@ -50,11 +50,9 @@ Implemented so far:
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  worker reports `model.claude`, `model.codex`, and `model.opencode` too,
-  so a DAG with an attempt of `claude`, `codex`, or `opencode` on a model
-  connection goes only to a worker that runs that adapter. A `harness.run`
-  step of another CLI that uses a model connection goes to a worker that
-  reports `model`, and fails at set-up there as in a local run.
+  worker reports `model.claude`, `model.codex`, `model.opencode`, and
+  `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
+  connection goes only to a worker that runs that adapter.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
@@ -64,7 +62,7 @@ Implemented so far:
   connection, which the DAG does not declare, and the check 7 takes any
   protocol that the connection serves.
 
-Not implemented yet: the relay for `pi`, the `ai.relay` keys of
+Not implemented yet: the `ai.relay` keys of
 [Configuration](#configuration), worker pools in the identity checks, and
 the gateway's use by `agent.run`. The points that are not
 decided are in [Open Items](#open-items).
