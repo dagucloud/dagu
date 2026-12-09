@@ -215,16 +215,20 @@ pub(crate) fn reload(app: &AppHandle) {
     }
 }
 
-/// Closes each window of Dagu, as when none can sign in, and reports
-/// whether one was open.
-pub(crate) fn close(app: &AppHandle) -> bool {
-    let mut closed = false;
+/// Reports whether a window of Dagu is open.
+pub(crate) fn is_open(app: &AppHandle) -> bool {
+    app.webview_windows()
+        .keys()
+        .any(|label| label.starts_with(LABEL_PREFIX))
+}
+
+/// Closes each window of Dagu, as when none can sign in.
+pub(crate) fn close(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
-            closed |= window.close().is_ok();
+            let _ = window.close();
         }
     }
-    closed
 }
 
 /// Gives builder the WebView2 settings that every window of the app shares:

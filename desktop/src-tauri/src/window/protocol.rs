@@ -60,8 +60,9 @@ const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue 
 /// How many seconds the page that says why Dagu is not available waits
 /// before it loads its address again.
 const RETRY_SECONDS: u32 = 3;
-/// The page that the window shows while Dagu starts, which loads its
-/// address again until Dagu signs the window in.
+/// The page that the window shows while Dagu starts. It does not load its
+/// address again, as each load would be a refused request; the app loads
+/// the window again once the socket accepts the desktop user.
 const SPLASH: &str = include_str!("../../../splash/index.html");
 
 /// Answers request, a request of a page of the window.
@@ -347,7 +348,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body = String::from_utf8(response.body().clone()).unwrap();
         assert!(body.contains("Starting Dagu"), "{body}");
-        assert!(body.contains(r#"http-equiv="refresh""#), "{body}");
         assert!(
             desktop
                 .received

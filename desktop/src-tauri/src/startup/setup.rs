@@ -10,8 +10,8 @@
 //! account that the user brought.
 //!
 //! ```text
-//! settings.json has desktopUser? -- yes --> done
-//!   | no
+//! the socket accepts the desktop user? -- yes --> done
+//!   | no, also when settings.json records one that is gone
 //!   v
 //! POST <api>/desktop/setup (account name, browser password)
 //!   200 -----------------> record the binding
@@ -65,8 +65,8 @@ pub(super) type Ask<'a> = &'a mut dyn FnMut(&str, &str) -> io::Result<Option<Typ
 pub(super) enum Bind {
     /// It bound the desktop user with this username.
     Bound(String),
-    /// It bound none: one is bound already, the service did not become
-    /// ready, or the user cancelled.
+    /// It bound none: the socket accepts one already, the service did not
+    /// become ready, or the user cancelled.
     Unbound,
     /// The service has no builtin sign-in, as under basic authentication,
     /// so no desktop user can sign in and only the browser shows Dagu.
@@ -74,25 +74,25 @@ pub(super) enum Bind {
 }
 
 /// Binds the desktop user of the profile that locator finds, in the
-/// Desktop folder desktop, unless settings.json records one. keys keeps the
-/// browser password, and ask asks for an administrator's password.
+/// Desktop folder desktop, unless the socket accepts one already. keys
+/// keeps the browser password, and ask asks for an administrator's
+/// password.
 pub(super) fn bind(
     desktop: &Path,
     locator: &Locator,
     keys: &dyn Store,
     ask: Ask<'_>,
 ) -> Result<Bind, String> {
-    let path = service::settings_file(desktop);
-    let bound = || {
-        settings::read(&path)
-            .map(|recorded| recorded.desktop_user.is_some())
-            .map_err(|err| err.to_string())
+    let accepted = || {
+        locator
+            .report()
+            .is_ok_and(|report| report.refused.is_none())
     };
-    if bound()? || !ready(locator) {
+    if !ready(locator) || accepted() {
         return Ok(Bind::Unbound);
     }
     let _binding = BINDING.lock().unwrap_or_else(PoisonError::into_inner);
-    if bound()? {
+    if accepted() {
         return Ok(Bind::Unbound);
     }
     let username = account_name();
@@ -129,7 +129,7 @@ pub(super) fn bind(
         },
         Err(refusal) => return Err(format!("Cannot set up Dagu: {}", refusal.message)),
     };
-    settings::update(&path, |settings| {
+    settings::update(&service::settings_file(desktop), |settings| {
         settings::set_desktop_user(settings, &binding.store_id, &binding.user_id, created);
         true
     })
@@ -141,7 +141,7 @@ pub(super) fn bind(
 /// the host starts, restarts, or runs it and its socket can listen. The OS
 /// service manager may start the host after the app, so a host that does
 /// not answer yet is waited for during READY_QUICKLY.
-pub(super) fn ready(locator: &Locator) -> bool {
+fn ready(locator: &Locator) -> bool {
     let started = Instant::now();
     loop {
         if locator.verify().is_ok() {
@@ -275,7 +275,8 @@ mod tests {
 
     const BOUND: &str = r#"{"storeId": "store-1", "userId": "user-1", "username": "alice"}"#;
 
-    /// A users folder without users: setup answers.
+    /// A users folder without users: setup answers, and the socket accepts
+    /// no desktop user.
     fn empty(request: &Received) -> Vec<u8> {
         if request.head.starts_with("POST /api/v1/desktop/setup ") {
             reply("200 OK", BOUND)
@@ -318,7 +319,11 @@ mod tests {
 
         assert_eq!(bound, Bind::Bound("alice".to_owned()));
         let password = keys.get(BROWSER_PASSWORD).unwrap().unwrap();
-        let request = desktop.received.recv().unwrap();
+        let request = desktop
+            .received
+            .try_iter()
+            .find(|request| request.head.starts_with("POST "))
+            .unwrap();
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["password"], password.as_str());
         let saved = saved(&desktop);
@@ -329,11 +334,55 @@ mod tests {
             serde_json::json!({"storeId": "store-1", "userId": "user-1", "created": true})
         );
 
-        // A recorded binding asks nothing more.
+        // A socket that accepts the desktop user asks nothing more.
+        let signed_in = Desktop::new(PROFILE, |request| {
+            if request.head.starts_with("GET /api/v1/auth/me ") {
+                reply("200 OK", "{}")
+            } else {
+                empty(request)
+            }
+        });
         assert_eq!(
-            bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap(),
+            bind(
+                &signed_in.dir.0,
+                &signed_in.locator(),
+                &keys,
+                &mut never_asked
+            )
+            .unwrap(),
             Bind::Unbound
         );
+        assert!(
+            signed_in
+                .received
+                .try_iter()
+                .all(|request| !request.head.starts_with("POST "))
+        );
+    }
+
+    // A recorded binding that the socket refuses, as when its user is gone,
+    // binds again.
+    #[test]
+    fn bind_replaces_a_refused_binding() {
+        let desktop = Desktop::new(PROFILE, empty);
+        let path = desktop.dir.0.join("settings.json");
+        settings::update(&path, |settings| {
+            settings::set_desktop_user(settings, "store-0", "gone", true);
+            true
+        })
+        .unwrap();
+
+        let bound = bind(
+            &desktop.dir.0,
+            &desktop.locator(),
+            &Keys::default(),
+            &mut never_asked,
+        )
+        .unwrap();
+
+        assert_eq!(bound, Bind::Bound("alice".to_owned()));
+        let saved: Value = serde_json::from_str(&saved(&desktop)).unwrap();
+        assert_eq!(saved["desktopUser"]["userId"], "user-1");
     }
 
     // With existing users, the user types an administrator's password once

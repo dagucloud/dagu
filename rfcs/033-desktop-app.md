@@ -212,7 +212,7 @@ All methods keep the data folder.
 | Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
 | Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
-| Window cannot sign in | Dagu shows as running and the tray says why. No window stays open; Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
+| Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
 | Update fails or has a bad signature | The tray says so; a bad update is discarded. |
