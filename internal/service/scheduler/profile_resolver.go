@@ -28,5 +28,5 @@ func (r *dagProfileResolver) ResolveProfile(ctx context.Context, dagName string)
 	if r == nil {
 		return "", nil
 	}
-	return dagsettings.ResolveProfile(ctx, r.settingsStore, r.profileStore, dagName, "")
+	return dagsettings.ResolveProfile(ctx, r.settingsStore, r.profileStore, dagName)
 }

@@ -195,7 +195,7 @@ func (a *API) defaultRunProfileNameIn(
 ) (string, error) {
 	// The project's default profile applies to every DAG of the project,
 	// whatever workspace its label names.
-	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName, "")
+	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName)
 	if err != nil {
 		return "", a.defaultRunProfileError(err)
 	}

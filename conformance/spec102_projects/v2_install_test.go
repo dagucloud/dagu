@@ -87,17 +87,53 @@ func (v *v2Install) profileDefault(t *testing.T, ws, key, value string) {
 		ref, err = profile.WorkspaceInheritedRef(ws)
 		require.NoError(t, err)
 	}
+	profiles := v.profileStore(t)
+	_, err := profile.NewManager(profiles, v.secretStore(t)).SetVariable(t.Context(), v.defaults(t, ref), key, value, "admin")
+	require.NoError(t, err)
+}
+
+// profile makes the profile name with its variable key set to value.
+func (v *v2Install) profile(t *testing.T, name, key, value string) {
+	t.Helper()
+	profiles := v.profileStore(t)
+	named, err := profile.New(profile.CreateInput{Name: name}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, profiles.Create(t.Context(), named))
+	_, err = profile.NewManager(profiles, v.secretStore(t)).SetVariable(t.Context(), named, key, value, "admin")
+	require.NoError(t, err)
+}
+
+// defaultProfile selects profile name as the default profile of workspace
+// ws.
+func (v *v2Install) defaultProfile(t *testing.T, ws, name string) {
+	t.Helper()
+	ref, err := profile.WorkspaceInheritedRef(ws)
+	require.NoError(t, err)
+	defaults := v.defaults(t, ref)
+	defaults.DefaultProfile = name
+	require.NoError(t, v.profileStore(t).Update(t.Context(), defaults))
+}
+
+// defaults returns the profile defaults of ref, made empty when ref has none.
+func (v *v2Install) defaults(t *testing.T, ref profile.InheritedRef) *profile.Profile {
+	t.Helper()
+	profiles := v.profileStore(t)
+	defaults, err := profiles.GetInherited(t.Context(), ref)
+	if err == nil {
+		return defaults
+	}
+	require.ErrorIs(t, err, profile.ErrNotFound)
+	defaults, err = profile.NewInherited(ref, profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, profiles.Create(t.Context(), defaults))
+	return defaults
+}
+
+func (v *v2Install) profileStore(t *testing.T) *store.ProfileStore {
+	t.Helper()
 	profiles, err := store.NewProfileStore(v.backend.Collection(persis.CollectionProfiles))
 	require.NoError(t, err)
-	defaults, err := profiles.GetInherited(t.Context(), ref)
-	if err != nil {
-		require.ErrorIs(t, err, profile.ErrNotFound)
-		defaults, err = profile.NewInherited(ref, profile.InheritedCreateInput{}, time.Time{})
-		require.NoError(t, err)
-		require.NoError(t, profiles.Create(t.Context(), defaults))
-	}
-	_, err = profile.NewManager(profiles, v.secretStore(t)).SetVariable(t.Context(), defaults, key, value, "admin")
-	require.NoError(t, err)
+	return profiles
 }
 
 // webhook gives the DAG named dagName a webhook and returns its token.

@@ -4,9 +4,11 @@
 package spec102_projects_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,4 +123,36 @@ func TestFirstStartGivesWorkspaceSettings(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "settings billing")
 	require.NotContains(t, result.Stdout()+result.Stderr(), "-token")
+}
+
+// TestFirstStartKeepsWorkspaceDefaultProfile proves Spec 102 "Settings of
+// Migrated Projects" for a default profile. On v2, workspace billing selects
+// profile prod as its default. After the first start, a run of billing's DAG
+// that selects no profile runs with prod in project billing.
+func TestFirstStartKeepsWorkspaceDefaultProfile(t *testing.T) {
+	t.Parallel()
+
+	in := newLibraryInstall(t)
+	v2 := newV2Install(t, in.home)
+	v2.workspace(t, "billing")
+	v2.profile(t, "prod", "STAGE", "prod")
+	v2.defaultProfile(t, "billing", "prod")
+	in.write(t, "dags/invoices.yaml", "labels: [workspace=billing]\nsteps:\n  - run: test \"${STAGE}\" = prod\n")
+
+	in.serve(t, nil, func(base string) {
+		code, body := post(t, base+"/dags/invoices/start?project=billing", "", "{}")
+		require.Equal(t, http.StatusOK, code, body)
+		var started struct {
+			DagRunID string `json:"dagRunId"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &started))
+		run := base + "/dag-runs/invoices/" + started.DagRunID + "?project=billing"
+		var final string
+		require.Eventually(t, func() bool {
+			code, final = get(t, run)
+			return code == http.StatusOK && (strings.Contains(final, `"statusLabel":"succeeded"`) ||
+				strings.Contains(final, `"statusLabel":"failed"`))
+		}, harness.WaitTimeout(t), 100*time.Millisecond)
+		require.Contains(t, final, `"statusLabel":"succeeded"`)
+	})
 }
