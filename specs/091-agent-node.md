@@ -287,7 +287,8 @@ gateway when the step has `mcp_servers`. The gateway names each tool
 characters for the name `mcp__dagu_gateway__<tool>`, so a gateway tool with a name of more than 45
 characters fails the step when it starts, and the error names the tool. Dagu does not cut the name.
 The servers are in the order of their names. The `type` of each server is `http`. The file has the
-mode 0400. Dagu deletes it at the end of the attempt.
+mode 0400; with isolation, the restricted user reads it as [Spec 103](103-untrusted-steps.md#isolation)
+"Files of the attempt" states. Dagu deletes it at the end of the attempt.
 
 Each server of `mcp_servers`, a connection or an inline entry, reaches the CLI only through the MCP
 gateway of the step. The gateway holds the credential of a connection and the header values of an
@@ -356,9 +357,9 @@ gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-an-a
 **Authentication.** Dagu makes a new secret for each attempt: 32 random bytes from the system random
 generator. The secret is bound to the run and the step. The bridge refuses any other value with the
 status 401 and compares in constant time. Dagu masks the secret in the raw stream and in the stderr
-of the step. Dagu never writes it in a log, a record or an error. The MCP config holds the secret. It
-has the mode 0400. Only the user that runs the CLI can read it. For an untrusted step with
-isolation, this user is the restricted user ([Spec 103](103-untrusted-steps.md#isolation), "Files
+of the step. Dagu never writes it in a log, a record or an error. The MCP config holds the secret.
+Only the user that runs the CLI and the worker user can read it. For an untrusted step with
+isolation, the user that runs the CLI is the restricted user ([Spec 103](103-untrusted-steps.md#isolation), "Files
 of the attempt").
 
 **List and call.** `tools/list` returns the effective catalog: the name, the description and the
