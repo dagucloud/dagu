@@ -106,7 +106,7 @@ const (
 	attentionSharedQueue      = "shared-queue"
 )
 
-// Preview returns what the first start with projects on would do to the
+// Preview returns what the first start would do to the
 // install of cfg, and changes nothing on disk. liveRuns names the runs whose
 // process is live now, which the first start cancels. It fails once a
 // migration has made moves, as when one is done or was interrupted.
@@ -236,7 +236,7 @@ func refuseStarted(cfg *config.Config) error {
 		return fmt.Errorf("the state in %s is already migrated to projects", cfg.Paths.DataDir)
 	case planned || status.Version >= firstPlanVersion:
 		return fmt.Errorf("a migration to projects started in %s and has not finished; "+
-			"the next start with projects on finishes it", cfg.Paths.DataDir)
+			"the next start finishes it", cfg.Paths.DataDir)
 	}
 	return nil
 }

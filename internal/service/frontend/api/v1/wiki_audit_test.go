@@ -32,7 +32,7 @@ func TestWikiAuditRecordsProject(t *testing.T) {
 		wantProject string
 	}{
 		{name: "projects on", projectsOn: true, wantID: defaultProject.ID, wantProject: "default"},
-		{name: "projects off"},
+		{name: "without projects"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

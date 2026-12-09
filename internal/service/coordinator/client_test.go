@@ -687,9 +687,9 @@ func TestClientPoll(t *testing.T) {
 	assert.Equal(t, expectedTask.DagRunId, task.DagRunId)
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, and polls it no more; a poll without projects, as with
-// projects off, takes its task as before.
+// A worker takes no task from a coordinator that answers without projects,
+// and polls it no more; a poll that does not ask for projects takes its task
+// as before.
 func TestClientPollSkipsOlderCoordinators(t *testing.T) {
 	t.Parallel()
 

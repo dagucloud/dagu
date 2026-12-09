@@ -42,7 +42,7 @@ func TestStoreRelative(t *testing.T) {
 	assert.True(t, m.StoresRelative())
 }
 
-// With projects off, a record stores every path as given, as v2 does.
+// A record of v2's run directories stores every path as given, as v2 does.
 func TestStoreAsGiven(t *testing.T) {
 	l := newLayout(t)
 	m := runpath.New(l.project, l.project, false)

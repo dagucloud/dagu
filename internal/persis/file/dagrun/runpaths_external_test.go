@@ -144,9 +144,9 @@ func TestRunPathsStoredRelative(t *testing.T) {
 		"the status written is left as it is")
 }
 
-// With projects off, a record is the one an install without projects
-// writes, so an older binary reads it.
-func TestRunPathsStoredAsGivenWithProjectsOff(t *testing.T) {
+// A record of v2's run directories, which the embedded engine keeps, is the
+// one v2 writes, so an older binary reads it.
+func TestRunPathsStoredAsGivenInV2Layout(t *testing.T) {
 	t.Parallel()
 
 	v2 := newRunPathsFixture(t)

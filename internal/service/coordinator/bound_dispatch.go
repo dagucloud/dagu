@@ -142,7 +142,7 @@ func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (
 	if projects {
 		return "", false, nil
 	}
-	return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
+	return fmt.Sprintf("worker node %q runs %s without projects, so it cannot take a run of another project; upgrade it to %s",
 		node, daguVersion(version), daguVersion(config.Version)), true, nil
 }
 

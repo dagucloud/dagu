@@ -28,7 +28,7 @@ func TestQueuedProjectRunWaitsForProjectWorker(t *testing.T) {
 	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, true)
 	assert.False(t, available)
 	assert.Equal(t, noProjectWorkerConditionDefs, defs)
-	assert.Contains(t, defs[0].message, "Upgrade the matching workers and turn projects on")
+	assert.Contains(t, defs[0].message, "Upgrade the matching workers.")
 
 	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute, dag, nil, false)
 	assert.True(t, available, "a default-project run takes the older worker")

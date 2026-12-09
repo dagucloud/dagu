@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package migration moves v2 state into the state directories of projects
-// on the first start with projects on, and on the first start of a release
-// that plans more moves. One process migrates under a lock; every other
+// on the first start, and on the first start of a release that plans more
+// moves. One process migrates under a lock; every other
 // process waits for it.
 //
 //	<data_dir>/migration/

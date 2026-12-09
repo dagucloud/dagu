@@ -260,10 +260,9 @@ func (s *v2RunStopper) stop(ctx context.Context) (live, cancelled []string, err 
 		}
 		// Migration still waits for the run; only the requests end.
 		s.requested[key] = struct{}{}
-		// With projects on, dagu stop waits for this migration.
+		// dagu stop waits for this migration.
 		logger.Error(runCtx, "Gave up cancelling a live run before migrating state to projects; "+
-			"kill the run's process, or run dagu stop with projects off. Migration goes on once the "+
-			"process exits or its heartbeat goes stale",
+			"kill the run's process. Migration goes on once the process exits or its heartbeat goes stale",
 			tag.Error(err))
 	}
 	return runNames(local), slices.Clone(s.cancelled), nil
