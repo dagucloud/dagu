@@ -61,7 +61,7 @@ func TestSSEHeartbeatKeepsNotifications(t *testing.T) {
 		t.Run(version, func(t *testing.T) {
 			const uri = "dagu://reference/tools"
 			server := NewServer(nil)
-			httpServer := httptest.NewServer(newHTTPHandler(server, time.Millisecond))
+			httpServer := httptest.NewServer(newHTTPHandler(server, time.Millisecond, sessionIdleTimeout))
 			t.Cleanup(httpServer.Close)
 
 			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
