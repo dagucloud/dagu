@@ -1199,6 +1199,21 @@ function NotificationRulesContent() {
         ))
   );
 
+  const isWorkspaceScope =
+    activeScope === 'workspace' && canConfigureWorkspaceRoutes;
+  const activeDraft = isWorkspaceScope ? workspaceRoutes : globalRoutes;
+  const savedDraft = routeSetDraftFromAPI(
+    isWorkspaceScope ? workspaceRoutesData : globalRoutesData
+  );
+  const hasUnsavedChanges = !sameRouteSet(activeDraft, savedDraft);
+  // The save bar appears with the first edit and then keeps reporting state.
+  const [hasEdited, setHasEdited] = useState(false);
+  useEffect(() => {
+    if (hasUnsavedChanges) {
+      setHasEdited(true);
+    }
+  }, [hasUnsavedChanges]);
+
   if (loadError && !isLoading) {
     return <StatusCard error={loadError} notice={null} />;
   }
@@ -1275,20 +1290,6 @@ function NotificationRulesContent() {
     }
   };
 
-  const isWorkspaceScope =
-    activeScope === 'workspace' && canConfigureWorkspaceRoutes;
-  const activeDraft = isWorkspaceScope ? workspaceRoutes : globalRoutes;
-  const savedDraft = routeSetDraftFromAPI(
-    isWorkspaceScope ? workspaceRoutesData : globalRoutesData
-  );
-  const hasUnsavedChanges = !sameRouteSet(activeDraft, savedDraft);
-  // The save bar appears with the first edit and then keeps reporting state.
-  const [hasEdited, setHasEdited] = useState(false);
-  useEffect(() => {
-    if (hasUnsavedChanges) {
-      setHasEdited(true);
-    }
-  }, [hasUnsavedChanges]);
   const activeSaving = isSavingGlobalRoutes || isSavingWorkspaceRoutes;
   const inherited = isWorkspaceScope && workspaceRoutes.inheritGlobal;
   const displayedDraft = inherited ? globalRoutes : activeDraft;

@@ -52,7 +52,7 @@ var (
 
 // Nodes returns the command group for node inventories (RFC 012).
 func Nodes() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "nodes",
 		Short: "List, show, add, remove, forget, test, import, and export nodes",
 		Long: `Work with the nodes of this installation: the hosts of its node inventories,
@@ -63,8 +63,6 @@ Inventories are stored as JSON records. 'dagu nodes export' prints them, and
 'dagu nodes import' reads the same JSON. 'dagu nodes add' and 'dagu nodes
 remove' change one node. 'dagu nodes test' tests connections and trusts
 host keys. 'dagu nodes forget' forgets an offline worker.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(nodesListCommand())
