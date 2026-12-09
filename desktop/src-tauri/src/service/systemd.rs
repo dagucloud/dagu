@@ -356,7 +356,6 @@ fn linger(manager: &dyn Manager, path: &Path) -> Result<bool, String> {
         return Ok(false);
     }
     manager.set_linger(true)?;
-    // Without the record, removal leaves lingering on.
     if let Err(err) = set_enabled_linger(path, true) {
         eprintln!("Dagu Desktop: cannot record that it turned on lingering: {err}");
     }

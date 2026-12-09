@@ -32,11 +32,7 @@ secret_value=check-secret-1
 
 report() {
   systemctl --user status "$unit" --no-pager 2>&1 | head -n 30 || true
-  loginctl show-user "$uid" --no-pager 2>&1 || true
-  systemctl --user show-environment 2>&1 || true
   sudo journalctl --no-pager --lines=40 _SYSTEMD_USER_UNIT="$unit" 2>&1 || true
-  sudo journalctl --no-pager --lines=60 --unit="user@$uid.service" \
-    --unit="user-runtime-dir@$uid.service" --unit=systemd-logind.service 2>&1 || true
   cat "$desktop/settings.json" 2>/dev/null || true
   tail -n 40 "$log" 2>/dev/null || true
   for app_log in "$logs"/app-*.log; do
@@ -112,9 +108,7 @@ manager_processes_exited() {
 stop_user_manager() {
   sudo systemctl stop "user@$uid.service"
   wait_for 30 manager_processes_exited || fail "the processes of the stopped user manager did not exit"
-  if [ -d "$manager_cgroup" ]; then
-    sudo find "$manager_cgroup" -depth -type d -exec rmdir {} + 2>/dev/null || :
-  fi
+  sudo find "$manager_cgroup" -depth -type d -exec rmdir {} + 2>/dev/null || :
   [ ! -d "$manager_cgroup" ] || fail "cannot remove the cgroup of the stopped user manager"
 }
 
