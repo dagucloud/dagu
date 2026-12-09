@@ -31,6 +31,7 @@ import { Switch } from '@/components/ui/switch';
 import Title from '@/components/ui/title';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { IncidentPolicyScope, IncidentProviderType } from '@/api/v1/schema';
 import { IncidentPolicyEditor } from '@/features/incidents/IncidentPolicyEditor';
@@ -47,6 +48,7 @@ import {
 } from '@/features/incidents/incidentDrafts';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
+import { useI18n } from '@/i18n/I18nProvider';
 
 type IncidentHomeLink = {
   to: string;
@@ -115,7 +117,7 @@ export default function IncidentsPage(): ReactElement {
           {
             to: '/incident-policies',
             label: 'Routing',
-            description: 'Choose where Global and workspace incidents go.',
+            description: 'Choose where incidents of the selected project go.',
           },
         ]}
       />
@@ -174,7 +176,7 @@ function ProvidersHeader({ onAdd }: { onAdd: () => void }): ReactElement {
           <p className="text-sm text-muted-foreground">
             <I18nText
               text={
-                'Connections are configured once, then selected by Global, workspace, or workflow incident routing.'
+                'Connections are configured once, then selected by project or workflow incident routing.'
               }
             />
           </p>
@@ -621,9 +623,7 @@ function PoliciesHeader({
             <I18nText text={'Incident Routing'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={'Effective order is workflow, workspace, then Global.'}
-            />
+            <I18nText text={'Effective order is workflow, then project.'} />
           </p>
         </div>
         <Button size="sm" onClick={onSave} disabled={saving}>
@@ -645,6 +645,8 @@ export function IncidentPoliciesPage(): ReactElement {
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const client = useClient();
   const { showToast } = useSimpleToast();
+  const { ts } = useI18n();
+  const projectLabel = useProjectLabel();
   const [draft, setDraft] = useState<DraftIncidentPolicySet>(() =>
     policySetDraftFromAPI(undefined, IncidentPolicyScope.global)
   );
@@ -754,10 +756,8 @@ export function IncidentPoliciesPage(): ReactElement {
         draft={draft}
         providers={providers}
         allowInherit={false}
-        inheritTitle="Global"
-        inheritDescription={
-          'Default routing for DAGs without a workspace or DAG override.'
-        }
+        inheritTitle={ts('{project} project', { project: projectLabel })}
+        inheritDescription={'Default routing for DAGs without a DAG override.'}
         onChange={setDraft}
       />
     </div>

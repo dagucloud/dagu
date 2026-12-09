@@ -18,10 +18,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -86,9 +85,9 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 }
 
 // ResolveConnectionToken answers a connection that the DAG of an attempt
-// dispatched to the calling worker declares, resolved in the DAG's
-// workspace. The notification connection, which belongs to no workspace,
-// never resolves.
+// dispatched to the calling worker declares, resolved in the attempt's
+// project while projects are on, and otherwise in the DAG's workspace. The
+// notification connection, which belongs to neither, never resolves.
 func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
 	// Only the coordinator's switch counts for a run on a worker, so the
 	// refusal names the coordinator.
@@ -102,7 +101,7 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if req.GetConnection() == "" {
 		return nil, status.Error(codes.InvalidArgument, "connection is required")
 	}
-	dag, err := h.connectionDAG(ctx, req)
+	ctx, dag, err := h.connectionDAG(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -117,14 +116,14 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	if byReference {
 		ref = ir.ConnectionRef{Name: req.GetConnection()}
 	}
-	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
-	if state == workspace.WorkspaceLabelInvalid {
+	owner, ok := h.connectionOwner(ctx)
+	if !ok {
 		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
 	}
-	key := connection.Key{Workspace: secretpkg.NormalizeWorkspace(ws), Name: ref.Name}
+	key := connection.Key{Workspace: owner, Name: ref.Name}
 
 	if req.GetCheckOnly() && !byReference {
-		if err := connection.Admit(ctx, h.connectionStore, ws, ref.Name, ref.Consumers, ref.Servers, ref.Origins); err != nil {
+		if err := h.admitConnection(ctx, owner, ref); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
 	}
@@ -175,6 +174,27 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 	return resp, nil
 }
 
+// connectionOwner returns the owner of the connections of a run in the
+// project ctx addresses: that project. It reports false when the run has no
+// owner.
+func (h *Handler) connectionOwner(ctx context.Context) (string, bool) {
+	name := h.stores(ctx).Name
+	if scopeOf(ctx) == (dispatch.ProjectScope{}) {
+		name = project.DefaultName
+	}
+	return name, name != ""
+}
+
+// admitConnection admits ref among the connections of owner, as
+// connectionOwner returns it.
+func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
+	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	if errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, owner)
+	}
+	return err
+}
+
 // connectionAccount returns the account that conn acts as. A token state
 // that cannot be read leaves it empty, since the account is only shown.
 func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connection) string {
@@ -187,45 +207,44 @@ func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connec
 }
 
 // connectionDAG returns the DAG that req acts for, of an attempt whose lease
-// the calling worker holds and that was dispatched to it. A coordinator
-// that cannot check leases fails as Internal, since FailedPrecondition
-// tells the worker that the connection needs reconnecting. A child the run
-// reaches only by a reference is denied with the reason.
-func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*ir.DAG, error) {
+// the calling worker holds and that was dispatched to it, with ctx
+// addressing the attempt's project. A coordinator that cannot check leases
+// fails as Internal, since FailedPrecondition tells the worker that the
+// connection needs reconnecting. A child the run reaches only by a
+// reference is denied with the reason.
+func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (context.Context, *ir.DAG, error) {
 	// Such a call is refused whatever the lease holds, so it is refused
 	// before the lease is read and tells nothing about the attempt.
 	if req.GetClaimToken() == "" && h.callerCertificate(ctx) == nil {
-		return nil, status.Errorf(codes.PermissionDenied,
+		return ctx, nil, status.Errorf(codes.PermissionDenied,
 			"connection %q: %s: a worker on the peer token must send the attempt's claim token; upgrade the worker", req.GetConnection(), connectionAccessDenied)
 	}
 	lease, err := h.heldLease(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), connectionAccessDenied)
 	if err != nil {
-		return nil, notReconnect(err)
+		return ctx, nil, notReconnect(err)
 	}
 	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
-		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+		return ctx, nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
 	}
-	// The request names no project, so the run of a lease that names one
-	// is out of its reach.
-	if lease.Project != (dispatch.ProjectScope{}) {
-		return nil, status.Errorf(codes.PermissionDenied,
-			"connection %q: connections are not supported yet on workers for runs of a project other than the default one or of library DAGs",
-			req.GetConnection())
+	// The request names no project: the attempt's lease tells it.
+	ctx, err = h.inProject(ctx, lease.Project)
+	if err != nil {
+		return ctx, nil, notReconnect(err)
 	}
 	attempt, err := h.authorizedAttempt(ctx, lease, connectionAccessDenied)
 	if err != nil {
-		return nil, notReconnect(err)
+		return ctx, nil, notReconnect(err)
 	}
 	dag, err := h.authorizedDAG(ctx, attempt, req.GetDagName(), connectionAccessDenied)
 	if status.Code(err) == codes.PermissionDenied {
-		return nil, status.Errorf(codes.PermissionDenied,
+		return ctx, nil, status.Errorf(codes.PermissionDenied,
 			"connection %q: %s: DAG %q is not a child the run names as written, and a child named by a reference cannot use connections on the worker that runs its parent; name the child as written or give it a worker_selector",
 			req.GetConnection(), connectionAccessDenied, req.GetDagName())
 	}
 	if err != nil {
-		return nil, notReconnect(err)
+		return ctx, nil, notReconnect(err)
 	}
-	return dag, nil
+	return ctx, dag, nil
 }
 
 // notReconnect turns FailedPrecondition, which tells a worker that the

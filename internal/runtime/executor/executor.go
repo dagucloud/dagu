@@ -279,6 +279,12 @@ type NamedOutputsPublisher interface {
 	NamedOutputs() map[string]any
 }
 
+// StdoutLogAware is implemented by executors that keep a file next to the
+// stdout log of their step, which a step and a handler both have.
+type StdoutLogAware interface {
+	SetStdoutLog(path string)
+}
+
 // SecretMaskerAware is implemented by executors that learn secret values
 // while they run, such as a token that a forced refresh mints. The step's
 // logs and outputs mask each value passed to mask from then on.

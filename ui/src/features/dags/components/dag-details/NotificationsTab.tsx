@@ -49,6 +49,7 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -231,7 +232,10 @@ function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
   useEffect(() => {
     onDirtyChangeRef.current?.(hasUnsavedChanges);
   }, [hasUnsavedChanges]);
-  const localizedRouteSourceLabel = ts('Global rules');
+  const projectLabel = useProjectLabel();
+  const localizedRouteSourceLabel = ts('{project} project rules', {
+    project: projectLabel,
+  });
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [resetVisible, setResetVisible] = useState(false);
@@ -582,7 +586,7 @@ function NotificationsTab({ fileName, onDirtyChange }: NotificationsTabProps) {
         >
           <I18nText
             text={
-              'Remove this workflow override and inherit workspace or Global notification rules?'
+              'Remove this workflow override and inherit the project notification rules?'
             }
           />
         </ConfirmDialog>

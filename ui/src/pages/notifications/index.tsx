@@ -412,7 +412,7 @@ export default function NotificationsPage(): ReactElement {
         {
           to: '/notification-rules',
           label: 'Rules',
-          description: 'Set Global defaults and workspace overrides.',
+          description: 'Set the rules of the selected project.',
         },
         ...(canChangeChannels
           ? [
@@ -1105,7 +1105,7 @@ function NotificationRulesContent() {
         setDraft(routeSetDraftFromAPI(routeSet));
         mutateRoutes(routeSet, { revalidate: false });
       }
-      setNotice('Global rules saved');
+      setNotice('Project rules saved');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to save Global rules'

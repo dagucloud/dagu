@@ -8,7 +8,7 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
-import { findProject, type Project } from '@/lib/project';
+import { DEFAULT_PROJECT_NAME, findProject, type Project } from '@/lib/project';
 
 export type ProjectContextValue = {
   /** The projects the user can see and select, the default project first. */
@@ -42,6 +42,19 @@ export const ProjectContext = createContext<ProjectContextValue>({
 
 export function useProjects(): ProjectContextValue {
   return useContext(ProjectContext);
+}
+
+/**
+ * The display name of the selected project, or the default project's name
+ * on a node that lists no projects for the user.
+ */
+export function useProjectLabel(): string {
+  const { projects, project } = useProjects();
+  return (
+    findProject(projects, project)?.displayName ||
+    project ||
+    DEFAULT_PROJECT_NAME
+  );
 }
 
 const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());

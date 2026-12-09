@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -552,6 +553,68 @@ func TestStartGivesStepsTheProject(t *testing.T) {
 	_, stderr, err = on.runDagu(t, []*cobra.Command{Start()}, "start", "cleanup")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, "default", readOut(t, cleanup))
+}
+
+// TestStartGivesStepsTheProjectWiki proves Spec 102 "Steps": a step gets
+// DAG_WIKI_DIR in the wiki of its run's project. A project that migration
+// made from a workspace has its wiki in the workspace's folder of the
+// default wiki directory until its own wiki directory exists. A step of
+// the default project gets the directory it got before projects, under the
+// folder its workspace label names. It sets the environment, so it does
+// not run in parallel.
+func TestStartGivesStepsTheProjectWiki(t *testing.T) {
+	t.Setenv(runenv.EnvKeyProject, "")
+	out := t.TempDir()
+	// writeDAG writes the DAG file rel, after header, whose step records its
+	// DAG_WIKI_DIR in the file it returns.
+	writeDAG := func(t *testing.T, h projectsHome, rel, header string) string {
+		t.Helper()
+		record := filepath.Join(out, strings.TrimSuffix(filepath.Base(rel), ".yaml"))
+		target := filepath.ToSlash(record)
+		run := test.ForOS(
+			"printf '%s' \"$"+runenv.EnvKeyDAGWikiDir+"\" > '"+target+"'",
+			"Set-Content -NoNewline -LiteralPath '"+target+"' -Value ([string]$env:"+runenv.EnvKeyDAGWikiDir+")",
+		)
+		path := filepath.Join(h.dags, rel)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(header+"steps:\n  - run: "+strconv.Quote(run)+"\n"), 0o600))
+		return record
+	}
+	wikiDirOf := func(t *testing.T, h projectsHome, record string, args ...string) string {
+		t.Helper()
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, append([]string{"start"}, args...)...)
+		require.NoError(t, err, stderr)
+		data, err := os.ReadFile(record)
+		require.NoError(t, err)
+		return string(data)
+	}
+	paths := func(t *testing.T, h projectsHome) config.PathsConfig {
+		t.Helper()
+		ctx, err := NewContext(h.command(t, "status", ""), nil)
+		require.NoError(t, err)
+		return ctx.Config.Paths
+	}
+	const labelled = "labels: [workspace=ops]\n"
+
+	on := newProjectsHome(t)
+	forecast := writeDAG(t, on, "projects/weather/forecast.yaml", "")
+	cleanup := writeDAG(t, on, "cleanup.yaml", labelled)
+	// Migration leaves the workspace's files in place, with their labels.
+	invoices := writeDAG(t, on, "invoices.yaml", "labels: [workspace=billing]\n")
+	invoicesFile, err := filepath.EvalSymlinks(filepath.Join(on.dags, "invoices.yaml"))
+	require.NoError(t, err)
+	_, err = projectregistry.New(filepath.Join(on.home, "data")).RegisterMigrated(context.Background(),
+		project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{invoicesFile}})
+	require.NoError(t, err)
+	onPaths := paths(t, on)
+	assert.Equal(t, filepath.Join(onPaths.ProjectsDir, "weather", "wiki", "forecast"),
+		wikiDirOf(t, on, forecast, "--project", "weather", "forecast"))
+	assert.Equal(t, filepath.Join(onPaths.WikiDir, "ops", "cleanup"), wikiDirOf(t, on, cleanup, "cleanup"))
+	assert.Equal(t, filepath.Join(onPaths.WikiDir, "billing", "invoices"),
+		wikiDirOf(t, on, invoices, "--project", "billing", invoicesFile))
+	require.NoError(t, os.MkdirAll(filepath.Join(onPaths.ProjectsDir, "billing", "wiki"), 0o750))
+	assert.Equal(t, filepath.Join(onPaths.ProjectsDir, "billing", "wiki", "invoices"),
+		wikiDirOf(t, on, invoices, "--project", "billing", invoicesFile))
 }
 
 // A run sent to a worker carries the project the command addresses, so the

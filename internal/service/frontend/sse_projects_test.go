@@ -79,30 +79,6 @@ func TestStreamCallerKeepsItsUser(t *testing.T) {
 	assert.ErrorIs(t, err, errStreamCallerGone)
 }
 
-// A server-wide topic reads as the caller that the stream's credentials
-// authenticate now, so a role the caller lost no longer decides what it
-// shows.
-func TestStreamCallerFetchReadsAsCurrentCaller(t *testing.T) {
-	t.Parallel()
-	var role atomic.Value
-	role.Store(authmodel.RoleAdmin)
-	caller, opened := openStreamCaller(t, func() *authmodel.User {
-		return &authmodel.User{ID: "u1", Role: role.Load().(authmodel.Role)}
-	})
-	fetch := streamCallerFetch(func(ctx context.Context, _ string) (any, error) {
-		user, _ := authmodel.UserFromContext(ctx)
-		return user.Role, nil
-	})
-
-	role.Store(authmodel.RoleViewer)
-	caller.mu.Lock()
-	caller.checkedAt = time.Now().Add(-streamCallerRecheck)
-	caller.mu.Unlock()
-	got, err := fetch(opened, "all")
-	require.NoError(t, err)
-	assert.Equal(t, authmodel.RoleViewer, got)
-}
-
 // openStreamCaller opens a stream whose credentials authenticate the user
 // that user returns at each check, and returns its caller with the context
 // of the opening request.

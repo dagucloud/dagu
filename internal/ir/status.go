@@ -158,6 +158,8 @@ const (
 	// TriggerTypeBackfill is a run a backfill started for a past slot. Its
 	// retries keep this type.
 	TriggerTypeBackfill
+	// TriggerTypeA2A is a run an authorized A2A client started by SendMessage.
+	TriggerTypeA2A
 )
 
 // String returns the canonical lowercase token for the trigger type.
@@ -183,6 +185,8 @@ func (t TriggerType) String() string {
 		return "restart"
 	case TriggerTypeBackfill:
 		return "backfill"
+	case TriggerTypeA2A:
+		return "a2a"
 	default:
 		return "unknown"
 	}
@@ -209,6 +213,8 @@ func ParseTriggerType(s string) TriggerType {
 		return TriggerTypeRestart
 	case "backfill":
 		return TriggerTypeBackfill
+	case "a2a":
+		return TriggerTypeA2A
 	default:
 		return TriggerTypeUnknown
 	}

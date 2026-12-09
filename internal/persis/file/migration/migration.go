@@ -61,8 +61,10 @@ const (
 	// version 4 gives each such project its workspace's settings and grants
 	// and puts the logs of sub-DAG runs beside their records; version 5
 	// moves the items of the queues defined in config.yaml from the default
-	// project's queues into the server-wide store.
-	planVersion = 5
+	// project's queues into the server-wide store; version 6 moves each
+	// workspace's connections into its project, and those of DAGs without
+	// a workspace label into the default project.
+	planVersion = 6
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.

@@ -813,14 +813,14 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 		return notificationservice.New(store, dags, notificationOpts...)
 	}
-	newIncidentService := func(store incident.Store, projectName string) *incidentservice.Service {
+	newIncidentService := func(store incident.Store, projectID, projectName string) *incidentservice.Service {
 		return incidentservice.New(
 			store,
 			incidentservice.WithIncidentsEnabled(func() bool {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithProject(projectName),
+			incidentservice.WithProject(projectID, projectName),
 		)
 	}
 
@@ -834,7 +834,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	var incidentSvc *incidentservice.Service
 	if stores.Incident != nil {
-		incidentSvc = newIncidentService(stores.Incident, project.DefaultName)
+		incidentSvc = newIncidentService(stores.Incident, "", project.DefaultName)
 		apiOpts = append(apiOpts, apiv1.WithIncidentService(incidentSvc))
 	}
 
@@ -1334,6 +1334,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 
 	srv.setupSSERoute(ctx, r, apiV1BasePath)
 	srv.setupMCPRoute(ctx, r)
+	srv.setupA2ARoute(r)
 
 	addr := net.JoinHostPort(srv.config.Server.Host, strconv.Itoa(srv.config.Server.Port))
 	handler := http.Handler(r)
@@ -1772,10 +1773,7 @@ func (srv *Server) setupOAuthCallbackRoute(r *chi.Mux, basePath string) {
 		return
 	}
 	callbackPath := pathutil.BuildPublicEndpointPath(basePath, connect.CallbackPath)
-	callback := oauthCallbackHandler(srv.connectEngine, func() {
-		srv.apiV1.ConnectionsChanged()
-		srv.wakeConnectionAttention()
-	})
+	callback := oauthCallbackHandler(srv.connectEngine, srv.wakeConnectionAttention)
 	r.Get(callbackPath, callback)
 	// A callback-only listener checks requests as the main listener does,
 	// such as against the IP allowlist.
@@ -1875,7 +1873,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		if srv.dagRepository != nil {
 			serviceDAGs = srv.dagRepository.SavedServiceDAGNames
 		}
-		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.apiV1.ConnectionsChanged, slog.Default(), time.Second)
+		sse.StartDAGRunEventInvalidation(srv.sseMultiplexer.Context(), "", srv.eventService, srv.sseMultiplexer, serviceDAGs, srv.apiV1.DAGRunsChanged, srv.connectionsChanged, slog.Default(), time.Second)
 	}
 
 	multiplexHandler := sse.NewMultiplexHandler(srv.sseMultiplexer, srv.remoteNodeResolver, resolveProject)
@@ -2026,13 +2024,25 @@ func (srv *Server) wikiMutationWakes(scope string) func() {
 	}
 }
 
+// connectionsChanged tells the API of each project that a connection's
+// status may have changed.
+func (srv *Server) connectionsChanged() {
+	if srv.projectAPIs != nil {
+		srv.projectAPIs.connectionsChanged()
+		return
+	}
+	srv.apiV1.ConnectionsChanged()
+}
+
 // wakeConnectionAttention refreshes the attention topic after a change that
-// records no connection event.
+// records no connection event. Each project counts again, since every
+// count includes the server-wide notification connection.
 func (srv *Server) wakeConnectionAttention() {
+	srv.connectionsChanged()
 	if srv.sseMultiplexer == nil {
 		return
 	}
-	srv.sseMultiplexer.WakeTopicType("", sse.TopicTypeConnectionAttention)
+	srv.sseMultiplexer.WakeTopicTypeInEveryScope(sse.TopicTypeConnectionAttention)
 }
 
 func (srv *Server) wakeWikiTopics(scope string) {
@@ -2154,7 +2164,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		// the event store it is unsupported, and the badge polls instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
-			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, streamCallerFetch(srv.apiV1.GetConnectionAttentionData))
+			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.streamFetch((*apiv1.API).GetConnectionAttentionData))
 			registrar.SetRefreshMode(sse.TopicTypeConnectionAttention, sse.TopicRefreshModeOnDemand)
 			registrar.SetMinInterval(sse.TopicTypeConnectionAttention, connectionAttentionMinInterval)
 			registrar.SetMaxInterval(sse.TopicTypeConnectionAttention, connectionAttentionMaxInterval)

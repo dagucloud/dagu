@@ -16,14 +16,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
-import {
-  effectiveWorkspaceRole,
-  normalizeAccess,
-  roleAtLeast,
-} from '@/lib/workspaceAccess';
+import { effectiveWorkspaceRole, roleAtLeast } from '@/lib/workspaceAccess';
 import { Plug } from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -111,9 +108,9 @@ export function connectionPath(name: string, workspace: string): string {
 }
 
 /**
- * What the current user may do with the connections of a workspace:
- * test them and list their tools as developer, and change, connect, and
- * remove them as manager.
+ * What the current user may do with the connections of the page's project,
+ * or of a workspace while requests name no project: test them and list
+ * their tools as developer, and change, connect, and remove them as manager.
  */
 export function useConnectionAccess(workspace: string): {
   canTest: boolean;
@@ -121,13 +118,17 @@ export function useConnectionAccess(workspace: string): {
 } {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
-  const role = effectiveWorkspaceRole(
-    user,
-    workspace === GLOBAL_WORKSPACE ? '' : workspace
-  );
+  const role =
+    projectRole !== undefined
+      ? projectRole
+      : effectiveWorkspaceRole(
+          user,
+          workspace === GLOBAL_WORKSPACE ? '' : workspace
+        );
   return {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
@@ -136,15 +137,16 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace (Spec 107, Permissions).
+ * manager in some project (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const { projects } = useProjects();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
-  return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
-    roleAtLeast(grant.role, UserRole.manager)
+  return projects.some((project) =>
+    roleAtLeast(project.role, UserRole.manager)
   );
 }
 

@@ -6,6 +6,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import { I18nText } from '@/i18n/I18nText';
@@ -59,6 +60,7 @@ function BaseConfigPage(): React.ReactNode {
 
   const editable = !!config.permissions.writeDags;
   const loadError = !globalData && globalError;
+  const projectLabel = useProjectLabel();
 
   const handleChange = useCallback((newValue?: string) => {
     setGlobalValue(newValue || '');
@@ -90,7 +92,7 @@ function BaseConfigPage(): React.ReactNode {
 
     if (error) {
       showError(
-        error.message || 'Failed to save global config',
+        error.message || `Failed to save ${projectLabel} project config`,
         'Please check the YAML syntax and try again.'
       );
       return;
@@ -108,8 +110,16 @@ function BaseConfigPage(): React.ReactNode {
 
     setGlobalDirty(false);
     mutateGlobal();
-    showToast('Global base config saved successfully');
-  }, [globalValue, remoteNode, client, showError, showToast, mutateGlobal]);
+    showToast(`${projectLabel} project base config saved successfully`);
+  }, [
+    globalValue,
+    remoteNode,
+    client,
+    showError,
+    showToast,
+    mutateGlobal,
+    projectLabel,
+  ]);
 
   useEffect(() => {
     saveHandlerRef.current = handleSave;
@@ -140,7 +150,10 @@ function BaseConfigPage(): React.ReactNode {
           <I18nText text={'Base Configuration'} />
         </h1>
         <p className="text-sm text-muted-foreground">
-          <I18nText text={'Global defaults inherited by all workflows'} />
+          <I18nText
+            text="{project} project defaults inherited by its workflows"
+            values={{ project: projectLabel }}
+          />
         </p>
       </div>
 
