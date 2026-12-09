@@ -1687,6 +1687,10 @@ dagu connection apps remove APP
 - `connections` is an alias of `connection`.
 - A command acts in the context's workspace, or in the one `--workspace`
   names. `--notifications` acts on the notification connection.
+- While projects are on, a command in the local context acts in the
+  project that `--project`, `DAGU_PROJECT`, or the current directory
+  addresses, as other commands do, and refuses `--workspace`. A command
+  in a remote context acts in the server's default project.
 - `--scopes` separates scopes with commas or spaces, and repeats; empty
   and repeated scopes are dropped.
 - `import` takes an existing `oauth2` app with `--app`, the connection's

@@ -26,6 +26,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 // The authorization code and state that the fake provider redirects with.
@@ -128,7 +129,7 @@ func testConnectionCLI(client *remoteClient, input io.Reader, browser func(strin
 	out := &syncBuffer{}
 	t := &connectionTerm{in: bufio.NewReader(input), out: out, openBrowser: browser}
 	t.readSecret = t.readAnswer
-	return &connectionCLI{client: client, workspace: "ops", term: t, sessionLifetime: sessionLifetime}, out
+	return &connectionCLI{client: client, owner: connectionOwner{workspace: "ops"}, term: t, sessionLifetime: sessionLifetime}, out
 }
 
 func testApp(clientType api.OAuthClientType) api.OAuthApp {
@@ -664,4 +665,34 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "http://localhost:8080/api/v1", base, host)
 	}
+}
+
+// While projects are on, a command in the local context acts on the
+// connections of the project it addresses, and refuses --workspace.
+func TestConnectionCLIInProject(t *testing.T) {
+	t.Parallel()
+	fake, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /api/v1/connections": api.ConnectionListResponse{Connections: []api.Connection{}},
+	})
+	served, err := url.Parse(client.baseURL)
+	require.NoError(t, err)
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Server.Host = served.Hostname()
+	cfg.Server.Port, err = strconv.Atoi(served.Port())
+	require.NoError(t, err)
+	command := &cobra.Command{}
+	command.Flags().String(connectionWorkspaceFlag.name, "", "")
+	ctx := &Context{Context: context.Background(), Command: command, Config: cfg, project: project.Project{Name: "ops"}}
+
+	c, err := newConnectionCLI(ctx)
+	require.NoError(t, err)
+	out := &syncBuffer{}
+	c.term = &connectionTerm{out: out}
+	require.NoError(t, c.list(ctx))
+	assert.Equal(t, []string{"GET /api/v1/connections?project=ops"}, fake.sent())
+	assert.Equal(t, "No connections in project ops. Add one with 'dagu connection add google --project ops'.\n", out.String())
+
+	require.NoError(t, command.Flags().Set(connectionWorkspaceFlag.name, "ops"))
+	_, err = newConnectionCLI(ctx)
+	assert.ErrorIs(t, err, errConnectionWorkspaceInProjects)
 }

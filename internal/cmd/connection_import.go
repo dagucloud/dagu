@@ -130,7 +130,7 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 	if err != nil {
 		return err
 	}
-	imported, err := c.client.importConnection(ctx, c.workspace, req.name, api.ImportConnectionRequest{
+	imported, err := c.client.importConnection(ctx, c.owner, req.name, api.ImportConnectionRequest{
 		App:          app.Id,
 		Grant:        &req.grant,
 		Scopes:       req.scopes,
