@@ -208,6 +208,39 @@ func TestProjectLookupRefusesOtherProjects(t *testing.T) {
 	assert.ErrorContains(t, err, `is in neither project "day-ahead" nor the library`)
 }
 
+// A caller whose file lies in a directory that belongs to no project, such
+// as a temporary directory, finds a DAG of that directory by name, as v2
+// does. A project's caller still reaches no such file.
+func TestProjectLookupCallerOutsideProjects(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	child := writeDAG(t, filepath.Join(outside, "child.yaml"))
+
+	store := l.store(project.DefaultName, WithSearchPaths([]string{outside, l.library}))
+	assert.Equal(t, sameAs(t, child), sourcePath(t, store, "child"))
+
+	weather := writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
+	store = l.store("weather", WithSearchPaths([]string{filepath.Dir(weather), l.library}))
+	_, err := store.Get(t.Context(), child)
+	assert.ErrorContains(t, err, `is in neither project "weather" nor the library`)
+}
+
+// A relative search directory, as the "." of a queued run that has no
+// file, is the process's working directory, which no caller chose, so the
+// lookup does not take a DAG file from it. Not parallel: it changes the
+// working directory.
+func TestProjectLookupRelativeSearchPath(t *testing.T) {
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	writeDAG(t, filepath.Join(outside, "child.yaml"))
+	t.Chdir(outside)
+
+	_, err := l.store(project.DefaultName, WithSearchPaths([]string{".", l.library})).Get(t.Context(), "child")
+	require.ErrorIs(t, err, persis.ErrDAGNotFound)
+}
+
 // The default project's DAG directory may hold the other DAG roots. Files
 // there belong to the innermost root, so the default project does not reach
 // by path a project's DAG, or a file in paths.projects_dir that no project

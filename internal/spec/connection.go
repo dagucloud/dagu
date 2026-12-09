@@ -48,6 +48,9 @@ const (
 	// ConnectionConsumerModelOpenCode is an attempt of the opencode CLI on a
 	// model connection, which its adapter points at the gateway.
 	ConnectionConsumerModelOpenCode = "model.opencode"
+	// ConnectionConsumerModelPi is an attempt of the pi CLI on a model
+	// connection, which its adapter points at the gateway.
+	ConnectionConsumerModelPi = "model.pi"
 )
 
 // modelAdapterConsumers maps each CLI whose adapter this build runs to its
@@ -56,6 +59,7 @@ var modelAdapterConsumers = map[string]string{
 	connection.ConsumerClaude:   ConnectionConsumerModelClaude,
 	connection.ConsumerCodex:    ConnectionConsumerModelCodex,
 	connection.ConsumerOpenCode: ConnectionConsumerModelOpenCode,
+	connection.ConsumerPi:       ConnectionConsumerModelPi,
 }
 
 // connectionStepConsumers maps each executor whose with block takes a
@@ -68,12 +72,12 @@ var connectionStepConsumers = map[string]string{
 // SupportedConnectionConsumers returns every connection consumer this build
 // runs. A worker of this build sends its model requests through the
 // coordinator's gateway, so it runs ConnectionConsumerModel, and runs the
-// claude, codex, and opencode adapters, so it runs the consumer of each.
+// claude, codex, opencode, and pi adapters, so it runs the consumer of each.
 func SupportedConnectionConsumers() []string {
 	return []string{
 		ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerModelClaude, ConnectionConsumerModelCodex,
-		ConnectionConsumerModelOpenCode, ConnectionConsumerSecret,
+		ConnectionConsumerModelOpenCode, ConnectionConsumerModelPi, ConnectionConsumerSecret,
 	}
 }
 

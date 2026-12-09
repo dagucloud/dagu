@@ -68,7 +68,8 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 			strings.EqualFold(filepath.Base(resolved.ResolvedPath), filepath.Base(store.baseConfigPath)) &&
 			sameFile(resolved.ResolvedPath, store.baseConfigPath)
 	}
-	accept := func(resolved ResolvedFile) (bool, error) {
+	// dir is the search path that found resolved, or "" for the library.
+	accept := func(resolved ResolvedFile, dir string) (bool, error) {
 		if isBaseConfig(resolved) {
 			return false, nil
 		}
@@ -81,6 +82,20 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		}
 		if owner.Library || owner.Is(scope.name) {
 			return true, nil
+		}
+		// A DAG file found in a directory that belongs to no project, as
+		// that of a caller outside every project, runs in the project as
+		// its caller does. A caller's directory is absolute; a relative
+		// one, as the "." of a queued run that has no file, is the
+		// process's working directory, which no caller chose.
+		if owner.Project == "" && filepath.IsAbs(dir) {
+			dirOwner, err := scope.owners.OfIn(ctx, scope.name, dir)
+			if err != nil {
+				return false, err
+			}
+			if dirOwner.Project == "" && !dirOwner.Library {
+				return true, nil
+			}
 		}
 		if other.Project == "" {
 			other = owner
@@ -99,7 +114,7 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		if !ok {
 			continue
 		}
-		if accepted, err := accept(resolved); err != nil {
+		if accepted, err := accept(resolved, dir); err != nil {
 			return ResolvedFile{}, err
 		} else if accepted {
 			return resolved, nil
@@ -119,7 +134,7 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 			return ResolvedFile{}, err
 		}
 		if ok {
-			if accepted, err := accept(resolved); err != nil {
+			if accepted, err := accept(resolved, ""); err != nil {
 				return ResolvedFile{}, err
 			} else if accepted {
 				return resolved, nil

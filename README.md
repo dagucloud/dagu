@@ -1,6 +1,6 @@
 <div align="center">
   <a href="https://dagu.sh">
-    <img src="./assets/images/hero-logo.png" width="720" alt="Dagu: built for teams whose main work is not orchestration">
+    <img src="./assets/images/mascot.png" width="240" alt="Dagu mascot: a pixel-art hamster flying a rocket">
   </a>
   <p>
     <a href="https://docs.dagu.sh">Docs</a> ·
@@ -9,7 +9,7 @@
     <a href="https://docs.dagu.sh/writing-workflows/examples">Examples</a> ·
     <a href="https://dagu-demo-f5e33d0e.dagu.sh">Live demo</a>
     <code>(username/password: demouser)</code> ·
-    <a href="https://discord.gg/gpahPUjGRk">Discord</a>
+    <a href="https://github.com/dagucloud/dagu/discussions">Discussions</a>
   </p>
 </div>
 
@@ -30,7 +30,6 @@ Dagu turns existing scripts and runbooks into production workflows with scheduli
 - Schedule workflows with cron syntax, timezones, overlap policies, and catch-up windows.
 - Keep logs, run history, retries, notifications, and webhook triggers in one place.
 - Built-in MCP server for inspecting workflows and runs, maintaining Wiki pages, applying changes, and controlling runs.
-- Optional monitoring in Dagu Console: every server's runs and trends in one place, and an email when a workflow fails or a server stops reporting. Opt-in, outbound HTTPS only, metadata only.
 
 ## Quick Look
 
@@ -218,25 +217,6 @@ Dagu runs on one machine, on temporary workers your platform creates for each ru
 | **Single server** | `dagu start-all` runs the server, scheduler, and steps in one process on one machine. | Development, single-machine scheduled workloads, edge jobs, and internal automation. |
 | **Temporary workers** | Cloud Run Jobs, Kubernetes Jobs, or CI provision a worker per run that invokes the binary and is destroyed when the run ends. The server reads run state from a shared volume. | Ephemeral compute, capacity that falls to zero between jobs, and launchers you already operate. |
 | **Distributed workers** | Workers you keep running poll a coordinator over gRPC and are routed work by label. | Docker and private-network steps, warm toolchains, and multiple execution hosts. |
-
-### Licensing
-
-- **Community self-host:** No license key required. You operate the server, storage, upgrades, networking, and workers. One server can be [monitored in Dagu Console](#monitor-every-server-from-one-place) for free. Start with the [installation guide](https://docs.dagu.sh/getting-started/installation/).
-- **Self-host license:** Adds SSO, RBAC, audit logging, incident SaaS integration, and [monitoring in Dagu Console](#monitor-every-server-from-one-place) to Dagu. See [self-host licensing](https://dagu.sh/pricing#self-host).
-
-## Monitor Every Server from One Place
-
-Connect your Dagu servers to [Dagu Console](https://console.dagu.sh) and see all of them in one place: which servers report, what failed today, open alerts, and run and duration trends for each workflow. Alert emails go out when a workflow fails or recovers, and when a server stops reporting.
-
-<div align="center">
-  <img src="./assets/images/readme-console-overview.png" width="720" alt="Dagu Console Overview showing two of three servers reporting, failures today, open alerts including a server that stopped reporting, and the 7-day success rate.">
-</div>
-
-- **Opt-in:** a server reports nothing until an administrator turns monitoring on in **Settings**, or sets `cloud.report: runs`.
-- **Outbound only:** the server reports over HTTPS every 60 seconds, or every 5 minutes on the free tier. No inbound port and no VPN.
-- **Metadata only:** run status, timing, and failed step names. Logs, outputs, parameters, and secrets are never sent, and the server shows the exact JSON it last sent.
-
-Workflows keep running on your servers whether or not Dagu Console can be reached. Monitoring is in beta. It is free for one server on Dagu v2.19.2 or later, with lower limits; a Team or Pro plan, or a trial, covers every licensed server. See [Monitoring](https://docs.dagu.sh/overview/console-monitoring).
 
 ## Key Features
 
@@ -1139,9 +1119,28 @@ fmt.Println(status.Status)
 
 The embedded API is experimental and may change. See the [embedded API documentation](https://docs.dagu.sh/embedding/go-api) and [examples/embedded](./examples/embedded).
 
+## Licensing
+
+- **Community self-host:** No license key required. You operate the server, storage, upgrades, networking, and workers. One server can be [monitored in Dagu Console](#monitor-every-server-from-one-place) for free. Start with the [installation guide](https://docs.dagu.sh/getting-started/installation/).
+- **Self-host license:** Adds SSO, RBAC, audit logging, incident SaaS integration, and [monitoring in Dagu Console](#monitor-every-server-from-one-place) to Dagu. See [self-host licensing](https://dagu.sh/pricing#self-host).
+
+## Monitor Every Server from One Place
+
+Connect your Dagu servers to [Dagu Console](https://console.dagu.sh) and see all of them in one place: which servers report, what failed today, open alerts, and run and duration trends for each workflow. Alert emails go out when a workflow fails or recovers, and when a server stops reporting.
+
+<div align="center">
+  <img src="./assets/images/readme-console-overview.png" width="720" alt="Dagu Console Overview showing two of three servers reporting, failures today, open alerts including a server that stopped reporting, and the 7-day success rate.">
+</div>
+
+- **Opt-in:** a server reports nothing until an administrator turns monitoring on in **Settings**, or sets `cloud.report: runs`.
+- **Outbound only:** the server reports over HTTPS every 60 seconds, or every 5 minutes on the free tier. No inbound port and no VPN.
+- **Metadata only:** run status, timing, and failed step names. Logs, outputs, parameters, and secrets are never sent, and the server shows the exact JSON it last sent.
+
+Workflows keep running on your servers whether or not Dagu Console can be reached. Monitoring is in beta. It is free for one server on Dagu v2.19.2 or later, with lower limits; a Team or Pro plan, or a trial, covers every licensed server. See [Monitoring](https://docs.dagu.sh/overview/console-monitoring).
+
 ## Community
 
-- [Discord](https://discord.gg/gpahPUjGRk): Questions and discussion
+- [Discussions](https://github.com/dagucloud/dagu/discussions): Questions, ideas, and what you run on Dagu
 - [GitHub Issues](https://github.com/dagucloud/dagu/issues): Bug reports and feature requests
 - [X](https://x.com/dagucockpit)
 
@@ -1201,7 +1200,7 @@ code standards.
 
 ## Contributing
 
-Contributions of all kinds are welcome. See the [Contribution Guide](./CONTRIBUTING.md) for details.
+Dagu is maintained by Yota Hamada ([@yohamta0](https://github.com/yohamta0)) and [contributors](https://github.com/dagucloud/dagu/graphs/contributors). Contributions of all kinds are welcome. See the [Contribution Guide](./CONTRIBUTING.md) for details.
 
 <a href="https://github.com/dagucloud/dagu/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=dagucloud/dagu" />
