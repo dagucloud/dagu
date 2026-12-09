@@ -37,9 +37,9 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 		Registry: a2apub.New(srv.config.Paths.A2ADir, a2apub.ValidatingResolver(load)),
 		Backend:  srv.apiV1.A2ABackend(),
 		MaxWait:  srv.config.Server.A2A.MaxWait,
+		// The public URL already includes the base path.
 		AgentURL: func(id string) string {
-			return strings.TrimRight(srv.publicURL(), "/") +
-				pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, "a2a/agents/"+id)
+			return strings.TrimRight(srv.publicURL(), "/") + "/a2a/agents/" + id
 		},
 	}
 	r.Group(func(r chi.Router) {

@@ -49,7 +49,7 @@ func start(t *testing.T, enabled bool) *instance {
 	env := []string{
 		"DAGU_HOME=" + home,
 		"DAGU_BASE_PATH=/dagu",
-		"DAGU_PUBLIC_URL=https://dagu.example.test",
+		"DAGU_PUBLIC_URL=https://dagu.example.test/dagu",
 		"DAGU_COORDINATOR_ENABLED=false",
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_TOKEN_SECRET=conformance-secret-conformance-secret",

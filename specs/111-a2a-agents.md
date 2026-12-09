@@ -50,7 +50,7 @@ All paths are under the server's base path.
 
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
-- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + base path + `/a2a/agents/{id}`. `public_url` is the origin only; the base path is added from `base_path`.
+- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`.
