@@ -218,16 +218,6 @@ func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.C
 	})
 }
 
-// gitSyncAPI is git_sync's service as the API takes it without project git
-// syncs.
-type gitSyncAPI struct {
-	gitsync.Service
-}
-
-func (g gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	return updateGitSyncConfig(ctx, g.Service, update, g.Service.UpdateConfig)
-}
-
 // updateGitSyncConfig applies update to the settings of svc, git_sync's
 // service, and saves the result with save.
 func updateGitSyncConfig(ctx context.Context, svc gitsync.Service, update func(*gitsync.Config) error,

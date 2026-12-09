@@ -422,6 +422,7 @@ func TestDAGFileChangeWakesDAGsListSSETopic(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
+	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -500,6 +501,7 @@ func TestSchedulerStateWake(t *testing.T) {
 		apiV1:        &apiv1.API{},
 		eventService: eventstore.New(nil),
 	}
+	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -582,6 +584,7 @@ func TestSetupSSERouteDoesNotExposeAppStreamEndpoint(t *testing.T) {
 		config: &config.Config{},
 		apiV1:  &apiv1.API{},
 	}
+	srv.projectStreams = newProjectStreams(srv, &persisfile.ProjectStoreCache{}, nil)
 
 	router := chi.NewMux()
 	srv.setupSSERoute(testContext(t), router, "/api/v1")
@@ -892,6 +895,13 @@ func projectsAPI(t *testing.T) *apiv1.API {
 	a = apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, nil, nil,
 		apiv1.WithProjectAPIs(registry, serve, nil, nil))
 	return a
+}
+
+// idleProjectSyncs returns project git syncs that follow no project, which
+// a server built without NewServer stops when it shuts down.
+func idleProjectSyncs(t *testing.T) *projectSyncs {
+	t.Helper()
+	return newProjectSyncs(t.Context(), &config.Config{}, &persisfile.ProjectStoreCache{})
 }
 
 // newServeConfig returns the smallest configuration Serve runs with on the
