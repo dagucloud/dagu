@@ -104,7 +104,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	defer leaveGate()
-	if (untrustedRun(ctx) || untrusted.InChildRun(ctx)) && !node.Step().IsUntrusted() {
+	_, childOfUntrusted := untrusted.ParentWorkDir(ctx)
+	if (untrustedRun(ctx) || childOfUntrusted) && !node.Step().IsUntrusted() {
 		ctx = untrusted.WithGitSafetyContext(ctx)
 		var removeHome func()
 		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {

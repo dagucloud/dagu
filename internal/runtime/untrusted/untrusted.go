@@ -117,31 +117,34 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 	return ctx
 }
 
-// childRunKey marks the context of a child run that an untrusted step starts.
+// childRunKey holds the work directory of the run of the untrusted step that
+// started a child run.
 type childRunKey struct{}
 
 // ForChildRun returns ctx for a child run that an untrusted step starts, such
-// as a DAG tool of the tool bridge. The child run is trusted: its processes do
-// not get the rules of the untrusted step. An untrusted step of the child run
-// still cannot get isolation, because the parent step holds the restricted
-// user.
-func ForChildRun(ctx context.Context) context.Context {
+// as a DAG tool of the tool bridge. workDir is the work directory of the run
+// of the untrusted step. The child run is trusted: its processes do not get
+// the rules of the untrusted step. An untrusted step of the child run still
+// cannot get isolation, because the parent step holds the restricted user.
+func ForChildRun(ctx context.Context, workDir string) context.Context {
 	if FromContext(ctx) == nil {
 		return ctx
 	}
-	ctx = context.WithValue(ctx, childRunKey{}, true)
+	ctx = context.WithValue(ctx, childRunKey{}, workDir)
 	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
 }
 
-// InChildRun reports whether ctx is in a child run that an untrusted step
-// started. Its trusted steps get the protections of a trusted step of a run
-// with an untrusted step.
-func InChildRun(ctx context.Context) bool {
+// ParentWorkDir returns the work directory of the run of the untrusted step
+// that started the child run of ctx, and false outside such a child run. The
+// untrusted step can change that directory while the child run runs, so its
+// trusted steps get the protections of a trusted step of a run with an
+// untrusted step.
+func ParentWorkDir(ctx context.Context) (string, bool) {
 	if ctx == nil {
-		return false
+		return "", false
 	}
-	on, _ := ctx.Value(childRunKey{}).(bool)
-	return on
+	workDir, ok := ctx.Value(childRunKey{}).(string)
+	return workDir, ok
 }
 
 // FromContext returns the untrusted step of ctx, or nil for a trusted step.

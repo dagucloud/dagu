@@ -39,9 +39,11 @@ type childRuns struct {
 
 type childRun struct {
 	dag, params string
-	// trusted is true when the child run has no untrusted step in its context
-	// and knows that an untrusted step started it.
+	// trusted is true when the child run has no untrusted step in its context.
 	trusted bool
+	// parentWorkDir is the work directory of the run of the untrusted step
+	// that started the child run.
+	parentWorkDir string
 }
 
 func (c *childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
@@ -52,8 +54,9 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	for seen := c.peak.Load(); now > seen && !c.peak.CompareAndSwap(seen, now); seen = c.peak.Load() {
 	}
 	c.mu.Lock()
+	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
 	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params,
-		trusted: untrusted.FromContext(ctx) == nil && untrusted.InChildRun(ctx)})
+		trusted: untrusted.FromContext(ctx) == nil, parentWorkDir: parentWorkDir})
 	hold := c.hold
 	c.mu.Unlock()
 	if hold != nil {
@@ -82,6 +85,9 @@ func (c *childRuns) recorded() []childRun {
 	return append([]childRun(nil), c.runs...)
 }
 
+// testWorkDir is the work directory of the run of the tests of the bridge.
+const testWorkDir = "/tmp/run-1"
+
 // startTestBridge starts a bridge for the local DAGs lookup and boom, as the
 // tools of an untrusted step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
@@ -93,7 +99,7 @@ func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	}
 	base := executor.WithSubWorkflowRunner(context.Background(), runs)
 	ctx := runctx.NewContext(base, &ir.DAG{Name: "parent", LocalDAGs: locals}, "run-1", "/tmp/log",
-		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")))
+		runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")), runctx.WithWorkDir(testWorkDir))
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "ask"}))
 	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
 	require.NoError(t, err)
@@ -189,8 +195,8 @@ func TestBridgeAuth(t *testing.T) {
 // tools/list returns the catalog without the fixed inputs. A call runs the DAG
 // as a trusted child run with the fixed inputs and the arguments of the agent,
 // and returns the outputs as JSON. An unknown tool, an argument for a fixed
-// input and a failed child run give a result with isError true, and the
-// bridge keeps serving.
+// input, an argument that holds the secret of the bridge and a failed child
+// run give a result with isError true, and the bridge keeps serving.
 func TestBridgeCallsTheTools(t *testing.T) {
 	t.Parallel()
 
@@ -216,23 +222,24 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	assert.False(t, isError)
 	assert.JSONEq(t, `{"answer":"42"}`, text)
 
-	for _, tc := range []struct{ name, tool, want string }{
-		{"unknown tool", "hidden", `tool "hidden" not found`},
-		{"fixed input", "lookup", `tool "lookup" has no input "ID"`},
-		{"failed child run", "boom", "Tool execution failed with status: failed"},
+	for _, tc := range []struct {
+		name, tool string
+		args       map[string]any
+		want       string
+	}{
+		{"unknown tool", "hidden", nil, `tool "hidden" not found`},
+		{"fixed input", "lookup", map[string]any{"ID": "other"}, `tool "lookup" has no input "ID"`},
+		{"secret", "lookup", map[string]any{"QUESTION": "key " + bridge.Secret()}, "tool call refused: the arguments hold the secret of the tool bridge"},
+		{"failed child run", "boom", nil, "Tool execution failed with status: failed"},
 	} {
-		args := map[string]any{}
-		if tc.name == "fixed input" {
-			args["ID"] = "other"
-		}
-		text, isError := call(t, ctx, session, tc.tool, args)
+		text, isError := call(t, ctx, session, tc.tool, tc.args)
 		assert.True(t, isError, tc.name)
 		assert.Equal(t, tc.want, text, tc.name)
 	}
 
 	recorded := runs.recorded()
 	require.Len(t, recorded, 2, "a refused call starts no child run")
-	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUESTION":"where?"}`, trusted: true}, recorded[0])
+	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42","QUESTION":"where?"}`, trusted: true, parentWorkDir: testWorkDir}, recorded[0])
 	assert.Equal(t, "boom", recorded[1].dag)
 }
 

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -263,6 +265,9 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 	if _, ok := b.known[name]; !ok {
 		return errorResult(fmt.Sprintf("tool %q not found", name)), nil
 	}
+	if b.holdsSecret(req.Params.Arguments) {
+		return errorResult("tool call refused: the arguments hold the secret of the tool bridge"), nil
+	}
 
 	select {
 	case b.sem <- struct{}{}:
@@ -275,7 +280,7 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 
 	// The call runs under the context of the step, as a trusted child run. A
 	// request that the client cancels ends the call too.
-	callCtx, cancel := context.WithCancel(untrusted.ForChildRun(b.ctx))
+	callCtx, cancel := context.WithCancel(untrusted.ForChildRun(b.ctx, runtime.GetDAGContext(b.ctx).RunWorkDir))
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
@@ -294,6 +299,19 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: truncateToolText(text, b.executor.resultMaxBytes)}},
 		IsError: call.Failed,
 	}, nil
+}
+
+// holdsSecret reports whether arguments hold the secret of the attempt, raw
+// or as the params of the child run, which Dagu logs and passes on.
+func (b *Bridge) holdsSecret(arguments json.RawMessage) bool {
+	if strings.Contains(string(arguments), b.secret) {
+		return true
+	}
+	var args map[string]any
+	if err := json.Unmarshal(arguments, &args); err != nil {
+		return false
+	}
+	return strings.Contains(buildParamString(args), b.secret)
 }
 
 func errorResult(text string) *mcpsdk.CallToolResult {

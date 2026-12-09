@@ -271,11 +271,15 @@ func checkUntrustedExecutor(ctx context.Context, node *Node, cmd executor.Execut
 // OpenStepFile opens a file that Dagu reads or writes for a step, such as a
 // redirect of stdout or the file of stdin. In a run with an untrusted step, a
 // path in the work directory of the run cannot pass a symbolic link, which an
-// untrusted step could have made to a file of the worker (Spec 103).
+// untrusted step could have made to a file of the worker (Spec 103). In a
+// child run that an untrusted step started, the same holds for the work
+// directory of the run of that step.
 func OpenStepFile(ctx context.Context, path string, flags int, perm os.FileMode) (*os.File, error) {
-	rCtx, ok := LookupDAGContext(ctx)
-	if !ok || !rCtx.HasUntrustedStep {
-		return os.OpenFile(path, flags, perm) // #nosec G304 -- the path comes from the workflow.
+	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.HasUntrustedStep {
+		return untrusted.OpenWorkFile(rCtx.RunWorkDir, path, flags, perm)
 	}
-	return untrusted.OpenWorkFile(rCtx.RunWorkDir, path, flags, perm)
+	if workDir, ok := untrusted.ParentWorkDir(ctx); ok {
+		return untrusted.OpenWorkFile(workDir, path, flags, perm)
+	}
+	return os.OpenFile(path, flags, perm) // #nosec G304 -- the path comes from the workflow.
 }
