@@ -2132,7 +2132,7 @@ Use immutable tags or commit SHAs for production. Local `source:` paths are usef
 
 # Dagu CLI Reference
 
-Global flags on most commands: `--config/-c`, `--dagu-home`, `--quiet/-q`, `--cpu-profile`; `dagu migrate workspaces` takes only the first two. Commands that address a project also take `--project` (see [Projects](#projects))
+Global flags on most commands: `--config/-c`, `--dagu-home`, `--quiet/-q`, `--cpu-profile`; `dagu migrate workspaces` takes no `--quiet` or `--cpu-profile`. Commands that address a project also take `--project` (see [Projects](#projects))
 
 Advanced and deprecated flags below remain implemented in `internal/cmd/start.go`, `internal/cmd/enqueue.go`, and `internal/cmd/exec.go`, so this reference keeps them documented even when they are mainly used by automation or backward-compatibility paths.
 
