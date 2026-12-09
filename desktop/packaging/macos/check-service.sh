@@ -122,11 +122,16 @@ kept_running() {
 }
 
 # Copies the page in front with Cmd+A and Cmd+C, and reports whether the
-# copy holds $1.
+# copy holds $1. The page writes the copy after the keys return, so the
+# copy has five seconds to arrive.
 copies() {
   printf '' | pbcopy
   tell_app 'keystroke "a" using command down' 'keystroke "c" using command down'
-  pbpaste | grep -q "$1"
+  for _ in 1 2 3 4 5; do
+    pbpaste | grep -q "$1" && return
+    sleep 1
+  done
+  return 1
 }
 
 pasteboard_holds() {
@@ -206,7 +211,7 @@ kept_running "Cmd+Q"
 # waits until Settings has filled its page, which sets the port.
 choose_in_tray "Settings…" || fail "cannot choose Settings in the menu bar"
 wait_for 30 window_in_front || fail "Settings did not come to the front"
-wait_for 30 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
+wait_for 10 copies Browsers || fail "Cmd+A and Cmd+C did not copy the Settings page"
 printf 54321 | pbcopy
 # Tab focuses the port field, which nothing saves. The app handles the keys
 # in order, and the copy of two pastes differs from what was pasted.
