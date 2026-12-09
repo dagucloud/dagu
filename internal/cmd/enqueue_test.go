@@ -109,3 +109,19 @@ func TestEnqueueCommand_RequiresDAGDefinition(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "requires at least 1 arg")
 }
+
+func TestEnqueueCommand_QueueOverrideBypassesUnusedTemplate(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	dagFile := th.CreateDAGFile(t, "override-queue.yaml", "params:\n  - TARGET\nqueue: \"bench-${params.TARGET}\"\nsteps:\n  - name: s1\n    run: \"true\"\n")
+
+	th.RunCommand(t, cmd.Enqueue(), test.CmdTest{
+		Name:        "OverrideBypassesDynamicTemplate",
+		Args:        []string{"enqueue", "--queue=manual", "--params=TARGET=foo/bar", dagFile},
+		ExpectedOut: []string{"Enqueued"},
+	})
+	items, err := th.QueueStore.List(th.Context, "manual")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+}

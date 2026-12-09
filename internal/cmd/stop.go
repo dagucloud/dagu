@@ -9,6 +9,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -79,7 +80,9 @@ func runStop(ctx *Context, args []string) error {
 		if err := ctx.refuseBlocked(args[0]); err != nil {
 			return err
 		}
-		d, err := ctx.loadDAGArg(args[0])
+		// The definition only names the DAG. A queue that reads values stays
+		// as written, so the stop looks for the DAG's runs in every queue.
+		d, err := ctx.loadDAGArg(args[0], spec.WithoutEval())
 		if err != nil {
 			return fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 		}

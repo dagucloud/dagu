@@ -3141,6 +3141,146 @@ steps:
 	require.NotNil(t, dispatchedTask)
 }
 
+// A remote child whose queue reads a required param loads before the parent
+// supplies the param, and runs with it.
+func TestExecuteDAGRun_LoadsRemoteSubDAGWithDynamicQueue(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+
+	rootDAG := th.DAG(t, `name: worker-dynq-parent
+steps:
+  - name: run-child
+    action: dag.run
+    with:
+      dag: worker-dynq-child
+      params:
+        ID: unit-01
+`)
+	childDAG := `name: worker-dynq-child
+params:
+  - name: ID
+    type: string
+    required: true
+queue: "bench-${params.ID}"
+steps:
+  - name: child-step
+    run: echo ${params.ID}
+`
+
+	root := ir.NewDAGRunRef(rootDAG.Name, "run-remote-dynq-subdag")
+	getDAGCalled := false
+	childSucceeded := false
+	client := newMockRemoteCoordinatorClient()
+	client.GetDAGFunc = func(_ context.Context, name string) (string, error) {
+		require.Equal(t, "worker-dynq-child", name)
+		getDAGCalled = true
+		return childDAG, nil
+	}
+	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+		status, err := convert.ProtoToDAGRunStatus(req.Status)
+		require.NoError(t, err)
+		if status.Name == "worker-dynq-child" && status.Status == ir.Succeeded {
+			childSucceeded = true
+		}
+		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
+	}
+
+	handler := &remoteTaskHandler{
+		workerID:          "integration-test-worker",
+		coordinatorClient: client,
+		dagRunMgr:         th.DAGRunMgr,
+		config:            th.Config,
+	}
+
+	run := remoteRun{
+		task: &coordinatorv1.Task{DagRunId: root.ID},
+		root: root,
+	}
+	run.handlers = handler.createRemoteHandlers(run, rootDAG.Name)
+
+	err := handler.executeDAGRun(th.Context, rootDAG.DAG, run)
+	require.NoError(t, err)
+	require.True(t, getDAGCalled)
+	require.True(t, childSucceeded)
+}
+
+// Leaving the remote child's queue unresolved still resolves its worker
+// selector, which routes the child before any caller supplies params.
+func TestExecuteDAGRun_RemoteSubDAGKeepsEnvWorkerSelectorResolution(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+
+	rootDAG := th.DAG(t, `name: worker-ws-parent
+steps:
+  - name: run-child
+    action: dag.run
+    with:
+      dag: worker-ws-child
+      params:
+        ID: unit-01
+`)
+	childDAG := `name: worker-ws-child
+env:
+  - WORKLOAD: intraday
+params:
+  - name: ID
+    type: string
+    required: true
+worker_selector:
+  workload: "${WORKLOAD}"
+queue: "bench-${params.ID}"
+steps:
+  - name: child-step
+    run: echo ${params.ID}
+`
+
+	root := ir.NewDAGRunRef(rootDAG.Name, "run-remote-ws-subdag")
+	var dispatchedTask *dispatch.DispatchTask
+	client := newMockRemoteCoordinatorClient()
+	client.GetDAGFunc = func(_ context.Context, name string) (string, error) {
+		require.Equal(t, "worker-ws-child", name)
+		return childDAG, nil
+	}
+	client.DispatchFunc = func(_ context.Context, task *dispatch.DispatchTask) error {
+		require.Equal(t, "worker-ws-child", task.Target)
+		require.Equal(t, map[string]string{"workload": "intraday"}, task.WorkerSelector)
+		dispatchedTask = task
+		return nil
+	}
+	client.GetDAGRunStatusFunc = func(_ context.Context, dagName, dagRunID string, _ *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+		if dispatchedTask == nil {
+			return &dispatch.DAGRunStatusResult{Found: false}, nil
+		}
+		return &dispatch.DAGRunStatusResult{
+			Found: true,
+			Status: &ir.DAGRunStatus{
+				Name:     dagName,
+				DAGRunID: dagRunID,
+				Status:   ir.Succeeded,
+			},
+		}, nil
+	}
+
+	handler := &remoteTaskHandler{
+		workerID:          "integration-test-worker",
+		coordinatorClient: client,
+		dagRunMgr:         th.DAGRunMgr,
+		config:            th.Config,
+	}
+
+	run := remoteRun{
+		task: &coordinatorv1.Task{DagRunId: root.ID},
+		root: root,
+	}
+	run.handlers = handler.createRemoteHandlers(run, rootDAG.Name)
+
+	err := handler.executeDAGRun(th.Context, rootDAG.DAG, run)
+	require.NoError(t, err)
+	require.NotNil(t, dispatchedTask)
+}
+
 // A worker has no control-plane queue, so a dag.enqueue step must fail with
 // an error that names the restriction.
 func TestExecuteDAGRun_RefusesDAGEnqueue(t *testing.T) {

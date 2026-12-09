@@ -2472,8 +2472,9 @@ func TestTickPlannerScheduleParams(t *testing.T) {
 	require.Equal(t, []string{string(first.Params), string(second.Params)}, inputs)
 }
 
-// A scheduled run of a DAG that names a configured queue waits for capacity
-// instead of starting as its schedule fires.
+// A scheduled run whose queue is configured waits for capacity instead of
+// starting as its schedule fires. The planner asks with the run's params, as
+// a queue that reads values names the run's queue only once they resolve.
 func TestTickPlanner_DispatchRunStartQueued(t *testing.T) {
 	t.Parallel()
 
@@ -2487,32 +2488,45 @@ func TestTickPlanner_DispatchRunStartQueued(t *testing.T) {
 			enqueued = true
 			return nil
 		},
-		QueuesEnabled:  true,
-		HasGlobalQueue: func(dag *ir.DAG) bool { return dag.Queue == "paced" },
-		Events:         make(chan DAGChangeEvent, 1),
+		QueuesEnabled: true,
+		HasGlobalQueue: func(_ context.Context, _ *ir.DAG, params string) (bool, error) {
+			switch params {
+			case `{"DEVICE_ID":"a"}`:
+				return true, nil
+			case `{"DEVICE_ID":"usb/1"}`:
+				return false, errors.New("queue name must not contain path separators")
+			default:
+				return false, nil
+			}
+		},
+		RunExists: func(context.Context, *ir.DAG, string) (bool, error) { return false, nil },
+		Events:    make(chan DAGChangeEvent, 1),
 	})
 	require.NoError(t, tp.Init(context.Background(), nil))
 
-	tp.DispatchRun(context.Background(), PlannedRun{
-		DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "start-dag", Queue: "paced"}},
-		RunID:         "run-1",
-		ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
-		ScheduleType:  ScheduleTypeStart,
-		TriggerType:   ir.TriggerTypeScheduler,
-	})
+	dispatchRun := func(params string) {
+		dispatched, enqueued = false, false
+		tp.DispatchRun(context.Background(), PlannedRun{
+			DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "device-dag", Queue: "bench-${params.DEVICE_ID}"}},
+			RunID:         "run-" + params,
+			ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
+			ScheduleType:  ScheduleTypeStart,
+			TriggerType:   ir.TriggerTypeScheduler,
+			Schedule:      ir.Schedule{Params: []byte(params)},
+		})
+	}
+
+	dispatchRun(`{"DEVICE_ID":"a"}`)
 	assert.True(t, enqueued, "a run the queue paces should be enqueued")
 	assert.False(t, dispatched, "a run the queue paces should not start directly")
 
-	enqueued = false
-	tp.DispatchRun(context.Background(), PlannedRun{
-		DAGEntry:      DAGEntry{DAG: &ir.DAG{Name: "own-queue-dag"}},
-		RunID:         "run-2",
-		ScheduledTime: time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC),
-		ScheduleType:  ScheduleTypeStart,
-		TriggerType:   ir.TriggerTypeScheduler,
-	})
+	dispatchRun(`{"DEVICE_ID":"b"}`)
 	assert.True(t, dispatched, "a run without a configured queue should start directly")
 	assert.False(t, enqueued, "a run without a configured queue should not be enqueued")
+
+	dispatchRun(`{"DEVICE_ID":"usb/1"}`)
+	assert.False(t, dispatched, "a run whose queue does not resolve should not start")
+	assert.False(t, enqueued, "a run whose queue does not resolve should not be enqueued")
 }
 
 func TestTickPlanner_DispatchRunSuspendedStartSkipped(t *testing.T) {
