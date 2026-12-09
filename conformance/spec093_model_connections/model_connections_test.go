@@ -20,12 +20,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
 const modelKey = "sk-ant-conformance-key"
 
 // modelHome stores the model connection anthropic-main of Spec 093's
-// example in workspace ops of a new home, connected with its own key, and
+// example in project ops of a new home, connected with its own key, and
 // returns the environment that points dagu at that home with connections
 // on.
 func modelHome(t *testing.T) []string {
@@ -42,6 +44,8 @@ func modelHomeWith(t *testing.T, preset string, endpoints map[connection.Protoco
 	ctx := context.Background()
 	home := t.TempDir()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
+	_, err := projectregistry.New(cfg.Paths.DataDir).Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
@@ -68,7 +72,7 @@ func TestModelConnectionRefusedElsewhere(t *testing.T) {
 			t.Parallel()
 			env := modelHome(t)
 			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv(env, "start", file)
+			result := dagu.RunWithEnv(env, "start", "--project", "ops", file)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(`connection "anthropic-main": a model connection serves only model steps`)
 			require.NotContains(t, result.Stdout()+result.Stderr(), modelKey)
@@ -131,7 +135,7 @@ func TestChatConnectionRuns(t *testing.T) {
 			env = append(env, "LLM_BASE_URL="+decoy.URL, "ANTHROPIC_API_KEY=sk-ant-environment-key")
 
 			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv(env, "start", file)
+			result := dagu.RunWithEnv(env, "start", "--project", "ops", file)
 			srv.Close()
 			decoy.Close()
 			result.ExpectExitCode(0)
@@ -152,7 +156,7 @@ func TestChatConnectionProtocolMismatch(t *testing.T) {
 		connection.ProtocolOpenAIResponses: {BaseURL: "https://api.openai.com/v1", Auth: connection.AuthBearer},
 	})
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env, "start", "chat.yaml")
+	result := dagu.RunWithEnv(env, "start", "--project", "ops", "chat.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`chat.completion cannot use connection "anthropic-main": it serves openai-responses, and chat.completion needs anthropic-messages or openai-chat`)
 	dagu.ExpectNoFile("executed.txt")
@@ -179,7 +183,7 @@ func TestHarnessConnectionValidate(t *testing.T) {
 func TestHarnessConnectionProtocolMismatch(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(modelHome(t), "start", "harness_codex.yaml")
+	result := dagu.RunWithEnv(modelHome(t), "start", "--project", "ops", "harness_codex.yaml")
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 	dagu.ExpectNoFile("executed.txt")
