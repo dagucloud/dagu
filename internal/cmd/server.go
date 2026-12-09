@@ -530,7 +530,7 @@ func closedOnce() (<-chan struct{}, func()) {
 
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
-// run at once. A queue store that cannot sum up its queues leaves them out.
+// run at once. Without the server's queue store, reports carry no queues.
 // The store holds the queues config.yaml defines, and each project's own
 // queues come with the project.
 func cloudReportQueues(ctx *Context) cloudreport.Queues {
