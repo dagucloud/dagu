@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -367,9 +368,7 @@ func withProjectFields(schema json.RawMessage, fields map[string]any) json.RawMe
 		panic(err)
 	}
 	properties, _ := doc["properties"].(map[string]any)
-	for name, field := range fields {
-		properties[name] = field
-	}
+	maps.Copy(properties, fields)
 	out, err := json.Marshal(doc)
 	if err != nil {
 		panic(err)
