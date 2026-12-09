@@ -28,6 +28,7 @@ type Config struct {
 	AgentTools      AgentToolsConfig
 	Server          Server
 	EventStore      EventStoreConfig
+	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
@@ -467,6 +468,14 @@ type AuditConfig struct {
 type EventStoreConfig struct {
 	Enabled       bool // Default: true
 	RetentionDays int  // Default: 1; 0 = keep forever
+}
+
+// DAGRunsConfig contains configuration for stored DAG runs.
+type DAGRunsConfig struct {
+	// RetentionDays is how many days the scheduler keeps a finished DAG run,
+	// whether or not its DAG runs again. A DAG keeps its runs for its own
+	// hist_retention_days when that is longer.
+	RetentionDays int // Default: 0; 0 = keep forever
 }
 
 // WebhooksConfig contains configuration for webhook trigger endpoints.
@@ -1055,6 +1064,9 @@ func (c *Config) Validate() error {
 	if err := c.validateEventStore(); err != nil {
 		return err
 	}
+	if err := c.validateDAGRuns(); err != nil {
+		return err
+	}
 	if err := c.validateWebhooks(); err != nil {
 		return err
 	}
@@ -1172,6 +1184,13 @@ func (c *Config) validateScheduler() error {
 func (c *Config) validateEventStore() error {
 	if c.EventStore.RetentionDays < 0 {
 		return fmt.Errorf("event_store.retention_days must be >= 0")
+	}
+	return nil
+}
+
+func (c *Config) validateDAGRuns() error {
+	if c.DAGRuns.RetentionDays < 0 {
+		return fmt.Errorf("dag_runs.retention_days must be >= 0")
 	}
 	return nil
 }

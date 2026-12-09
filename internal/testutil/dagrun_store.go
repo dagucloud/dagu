@@ -60,6 +60,10 @@ func (DAGRunStoreStub) RemoveOldDAGRuns(context.Context, persis.DAGRunRetentionR
 	panic("unexpected DAG-run store call: RemoveOldDAGRuns")
 }
 
+func (DAGRunStoreStub) DAGNames(context.Context, []string) ([]string, error) {
+	panic("unexpected DAG-run store call: DAGNames")
+}
+
 func (DAGRunStoreStub) RemoveDAGRun(context.Context, persis.DAGRunRemoveRequest) error {
 	panic("unexpected DAG-run store call: RemoveDAGRun")
 }
