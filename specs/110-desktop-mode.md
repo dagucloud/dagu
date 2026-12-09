@@ -315,9 +315,11 @@ The start lock orders the starts, stops, and discovery of one profile.
   time.
 - The listeners of the migration gate of a server whose state waits for a
   [migration](#migration-wait) count as its listeners: the server frees
-  the start lock once the gate listens and its records are written, and
-  takes it again to close the gate and remove the records, then keeps it
-  until its own listeners listen.
+  the start lock once the gate listens, its records are written, and a
+  process, itself or another it waits for, holds the migration lock, so
+  that a server that starts meanwhile cannot begin the migration. It takes
+  the start lock again to close the gate and remove the records, then
+  keeps it until its own listeners listen.
 - A socket server takes the start lock before the profile lock. Under the
   start lock, before it opens a listener, a server that takes the profile
   lock exits with code 1 and

@@ -195,10 +195,16 @@ func (h *profileHold) started() {
 	}
 }
 
-// relock takes the start lock again after started released it, for the
+// relock takes the start lock again if started released it, for the
 // listeners that the server opens next, waiting for it until ctx ends.
 func (h *profileHold) relock(ctx context.Context) error {
 	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	held := h.start != nil
+	h.mu.Unlock()
+	if held {
 		return nil
 	}
 	start, err := lockStart(ctx, h.folder, h.id)

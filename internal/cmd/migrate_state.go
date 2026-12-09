@@ -106,9 +106,11 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 
 // migrateBehindGate runs migrator while a migration gate answers on
 // endpoints. A server holds the start lock while the gate opens and its
-// discovery records are written, and while the gate closes and the records
-// are removed, as for its own listeners (Spec 110). After a migration it
-// keeps the lock for the listeners it opens next.
+// discovery records are written, as for its own listeners (Spec 110), and
+// until a process holds the migration lock, so that a server that starts
+// meanwhile cannot begin the migration with its own rule for runs. It takes
+// the lock again while the gate closes and the records are removed, and
+// after a migration keeps it for the listeners it opens next.
 func migrateBehindGate(ctx context.Context, cfg *config.Config, server migrationServer, endpoints []healthcheck.GateEndpoint, migrator *migration.Migrator) error {
 	opts := []healthcheck.GateOption{healthcheck.WithInstance(server.instance.id, string(server.instance.profileID))}
 	if isDesktopService(cfg) {
@@ -120,6 +122,7 @@ func migrateBehindGate(ctx context.Context, cfg *config.Config, server migration
 	}
 	err = gateListening(ctx, cfg, server, gate)
 	if err == nil {
+		migrator.OnClaim(server.hold.started)
 		err = migrator.Run(ctx)
 	}
 	if err == nil {
@@ -173,10 +176,10 @@ func keepV2ProxyDefault(cfg *config.Config) error {
 }
 
 // gateListening writes the discovery records of a server once its gate
-// listens and frees the start lock, and the desktop service writes its
-// report line, as they do once the web server listens (Spec 110). On port 0
-// the server keeps the port that the gate got, so the URL it published
-// stays valid after the migration. Another command has no records.
+// listens, and the desktop service writes its report line, as they do once
+// the web server listens (Spec 110). On port 0 the server keeps the port
+// that the gate got, so the URL it published stays valid after the
+// migration. Another command has no records.
 func gateListening(ctx context.Context, cfg *config.Config, server migrationServer, gate *healthcheck.MigrationGate) error {
 	if server.records == nil {
 		return nil
@@ -192,17 +195,12 @@ func gateListening(ctx context.Context, cfg *config.Config, server migrationServ
 		if err != nil {
 			return err
 		}
-		scheme := "http"
-		if cfg.Server.TLS != nil {
-			scheme = "https"
-		}
-		url = scheme + "://" + addr.String() + basePath
+		url = frontend.LocalURL(addr, cfg.Server.TLS != nil, basePath)
 		cfg.Server.Port = addr.Port
 	} else {
 		logger.Warn(ctx, "Serving without TCP while migrating state", tag.Error(tcpErr))
 	}
 	server.records.publish(ctx, url, server.hold.servesSocket() && socketErr == nil, "")
-	server.hold.started()
 	if isDesktopService(cfg) {
 		server.report.send(ctx, newLaunchReport(ctx, server.instance.id, url, tcpErr, socketErr, cfg.Paths.DataDir))
 	}
