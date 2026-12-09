@@ -21,25 +21,42 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
-// A child run that an untrusted step started has no untrusted step of its
-// own, yet a step file in the work directory of the parent run cannot pass a
-// symbolic link that the untrusted step could have made (Spec 103).
+// In a child run that an untrusted step started, a step file cannot pass a
+// symbolic link in the work directory of the parent run, nor, when the child
+// run has an untrusted step of its own, in its own work directory outside
+// that of the parent (Spec 103).
 func TestOpenStepFileInChildRun(t *testing.T) {
 	t.Parallel()
-	workDir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "worker.txt")
 	require.NoError(t, os.WriteFile(target, []byte("worker"), 0o600))
-	link := filepath.Join(workDir, "result.txt")
-	require.NoError(t, os.Symlink(target, link))
+	parentDir, childDir := t.TempDir(), t.TempDir()
+	for _, dir := range []string{parentDir, childDir} {
+		require.NoError(t, os.Symlink(target, filepath.Join(dir, "result.txt")))
+	}
 
-	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "tool"}, "child-1", "")
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	parent := runtime.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
 	require.NoError(t, err)
-	child := untrusted.ForChildRun(untrusted.WithStep(ctx, step), workDir)
+	childOf := func(dag *ir.DAG) context.Context {
+		ctx := untrusted.ForChildRun(untrusted.WithStep(parent, step), parentDir)
+		return runtime.NewContext(ctx, dag, "child-1", "", runtime.WithWorkDir(childDir))
+	}
+	trusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a"}}})
+	withUntrusted := childOf(&ir.DAG{Name: "tool", Steps: []ir.Step{{Name: "a", Untrusted: true}}})
 
-	_, err = runtime.OpenStepFile(child, link, os.O_WRONLY|os.O_APPEND, 0o600)
-	require.ErrorContains(t, err, "symbolic link")
-	file, err := runtime.OpenStepFile(child, filepath.Join(workDir, "plain.txt"), os.O_CREATE|os.O_WRONLY, 0o600)
-	require.NoError(t, err)
-	assert.NoError(t, file.Close())
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+		dir  string
+	}{
+		{"parent work dir", trusted, parentDir},
+		{"own work dir", withUntrusted, childDir},
+		{"parent work dir beside its own", withUntrusted, parentDir},
+	} {
+		_, err := runtime.OpenStepFile(tc.ctx, filepath.Join(tc.dir, "result.txt"), os.O_WRONLY|os.O_APPEND, 0o600)
+		require.ErrorContains(t, err, "symbolic link", tc.name)
+		file, err := runtime.OpenStepFile(tc.ctx, filepath.Join(tc.dir, "plain.txt"), os.O_CREATE|os.O_WRONLY, 0o600)
+		require.NoError(t, err, tc.name)
+		assert.NoError(t, file.Close())
+	}
 }
