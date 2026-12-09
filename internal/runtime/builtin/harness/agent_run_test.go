@@ -229,6 +229,8 @@ func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
 		"duplicate field":      {output: `,"structured_output":{"verdict":"accept","verdict":"reject"}`, reason: "invalid_json", want: `duplicate field "verdict"`},
 		"unknown field":        {output: `,"structured_output":{"verdict":"accept","extra":1}`, reason: "schema_mismatch", want: "extra"},
 		"off the enum":         {output: `,"structured_output":{"verdict":"maybe"}`, reason: "schema_mismatch", want: "maybe"},
+		// The most that a step publishes is max_output_size, 1 MiB by default.
+		"above max_output_size": {output: `,"structured_output":{"verdict":"` + strings.Repeat("x", 1<<20) + `"}`, reason: "stdout", want: "above max_output_size"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -248,6 +250,22 @@ func TestAgentRunClaudeTypedResultFailure(t *testing.T) {
 			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
 		})
 	}
+}
+
+// A schema that holds the value of a secret of the run never reaches the
+// arguments of the CLI, and the error names the key, not the value.
+func TestAgentRunClaudeSchemaSecret(t *testing.T) {
+	t.Parallel()
+	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review."})
+	step.OutputSchema = map[string]any{
+		"type": "object", "additionalProperties": false,
+		"properties": map[string]any{"v": map[string]any{"type": "string", "description": "use s3cr3t/value"}},
+	}
+	run, err := setUpStep(t, "claude", step, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t/value"}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: the output_schema holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 
 // workerLogs stands in for the log stream of a run on a worker to its

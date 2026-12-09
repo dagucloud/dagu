@@ -45,6 +45,9 @@ func TestDecodeStrictInvalidUTF8(t *testing.T) {
 	assert.Equal(t, map[string]any{"a": "é"}, value)
 }
 
+// keep is a redact func that changes nothing.
+func keep(text string) string { return text }
+
 const closedSchema = `{
   "type": "object",
   "additionalProperties": false,
@@ -72,7 +75,7 @@ func TestResultSchemaCheck(t *testing.T) {
 	t.Parallel()
 
 	schema := newSchema(t)
-	line, err := schema.Check([]byte(`{"score": 3, "verdict": "accept"}`))
+	line, err := schema.Check([]byte(`{"score": 3, "verdict": "accept"}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"score":3,"verdict":"accept"}`, string(line), "one line, keys in sorted order")
 
@@ -90,7 +93,7 @@ func TestResultSchemaCheck(t *testing.T) {
 		"required missing": {`{"score":1}`, ReasonSchemaMismatch, "verdict"},
 		"not an object":    {`[1]`, ReasonSchemaMismatch, "object"},
 	} {
-		_, got := schema.Check([]byte(tc.raw))
+		_, got := schema.Check([]byte(tc.raw), keep)
 		require.NotNil(t, got, name)
 		assert.Equal(t, tc.reason, got.Reason, name)
 		assert.Contains(t, got.Error(), tc.text, name)
@@ -107,7 +110,7 @@ func TestResultSchemaDoesNotEnforceFormat(t *testing.T) {
 		"properties":           map[string]any{"when": map[string]any{"type": "string", "format": "date-time"}},
 	})
 	require.NoError(t, err)
-	line, resultErr := schema.Check([]byte(`{"when":"yesterday"}`))
+	line, resultErr := schema.Check([]byte(`{"when":"yesterday"}`), keep)
 	require.Nil(t, resultErr)
 	assert.Equal(t, `{"when":"yesterday"}`, string(line))
 }
@@ -116,7 +119,7 @@ func TestResultErrorCutsTheValueAt80Bytes(t *testing.T) {
 	t.Parallel()
 
 	schema := newSchema(t)
-	_, err := schema.Check([]byte(`{"verdict":"` + strings.Repeat("x", 300) + `"}`))
+	_, err := schema.Check([]byte(`{"verdict":"`+strings.Repeat("x", 300)+`"}`), keep)
 	require.NotNil(t, err)
 	assert.Less(t, len(err.Error()), 400)
 	assert.NotContains(t, err.Error(), strings.Repeat("x", 250))
@@ -140,56 +143,66 @@ func TestCheckExactIntegers(t *testing.T) {
 	t.Parallel()
 
 	bounded := integerSchema(t, map[string]any{"type": "integer", "maximum": 1 << 53})
-	line, err := bounded.Check([]byte(`{"n":9007199254740992}`))
+	line, err := bounded.Check([]byte(`{"n":9007199254740992}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":9007199254740992}`, string(line))
 
-	_, err = bounded.Check([]byte(`{"n":9007199254740993}`))
+	_, err = bounded.Check([]byte(`{"n":9007199254740993}`), keep)
 	require.NotNil(t, err, "above the maximum by one")
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
 	minimum := integerSchema(t, map[string]any{"type": "integer", "minimum": 18446744073709551615.0})
-	_, err = minimum.Check([]byte(`{"n":18446744073709551614}`))
+	_, err = minimum.Check([]byte(`{"n":18446744073709551614}`), keep)
 	require.NotNil(t, err, "a uint64 below the minimum")
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
 	open := integerSchema(t, map[string]any{"type": "integer"})
-	line, err = open.Check([]byte(`{"n":12345678901234567891}`))
+	line, err = open.Check([]byte(`{"n":12345678901234567891}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":12345678901234567891}`, string(line), "every digit is kept")
 
-	_, err = open.Check([]byte(`{"n":123456789012345678901234567890}`))
+	_, err = open.Check([]byte(`{"n":123456789012345678901234567890}`), keep)
 	require.NotNil(t, err, "no exact check above 64 bits")
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
-	_, err = open.Check([]byte(`{"n":1.5}`))
+	_, err = open.Check([]byte(`{"n":1.5}`), keep)
 	require.NotNil(t, err)
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
 	// An integral value in decimal or exponent form is checked as exactly.
 	for _, raw := range []string{`{"n":9007199254740993.0}`, `{"n":9.007199254740993e15}`, `{"n":90071992547409930e-1}`} {
-		_, err = bounded.Check([]byte(raw))
+		_, err = bounded.Check([]byte(raw), keep)
 		require.NotNil(t, err, raw)
 		assert.Equal(t, ReasonSchemaMismatch, err.Reason, raw)
 	}
-	line, err = open.Check([]byte(`{"n":2.5e3}`))
+	line, err = open.Check([]byte(`{"n":2.5e3}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":2.5e3}`, string(line))
 	for _, raw := range []string{`{"n":1e30}`, `{"n":18446744073709551616.0}`, `{"n":1e400}`, `{"n":1e99999999999999999999}`,
-		`{"n":1e2147483647}`, `{"n":1e9223372036854775807}`, `{"n":0.5e-2147483648}`} {
-		_, err = open.Check([]byte(raw))
+		`{"n":1e2147483647}`, `{"n":1e9223372036854775807}`} {
+		_, err = open.Check([]byte(raw), keep)
 		require.NotNil(t, err, raw)
 		assert.Equal(t, ReasonSchemaMismatch, err.Reason, raw)
 	}
 
-	// A fraction that a float64 rounds to an integral value would pass an
-	// integer type.
-	_, err = open.Check([]byte(`{"n":1.0000000000000001}`))
+	// A fraction is published as the float64 that the validator checked, so
+	// the published value meets the schema.
+	line, err = open.Check([]byte(`{"n":1.0000000000000001}`), keep)
+	require.Nil(t, err)
+	assert.Equal(t, `{"n":1}`, string(line))
+	line, err = open.Check([]byte(`{"n":0.5e-2147483648}`), keep)
+	require.Nil(t, err)
+	assert.Equal(t, `{"n":0}`, string(line))
+	atLeast := integerSchema(t, map[string]any{"type": "number", "minimum": 1.5})
+	line, err = atLeast.Check([]byte(`{"n":1.49999999999999999}`), keep)
+	require.Nil(t, err)
+	assert.Equal(t, `{"n":1.5}`, string(line))
+	_, err = atLeast.Check([]byte(`{"n":1.4999999999999}`), keep)
 	require.NotNil(t, err)
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
 	number := integerSchema(t, map[string]any{"type": "number"})
-	line, err = number.Check([]byte(`{"n":2.5e3}`))
+	line, err = number.Check([]byte(`{"n":2.5e3}`), keep)
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":2.5e3}`, string(line))
 }
@@ -207,18 +220,46 @@ func TestCheckBoundsHostileInput(t *testing.T) {
 	})
 	require.NoError(t, err)
 	deep := `{"a":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}`
-	_, resultErr := schema.Check([]byte(deep))
+	_, resultErr := schema.Check([]byte(deep), keep)
 	require.Nil(t, resultErr)
 
 	tooDeep := `{"a":` + strings.Repeat("[", 20000) + strings.Repeat("]", 20000) + `}`
-	_, resultErr = schema.Check([]byte(tooDeep))
+	_, resultErr = schema.Check([]byte(tooDeep), keep)
 	require.NotNil(t, resultErr)
 	assert.Equal(t, ReasonInvalidJSON, resultErr.Reason)
 
 	key := strings.Repeat("k", 10000)
-	_, resultErr = schema.Check([]byte(`{"` + key + `":1,"` + key + `":2}`))
+	_, resultErr = schema.Check([]byte(`{"`+key+`":1,"`+key+`":2}`), keep)
 	require.NotNil(t, resultErr)
 	assert.Equal(t, ReasonInvalidJSON, resultErr.Reason)
 	assert.Contains(t, resultErr.Error(), "duplicate field")
 	assert.Less(t, len(resultErr.Error()), 400)
+}
+
+// redact sees each key and string value after decoding, so a JSON escape
+// that spells a secret differently cannot keep it out of the result or the
+// error.
+func TestCheckRedactsDecodedText(t *testing.T) {
+	t.Parallel()
+
+	redact := func(text string) string { return strings.ReplaceAll(text, "demo/key", "***") }
+	schema, err := NewResultSchema(map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           map[string]any{"note": map[string]any{"type": "string", "maxLength": 5}},
+	})
+	require.NoError(t, err)
+	line, resultErr := schema.Check([]byte(`{"note":"demo\/key"}`), redact)
+	require.Nil(t, resultErr)
+	assert.Equal(t, `{"note":"***"}`, string(line))
+
+	_, resultErr = schema.Check([]byte(`{"note":"x demo\u002fkey"}`), redact)
+	require.Nil(t, resultErr)
+	_, resultErr = schema.Check([]byte(`{"note":"long text demo\/key"}`), redact)
+	require.NotNil(t, resultErr)
+	assert.NotContains(t, resultErr.Error(), "demo/key")
+	assert.NotContains(t, resultErr.Error(), `demo\/key`)
+	_, resultErr = schema.Check([]byte(`{"demo\/key":1,"demo/key":2}`), redact)
+	require.NotNil(t, resultErr)
+	assert.NotContains(t, resultErr.Error(), "demo/key")
 }

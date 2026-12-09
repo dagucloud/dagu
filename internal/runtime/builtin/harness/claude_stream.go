@@ -6,6 +6,7 @@ package harness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -96,8 +97,11 @@ func (s *claudeStream) readLine(line []byte) {
 	if len(line) == 0 || line[0] != '{' {
 		return
 	}
+	// A field of an unexpected type stays at its zero value and the other
+	// fields are read, so a later result message always replaces an earlier
+	// one.
 	var event claudeEvent
-	if err := json.Unmarshal(line, &event); err != nil {
+	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
 		return
 	}
 	switch event.Type {

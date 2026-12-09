@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -75,36 +74,39 @@ func NewResultSchema(schema map[string]any) (*ResultSchema, error) {
 	return &ResultSchema{resolved: resolved}, nil
 }
 
-// Check decodes a result with the strict decoder and validates it against the
-// schema. It returns the result as one line of JSON with the keys in sorted
-// order. No result, or a JSON null, fails with ReasonNoResult. An unknown
-// field, a duplicate field and a value of the wrong type fail. The error names
-// the key and the value, cut at 80 bytes.
-func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
+// Check decodes a result with the strict decoder, passes each key and string
+// value through redact, and validates it against the schema. It returns the
+// value that it validated as one line of JSON with the keys in sorted order.
+// No result, or a JSON null, fails with ReasonNoResult. An unknown field, a
+// duplicate field and a value of the wrong type fail. The error names the key
+// and the redacted value, cut at 80 bytes.
+func (s *ResultSchema) Check(raw []byte, redact func(string) string) ([]byte, *ResultError) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, &ResultError{Reason: ReasonNoResult, Err: errors.New("the agent gave no result")}
 	}
+	fail := func(reason ResultReason, text string) *ResultError {
+		return &ResultError{Reason: reason, Err: errors.New(redact(text))}
+	}
 	decoded, err := decodeStrict(raw)
 	if err != nil {
-		return nil, &ResultError{Reason: ReasonInvalidJSON,
-			Err: fmt.Errorf("%s (value: %s)", cutBytes(err.Error(), messageCutBytes), cutBytes(string(raw), valueCutBytes))}
+		// The raw text can spell a secret in a form that redact misses, so
+		// the error does not quote it.
+		return nil, fail(ReasonInvalidJSON, cutBytes(err.Error(), messageCutBytes))
 	}
-	object, ok := decoded.(map[string]any)
-	if !ok {
-		return nil, &ResultError{Reason: ReasonSchemaMismatch,
-			Err: fmt.Errorf("the result must be a JSON object, got %T (value: %s)", decoded, cutBytes(string(raw), valueCutBytes))}
+	plain, published, resultErr := checkedValue(decoded, redact)
+	if resultErr != nil {
+		return nil, resultErr
 	}
-	plain, err := validatorValue(object)
-	if err != nil {
-		return nil, &ResultError{Reason: ReasonSchemaMismatch, Err: fmt.Errorf("%w (value: %s)", err, cutBytes(string(raw), valueCutBytes))}
-	}
-	if err := s.resolved.Validate(plain); err != nil {
-		return nil, &ResultError{Reason: ReasonSchemaMismatch,
-			Err: fmt.Errorf("%s (value: %s)", cutBytes(err.Error(), messageCutBytes), cutBytes(string(raw), valueCutBytes))}
-	}
-	line, err := jsonutil.MarshalUnescaped(object)
+	line, err := jsonutil.MarshalUnescaped(published)
 	if err != nil {
 		return nil, &ResultError{Reason: ReasonInvalidJSON, Err: err}
+	}
+	value := cutBytes(string(line), valueCutBytes)
+	if _, ok := published.(map[string]any); !ok {
+		return nil, fail(ReasonSchemaMismatch, fmt.Sprintf("the result must be a JSON object (value: %s)", value))
+	}
+	if err := s.resolved.Validate(plain); err != nil {
+		return nil, fail(ReasonSchemaMismatch, fmt.Sprintf("%s (value: %s)", cutBytes(err.Error(), messageCutBytes), value))
 	}
 	return line, nil
 }
@@ -112,65 +114,64 @@ func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
 // errInexactInteger marks an integer that the validator cannot compare exactly.
 var errInexactInteger = errors.New("the integer is outside the 64-bit range that the check compares exactly")
 
-// errInexactNumber marks a fraction that a float64 rounds to an integral
-// value or out of range.
-var errInexactNumber = errors.New("the fraction has no float64 that the check compares exactly")
-
-// validatorValue returns a copy of a value of decodeStrict with numbers that the
-// validator compares exactly: an integer becomes an int64 or a uint64, any other
-// number a float64. The validator reads a json.Number as a string, and a float64
-// copy of an integer above 2^53 is rounded, so a value could pass a bound that
-// the published value breaks.
-func validatorValue(value any) (any, error) {
+// checkedValue returns two copies of a value of decodeStrict, with each key
+// and string passed through redact: plain for the validator, and published
+// with the same numbers as JSON literals. The validator reads a json.Number as
+// a string and compares a float64 copy of a number, so each number is
+// classified exactly first: an integral value in any notation becomes an int64
+// or a uint64 and keeps its literal, and fails outside that range; a fraction
+// becomes a float64 and is published as that float64, the value the validator
+// checked.
+func checkedValue(value any, redact func(string) string) (plain, published any, err *ResultError) {
 	switch typed := value.(type) {
 	case map[string]any:
-		object := make(map[string]any, len(typed))
+		plainObject := make(map[string]any, len(typed))
+		publishedObject := make(map[string]any, len(typed))
 		for key, item := range typed {
-			converted, err := validatorValue(item)
-			if err != nil {
-				return nil, err
+			name := redact(key)
+			if _, duplicate := plainObject[name]; duplicate {
+				return nil, nil, &ResultError{Reason: ReasonInvalidJSON, Err: fmt.Errorf("duplicate field %q", cutBytes(name, valueCutBytes))}
 			}
-			object[key] = converted
+			if plainObject[name], publishedObject[name], err = checkedValue(item, redact); err != nil {
+				return nil, nil, err
+			}
 		}
-		return object, nil
+		return plainObject, publishedObject, nil
 	case []any:
-		list := make([]any, len(typed))
+		plainList := make([]any, len(typed))
+		publishedList := make([]any, len(typed))
 		for i, item := range typed {
-			converted, err := validatorValue(item)
-			if err != nil {
-				return nil, err
+			if plainList[i], publishedList[i], err = checkedValue(item, redact); err != nil {
+				return nil, nil, err
 			}
-			list[i] = converted
 		}
-		return list, nil
+		return plainList, publishedList, nil
+	case string:
+		text := redact(typed)
+		return text, text, nil
 	case json.Number:
-		return validatorNumber(typed)
+		return checkedNumber(typed)
 	default:
-		return value, nil
+		return value, value, nil
 	}
 }
 
-// validatorNumber classifies the literal exactly before any rounding: an
-// integral value in any notation, such as 2.5e3, becomes an int64 or a
-// uint64, and fails outside that range. A fraction becomes a float64, and
-// fails when the float64 rounds it to an integral value, which an integer
-// type would then accept.
-func validatorNumber(number json.Number) (any, error) {
+func checkedNumber(number json.Number) (any, any, *ResultError) {
 	text := number.String()
 	if integer, ok := integralText(text); ok {
 		if n, err := strconv.ParseInt(integer, 10, 64); err == nil {
-			return n, nil
+			return n, number, nil
 		}
 		if n, err := strconv.ParseUint(integer, 10, 64); err == nil {
-			return n, nil
+			return n, number, nil
 		}
-		return nil, fmt.Errorf("%s: %w", cutBytes(text, valueCutBytes), errInexactInteger)
+		return nil, nil, &ResultError{Reason: ReasonSchemaMismatch, Err: fmt.Errorf("%s: %w", cutBytes(text, valueCutBytes), errInexactInteger)}
 	}
 	f, err := number.Float64()
-	if err != nil || f == math.Trunc(f) {
-		return nil, fmt.Errorf("%s: %w", cutBytes(text, valueCutBytes), errInexactNumber)
+	if err != nil {
+		return nil, nil, &ResultError{Reason: ReasonSchemaMismatch, Err: fmt.Errorf("the number %s is out of range", cutBytes(text, valueCutBytes))}
 	}
-	return f, nil
+	return f, json.Number(strconv.FormatFloat(f, 'g', -1, 64)), nil
 }
 
 // maxIntegerDigits is the number of digits of the largest uint64.

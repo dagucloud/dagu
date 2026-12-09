@@ -153,6 +153,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 			}
 		}
 	}
+	// The schema passes as JSON, so each of its strings is checked as
+	// written, before any escape.
+	checked = appendSchemaStrings(checked, a.step.OutputSchema)
 	for _, arg := range checked {
 		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(arg.text, secret) }) {
 			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
@@ -213,9 +216,9 @@ func (a *agentHarness) run(ctx context.Context) error {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
-		result, resultErr := a.resultText(stream.result, masker)
+		result, resultErr := a.resultText(stream.result, masker, outputLimit(ctx))
 		if resultErr != nil {
-			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, string(resultErr.Reason), resultErr.Err))
+			return a.endAttempt(conn, resultErr)
 		}
 		if result != "" {
 			if _, err := io.WriteString(a.stdoutWriter(), result+"\n"); err != nil {
@@ -245,20 +248,58 @@ func (a *agentHarness) run(ctx context.Context) error {
 // resultText returns the text that a successful attempt writes to stdout:
 // the typed result as one line of JSON when the step has output_schema, and
 // else the text of the result message. The typed result comes only from
-// structured_output, never from the text.
-func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker) (string, *agentrun.ResultError) {
+// structured_output, never from the text. A typed result above limit bytes,
+// the most that the step can publish, fails before Dagu decodes it.
+func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, limit int) (string, *executor.AgentError) {
 	if a.schema == nil {
 		if result.Result == nil {
 			return "", nil
 		}
 		return *result.Result, nil
 	}
+	tooLarge := func(size int) *executor.AgentError {
+		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
+			fmt.Errorf("the typed result is %d bytes, above max_output_size of %d bytes", size, limit))
+	}
+	if len(result.StructuredOutput) > limit {
+		return "", tooLarge(len(result.StructuredOutput))
+	}
 	// The value comes from the agent, so it can hold the relay secret.
-	line, err := a.schema.Check([]byte(masker.MaskString(string(result.StructuredOutput))))
+	line, err := a.schema.Check(result.StructuredOutput, masker.MaskString)
 	if err != nil {
-		return "", err
+		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
+	}
+	if len(line) > limit {
+		return "", tooLarge(len(line))
 	}
 	return string(line), nil
+}
+
+// outputLimit returns the most bytes that a step of the run can publish.
+func outputLimit(ctx context.Context) int {
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.DAG != nil && rCtx.DAG.MaxOutputSize > 0 {
+		return rCtx.DAG.MaxOutputSize
+	}
+	return ir.DefaultMaxOutputSize
+}
+
+// appendSchemaStrings appends each key and string value of the schema to
+// checked, under the field output_schema.
+func appendSchemaStrings(checked []struct{ field, text string }, schema any) []struct{ field, text string } {
+	switch typed := schema.(type) {
+	case map[string]any:
+		for key, item := range typed {
+			checked = append(checked, struct{ field, text string }{"output_schema", key})
+			checked = appendSchemaStrings(checked, item)
+		}
+	case []any:
+		for _, item := range typed {
+			checked = appendSchemaStrings(checked, item)
+		}
+	case string:
+		checked = append(checked, struct{ field, text string }{"output_schema", typed})
+	}
+	return checked
 }
 
 // runSecrets returns the values of the secrets of the run.
