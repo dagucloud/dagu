@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // claude is a fake Claude Code CLI. It writes the variables that the
@@ -23,7 +27,10 @@ import (
 // stream also has a call of the tool Grep, and the result message has the
 // structured output {"verdict":"accept"}. With --add-dir, it lists the files
 // of the skills below that directory in mounted.txt, and copies the SKILL.md
-// of each skill to mounted-<name>.md.
+// of each skill to mounted-<name>.md. When its MCP config has the server
+// dagu of the tool bridge, it prints the bridge secret to stderr, calls the
+// tool lookup with the argument QUESTION, writes the secret and the text of
+// the result to bridge.txt, and the stream has the call.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -78,7 +85,8 @@ func main() {
 		fail(err)
 	}
 	if stream {
-		printResult(resp.StatusCode, string(body))
+		bridged := callBridge()
+		printResult(resp.StatusCode, string(body), bridged)
 		return
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -87,9 +95,79 @@ func main() {
 	fmt.Println(string(body))
 }
 
+// callBridge calls the tool lookup of the server dagu of the MCP config, and
+// reports whether the config has that server.
+func callBridge() bool {
+	path := ""
+	for i, arg := range os.Args {
+		if arg == "--mcp-config" && i+1 < len(os.Args) {
+			path = os.Args[i+1]
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fail(err)
+	}
+	var config struct {
+		MCPServers map[string]struct {
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(data, &config); err != nil {
+		fail(err)
+	}
+	server, ok := config.MCPServers["dagu"]
+	if !ok {
+		return false
+	}
+	secret := strings.TrimPrefix(server.Headers["Authorization"], "Bearer ")
+	fmt.Fprintf(os.Stderr, "bridge secret %s\n", secret)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "claude", Version: "v0"}, nil)
+	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
+		Endpoint:             server.URL,
+		HTTPClient:           &http.Client{Transport: headers(server.Headers)},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		fail(err)
+	}
+	defer func() { _ = session.Close() }()
+	result, err := session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup", Arguments: map[string]any{"QUESTION": "where?"}})
+	if err != nil {
+		fail(err)
+	}
+	var text strings.Builder
+	for _, content := range result.Content {
+		if part, ok := content.(*mcpsdk.TextContent); ok {
+			text.WriteString(part.Text)
+		}
+	}
+	report := fmt.Sprintf("secret=%s\nis_error=%t\nresult=%s\n", secret, result.IsError, text.String())
+	if err := os.WriteFile("bridge.txt", []byte(report), 0o600); err != nil {
+		fail(err)
+	}
+	return true
+}
+
+// headers adds the headers of the MCP config to each request.
+type headers map[string]string
+
+func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for name, value := range h {
+		req.Header.Set(name, value)
+	}
+	return http.DefaultTransport.RoundTrip(req)
+}
+
 // printResult prints a stream whose result message has text, and exits 1
-// when status, the status of the answer, is not 200.
-func printResult(status int, text string) {
+// when status, the status of the answer, is not 200. With bridged, the
+// stream has a call of the tool lookup of the bridge.
+func printResult(status int, text string, bridged bool) {
 	result := map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": text}
 	if status != http.StatusOK {
 		result["is_error"], result["api_error_status"] = true, status
@@ -105,6 +183,9 @@ func printResult(status int, text string) {
 	fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
 	if typed {
 		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep"}]}}`)
+	}
+	if bridged {
+		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup"}]}}`)
 	}
 	fmt.Println(string(line))
 	if status != http.StatusOK {

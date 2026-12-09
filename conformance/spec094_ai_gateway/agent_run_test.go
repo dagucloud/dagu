@@ -107,6 +107,39 @@ func TestLocalAgentRunSkills(t *testing.T) {
 	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
 }
 
+// The DAG tools of an agent.run step reach claude through the tool bridge:
+// the CLI allows mcp__dagu__lookup, reads the bridge from its MCP config, and
+// a call runs the DAG lookup as a child run with the fixed input of the entry
+// and returns its output. tool_calls lists the call, and the bridge secret is
+// in no log and no file of the run (Spec 091 §Tool bridge).
+func TestLocalAgentRunToolBridge(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "untrusted_off_config.yaml", "agent_run_bridge.yaml")
+	result.ExpectExitCode(0)
+
+	require.Contains(t, cliValues(t, dagu)["args"], " --tools  --allowedTools mcp__dagu__lookup --strict-mcp-config --mcp-config ")
+	bridge := map[string]string{}
+	data, err := fileutil.ReadFile(dagu.ProjectPath("bridge.txt"))
+	require.NoError(t, err)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		bridge[key] = value
+	}
+	require.Equal(t, "false", bridge["is_error"], bridge["result"])
+	require.Contains(t, bridge["result"], "ticket t-42")
+	dagu.ExpectTextFileContent("tool_calls.txt", `["lookup"]`+"\n")
+
+	secret := bridge["secret"]
+	require.Len(t, secret, 43, "32 random bytes")
+	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
+	eachFile(t, strings.TrimPrefix(env[0], "DAGU_HOME="), func(path, text string) {
+		require.NotContains(t, text, secret, path)
+	})
+}
+
 // An agent.run step with output_schema passes the schema to claude in
 // --json-schema, writes the structured output of the result to stdout as
 // one line of JSON, and publishes its properties and tool_calls, which a
