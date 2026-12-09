@@ -242,7 +242,7 @@ The chart sets `podSecurityContext.fsGroup: 1000` by default so `/data` remains 
 
 ### Projects
 
-The PVC holds the default project's DAG files in `/data/dags` and each other project's in `/data/dag-projects/<name>/`. Every project's runs, logs, and settings stay elsewhere under `/data`. Create a project in the UI or API, or with `dagu project create <name>` in a Dagu pod. Backups that select individual `/data` subdirectories must include `dag-projects` and `projects` too.
+The PVC holds the default project's DAG files in `/data/dags` and each other project's in `/data/dag-projects/<name>/`. Every project's runs, logs, and settings stay elsewhere under `/data`. Create a project in the UI or API. Backups that select individual `/data` entries must include `dag-projects/`, `projects/`, and `projects.json`, the list of projects, too.
 
 Charts before 2.1.0 do not set `paths.projects_dir`. Dagu 3.0 refuses to start with them, since the default, `/data/projects`, is where it keeps project state. The first start of Dagu 3.0 on a volume that Dagu 2.x used makes each workspace a project and moves state into the new layout; read the [upgrade guide](https://docs.dagu.sh/server-admin/upgrade-to-v3) before you upgrade from Dagu 2.x.
 
