@@ -40,14 +40,12 @@ var (
 
 // Calendar creates the 'calendar' command group for business calendars.
 func Calendar() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "calendar",
 		Short: "Check business calendars and preview the runs they allow",
 		Long: `Business calendars list the days a schedule may fire on. A schedule entry
 names one with calendar, or keeps only some business days of each month with
 business_days. Calendar files live in paths.calendars_dir.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(calendarCheckCommand())
 	cmd.AddCommand(calendarFiresCommand())

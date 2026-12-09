@@ -910,6 +910,10 @@ Rules:
   would migrate exits with code 1 and
   `The data in <data folder> needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.`
   It migrates nothing.
+- Where the [runtime-folder](#eligibility) verdict rules out every
+  profile, such as for a socket path longer than the OS allows, no desktop
+  service runs, so the desktop CLI and runs in desktop mode migrate as
+  other processes do.
 - Other processes migrate as before this spec.
 
 ### Web UI in a Desktop Session
@@ -1117,7 +1121,7 @@ Other operating systems run no such check.
 | `POST <api>/auth/setup` in the desktop service | `403` |
 | A missing or different store key, with a recorded fingerprint; or a missing key while a store holds encrypted values | Exits with code 1 before it opens any store |
 | State that needs a migration, in the desktop service | Admission stays closed until no run runs; then it migrates |
-| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing |
+| State that needs a migration, in the desktop CLI | Exits with code 1, migrating nothing; migrates when the runtime folder rules out every profile |
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |

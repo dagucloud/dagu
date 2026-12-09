@@ -7,12 +7,14 @@ import (
 	"cmp"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
 	"strconv"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/desktop"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -34,6 +36,11 @@ type desktopMigrationError struct {
 func (e desktopMigrationError) Error() string {
 	return fmt.Sprintf("The data in %s needs an update that Dagu Desktop runs. Start Dagu in Dagu Desktop, then try again.", e.dataDir)
 }
+
+// checkRuntimeFolder reports whether Dagu Desktop could run the profile id
+// in its runtime folder, as the desktop service's eligibility checks it.
+// Tests replace it.
+var checkRuntimeFolder = desktop.CheckRuntimeFolder
 
 // migrationServer is what a server brings to the migration of state: the
 // instance that its health names, its hold on the profile, whose local
@@ -72,7 +79,13 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 		return keepV2ProxyDefault(cfg)
 	}
 	if cfg.Desktop != nil && !cfg.Desktop.Service {
-		return desktopMigrationError{dataDir: cfg.Paths.DataDir}
+		desktopRuns, err := desktopCanRun(cfg)
+		if err != nil {
+			return err
+		}
+		if desktopRuns {
+			return desktopMigrationError{dataDir: cfg.Paths.DataDir}
+		}
 	}
 
 	endpoints, err := migrationGateEndpoints(ctx, cmdName, cfg, server.hold)
@@ -103,6 +116,22 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 		return err
 	}
 	return keepV2ProxyDefault(cfg)
+}
+
+// desktopCanRun reports whether the desktop service could run the profile
+// of cfg, as far as its runtime folder decides. Where Dagu Desktop cannot
+// use the runtime folder, such as for a socket path longer than the OS
+// allows, it runs no profile, so no desktop service ever migrates.
+func desktopCanRun(cfg *config.Config) (bool, error) {
+	id, err := profileID(cfg)
+	if err != nil {
+		return false, err
+	}
+	err = checkRuntimeFolder(id)
+	if _, unusable := errors.AsType[*desktop.UnusableRuntimeFolderError](err); unusable {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // keepV2ProxyDefault gives proxy authentication on a data directory migrated
