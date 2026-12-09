@@ -64,7 +64,8 @@ func TestAgentRunClaude(t *testing.T) {
 	run := newAgentRun(t, ir.AgentRun{
 		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Effort: "high",
 		Prompt: "Review ${PATCH}.", System: "Be brief.", MaxToolIterations: &turns,
-	}, nil, runtime.WithEnvVars("PATCH=42", "DAG_RUN_STEP_STDOUT_FILE="+stdoutLog))
+	}, nil, runtime.WithEnvVars("PATCH=42"))
+	run.exec.(executor.StdoutLogAware).SetStdoutLog(stdoutLog)
 	env, done := run.start(t, run.ctx)
 
 	secret := env["ANTHROPIC_API_KEY"]

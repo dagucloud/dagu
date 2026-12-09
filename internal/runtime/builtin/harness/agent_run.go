@@ -18,7 +18,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
-	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -35,6 +34,7 @@ import (
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
+var _ executor.StdoutLogAware = (*agentHarness)(nil)
 
 const (
 	// agentStreamSuffix ends the name of the file that holds the raw stream
@@ -61,6 +61,8 @@ type agentHarness struct {
 	// toolCalls are the normalized tool calls of a successful attempt. They
 	// are nil before the attempt succeeds.
 	toolCalls []string
+	// stdoutLog is the stdout log of the step, or "" when it has none.
+	stdoutLog string
 }
 
 // newAgentHarness returns the executor of the agent.run step of base. The
@@ -86,6 +88,10 @@ func (a *agentHarness) GetOutputs() map[string]any {
 	}
 	return map[string]any{ir.AgentToolCallsOutput: a.toolCalls}
 }
+
+// SetStdoutLog implements executor.StdoutLogAware: the stream file goes
+// next to the stdout log.
+func (a *agentHarness) SetStdoutLog(path string) { a.stdoutLog = path }
 
 // PublishesDeclaredOutputs implements executor.DeclaredOutputsProvider.
 func (a *agentHarness) PublishesDeclaredOutputs() bool { return true }
@@ -160,7 +166,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
-	saveErr := saveStream(ctx, spool, masker)
+	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
 
 	if ctx.Err() != nil || a.isStopRequested() {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
@@ -284,12 +290,11 @@ func parseStream(spool *os.File) (*claudeStream, error) {
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream
-// file next to the stdout log of the step, so the file keeps the stream of
-// each retry, each ending with a line end. It opens the file as Dagu opens
-// the stdout log, so it passes no link that an untrusted step made. A step
-// with no stdout log keeps no stream file.
-func saveStream(ctx context.Context, spool *os.File, masker *masking.Masker) error {
-	stdout := runtime.AllEnvsMap(ctx)[runenv.EnvKeyDAGRunStepStdoutFile]
+// file next to stdout, the stdout log of the step, so the file keeps the
+// stream of each retry, each ending with a line end. It opens the file as
+// Dagu opens the stdout log, so it passes no link that an untrusted step
+// made. A step with no stdout log keeps no stream file.
+func saveStream(ctx context.Context, stdout string, spool *os.File, masker *masking.Masker) error {
 	info, err := spool.Stat()
 	if err != nil || stdout == "" || info.Size() == 0 {
 		return err

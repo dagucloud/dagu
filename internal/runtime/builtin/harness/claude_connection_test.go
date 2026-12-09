@@ -297,7 +297,7 @@ func closedByRelay(conn net.Conn) bool {
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	_, err := conn.Read(make([]byte, 1))
 	netErr, ok := errors.AsType[net.Error](err)
-	return err != nil && !(ok && netErr.Timeout())
+	return err != nil && (!ok || !netErr.Timeout())
 }
 
 // An attempt of claude on a model connection gets the relay of its attempt
