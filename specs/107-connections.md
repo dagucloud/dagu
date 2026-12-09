@@ -184,7 +184,10 @@ Implemented so far:
   coordinator, whichever made the change, and written to the
   [Audit](#audit) log. Notification routes offer both types, and new
   routes in the UI select them. The Reconnect URL is
-  `<public URL>/connections/<name>?workspace=<project>`. A channel that
+  `<public URL>/connections/<name>?workspace=<project>`, and
+  `<public URL>/connections/<name>?project=<project>` while projects are
+  on, where the CLI command it offers without a public URL takes
+  `--project` in place of `--workspace`. A channel that
   receives `connection.needs_attention` skips the failure message of a run
   that a broken connection failed. An admin's change of an `invalid` app's
   client ID or secret, which returns it to `ok`, records
