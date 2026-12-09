@@ -437,11 +437,15 @@ func (*Client) composeHeader(
 		"Content-Type: " + contentType + "\r\n"
 }
 
+// envelopeAddress returns the mailbox of from for MAIL FROM, without the
+// display name and angle brackets. A local part that needs quotes keeps them.
 func envelopeAddress(from string) string {
-	if parsed, err := mail.ParseAddress(from); err == nil {
-		return parsed.Address
+	parsed, err := mail.ParseAddress(from)
+	if err != nil {
+		return from
 	}
-	return from
+	mailbox := (&mail.Address{Address: parsed.Address}).String()
+	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
 }
 
 func encodeAddressHeader(value string) string {
