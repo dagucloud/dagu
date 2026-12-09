@@ -2,8 +2,8 @@ name: Write the Dagu Desktop notices
 description: >-
   Installs cargo-about and writes the third-party notices that the macOS and
   Linux bundles of Dagu Desktop carry (desktop/packaging/notices/generate.sh).
-  It fails on a crate or Go module whose license is not accepted. Callers set
-  up Rust and Go and set DAGU_BINARY to the dagu to ship first.
+  It fails on a crate whose license is not accepted. Callers set up Rust and
+  set DAGU_NOTICES to the notices of the dagu to ship first.
 
 runs:
   using: composite
