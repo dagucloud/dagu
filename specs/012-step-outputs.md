@@ -83,7 +83,7 @@ Output item fields:
 | `type` | No | Must be `string` or `json` when present. Defaults to `string`. |
 | `display` | No | Must be `link` when present, and is only valid for string value outputs. |
 
-`display: link` is an explicit presentation hint, not a new output type. It does not change publication, value resolution, or build identity. The value must be the full URL supplied by the step. The run inspector uses the executed declaration and offers a link only for complete, unmasked absolute HTTP(S) URLs without credentials; all other values stay text. Copying continues to copy the value. No output is linked automatically.
+`display: link` is an explicit presentation hint, not a new output type. It does not change publication or value resolution. The value must be the full URL supplied by the step. The run inspector uses the executed declaration and offers a link only for complete, unmasked absolute HTTP(S) URLs without credentials; all other values stay text. Copying continues to copy the value. No output is linked automatically.
 
 ## Output reference inputs
 

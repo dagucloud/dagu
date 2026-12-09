@@ -57,7 +57,7 @@ func recipeDigest(request PrepareRequest) (string, error) {
 		Environment:   recipeEnvironment(request.Environment, request.WorkingDir, request.RunWorkDir),
 		StepEnv:       request.Step.Env,
 		Inputs:        canonicalInputs(request.Step.Inputs),
-		Outputs:       recipeOutputs(request.Step.Outputs),
+		Outputs:       request.Step.Outputs,
 		Tools:         request.DAG.Tools,
 		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
 	}
@@ -80,15 +80,6 @@ func recipeWorkingDir(workingDir, runWorkDir string) (string, string) {
 		}
 	}
 	return workingDir, ComparisonKey(workingDir)
-}
-
-// Presentation hints are not part of a build recipe's identity.
-func recipeOutputs(outputs []ir.StepOutputDeclaration) []ir.StepOutputDeclaration {
-	result := append([]ir.StepOutputDeclaration(nil), outputs...)
-	for i := range result {
-		result[i].Display = ""
-	}
-	return result
 }
 
 func canonicalInputs(inputs []ir.StepInputDeclaration) []ir.StepInputDeclaration {
