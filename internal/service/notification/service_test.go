@@ -31,7 +31,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	notificationmodel "github.com/dagucloud/dagu/v2/internal/notification"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
@@ -199,15 +198,6 @@ func (s *memoryStore) DeleteChannel(_ context.Context, channelID string) error {
 	}
 	delete(s.channels, channelID)
 	return nil
-}
-
-type testDAGDefinitionStore struct {
-	persis.DAGDefinitionStore
-	definition persis.DAGDefinition
-}
-
-func (s testDAGDefinitionStore) Get(context.Context, string) (persis.DAGDefinition, error) {
-	return s.definition, nil
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

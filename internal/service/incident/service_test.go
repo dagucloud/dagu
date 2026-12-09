@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -546,75 +545,4 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
-}
-
-type monitorEventStore struct {
-	mu     sync.Mutex
-	events []*eventstore.Event
-	// started is closed when the monitor first reads the head cursor, which
-	// it does once it starts.
-	started   chan struct{}
-	startOnce sync.Once
-}
-
-// receive returns the next value of ch. A stall fails the test, naming what
-// it waited for, after 30 seconds, or sooner to stay inside the test
-// deadline, so the report and deferred cleanup still run. The limit only
-// bounds a stall: the value normally arrives at once.
-func receive[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	limit := 30 * time.Second
-	if deadline, ok := t.Deadline(); ok {
-		if remaining := time.Until(deadline) - 15*time.Second; remaining > 0 && remaining < limit {
-			limit = remaining
-		}
-	}
-	timer := time.NewTimer(limit)
-	defer timer.Stop()
-	select {
-	case v := <-ch:
-		return v
-	case <-timer.C:
-		t.Fatalf("timed out waiting for %s", what)
-		var zero T
-		return zero
-	}
-}
-
-func newMonitorEventStore() *monitorEventStore {
-	return &monitorEventStore{started: make(chan struct{})}
-}
-
-var _ eventstore.Store = (*monitorEventStore)(nil)
-var _ eventstore.NotificationReader = (*monitorEventStore)(nil)
-
-func (s *monitorEventStore) Emit(_ context.Context, event *eventstore.Event) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.events = append(s.events, event)
-	return nil
-}
-
-func (s *monitorEventStore) Query(context.Context, eventstore.QueryFilter) (*eventstore.QueryResult, error) {
-	return &eventstore.QueryResult{}, nil
-}
-
-func (s *monitorEventStore) NotificationHeadCursor(context.Context) (eventstore.DAGRunCursor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.startOnce.Do(func() { close(s.started) })
-	return s.cursor(), nil
-}
-
-func (s *monitorEventStore) ReadNotificationEvents(_ context.Context, cursor eventstore.DAGRunCursor) ([]*eventstore.Event, eventstore.DAGRunCursor, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	index := int(cursor.Normalize().CommittedOffsets["events"])
-	return append([]*eventstore.Event(nil), s.events[index:]...), s.cursor(), nil
-}
-
-func (s *monitorEventStore) cursor() eventstore.DAGRunCursor {
-	return eventstore.DAGRunCursor{
-		CommittedOffsets: map[string]int64{"events": int64(len(s.events))},
-	}
 }

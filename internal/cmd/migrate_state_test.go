@@ -72,9 +72,6 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
 }
 
-// noLiveRuns stops no run: the test's data directory has none.
-var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
-
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")

@@ -22,11 +22,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 )
 
-// An app's event reaches the routes of each workspace with a connection on
-// the app, and a channel that several of those routes reach gets one
-// plain-text message, whatever template the channel sets. Each channel
-// learns only the connections of the workspaces that route to it, and a
-// route saved without events receives no connection event.
+// An app's event reaches each channel that the project's routes send
+// connection events to as one plain-text message, whatever template the
+// channel sets, listing the app's connections in every workspace. A route
+// saved without events receives no connection event.
 func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	t.Parallel()
 
@@ -46,6 +45,12 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 		Type:    notificationmodel.ProviderWebhook,
 		Enabled: true,
 		Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/hook"},
+	}, {
+		ID:      "quiet-hook",
+		Name:    "Quiet webhook",
+		Type:    notificationmodel.ProviderWebhook,
+		Enabled: true,
+		Webhook: &notificationmodel.WebhookTarget{URL: "https://93.184.216.34/quiet"},
 	}} {
 		normalized, err := notificationmodel.NormalizeChannel(channel, "tester")
 		require.NoError(t, err)
@@ -68,25 +73,16 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 		})}),
 	)
 	connectionEvents := []eventstore.EventType{eventstore.TypeConnectionNeedsAttention, eventstore.TypeConnectionRestored}
-	saveRoutes := func(workspace string, routes ...notificationmodel.Route) {
-		_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
-			Scope:     notificationmodel.RouteScopeWorkspace,
-			Workspace: workspace,
-			Enabled:   true,
-			Routes:    routes,
-		}, "tester")
-		require.NoError(t, err)
-	}
-	saveRoutes("ops",
-		notificationmodel.Route{ID: "ops-shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
-		notificationmodel.Route{ID: "ops-hook", ChannelID: "ops-hook", Enabled: true, Events: connectionEvents},
-	)
-	saveRoutes("dev",
-		notificationmodel.Route{ID: "dev-shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
-	)
-	saveRoutes("qa",
-		notificationmodel.Route{ID: "qa-hook", ChannelID: "ops-hook", Enabled: true},
-	)
+	_, err := svc.SaveRouteSet(context.Background(), &notificationmodel.RouteSet{
+		Scope:   notificationmodel.RouteScopeGlobal,
+		Enabled: true,
+		Routes: []notificationmodel.Route{
+			{ID: "shared", ChannelID: "shared", Enabled: true, Events: connectionEvents},
+			{ID: "hook", ChannelID: "ops-hook", Enabled: true, Events: connectionEvents},
+			{ID: "quiet", ChannelID: "quiet-hook", Enabled: true},
+		},
+	}, "tester")
+	require.NoError(t, err)
 
 	event := chatbridge.NotificationEvent{
 		Key:  "connection_1",
@@ -106,8 +102,8 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	}
 	destinations := svc.NotificationDestinationsForEvent(event)
 	assert.ElementsMatch(t, []string{
-		routeDestinationID(notificationmodel.RouteScopeWorkspace, "dev", "dev-shared"),
-		routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", "ops-hook"),
+		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "shared"),
+		routeDestinationID(notificationmodel.RouteScopeGlobal, "", "hook"),
 	}, destinations)
 	batch := chatbridge.NotificationBatch{Class: chatbridge.NotificationClassUrgent, Events: []chatbridge.NotificationEvent{event}}
 	for _, destination := range destinations {
@@ -120,7 +116,7 @@ func TestConnectionEventOneMessagePerChannel(t *testing.T) {
 	require.Len(t, requests["/slack"], 1)
 	var slack map[string]string
 	require.NoError(t, json.Unmarshal([]byte(requests["/slack"][0]), &slack))
-	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev).
+	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev), tests (qa).
 Reason: invalid_client
 Fix it: https://dagu.example.com/connections
 `, slack["text"])
@@ -131,7 +127,7 @@ Fix it: https://dagu.example.com/connections
 		Events  []map[string]any `json:"events"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(requests["/hook"][0]), &hook))
-	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops).
+	assert.Equal(t, `OAuth app "Google" was refused by its provider. Until an admin changes its client ID or secret, its connections cannot get tokens: work-google (ops), calendar (dev), tests (qa).
 Reason: invalid_client
 Fix it: https://dagu.example.com/connections
 `, hook.Message)
@@ -290,9 +286,8 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 	svc := New(store, nil)
 	needsAttention := []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}
 	_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{
-		Scope:     notificationmodel.RouteScopeWorkspace,
-		Workspace: "ops",
-		Enabled:   true,
+		Scope:   notificationmodel.RouteScopeGlobal,
+		Enabled: true,
 		Routes: []notificationmodel.Route{
 			{ID: "attention", ChannelID: "attention", Enabled: true, Events: append(slices.Clone(failed), needsAttention...)},
 			{ID: "runs-only", ChannelID: "runs-only", Enabled: true, Events: failed},
@@ -307,7 +302,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 			Connection: &ir.NodeConnection{Name: "work-google", Failure: failure},
 		}
 	}
-	route := func(id string) string { return routeDestinationID(notificationmodel.RouteScopeWorkspace, "ops", id) }
+	route := func(id string) string { return routeDestinationID(notificationmodel.RouteScopeGlobal, "", id) }
 	subscription := func(id string) string { return channelDestinationID("subscribed-dag", id) }
 	tests := []struct {
 		name  string
@@ -357,7 +352,7 @@ func TestRunFailureSkippedForBrokenConnection(t *testing.T) {
 				Type: eventstore.TypeDAGRunFailed,
 				Status: &ir.DAGRunStatus{
 					Name: tt.dag, DAGRunID: "run-1", AttemptID: "attempt-1",
-					Labels: []string{"workspace=ops"}, Status: ir.Failed, Nodes: tt.nodes,
+					Status: ir.Failed, Nodes: tt.nodes,
 				},
 				ObservedAt: time.Now(),
 			}

@@ -471,19 +471,6 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 }
 
-// While projects are off, project and library select nothing, as on v2.
-func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "cleanup.yaml"), []byte(projectTestDAG), 0o600))
-	})
-	token := getAdminToken(t, server)
-
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
-}
-
 // A project's service DAG list reads the project's own restart backoff.
 // The default project's backoff of a DAG of the same name counts three
 // failures, which would push the next restart out to 21 seconds; the

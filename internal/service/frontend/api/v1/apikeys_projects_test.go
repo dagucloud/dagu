@@ -257,23 +257,3 @@ func TestAPIKeys_ProjectRolesBelowManagerNeedAdmin(t *testing.T) {
 		Send(t)
 }
 
-// While projects are off, the API neither reads nor returns project grants.
-func TestAPIKeys_ProjectGrantsIgnoredWhileProjectsOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-
-	request := newCreateAPIKeyRequest("plain", api.UserRoleOperator)
-	request.ProjectGrants = &api.ProjectGrants{{Project: "payments", Role: api.UserRoleManager}}
-	created := createAPIKey(t, server, adminToken, request)
-	assert.Nil(t, created.ApiKey.ProjectGrants)
-
-	resp := server.Client().Get("/api/v1/api-keys/" + created.ApiKey.Id).
-		WithBearerToken(adminToken).
-		ExpectStatus(http.StatusOK).
-		Send(t)
-	var got api.APIKeyResponse
-	resp.Unmarshal(t, &got)
-	assert.Nil(t, got.ApiKey.ProjectGrants)
-	assert.True(t, got.ApiKey.WorkspaceAccess.All)
-}

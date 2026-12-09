@@ -17,7 +17,7 @@ import (
 )
 
 // TestWikiAuditRecordsProject proves that a wiki change records the project
-// whose wiki it changed, and records none while projects are off.
+// whose wiki it changed, and none on an API built without project access.
 func TestWikiAuditRecordsProject(t *testing.T) {
 	t.Parallel()
 
