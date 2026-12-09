@@ -598,7 +598,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, "", readerOpts...),
+			false, baseConfig, readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -871,7 +871,7 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	baseConfig := stores.BaseConfig()
 	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, ""),
+			false, baseConfig),
 		DAGRunManager:     runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
 		DAGRepository:     stores.DAGRepository,
 		DAGRunRepository:  stores.DAGRunRepository,

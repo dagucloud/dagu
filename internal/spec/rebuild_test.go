@@ -26,12 +26,11 @@ func TestRefreshBaseSMTP(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	basePath := filepath.Join(root, "base.yaml")
-	workspaceDir := filepath.Join(root, "workspaces")
-	workspacePath := filepath.Join(workspaceDir, "ops", "base.yaml")
+	workspacePath := filepath.Join(root, "workspaces", "ops", "base.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(workspacePath), 0750))
 	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: old.example\n  password: old-secret\nenv:\n  ORIGINAL: original\n"), 0600))
-	definition := []byte("name: parent\nlabels: [workspace=ops]\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
-	opts := []spec.LoadOption{spec.WithBaseConfig(basePath), spec.WithWorkspaceBaseConfigDir(workspaceDir)}
+	definition := []byte("name: parent\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
+	opts := []spec.LoadOption{spec.WithBaseConfigFallback(basePath, workspacePath)}
 	dag, err := spec.LoadYAML(ctx, definition, opts...)
 	require.NoError(t, err)
 	snapshot, err := spec.PrepareDAGSnapshot(dag)
@@ -52,9 +51,7 @@ func TestRefreshBaseSMTP(t *testing.T) {
 			input := snapshot.Clone()
 			if legacy {
 				input.BaseConfigData = dag.BaseConfigData
-				input.BaseConfigWorkspace = nil
 				input.LocalDAGs = map[string]*ir.DAG{"child": dag.LocalDAGs["child"].Clone()}
-				input.LocalDAGs["child"].BaseConfigWorkspace = nil
 			}
 			refreshed, err := spec.RefreshBaseSMTP(input, opts...)
 			require.NoError(t, err)
@@ -69,7 +66,7 @@ func TestRefreshBaseSMTP(t *testing.T) {
 			assert.Equal(t, definition, refreshed.YamlData)
 		})
 	}
-	// The child's workspace remains known when retried independently of its file.
+	// A child refreshed apart from its parent reads the same base config.
 	child, err := spec.RefreshBaseSMTP(snapshot.LocalDAGs["child"], opts...)
 	require.NoError(t, err)
 	child, err = spec.RebuildFromYAML(ctx, child)

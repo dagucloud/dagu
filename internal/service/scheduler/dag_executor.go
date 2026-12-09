@@ -59,14 +59,13 @@ import (
 // - HandleJob(): Entry point for new scheduled jobs (handles persistence)
 // - ExecuteDAG(): Executes/dispatches already-persisted jobs (no persistence)
 type DAGExecutor struct {
-	coordinatorCli         dispatch.Dispatcher
-	subCmdBuilder          *launcher.SubCmdBuilder
-	defaultExecMode        config.ExecutionMode
-	baseConfigPath         string
-	baseConfigFallback     []string // The base config while baseConfigPath does not exist
-	workspaceBaseConfigDir string
-	profileResolver        DAGProfileResolver
-	openCodeHost           *opencodehost.Host
+	coordinatorCli     dispatch.Dispatcher
+	subCmdBuilder      *launcher.SubCmdBuilder
+	defaultExecMode    config.ExecutionMode
+	baseConfigPath     string
+	baseConfigFallback []string // The base config while baseConfigPath does not exist
+	profileResolver    DAGProfileResolver
+	openCodeHost       *opencodehost.Host
 	// nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no run to a worker.
 	nodes runtime.NodeSelector
@@ -81,13 +80,6 @@ type DAGExecutorOption func(*DAGExecutor)
 func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.profileResolver = resolver
-	}
-}
-
-// WithDAGExecutorWorkspaceBaseConfigDir sets the directory used to resolve workspace base configs.
-func WithDAGExecutorWorkspaceBaseConfigDir(dir string) DAGExecutorOption {
-	return func(e *DAGExecutor) {
-		e.workspaceBaseConfigDir = dir
 	}
 }
 
@@ -255,7 +247,6 @@ func (e *DAGExecutor) executeDAG(
 		dag, err = spec.RefreshBaseSMTP(dag,
 			spec.WithBaseConfig(e.baseConfigPath),
 			spec.WithBaseConfigFallback(e.baseConfigFallback...),
-			spec.WithWorkspaceBaseConfigDir(e.workspaceBaseConfigDir),
 		)
 		if err != nil {
 			return err
@@ -264,7 +255,7 @@ func (e *DAGExecutor) executeDAG(
 		taskOpts := []executor.TaskOption{
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(previousStatus),
-			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath), dag.BaseConfigWorkspace),
+			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath)),
 			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if definitionID != "" {
@@ -508,8 +499,7 @@ func (e *DAGExecutor) prepareDAGForSubprocess(ctx context.Context, dag *ir.DAG, 
 	}
 
 	result, err := runtimeenvtransport.Resolve(ctx, dag, params, runtimeenvtransport.Options{
-		BaseConfig:             e.baseConfigPath,
-		WorkspaceBaseConfigDir: e.workspaceBaseConfigDir,
+		BaseConfig: e.baseConfigPath,
 	})
 	if err != nil {
 		return nil, err

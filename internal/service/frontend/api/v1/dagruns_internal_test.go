@@ -703,7 +703,7 @@ func TestManualResumeLaunchFailure(t *testing.T) {
 	for _, earlyExit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("EarlyExit=%t", earlyExit), func(t *testing.T) {
 			repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-			dag := &ir.DAG{Name: "manual", BaseConfigWorkspace: new("")}
+			dag := &ir.DAG{Name: "manual"}
 			attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
 			status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Waiting,
@@ -1805,7 +1805,7 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 		status.Root, status.Parent = root, root
 	}
 	backend := &manualCASStore{status: status, attempt: &manualStepAttempt{
-		dag:      &ir.DAG{Name: status.Name, BaseConfigWorkspace: new(""), WorkerSelector: map[string]string{"region": "apac"}},
+		dag:      &ir.DAG{Name: status.Name, WorkerSelector: map[string]string{"region": "apac"}},
 		statuses: []*ir.DAGRunStatus{status},
 	}}
 	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})

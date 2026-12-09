@@ -129,7 +129,6 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 		r.scope.logDir,
 		r.scope.artifactDir,
 		r.scope.baseConfig,
-		r.scope.workspaceBaseConfigDir,
 		r.scope.dagsDir,
 		wh.DAGName,
 		dag,

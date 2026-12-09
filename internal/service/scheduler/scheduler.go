@@ -441,7 +441,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
@@ -480,7 +479,6 @@ func newScheduler(
 				sc.logDir,
 				sc.artifactDir,
 				sc.baseConfig,
-				sc.workspaceBaseConfigDir,
 				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
@@ -1578,7 +1576,6 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.logDir,
 		s.scope.artifactDir,
 		s.scope.baseConfig,
-		s.scope.workspaceBaseConfigDir,
 		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,

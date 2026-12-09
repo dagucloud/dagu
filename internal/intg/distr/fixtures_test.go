@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -438,7 +437,6 @@ func (f *testFixture) startSchedulerWithOptions(
 		f.coord.DAGRepository,
 		f.coord.Config.DAGDiscovery.Recursive,
 		f.coord.Config.Paths.BaseConfig,
-		workspace.BaseConfigDir(f.coord.Config.Paths.DAGsDir),
 	)
 
 	schedulerInst, err := scheduler.New(f.coord.Config, scheduler.Dependencies{
@@ -674,7 +672,6 @@ func (f *testFixture) enqueueCatchup(scheduleTime time.Time) (string, error) {
 		f.logDir(),
 		f.artifactDir(),
 		f.coord.Config.Paths.BaseConfig,
-		"",
 		f.coord.Config.Paths.DAGsDir,
 		f.dagWrapper.FileName(),
 		f.dagWrapper.DAG,

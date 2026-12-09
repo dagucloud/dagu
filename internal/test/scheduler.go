@@ -73,7 +73,6 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 		helper.DAGRepository,
 		helper.Config.DAGDiscovery.Recursive,
 		helper.Config.Paths.BaseConfig,
-		"",
 		filedag.WatchCalendars(helper.Config.Paths.CalendarsDir),
 	)
 

@@ -48,15 +48,14 @@ const missingCheckInterval = time.Minute
 type scope struct {
 	// project names the project, or is "" for the default project, which
 	// child processes address unless told otherwise.
-	project                string
-	projectID              string // The project's ID, or "" for the default project
-	dagsDir                string
-	logDir                 string
-	artifactDir            string
-	baseConfig             string
-	baseConfigFallback     []string // The base config while baseConfig does not exist
-	workspaceBaseConfigDir string
-	slotSeed               string
+	project            string
+	projectID          string // The project's ID, or "" for the default project
+	dagsDir            string
+	logDir             string
+	artifactDir        string
+	baseConfig         string
+	baseConfigFallback []string // The base config while baseConfig does not exist
+	slotSeed           string
 }
 
 // configScope is the scope of the default project, on the configured paths.

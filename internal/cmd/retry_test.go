@@ -614,7 +614,6 @@ steps:
 			th.ProjectPaths.LogDir,
 			th.ProjectPaths.ArtifactDir,
 			th.Config.Paths.BaseConfig,
-			"",
 			th.Config.Paths.DAGsDir,
 			metadataOnly.FileName(),
 			metadataOnly,
