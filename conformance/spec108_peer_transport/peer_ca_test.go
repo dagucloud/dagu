@@ -113,9 +113,13 @@ func TestPeerCAConflicts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			// A free port keeps a coordinator that wrongly starts from
-			// taking another test's port.
-			env := append([]string{fmt.Sprintf("DAGU_COORDINATOR_PORT=%d", harness.FreePort(t))}, tt.env...)
+			// Free ports keep a coordinator that wrongly starts from taking
+			// another test's port. Its health port is bound while state is
+			// migrated, before the configuration is checked.
+			env := append([]string{
+				fmt.Sprintf("DAGU_COORDINATOR_PORT=%d", harness.FreePort(t)),
+				fmt.Sprintf("DAGU_COORDINATOR_HEALTH_PORT=%d", harness.FreePort(t)),
+			}, tt.env...)
 			result := dagu.RunWithEnv(env, tt.args...)
 			result.ExpectExitCode(1)
 			result.ExpectStderrContains(tt.want)

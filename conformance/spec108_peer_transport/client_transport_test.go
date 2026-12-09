@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,8 @@ type startAll struct {
 	server      string
 	coordinator string
 	// home is the Dagu home, and so the data directory, it shares with the
-	// processes that get it.
+	// processes that get it. It lies outside the project directory, which
+	// is the DAG directory and must not contain state.
 	home string
 }
 
@@ -50,7 +52,7 @@ func startStartAll(t *testing.T, dagu *harness.Runner, env ...string) startAll {
 	s := startAll{
 		server:      fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
 		coordinator: fmt.Sprintf("127.0.0.1:%d", harness.FreePort(t)),
-		home:        dagu.ProjectPath("home"),
+		home:        filepath.Join(t.TempDir(), "home"),
 	}
 	_, serverPort, _ := net.SplitHostPort(s.server)
 	_, coordinatorPort, _ := net.SplitHostPort(s.coordinator)
