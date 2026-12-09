@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/dagucloud/dagu/discussions
+    about: Ask questions and discuss ideas here.
