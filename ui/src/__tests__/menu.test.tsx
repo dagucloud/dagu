@@ -8,7 +8,6 @@ import {
   screen,
   within,
 } from '@testing-library/react';
-import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +17,6 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
-import { defaultWorkspaceSelection, WorkspaceKind } from '@/lib/workspace';
 import { preloadStaticCatalogs } from '@/test/catalogs';
 
 preloadStaticCatalogs();
@@ -36,9 +34,6 @@ const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
 
 vi.mock('@/components/LicenseBadge', () => ({ LicenseBadge: () => null }));
-vi.mock('@/components/WorkspaceDeprecationNotice', () => ({
-  WorkspaceDeprecationNotice: () => null,
-}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => useAuthMock(),
@@ -83,7 +78,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: false,
   oidcEnabled: false,
@@ -152,12 +146,6 @@ function renderMenu(
                 setRemoteNodes: vi.fn(),
                 selectedRemoteNode: 'local',
                 selectRemoteNode: vi.fn(),
-                workspaces: [],
-                workspaceError: null,
-                workspaceSelection: defaultWorkspaceSelection(),
-                selectWorkspace: vi.fn(),
-                createWorkspace: vi.fn(),
-                deleteWorkspace: vi.fn(),
                 ...appBarOverride,
               }}
             >
@@ -310,6 +298,7 @@ describe('sidebar menu', () => {
     expectLinks(document.body, [
       ['Overview', '/'],
       ['Workflows', '/dags'],
+      ['Library', '/library'],
       ['Executions', '/dag-runs'],
       ['Queues', '/queues'],
       ['Artifacts', '/artifacts'],
@@ -331,6 +320,7 @@ describe('sidebar menu', () => {
       ['API Reference', '/api-docs'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Administration' }), [
+      ['Projects', '/projects'],
       ['Users', '/users'],
       ['API Keys', '/api-keys'],
       ['Settings', '/settings'],
@@ -851,105 +841,5 @@ describe('sidebar menu', () => {
     expect(
       screen.queryByRole('link', { name: 'Users (Pro)' })
     ).not.toBeInTheDocument();
-  });
-});
-
-describe('sidebar workspace selector', () => {
-  async function submitNewWorkspace(name: string): Promise<void> {
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('combobox', { name: 'Workspace' }));
-    await user.click(screen.getByRole('option', { name: 'New workspace' }));
-    await user.type(
-      screen.getByPlaceholderText('Workspace name...'),
-      `${name}{Enter}`
-    );
-  }
-
-  it('closes the name input once the workspace is created', async () => {
-    const createWorkspace = vi.fn().mockResolvedValue(undefined);
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-
-    expect(createWorkspace).toHaveBeenCalledWith('ops');
-    expect(
-      await screen.findByRole('combobox', { name: 'Workspace' })
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByPlaceholderText('Workspace name...')
-    ).not.toBeInTheDocument();
-  });
-
-  it('keeps the name input open with the server error when create fails', async () => {
-    const createWorkspace = vi
-      .fn()
-      .mockRejectedValue(
-        new Error('Workspace name conflicts with an existing Wiki page')
-      );
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Workspace name conflicts with an existing Wiki page'
-    );
-    expect(screen.getByPlaceholderText('Workspace name...')).toHaveValue('ops');
-  });
-
-  // A request that settles after its input was cancelled and reopened must
-  // not close the new input or show its error there.
-  it('ignores a create that settles after the input was reopened', async () => {
-    let rejectFirst: (reason: Error) => void = () => {};
-    const createWorkspace = vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<void>((_, reject) => {
-            rejectFirst = reject;
-          })
-      )
-      .mockImplementationOnce(() => new Promise<void>(() => {}));
-    renderMenu('/cockpit', {}, { createWorkspace });
-
-    await submitNewWorkspace('ops');
-    fireEvent.keyDown(screen.getByPlaceholderText('Workspace name...'), {
-      key: 'Escape',
-    });
-    await submitNewWorkspace('platform');
-    rejectFirst(new Error('Workspace with this name already exists'));
-
-    expect(createWorkspace).toHaveBeenCalledTimes(2);
-    expect(await screen.findByPlaceholderText('Workspace name...')).toHaveValue(
-      'platform'
-    );
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  });
-
-  it('keeps the delete dialog open with the server error when delete fails', async () => {
-    const user = userEvent.setup();
-    const deleteWorkspace = vi
-      .fn()
-      .mockRejectedValue(
-        new Error('Delete workspace Wiki pages before deleting the workspace')
-      );
-    renderMenu(
-      '/cockpit',
-      {},
-      {
-        workspaces: [{ id: 'ws-1', name: 'ops' }],
-        workspaceSelection: { kind: WorkspaceKind.workspace, workspace: 'ops' },
-        deleteWorkspace,
-      }
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Delete Workspace' }));
-    const dialog = screen.getByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
-
-    expect(deleteWorkspace).toHaveBeenCalledWith('ws-1');
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Delete workspace Wiki pages before deleting the workspace'
-    );
-    expect(dialog).toBeVisible();
   });
 });

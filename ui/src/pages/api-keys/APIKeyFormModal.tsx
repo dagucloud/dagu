@@ -13,11 +13,6 @@ import {
   UserRole,
 } from '@/api/v1/schema';
 import {
-  defaultWorkspaceAccess,
-  normalizeWorkspaceAccess,
-  WorkspaceAccessEditor,
-} from '@/components/WorkspaceAccessEditor';
-import {
   hasProjectAccess,
   ProjectAccessEditor,
   projectAccessOf,
@@ -50,7 +45,6 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 
 type APIKey = components['schemas']['APIKey'];
-type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 type APIKeySurface = APIKeyAllowedSurfaces;
 
 interface APIKeyFormModalProps {
@@ -74,10 +68,6 @@ export function APIKeyFormModal({
   const isEditing = !!apiKey;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [role, setRole] = useState<UserRole>(UserRole.viewer);
-  const [workspaceAccess, setWorkspaceAccess] = useState<WorkspaceAccess>(
-    defaultWorkspaceAccess()
-  );
   const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
     role: UserRole.viewer,
     grants: [],
@@ -101,8 +91,6 @@ export function APIKeyFormModal({
       if (apiKey) {
         setName(apiKey.name);
         setDescription(apiKey.description || '');
-        setRole(apiKey.role);
-        setWorkspaceAccess(normalizeWorkspaceAccess(apiKey.workspaceAccess));
         setProjectAccess(
           projectAccessOf(
             apiKey.role,
@@ -123,8 +111,6 @@ export function APIKeyFormModal({
       } else {
         setName('');
         setDescription('');
-        setRole(UserRole.viewer);
-        setWorkspaceAccess(defaultWorkspaceAccess());
         setProjectAccess({ role: UserRole.viewer, grants: [] });
         setAllowedSurfaces([
           APIKeyAllowedSurfaces.rest_api,
@@ -144,17 +130,11 @@ export function APIKeyFormModal({
     setIsLoading(true);
     setError(null);
 
-    if (projects.enabled) {
-      // An edit that leaves access as saved sends none, so needs no check.
-      const changed =
-        Object.keys(projectAccessPayload(projectAccess, apiKey)).length > 0;
-      if (changed && !hasProjectAccess(projectAccess)) {
-        setError(t('common.needRole'));
-        setIsLoading(false);
-        return;
-      }
-    } else if (!workspaceAccess.all && workspaceAccess.grants.length === 0) {
-      setError('Select at least one workspace');
+    // An edit that leaves access as saved sends none, so needs no check.
+    const changed =
+      Object.keys(projectAccessPayload(projectAccess, apiKey)).length > 0;
+    if (changed && !hasProjectAccess(projectAccess)) {
+      setError(t('common.needRole'));
       setIsLoading(false);
       return;
     }
@@ -176,13 +156,7 @@ export function APIKeyFormModal({
       const url = isEditing
         ? `${config.apiURL}/api-keys/${apiKey.id}?remoteNode=${remoteNode}`
         : `${config.apiURL}/api-keys?remoteNode=${remoteNode}`;
-      const access = projects.enabled
-        ? projectAccessPayload(projectAccess, apiKey)
-        : {
-            role: workspaceAccess.all ? role : UserRole.viewer,
-            workspaceAccess,
-            projectGrants: undefined,
-          };
+      const access = projectAccessPayload(projectAccess, apiKey);
 
       const response = await fetch(url, {
         method: isEditing ? 'PATCH' : 'POST',
@@ -367,62 +341,11 @@ export function APIKeyFormModal({
               </I18nProps>
             </div>
 
-            {projects.enabled ? (
-              <ProjectAccessEditor
-                value={projectAccess}
-                onChange={setProjectAccess}
-                projects={projects.projects}
-              />
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="role">
-                    <I18nText text={'Role'} />
-                  </Label>
-                  <Select
-                    value={workspaceAccess.all ? role : UserRole.viewer}
-                    onValueChange={(v) => setRole(v as UserRole)}
-                    disabled={!workspaceAccess.all}
-                  >
-                    <SelectTrigger>
-                      <I18nProps>
-                        <SelectValue placeholder="Select role" />
-                      </I18nProps>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="admin">
-                        <I18nText text={'Admin - Full access'} />
-                      </SelectItem>
-                      <SelectItem value="manager">
-                        <I18nText
-                          text={'Manager - DAG CRUD, execution, and audit logs'}
-                        />
-                      </SelectItem>
-                      <SelectItem value="developer">
-                        <I18nText text={'Developer - DAG CRUD and execution'} />
-                      </SelectItem>
-                      <SelectItem value="operator">
-                        <I18nText text={'Operator - DAG execution only'} />
-                      </SelectItem>
-                      <SelectItem value="viewer">
-                        <I18nText text={'Viewer - Read-only access'} />
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <WorkspaceAccessEditor
-                  value={workspaceAccess}
-                  onChange={(next) => {
-                    setWorkspaceAccess(next);
-                    if (!next.all) {
-                      setRole(UserRole.viewer);
-                    }
-                  }}
-                  workspaces={appBarContext.workspaces ?? []}
-                />
-              </>
-            )}
+            <ProjectAccessEditor
+              value={projectAccess}
+              onChange={setProjectAccess}
+              projects={projects.projects}
+            />
 
             <div className="space-y-2">
               <Label>

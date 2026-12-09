@@ -10,9 +10,8 @@ import {
   ReactNode,
 } from 'react';
 import { mutate as globalMutate } from 'swr';
-import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
-import { useProjectRole, useProjects } from './ProjectContext';
+import { useProjectRole } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -29,7 +28,6 @@ import {
   effectiveWorkspaceRole,
   normalizeAccess,
   roleAtLeast,
-  workspaceRoleTarget,
 } from '@/lib/workspaceAccess';
 
 export type { UserRole } from '@/api/v1/schema';
@@ -233,7 +231,7 @@ export function useIsAdmin(): boolean {
 
 /**
  * The user's role for what the server keeps per project, such as nodes and
- * webhooks: while projects are on, the role in the project of the page.
+ * webhooks: while requests name a project, the role in that project.
  */
 function useScopedRole(): UserRole | null {
   const { user } = useAuth();
@@ -266,8 +264,8 @@ export function useCanTrustNodeHostKeys(): boolean {
 }
 
 /**
- * The user's role for the DAGs and runs of a workspace: while projects are
- * on, the role in the project of the page, whatever the workspace.
+ * The user's role for the DAGs and runs of a workspace: while requests name
+ * a project, the role in that project, whatever the workspace.
  */
 function useWorkspaceRole(): (
   user: User | null,
@@ -286,12 +284,10 @@ function useWorkspaceRole(): (
 export function useCanWrite(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
-  const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace), UserRole.developer);
+  return roleAtLeast(roleIn(user, ''), UserRole.developer);
 }
 
 /**
@@ -349,8 +345,8 @@ export function useCanManageViews(workspace?: string | null): boolean {
 }
 
 /**
- * Whether the user can read git sync: while projects are on, with any role
- * in the selected project; otherwise with access to every workspace.
+ * Whether the user can read git sync: while requests name a project, with
+ * any role in it; otherwise with access to every workspace.
  */
 export function useCanAccessGitSync(): boolean {
   const { user } = useAuth();
@@ -363,9 +359,8 @@ export function useCanAccessGitSync(): boolean {
 }
 
 /**
- * Whether the user can pull and push: while projects are on, as a developer
- * in the selected project; otherwise as a developer with access to every
- * workspace.
+ * Whether the user can pull and push: while requests name a project, as a
+ * developer in it; otherwise as a developer with access to every workspace.
  */
 export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
@@ -385,13 +380,11 @@ export function useCanWriteGitSync(): boolean {
 export function useCanExecute(): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
-  const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
   if (!config.permissions.runDags) return false;
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace), UserRole.operator);
+  return roleAtLeast(roleIn(user, ''), UserRole.operator);
 }
 
 export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
@@ -453,14 +446,11 @@ export function useCanManageNotifications(): boolean {
 
 /**
  * Reports whether the current user may open the notification channels page
- * and change or test a channel. While projects are on, channels serve every
- * project and only admins change them.
+ * and change or test a channel. Channels serve every project, so only admins
+ * change them.
  */
 export function useCanChangeNotificationChannels(): boolean {
-  const canManage = useCanManageNotifications();
-  const isAdmin = useIsAdmin();
-  const { enabled } = useProjects();
-  return enabled ? isAdmin : canManage;
+  return useIsAdmin();
 }
 
 export function useCanViewAuditLogs(): boolean {
@@ -479,12 +469,8 @@ function secretScopeRoleTarget(scope?: string | null): string {
 export function useCanManageSecrets(scope?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
-  const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
-  const workspace =
-    scope === undefined
-      ? workspaceRoleTarget(appBarContext.workspaceSelection)
-      : secretScopeRoleTarget(scope);
+  const workspace = secretScopeRoleTarget(scope);
   if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   return roleAtLeast(roleIn(user, workspace), UserRole.manager);

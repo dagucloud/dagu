@@ -31,6 +31,8 @@ export function ProjectSelector({
   const { projects, project, loaded, error, refresh } = useProjects();
   const switchProject = useSwitchProject();
 
+  // A node that lists no projects for the user serves its default project.
+  if (!project) return null;
   if (error) {
     if (collapsed) return null;
     return (

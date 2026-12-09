@@ -207,7 +207,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -274,7 +273,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clientGetMock.mockReset();
-  clientGetMock.mockResolvedValue({ data: { workspaces: [] } });
+  clientGetMock.mockResolvedValue({ data: { projects: [] } });
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((_path, _params, options) => ({
     data: options?.fallbackData,

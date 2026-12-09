@@ -38,7 +38,6 @@ function makeConfig(): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'builtin',
     setupRequired: false,
     oidcEnabled: true,
@@ -108,7 +107,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [{ id: 'payments', name: 'payments' }],
 };
 
 function renderPage(response: components['schemas']['UsersListResponse']) {
@@ -314,14 +312,7 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <UserFormModal
             open
-            user={makeUser({
-              workspaceAccess: {
-                all: false,
-                grants: [
-                  { workspace: 'future-workspace', role: UserRole.developer },
-                ],
-              },
-            })}
+            user={makeUser()}
             managedRoleProviders={[UserAuthProvider.oidc]}
             managedWorkspaceAccessProviders={[UserAuthProvider.oidc]}
             onClose={() => undefined}
@@ -331,11 +322,9 @@ describe('UsersPage', () => {
       </ConfigContext.Provider>
     );
 
-    expect(screen.getByLabelText('Role managed by SSO')).toHaveTextContent(
-      'viewer'
-    );
-    expect(screen.getByText('future-workspace')).toBeVisible();
-    expect(screen.getByText('Workspace not currently available')).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Server-wide role' })
+    ).toBeDisabled();
 
     const username = screen.getByLabelText('Username');
     await user.clear(username);
@@ -351,51 +340,7 @@ describe('UsersPage', () => {
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 
-  it('keeps workspace access editable when only the OIDC role is managed', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-    vi.stubGlobal('fetch', fetchMock);
-    const onSuccess = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <ConfigContext.Provider value={makeConfig()}>
-        <AppBarContext.Provider value={appBarValue}>
-          <UserFormModal
-            open
-            user={makeUser()}
-            managedRoleProviders={[UserAuthProvider.oidc]}
-            managedWorkspaceAccessProviders={[]}
-            onClose={() => undefined}
-            onSuccess={onSuccess}
-          />
-        </AppBarContext.Provider>
-      </ConfigContext.Provider>
-    );
-
-    expect(screen.getByLabelText('Role managed by SSO')).toHaveTextContent(
-      'viewer'
-    );
-    expect(screen.getByText('Role managed by SSO')).toBeVisible();
-    expect(screen.getByText('payments')).toBeVisible();
-
-    const username = screen.getByLabelText('Username');
-    await user.clear(username);
-    await user.type(username, 'renamed@example.com');
-    await user.click(screen.getByRole('button', { name: 'Update' }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(JSON.parse(request.body as string)).toEqual({
-      username: 'renamed@example.com',
-      workspaceAccess: {
-        all: false,
-        grants: [{ workspace: 'payments', role: UserRole.operator }],
-      },
-    });
-    expect(onSuccess).toHaveBeenCalledOnce();
-  });
-
-  // While projects are on, a user may have roles in single projects only.
+  // A user may have roles in single projects only.
   it('creates a user with a role in one project and no server-wide role', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -413,7 +358,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <ProjectContext.Provider
             value={{
-              enabled: true,
               projects: [
                 project('payments', 'Payments'),
                 project('infra', 'Infrastructure'),
@@ -475,7 +419,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <ProjectContext.Provider
             value={{
-              enabled: true,
               projects: [],
               loaded: true,
               error: null,
@@ -521,7 +464,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <ProjectContext.Provider
             value={{
-              enabled: true,
               projects: [],
               loaded: true,
               error: null,
@@ -562,7 +504,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <ProjectContext.Provider
             value={{
-              enabled: true,
               projects: [],
               loaded: true,
               error: null,
@@ -626,7 +567,9 @@ describe('UsersPage', () => {
       </ConfigContext.Provider>
     );
 
-    expect(screen.getByLabelText('Role managed by Proxy')).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Server-wide role' })
+    ).toBeDisabled();
     expect(screen.getByText('Managed by Proxy')).toBeVisible();
   });
 });

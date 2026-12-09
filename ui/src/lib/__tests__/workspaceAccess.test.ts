@@ -3,22 +3,9 @@
 
 import { UserRole } from '@/api/v1/schema';
 import { describe, expect, it } from 'vitest';
-import { WorkspaceKind } from '../workspace';
-import {
-  effectiveWorkspaceRole,
-  roleAtLeast,
-  workspaceRoleTarget,
-} from '../workspaceAccess';
+import { effectiveWorkspaceRole, roleAtLeast } from '../workspaceAccess';
 
 describe('workspace access', () => {
-  it('keeps aggregate workspace selection out of resource permission checks', () => {
-    expect(workspaceRoleTarget({ kind: WorkspaceKind.all })).toBe('');
-    expect(workspaceRoleTarget({ kind: WorkspaceKind.default })).toBe('');
-    expect(
-      workspaceRoleTarget({ kind: WorkspaceKind.workspace, workspace: 'ops' })
-    ).toBe('ops');
-  });
-
   it('uses workspace grants for concrete resources', () => {
     const user = {
       role: UserRole.viewer,

@@ -8,9 +8,8 @@ const DEFAULT_PROJECT = 'default';
 
 /**
  * The project of a run when it is not pageProject, the one the page
- * addresses ('' for the default project), or undefined. While projects are
- * on, a queue defined in config.yaml lists the runs of every project the
- * caller can see.
+ * addresses ('' for the default project), or undefined. A queue defined in
+ * config.yaml lists the runs of every project the caller can see.
  */
 export function otherProject(
   dagRun: Pick<components['schemas']['DAGRunSummary'], 'project'>,

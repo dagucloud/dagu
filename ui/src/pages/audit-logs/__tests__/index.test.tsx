@@ -52,7 +52,6 @@ function makeConfig(): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,

@@ -15,7 +15,7 @@ import { I18nText } from '@/i18n/I18nText';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 type WorkspaceGrant = components['schemas']['WorkspaceGrant'];
-type Workspace = components['schemas']['WorkspaceResponse'];
+type Workspace = { id: string; name: string };
 
 const GRANT_ROLES = [
   { value: UserRole.manager, label: 'Manager' },

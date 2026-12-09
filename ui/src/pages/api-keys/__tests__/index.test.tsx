@@ -36,7 +36,6 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [],
 };
 
 function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
@@ -50,7 +49,6 @@ function makeConfig(licenseOverrides: Partial<Config['license']> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'builtin',
     setupRequired: false,
     oidcEnabled: false,

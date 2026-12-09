@@ -248,8 +248,8 @@ export default function GitSyncPage() {
 
   // A project other than the default one keeps its own git sync settings,
   // which admins change here. The default project's are git_sync's.
-  const { enabled: projectsOn, project, projects } = useProjects();
-  const ownsSyncSettings = projectsOn && project !== DEFAULT_PROJECT_NAME;
+  const { project, projects } = useProjects();
+  const ownsSyncSettings = !!project && project !== DEFAULT_PROJECT_NAME;
   const canEditSettings = isAdmin && ownsSyncSettings;
   const projectLabel =
     projects.find((p) => p.name === project)?.displayName || project;

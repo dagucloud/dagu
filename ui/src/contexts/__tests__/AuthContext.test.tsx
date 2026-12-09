@@ -108,7 +108,6 @@ describe('project-scoped permission hooks', () => {
       permissions: { writeDags: true, runDags: true },
     } as unknown as Config;
     const projects: ProjectContextValue = {
-      enabled: true,
       projects: [
         {
           name: 'ops',

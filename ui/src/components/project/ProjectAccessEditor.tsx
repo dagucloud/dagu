@@ -18,7 +18,7 @@ import type { Project } from '@/lib/project';
 type ProjectGrant = components['schemas']['ProjectGrant'];
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 
-/** The roles of a user or API key while projects are on. */
+/** The roles of a user or API key in projects. */
 export type ProjectAccess = {
   /** The role in every project, or null for roles in single projects only. */
   role: UserRole | null;

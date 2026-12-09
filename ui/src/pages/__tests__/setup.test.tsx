@@ -47,7 +47,6 @@ const config: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: '',
-  initialWorkspaces: [],
   authMode: 'builtin',
   setupRequired: true,
   oidcEnabled: false,

@@ -52,10 +52,3 @@ export function ensureWorkspaceLabelInDAGSpec(
     return spec;
   }
 }
-
-export function defaultDAGSpec(workspaceName: string): string {
-  return ensureWorkspaceLabelInDAGSpec(
-    `steps:\n  - name: hello\n    run: echo hello\n`,
-    workspaceName
-  );
-}

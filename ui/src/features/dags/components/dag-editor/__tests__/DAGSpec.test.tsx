@@ -1679,7 +1679,6 @@ describe('DAGSpec draft recovery', () => {
     render(
       <ProjectContext.Provider
         value={{
-          enabled: true,
           projects: [],
           loaded: true,
           error: null,

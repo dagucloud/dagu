@@ -2,11 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components, UserRole } from '@/api/v1/schema';
-import {
-  WorkspaceKind,
-  type WorkspaceSelection,
-  sanitizeWorkspaceSelection,
-} from '@/lib/workspace';
 
 type WorkspaceAccess = components['schemas']['WorkspaceAccess'];
 type User = components['schemas']['User'];
@@ -52,14 +47,4 @@ export function canAccessWorkspace(
 export function roleAtLeast(role: UserRole | null, minimum: UserRole): boolean {
   if (!role) return false;
   return ROLE_HIERARCHY[role] >= ROLE_HIERARCHY[minimum];
-}
-
-export function workspaceRoleTarget(
-  selection?: Partial<WorkspaceSelection> | null
-): string {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace) {
-    return sanitized.workspace || '';
-  }
-  return '';
 }
