@@ -230,7 +230,8 @@ Structured output rules:
 
 ## Projects
 
-While `experimental_projects` is on ([Spec 102](102-projects.md)):
+Runs belong to a project ([Spec 102](102-projects.md)), and actions
+address them as the API does:
 
 - Every action except `add_worker` takes the optional string field
   `project`, a project name matched without regard to case, defaulting to
@@ -254,9 +255,6 @@ While `experimental_projects` is on ([Spec 102](102-projects.md)):
   names them, so a read or subscription of the URI reaches the same run.
   A library start reports the run under the name its file gives the DAG,
   in `dagName` and the URIs, since the run keeps that name.
-
-While `experimental_projects` is off, `project` and `library` are unknown
-fields.
 
 ## Errors
 
