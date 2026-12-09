@@ -19,6 +19,20 @@ import (
 // tool load_skill when the step has a skill. It returns nil when the step
 // offers no tool and no skill.
 func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, error) {
+	return buildToolRegistry(ctx, cfg, EntryPath)
+}
+
+// BuildAgentToolRegistry builds the effective catalog of the tool bridge of an
+// agent.run step from the entries of its key dags. The limits come from the
+// configuration. It returns nil when the step has no entry.
+func BuildAgentToolRegistry(ctx context.Context, entries []ir.ToolEntry) (*ToolRegistry, error) {
+	return buildToolRegistry(ctx, &ir.LLMConfig{ToolEntries: entries}, func(_ ir.ToolEntry, index int) string {
+		return fmt.Sprintf("with.dags[%d]", index)
+	})
+}
+
+// buildToolRegistry builds a catalog whose errors name each entry by path.
+func buildToolRegistry(ctx context.Context, cfg *ir.LLMConfig, path func(ir.ToolEntry, int) string) (*ToolRegistry, error) {
 	if cfg == nil || (!cfg.HasTools() && !cfg.HasSkills()) {
 		return nil, nil
 	}
@@ -30,7 +44,7 @@ func BuildToolRegistry(ctx context.Context, cfg *ir.LLMConfig) (*ToolRegistry, e
 		},
 	}
 	for i, entry := range cfg.ToolEntries {
-		if err := b.add(entry, EntryPath(entry, i)); err != nil {
+		if err := b.add(entry, path(entry, i)); err != nil {
 			return nil, err
 		}
 	}
