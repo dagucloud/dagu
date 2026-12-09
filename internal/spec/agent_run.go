@@ -242,25 +242,32 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, step.OutputSchema != nil, dag.Harnesses)...)
 			if declaresToolCalls(step) {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
-					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it", ir.AgentToolCallsOutput)))
+					"the output %q of an agent.run step lists the tool calls of its agent; the step cannot declare it, and its stdout.outputs must name each output", ir.AgentToolCallsOutput)))
 			}
 		}
 	})
 	return errs
 }
 
-// declaresToolCalls reports whether the step declares an output named as
-// the one that lists the tool calls of an agent.run step, which would
-// replace it.
+// declaresToolCalls reports whether a form of the step's outputs, each
+// checked alone, can publish an output named as the one that lists the tool
+// calls of an agent.run step, which would replace it: an authored output,
+// the structured output, or stdout.outputs. stdout.outputs with no field
+// and no fields publishes the keys of the decoded stdout, any name.
 func declaresToolCalls(step ir.Step) bool {
-	for _, output := range step.Outputs {
-		if output.Name == ir.AgentToolCallsOutput && output.Source != ir.StepDeclaredOutputSourceCapture {
-			return true
-		}
+	if slices.ContainsFunc(step.Outputs, func(output ir.StepOutputDeclaration) bool {
+		return output.Name == ir.AgentToolCallsOutput && output.Source != ir.StepDeclaredOutputSourceCapture
+	}) {
+		return true
 	}
-	return slices.ContainsFunc(capturedOutputsOf(&step).declarations, func(output ir.StepOutputDeclaration) bool {
-		return output.Name == ir.AgentToolCallsOutput
-	})
+	if _, ok := step.StructuredOutput[ir.AgentToolCallsOutput]; ok {
+		return true
+	}
+	if step.StdoutOutputs == nil {
+		return false
+	}
+	names, named := stdoutOutputNames(step.StdoutOutputs)
+	return !named || slices.Contains(names, ir.AgentToolCallsOutput)
 }
 
 // readAgentRun reads the with of the step and the step keys that agent.run

@@ -882,12 +882,19 @@ steps:
 }
 
 // The output tool_calls of an agent.run step lists the tool calls of its
-// agent, so the step cannot declare an output of that name, in any form.
+// agent, so the step cannot declare an output of that name in any form, nor
+// publish the keys of its decoded stdout.
 func TestAgentRunReservesToolCalls(t *testing.T) {
 	t.Parallel()
 	for _, outputs := range []string{
 		"outputs:\n      - name: tool_calls",
 		"output:\n      tool_calls:\n        value: none",
+		// stdout.outputs takes precedence at run time, and the structured
+		// output still publishes its value.
+		"output:\n      tool_calls:\n        value: none\n    stdout:\n      outputs:\n        field: summary",
+		"stdout:\n      outputs:\n        field: tool_calls",
+		// The keys of the decoded stdout can be any name.
+		"stdout:\n      outputs:\n        decode: json",
 	} {
 		_, err := loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+outputs+"\n    with: { provider: claude, prompt: hello }\n")
 		require.ErrorContains(t, err, `field 'steps.s.outputs': the output "tool_calls" of an agent.run step lists the tool calls of its agent`, outputs)
