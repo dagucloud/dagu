@@ -6,6 +6,7 @@ package subflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -618,6 +619,53 @@ steps:
 	latestAttempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, rootRef, childRunID)
 	require.NoError(t, err)
 	require.Equal(t, originalAttempt.ID(), latestAttempt.ID())
+}
+
+// The result of a fresh child run names the attempt whose status the run
+// lookup reads back, also for a failed run, and names none for a child that
+// failed before it wrote a status, such as one with a missing file in
+// dependencies.
+func TestLocalRunNamesTheRecordedAttempt(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	// The child runs are recorded below the attempt of their root run.
+	rootDAG := th.DAG(t, "name: recorded-root\nsteps:\n  - name: tool\n    run: echo\n")
+	root := ir.NewDAGRunRef(rootDAG.Name, uuid.Must(uuid.NewV7()).String())
+	rootAttempt, err := th.DAGRunRepository.CreateAttempt(th.Context, rootDAG.DAG, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, rootAttempt.Open(th.Context))
+	require.NoError(t, rootAttempt.Write(th.Context, localRunStatus(rootDAG.DAG, root.ID, ir.Running, ir.NodeRunning)))
+	require.NoError(t, rootAttempt.Close(th.Context))
+	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
+	run := func(yaml string) (string, *ir.RunStatus, error) {
+		child := th.DAG(t, yaml)
+		runID := uuid.Must(uuid.NewV7()).String()
+		result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
+			DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: runID,
+		})
+		return runID, result, err
+	}
+
+	for name, yaml := range map[string]string{
+		"succeeded": "name: recorded-ok\nsteps:\n  - name: work\n    run: echo ok\n",
+		"failed":    "name: recorded-failed\nsteps:\n  - name: work\n    run: exit 3\n",
+	} {
+		runID, result, _ := run(yaml)
+		require.NotNil(t, result, name)
+		persisted, err := th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
+		require.NoError(t, err, name)
+		require.NotEmpty(t, result.AttemptID, name)
+		require.Equal(t, persisted.AttemptID, result.AttemptID, name)
+	}
+
+	runID, result, err := run(fmt.Sprintf("name: recorded-missing\nworking_dir: %q\nsteps:\n  - name: work\n    run: echo ok\n    dependencies: missing.txt\n", t.TempDir()))
+	require.Error(t, err)
+	_, readErr := th.DAGRunMgr.FindSubDAGRunStatus(th.Context, root, runID)
+	require.Error(t, readErr, "the child wrote no status")
+	if result != nil {
+		require.Empty(t, result.AttemptID)
+	}
 }
 
 func TestLocalRunRepairsStaleChildBeforeRetry(t *testing.T) {

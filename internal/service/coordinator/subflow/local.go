@@ -319,7 +319,22 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 	if err != nil {
 		return nil, err
 	}
-	return r.runAgent(ctx, req.RunID, child)
+	result, err := r.runAgent(ctx, req.RunID, child)
+	if result != nil {
+		result.AttemptID = r.recordedAttempt(ctx, req)
+	}
+	return result, err
+}
+
+// recordedAttempt returns the attempt of the child run of req whose status
+// the run lookup of the API reads back, or "" when it reads none, such as
+// for a child that failed before it wrote a status.
+func (r *Local) recordedAttempt(ctx context.Context, req executor.SubWorkflowRequest) string {
+	status, err := r.dagRunMgr.FindSubDAGRunStatus(ctx, req.RootDAGRun, req.RunID)
+	if err != nil || status == nil {
+		return ""
+	}
+	return status.AttemptID
 }
 
 // Enqueue admits a child workflow to the local control-plane queue.

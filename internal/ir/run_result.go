@@ -87,8 +87,9 @@ type RunStatus struct {
 	// are not part of the step's output.
 	ConnectionCause []string `json:"-"`
 	CauseWorkspace  string   `json:"-"`
-	// AttemptID is the attempt that records the run. It is empty when the
-	// runner created no record of the run. It is not part of the step's
+	// AttemptID is the attempt of the run whose status the run lookup reads
+	// back after the run. It is empty when the runner reads no status of
+	// the run, also when it does not check. It is not part of the step's
 	// output.
 	AttemptID string `json:"-"`
 }

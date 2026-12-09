@@ -33,9 +33,9 @@ type ToolCallResult struct {
 	// Failed is set when the call did not succeed: the result has an error, or
 	// the child run ended with a status other than success.
 	Failed bool
-	// Started is set when the runner reports an attempt that records the
-	// child run, also a failed one. A call whose child run has no record,
-	// such as one that fails before its launch, leaves it unset.
+	// Started is set when the runner reads back a recorded status of the
+	// child run, also of a failed one. A call whose child run wrote no
+	// status, such as one that fails before its launch, leaves it unset.
 	Started bool
 }
 
@@ -115,7 +115,7 @@ func (e *ToolExecutor) MessageContent(result ir.ToolResult) string {
 }
 
 // executeToolCall executes a single tool call and returns the result with
-// sub-DAG run info, and whether the runner reports an attempt that records
+// sub-DAG run info, and whether the runner reads back a recorded status of
 // the child run.
 func (e *ToolExecutor) executeToolCall(ctx context.Context, tc llmpkg.ToolCall) (ir.ToolResult, ir.SubDAGRun, bool) {
 	toolName := tc.Function.Name
