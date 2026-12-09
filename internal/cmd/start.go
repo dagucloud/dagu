@@ -497,7 +497,7 @@ func getDAGRunInfo(ctx *Context) (dagRunID, rootDAGRun, parentDAGRun string, isS
 
 // loadDAGWithParams loads the DAG and its parameters from command arguments.
 // Parameters come from args after "--", else the --params flag, else stdin
-// when --params-stdin is enabled. Extra LoadOptions are appended before loading.
+// when --params-stdin is enabled. extraOpts join the load's options.
 func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts ...spec.LoadOption) (*ir.DAG, string, error) {
 	dagPath := args[0]
 

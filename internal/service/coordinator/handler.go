@@ -1020,11 +1020,11 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 	return loadOpts
 }
 
+// taskDefinitionLoadOptionsWithParams returns the task's load options with
+// its admitted queue and its run's params: the task's own, else on a retry
+// those of the run it retries.
 func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadOption, error) {
-	loadOpts := taskDefinitionLoadOptions(task)
-	if task.QueueName != "" {
-		loadOpts = append(loadOpts, spec.WithQueue(task.QueueName))
-	}
+	loadOpts := append(taskDefinitionLoadOptions(task), spec.WithQueue(task.QueueName))
 	if task.Params != "" {
 		return append(loadOpts, spec.WithParams(task.Params)), nil
 	}

@@ -6,7 +6,6 @@ package cmd
 import (
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -65,23 +64,12 @@ func runEnqueue(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get queue override: %w", err)
 	}
-	queueOverride = strings.TrimSpace(queueOverride)
-	var extraLoadOpts []spec.LoadOption
-	if queueOverride != "" {
-		if err := ir.ValidateQueueName(queueOverride); err != nil {
-			return fmt.Errorf("invalid queue override: %w", err)
-		}
-		extraLoadOpts = append(extraLoadOpts, spec.WithQueue(queueOverride))
-	}
 
-	dag, _, err := loadDAGWithParams(ctx, args, false, extraLoadOpts...)
+	dag, _, err := loadDAGWithParams(ctx, args, false, spec.WithQueue(queueOverride))
 	if err != nil {
 		return err
 	}
 
-	if queueOverride != "" {
-		dag.Queue = queueOverride
-	}
 	if err := applyWorkerLabelsOverride(ctx, dag); err != nil {
 		return err
 	}

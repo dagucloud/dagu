@@ -3141,6 +3141,8 @@ steps:
 	require.NotNil(t, dispatchedTask)
 }
 
+// A remote child whose queue reads a required param loads before the parent
+// supplies the param, and runs with it.
 func TestExecuteDAGRun_LoadsRemoteSubDAGWithDynamicQueue(t *testing.T) {
 	t.Parallel()
 
@@ -3203,6 +3205,8 @@ steps:
 	require.True(t, childSucceeded)
 }
 
+// Leaving the remote child's queue unresolved still resolves its worker
+// selector, which routes the child before any caller supplies params.
 func TestExecuteDAGRun_RemoteSubDAGKeepsEnvWorkerSelectorResolution(t *testing.T) {
 	t.Parallel()
 

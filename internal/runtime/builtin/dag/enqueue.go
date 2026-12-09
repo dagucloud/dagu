@@ -243,11 +243,6 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 	}
 
 	queueName := dagCopy.ProcGroup()
-	if queueOverride := e.queueOverride(); queueOverride != "" {
-		dagCopy.Queue = queueOverride
-		queueName = queueOverride
-	}
-
 	result, err := enqueuer.Enqueue(ctx, executor.EnqueueRequest{
 		DAG:            dagCopy,
 		RootDAGRun:     rCtx.RootDAGRun,
