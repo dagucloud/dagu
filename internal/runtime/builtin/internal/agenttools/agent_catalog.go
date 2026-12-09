@@ -21,8 +21,8 @@ import (
 
 // checkAgentToolDAG refuses a tool DAG of an agent.run step when visible, the
 // inputs that the entry does not fix, is not empty, when its child run would
-// go to a worker, or when a step of it is not a command step that runs on this
-// host.
+// go to a worker or wait after the call, or when a step of it is not a command
+// step that runs on this host.
 func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) error {
 	if len(visible) > 0 {
 		return fmt.Errorf("tool DAG %q: the entry does not fix the input %q, which the agent would set; a tool of agent.run takes no input from the agent until D03 (#4189) decides how a tool DAG reads one", dag.Name, visible[0].Name)
@@ -32,6 +32,9 @@ func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) er
 	}
 	if dag.Container != nil || dag.SSH != nil {
 		return fmt.Errorf("tool DAG %q: it runs its steps in a container or over SSH, which a tool DAG of agent.run cannot do yet", dag.Name)
+	}
+	if dag.IsAgent() {
+		return fmt.Errorf("tool DAG %q: a DAG of type agent can wait for a person after the call ends, which a tool DAG of agent.run cannot do yet", dag.Name)
 	}
 	h := dag.HandlerOn
 	steps := []*ir.Step{h.Init, h.Success, h.Failure, h.Abort, h.Exit, h.Wait}
@@ -43,6 +46,8 @@ func checkAgentToolDAG(ctx context.Context, dag *ir.DAG, visible []toolParam) er
 		steps = steps[1:]
 		switch {
 		case step == nil:
+		case step.Approval != nil:
+			return fmt.Errorf("tool DAG %q: step %q has approval, whose child run waits after the call ends; a tool DAG of agent.run cannot have one yet", dag.Name, step.Name)
 		case step.Foreach != nil:
 			// The items of a foreach run its body as steps of the same run.
 			for i := range step.Foreach.Steps {

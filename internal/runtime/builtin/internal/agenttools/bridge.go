@@ -230,7 +230,13 @@ func (b *Bridge) Close() error {
 		}
 		b.mu.Unlock()
 		b.cancel()
-		_ = b.executor.Kill(syscall.SIGTERM)
+		// The stop of a child run can wait for its cleanup, so the drain of
+		// the server starts beside it, not after it.
+		killed := make(chan struct{})
+		go func() {
+			defer close(killed)
+			_ = b.executor.Kill(syscall.SIGTERM)
+		}()
 		drain, cancel := context.WithTimeout(context.Background(), bridgeDrainTimeout)
 		defer cancel()
 		if err := b.http.Shutdown(drain); err != nil {
@@ -239,6 +245,7 @@ func (b *Bridge) Close() error {
 			}
 		}
 		<-b.served
+		<-killed
 		b.calls.Wait()
 	})
 	return b.closeErr

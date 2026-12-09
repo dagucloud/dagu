@@ -31,11 +31,14 @@ import (
 // childRuns stands in for the runner of child runs. It records each run and
 // answers with the outputs of the DAG, no output for the DAG "quiet", or a
 // failure for the DAG "boom". A run
-// waits while hold is set, until its context ends or hold is closed.
+// waits while hold is set, until its context ends or hold is closed; with
+// stubborn, only until hold is closed. A cancel waits for cancelHold when set.
 type childRuns struct {
-	mu   sync.Mutex
-	runs []childRun
-	hold chan struct{}
+	mu         sync.Mutex
+	runs       []childRun
+	hold       chan struct{}
+	stubborn   bool
+	cancelHold chan struct{}
 
 	running, peak atomic.Int32
 }
@@ -49,8 +52,10 @@ type childRun struct {
 	parentWorkDir string
 	// workDir is the work directory that the parent gives the child run.
 	workDir string
-	// definition is the text of the definition that the child run loads.
-	definition string
+	// definition is the text of the definition that the child run loads,
+	// baseConfig its base config, location its file and sourceFile the file
+	// its relative paths resolve against.
+	definition, baseConfig, location, sourceFile string
 }
 
 func (c *childRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
@@ -62,12 +67,15 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	}
 	c.mu.Lock()
 	parentWorkDir, _ := untrusted.ParentWorkDir(ctx)
-	definition, _ := os.ReadFile(req.DAG.Location)
 	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
-		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(definition)})
+		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
+		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
 	hold := c.hold
 	c.mu.Unlock()
-	if hold != nil {
+	switch {
+	case hold != nil && c.stubborn:
+		<-hold
+	case hold != nil:
 		select {
 		case <-hold:
 		case <-ctx.Done():
@@ -88,7 +96,12 @@ func (*childRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.
 	return nil, nil
 }
 
-func (*childRuns) Cancel(context.Context, executor.SubWorkflowCancelRequest) error { return nil }
+func (c *childRuns) Cancel(context.Context, executor.SubWorkflowCancelRequest) error {
+	if c.cancelHold != nil {
+		<-c.cancelHold
+	}
+	return nil
+}
 
 func (c *childRuns) recorded() []childRun {
 	c.mu.Lock()
@@ -108,6 +121,8 @@ const (
 func definedDAG(name, description string, params ...string) *ir.DAG {
 	dag := toolDAG(name, description, params...)
 	dag.YamlData = []byte("name: " + name + "\nsteps:\n  - run: echo " + name + "\n")
+	dag.SourceFile = "/srv/dags/" + name + ".yaml"
+	dag.Location = os.DevNull
 	return dag
 }
 
@@ -284,12 +299,15 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	recorded := runs.recorded()
 	require.Len(t, recorded, 3, "a refused call starts no child run")
 	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
-		definition: "name: lookup\nsteps:\n  - run: echo lookup\n"}, recorded[0])
+		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
 }
 
 // A call runs the definition that the catalog checked, also when the DAG of
-// the name changes after the bridge started.
+// the name changes after the bridge started: the checked text with no file to
+// read again, with relative paths of the file where it was written, and with
+// its base config, an empty one when it had none, so that no base config file
+// that appears later applies.
 func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
@@ -305,6 +323,46 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	recorded := runs.recorded()
 	require.Len(t, recorded, 1)
 	assert.Equal(t, "name: lookup\nsteps:\n  - run: echo lookup\n", recorded[0].definition)
+	assert.Empty(t, recorded[0].location)
+	assert.Equal(t, "/srv/dags/lookup.yaml", recorded[0].sourceFile)
+	assert.Equal(t, "{}\n", recorded[0].baseConfig)
+}
+
+// Close stops the listener while the stop of a child run still waits for its
+// cleanup, and returns once that stop ends.
+func TestBridgeCloseDrainsBesideTheChildStop(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{hold: make(chan struct{}), stubborn: true, cancelHold: make(chan struct{})}
+	bridge := startTestBridge(t, runs)
+	ctx, session := connect(t, bridge)
+	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
+	go func() { _, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"}) }()
+	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
+
+	closed := make(chan error, 1)
+	go func() { closed <- bridge.Close() }()
+	require.Eventually(t, func() bool {
+		listener, err := net.Listen("tcp", address)
+		if err != nil {
+			return false
+		}
+		_ = listener.Close()
+		return true
+	}, 10*time.Second, 10*time.Millisecond, "the listener stops while the child stop waits")
+	select {
+	case <-closed:
+		t.Fatal("Close returned before the child stop ended")
+	default:
+	}
+	close(runs.cancelHold)
+	close(runs.hold)
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("Close did not return")
+	}
 }
 
 // The bridge runs one call at a time, also when the agent sends several at
