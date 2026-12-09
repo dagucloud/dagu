@@ -41,6 +41,24 @@ func TestEnvReferenceNames(t *testing.T) {
 	}
 }
 
+func TestParamReferenceNames(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		raw  string
+		want []string
+	}{
+		{"bench-${params.DEVICE_ID}", []string{"DEVICE_ID"}},
+		{"${params.A}-${params.B}-${params.A}", []string{"A", "B"}},
+		{"${params.cfg.device} ${params.items[0]}", []string{"cfg", "items"}},
+		{`\${params.A} $1 ${A} ${env.B} ${consts.C}`, nil},
+		{"${params}", nil},
+		{"", nil},
+	} {
+		assert.Equal(t, tc.want, value.ParamReferenceNames(tc.raw), tc.raw)
+	}
+}
+
 // The names whose value Dagu writes into a text, for the check of Spec 104. A
 // POSIX shell that runs the text reads a plain $NAME itself, but not a braced
 // name or a path into a variable, which Dagu resolves.

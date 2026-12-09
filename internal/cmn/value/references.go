@@ -154,6 +154,26 @@ func EnvReferenceNames(raw string) []string {
 	return names
 }
 
+// ParamReferenceNames returns the param names that raw refers to with
+// ${params.NAME} or a path below it, such as ${params.NAME.key}, in order and
+// without duplicates. An escaped dollar is not a reference.
+func ParamReferenceNames(raw string) []string {
+	var names []string
+	for _, ref := range scanReferences(raw, true) {
+		if ref.Kind != referenceStrict && ref.Kind != referenceEval {
+			continue
+		}
+		if ref.Namespace != "params" || len(ref.Segments) < 2 {
+			continue
+		}
+		name := leadingEnvName(ref.Segments[1])
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // InsertedEnvNames returns the environment names whose value Dagu may write
 // into the text of raw, in order and without duplicates: the names of
 // EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When

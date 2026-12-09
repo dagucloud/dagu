@@ -4155,6 +4155,53 @@ func TestResolveQueue(t *testing.T) {
 				wantErr: ir.ErrQueueNameInvalidChars,
 			},
 			{
+				// A DAG that declares named params refuses any other name, so
+				// no run can resolve the queue.
+				name:    "UndeclaredParamRejected",
+				yaml:    "params:\n  DEVICE_ID: a\nqueue: \"bench-${params.DEVICE}\"\n",
+				wantErr: ir.ErrQueueNameUndeclaredParam,
+			},
+			{
+				name:    "UndeclaredParamRejectedUnderWithoutEval",
+				yaml:    "params:\n  DEVICE_ID: a\nqueue: \"bench-${params.DEVICE}\"\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameUndeclaredParam,
+			},
+			{
+				name:    "ClosedSchemaRejectsUndeclaredParam",
+				yaml:    "params:\n  type: object\n  additionalProperties: false\n  properties:\n    DEVICE_ID:\n      type: string\nqueue: \"bench-${params.DEVICE}\"\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameUndeclaredParam,
+			},
+			{
+				// Without named params, a run may pass any name.
+				name: "AnyParamWithoutNamedParams",
+				yaml: "queue: \"bench-${params.DEVICE}\"\n",
+				opts: []LoadOption{WithoutEval()},
+				want: "bench-${params.DEVICE}",
+			},
+			{
+				name: "AnyParamWithOpenSchema",
+				yaml: "params:\n  type: object\n  properties:\n    DEVICE_ID:\n      type: string\nqueue: \"bench-${params.DEVICE}\"\n",
+				opts: []LoadOption{WithoutEval()},
+				want: "bench-${params.DEVICE}",
+			},
+			{
+				// A webhook run passes WEBHOOK_PAYLOAD without a declaration.
+				name: "InternalParamAccepted",
+				yaml: "params:\n  DEVICE_ID: a\nqueue: \"hook-${params.WEBHOOK_PAYLOAD}\"\n",
+				opts: []LoadOption{WithoutEval()},
+				want: "hook-${params.WEBHOOK_PAYLOAD}",
+			},
+			{
+				// A run that already holds its queue is rebuilt with the queue
+				// deferred, so the field is not checked again.
+				name: "DeferQueueSkipsUndeclaredParamCheck",
+				yaml: "params:\n  DEVICE_ID: a\nqueue: \"bench-${params.DEVICE}\"\n",
+				opts: []LoadOption{DeferQueue()},
+				want: "bench-${params.DEVICE}",
+			},
+			{
 				name: "WithQueueBypassesUnusedTemplate",
 				yaml: "params:\n  DEVICE_ID: default\nqueue: \"bench-${params.DEVICE_ID}\"\n",
 				opts: []LoadOption{WithParams("DEVICE_ID=foo/bar"), WithQueue("manual")},
@@ -4209,6 +4256,14 @@ func TestResolveQueue(t *testing.T) {
 		dag, err := LoadYAML(context.Background(), []byte("params:\n  - VIN\n"), WithBaseConfigContent([]byte(baseCfg)), WithParams("VIN=car9"))
 		require.NoError(t, err)
 		assert.Equal(t, "sz-car9", dag.Queue)
+	})
+
+	t.Run("BaseConfigParamAccepted", func(t *testing.T) {
+		t.Parallel()
+		baseCfg := "params:\n  - SITE: sz\n"
+		dag, err := LoadYAML(context.Background(), []byte("params:\n  - VIN\nqueue: \"${params.SITE}-${params.VIN}\"\n"), WithBaseConfigContent([]byte(baseCfg)), WithoutEval())
+		require.NoError(t, err)
+		assert.Equal(t, "${params.SITE}-${params.VIN}", dag.Queue)
 	})
 
 	t.Run("DeferQueueEvaluatesOtherFields", func(t *testing.T) {
