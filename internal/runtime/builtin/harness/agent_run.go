@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
@@ -20,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -69,7 +68,8 @@ type agentHarness struct {
 // connection, since an untrusted step never uses the CLI's own sign-in
 // (Spec 093, "Policy").
 func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Executor, error) {
-	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
+	// A run on a worker streams its logs to the coordinator.
+	if rCtx, ok := runtime.LookupDAGContext(ctx); ok && rCtx.LogWriterFactory != nil {
 		return nil, fmt.Errorf("step %q: %w", base.step.Name, errAgentRunOnWorker)
 	}
 	if base.step.AgentRun.Connection == "" {
@@ -116,6 +116,14 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("agent.run: resolve the system text: %w", err)
 	}
+	// The arguments of the CLI hold no secret (Spec 091): a reference to the
+	// output of another step can carry one that the load cannot see.
+	secrets := runSecrets(ctx)
+	for _, arg := range []struct{ field, text string }{{"prompt", prompt}, {"system", system}} {
+		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(arg.text, secret) }) {
+			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
+		}
+	}
 
 	cfg := a.configs[0]
 	conn, err := a.startModelConnection(ctx, cfg)
@@ -123,6 +131,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return err
 	}
 	defer conn.close(ctx)
+	masker := masking.NewValueMasker(append(secrets, conn.relay.Secret()))
 
 	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx))
 	if err != nil {
@@ -147,34 +156,59 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stream, err := a.readStream(ctx, spool, conn.relay.Secret())
+	stream, err := parseStream(spool)
 	if err != nil {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
+	saveErr := saveStream(ctx, spool, masker)
 
 	if ctx.Err() != nil || a.isStopRequested() {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
-			errors.Join(ctx.Err(), waitErr)))
+			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := classifyClaude(exitCode, stream)
 	if outcome.kind == executor.AgentKindOK {
+		if saveErr != nil {
+			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
+		}
 		if result := stream.result.Result; result != nil && *result != "" {
 			if _, err := io.WriteString(a.stdoutWriter(), *result+"\n"); err != nil {
 				return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 			}
 		}
-		a.toolCalls = append([]string{}, stream.toolCalls...)
+		// A tool name comes from the agent, so it can hold the relay secret.
+		a.toolCalls = make([]string, 0, len(stream.toolCalls))
+		for _, name := range stream.toolCalls {
+			a.toolCalls = append(a.toolCalls, masker.MaskString(name))
+		}
 		return nil
 	}
 
 	// The CLI has exited, so the relay settles the reason that the gateway
-	// gave the latest request, which names what the author must change.
-	cause := conn.failed(formatProcessFailure(errors.New(outcome.detail), a.stderrTail.Tail(), ""))
-	reason := outcome.reason
+	// gave the latest request. Its kind and reason replace those of the CLI
+	// (Spec 094, "Failure Reasons"). The stderr of the CLI stays in the step
+	// log, which masks it.
+	cause := conn.failed(errors.Join(errors.New(outcome.detail), saveErr))
+	kind, reason := outcome.kind, outcome.reason
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		reason = string(failure.Reason)
+		kind, reason = executor.AgentFailureKind(failure.Reason.Kind()), string(failure.Reason)
 	}
-	return a.endAttempt(conn, executor.NewAgentError(outcome.kind, exitCode, reason, cause))
+	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
+}
+
+// runSecrets returns the values of the secrets of the run.
+func runSecrets(ctx context.Context) []string {
+	env, ok := runtime.LookupEnv(ctx)
+	if !ok || env.Scope == nil {
+		return nil
+	}
+	var values []string
+	for _, value := range env.Scope.AllSecrets() {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	return values
 }
 
 // endAttempt writes the line of a failed attempt to the step log, and
@@ -213,7 +247,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 	process, err := untrusted.StartManagedProcess(ctx, cmd)
 	if err != nil {
 		a.mu.Unlock()
-		return 0, nil, formatProcessFailure(err, tw.Tail(), "")
+		return 0, nil, err
 	}
 	a.process = process
 	if guard := resourcelimit.FromContext(ctx); guard != nil {
@@ -236,48 +270,51 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 	}
 }
 
-// readStream reads the stream of the CLI from spool, and appends it to the
-// stream file of the step with the relay secret and the secrets of the run
-// masked. A step with no stdout log keeps no stream file.
-func (a *agentHarness) readStream(ctx context.Context, spool *os.File, relaySecret string) (*claudeStream, error) {
+// parseStream reads the stream of the CLI from spool.
+func parseStream(spool *os.File) (*claudeStream, error) {
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
 	stream := &claudeStream{}
-	out := io.Writer(stream)
-	if file := openStreamFile(ctx); file != nil {
-		defer func() { _ = file.Close() }()
-		secrets := []string{relaySecret}
-		if env, ok := runtime.LookupEnv(ctx); ok && env.Scope != nil {
-			secrets = slices.AppendSeq(secrets, maps.Values(env.Scope.AllSecrets()))
-		}
-		masked := masking.NewMaskingWriter(file, masking.NewValueMasker(secrets))
-		defer func() { _ = masked.Flush() }()
-		out = io.MultiWriter(stream, masked)
-	}
-	if _, err := io.Copy(out, spool); err != nil {
+	if _, err := io.Copy(stream, spool); err != nil {
 		return nil, err
 	}
 	stream.Flush()
 	return stream, nil
 }
 
-// openStreamFile opens the stream file next to the stdout log of the step
-// for append, so it keeps the stream of each retry. It opens the file as
-// Dagu opens the stdout log, so it passes no link that an untrusted step
-// made. It returns nil when the step has no stdout log or the file does not
-// open.
-func openStreamFile(ctx context.Context) *os.File {
+// saveStream appends the stream of the CLI in spool, masked, to the stream
+// file next to the stdout log of the step, so the file keeps the stream of
+// each retry, each ending with a line end. It opens the file as Dagu opens
+// the stdout log, so it passes no link that an untrusted step made. A step
+// with no stdout log keeps no stream file.
+func saveStream(ctx context.Context, spool *os.File, masker *masking.Masker) error {
 	stdout := runtime.AllEnvsMap(ctx)[runenv.EnvKeyDAGRunStepStdoutFile]
-	if stdout == "" {
-		return nil
+	info, err := spool.Stat()
+	if err != nil || stdout == "" || info.Size() == 0 {
+		return err
+	}
+	if _, err := spool.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
 	file, err := runtime.OpenStepFile(ctx, stdout+agentStreamSuffix, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		logger.Warn(ctx, "Failed to open the stream file of the agent", tag.Error(err))
-		return nil
+		return fmt.Errorf("open the stream file: %w", err)
 	}
-	return file
+	masked := masking.NewMaskingWriter(file, masker)
+	_, err = io.Copy(masked, spool)
+	err = errors.Join(err, masked.Flush())
+	last := make([]byte, 1)
+	if _, readErr := spool.ReadAt(last, info.Size()-1); readErr != nil {
+		err = errors.Join(err, readErr)
+	} else if last[0] != '\n' {
+		_, writeErr := file.WriteString("\n")
+		err = errors.Join(err, writeErr)
+	}
+	if err = errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("write the stream file: %w", err)
+	}
+	return nil
 }
 
 // writeMCPConfig writes the MCP config of an attempt, which has no server,

@@ -3,10 +3,7 @@
 
 package harness
 
-import (
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 // claudeInvocation is what the command of one attempt of an agent.run step
 // with the provider claude needs. A key of the step never becomes a free
@@ -16,6 +13,8 @@ type claudeInvocation struct {
 	model  string
 	// effort is empty when the step has no key effort.
 	effort string
+	// system passes as written. It is empty when the step has no key
+	// system, or one that adds no text.
 	system string
 	// mcpConfig is the path of the MCP config of the attempt.
 	mcpConfig string
@@ -40,8 +39,8 @@ func (c claudeInvocation) args() []string {
 	if c.effort != "" {
 		args = append(args, "--effort", c.effort)
 	}
-	if system := strings.TrimRight(c.system, "\n"); strings.TrimSpace(system) != "" {
-		args = append(args, "--append-system-prompt", system)
+	if c.system != "" {
+		args = append(args, "--append-system-prompt", c.system)
 	}
 	args = append(args, "--tools", "", "--strict-mcp-config", "--mcp-config", c.mcpConfig)
 	if c.maxTurns != nil {

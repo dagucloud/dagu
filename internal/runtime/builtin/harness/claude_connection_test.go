@@ -14,6 +14,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +75,8 @@ type cliRun struct {
 	maskMu sync.Mutex
 	masked []string
 	keys   chan string
+	// status, when set, is the status of each answer of the provider.
+	status atomic.Int32
 }
 
 // lockedBuilder is a step log that takes concurrent writes.
@@ -164,6 +167,10 @@ func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, 
 			key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		}
 		run.keys <- key
+		if status := run.status.Load(); status != 0 {
+			http.Error(w, `{"type":"error","error":{"type":"authentication_error"}}`, int(status))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}]}`)
 	}))

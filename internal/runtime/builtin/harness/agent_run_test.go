@@ -4,10 +4,12 @@
 package harness
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,7 +63,7 @@ func TestAgentRunClaude(t *testing.T) {
 	stdoutLog := filepath.Join(t.TempDir(), "review.out")
 	run := newAgentRun(t, ir.AgentRun{
 		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Effort: "high",
-		Prompt: "Review ${PATCH}.", System: "Be brief.\n", MaxToolIterations: &turns,
+		Prompt: "Review ${PATCH}.", System: "Be brief.", MaxToolIterations: &turns,
 	}, nil, runtime.WithEnvVars("PATCH=42", "DAG_RUN_STEP_STDOUT_FILE="+stdoutLog))
 	env, done := run.start(t, run.ctx)
 
@@ -94,31 +96,36 @@ func TestAgentRunClaude(t *testing.T) {
 
 	run.finish(t, `{"type":"system","subtype":"init","apiKeySource":"`+secret+`"}
 not json
-{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"mcp__dagu__lookup"}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}
-`, "0")
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"mcp__dagu__lookup"},{"type":"tool_use","name":"`+secret+`"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Looks good."}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, "Looks good.\n", run.stdout.String())
 	assert.Equal(t, 0, run.exec.(executor.ExitCoder).ExitCode())
-	assert.Equal(t, map[string]any{"tool_calls": []string{"shell", "lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+	outputs := run.exec.(executor.OutputsProvider).GetOutputs()
+	require.Len(t, outputs["tool_calls"], 3)
+	assert.Equal(t, []string{"shell", "lookup"}, outputs["tool_calls"].([]string)[:2])
+	assert.NotContains(t, outputs["tool_calls"].([]string)[2], secret, "a tool name holds no relay secret")
 	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
 
 	stream, err := os.ReadFile(stdoutLog + ".stream.jsonl")
 	require.NoError(t, err)
 	assert.Contains(t, string(stream), `"result":"Looks good."`)
+	assert.True(t, strings.HasSuffix(string(stream), "\n"), "the stream of the attempt ends its last line")
 	assert.NotContains(t, string(stream), secret)
 }
 
 // A failed attempt fails the step with the exit code of its kind, writes the
 // kind to the step log, and publishes nothing. A failure of a model request
-// names the connection and the reason that the gateway gave (Spec 091,
-// "Failure kinds").
+// names the connection, and the gateway's reason and kind replace those of
+// the CLI (Spec 091, "Failure kinds"; Spec 094, "Failure Reasons").
 func TestAgentRunClaudeFailure(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		stream, exit string
-		// model is the model of a request through the relay, if any.
+		// model is the model of a request through the relay, if any, and
+		// status the status of the provider's answer to it.
 		model    string
+		status   int
 		kind     executor.AgentFailureKind
 		reason   string
 		exitCode int
@@ -140,11 +147,17 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 			kind: executor.AgentKindError, reason: "model_not_allowed", exitCode: 1,
 			want: `connection "anthropic-main": model_not_allowed: model "claude-opus-4-6" is not in allowed_models`,
 		},
+		"key rejected and no result": {
+			exit: "1", model: "claude-sonnet-4-6", status: http.StatusUnauthorized,
+			kind: executor.AgentKindAuthRequired, reason: "key_rejected", exitCode: 77,
+			want: `connection "anthropic-main": key_rejected`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run := newAgentRun(t, ir.AgentRun{Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review."},
 				[]string{"claude-sonnet-4-6"})
+			run.status.Store(int32(tc.status))
 			env, done := run.start(t, run.ctx)
 			if tc.model != "" {
 				resp := message(t, env, tc.model)
@@ -167,15 +180,44 @@ func TestAgentRunClaudeFailure(t *testing.T) {
 	}
 }
 
-// An agent.run step fails before its CLI starts on a worker, which a later
-// version replaces with an agent worker, and without a model connection,
-// since it never uses the CLI's own sign-in.
+// workerLogs stands in for the log stream of a run on a worker to its
+// coordinator.
+type workerLogs struct{}
+
+func (workerLogs) NewStepWriter(context.Context, string, int) io.WriteCloser {
+	return nopWriteCloser{io.Discard}
+}
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
+
+// An agent.run step fails before its CLI starts on a worker, whatever the
+// worker's ID, since a later version runs it on an agent worker; without a
+// model connection, since it never uses the CLI's own sign-in; and when its
+// resolved prompt or system text holds a secret of the run, since the
+// arguments of the CLI hold no secret (Spec 091).
 func TestAgentRunClaudeRefused(t *testing.T) {
 	t.Parallel()
-	_, err := setUpStep(t, "claude", agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review."}),
-		nil, runtime.WithWorkerID("worker-1"))
+	step := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review ${PATCH}."})
+	_, err := setUpStep(t, "claude", step, nil, runtime.WithWorkerID("local"), runtime.WithLogWriterFactory(workerLogs{}))
 	require.ErrorIs(t, err, errAgentRunOnWorker)
 
 	_, err = setUpStep(t, "claude", agentRunStep(ir.AgentRun{Prompt: "Review."}), nil)
 	require.ErrorContains(t, err, `step "review": connection_required`)
+
+	run, err := setUpStep(t, "claude", step, nil, runtime.WithEnvVars("PATCH=1 s3cr3t-value"), runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: the prompt holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+}
+
+// The system text passes as written, its white space included.
+func TestClaudeArgsSystem(t *testing.T) {
+	t.Parallel()
+	args := claudeInvocation{prompt: "Review.", system: " Be brief.\n\n", mcpConfig: "/tmp/mcp.json"}.args()
+	i := slices.Index(args, "--append-system-prompt")
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, " Be brief.\n\n", args[i+1])
 }
