@@ -32,20 +32,18 @@ func ValidateDAGName(name string) error {
 	return nil
 }
 
-// ValidateQueueName validates storage-safe characters and ensures a queue name
-// has no unexpanded variable references. Empty name is allowed because an
-// omitted queue falls back to the DAG name.
+// ValidateQueueName reports whether name can name a queue. A queue name is
+// not "." or "..", holds no path separator or control character, and has no
+// unresolved "${" reference. An empty name is valid: the queue defaults to
+// the DAG name.
 func ValidateQueueName(name string) error {
-	if name == "" {
-		return nil
-	}
 	if name == "." || name == ".." {
 		return ErrQueueNameInvalidChars
 	}
-	for _, r := range name {
-		if r == '/' || r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) {
-			return ErrQueueNameInvalidChars
-		}
+	if strings.ContainsFunc(name, func(r rune) bool {
+		return r == '/' || r == '\\' || unicode.IsControl(r)
+	}) {
+		return ErrQueueNameInvalidChars
 	}
 	if strings.Contains(name, "${") {
 		return ErrQueueNameUnresolved

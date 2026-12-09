@@ -6,7 +6,6 @@ package spec
 import (
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -50,7 +49,7 @@ func buildDAGParamsResult(ctx buildContext, d *dag) (*paramsResult, error) {
 	// defer every eval keeps evaluating when either field reads a value, unless
 	// it leaves those fields unresolved.
 	if ctx.opts.Has(buildFlagDeferParamEval) && !ctx.opts.Has(buildFlagDeferAllParamEvals) &&
-		(workerSelectorReadsValues(ctx, d) || queueReadsValues(ctx, d)) {
+		(workerSelectorReadsValues(ctx, d) || dagQueueReadsValues(ctx, d)) {
 		opts := ctx.opts
 		opts.Flags &^= buildFlagDeferParamEval
 		ctx = ctx.WithOpts(opts)
@@ -181,188 +180,31 @@ func workerSelectorReadsValues(ctx buildContext, d *dag) bool {
 	return ctx.baseDAG != nil && readsValues(ctx.baseDAG.WorkerSelector)
 }
 
-func effectiveQueueTemplate(ctx buildContext, baseDef, childSpec *dag) string {
-	if ctx.opts.QueueOverride != "" {
-		return ""
-	}
-	if childSpec != nil && childSpec.Queue != nil {
-		own, err := buildQueue(ctx, childSpec)
-		if err == nil {
-			return own
-		}
-		return ""
-	}
-	if baseDef != nil && baseDef.Queue != nil {
-		baseQueue, err := buildQueue(ctx, baseDef)
-		if err == nil {
-			return baseQueue
-		}
-		return ""
-	}
-	return ""
-}
-
-func baseParamReferencedByLaterEval(entries []dagParamEntry, name string) bool {
-	for _, later := range entries {
-		if strings.TrimSpace(later.Eval) == "" {
-			continue
-		}
-		if cmnvalue.HasReferenceToPath(later.Eval, "params."+name) || slices.Contains(cmnvalue.EnvReferenceNames(later.Eval), name) {
-			return true
-		}
-	}
-	return false
-}
-
-func configureBaseQueueParamEval(ctx buildContext, baseDef, childSpec *dag, buildOpts *buildOpts) map[string]struct{} {
-	if !ctx.opts.Has(buildFlagDeferParamEval) || ctx.opts.Has(buildFlagDeferAllParamEvals) || ctx.opts.Has(buildFlagNoEval) {
-		return nil
-	}
-	effectiveQueue := effectiveQueueTemplate(ctx, baseDef, childSpec)
-	if !cmnvalue.HasAnyReference(effectiveQueue) || baseDef == nil {
-		return nil
-	}
-	basePlan, err := buildDAGParamPlan(ctx, baseDef)
-	if err != nil || len(basePlan.entries) == 0 {
-		return nil
-	}
-
-	baseDeclared := make(map[string]struct{}, len(basePlan.entries))
-	for _, entry := range basePlan.entries {
-		if entry.Name != "" && !isPositionalName(entry.Name) {
-			baseDeclared[entry.Name] = struct{}{}
-		}
-	}
-
-	childDeclared := make(map[string]struct{})
-	childStaticValues := make(map[string]string)
-	childEvalTexts := []string{effectiveQueue}
-	if childSpec != nil {
-		if childPlan, childErr := buildDAGParamPlan(ctx, childSpec); childErr == nil {
-			for _, entry := range childPlan.entries {
-				if entry.Name != "" && !isPositionalName(entry.Name) {
-					childDeclared[entry.Name] = struct{}{}
-					if entry.HasValue && strings.TrimSpace(entry.Eval) == "" {
-						childStaticValues[entry.Name] = entry.Value
-					}
-				}
-				if trimmed := strings.TrimSpace(entry.Eval); trimmed != "" {
-					childEvalTexts = append(childEvalTexts, trimmed)
-				}
-			}
-			for _, def := range childPlan.paramDefs {
-				if def.Name != "" && !isPositionalName(def.Name) {
-					childDeclared[def.Name] = struct{}{}
-				}
-			}
-			for name := range childPlan.schemaProperties {
-				if name != "" && !isPositionalName(name) {
-					childDeclared[name] = struct{}{}
-				}
-			}
-		}
-	}
-
-	callerPairs, _ := parseOverridePairs(ctx.opts.Parameters, ctx.opts.ParametersList)
-	callerOverridden := make(map[string]string, len(callerPairs))
-	for _, pair := range callerPairs {
-		if pair.Name == "" || isPositionalName(pair.Name) {
-			continue
-		}
-		if _, inBase := baseDeclared[pair.Name]; !inBase {
-			continue
-		}
-		callerOverridden[pair.Name] = pair.Value
-	}
-
-	effectiveBaseOverrides := make(map[string]string, len(childStaticValues)+len(callerOverridden))
-	for name, val := range childStaticValues {
-		if _, inBase := baseDeclared[name]; inBase {
-			effectiveBaseOverrides[name] = val
-		}
-	}
-	maps.Copy(effectiveBaseOverrides, callerOverridden)
-
-	var unoverriddenEvalNames []string
-	for _, entry := range basePlan.entries {
-		if strings.TrimSpace(entry.Eval) == "" || entry.Name == "" || isPositionalName(entry.Name) {
-			continue
-		}
-		if _, inChild := childDeclared[entry.Name]; inChild {
-			continue
-		}
-		if _, inCaller := callerOverridden[entry.Name]; !inCaller {
-			unoverriddenEvalNames = append(unoverriddenEvalNames, entry.Name)
-		}
-	}
-	if len(unoverriddenEvalNames) == 0 {
-		return nil
-	}
-
-	needsBaseEval := false
-	for _, text := range childEvalTexts {
-		if len(cmnvalue.EnvReferenceNames(text)) > 0 {
-			needsBaseEval = true
-			break
-		}
-		for _, name := range unoverriddenEvalNames {
-			if cmnvalue.HasReferenceToPath(text, "params."+name) {
-				needsBaseEval = true
-				break
-			}
-		}
-		if needsBaseEval {
-			break
-		}
-	}
-	if !needsBaseEval {
-		return nil
-	}
-
-	skipped := make(map[string]struct{})
-	seenOverride := make(map[string]struct{}, len(effectiveBaseOverrides))
-	var overrideParams []string
-	for i, entry := range basePlan.entries {
-		if entry.Name == "" || isPositionalName(entry.Name) {
-			continue
-		}
-		if val, overridden := effectiveBaseOverrides[entry.Name]; overridden {
-			if _, seen := seenOverride[entry.Name]; !seen {
-				seenOverride[entry.Name] = struct{}{}
-				overrideParams = append(overrideParams, entry.Name+"="+val)
-			}
-			continue
-		}
-		if strings.TrimSpace(entry.Eval) == "" {
-			continue
-		}
-		if _, inChild := childDeclared[entry.Name]; inChild && !baseParamReferencedByLaterEval(basePlan.entries[i+1:], entry.Name) {
-			skipped[entry.Name] = struct{}{}
-		}
-	}
-
-	buildOpts.Flags |= buildFlagBaseQueueReadsValues
-	if len(overrideParams) > 0 {
-		buildOpts.ParametersList = QuoteRuntimeParams(overrideParams, nil)
-	}
-	return skipped
-}
-
-func queueReadsValues(ctx buildContext, d *dag) bool {
-	if ctx.opts.QueueOverride != "" {
-		return false
-	}
+// dagQueueReadsValues reports whether the queue the DAG resolves as it loads,
+// its own or its base config's, reads any value. The build of a base config
+// leaves the answer to buildBaseDAG, which knows the DAG the base merges into.
+func dagQueueReadsValues(ctx buildContext, d *dag) bool {
 	if ctx.opts.Has(buildFlagBaseDefinition) {
-		return ctx.opts.Has(buildFlagBaseQueueReadsValues)
-	}
-	if ctx.opts.Has(buildFlagDeferQueue) {
 		return false
 	}
-	if d != nil && d.Queue != nil {
-		own, err := buildQueue(ctx, d)
-		return err == nil && cmnvalue.HasAnyReference(own)
+	var inherited *string
+	if ctx.baseDAG != nil {
+		inherited = &ctx.baseDAG.Queue
 	}
-	return ctx.baseDAG != nil && cmnvalue.HasAnyReference(ctx.baseDAG.Queue)
+	return queueReadsValues(ctx, d.Queue, inherited)
+}
+
+// queueReadsValues reports whether the queue a load resolves reads any value:
+// the DAG's own queue when it sets one, else the inherited one. An explicit
+// queue override replaces both.
+func queueReadsValues(ctx buildContext, own, inherited *string) bool {
+	if ctx.opts.QueueOverride != "" {
+		return false
+	}
+	if own != nil {
+		return cmnvalue.HasAnyReference(*own)
+	}
+	return inherited != nil && cmnvalue.HasAnyReference(*inherited)
 }
 
 func deferredParamNames(entries []dagParamEntry) []string {

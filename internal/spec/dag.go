@@ -996,24 +996,23 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	s.result.WorkerSelector = resolved
 }
 
+// resolveQueue sets the queue the run is admitted to. An explicit override
+// replaces the field, a literal name stays as written, and a name that reads
+// values resolves like the worker selector unless the load defers it.
 func (s *dagBuildState) resolveQueue() {
-	if override := s.ctx.opts.QueueOverride; override != "" && !s.ctx.opts.Has(buildFlagBaseDefinition) {
-		if err := ir.ValidateQueueName(override); err != nil {
-			s.errs = append(s.errs, ir.NewValidationError("queue", override, err))
-			return
-		}
-		s.result.Queue = override
+	if override := s.ctx.opts.QueueOverride; override != "" {
+		s.setQueue(override, override)
+		return
+	}
+	raw := s.result.Queue
+	if !cmnvalue.HasAnyReference(raw) {
+		s.setQueue(raw, raw)
 		return
 	}
 	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferQueue) {
 		return
 	}
-	if s.result.Queue == "" ||
-		(!cmnvalue.HasAnyReference(s.result.Queue) && !strings.Contains(s.result.Queue, "${")) {
-		return
-	}
 
-	raw := s.result.Queue
 	resolver, evalCtx := s.newPlacementResolver()
 	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
 	if err != nil {
@@ -1021,19 +1020,27 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
-	if resolved == "" {
-		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
-		return
+	switch {
+	case resolved == "":
+		err = errors.New("queue resolved to an empty value")
+	case cmnvalue.HasAnyReference(resolved):
+		err = ir.ErrQueueNameUnresolved
 	}
-	if cmnvalue.HasAnyReference(resolved) {
-		s.errs = append(s.errs, ir.NewValidationError("queue", raw, ir.ErrQueueNameUnresolved))
-		return
-	}
-	if err := ir.ValidateQueueName(resolved); err != nil {
+	if err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
 		return
 	}
-	s.result.Queue = resolved
+	s.setQueue(raw, resolved)
+}
+
+// setQueue makes name, which the queue field raw gave, the DAG's queue once
+// it is a valid queue name.
+func (s *dagBuildState) setQueue(raw, name string) {
+	if err := ir.ValidateQueueName(name); err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	s.result.Queue = name
 }
 
 // collectWarnings sets the DAG's build warnings: deprecated settings,

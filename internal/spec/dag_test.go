@@ -4110,6 +4110,22 @@ func TestResolveQueue(t *testing.T) {
 				want: "static-Q_1",
 			},
 			{
+				name: "StaticQueueWithSpace",
+				yaml: "queue: nightly batch\n",
+				want: "nightly batch",
+			},
+			{
+				name:    "StaticQueueRejectsPathSeparator",
+				yaml:    "queue: team/a\n",
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
+				name:    "StaticQueueRejectedUnderWithoutEval",
+				yaml:    "queue: team/a\n",
+				opts:    []LoadOption{WithoutEval()},
+				wantErr: ir.ErrQueueNameInvalidChars,
+			},
+			{
 				name: "WithoutEvalPreservesTemplate",
 				yaml: "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\n",
 				opts: []LoadOption{WithoutEval()},

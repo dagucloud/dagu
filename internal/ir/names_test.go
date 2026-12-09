@@ -146,7 +146,7 @@ func TestValidateQueueName(t *testing.T) {
 		{"../escape", ErrQueueNameInvalidChars},
 		{"foo/bar", ErrQueueNameInvalidChars},
 		{`foo\bar`, ErrQueueNameInvalidChars},
-		{"foo bar", ErrQueueNameInvalidChars},
+		{"nightly batch", nil},
 		{"foo\nbar", ErrQueueNameInvalidChars},
 		{"bench-${params.VIN}", ErrQueueNameUnresolved},
 	} {

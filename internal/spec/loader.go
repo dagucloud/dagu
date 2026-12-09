@@ -144,8 +144,8 @@ func DeferAllParamEvals() LoadOption {
 	}
 }
 
-// DeferQueue leaves the top-level queue template unresolved while still
-// evaluating other DAG fields.
+// DeferQueue leaves a queue that reads values as written, for a load that
+// lacks the run's values. The other fields resolve as usual.
 func DeferQueue() LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagDeferQueue
@@ -174,8 +174,8 @@ func WithName(name string) LoadOption {
 	}
 }
 
-// WithQueue overrides the DAG's queue before dynamic queue resolution runs,
-// so an explicit queue override bypasses resolving an unused YAML queue template.
+// WithQueue makes queue the run's queue in place of the DAG's queue field,
+// which then is not resolved. An empty queue keeps the field.
 func WithQueue(queue string) LoadOption {
 	return func(o *buildOpts) {
 		o.QueueOverride = strings.TrimSpace(queue)
@@ -1114,18 +1114,19 @@ func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
 	buildOpts.Parameters = ""
 	buildOpts.ParametersList = nil
 	buildOpts.QueueOverride = ""
-	buildOpts.Flags &^= buildFlagBaseQueueReadsValues
 	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
-	skippedBaseEvalParams := configureBaseQueueParamEval(ctx, baseDef, childSpec, &buildOpts)
+	// Only this build gives the base config's params their values, so it
+	// evaluates them when the queue the DAG resolves reads a value.
+	if !buildOpts.Has(buildFlagDeferAllParamEvals) && queueReadsValues(ctx, childSpec.Queue, baseDef.Queue) {
+		buildOpts.Flags &^= buildFlagDeferParamEval
+	}
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {
 		return nil, err
 	}
 
-	baseCtx := ctx.WithOpts(buildOpts).WithCustomStepTypes(customStepTypes)
-	baseCtx.baseSkippedEvalParams = skippedBaseEvalParams
-	baseDAG, err := baseDef.build(baseCtx)
+	baseDAG, err := baseDef.build(ctx.WithOpts(buildOpts).WithCustomStepTypes(customStepTypes))
 	if err != nil {
 		return nil, fmt.Errorf("failed to build base ir.DAG: %w", err)
 	}
