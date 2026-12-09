@@ -304,7 +304,7 @@ func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 }
 
 // addFilesInPlace lists in s each file that runs in place as the addressed
-// project's, and the test files beside it.
+// project's, and the test files beside it that test it.
 func (c *Context) addFilesInPlace(s *testSelection) error {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return nil
@@ -313,16 +313,25 @@ func (c *Context) addFilesInPlace(s *testSelection) error {
 	if err != nil {
 		return err
 	}
+	inPlace := selectedFiles{}
+	var dirs []string
 	for _, path := range files {
 		if !fileutil.IsFile(path) {
 			continue
 		}
-		for _, file := range append(testFilesBeside(path), path) {
-			found, err := fileAt(file)
-			if err != nil {
-				return err
-			}
-			s.add(found)
+		found, err := fileAt(path)
+		if err != nil {
+			return err
+		}
+		s.add(found)
+		inPlace.add(found.resolved)
+		if dir := filepath.Dir(found.abs); !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		if err := s.addTestFilesOf(dir, inPlace); err != nil {
+			return err
 		}
 	}
 	return nil

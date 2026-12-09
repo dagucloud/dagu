@@ -168,9 +168,9 @@ type inPlaceTestReport struct {
 // TestCLIFilesInPlace proves Spec 102 "CLI" for the files that run in place
 // as project billing's, which v2 workspace billing became: a command finds
 // such a file by its DAG name in billing, and dagu test with no argument
-// selects it and the test file beside it in billing alone. That test file,
-// given by path or by its DAG's name, runs in billing, with billing's base
-// config.
+// selects it and the test files beside it that test it, by name or by their
+// dag key, in billing alone. A test file, given by path or by its DAG's
+// name, runs in billing, with billing's base config.
 func TestCLIFilesInPlace(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
@@ -190,9 +190,14 @@ func TestCLIFilesInPlace(t *testing.T) {
 	write("dags/workspaces/billing/base.yaml", "env:\n  - MARK: billing\n")
 	invoices := write("dags/invoices.yaml", fmt.Sprintf(
 		"steps:\n  - id: record\n    run: printf '%%s' \"$DAGU_PROJECT\" > '%s'\n", filepath.ToSlash(filepath.Join(out, "invoices"))))
-	payments := write("dags/payments.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
-	write("dags/invoices.test.yaml", "cases:\n  - name: billing settings\n    mocks:\n      record: {}\n"+
-		"    expect:\n      steps:\n        record:\n          called_with:\n            env:\n              MARK: billing\n")
+	payments := write("dags/payments.yaml", "steps:\n  - id: settle\n    run: \"true\"\n")
+	refunds := write("dags/refunds.yaml", "steps:\n  - id: noop\n    run: \"true\"\n")
+	billingCase := func(step string) string {
+		return "cases:\n  - name: billing settings\n    mocks:\n      " + step + ": {}\n" +
+			"    expect:\n      steps:\n        " + step + ":\n          called_with:\n            env:\n              MARK: billing\n"
+	}
+	write("dags/invoices.test.yaml", billingCase("record"))
+	write("dags/checks.test.yaml", "dag: payments.yaml\n"+billingCase("settle"))
 
 	// The registry is written as migration writes it.
 	registry, err := json.Marshal(map[string]any{
@@ -200,7 +205,7 @@ func TestCLIFilesInPlace(t *testing.T) {
 		"projects": []map[string]any{{
 			"id": "0f6c2a71-3b9e-4c55-8d0e-6a1f2b3c4d5e", "name": "billing", "display_name": "billing",
 			"created_at": "2026-01-01T00:00:00Z", "migrated_from": "billing",
-			"slot_seed": filepath.Join(home, "data"), "in_place_files": []string{invoices, payments},
+			"slot_seed": filepath.Join(home, "data"), "in_place_files": []string{invoices, payments, refunds},
 		}},
 	})
 	require.NoError(t, err)
@@ -221,9 +226,10 @@ func TestCLIFilesInPlace(t *testing.T) {
 		return got
 	}
 	got := report("--project", "billing")
-	require.Len(t, got.Cases, 1)
-	require.Equal(t, "dags/invoices.test.yaml", got.Cases[0].File)
-	require.Equal(t, []string{"dags/payments.yaml"}, got.UntestedDAGs)
+	require.Len(t, got.Cases, 2)
+	require.Equal(t, "dags/checks.test.yaml", got.Cases[0].File)
+	require.Equal(t, "dags/invoices.test.yaml", got.Cases[1].File)
+	require.Equal(t, []string{"dags/refunds.yaml"}, got.UntestedDAGs)
 
 	got = report()
 	require.Empty(t, got.Cases, "the default project selects no test of billing's")

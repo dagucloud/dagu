@@ -345,6 +345,31 @@ func (s *testSelection) addTestFile(path string) error {
 	return err
 }
 
+// addTestFilesOf lists the test files at the top of dir that test a DAG
+// file of dags.
+func (s *testSelection) addTestFilesOf(dir string, dags selectedFiles) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if entry.IsDir() || !spec.IsTestFile(path) {
+			continue
+		}
+		tested, err := fileAt(testedDAGFile(path))
+		if err != nil {
+			return err
+		}
+		if dags.has(tested.resolved) {
+			if err := s.addTestFile(path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // addDir lists every test file under dir and every DAG file that DAG
 // discovery finds in dir, and returns how many it found.
 func (s *testSelection) addDir(ctx *Context, dir string) (int, error) {
