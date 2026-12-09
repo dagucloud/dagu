@@ -130,6 +130,10 @@ func NewProjectStores(
 		library:   cfg.Paths.AltDAGsDir,
 		project:   p.Name,
 		owners:    server.owners,
+		// Creating a project makes its DAG directory, and only the default
+		// project's gets example DAGs. A directory gone later marks the
+		// project missing, so no repository of its DAGs makes it again.
+		unseeded: !isDefault,
 	}
 	if dags.baseConfig, err = cfg.ProjectBaseConfig(p.Name); err != nil {
 		return nil, err
@@ -159,14 +163,7 @@ func NewProjectStores(
 	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
 	s.shareQueues(cfg, server, p)
 	s.projectState = s.StateStore
-	dagOpts := []DAGRepositoryOption{WithDAGFileCache(opts.DAGCache)}
-	if !isDefault {
-		// Creating a project makes its DAG directory. A directory gone
-		// later marks the project missing, so opening its stores must not
-		// make it again.
-		dagOpts = append(dagOpts, WithDAGSkipExamples(true), WithDAGSkipDirectoryCreation(true))
-	}
-	if s.DAGRepository, err = s.OpenDAGRepository(dagOpts...); err != nil {
+	if s.DAGRepository, err = s.OpenDAGRepository(WithDAGFileCache(opts.DAGCache)); err != nil {
 		return nil, fmt.Errorf("open the DAG store of project %s: %w", p.Name, err)
 	}
 	if err := s.openLibrary(cfg, p.Name, opts); err != nil {

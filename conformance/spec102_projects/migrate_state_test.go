@@ -75,6 +75,20 @@ func TestStatelessCommandsLeaveStateAlone(t *testing.T) {
 	}
 }
 
+// TestQuietFirstStart proves Spec 102 "First Start": on a new install, the
+// first command migrates without logging, so its stderr holds nothing of
+// the migration.
+func TestQuietFirstStart(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	dag := writeDAGFile(t, filepath.Join(t.TempDir(), "greet.yaml"), "steps:\n  - id: greet\n    run: echo hello\n")
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "validate", dag)
+	result.ExpectExitCode(0)
+	result.ExpectStderr("")
+	require.DirExists(t, filepath.Join(home, "data", "migration"), "the command did not migrate")
+}
+
 func writeDAGFile(t *testing.T, path, content string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))

@@ -850,6 +850,9 @@ projects/day-ahead   day-ahead DAG ──dag.run──┘
   project.
 - A new project has no secrets, profiles, notification routes, or incident
   policies, and the base config its directory holds, if any.
+- Reading a project's DAG files, as every command that takes a DAG does,
+  never makes the project's DAG directory or puts example DAGs in it.
+  Example DAGs go only into the default project's DAG directory, as in v2.
 - Create is refused when the name breaks the [name rules](#names), when a
   project of that name exists in any case, and while a state directory of
   that name records another ID. The last refusal lasts until an admin
@@ -1290,6 +1293,8 @@ the default project's state moves too.
   run it waits for. A run on a worker is marked cancelled, and the
   coordinator stops it when the worker next connects.
 - A process killed during migration resumes it on its next start.
+- Migration logs at info level only when it moves something, so the first
+  command on a new install prints its own output alone.
 - While migration waits or runs, the health endpoint of every v3.0 process,
   one that waits for another to migrate included, answers `200` and reports
   progress. Every other request gets `503`.
