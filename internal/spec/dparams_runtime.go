@@ -449,10 +449,12 @@ func (p *dagParamPlan) acceptsParam(name string) bool {
 	case dagParamKindInlineSchema:
 		_, declared := p.schemaProperties[name]
 		return declared || !p.schemaClosed || p.schemaPatternAllows(name)
+	case dagParamKindLegacy:
+		declared := namedParamNames(p.entries)
+		_, ok := declared[name]
+		return ok || len(declared) == 0
 	}
-	declared := namedParamNames(p.entries)
-	_, ok := declared[name]
-	return ok || len(declared) == 0
+	return true
 }
 
 // schemaPatternAllows reports whether a patternProperties entry of the schema
