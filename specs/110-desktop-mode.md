@@ -775,7 +775,10 @@ Rules:
   removes them when it exits. It writes and removes them under the
   [start lock](#start-lock).
 - When it starts, a server removes the records in both folders that name
-  its host and a process that no longer runs.
+  its host and a process that no longer runs, and the shared records of
+  other hosts whose process started more than 24 hours ago or that lack
+  `startedAt`. A server cannot check a process of another host, and that
+  host may never return, as with the pods of a shared volume.
 - A reader treats a record whose process no longer runs as absent.
 - The shared record is for information only. Other accounts or hosts may
   write its folder, so a reader never connects to a server because a shared

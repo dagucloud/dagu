@@ -64,8 +64,8 @@ func (i serverInstance) apiOption() frontend.ServerOption {
 }
 
 // openServerRecords returns the records of a server of instance, with a
-// private record when hold has a runtime folder, and removes the records of
-// its host whose process no longer runs from their folders.
+// private record when hold has a runtime folder, and removes stale records
+// from their folders.
 func openServerRecords(ctx context.Context, cfg *config.Config, instance serverInstance, hold *profileHold) (*serverRecords, error) {
 	basePath, err := frontend.BasePath(ctx, cfg)
 	if err != nil {
