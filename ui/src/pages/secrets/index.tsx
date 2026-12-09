@@ -603,7 +603,6 @@ function SecretFormDialog({
         onSaved(`${secret.ref} updated`);
       } else {
         const body: CreateSecretRequest = {
-          workspace: SECRET_GLOBAL_SCOPE,
           ref: form.ref.trim(),
           description: optionalString(form.description),
           providerType: CreateSecretRequestProviderType.dagu_managed,
