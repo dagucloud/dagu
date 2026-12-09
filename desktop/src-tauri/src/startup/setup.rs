@@ -10,12 +10,12 @@
 //! account that the user brought.
 //!
 //! ```text
-//! settings.json has desktopUser? -- yes --> done
-//!   | no
+//! the socket accepts the desktop user? -- yes --> done
+//!   | no, also when settings.json records one that is gone
 //!   v
 //! POST <api>/desktop/setup (account name, browser password)
 //!   200 -----------------> record the binding
-//!   404 -----------------> no builtin sign-in: no desktop user
+//!   404 -----------------> no builtin sign-in: the browser shows Dagu
 //!   403 Setup is complete -> POST <api>/desktop/bind with the kept password,
 //!                           then with what the user types, until it binds
 //!                           or the user cancels
@@ -60,30 +60,40 @@ static BINDING: Mutex<()> = Mutex::new(());
 /// explaining the first; None when the user cancels.
 pub(super) type Ask<'a> = &'a mut dyn FnMut(&str, &str) -> io::Result<Option<Typed>>;
 
+/// How a bind ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Bind {
+    /// It bound the desktop user with this username.
+    Bound(String),
+    /// It bound none: the socket accepts one already, the service did not
+    /// become ready, or the user cancelled.
+    Unbound,
+    /// The service has no builtin sign-in, as under basic authentication,
+    /// so no desktop user can sign in and only the browser shows Dagu.
+    NoSignIn,
+}
+
 /// Binds the desktop user of the profile that locator finds, in the
-/// Desktop folder desktop, unless settings.json records one. keys keeps the
-/// browser password, and ask asks for an administrator's password. It
-/// returns the username it bound, or None when it bound none: the service
-/// did not become ready, the profile has no builtin sign-in, or the user
-/// cancelled.
+/// Desktop folder desktop, unless the socket accepts one already. keys
+/// keeps the browser password, and ask asks for an administrator's
+/// password.
 pub(super) fn bind(
     desktop: &Path,
     locator: &Locator,
     keys: &dyn Store,
     ask: Ask<'_>,
-) -> Result<Option<String>, String> {
-    let path = service::settings_file(desktop);
-    let bound = || {
-        settings::read(&path)
-            .map(|recorded| recorded.desktop_user.is_some())
-            .map_err(|err| err.to_string())
+) -> Result<Bind, String> {
+    let accepted = || {
+        locator
+            .report()
+            .is_ok_and(|report| report.refused.is_none())
     };
-    if bound()? || !ready(locator) {
-        return Ok(None);
+    if !ready(locator) || accepted() {
+        return Ok(Bind::Unbound);
     }
     let _binding = BINDING.lock().unwrap_or_else(PoisonError::into_inner);
-    if bound()? {
-        return Ok(None);
+    if accepted() {
+        return Ok(Bind::Unbound);
     }
     let username = account_name();
     let password = browser_password(keys)?;
@@ -94,7 +104,7 @@ pub(super) fn bind(
             status: NOT_FOUND, ..
         }) => {
             forget_browser_password(keys);
-            return Ok(None);
+            return Ok(Bind::NoSignIn);
         }
         // A setup whose answer was lost made the user already.
         Err(Refusal {
@@ -109,7 +119,7 @@ pub(super) fn bind(
                 // in to browsers with their own.
                 forget_browser_password(keys);
                 let Some(binding) = bind_administrator(locator, &username, ask)? else {
-                    return Ok(None);
+                    return Ok(Bind::Unbound);
                 };
                 (binding, false)
             }
@@ -119,12 +129,12 @@ pub(super) fn bind(
         },
         Err(refusal) => return Err(format!("Cannot set up Dagu: {}", refusal.message)),
     };
-    settings::update(&path, |settings| {
+    settings::update(&service::settings_file(desktop), |settings| {
         settings::set_desktop_user(settings, &binding.store_id, &binding.user_id, created);
         true
     })
     .map_err(|err| err.to_string())?;
-    Ok(Some(binding.username))
+    Ok(Bind::Bound(binding.username))
 }
 
 /// Reports whether the service answers on the local socket and has no
@@ -266,7 +276,8 @@ mod tests {
 
     const BOUND: &str = r#"{"storeId": "store-1", "userId": "user-1", "username": "alice"}"#;
 
-    /// A users folder without users: setup answers.
+    /// A users folder without users: setup answers, and the socket accepts
+    /// no desktop user.
     fn empty(request: &Received) -> Vec<u8> {
         if request.head.starts_with("POST /api/v1/desktop/setup ") {
             reply("200 OK", BOUND)
@@ -307,9 +318,13 @@ mod tests {
 
         let bound = bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap();
 
-        assert_eq!(bound.as_deref(), Some("alice"));
+        assert_eq!(bound, Bind::Bound("alice".to_owned()));
         let password = keys.get(BROWSER_PASSWORD).unwrap().unwrap();
-        let request = desktop.received.recv().unwrap();
+        let request = desktop
+            .received
+            .try_iter()
+            .find(|request| request.head.starts_with("POST "))
+            .unwrap();
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         assert_eq!(body["password"], password.as_str());
         let saved = saved(&desktop);
@@ -320,11 +335,55 @@ mod tests {
             serde_json::json!({"storeId": "store-1", "userId": "user-1", "created": true})
         );
 
-        // A recorded binding asks nothing more.
+        // A socket that accepts the desktop user asks nothing more.
+        let signed_in = Desktop::new(PROFILE, |request| {
+            if request.head.starts_with("GET /api/v1/auth/me ") {
+                reply("200 OK", "{}")
+            } else {
+                empty(request)
+            }
+        });
         assert_eq!(
-            bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap(),
-            None
+            bind(
+                &signed_in.dir.0,
+                &signed_in.locator(),
+                &keys,
+                &mut never_asked
+            )
+            .unwrap(),
+            Bind::Unbound
         );
+        assert!(
+            signed_in
+                .received
+                .try_iter()
+                .all(|request| !request.head.starts_with("POST "))
+        );
+    }
+
+    // A recorded binding that the socket refuses, as when its user is gone,
+    // binds again.
+    #[test]
+    fn bind_replaces_a_refused_binding() {
+        let desktop = Desktop::new(PROFILE, empty);
+        let path = desktop.dir.0.join("settings.json");
+        settings::update(&path, |settings| {
+            settings::set_desktop_user(settings, "store-0", "gone", true);
+            true
+        })
+        .unwrap();
+
+        let bound = bind(
+            &desktop.dir.0,
+            &desktop.locator(),
+            &Keys::default(),
+            &mut never_asked,
+        )
+        .unwrap();
+
+        assert_eq!(bound, Bind::Bound("alice".to_owned()));
+        let saved: Value = serde_json::from_str(&saved(&desktop)).unwrap();
+        assert_eq!(saved["desktopUser"]["userId"], "user-1");
     }
 
     // With existing users, the user types an administrator's password once
@@ -350,7 +409,7 @@ mod tests {
 
         let bound = bind(&desktop.dir.0, &desktop.locator(), &keys, &mut ask).unwrap();
 
-        assert_eq!(bound.as_deref(), Some("alice"));
+        assert_eq!(bound, Bind::Bound("alice".to_owned()));
         assert_eq!(asked.len(), 2);
         assert!(
             asked[1].starts_with("Invalid username or password"),
@@ -361,5 +420,20 @@ mod tests {
         assert!(!saved.contains("admin-password"));
         let saved: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(saved["desktopUser"]["created"], false);
+    }
+
+    // Under basic authentication the service serves no setup, so the app
+    // learns that only the browser shows Dagu, and keeps no password.
+    #[test]
+    fn bind_finds_no_builtin_sign_in() {
+        let desktop = Desktop::new(PROFILE, |_| {
+            reply("404 Not Found", r#"{"message": "not found"}"#)
+        });
+        let keys = Keys::default();
+
+        let bound = bind(&desktop.dir.0, &desktop.locator(), &keys, &mut never_asked).unwrap();
+
+        assert_eq!(bound, Bind::NoSignIn);
+        assert_eq!(keys.get(BROWSER_PASSWORD).unwrap(), None);
     }
 }

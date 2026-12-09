@@ -314,8 +314,8 @@ impl Locator {
     }
 
     /// Checks the server and returns its report, with whether the socket
-    /// accepts the desktop user, which the window needs to be ready (RFC 033
-    /// §Port, discovery and readiness).
+    /// accepts the desktop user, which the window needs to load the UI (RFC
+    /// 033 §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
         let (socket, server, health) = self.reach()?;
         let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));

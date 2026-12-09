@@ -10,7 +10,7 @@
 //! poller, every 10 s and after each action
 //!   |--- status ----------> service host (IPC)
 //!   |--- health ----------> server (local socket), unless the host stopped it
-//!   |--- scheduler pause -> server, while Dagu runs
+//!   |--- scheduler pause -> server, as the desktop user, while Dagu runs
 //!   v
 //! view: web UI and scheduler states, pause, failures --> menu and tooltip
 //! ```
@@ -42,6 +42,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use crate::service::{self, Command, Registration, State, Status};
+use crate::startup;
 use crate::update::{self, Offer};
 use crate::window::{self, Locator};
 use icons::Icon;
@@ -174,7 +175,7 @@ pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => {
             let app = app.clone();
-            thread::spawn(move || window::show(&app));
+            thread::spawn(move || startup::open(&app));
         }
         _ => {}
     }
@@ -467,8 +468,8 @@ fn observe(
         registration,
     });
     // Health does not report the scheduler pause, which Pause and Resume
-    // need only while Dagu runs.
-    if view.web == Web::Ready {
+    // need only while Dagu runs, and which only the desktop user reads.
+    if view.web == Web::Ready && server.is_some_and(|server| server.refused.is_none()) {
         view.paused = locator.scheduler_paused().ok();
     }
     view
@@ -510,7 +511,7 @@ fn on_menu_event(app: &AppHandle, event: MenuEvent) {
 fn act(app: &AppHandle, id: &str) -> Result<(), String> {
     let view = app.state::<Tray>().view.lock().unwrap().clone();
     match id {
-        OPEN => window::show(app),
+        OPEN => startup::open(app),
         OPEN_IN_BROWSER => {
             if let Some(url) = view.url {
                 window::open(url).map_err(|err| format!("Cannot open the browser: {err}"))?;
