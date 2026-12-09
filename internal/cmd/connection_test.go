@@ -229,6 +229,30 @@ func TestConnectionAddPaste(t *testing.T) {
 	assert.NotContains(t, printed, fakeState)
 }
 
+// In a project, the API reports a connection under the workspace global,
+// so the duplicate warning names the project instead.
+func TestConnectionAddPasteInProject(t *testing.T) {
+	t.Parallel()
+	pasted := "http://127.0.0.1:1/oauth/callback?code=" + url.QueryEscape(fakeCode) + "&state=" + fakeState
+	replies := pasteReplies()
+	for _, key := range []string{"POST /connections", "POST /connections/work/authorization/confirm"} {
+		conn := replies[key].(api.Connection)
+		conn.Workspace = "global"
+		replies[key] = conn
+	}
+	fake, client := newFakeConnectionAPI(t, replies)
+	c, out := testConnectionCLI(client, strings.NewReader("\n"+pasted+"\ny\n"), nil)
+	c.owner = connectionOwner{project: "ops"}
+
+	err := c.addGoogle(context.Background(), googleAddRequest{
+		name: "work", services: testServices, agent: true, appRef: "google-agent", noBrowser: true,
+	})
+
+	require.NoError(t, err, out.String())
+	assert.Contains(t, fake.sent(), "POST /connections?project=ops")
+	assert.Contains(t, out.String(), "Warning: work-google in ops already holds ops@example.com on this client.")
+}
+
 // Declining the account cancels the session, and the new connection stays
 // pending, with commands for the same workspace.
 func TestConnectionAddDeclined(t *testing.T) {
