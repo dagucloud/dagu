@@ -593,8 +593,9 @@ builtin authentication, `auth.proxy.enabled: true`, and one UI replica. See
 [`PROXY_AUTH.md`](./PROXY_AUTH.md) for the trust contract,
 oauth2-proxy and ingress-nginx configuration, NetworkPolicy example, validation,
 and recovery guidance. By default, unmatched proxy users may log in with no
-role in any project; on an install upgraded from Dagu 2.x that sets no default
-access, they keep `viewer` in the default project, as on 2.x. Set
+role in any project; on an install upgraded from Dagu 2.x that sets no
+`projectMappings` or `defaultProjectAccess`, they keep `viewer` in the default
+project, as on 2.x. Set
 `auth.proxy.roleMapping.requireMapping: true` to require a matching group or
 project mapping. Access is recalculated on
 every login for existing proxy users unless

@@ -102,8 +102,9 @@ current mapping when their account is created.
 With the default `requireMapping: false`, `defaultProjectAccess: none`, Dagu's
 default for proxy authentication, gives an unmatched user no role in any
 project, and `all` gives `defaultRole` server-wide. On an install upgraded from
-Dagu 2.x that sets neither `defaultProjectAccess` nor `defaultWorkspaceAccess`,
-an unmatched user keeps `viewer` in the default project, as on 2.x. Only an
+Dagu 2.x that sets `workspaceMappings`, `defaultWorkspaceAccess: none`, or none of
+the four access keys, an unmatched user keeps `viewer` in the default project,
+as on 2.x. Only an
 explicit `requireMapping: true` denies a user with no matching group or project
 mapping. The chart requires at least one mapping when proxy authentication and
 `requireMapping` are both enabled.
