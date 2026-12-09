@@ -21494,6 +21494,9 @@ components:
           type: string
         value:
           type: string
+        link:
+          type: boolean
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."
@@ -23034,6 +23037,11 @@ components:
             - string
             - json
           description: "Output value type. JSON outputs must contain valid JSON text."
+        display:
+          type: string
+          enum:
+            - link
+          description: "Optional presentation hint for string value outputs only, not JSON or path outputs."
         path:
           type: string
           description: "Regular-file path published atomically by a build step"

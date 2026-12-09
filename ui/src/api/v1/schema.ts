@@ -8446,6 +8446,8 @@ export interface components {
         StepOutputValue: {
             name: string;
             value: string;
+            /** @description True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation. */
+            link?: boolean;
             /** @description True when the value was cut. */
             truncated: boolean;
             /** @description Size of the value in bytes before the cut. */
@@ -9284,6 +9286,11 @@ export interface components {
              * @enum {string}
              */
             type?: StepOutputDeclarationType;
+            /**
+             * @description Optional presentation hint for string value outputs only, not JSON or path outputs.
+             * @enum {string}
+             */
+            display?: StepOutputDeclarationDisplay;
             /** @description Regular-file path published atomically by a build step */
             path?: string;
         };
@@ -33265,6 +33272,9 @@ export enum AgentInteractionStatus {
 export enum StepOutputDeclarationType {
     string = "string",
     json = "json"
+}
+export enum StepOutputDeclarationDisplay {
+    link = "link"
 }
 export enum WikiPageTreeNodeResponseType {
     file = "file",

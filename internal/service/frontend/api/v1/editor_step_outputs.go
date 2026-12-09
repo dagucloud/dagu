@@ -6,11 +6,14 @@ package api
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -113,8 +116,13 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 	}
 	sort.Strings(names)
 	outputs := make([]api.StepOutputValue, 0, len(names))
+	links := linkOutputNames(node)
 	for _, name := range names {
-		outputs = append(outputs, toStepOutputValue(name, values[name]))
+		output := toStepOutputValue(name, values[name])
+		if links[name] && isLinkValue(output) {
+			output.Link = ptrOf(true)
+		}
+		outputs = append(outputs, output)
 	}
 
 	result := api.StepOutputs{
@@ -131,6 +139,55 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 		result.OutputVariable = &v
 	}
 	return result
+}
+
+// linkOutputNames names the outputs that the step declared with display: link
+// when it ran, rather than in the current DAG, and that secret masking left
+// unchanged. A step publishes its declared outputs only when it succeeds.
+func linkOutputNames(node *ir.Node) map[string]bool {
+	links := make(map[string]bool)
+	if node.Status != ir.NodeSucceeded || node.StepOutputsValue == nil {
+		return links
+	}
+	for _, declaration := range node.Step.ValueOutputs() {
+		if declaration.Display == ir.StepDeclaredOutputDisplayLink && !node.MaskedOutputs.HasPublished(declaration.Name) {
+			links[declaration.Name] = true
+		}
+	}
+	return links
+}
+
+// isLinkValue reports whether the value shown is the complete value and a URL
+// that is safe to open.
+func isLinkValue(output api.StepOutputValue) bool {
+	// Runs stored before masking was recorded per output hold masked text
+	// without a record.
+	return !output.Truncated &&
+		!strings.Contains(output.Value, masking.DefaultMaskString) &&
+		safeStepOutputURL(output.Value)
+}
+
+// safeStepOutputURL refuses values that browsers could reinterpret as URLs,
+// and credentials, before publishing a link eligibility flag to API clients.
+func safeStepOutputURL(value string) bool {
+	if strings.Contains(value, "\\") || strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return false
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.User != nil || parsed.Hostname() == "" || parsed.Opaque != "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return false
+	}
+	// net/url permits a percent escape in RawQuery without validating it.
+	// Reject malformed escapes anywhere in the original value.
+	if _, err := url.PathUnescape(value); err != nil {
+		return false
+	}
+	return true
 }
 
 // outputVariableValue returns the value that ${NAME} gives for a step with
