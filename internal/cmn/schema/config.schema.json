@@ -1662,7 +1662,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Serve the A2A endpoints. Requires public_url. Default: false.",
+          "description": "Reserved for the A2A server, which serves no endpoint yet. Requires public_url. Default: false.",
           "default": false
         },
         "max_wait": {

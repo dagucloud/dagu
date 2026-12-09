@@ -365,7 +365,8 @@ func checkTextParam(name string, dag *ir.DAG) error {
 	}
 	if slices.ContainsFunc(dag.ParamDefs, func(p ir.ParamDef) bool { return p.Name == name }) {
 		return nil
-	} // A schema-backed parameter set declares its names as properties.
+	}
+	// A schema-backed parameter set declares its names as properties.
 	var schema struct {
 		Properties map[string]json.RawMessage `json:"properties"`
 	}
