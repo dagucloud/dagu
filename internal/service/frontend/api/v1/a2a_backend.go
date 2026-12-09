@@ -174,7 +174,7 @@ func (b a2aBackend) Admit(ctx context.Context, entry a2apub.Entry, adm a2ainboun
 func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG, adm a2ainbound.Admission) error {
 	a := b.api
 	if err := launchParamsError(adm.Params); err != nil {
-		return invalidParams(err)
+		return invalidParams(ctx, err)
 	}
 	profileName, err := a.runProfileForDAG(ctx, definitionName(entry.DAG), dagWorkspaceName(dag), nil)
 	if err != nil {
@@ -182,10 +182,10 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 	}
 	slot, err := a.resolveRequestedSlot(dag, profileName, nil)
 	if err != nil {
-		return invalidParams(err)
+		return invalidParams(ctx, err)
 	}
 	if err := a.checkDates(dag, profileName, slot); err != nil {
-		return invalidParams(err)
+		return invalidParams(ctx, err)
 	}
 	err = a.enqueuePreparedDAGRunIn(ctx, a.defaultRunQueue(), dag, adm.Params, adm.RunID,
 		ir.TriggerTypeA2A, profileName, false, nil, nil, slot,
@@ -194,16 +194,16 @@ func (b a2aBackend) enqueue(ctx context.Context, entry a2apub.Entry, dag *ir.DAG
 			req.RetryDisabled = true
 			req.A2AContextID = adm.ContextID
 		})
-	return invalidParams(err)
+	return invalidParams(ctx, err)
 }
 
 // invalidParams marks a request error that the client can fix. The reason can
 // hold output of the DAG's parameter evaluators, so the client gets none of
 // it; the card's input schema says what is accepted.
-func invalidParams(err error) error {
+func invalidParams(ctx context.Context, err error) error {
 	var apiErr *Error
 	if errors.As(err, &apiErr) && apiErr.HTTPStatus == http.StatusBadRequest {
-		logger.Warn(context.Background(), "A2A message refused", tag.Error(err))
+		logger.Warn(ctx, "A2A message refused", tag.Error(err))
 		return fmt.Errorf("%w: the parameters do not match the input schema of the agent", a2ainbound.ErrInvalidParams)
 	}
 	return err

@@ -125,7 +125,7 @@ func TestDefinitionNameDropsPathAndExtension(t *testing.T) {
 }
 
 func TestInvalidParamsHidesTheReason(t *testing.T) {
-	got := invalidParams(&Error{HTTPStatus: http.StatusBadRequest, Message: "command failed: cat /srv/private/missing"})
+	got := invalidParams(t.Context(), &Error{HTTPStatus: http.StatusBadRequest, Message: "command failed: cat /srv/private/missing"})
 	assert.ErrorIs(t, got, a2ainbound.ErrInvalidParams)
 	assert.NotContains(t, got.Error(), "/srv/private")
 }
