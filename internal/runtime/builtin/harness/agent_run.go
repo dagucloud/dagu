@@ -123,9 +123,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return fmt.Errorf("agent.run: resolve the system text: %w", err)
 	}
 	// The arguments of the CLI hold no secret (Spec 091): a reference to the
-	// output of another step can carry one that the load cannot see.
+	// output of another step can carry one that the load cannot see, and a
+	// shell pattern passes as written.
 	secrets := runSecrets(ctx)
-	for _, arg := range []struct{ field, text string }{{"prompt", prompt}, {"system", system}} {
+	checked := []struct{ field, text string }{{"prompt", prompt}, {"system", system}}
+	if run.CLI != nil && run.CLI.Builtin != nil && run.CLI.Builtin.Shell != nil {
+		for _, list := range []struct {
+			field    string
+			patterns []string
+		}{{"allow", run.CLI.Builtin.Shell.Allow}, {"deny", run.CLI.Builtin.Shell.Deny}} {
+			for i, pattern := range list.patterns {
+				checked = append(checked, struct{ field, text string }{fmt.Sprintf("tools.builtin.shell.%s[%d]", list.field, i), pattern})
+			}
+		}
+	}
+	for _, arg := range checked {
 		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.Contains(arg.text, secret) }) {
 			return fmt.Errorf("agent.run: the %s holds the value of a secret of the run, which never goes in the arguments of the CLI", arg.field)
 		}
@@ -156,6 +168,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	model, _ := cfg.flags["model"].(string)
 	args := claudeInvocation{
 		prompt: prompt, model: model, effort: run.Effort, system: system,
+		tools:     run.CLI,
 		mcpConfig: mcpConfig, maxTurns: run.MaxToolIterations,
 	}.args()
 	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)

@@ -755,9 +755,7 @@ steps:
 	assert.Equal(t, []string{"git push *"}, builtin.Shell.Deny)
 }
 
-// Each rule of the tool map reports its own error. Every agent.run step is
-// refused at load, so a test that checks only for an error would pass even
-// when the loader accepted the map.
+// Each rule of the tool map reports its own error.
 func TestAgentRunToolMapErrors(t *testing.T) {
 	t.Parallel()
 
@@ -816,7 +814,8 @@ steps:
 	assert.True(t, cli.Tools[1].Params["AMOUNT"].FromAI)
 }
 
-// A step of the built-in claude loads, in the steps and in a handler. A step
+// A step of the built-in claude loads, in the steps and in a handler, also
+// with builtin tools. A step
 // with another provider, or with a key whose runtime comes later, is refused
 // with an error that names the provider or the key, in the steps and in a
 // handler. A step with other errors gets its refusals after them.
@@ -831,7 +830,13 @@ handler_on:
 steps:
   - id: review
     action: agent.run
-    with: { provider: claude, prompt: review, system: be brief, effort: high, max_tool_iterations: 3 }
+    with:
+      provider: claude
+      prompt: review
+      system: be brief
+      effort: high
+      max_tool_iterations: 3
+      tools: { builtin: { read: true, shell: { allow: ['git diff *'] } } }
 `)
 	require.NoError(t, err)
 	assert.Equal(t, "agent.run", spec.ActionName(&dag.Steps[0]))
@@ -840,7 +845,6 @@ steps:
 		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
 		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
 		{"", "provider: claude\n      dags: [{ name: lookup }]", `field 'steps.s.with.dags': key "dags" ` + agentRunNotYet},
-		{"", "provider: claude\n      tools: { builtin: { read: true } }", `field 'steps.s.with.tools': key "tools" ` + agentRunNotYet},
 		{"", "provider: claude\n      max_tool_calls: 100", `field 'steps.s.with.max_tool_calls': key "max_tool_calls" ` + agentRunNotYet},
 	} {
 		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
@@ -860,7 +864,7 @@ steps:
 	// A key refuses by its presence, also with a value that compiles to
 	// nothing.
 	for _, tc := range []struct{ with, key string }{
-		{"dags: []", "dags"}, {"skills: []", "skills"}, {"tools: {}", "tools"},
+		{"dags: []", "dags"}, {"skills: []", "skills"},
 	} {
 		_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+tc.with+" }")
 		require.ErrorContains(t, err, `field 'with.`+tc.key+`': key "`+tc.key+`" `+agentRunNotYet, tc.with)

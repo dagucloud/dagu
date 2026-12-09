@@ -7,7 +7,7 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `dags`, `tools`, `skills`, `max_tool_calls`, `mcp_servers` and
+built-in `claude`, and the keys `dags`, `skills`, `max_tool_calls`, `mcp_servers` and
 `output_schema`. A DAG with such a step does not load, so Dagu never saves, queues or runs it.
 
 The checks are:
@@ -38,17 +38,17 @@ A step with `container` is refused. An agent node in the body of a `foreach` ste
 then the refusals of the step, such as
 `key "dags" of agent.run is not supported by this version of Dagu yet`.
 
-The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with an MCP config that
-has no server, the adapter of `claude` of [Spec 093](093-model-connections.md#adapters) on the relay
-of the attempt, the text result, `tool_calls`, the stream file, and the
-[failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of `auth_required`. A
-step with no model connection fails before its CLI starts with `connection_required`. A step on a
-worker fails before its CLI starts, since an agent worker of [Spec 092](092-agent-workers.md) runs
-it.
+The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
+of `tools.builtin` and an MCP config that has no server, the adapter of `claude` of
+[Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result,
+`tool_calls`, the stream file, and the [failure kinds](#failure-kinds) with the exit codes 75 and
+77 and no retry of `auth_required`. A step with no model connection fails before its CLI starts with
+`connection_required`. A step on a worker fails before its CLI starts, since an agent worker of
+[Spec 092](092-agent-workers.md) runs it.
 
-Not implemented: the tool bridge, the mount of the skills, the typed result, the built-in tools and
-the MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
-conformance tests in `conformance/spec091_agent_node/`.
+Not implemented: the tool bridge, the mount of the skills, the typed result and the MCP gateway of
+the step; the other admission errors of Spec 093; the UI contract; and the conformance tests in
+`conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
