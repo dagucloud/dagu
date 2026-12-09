@@ -27,7 +27,6 @@ import { ConfigContext } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { PeekContext, type PeekController } from '@/features/peek/PeekContext';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { WorkspaceKind } from '@/lib/workspace';
 import DAGTable from '../DAGTable';
 import { preloadStaticCatalogs } from '@/test/catalogs';
 
@@ -181,7 +180,6 @@ function renderTable(
           value={
             {
               selectedRemoteNode: options.remoteNode ?? 'local',
-              workspaceSelection: { kind: WorkspaceKind.all },
             } as never
           }
         >
@@ -754,7 +752,6 @@ describe('DAGTable', () => {
       screen.getAllByText('Create your first workflow to get started.').length
     ).toBeGreaterThan(0);
     expect(screen.queryByText('No workflows found')).not.toBeInTheDocument();
-    // All workspaces, the default selection, still allows creating one.
     expect(
       screen.getAllByRole('button', { name: 'Create new DAG' }).length
     ).toBeGreaterThan(0);

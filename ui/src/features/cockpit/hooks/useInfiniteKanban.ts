@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 
@@ -20,20 +20,11 @@ function getInitialDates(tzOffsetInSec: number | undefined): string[] {
   return [toDateStr(now), toDateStr(now.subtract(1, 'day'))];
 }
 
-export function useInfiniteKanban(selectedWorkspace: string) {
+export function useInfiniteKanban() {
   const { tzOffsetInSec } = useConfig();
   const [loadedDates, setLoadedDates] = useState<string[]>(() =>
     getInitialDates(tzOffsetInSec)
   );
-  const prevWorkspaceRef = useRef(selectedWorkspace);
-
-  // Reset when workspace changes
-  useEffect(() => {
-    if (prevWorkspaceRef.current !== selectedWorkspace) {
-      prevWorkspaceRef.current = selectedWorkspace;
-      setLoadedDates(getInitialDates(tzOffsetInSec));
-    }
-  }, [selectedWorkspace, tzOffsetInSec]);
 
   const todayStr = useMemo(
     () => toDateStr(adjustTz(dayjs(), tzOffsetInSec)),

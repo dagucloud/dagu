@@ -7,7 +7,6 @@ import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import { components, Status } from '@/api/v1/schema';
 import { usePaginatedDAGRuns } from '@/features/dag-runs/hooks/dagRunPagination';
-import { workspaceSelectionQuery } from '@/lib/workspace';
 
 type DAGRunSummary = components['schemas']['DAGRunSummary'];
 
@@ -17,13 +16,8 @@ const WAITING_PAGE_LIMIT = 20;
 const DONE_PAGE_LIMIT = 10;
 const FAILED_PAGE_LIMIT = 10;
 
-/**
- * Explicit filters for a saved view. When provided, they override the global
- * AppBar workspace selection and add label/name filters. An empty (or absent)
- * workspace means all workspaces.
- */
+/** Explicit filters for a saved view: its label and name filters. */
 export type KanbanFilters = {
-  workspace?: string;
   labels?: string[];
   name?: string;
 };
@@ -126,8 +120,7 @@ function useKanbanBucket(
  * and the N-day bucket board of saved views.
  *
  * When `filters` is provided the query is driven by those explicit filters
- * (saved views). When omitted, it falls back to the global AppBar workspace
- * selection (Cockpit).
+ * (saved views). When omitted, it reads every run (Cockpit).
  */
 export function useRangeKanbanData(
   fromDate: number,
@@ -142,43 +135,24 @@ export function useRangeKanbanData(
   // Derive primitive filter values so the memoized query keeps a stable
   // identity across renders even when the caller passes a fresh filters object.
   const hasFilters = filters != null;
-  const filterWorkspace = filters?.workspace ?? '';
   const labelsParam =
     filters?.labels && filters.labels.length > 0
       ? filters.labels.join(',')
       : '';
   const nameParam = filters?.name ?? '';
 
-  const workspaceQuery = useMemo(() => {
-    if (hasFilters) {
-      return filterWorkspace
-        ? { workspace: filterWorkspace }
-        : { workspace: 'all' };
-    }
-    return workspaceSelectionQuery(appBarContext.workspaceSelection);
-  }, [hasFilters, filterWorkspace, appBarContext.workspaceSelection]);
-
   const baseQuery = useMemo(
     () => ({
       remoteNode,
       fromDate,
       toDate,
-      ...workspaceQuery,
       ...(labelsParam ? { labels: labelsParam } : {}),
       ...(nameParam ? { name: nameParam } : {}),
       // A service DAG restarts without end, so the Cockpit boards leave its runs
       // out and its cards show it instead. A saved view has no such cards.
       ...(hasFilters ? {} : { excludeServiceDAGRuns: true }),
     }),
-    [
-      fromDate,
-      remoteNode,
-      toDate,
-      workspaceQuery,
-      labelsParam,
-      nameParam,
-      hasFilters,
-    ]
+    [fromDate, remoteNode, toDate, labelsParam, nameParam, hasFilters]
   );
 
   const queued = useKanbanBucket(

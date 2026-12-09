@@ -4,7 +4,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import CreateDAGButton from '../CreateDAGButton';
 
 const { postMock } = vi.hoisted(() => ({
@@ -31,12 +30,6 @@ function renderButton() {
         setRemoteNodes: vi.fn(),
         selectedRemoteNode: 'local',
         selectRemoteNode: vi.fn(),
-        workspaces: [{ id: 'workspace-1', name: 'ops' }],
-        workspaceSelection: {
-          kind: WorkspaceKind.workspace,
-          workspace: 'ops',
-        },
-        selectWorkspace: vi.fn(),
       }}
     >
       <CreateDAGButton />
@@ -49,7 +42,7 @@ describe('CreateDAGButton', () => {
     postMock.mockReset();
   });
 
-  it('creates new DAGs with the selected workspace label', async () => {
+  it('creates a DAG with the name it is given', async () => {
     postMock.mockResolvedValueOnce({
       error: { message: 'stop before redirect' },
     });
@@ -70,10 +63,7 @@ describe('CreateDAGButton', () => {
           remoteNode: 'local',
         },
       },
-      body: {
-        name: 'header-new-dag',
-        spec: expect.stringContaining('workspace=ops'),
-      },
+      body: { name: 'header-new-dag' },
     });
   });
 

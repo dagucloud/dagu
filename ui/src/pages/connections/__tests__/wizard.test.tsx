@@ -182,7 +182,6 @@ function renderPage() {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >

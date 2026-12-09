@@ -16,7 +16,7 @@ import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import {
   useCanManageViews,
-  useCanWriteForWorkspace,
+  useCanWrite,
   useWorkspaceWriteCheck,
 } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
@@ -34,10 +34,7 @@ import {
   type WorkflowFilterSet,
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
-import {
-  viewMatchesScope,
-  viewScopeForSelection,
-} from '../../features/views/viewScope';
+import { VIEW_SCOPE, viewMatchesScope } from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
@@ -49,11 +46,7 @@ import {
   sseFallbackOptions,
   useSSECacheSync,
 } from '../../hooks/useSSECacheSync';
-import {
-  withoutWorkspaceLabels,
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '../../lib/workspace';
+import { withoutWorkspaceLabels } from '../../lib/workspace';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -276,24 +269,11 @@ function DAGsContent() {
   const client = useClient();
   const { showError } = useErrorModal();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
-  const workspaceKey = workspaceSelectionKey(workspaceSelection);
-  const searchStateScope = JSON.stringify({
-    remoteNode,
-    workspace: workspaceKey,
-  });
+  const searchStateScope = JSON.stringify({ remoteNode });
   const { preferences } = useUserPreferences();
-  const workflowViewScope = React.useMemo(
-    () => viewScopeForSelection(workspaceSelection),
-    [workspaceSelection]
-  );
-  const canManageWorkflowViews = useCanManageViews(workflowViewScope.workspace);
+  const canManageWorkflowViews = useCanManageViews();
   // Saved views are kept for the whole server; workflows, per project.
-  const canDeleteDAGs = useCanWriteForWorkspace(workflowViewScope.workspace);
+  const canDeleteDAGs = useCanWrite();
   const canWriteWorkspace = useWorkspaceWriteCheck();
   // The server authorizes a pin or an edit against the workflow's own
   // workspace.
@@ -311,10 +291,8 @@ function DAGsContent() {
   } = useViews(ViewSpecType.workflow);
   const scopedWorkflowViews = React.useMemo(
     () =>
-      sharedWorkflowViews.filter((view) =>
-        viewMatchesScope(view, workflowViewScope)
-      ),
-    [sharedWorkflowViews, workflowViewScope]
+      sharedWorkflowViews.filter((view) => viewMatchesScope(view, VIEW_SCOPE)),
+    [sharedWorkflowViews]
   );
   const workflowViews = React.useMemo(
     () => scopedWorkflowViews.map(workflowFilterViewFromView),
@@ -617,9 +595,8 @@ function DAGsContent() {
       active: requestFilters.activeOnly || undefined,
       sort: workflowSortFieldQuery(requestFilters.sortField),
       order: workflowSortOrderQuery(requestFilters.sortOrder),
-      ...workspaceQuery,
     }),
-    [remoteNode, preferences.pageLimit, requestFilters, workspaceQuery]
+    [remoteNode, preferences.pageLimit, requestFilters]
   );
   const queryKey = React.useMemo(
     () => getDAGListQueryKey(queryParams),
@@ -693,8 +670,8 @@ function DAGsContent() {
     ): ViewSpec => ({
       name,
       type: ViewSpecType.workflow,
-      workspace: workflowViewScope.workspace,
-      workspaceScope: workflowViewScope.workspaceScope,
+      workspace: VIEW_SCOPE.workspace,
+      workspaceScope: VIEW_SCOPE.workspaceScope,
       labels: [...filters.searchLabels],
       dagName: filters.searchText,
       activeOnly: filters.activeOnly,
@@ -704,7 +681,7 @@ function DAGsContent() {
       sortOrder: normalizeWorkflowSortOrder(filters.sortOrder),
       isDefault,
     }),
-    [workflowViewScope]
+    []
   );
 
   const refreshFn = React.useCallback(() => {

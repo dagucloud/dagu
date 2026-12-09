@@ -9,18 +9,13 @@ import { I18nText } from '@/i18n/I18nText';
 type DAGRunSummary = components['schemas']['DAGRunSummary'];
 
 interface Props {
-  selectedWorkspace: string;
-  workspaceKey?: string;
   suspendLoadMore?: boolean;
 }
 
 export function DateKanbanList({
-  selectedWorkspace,
-  workspaceKey = selectedWorkspace,
   suspendLoadMore = false,
 }: Props): React.ReactElement {
-  const { loadedDates, todayStr, hasMore, loadNextDate } =
-    useInfiniteKanban(workspaceKey);
+  const { loadedDates, todayStr, hasMore, loadNextDate } = useInfiniteKanban();
   const peekOrOpen = usePeekOrOpen();
   const [artifactRun, setArtifactRun] = useState<DAGRunSummary | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -60,9 +55,6 @@ export function DateKanbanList({
   }, [hasMore, loadNextDate, suspendLoadMore]);
 
   const dateCount = loadedDates.length;
-  useEffect(() => {
-    awaitingSentinelExitRef.current = false;
-  }, [workspaceKey]);
 
   useEffect(() => {
     const root = containerRef.current;

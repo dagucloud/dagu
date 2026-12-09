@@ -23,8 +23,9 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
+import { workspaceNameFromLabels } from '@/lib/workspace';
 import { Plus } from 'lucide-react';
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ConnectionStatusBadge,
@@ -35,7 +36,6 @@ import {
   SignInEnds,
   connectionPath,
   useConnectionAccess,
-  workspaceForSelection,
 } from './shared';
 import { NewConnectionDialog } from './NewConnectionDialog';
 
@@ -43,7 +43,7 @@ const COLUMN_COUNT = 4;
 
 /**
  * Lists the connections of one workspace with their provider, account, and
- * status. The workspace comes from the address, else the app bar.
+ * status. The workspace comes from the address, else it is the global one.
  */
 export default function ConnectionsPage(): React.ReactElement {
   const appBarContext = useContext(AppBarContext);
@@ -61,15 +61,25 @@ export default function ConnectionsPage(): React.ReactElement {
 }
 
 function ConnectionList(): React.ReactElement {
-  const appBarContext = useContext(AppBarContext);
   const { t, ts } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
-  const workspace =
-    searchParams.get('workspace') ||
-    workspaceForSelection(appBarContext.workspaceSelection);
+  const workspace = searchParams.get('workspace') || GLOBAL_WORKSPACE;
   const { data, error, isLoading, mutate } = useQuery('/connections', {
     params: { query: { workspace, remoteNode: LOCAL_NODE } },
   });
+  // The workspaces that DAGs name by label, and the one of the address.
+  const { data: labelsData } = useQuery('/dags/labels', {
+    params: { query: { remoteNode: LOCAL_NODE } },
+  });
+  const workspaces = useMemo(() => {
+    const names = new Set<string>();
+    for (const label of labelsData?.labels ?? []) {
+      const name = workspaceNameFromLabels([label]);
+      if (name) names.add(name);
+    }
+    if (workspace !== GLOBAL_WORKSPACE) names.add(workspace);
+    return [...names].sort();
+  }, [labelsData?.labels, workspace]);
   const connections = data?.connections ?? [];
   const { canManage } = useConnectionAccess(workspace);
   const [adding, setAdding] = useState(false);
@@ -111,9 +121,9 @@ function ConnectionList(): React.ReactElement {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={GLOBAL_WORKSPACE}>{ts('Global')}</SelectItem>
-              {(appBarContext.workspaces ?? []).map((item) => (
-                <SelectItem key={item.id} value={item.name}>
-                  {item.name}
+              {workspaces.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name}
                 </SelectItem>
               ))}
             </SelectContent>

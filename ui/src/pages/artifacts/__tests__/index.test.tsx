@@ -17,7 +17,6 @@ import type { ArtifactListItem } from '@/features/artifacts/hooks/artifactListPa
 import type { View } from '@/hooks/useViews';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import Artifacts from '..';
 import { useClient } from '@/hooks/api';
 import { ArtifactFilePreview } from '@/features/dags/components/artifacts/ArtifactFilePreview';
@@ -195,7 +194,6 @@ function renderPage(
             {
               setTitle,
               selectedRemoteNode,
-              workspaceSelection: { kind: WorkspaceKind.all },
             } as never
           }
         >
@@ -228,12 +226,11 @@ describe('Artifacts page', () => {
     expect(setTitle).toHaveBeenCalledWith('Artifacts');
   });
 
-  it('passes the workspace and remote node in the query', () => {
+  it('passes the remote node in the query', () => {
     renderPage();
 
     const query = lastQuery();
     expect(query.remoteNode).toBe('local');
-    expect(query.workspace).toBe(WorkspaceKind.all);
     expect(query.limit).toBe(100);
   });
 

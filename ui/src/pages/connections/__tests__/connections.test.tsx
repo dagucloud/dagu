@@ -132,7 +132,6 @@ function renderAt(path: string) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
@@ -291,6 +290,23 @@ describe('ConnectionsPage', () => {
     ).toHaveClass('text-warning');
     expect(within(await row('broken')).queryByText(/Sign-in/)).toBeNull();
     expect(within(await row('lasting')).queryByText(/Sign-in/)).toBeNull();
+  });
+
+  it('offers the workspaces that DAG labels name', async () => {
+    mocks.routes['GET /connections'] = () => ({ connections: [] });
+    mocks.routes['GET /dags/labels'] = () => ({
+      labels: ['team=data', 'workspace=ops', 'workspace=data'],
+      errors: [],
+    });
+    const user = userEvent.setup();
+
+    renderAt('/connections?workspace=sales');
+
+    await user.click(screen.getByRole('combobox', { name: 'Workspace' }));
+    await screen.findByRole('option', { name: 'ops' });
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent)
+    ).toEqual(['Global', 'data', 'ops', 'sales']);
   });
 });
 

@@ -17,7 +17,6 @@ const testConfig: Config = {
   version: 'test',
   maxDashboardPageLimit: 100,
   remoteNodes: 'local',
-  initialWorkspaces: [],
   authMode: 'none',
   setupRequired: false,
   oidcEnabled: false,
@@ -84,7 +83,7 @@ describe('useInfiniteKanban', () => {
   });
 
   it('starts with today and yesterday, then appends one older day at a time', () => {
-    const { result } = renderHook(() => useInfiniteKanban('ops'), { wrapper });
+    const { result } = renderHook(() => useInfiniteKanban(), { wrapper });
 
     expect(result.current.loadedDates).toEqual(['2026-03-21', '2026-03-20']);
 

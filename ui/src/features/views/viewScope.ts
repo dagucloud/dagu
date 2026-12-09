@@ -2,35 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ViewWorkspaceScope } from '@/api/v1/schema';
-import {
-  sanitizeWorkspaceSelection,
-  WorkspaceKind,
-  type WorkspaceSelection,
-} from '@/lib/workspace';
 
 export type ViewScope = {
   workspace: string;
   workspaceScope: ViewWorkspaceScope;
 };
 
-export function viewScopeForSelection(
-  selection?: Partial<WorkspaceSelection> | null
-): ViewScope {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace) {
-    return {
-      workspace: sanitized.workspace ?? '',
-      workspaceScope: ViewWorkspaceScope.workspace,
-    };
-  }
-  return {
-    workspace: '',
-    workspaceScope:
-      sanitized.kind === WorkspaceKind.default
-        ? ViewWorkspaceScope.default
-        : ViewWorkspaceScope.all,
-  };
-}
+/** The scope of the views that pages list and save. */
+export const VIEW_SCOPE: ViewScope = {
+  workspace: '',
+  workspaceScope: ViewWorkspaceScope.all,
+};
 
 export function viewMatchesScope(
   view: { workspace?: string; workspaceScope?: ViewWorkspaceScope },

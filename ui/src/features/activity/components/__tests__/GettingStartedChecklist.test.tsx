@@ -5,7 +5,6 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import type { GettingStartedStep } from '../../hooks/useGettingStarted';
 import { GettingStartedChecklist } from '../GettingStartedChecklist';
 
@@ -26,14 +25,7 @@ function renderChecklist(
 ) {
   render(
     <MemoryRouter>
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: WorkspaceKind.all },
-          } as never
-        }
-      >
+      <AppBarContext.Provider value={{ selectedRemoteNode: 'local' } as never}>
         <GettingStartedChecklist steps={steps} onDismiss={onDismiss} />
       </AppBarContext.Provider>
     </MemoryRouter>

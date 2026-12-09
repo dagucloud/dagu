@@ -19,8 +19,6 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
-import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
-import type { WorkspaceSelection } from '@/lib/workspace';
 import {
   effectiveWorkspaceRole,
   normalizeAccess,
@@ -70,14 +68,6 @@ const STATUS_BADGES: Record<
   },
   [ConnectionStatus.broken]: { label: 'Broken', variant: 'error' },
 };
-
-export function workspaceForSelection(selection?: WorkspaceSelection): string {
-  const sanitized = sanitizeWorkspaceSelection(selection);
-  if (sanitized.kind === WorkspaceKind.workspace && sanitized.workspace) {
-    return sanitized.workspace;
-  }
-  return GLOBAL_WORKSPACE;
-}
 
 export function connectionsPath(workspace: string): string {
   return `/connections?workspace=${encodeURIComponent(workspace)}`;

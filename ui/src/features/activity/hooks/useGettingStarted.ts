@@ -14,11 +14,10 @@ import { useQuery } from '@/hooks/api';
 import { useLicenseState } from '@/hooks/useLicense';
 import { useStoredValue } from '@/hooks/useStoredValue';
 import { isLicenseManagedByEnv } from '@/lib/license';
-import { WorkspaceKind } from '@/lib/workspace';
 import {
+  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   useConnectionAccess,
-  workspaceForSelection,
 } from '@/pages/connections/shared';
 import {
   DAG_SAMPLE_SIZE,
@@ -61,13 +60,13 @@ const FIRST_CALL_REFRESH_MS = 10_000;
  * pending; when a request fails it is hidden and nothing is remembered.
  */
 export function useGettingStarted(): GettingStarted {
-  const { selectedRemoteNode, workspaceSelection } = useContext(AppBarContext);
+  const { selectedRemoteNode } = useContext(AppBarContext);
   const remoteNode = selectedRemoteNode || 'local';
   const { authMode, connectionsEnabled } = useConfig();
   // Connections are kept on each server, so the step counts only the local
-  // server's, in the app bar's workspace, where a manager creates them. It
-  // shows only while the experimental connections are on.
-  const connectionWorkspace = workspaceForSelection(workspaceSelection);
+  // server's, in the global workspace, which serves DAGs without a workspace
+  // label. It shows only while the experimental connections are on.
+  const connectionWorkspace = GLOBAL_WORKSPACE;
   const { canManage: canManageConnections } =
     useConnectionAccess(connectionWorkspace);
   const hasAccountStep =
@@ -99,7 +98,6 @@ export function useGettingStarted(): GettingStarted {
             query: {
               perPage: DAG_SAMPLE_SIZE,
               remoteNode,
-              workspace: WorkspaceKind.all,
             },
           },
         }
@@ -116,7 +114,6 @@ export function useGettingStarted(): GettingStarted {
               active: true,
               perPage: 1,
               remoteNode,
-              workspace: WorkspaceKind.all,
             },
           },
         }
@@ -148,7 +145,6 @@ export function useGettingStarted(): GettingStarted {
   );
   // The navigation badge's read, shared by key and kept current by its
   // stream, so this step reads the cache and fetches only when it is empty.
-  // It names every workspace, so a workspace switch sends no request.
   const { data: attention, error: attentionError } = useQuery(
     '/connection-attention',
     active && hasAccountStep

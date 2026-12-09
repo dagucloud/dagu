@@ -241,7 +241,7 @@ describe('useGettingStarted', () => {
 
     expect(requests()).toContainEqual([
       '/dags',
-      { active: true, perPage: 1, remoteNode: 'local', workspace: 'all' },
+      { active: true, perPage: 1, remoteNode: 'local' },
     ]);
     expect(result.current).toMatchObject({
       steps: [{}, { done: true }, { id: 'schedule', done: false }, {}, {}],
