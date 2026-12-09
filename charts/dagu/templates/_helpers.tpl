@@ -44,17 +44,16 @@
 
 {{- /*
 The project access keys of an OIDC or proxy role mapping. Each key renders
-only when set, so Dagu's defaults apply otherwise. workspaceMappings renders
-beside the default access that charts before 2.1.0 gave it, v2Default, unless
-another default access is set, since Dagu needs one beside the mappings.
+only when set, so Dagu's defaults apply otherwise. defaultProjectAccess wins
+over defaultWorkspaceAccess, which helm upgrade --reuse-values carries over
+from an older chart's defaults. workspaceMappings renders beside the default
+access that charts before 2.1.0 gave it, v2Default, unless another default
+access is set, since Dagu needs one beside the mappings.
 */ -}}
 {{- define "dagu.projectAccess" -}}
 {{- $rm := .roleMapping -}}
 {{- if and $rm.projectMappings $rm.workspaceMappings }}
 {{- fail (printf "%s: set projectMappings or workspaceMappings, not both" .path) }}
-{{- end }}
-{{- if and $rm.defaultProjectAccess $rm.defaultWorkspaceAccess }}
-{{- fail (printf "%s: set defaultProjectAccess or defaultWorkspaceAccess, not both" .path) }}
 {{- end }}
 {{- with $rm.projectMappings }}
 project_mappings:
@@ -67,7 +66,7 @@ default_project_access: {{ . | quote }}
 workspace_mappings:
 {{- toYaml . | nindent 2 }}
 {{- end }}
-{{- if or $rm.defaultWorkspaceAccess (and $rm.workspaceMappings (not $rm.defaultProjectAccess)) }}
+{{- if and (not $rm.defaultProjectAccess) (or $rm.defaultWorkspaceAccess $rm.workspaceMappings) }}
 default_workspace_access: {{ default .v2Default $rm.defaultWorkspaceAccess | quote }}
 {{- end }}
 {{- end }}

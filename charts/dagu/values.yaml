@@ -62,9 +62,9 @@ config:
   envPassthrough: []
   envPassthroughPrefixes: []
   # DAG directories of the projects other than the default one, rendered
-  # as paths.projects_dir. Keep it on the volume and apart from
-  # /data/projects, which holds every project's state: Dagu 3.0 refuses
-  # to start when the two overlap.
+  # as paths.projects_dir. Keep it on the volume and apart from the
+  # directories that hold state, such as /data/projects and /data/logs:
+  # Dagu 3.0 refuses to start when they overlap.
   projectsDir: /data/dag-projects
 
 # Extra container environment variables applied to all Dagu deployments.
@@ -251,9 +251,10 @@ auth:
       # gets in each project. Required with projectMappings; empty uses
       # Dagu's default, "all".
       defaultProjectAccess: ""
-      # Dagu 2.x keys, read as projectMappings and defaultProjectAccess until
-      # Dagu 3.1 with a startup warning that says how to convert them. Set
-      # each or its project key, not both.
+      # The keys Dagu 2.x reads. Dagu 3.0 reads them as projectMappings and
+      # defaultProjectAccess until 3.1, with a startup warning that says how
+      # to convert them. Set projectMappings or workspaceMappings, not both;
+      # defaultProjectAccess wins over defaultWorkspaceAccess.
       workspaceMappings: {}
       defaultWorkspaceAccess: ""
       roleAttributePath: ""
@@ -281,9 +282,10 @@ auth:
       # "all" or "none": what a user that no projectMappings group matches
       # gets in each project. Empty uses Dagu's default.
       defaultProjectAccess: ""
-      # Dagu 2.x keys, read as projectMappings and defaultProjectAccess until
-      # Dagu 3.1 with a startup warning that says how to convert them. Set
-      # each or its project key, not both.
+      # The keys Dagu 2.x reads. Dagu 3.0 reads them as projectMappings and
+      # defaultProjectAccess until 3.1, with a startup warning that says how
+      # to convert them. Set projectMappings or workspaceMappings, not both;
+      # defaultProjectAccess wins over defaultWorkspaceAccess.
       workspaceMappings: {}
       defaultWorkspaceAccess: ""
 
