@@ -45,7 +45,7 @@ func TestResolveSecretReferenceNeedsLeaseCertificate(t *testing.T) {
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "payments", Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
+		Ref: "prod/my-secret", ProviderType: secretpkg.ProviderDaguManaged, CreatedBy: "test",
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(ctx, sec, &secretpkg.WriteValueInput{Value: "secret-value", CreatedBy: "test", CreatedAt: now}))
