@@ -72,19 +72,6 @@ func TestDesktopCLIDoesNotMigrate(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
 }
 
-// dagu config reads no state, so it neither migrates nor refuses state
-// that needs a migration.
-func TestConfigDoesNotMigrate(t *testing.T) {
-	t.Parallel()
-	cfg := v2StopperConfig(t)
-	cfg.Desktop = &config.DesktopMode{}
-
-	err := migrateState(context.Background(), "config", commandScopeLocalOnly, cfg, migrationServer{})
-
-	require.NoError(t, err)
-	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "migration"))
-}
-
 func v2StopperConfig(t *testing.T) *config.Config {
 	t.Helper()
 	data := filepath.Join(t.TempDir(), "data")

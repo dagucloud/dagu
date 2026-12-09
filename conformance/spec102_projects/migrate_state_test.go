@@ -58,6 +58,22 @@ func TestFirstStartMovesDefaultProjectState(t *testing.T) {
 	}
 }
 
+// TestConfigLeavesStateAlone proves Spec 102 "First Start": a command that
+// reads no state neither migrates nor creates a project's state, so the
+// first start that migrates finds nothing in its way.
+func TestConfigLeavesStateAlone(t *testing.T) {
+	t.Parallel()
+
+	home := filepath.Join(t.TempDir(), "dagu")
+	dagu := harness.NewRunner(t)
+	dagu.RunWithEnv([]string{"DAGU_HOME=" + home}, "config").ExpectExitCode(0)
+	dagu.RunWithEnv([]string{"DAGU_HOME=" + home}, "context", "list").ExpectExitCode(0)
+
+	for _, dir := range []string{"migration", "projects"} {
+		require.NoDirExists(t, filepath.Join(home, "data", dir))
+	}
+}
+
 func writeDAGFile(t *testing.T, path, content string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))

@@ -321,6 +321,24 @@ func NewContext(cmd *cobra.Command, flags []commandLineFlag) (*Context, error) {
 			Scope:               scope,
 		}, nil
 	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a project's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
+			Scope:               scope,
+		}, nil
+	}
 	// A run that the desktop service launched reaches its coordinator, and
 	// the desktop CLI the one its private discovery record names.
 	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
