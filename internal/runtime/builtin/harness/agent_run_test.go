@@ -228,7 +228,8 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	assert.Equal(t, "tool call refused: the attempt reached the limit of 1 tool calls", result.Content[0].(*mcpsdk.TextContent).Text)
 	_ = session.Close()
 
-	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
+	run.finish(t, `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"connected"}]}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, map[string]any{"tool_calls": []string{"lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
@@ -251,6 +252,83 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	listener, err := net.Listen("tcp", address)
 	require.NoError(t, err, "no listener of the bridge remains on its port")
 	_ = listener.Close()
+}
+
+// newBridgeAgentRun prepares an agent.run step of the fake claude with the
+// DAG tool lookup.
+func newBridgeAgentRun(t *testing.T) *cliRun {
+	t.Helper()
+	return newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}},
+	}, nil, runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+}
+
+// A CLI whose event system/init does not give the server dagu the status
+// connected fails the attempt with bridge_unavailable. Reported at its start,
+// the CLI is stopped there: the fake never exits on its own. The MCP config
+// and the listener of the bridge end with the attempt, and the record keeps
+// the catalog. A failure of the kind auth_required keeps its kind (Spec 091,
+// "Check at start").
+func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// init is printed when the CLI starts, and stream when it exits.
+		init, stream string
+		kind         executor.AgentFailureKind
+		reason       string
+		exitCode     int
+	}{
+		"failed at start": {
+			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"failed"}]}` + "\n",
+			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+		},
+		"absent from a successful attempt": {
+			stream: `{"type":"system","subtype":"init","mcp_servers":[]}
+{"type":"result","subtype":"success","is_error":false,"result":"done"}`,
+			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+		},
+		"auth_required keeps its kind": {
+			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"pending"}]}
+{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`,
+			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newBridgeAgentRun(t)
+			var err error
+			if tc.init != "" {
+				// The step returns only once Dagu stopped the CLI.
+				require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"), []byte(tc.init), 0o600))
+				err = run.exec.Run(run.ctx)
+			} else {
+				_, done := run.start(t, run.ctx)
+				run.finish(t, tc.stream, "1")
+				err = <-done
+			}
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.kind, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Equal(t, tc.exitCode, run.exec.(executor.ExitCoder).ExitCode())
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended "+string(tc.kind)+"\n")
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
+			assert.Len(t, run.exec.(executor.ToolDefinitionProvider).GetToolDefinitions(), 1)
+			args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+			assert.NoFileExists(t, args[slices.Index(args, "--mcp-config")+1], "the MCP config ends with the attempt")
+			var config struct {
+				MCPServers map[string]struct {
+					URL string `json:"url"`
+				} `json:"mcpServers"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
+			address := strings.TrimSuffix(strings.TrimPrefix(config.MCPServers["dagu"].URL, "http://"), "/mcp")
+			listener, err := net.Listen("tcp", address)
+			require.NoError(t, err, "no listener of the bridge remains on its port")
+			_ = listener.Close()
+		})
+	}
 }
 
 // The CLI takes at most 64 characters for mcp__dagu__<name>, so a tool name of

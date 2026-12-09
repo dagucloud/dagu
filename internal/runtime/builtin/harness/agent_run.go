@@ -254,14 +254,23 @@ func (a *agentHarness) run(ctx context.Context) error {
 		tools: run.CLI, bridgeRules: bridgeAllowRules(bridge),
 		mcpConfig: mcpConfig, agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	}.args()
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, conn)
+	stream := &claudeStream{}
+	// A CLI that did not reach the bridge stops when it reports so in its
+	// event system/init (Spec 091, "Check at start").
+	var unreached chan struct{}
+	if bridge != nil {
+		unreached = make(chan struct{})
+		stream.onInit = func() {
+			if !stream.bridgeConnected {
+				close(unreached)
+			}
+		}
+	}
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, stream, unreached, conn)
 	if err != nil {
 		return err
 	}
-	stream, err := parseStream(spool)
-	if err != nil {
-		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
-	}
+	stream.Flush()
 	saveErr := saveStream(ctx, a.stdoutLog, spool, masker)
 
 	if ctx.Err() != nil || a.isStopRequested() {
@@ -269,7 +278,8 @@ func (a *agentHarness) run(ctx context.Context) error {
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
 	outcome := classifyClaude(exitCode, stream)
-	if outcome.kind == executor.AgentKindOK {
+	bridgeFailed := bridge != nil && stream.initSeen && !stream.bridgeConnected
+	if outcome.kind == executor.AgentKindOK && !bridgeFailed {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
@@ -291,14 +301,22 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return nil
 	}
 
+	// A bridge that the CLI did not reach fails the attempt with
+	// bridge_unavailable; a failure of the kind auth_required or
+	// rate_limited keeps its kind (Spec 091, "Check at start").
+	kind, reason, detail := outcome.kind, outcome.reason, outcome.detail
+	if bridgeFailed && !keepsAgentKind(kind) {
+		kind, reason, detail = executor.AgentKindError, reasonBridgeUnavailable, "the CLI did not report the tool bridge as connected"
+	}
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request. Its kind and reason replace those of the CLI
 	// (Spec 094, "Failure Reasons"). The stderr of the CLI stays in the step
 	// log, which masks it.
-	cause := conn.failed(errors.Join(errors.New(outcome.detail), saveErr))
-	kind, reason := outcome.kind, outcome.reason
+	cause := conn.failed(errors.Join(errors.New(detail), saveErr))
 	if failure, ok := errors.AsType[*aigateway.Failure](conn.relay.Failure()); ok {
-		kind, reason = executor.AgentFailureKind(failure.Reason.Kind()), string(failure.Reason)
+		if failureKind := executor.AgentFailureKind(failure.Reason.Kind()); !bridgeFailed || keepsAgentKind(failureKind) {
+			kind, reason = failureKind, string(failure.Reason)
+		}
 	}
 	return a.endAttempt(conn, executor.NewAgentError(kind, exitCode, reason, cause))
 }
@@ -384,6 +402,12 @@ func runSecrets(ctx context.Context) []string {
 	return values
 }
 
+// keepsAgentKind reports whether a failure of kind keeps its kind when the
+// CLI did not reach the tool bridge.
+func keepsAgentKind(kind executor.AgentFailureKind) bool {
+	return kind == executor.AgentKindAuthRequired || kind == executor.AgentKindRateLimited
+}
+
 // endAttempt writes the line of a failed attempt to the step log, and
 // returns failure.
 func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.AgentError) error {
@@ -392,10 +416,11 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 }
 
 // runCLI runs claude with args on the relay of conn, with its stdout in
-// spool, and keeps the tail of its stderr in stderrTail. It returns the
-// exit code and the error of the process, or err when the CLI did not
-// start. The step's timeout or cancel stops the CLI with the exit code 124.
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, conn *modelConnection) (exitCode int, waitErr, err error) {
+// stream and spool, and keeps the tail of its stderr in stderrTail. It
+// returns the exit code and the error of the process, or err when the CLI
+// did not start. The step's timeout or cancel stops the CLI with the exit
+// code 124, and the close of unreached stops it at once.
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, stream *claudeStream, unreached <-chan struct{}, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -410,6 +435,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		a.mu.Unlock()
 		return 0, nil, err
 	}
+	cmd.Stdout = io.MultiWriter(stream, spool)
 	cmd.Env = conn.environ(cmd.Env)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
@@ -433,27 +459,20 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- process.Wait() }()
-	select {
-	case <-ctx.Done():
-		_ = a.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
-		<-waitDone
-		return 124, ctx.Err(), nil
-	case waitErr := <-waitDone:
-		return exitCodeFromError(waitErr), waitErr, nil
+	for {
+		select {
+		case <-ctx.Done():
+			_ = a.stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination(), Reason: cmdutil.StopReasonTimeout})
+			<-waitDone
+			return 124, ctx.Err(), nil
+		case <-unreached:
+			// Not a stop of the step: the attempt reports the bridge.
+			unreached = nil
+			_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
+		case waitErr := <-waitDone:
+			return exitCodeFromError(waitErr), waitErr, nil
+		}
 	}
-}
-
-// parseStream reads the stream of the CLI from spool.
-func parseStream(spool *os.File) (*claudeStream, error) {
-	if _, err := spool.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	stream := &claudeStream{}
-	if _, err := io.Copy(stream, spool); err != nil {
-		return nil, err
-	}
-	stream.Flush()
-	return stream, nil
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

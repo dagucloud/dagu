@@ -56,6 +56,34 @@ func TestClaudeStreamLines(t *testing.T) {
 	assert.Equal(t, "error_max_turns", stream.result.Subtype)
 }
 
+// The first event system/init tells whether the CLI reached the server dagu
+// of the tool bridge: only the status connected counts. onInit runs once,
+// also when the event spans writes, and a later event changes nothing.
+func TestClaudeStreamInit(t *testing.T) {
+	t.Parallel()
+	for servers, connected := range map[string]bool{
+		`[{"name":"dagu","status":"connected"}]`:                                      true,
+		`[{"name":"docs","status":"connected"},{"name":"dagu","status":"connected"}]`: true,
+		`[{"name":"dagu","status":"failed"}]`:                                         false,
+		`[{"name":"dagu","status":"pending"}]`:                                        false,
+		`[{"name":"dagu_gateway","status":"connected"}]`:                              false,
+		`[]`: false,
+	} {
+		calls := 0
+		stream := &claudeStream{}
+		stream.onInit = func() { calls++ }
+		line := `{"type":"system","subtype":"init","mcp_servers":` + servers + "}\n"
+		_, _ = stream.Write([]byte(line[:20]))
+		_, _ = stream.Write([]byte(line[20:]))
+		_, _ = stream.Write([]byte(`{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"` + map[bool]string{true: "failed", false: "connected"}[connected] + `"}]}` + "\n"))
+		stream.Flush()
+		assert.True(t, stream.initSeen, servers)
+		assert.Equal(t, connected, stream.bridgeConnected, servers)
+		assert.Equal(t, 1, calls, servers)
+	}
+	assert.False(t, readStream(`{"type":"result","subtype":"success","is_error":false}`).initSeen)
+}
+
 // classifyClaude follows the tables of Spec 091, "Failure kinds".
 func TestClaudeFailureKinds(t *testing.T) {
 	t.Parallel()
