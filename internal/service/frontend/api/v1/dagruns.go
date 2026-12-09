@@ -230,7 +230,7 @@ func (a *API) ExecuteDAGRunFromSpec(ctx context.Context, request api.ExecuteDAGR
 		singleton = *request.Body.Singleton
 	}
 
-	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId, spec.WithoutEval())
+	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId)
 	if err != nil {
 		return nil, err
 	}
@@ -412,11 +412,7 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 	if request.Body.Singleton != nil {
 		singleton = *request.Body.Singleton
 	}
-	queueOverride, err := validateQueueOverride(request.Body.Queue)
-	if err != nil {
-		return nil, err
-	}
-	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId, spec.WithoutEval())
+	dag, cleanup, err := a.loadInlineDAG(ctx, request.Body.Spec, request.Body.Name, dagRunId)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +456,7 @@ func (a *API) EnqueueDAGRunFromSpec(ctx context.Context, request api.EnqueueDAGR
 		params:         params,
 		dagRunID:       dagRunId,
 		nameOverride:   valueOf(request.Body.Name),
-		queueOverride:  queueOverride,
+		queueOverride:  valueOf(request.Body.Queue),
 		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		profileName:    profileName,
@@ -691,7 +687,10 @@ func (a *API) loadInlineDAG(ctx context.Context, specContent string, name *strin
 		return nil, func() {}, fmt.Errorf("failed to write spec to temp file: %w", err)
 	}
 
-	loadOpts := append(a.dagsDirLoadOptions(), extraLoadOpts...)
+	// Each caller resolves the DAG again with the run's params, which this
+	// load lacks, so the queue waits for them.
+	loadOpts := append([]spec.LoadOption{spec.DeferQueue()}, a.dagsDirLoadOptions()...)
+	loadOpts = append(loadOpts, extraLoadOpts...)
 	if name != nil && *name != "" {
 		loadOpts = append(loadOpts, spec.WithName(*name))
 	}
@@ -4011,7 +4010,6 @@ func (a *API) rescheduleDAGRun(ctx context.Context, dagName, dagRunID string, op
 			return rescheduleDAGRunResult{}, fmt.Errorf("failed to enqueue dag-run: DAG snapshot YAML is missing")
 		}
 		snapshotLoadOpts := []spec.LoadOption{
-			spec.WithoutEval(),
 			spec.WithDAGsDir(a.config.Paths.DAGsDir),
 		}
 		if len(snapshotDAG.BaseConfigData) > 0 {
@@ -5947,7 +5945,7 @@ func (a *API) loadCurrentRescheduleDAG(ctx context.Context, sourceFile, nameOver
 	}
 
 	loadOpts := []spec.LoadOption{
-		spec.WithoutEval(),
+		spec.DeferQueue(),
 		spec.WithBaseConfig(a.config.Paths.BaseConfig),
 		spec.WithBaseConfigFallback(a.baseConfigFallback...),
 		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),

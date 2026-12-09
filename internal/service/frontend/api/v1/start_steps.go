@@ -172,16 +172,13 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 	if err != nil {
 		return nil, badSelectedStepsRequest(err.Error())
 	}
+	// The check reads the queue resolved from the run's params.
 	if req.singleton {
 		if err := a.checkSingletonRunning(ctx, planned.dag); err != nil {
 			return nil, err
 		}
 	}
 
-	launchParams, err := freezeEvaluatedParams(planned.dag, req.params)
-	if err != nil {
-		return nil, err
-	}
 	_, err = a.launchSeededDAGRun(ctx, seededRun{
 		dag:          planned.dag,
 		dagRunID:     req.dagRunID,
@@ -189,7 +186,7 @@ func (a *API) startSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedS
 		reused:       planned.plan.Reused,
 		skipHandlers: skipHandlers,
 		source:       planned.source,
-		params:       launchParams,
+		params:       req.params,
 		profileName:  req.profileName,
 		labels:       req.labels,
 		noReuse:      req.noReuse,
