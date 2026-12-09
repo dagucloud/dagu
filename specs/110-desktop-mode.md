@@ -707,7 +707,9 @@ Rules:
 
 ### Health
 
-`GET <api>/health` of every server of this version adds these fields:
+On the [local socket](#local-socket), `GET <api>/health` of every server of
+this version adds these fields. Over TCP, which may face a network, health
+needs no credential, so it answers as before this spec.
 
 | Field | Value |
 | --- | --- |
@@ -881,7 +883,9 @@ open it, such as the migration of [Spec 102](102-projects.md):
 
 While it waits, it answers `GET <api>/health` on TCP and on the socket
 with `200`, and every other request with `503`, as the migration gate does
-before this spec:
+before this spec. On the socket, the answer adds the fields of
+[Health](#health) that the gate knows; over TCP it holds only `status` and
+`migration`:
 
 ```json
 {
@@ -1026,7 +1030,8 @@ On Windows:
   with the message
   `Run isolation unavailable`, and logs
   `Run isolation unavailable: Dagu runs inside a job object, so ending that job would end its runs`.
-  Health reports `admission: closed`. The web UI and the API keep working.
+  Health on the socket reports `admission: closed`. The web UI and the API
+  keep working.
 
 Other operating systems run no such check.
 
@@ -1050,8 +1055,8 @@ Other operating systems run no such check.
 
 - A binary without the marker, a `start-all` without `--lifeline`, and a
   server without `server.local_socket` behave as before this spec, except
-  that every server of this version adds the [Health](#health) fields and
-  writes [Discovery Records](#discovery-records).
+  that every server of this version writes
+  [Discovery Records](#discovery-records).
 - Older versions ignore the markers, the settings file, the runtime
   folder, `web-servers/` in the data folder, and `store-id` in the users
   folder.
@@ -1125,7 +1130,7 @@ Other operating systems run no such check.
 | `dagu mcp` without `DAGU_MCP_API_KEY` | Exits with code 1 before it reads input |
 | A request that `dagu mcp` cannot deliver | A JSON-RPC error with code `-32000`; the bridge keeps running |
 | `peer.cert_file` or `peer.key_file` with the coordinator on, in the desktop service | Exits with code 1 at start |
-| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health reports why |
+| The desktop service inside a job object on Windows that keeps the processes its members start | Admission stays closed; health on the socket reports why |
 | `dagu upgrade` with an `install-owner` marker | Exits with code 1, changing nothing |
 
 ## Examples
