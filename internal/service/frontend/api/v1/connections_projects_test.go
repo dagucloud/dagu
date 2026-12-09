@@ -51,6 +51,9 @@ func TestConnectionsInProjects(t *testing.T) {
 	assert.Empty(t, list("default"))
 	server.Client().Get("/api/v1/connections/work?project=default").
 		WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+	// The navigation badge counts the connections of the page's project.
+	server.Client().Get("/api/v1/connection-attention?project=weather").
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 }
 
 // While projects are on, dagu_read reads the connections of the project it
