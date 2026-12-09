@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -85,7 +86,8 @@ func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
 	}
 	decoded, err := decodeStrict(raw)
 	if err != nil {
-		return nil, &ResultError{Reason: ReasonInvalidJSON, Err: fmt.Errorf("%v (value: %s)", err, cutBytes(string(raw), valueCutBytes))}
+		return nil, &ResultError{Reason: ReasonInvalidJSON,
+			Err: fmt.Errorf("%s (value: %s)", cutBytes(err.Error(), messageCutBytes), cutBytes(string(raw), valueCutBytes))}
 	}
 	object, ok := decoded.(map[string]any)
 	if !ok {
@@ -94,11 +96,7 @@ func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
 	}
 	plain, err := validatorValue(object)
 	if err != nil {
-		reason := ReasonInvalidJSON
-		if errors.Is(err, errInexactInteger) {
-			reason = ReasonSchemaMismatch
-		}
-		return nil, &ResultError{Reason: reason, Err: fmt.Errorf("%w (value: %s)", err, cutBytes(string(raw), valueCutBytes))}
+		return nil, &ResultError{Reason: ReasonSchemaMismatch, Err: fmt.Errorf("%w (value: %s)", err, cutBytes(string(raw), valueCutBytes))}
 	}
 	if err := s.resolved.Validate(plain); err != nil {
 		return nil, &ResultError{Reason: ReasonSchemaMismatch,
@@ -113,6 +111,10 @@ func (s *ResultSchema) Check(raw []byte) ([]byte, *ResultError) {
 
 // errInexactInteger marks an integer that the validator cannot compare exactly.
 var errInexactInteger = errors.New("the integer is outside the 64-bit range that the check compares exactly")
+
+// errInexactNumber marks a fraction that a float64 rounds to an integral
+// value or out of range.
+var errInexactNumber = errors.New("the fraction has no float64 that the check compares exactly")
 
 // validatorValue returns a copy of a value of decodeStrict with numbers that the
 // validator compares exactly: an integer becomes an int64 or a uint64, any other
@@ -148,20 +150,65 @@ func validatorValue(value any) (any, error) {
 	}
 }
 
+// validatorNumber classifies the literal exactly before any rounding: an
+// integral value in any notation, such as 2.5e3, becomes an int64 or a
+// uint64, and fails outside that range. A fraction becomes a float64, and
+// fails when the float64 rounds it to an integral value, which an integer
+// type would then accept.
 func validatorNumber(number json.Number) (any, error) {
 	text := number.String()
-	if n, err := strconv.ParseInt(text, 10, 64); err == nil {
-		return n, nil
-	}
-	if n, err := strconv.ParseUint(text, 10, 64); err == nil {
-		return n, nil
-	}
-	if !strings.ContainsAny(text, ".eE") {
+	if integer, ok := integralText(text); ok {
+		if n, err := strconv.ParseInt(integer, 10, 64); err == nil {
+			return n, nil
+		}
+		if n, err := strconv.ParseUint(integer, 10, 64); err == nil {
+			return n, nil
+		}
 		return nil, fmt.Errorf("%s: %w", cutBytes(text, valueCutBytes), errInexactInteger)
 	}
 	f, err := number.Float64()
-	if err != nil {
-		return nil, fmt.Errorf("the number %s is out of range", cutBytes(text, valueCutBytes))
+	if err != nil || f == math.Trunc(f) {
+		return nil, fmt.Errorf("%s: %w", cutBytes(text, valueCutBytes), errInexactNumber)
 	}
 	return f, nil
+}
+
+// maxIntegerDigits is the number of digits of the largest uint64.
+const maxIntegerDigits = 20
+
+// integralText reports whether a JSON number literal has an integral value,
+// and returns that value in plain decimal digits, or a text of more than
+// maxIntegerDigits digits when it is outside the 64-bit range.
+func integralText(text string) (string, bool) {
+	sign, rest := "", text
+	if after, ok := strings.CutPrefix(rest, "-"); ok {
+		sign, rest = "-", after
+	}
+	mantissa, exponent, hasExponent := strings.Cut(strings.ToLower(rest), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return "0", true
+	}
+	scale := -len(fraction)
+	if hasExponent {
+		exp, err := strconv.Atoi(exponent)
+		if err != nil {
+			// An exponent beyond the int range: an integral value far above
+			// 64 bits, or a fraction far below 1.
+			return strings.Repeat("9", maxIntegerDigits+1), !strings.HasPrefix(exponent, "-")
+		}
+		scale += exp
+	}
+	for scale < 0 && strings.HasSuffix(digits, "0") {
+		digits, scale = digits[:len(digits)-1], scale+1
+	}
+	switch {
+	case scale < 0:
+		return "", false
+	case len(digits)+scale > maxIntegerDigits:
+		return strings.Repeat("9", maxIntegerDigits+1), true
+	default:
+		return sign + digits + strings.Repeat("0", scale), true
+	}
 }

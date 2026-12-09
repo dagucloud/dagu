@@ -166,12 +166,58 @@ func TestCheckExactIntegers(t *testing.T) {
 	require.NotNil(t, err)
 	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
-	_, err = open.Check([]byte(`{"n":1e400}`))
-	require.NotNil(t, err, "a number that no float64 holds")
-	assert.Equal(t, ReasonInvalidJSON, err.Reason)
+	// An integral value in decimal or exponent form is checked as exactly.
+	for _, raw := range []string{`{"n":9007199254740993.0}`, `{"n":9.007199254740993e15}`, `{"n":90071992547409930e-1}`} {
+		_, err = bounded.Check([]byte(raw))
+		require.NotNil(t, err, raw)
+		assert.Equal(t, ReasonSchemaMismatch, err.Reason, raw)
+	}
+	line, err = open.Check([]byte(`{"n":2.5e3}`))
+	require.Nil(t, err)
+	assert.Equal(t, `{"n":2.5e3}`, string(line))
+	for _, raw := range []string{`{"n":1e30}`, `{"n":18446744073709551616.0}`, `{"n":1e400}`, `{"n":1e99999999999999999999}`} {
+		_, err = open.Check([]byte(raw))
+		require.NotNil(t, err, raw)
+		assert.Equal(t, ReasonSchemaMismatch, err.Reason, raw)
+	}
+
+	// A fraction that a float64 rounds to an integral value would pass an
+	// integer type.
+	_, err = open.Check([]byte(`{"n":1.0000000000000001}`))
+	require.NotNil(t, err)
+	assert.Equal(t, ReasonSchemaMismatch, err.Reason)
 
 	number := integerSchema(t, map[string]any{"type": "number"})
 	line, err = number.Check([]byte(`{"n":2.5e3}`))
 	require.Nil(t, err)
 	assert.Equal(t, `{"n":2.5e3}`, string(line))
+}
+
+// A deep value costs memory in proportion to its size, and nesting beyond
+// the limit of encoding/json fails instead of growing the stack. A long key
+// in an error is cut.
+func TestCheckBoundsHostileInput(t *testing.T) {
+	t.Parallel()
+
+	schema, err := NewResultSchema(map[string]any{
+		"type":                 "object",
+		"additionalProperties": false,
+		"properties":           map[string]any{"a": map[string]any{"type": "array"}},
+	})
+	require.NoError(t, err)
+	deep := `{"a":` + strings.Repeat("[", 5000) + strings.Repeat("]", 5000) + `}`
+	_, resultErr := schema.Check([]byte(deep))
+	require.Nil(t, resultErr)
+
+	tooDeep := `{"a":` + strings.Repeat("[", 20000) + strings.Repeat("]", 20000) + `}`
+	_, resultErr = schema.Check([]byte(tooDeep))
+	require.NotNil(t, resultErr)
+	assert.Equal(t, ReasonInvalidJSON, resultErr.Reason)
+
+	key := strings.Repeat("k", 10000)
+	_, resultErr = schema.Check([]byte(`{"` + key + `":1,"` + key + `":2}`))
+	require.NotNil(t, resultErr)
+	assert.Equal(t, ReasonInvalidJSON, resultErr.Reason)
+	assert.Contains(t, resultErr.Error(), "duplicate field")
+	assert.Less(t, len(resultErr.Error()), 400)
 }
