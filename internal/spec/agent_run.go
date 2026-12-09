@@ -189,8 +189,8 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
 // step that this version checks and does not run yet: a provider other than
-// the built-in claude, and the keys dags, skills and max_tool_calls of a
-// claude step. The field of each error starts with at.
+// the built-in claude, and the keys dags and max_tool_calls of a claude
+// step. The field of each error starts with at.
 func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
 	if run.Provider == "" {
 		return nil
@@ -210,7 +210,6 @@ func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) i
 		used       bool
 	}{
 		{"with.dags", "dags", len(cli.Tools) > 0},
-		{"with.skills", "skills", len(cli.Skills) > 0},
 		{"with.max_tool_calls", "max_tool_calls", run.MaxToolCalls > 0},
 	} {
 		if later.used {
@@ -393,7 +392,6 @@ func compileAgentRunClaudeKeys(ctx stepBuildContext, src agentRunSource, run *ir
 		empty bool
 	}{
 		{"dags", len(cli.Tools) == 0},
-		{"skills", len(cli.Skills) == 0},
 	} {
 		if key.empty && src.has(key.name) {
 			errs = append(errs, agentRunNotYet(src.field(key.name), key.name))
