@@ -109,7 +109,7 @@ func (c *connectionCLI) addMCP(ctx context.Context, req mcpAddRequest) error {
 	if len(req.scopes) > 0 {
 		body.Scopes = &req.scopes
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, body)
+	conn, err := c.client.createConnection(ctx, c.owner, body)
 	if err != nil {
 		return err
 	}
@@ -129,17 +129,5 @@ func (c *connectionCLI) completeMCPRequest(ctx context.Context, req *mcpAddReque
 	if !c.term.interactive {
 		return fmt.Errorf("pass a connection name and --%s, or run the command on a terminal to be asked for them", connectionURLFlag.name)
 	}
-	for _, q := range []struct {
-		dst      *string
-		question string
-	}{{&req.name, "Connection name"}, {&req.url, "MCP server URL"}} {
-		for *q.dst == "" {
-			v, err := c.term.ask(ctx, q.question, "")
-			if err != nil {
-				return err
-			}
-			*q.dst = strings.TrimSpace(v)
-		}
-	}
-	return nil
+	return c.askMissing(ctx, []missingAnswer{{&req.name, "Connection name"}, {&req.url, "MCP server URL"}})
 }

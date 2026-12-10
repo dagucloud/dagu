@@ -42,6 +42,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -156,6 +157,9 @@ type Agent struct {
 
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
+
+	// skillsDir is the skills directory of the run's project.
+	skillsDir string
 
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
@@ -332,8 +336,8 @@ type Agent struct {
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
 	// starts (Spec 103). statusSecrets are the values that the run resolved
-	// at its start. secretMasker covers them and the first maskedFetched
-	// values of runSecrets.
+	// or inherited at its start. secretMasker covers them and the first
+	// maskedFetched values of runSecrets.
 	runSecrets     *runctx.RunSecrets
 	statusSecrets  []string
 	maskedFetched  int
@@ -533,6 +537,9 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
+	// SkillsDir is the skills directory of the run's project, from which an
+	// agent.run step mounts its skills. When empty, such a step fails.
+	SkillsDir string
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -602,6 +609,7 @@ func New(
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
+		skillsDir:                opts.SkillsDir,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -717,6 +725,9 @@ func workspaceNameFromDAG(dag *ir.DAG) string {
 
 // Run setups the runner and runs the DAG.
 func (a *Agent) Run(ctx context.Context) (runErr error) {
+	// The caller logs the error or stores it as the error of a parent step,
+	// so it is masked as the stored status is. Registered first, it runs last.
+	defer func() { runErr = a.maskRunError(runErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
@@ -808,6 +819,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
 	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
@@ -818,6 +830,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -970,6 +984,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
@@ -996,8 +1011,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if len(a.extraEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(a.extraEnvs...))
 	}
-	if payload.fileEnv != "" {
-		contextOpts = append(contextOpts, runtime.WithEnvVars(payload.fileEnv))
+	if payload.file != "" {
+		contextOpts = append(contextOpts, runtime.WithWebhookPayloadFile(payload.file))
 	}
 	if payload.paramsJSON != nil {
 		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))
@@ -1007,6 +1022,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if conns := a.runConnections(); conns != nil {
 		contextOpts = append(contextOpts, runtime.WithConnections(conns))
+		if gateway := a.newModelGateway(); gateway != nil {
+			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
+		}
 	}
 
 	if a.workDir != "" {
@@ -1014,6 +1032,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
+	}
+	if a.skillsDir != "" {
+		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
@@ -1057,11 +1078,16 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
 	if a.workspaceSeed != nil {
 		ctx = runtimeexec.WithWorkspaceSeed(ctx, *a.workspaceSeed)
+	} else {
+		// An external child may inherit its parent's context but not its
+		// workspace. Inline children carry their seed explicitly.
+		ctx = runtimeexec.WithoutWorkspaceSeed(ctx)
 	}
 	ctx, closeSubDAGRunSchedulerLog, replacedLogger := a.withSubDAGRunSchedulerLogWriter(ctx)
 	defer closeSubDAGRunSchedulerLog()
 
 	if replacedLogger {
+		ctx = logger.WithMasking(ctx, a.maskSecrets)
 		ctx = logger.WithValues(ctx, centralLogFields...)
 	}
 	if a.isSubDAGRun.Load() {
@@ -1972,6 +1998,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithBackfillID(source.BackfillID),
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
+				ir.WithA2AContextID(source.A2AContextID),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2042,6 +2069,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithBackfillID(source.BackfillID),
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
+			ir.WithA2AContextID(source.A2AContextID),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
@@ -2268,7 +2296,11 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 func (a *Agent) prepareWorkspace(ctx context.Context) error {
 	alreadyMaterialized := a.workspaceSeed != nil
 	if a.workspaceSeed == nil {
-		seed, err := runtimeexec.PrepareDAGWorkspace(ctx, a.dag)
+		prepare := runtimeexec.PrepareLocalDAGWorkspace
+		if dispatch.IsRemoteWorkerID(a.workerID) {
+			prepare = runtimeexec.PrepareDAGWorkspace
+		}
+		seed, err := prepare(ctx, a.dag)
 		if err != nil {
 			return err
 		}
@@ -3083,6 +3115,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),

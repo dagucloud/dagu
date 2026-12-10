@@ -253,6 +253,16 @@ func repositoryKey(repo string) string {
 // defaultPorts holds the port each protocol uses when a URL names none.
 var defaultPorts = map[string]int{"https": 443, "http": 80, "ssh": 22}
 
+// repoPathInside reports whether p, a path from the repository's root,
+// stays inside the repository, as a pull requires of Config.Path.
+func repoPathInside(p string) bool {
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
+		return false
+	}
+	root := path.Clean(filepath.ToSlash(p))
+	return !path.IsAbs(root) && root != ".." && !strings.HasPrefix(root, "../")
+}
+
 // cleanRepoPath returns p, a path in a repository, cleaned and relative to
 // the repository's root, which it spells ".".
 func cleanRepoPath(p string) string {

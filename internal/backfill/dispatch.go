@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -90,6 +92,14 @@ func (d *Dispatcher) HasOpen(dagName string) bool {
 	defer d.openMu.Unlock()
 	_, ok := d.openDAGs[dagName]
 	return ok
+}
+
+// OpenDAGs returns, sorted, the DAGs that had an open backfill when a tick
+// last read the backfills.
+func (d *Dispatcher) OpenDAGs() []string {
+	d.openMu.Lock()
+	defer d.openMu.Unlock()
+	return slices.Sorted(maps.Keys(d.openDAGs))
 }
 
 // Tick advances every open backfill: it queues the next slots while fewer

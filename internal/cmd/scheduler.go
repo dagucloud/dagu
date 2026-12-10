@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/filenotify"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -21,7 +25,9 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	schedulerfile "github.com/dagucloud/dagu/v2/internal/service/scheduler/file"
 	"github.com/spf13/cobra"
@@ -72,10 +78,17 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
+	// While projects are on, the entry readers of every project share one
+	// file watcher, so the number of projects does not count against the
+	// host's limit on inotify instances.
+	var watchers *filenotify.Shared
+	if projects != nil {
+		watchers = filenotify.NewShared(newFileWatcher)
+	}
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
 			ctx.Config.Paths.BaseConfig, ctx.Config.WorkspaceBaseConfigDir(),
-			ctx.settings.DAGChangeMarkerPath())
+			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
 	deps.DAGRunRepository = ctx.Persistence.DAGRunRepository
@@ -94,17 +107,21 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.projectStores.LibraryRuns()
+	if projects != nil {
+		deps.LibraryDAG = libraryDAG(ctx)
+	}
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
 	if projects != nil {
 		deps.Projects = projects
+		deps.ServerQueues = ctx.serverStores.QueueStore
 		// Every unit shares the process's notification broker, so the
 		// process keeps one cache of the notification connection's tokens.
 		notificationConnections := deps.NotificationConnections
 		deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
-			unit, err := unitDependencies(ctx.WithContext(c), p, stores)
+			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
 			unit.NotificationConnections = notificationConnections
 			return unit, err
 		}
@@ -114,12 +131,11 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 }
 
 // unitDependencies returns the dependencies of the scheduler unit of
-// project p, from its stores and the stores every project shares. A unit
-// holds no public webhook URL: the webhooks are the default project's. Its
-// restart scanner sees the leases of its project's runs on workers, and
-// whether the coordinator still holds one of its runs for a worker; the unit
-// sends no run to a worker, so its queues read neither.
-func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
+// project p, from its stores and the stores every project shares. The
+// unit's webhooks go into the relay the scheduler holds. Its runs on
+// workers go to the coordinator as p's, and it sees the leases of p's runs
+// alone.
+func unitDependencies(ctx *Context, p project.Project, stores *persisfile.ProjectStores, watchers *filenotify.Shared) (scheduler.Dependencies, error) {
 	deps, err := schedulerfile.NewDependencies(ctx, ctx.Config, ctx.serverStores, stores.ProjectSettings,
 		unitEventDedupeBytes(ctx))
 	if err != nil {
@@ -132,15 +148,25 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	}
 	baseConfig, workspaceDir := stores.BaseConfig()
 	server := ctx.serverStores
+	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
+	// Only migration records files that run in place.
+	if p.MigratedFrom != "" {
+		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
+	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath())
+		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+	managerOpts, err := projectManagerOptions(ctx.Config, p)
+	if err != nil {
+		return scheduler.Dependencies{}, err
+	}
 	deps.DAGRunManager = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-		append(projectManagerOptions(ctx.Config, p), runtime.WithLatestStatusAllHistory())...)
+		append(managerOpts, runtime.WithLatestStatusAllHistory())...)
 	deps.DAGRepository = stores.DAGRepository
 	deps.DAGRunRepository = stores.DAGRunRepository
 	deps.QueueStore = stores.QueueStore
 	deps.ProcRepository = stores.ProcRepository
-	deps.CoordinatorClient = coordinatorClient
+	scope := dispatch.ProjectScope{ID: p.ID}
+	deps.CoordinatorClient = coordinator.InProject(coordinatorClient, scope)
 	deps.SchedulerStateStore = stores.SchedulerStateStore
 	deps.SchedulerPauseStore = server.SchedulerPauseStore
 	deps.RestartBackoffStore = server.RestartBackoffStore.ForProject(p.ID)
@@ -149,9 +175,73 @@ func unitDependencies(ctx *Context, p project.Project, stores *persisfile.Projec
 	deps.WatchStore = stores.WatchStateStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = stores.LibraryRuns()
-	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, dispatch.ProjectScope{ID: p.ID})
+	deps.LibraryDAG = libraryDAG(ctx)
+	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
+	deps.WorkerHeartbeatStore = server.WorkerHeartbeatStore
+	// A queued run bound to a worker node is checked against the project's
+	// nodes when it is dispatched (Spec 089).
+	if inventories, err := stores.CachedInventoryStore(); err != nil {
+		logger.Warn(ctx, "Node inventory is unavailable", tag.Error(err))
+	} else {
+		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
+	}
+	if ctx.Config.Server.Auth.Mode == config.AuthModeBuiltin {
+		deps.Webhooks = &openingWebhooks{open: func() (publicwebhook.Webhooks, error) {
+			webhooks, _, err := schedulerfile.NewPublicWebhookStores(server, stores.ProjectSettings)
+			return webhooks, err
+		}}
+	}
 	return deps, nil
+}
+
+// libraryDAG reports whether a DAG file is a library DAG, by the owner
+// the server records for it.
+func libraryDAG(ctx *Context) func(context.Context, string) (bool, error) {
+	owners := ctx.serverStores.DAGOwners()
+	return func(c context.Context, path string) (bool, error) {
+		owner, err := owners.Of(c, path)
+		return owner.Library, err
+	}
+}
+
+// openingWebhooks opens a project's webhook store when first read, and
+// again at each read until it opens, so a store that fails to open for a
+// while reads as unreadable rather than as a project with no webhooks.
+type openingWebhooks struct {
+	open func() (publicwebhook.Webhooks, error)
+
+	mu     sync.Mutex
+	opened publicwebhook.Webhooks
+}
+
+func (w *openingWebhooks) store() (publicwebhook.Webhooks, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.opened == nil {
+		opened, err := w.open()
+		if err != nil {
+			return nil, fmt.Errorf("open the webhook store: %w", err)
+		}
+		w.opened = opened
+	}
+	return w.opened, nil
+}
+
+func (w *openingWebhooks) ListComplete(ctx context.Context) ([]*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.ListComplete(ctx)
+}
+
+func (w *openingWebhooks) GetByID(ctx context.Context, id string) (*auth.Webhook, error) {
+	store, err := w.store()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetByID(ctx, id)
 }
 
 // projectLeases shows a scheduler the leases of its own project's runs
@@ -206,16 +296,25 @@ func unitEventDedupeBytes(ctx *Context) int {
 }
 
 // newEntryReader returns the reader of the DAG files in dagsDir that the
-// scheduler schedules.
-func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string) scheduler.EntryReader {
-	return filedag.NewFileEntryReader(
-		dagsDir, dags,
-		ctx.Config.DAGDiscovery.Recursive, baseConfig, workspaceDir,
+// scheduler schedules. A non-nil watchers gives it a share of that file
+// watcher rather than one of its own.
+func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
+	opts := append([]filedag.EntryReaderOption{
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
 		filedag.SkipDirectories(ctx.Config.DAGDiscovery.SkipDirs),
-		filedag.SkipRoots(ctx.Config.DiscoverySkipRoots()),
-	)
+		filedag.SkipRoots(ctx.Config.DiscoverySkipRootsFor(dagsDir)),
+	}, extra...)
+	if watchers != nil {
+		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
+	}
+	return filedag.NewFileEntryReader(dagsDir, dags, ctx.Config.DAGDiscovery.Recursive, baseConfig, workspaceDir, opts...)
+}
+
+// newFileWatcher opens a file watcher, polling every minute where the
+// system offers no file events.
+func newFileWatcher() filenotify.FileWatcher {
+	return filenotify.New(time.Minute)
 }
 
 // addPublicWebhooks gives the scheduler what holding public webhook URLs

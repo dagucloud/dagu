@@ -1,0 +1,240 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec094_ai_gateway_test
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+)
+
+// peerToken is the peer token of the coordinator and the worker, which have
+// Dagu homes of their own.
+const peerToken = "spec094-peer-token"
+
+// A chat.completion step that names a model connection runs on a worker
+// that has no key: its request goes over the coordinator's relay, the
+// provider gets the key, the answer reaches the run with the key masked, and
+// no file of the worker holds the key (Spec 094 §Where the Gateway Runs,
+// §The RPC).
+func TestWorkerChat(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, startOn(t, fake, outboundIP(t)))
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, env)
+
+	const runID = "spec094-worker-chat"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "chat_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "chat_worker.yaml", "Succeeded")
+
+	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
+		"the coordinator keeps the step's masked answer")
+	expectNoKey(t, workerHome, coordinatorHome)
+}
+
+// cliWorkerDAG is a harness.run step that runs on the worker of
+// startDistributed, in the directory %s, with the CLI %s on the model
+// connection %s and the model %s.
+const cliWorkerDAG = `working_dir: %q
+labels: [workspace=ops]
+worker_selector:
+  spec094: "true"
+steps:
+  - name: review
+    action: harness.run
+    with:
+      provider: %s
+      connection: %s
+      model: %s
+      effort: high
+      prompt: Review the change.
+`
+
+// A harness.run step of claude on a model connection runs on a worker that
+// has no key: the CLI talks to the relay of its attempt with the relay
+// secret, the relay sends each request over the coordinator's relay, the
+// provider gets the key, and neither the CLI nor any file of the worker or
+// of the run holds it (Spec 094 §The Relay, §The RPC).
+func TestWorkerClaude(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, startOn(t, fake, outboundIP(t)))
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, env, claudeEnv(t, dagu, nil)...)
+	dagu.WriteFile("claude_worker.yaml", fmt.Sprintf(cliWorkerDAG, dagu.ProjectPath("."), "claude", "anthropic-main", "claude-sonnet-4-6"))
+
+	const runID = "spec094-worker-claude"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "claude_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "claude_worker.yaml", "Succeeded")
+
+	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
+	cli := cliValues(t, dagu)
+	require.True(t, strings.HasPrefix(cli["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), cli["ANTHROPIC_BASE_URL"])
+	require.Len(t, cli["ANTHROPIC_API_KEY"], 43, "the relay secret, not a key of the environment")
+	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
+		"the coordinator keeps the step's masked answer")
+	expectNoKey(t, workerHome, coordinatorHome, dagu.ProjectPath("."))
+}
+
+// A harness.run step of codex on a model connection runs on a worker that
+// has no key: codex sends its Responses request to the relay of its
+// attempt, the relay sends it over the coordinator's relay, the provider
+// gets the key, and neither the CLI nor any file of the worker or of the
+// run holds it (Spec 094 §The Relay, §The RPC).
+func TestWorkerCodex(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env := codexHome(t, startOn(t, fake, outboundIP(t)))
+	dagu := harness.NewRunner(t)
+	workerHome := startDistributed(t, dagu, env, codexEnv(t, dagu, nil)...)
+	dagu.WriteFile("codex_worker.yaml", fmt.Sprintf(cliWorkerDAG, dagu.ProjectPath("."), "codex", "openai-team", "gpt-5"))
+
+	const runID = "spec094-worker-codex"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "codex_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "codex_worker.yaml", "Succeeded")
+
+	require.Equal(t, []string{"POST /responses " + modelKey}, fake.requests())
+	expectCodexCLI(t, dagu)
+	coordinatorHome := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	require.True(t, holdsText(t, coordinatorHome, "done "+strings.Repeat("*", len(modelKey))),
+		"the coordinator keeps the step's masked answer")
+	expectNoKey(t, workerHome, coordinatorHome, dagu.ProjectPath("."))
+}
+
+// A run on a worker fails admission with a connection whose base URL is
+// local to the host that dials it, and the provider gets no request (Spec
+// 093 §Binding).
+func TestWorkerLoopback(t *testing.T) {
+	t.Parallel()
+	fake := &provider{}
+	env, _, _ := gatewayHome(t, fake.start(t))
+	dagu := harness.NewRunner(t)
+	startDistributed(t, dagu, env)
+
+	const runID = "spec094-worker-loopback"
+	dagu.RunWithEnv(env, "enqueue", "--run-id="+runID, "chat_worker.yaml").ExpectExitCode(0)
+	dagu.WaitForStatus(env, runID, "chat_worker.yaml", "Failed")
+	require.True(t, holdsText(t, strings.TrimPrefix(env[0], "DAGU_HOME="), "is local to the host that dials it, so a run on a worker cannot use it"),
+		"the run's log gives the reason")
+	require.Empty(t, fake.requests())
+}
+
+// startDistributed starts the services with a coordinator in env's home and
+// a worker with the label spec094=true and workerEnv in a Dagu home of its
+// own, which it returns.
+func startDistributed(t *testing.T, dagu *harness.Runner, env []string, workerEnv ...string) string {
+	t.Helper()
+	env = append(env, "DAGU_PEER_TOKEN="+peerToken)
+	coordinatorPort := harness.FreePort(t)
+	services := dagu.StartWithEnv(env,
+		"start-all",
+		"--host=127.0.0.1",
+		// The test uses no HTTP endpoint. Port 0 lets the system choose
+		// one, which a port from FreePort cannot share with the
+		// coordinator's.
+		"--port=0",
+		"--dags="+dagu.ProjectPath("."),
+		"--coordinator.host=127.0.0.1",
+		"--coordinator.advertise=127.0.0.1",
+		fmt.Sprintf("--coordinator.port=%d", coordinatorPort),
+	)
+	t.Cleanup(services.Stop)
+	logOnFailure(t, "services", services)
+	waitForListener(t, services, fmt.Sprintf("127.0.0.1:%d", coordinatorPort))
+
+	workerHome := t.TempDir()
+	worker := dagu.StartWithEnv(append([]string{
+		"DAGU_HOME=" + workerHome, "DAGU_PEER_TOKEN=" + peerToken, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
+	}, workerEnv...),
+		"worker",
+		"--worker.id=spec094-worker",
+		"--worker.health-port=0",
+		"--worker.labels=spec094=true",
+		fmt.Sprintf("--worker.coordinators=127.0.0.1:%d", coordinatorPort),
+	)
+	t.Cleanup(worker.Stop)
+	logOnFailure(t, "worker", worker)
+	return workerHome
+}
+
+// startOn serves p on ip, and returns its URL.
+func startOn(t *testing.T, p *provider, ip net.IP) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort(ip.String(), "0"))
+	require.NoError(t, err)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(p.serve))
+	_ = srv.Listener.Close()
+	srv.Listener = listener
+	srv.Start()
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// outboundIP returns an IPv4 address of this host that is not a loopback
+// address, which a run on a worker may dial. The test is skipped on a host
+// without one.
+func outboundIP(t *testing.T) net.IP {
+	t.Helper()
+	addrs, err := net.InterfaceAddrs()
+	require.NoError(t, err)
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && !ipNet.IP.IsLoopback() && ipNet.IP.To4() != nil && !ipNet.IP.IsLinkLocalUnicast() {
+			return ipNet.IP
+		}
+	}
+	t.Skip("the host has no IPv4 address other than a loopback one")
+	return nil
+}
+
+// holdsText reports whether a file under dir holds text.
+func holdsText(t *testing.T, dir, text string) bool {
+	t.Helper()
+	found := false
+	eachFile(t, dir, func(_, content string) {
+		found = found || strings.Contains(content, text)
+	})
+	return found
+}
+
+// logOnFailure logs a process's output once a failed test ends.
+func logOnFailure(t *testing.T, name string, process *harness.Process) {
+	t.Helper()
+	t.Cleanup(func() {
+		if t.Failed() {
+			process.Stop()
+			t.Logf("%s output:\n%s", name, process.FailureOutput())
+		}
+	})
+}
+
+func waitForListener(t *testing.T, process *harness.Process, address string) {
+	t.Helper()
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for time.Now().Before(deadline) {
+		select {
+		case <-process.Done():
+			t.Fatalf("service exited during startup: %s", process.FailureOutput())
+		default:
+		}
+		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
+			_ = conn.Close()
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("service did not listen on %s", address)
+}

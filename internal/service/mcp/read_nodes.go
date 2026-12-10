@@ -45,7 +45,7 @@ func (svc *Service) listNodes(ctx context.Context, rawQuery string) (map[string]
 		PerPage:   number("perPage"),
 	}
 
-	resp, err := svc.api.ListInventoryNodes(ctx, daguapi.ListInventoryNodesRequestObject{Params: params})
+	resp, err := svc.apiIn(ctx).ListInventoryNodes(ctx, daguapi.ListInventoryNodesRequestObject{Params: params})
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (svc *Service) listNodes(ctx context.Context, rawQuery string) (map[string]
 // getNode returns the inventory node with the given name, compared without
 // case.
 func (svc *Service) getNode(ctx context.Context, name string) (daguapi.InventoryNode, error) {
-	resp, err := svc.api.GetInventoryNode(ctx, daguapi.GetInventoryNodeRequestObject{NodeName: name})
+	resp, err := svc.apiIn(ctx).GetInventoryNode(ctx, daguapi.GetInventoryNodeRequestObject{NodeName: name})
 	if err != nil {
 		return daguapi.InventoryNode{}, err
 	}
@@ -79,7 +79,7 @@ func (svc *Service) getNode(ctx context.Context, name string) (daguapi.Inventory
 
 // listInventories returns every inventory without its nodes.
 func (svc *Service) listInventories(ctx context.Context) (map[string]any, error) {
-	resp, err := svc.api.ListInventories(ctx, daguapi.ListInventoriesRequestObject{})
+	resp, err := svc.apiIn(ctx).ListInventories(ctx, daguapi.ListInventoriesRequestObject{})
 	if err != nil {
 		return nil, err
 	}

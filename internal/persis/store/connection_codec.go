@@ -32,7 +32,6 @@ type appRecord struct {
 	ClientType      connection.ClientType `json:"client_type"`
 	CallbackURI     string                `json:"callback_uri,omitempty"`
 	Agent           bool                  `json:"agent,omitempty"`
-	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
 	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
 	AuthParams      map[string]string     `json:"authorization_params,omitempty"`
@@ -62,13 +61,26 @@ type connectionRecord struct {
 	Grant            connection.Grant    `json:"grant"`
 	Services         []serviceRecord     `json:"services,omitempty"`
 	Scopes           []string            `json:"scopes,omitempty"`
-	Subject          string              `json:"subject,omitempty"`
 	BoundHosts       []string            `json:"bound_hosts,omitempty"`
 	Resource         string              `json:"resource,omitempty"`
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
+	Model            *modelRecord        `json:"model,omitempty"`
 	Holder           connection.Holder   `json:"holder"`
 	CreatedAt        time.Time           `json:"created_at"`
 	UpdatedAt        time.Time           `json:"updated_at"`
+}
+
+// modelRecord holds the origins of a model connection's base URLs, which
+// are no secret. The full URLs are in its encrypted credential.
+type modelRecord struct {
+	Preset        string                                      `json:"preset"`
+	Protocols     map[connection.Protocol]modelProtocolRecord `json:"protocols"`
+	AllowedModels []string                                    `json:"allowed_models,omitempty"`
+}
+
+type modelProtocolRecord struct {
+	Origin string          `json:"origin"`
+	Auth   connection.Auth `json:"auth"`
 }
 
 type serviceRecord struct {
@@ -91,6 +103,20 @@ type tokenStateRecord struct {
 	RefreshErrors map[string]refreshErrorRecord `json:"refresh_errors,omitempty"`
 	// ImportHash is a one-way hash of a refresh token, not the token.
 	ImportHash string `json:"import_hash,omitempty"`
+	// ModelCredentialEnc is a modelCredentialRecord, encrypted as a whole:
+	// each base URL past its origin can hold a secret, as the key does.
+	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
+}
+
+type modelCredentialRecord struct {
+	Key          string                                      `json:"key,omitempty"`
+	Endpoints    map[connection.Protocol]modelEndpointRecord `json:"endpoints"`
+	KeyUpdatedAt time.Time                                   `json:"key_updated_at,omitzero"`
+}
+
+type modelEndpointRecord struct {
+	BaseURL string          `json:"base_url"`
+	Auth    connection.Auth `json:"auth"`
 }
 
 type refreshErrorRecord struct {
@@ -162,7 +188,6 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		ClientType:      app.ClientType,
 		CallbackURI:     app.CallbackURI,
 		Agent:           app.Agent,
-		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
 		AuthParams:      maps.Clone(app.AuthorizationParams),
 		TokenAuth:       app.TokenAuth,
@@ -195,7 +220,6 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		ClientType:          rec.ClientType,
 		CallbackURI:         rec.CallbackURI,
 		Agent:               rec.Agent,
-		Tenant:              rec.Tenant,
 		DisablePKCE:         rec.DisablePKCE,
 		TokenAuth:           rec.TokenAuth,
 		AuthorizationParams: maps.Clone(rec.AuthParams),
@@ -222,7 +246,6 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		App:              conn.App,
 		Grant:            conn.Grant,
 		Scopes:           conn.Scopes,
-		Subject:          conn.Subject,
 		BoundHosts:       conn.BoundHosts,
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
@@ -232,6 +255,13 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 	}
 	for _, svc := range conn.Services {
 		rec.Services = append(rec.Services, serviceRecord(svc))
+	}
+	if m := conn.Model; m != nil {
+		rec.Model = &modelRecord{Preset: m.Preset, AllowedModels: m.AllowedModels}
+		rec.Model.Protocols = make(map[connection.Protocol]modelProtocolRecord, len(m.Protocols))
+		for protocol, p := range m.Protocols {
+			rec.Model.Protocols[protocol] = modelProtocolRecord(p)
+		}
 	}
 	return rec
 }
@@ -245,7 +275,6 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		App:              rec.App,
 		Grant:            rec.Grant,
 		Scopes:           rec.Scopes,
-		Subject:          rec.Subject,
 		BoundHosts:       rec.BoundHosts,
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,
@@ -256,6 +285,13 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 	for _, svc := range rec.Services {
 		conn.Services = append(conn.Services, connection.Service(svc))
 	}
+	if m := rec.Model; m != nil {
+		conn.Model = &connection.ModelSettings{Preset: m.Preset, AllowedModels: m.AllowedModels}
+		conn.Model.Protocols = make(map[connection.Protocol]connection.ModelProtocol, len(m.Protocols))
+		for protocol, p := range m.Protocols {
+			conn.Model.Protocols[protocol] = connection.ModelProtocol(p)
+		}
+	}
 	return conn
 }
 
@@ -264,15 +300,20 @@ func (c connectionCodec) tokenStateToRecord(state *connection.TokenState) (*toke
 	if err != nil {
 		return nil, err
 	}
+	credential, err := c.modelCredentialToRecord(state.ModelCredential)
+	if err != nil {
+		return nil, err
+	}
 	rec := &tokenStateRecord{
-		ConnectionID:     state.ConnectionID,
-		tokensRecord:     tokens,
-		Status:           state.Status,
-		StatusReason:     state.StatusReason,
-		Generation:       state.Generation,
-		RefreshedAt:      state.RefreshedAt,
-		ConfirmedSession: state.ConfirmedSession,
-		ImportHash:       state.ImportHash,
+		ConnectionID:       state.ConnectionID,
+		tokensRecord:       tokens,
+		Status:             state.Status,
+		StatusReason:       state.StatusReason,
+		Generation:         state.Generation,
+		RefreshedAt:        state.RefreshedAt,
+		ConfirmedSession:   state.ConfirmedSession,
+		ImportHash:         state.ImportHash,
+		ModelCredentialEnc: credential,
 	}
 	for resource, e := range state.RefreshErrors {
 		if rec.RefreshErrors == nil {
@@ -307,6 +348,10 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 	if err != nil {
 		return nil, err
 	}
+	credential, err := c.modelCredentialFromRecord(rec.ModelCredentialEnc)
+	if err != nil {
+		return nil, err
+	}
 	state := &connection.TokenState{
 		ConnectionID:     rec.ConnectionID,
 		Tokens:           tokens,
@@ -316,6 +361,7 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 		RefreshedAt:      rec.RefreshedAt,
 		ConfirmedSession: rec.ConfirmedSession,
 		ImportHash:       rec.ImportHash,
+		ModelCredential:  credential,
 	}
 	for resource, e := range rec.RefreshErrors {
 		if state.RefreshErrors == nil {
@@ -393,6 +439,45 @@ func (c connectionCodec) tokensFromRecord(rec tokensRecord) (connection.Tokens, 
 		tokens.AccessTokens[resource] = connection.AccessToken{Token: plain, ExpiresAt: token.ExpiresAt, IssuedAt: token.IssuedAt}
 	}
 	return tokens, nil
+}
+
+func (c connectionCodec) modelCredentialToRecord(cred *connection.ModelCredential) (string, error) {
+	if cred == nil {
+		return "", nil
+	}
+	rec := modelCredentialRecord{
+		Key:          cred.Key,
+		Endpoints:    make(map[connection.Protocol]modelEndpointRecord, len(cred.Endpoints)),
+		KeyUpdatedAt: cred.KeyUpdatedAt,
+	}
+	for protocol, e := range cred.Endpoints {
+		rec.Endpoints[protocol] = modelEndpointRecord(e)
+	}
+	plain, err := json.Marshal(rec)
+	if err != nil {
+		return "", fmt.Errorf("connection store: encode model credential: %w", err)
+	}
+	return c.encrypt(string(plain))
+}
+
+func (c connectionCodec) modelCredentialFromRecord(encoded string) (*connection.ModelCredential, error) {
+	plain, err := c.decrypt(encoded)
+	if err != nil || plain == "" {
+		return nil, err
+	}
+	var rec modelCredentialRecord
+	if err := json.Unmarshal([]byte(plain), &rec); err != nil {
+		return nil, fmt.Errorf("connection store: decode model credential: %w", err)
+	}
+	cred := &connection.ModelCredential{
+		Key:          rec.Key,
+		Endpoints:    make(map[connection.Protocol]connection.ModelEndpoint, len(rec.Endpoints)),
+		KeyUpdatedAt: rec.KeyUpdatedAt,
+	}
+	for protocol, e := range rec.Endpoints {
+		cred.Endpoints[protocol] = connection.ModelEndpoint(e)
+	}
+	return cred, nil
 }
 
 func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogRecord {

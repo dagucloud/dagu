@@ -228,6 +228,217 @@ func TestUnknownResource(t *testing.T) {
 	assert.Len(t, f.state(t).AccessTokens, 1)
 }
 
+// A stored connection of a provider this build does not have, such as
+// microsoft, which an earlier build accepted, gets no token, even one it
+// holds.
+func TestUnknownProviderHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn := *f.conn
+	conn.Provider = "microsoft"
+
+	token, _, err := f.process(t).Token(f.ctx(t), &conn, "", minTTL)
+	require.ErrorContains(t, err, `provider "microsoft" is not supported`)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
+}
+
+// A model connection has no token: neither a token nor a rejection of one
+// reads its key, whatever its credential holds.
+func TestModelConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	ctx := context.Background()
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-key", Endpoints: map[connection.Protocol]connection.ModelEndpoint{
+			connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	b := f.process(t, func(cfg *broker.Config) { cfg.CacheTokens = true })
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "sk-ant-key", minTTL)
+	require.ErrorIs(t, err, connection.ErrModelConnection)
+	assert.Empty(t, token)
+	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
+// ModelKey hands the gateway the stored key with the base URLs and auth
+// forms saved with it, and the generation that a rejection names.
+func TestModelKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+
+	got, err := f.process(t).ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, broker.ModelKey{Credential: connection.ModelCredential{Key: "sk-ant-key", Endpoints: anthropicEndpoints}, Generation: 1}, got)
+}
+
+// ModelKey fails without a key to send: while the connection is pending or
+// needs a reconnect, without a key, with a base URL off its bound hosts,
+// and for a connection of another provider.
+func TestModelKeyFails(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// update changes the stored token state of the model connection.
+		update  func(*connection.TokenState)
+		wantIs  []error
+		wantNot error
+		wantErr string
+	}{
+		{
+			name:    "Pending",
+			update:  func(st *connection.TokenState) { st.Status = connection.TokenStatusPending },
+			wantIs:  []error{broker.ErrReconnectRequired},
+			wantNot: broker.ErrNeedsAttention,
+		},
+		{
+			name: "NeedsReconnect",
+			update: func(st *connection.TokenState) {
+				st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, "key_rejected"
+			},
+			wantIs:  []error{broker.ErrReconnectRequired, broker.ErrNeedsAttention},
+			wantErr: "key_rejected",
+		},
+		{
+			// A status of a newer binary, read after a downgrade.
+			name:    "UnknownStatus",
+			update:  func(st *connection.TokenState) { st.Status = "suspended" },
+			wantErr: `connection "model": unknown status "suspended"`,
+		},
+		{
+			name:    "KeyMissing",
+			update:  func(st *connection.TokenState) { st.ModelCredential.Key = "" },
+			wantIs:  []error{broker.ErrKeyMissing},
+			wantErr: `connection "model": the connection has no key`,
+		},
+		{
+			name: "BaseURLOffBoundHosts",
+			update: func(st *connection.TokenState) {
+				st.ModelCredential.Endpoints = map[connection.Protocol]connection.ModelEndpoint{
+					connection.ProtocolAnthropicMessages: {BaseURL: "https://proxy.example.com/v1", Auth: connection.AuthXAPIKey},
+				}
+			},
+			wantErr: `connection "model": the base URL of anthropic-messages is not on one of its bound hosts (api.anthropic.com)`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, nil)
+			conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+			_, err := f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+				tt.update(st)
+				return nil
+			})
+			require.NoError(t, err)
+
+			_, err = f.process(t).ModelKey(f.ctx(t), conn)
+			require.Error(t, err)
+			for _, target := range tt.wantIs {
+				assert.ErrorIs(t, err, target)
+			}
+			if tt.wantNot != nil {
+				assert.NotErrorIs(t, err, tt.wantNot)
+			}
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.NotContains(t, err.Error(), "sk-ant-key")
+			assert.NotContains(t, err.Error(), "/v1")
+		})
+	}
+	t.Run("NotModel", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t, nil)
+		_, err := f.process(t).ModelKey(f.ctx(t), f.conn)
+		assert.ErrorIs(t, err, connection.ErrNotModelConnection)
+	})
+}
+
+// However many requests see the key rejected, the status changes once, to
+// the one fixed reason, and one change is reported with it; the connection
+// then hands out no key.
+func TestModelKeyRejected(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-key")
+	changes := newStatusChanges(f)
+
+	for range 2 {
+		require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, 1))
+	}
+	state, err := f.store.TokenState(context.Background(), conn)
+	require.NoError(t, err)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, state.Status)
+	assert.Equal(t, "the provider rejected the key (401)", state.StatusReason)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID,
+		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
+		Reason: "the provider rejected the key (401)", KeyRejected: true,
+	}}, changes.all())
+
+	_, err = f.process(t).ModelKey(f.ctx(t), conn)
+	assert.ErrorIs(t, err, broker.ErrNeedsAttention)
+}
+
+// A rejection of a key that a rotation replaced since, named by its older
+// generation, leaves the new key's status alone.
+func TestModelKeyRejectedAfterRotation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantAPIKey, "sk-ant-old")
+	b := f.process(t)
+	changes := newStatusChanges(f)
+
+	old, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
+		st.ModelCredential.Key = "sk-ant-new"
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, old.Generation))
+	got, err := b.ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Equal(t, "sk-ant-new", got.Credential.Key)
+	assert.Empty(t, changes.all())
+}
+
+// A connection of the none grant holds no key, so a 401 never changes its
+// status, and ModelKey hands out its base URLs alone.
+func TestModelKeyRejectedNoKey(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, nil)
+	conn := f.modelConnection(t, connection.GrantNone, "")
+	changes := newStatusChanges(f)
+
+	require.NoError(t, f.process(t, changes.record).ModelKeyRejected(f.ctx(t), conn, 1))
+	got, err := f.process(t).ModelKey(f.ctx(t), conn)
+	require.NoError(t, err)
+	assert.Empty(t, got.Credential.Key)
+	assert.Equal(t, anthropicEndpoints, got.Credential.Endpoints)
+	assert.Empty(t, changes.all())
+}
+
 func TestInvalidGrantNeedsReconnect(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, func(w http.ResponseWriter, r tokenRequest) {
@@ -899,6 +1110,35 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		}
 	})
 	return f
+}
+
+// anthropicEndpoints is where the fixture's model connection sends its key.
+var anthropicEndpoints = map[connection.Protocol]connection.ModelEndpoint{
+	connection.ProtocolAnthropicMessages: {BaseURL: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+}
+
+// modelConnection adds a connected model connection of grant on the
+// anthropic preset, with key and generation 1. A none connection is on
+// the vllm preset, which a local model serves.
+func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key string) *connection.Connection {
+	t.Helper()
+	ctx := context.Background()
+	preset := "anthropic"
+	if grant == connection.GrantNone {
+		preset = "vllm"
+	}
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
+	})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.Generation = connection.TokenStatusConnected, 1
+		st.ModelCredential = &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints}
+		return nil
+	})
+	require.NoError(t, err)
+	return conn
 }
 
 // process returns a broker as another process on the host has it, with

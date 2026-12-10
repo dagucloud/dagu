@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The bridge of a desktop session (Spec 110, Web UI in a Desktop Session),
-// which runs before the page's own scripts. Server-sent events and
-// WebSockets go through the app's stream adapter, and request bodies reach
-// the custom protocol as bytes. It holds no token.
+// which runs before the page's own scripts. Server-sent events, WebSockets,
+// and responses that the page reads as a stream go through the app's stream
+// adapter, downloads through the app's save dialog, and request bodies
+// reach the custom protocol as bytes. It holds no token.
 (() => {
   'use strict';
 
@@ -17,7 +18,7 @@
   }
 
   const internals = () => window.__TAURI_INTERNALS__;
-  const invoke = (command, args) => internals().invoke(command, args);
+  const invoke = (command, args, options) => internals().invoke(command, args, options);
 
   // Returns the argument that passes a Tauri channel to a command. The app
   // numbers its messages, and the last one carries end.
@@ -166,6 +167,118 @@
     }
   }
 
+  // Sends a POST of body, JSON, to url and resolves with a Response once its
+  // head arrives, as fetch does; the custom protocol would answer only when
+  // the response ends. The app reads a chunk of the body from the server
+  // each time the stream pulls one, so it holds none that the page has not
+  // asked for.
+  function postStream(url, headers, body, signal) {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason);
+    }
+    let settle;
+    const response = new Promise((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    // The controller of the body once the response resolved.
+    let controller = null;
+    let pulled = null;
+    let done = false;
+    const resume = () => {
+      pulled?.();
+      pulled = null;
+    };
+    const finish = () => {
+      done = true;
+      signal?.removeEventListener('abort', abort);
+      resume();
+    };
+    const id = invoke('post_stream', {
+      url: new URL(url, document.baseURI).toString(),
+      headers,
+      body,
+      events: channel(receive),
+    });
+    const close = () => {
+      finish();
+      id.then((id) => invoke('close_stream', { id })).catch(() => {});
+    };
+    const fail = (error) => {
+      if (done) {
+        return;
+      }
+      if (controller) {
+        controller.error(error);
+      } else {
+        settle.reject(error);
+      }
+      close();
+    };
+    function abort() {
+      fail(signal.reason);
+    }
+    signal?.addEventListener('abort', abort);
+    id.catch((error) => fail(new TypeError(String(error))));
+
+    function receive(message) {
+      if (done) {
+        return;
+      }
+      // A chunk is bytes; Tauri's postMessage fallback sends large ones as
+      // an array of them.
+      if (message instanceof ArrayBuffer || Array.isArray(message)) {
+        controller.enqueue(new Uint8Array(message));
+        resume();
+      } else if (message.kind === 'head') {
+        let start;
+        const stream = new ReadableStream({
+          start: (started) => {
+            start = started;
+          },
+          pull: () =>
+            new Promise((resolve) => {
+              pulled = resolve;
+              id.then((id) => invoke('pull_stream', { id })).catch(() => {});
+            }),
+          cancel: close,
+        });
+        try {
+          settle.resolve(new Response(stream, { status: message.status, headers: message.headers }));
+          controller = start;
+        } catch (error) {
+          fail(error);
+        }
+      } else if (message.kind === 'end') {
+        controller.close();
+        finish();
+      } else {
+        fail(new TypeError(message.message));
+      }
+    }
+    return response;
+  }
+
+  // Rejects with an Error, as fetch does, where a command rejects with its
+  // message.
+  const failWithError = (error) => {
+    throw new Error(String(error));
+  };
+
+  // Saves the answer to a GET of url in a file that the user picks. It
+  // resolves with saved or cancelled, and rejects with the server's message.
+  function saveDownload(url, headers, filename) {
+    const target = new URL(url, document.baseURI).toString();
+    return invoke('save_download', { url: target, headers, filename }).catch(failWithError);
+  }
+
+  // Saves data, a Blob of the page, in a file that the user picks. It
+  // resolves with saved or cancelled.
+  async function saveFile(data, filename) {
+    const bytes = await data.arrayBuffer();
+    const headers = { 'Dagu-File-Name': encodeURIComponent(filename) };
+    return invoke('save_file', bytes, { headers }).catch(failWithError);
+  }
+
   const states = [
     [DesktopEventSource, ['CONNECTING', 'OPEN', 'CLOSED']],
     [DesktopWebSocket, ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']],
@@ -180,6 +293,9 @@
     value: Object.freeze({
       openEventSource: (url, headers) => new DesktopEventSource(url, headers),
       openWebSocket: (url, headers) => new DesktopWebSocket(url, headers),
+      postStream,
+      saveDownload,
+      saveFile,
     }),
   });
 

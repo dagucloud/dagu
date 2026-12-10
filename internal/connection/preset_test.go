@@ -36,13 +36,12 @@ func TestRequestedScopes(t *testing.T) {
 		}
 		assert.Equal(t, append([]string{"openid", "email"}, serviceScopes...), conn.RequestedScopes())
 	})
-	// A service account's account is its subject, so it asks for no
-	// identity scope that domain-wide delegation would have to allow.
-	t.Run("ServiceAccount", func(t *testing.T) {
+	// A grant that signs in no user asks for no identity scope.
+	t.Run("ClientCredentials", func(t *testing.T) {
 		t.Parallel()
 		conn := &connection.Connection{
 			Provider: connection.ProviderGoogle,
-			Grant:    connection.GrantServiceAccount,
+			Grant:    connection.GrantClientCredentials,
 			Services: services,
 			Scopes:   []string{scope + "tasks"},
 		}
@@ -79,6 +78,18 @@ func TestAllBoundHosts(t *testing.T) {
 		}
 		assert.Equal(t, []string{"mcp.example.com:8443"}, conn.AllBoundHosts())
 	})
+	t.Run("ModelBaseURLs", func(t *testing.T) {
+		t.Parallel()
+		conn := &connection.Connection{
+			Provider: connection.ProviderModel,
+			Model: &connection.ModelSettings{Protocols: map[connection.Protocol]connection.ModelProtocol{
+				connection.ProtocolAnthropicMessages: {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIChat:        {Origin: "https://openrouter.ai"},
+				connection.ProtocolOpenAIResponses:   {Origin: "http://localhost:11434"},
+			}},
+		}
+		assert.Equal(t, []string{"openrouter.ai", "localhost:11434"}, conn.AllBoundHosts())
+	})
 }
 
 // A preset that gains a scope in an upgrade reports it as missing for a
@@ -110,6 +121,18 @@ func TestLookupPreset(t *testing.T) {
 	again, _ := connection.LookupPreset(connection.ProviderGoogle, "people")
 	assert.Equal(t, scope+"directory.readonly", again.ReadScopes[0])
 
-	_, ok = connection.LookupPreset(connection.ProviderMicrosoft, "gmail")
+	_, ok = connection.LookupPreset(connection.ProviderOAuth2, "gmail")
 	assert.False(t, ok)
+}
+
+// A path that some preset publishes as the path of its default base URL is
+// public for every connection; any other path is not.
+func TestIsPresetPath(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"", "/v1", "/v1/", "/openai/v1", "/api/paas/v4", "/anthropic"} {
+		assert.True(t, connection.IsPresetPath(path), path)
+	}
+	for _, path := range []string{"/gw/tok-9f2e", "/v1/tok", "/v2"} {
+		assert.False(t, connection.IsPresetPath(path), path)
+	}
 }

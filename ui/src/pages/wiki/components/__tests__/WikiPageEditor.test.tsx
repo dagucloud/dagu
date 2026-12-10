@@ -22,6 +22,7 @@ const testState = vi.hoisted(() => ({
   put: vi.fn(),
   patch: vi.fn(),
   showToast: vi.fn(),
+  canWrite: true,
 }));
 
 vi.mock('@/components/editors/MarkdownEditor', async () => {
@@ -73,8 +74,8 @@ vi.mock('@/components/ui/simple-toast', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => testState.canWrite,
+  useCanWriteForWorkspace: () => testState.canWrite,
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -158,6 +159,7 @@ describe('WikiPageEditor', () => {
     testState.put.mockReset();
     testState.patch.mockReset();
     testState.showToast.mockReset();
+    testState.canWrite = true;
     testState.put.mockResolvedValue({
       data: { name: 'logo.png' },
       error: undefined,
@@ -185,6 +187,22 @@ describe('WikiPageEditor', () => {
       'Failed to save Wiki page',
       { variant: 'error' }
     );
+  });
+
+  // A reader wants the rendered page, not its source, and the mode kept for
+  // pages the user can edit must survive the visit.
+  it('opens a page the user cannot edit in preview', () => {
+    testState.canWrite = false;
+    localStorage.setItem('wiki-page-editor-mode', 'edit');
+
+    renderEditor();
+
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(localStorage.getItem('wiki-page-editor-mode')).toBe('edit');
   });
 
   it('copies the legacy editor mode without deleting it', () => {

@@ -28,6 +28,10 @@ const (
 
 	// EnvManifest points command executors to the resolved Dagu tools manifest.
 	EnvManifest = "DAGU_TOOLS_MANIFEST"
+
+	// HarnessSkillEnvPrefix carries the complete toolset for skill-bearing
+	// steps through run initialization without replacing the explicit toolset.
+	HarnessSkillEnvPrefix = "DAGU_HARNESS_SKILL_TOOL_"
 )
 
 // managedEnvKeys are the environment variable keys a resolved toolset injects
@@ -47,6 +51,7 @@ var managedEnvKeys = []string{
 
 // IsManagedEnvKey reports whether key is a tool-managed environment variable.
 func IsManagedEnvKey(key string) bool {
+	key = strings.TrimPrefix(strings.ToUpper(key), HarnessSkillEnvPrefix)
 	for _, candidate := range managedEnvKeys {
 		if strings.EqualFold(key, candidate) {
 			return true
@@ -101,6 +106,9 @@ type Command struct {
 	Path    string `json:"path"`
 	Package string `json:"package"`
 	Version string `json:"version"`
+	// TargetPath retains the original package entrypoint for commands that
+	// depend on sibling files (notably the Node.js npx wrapper on Windows).
+	TargetPath string `json:"targetPath,omitempty"`
 }
 
 // CachePaths returns the worker-local cache paths for an aqua-backed toolset.

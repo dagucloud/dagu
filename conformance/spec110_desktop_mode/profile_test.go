@@ -4,6 +4,7 @@
 package spec110_desktop_mode
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -142,6 +144,30 @@ func TestBinaryWithoutMarkerIgnoresSettings(t *testing.T) {
 
 	install.writeSettings(t, "{")
 	install.run(t, nil, "config").ExpectExitCode(0)
+}
+
+// TestDesktopServiceProfileWithoutMarker shows the desktop service of a
+// binary without the marker serving the recorded profile, not the config
+// file at the default location, which would listen on every address.
+func TestDesktopServiceProfileWithoutMarker(t *testing.T) {
+	t.Parallel()
+	// The binary must not reach the Desktop folder of the user.
+	require.NoError(t, requireTestTag(harness.Binary(t)))
+	install := newInstall(t, harness.CopyBinary(t, t.TempDir()))
+	p := install.writeServerProfile(t)
+	home := t.TempDir()
+	writeFile(t, filepath.Join(home, ".dagu", "config.yaml"), "host: \"0.0.0.0\"\n")
+	port := harness.FreePort(t)
+	// An empty DAGU_HOST leaves the host to the config file.
+	env := append(serverEnv(port), "DAGU_HOST=", "HOME="+home, "USERPROFILE="+home)
+
+	service, _ := install.startDesktopService(t, env)
+
+	awaitAPI(t, service, port)
+	var h health
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	require.Equal(t, http.StatusOK, send(t, socket, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, &h))
+	assert.Equal(t, p.id(t), h.ProfileID)
 }
 
 // TestDesktopBinaryThroughLink shows that a symbolic link to a desktop

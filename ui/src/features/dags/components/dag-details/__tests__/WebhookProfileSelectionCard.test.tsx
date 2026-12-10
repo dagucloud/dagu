@@ -11,6 +11,7 @@ import {
   WebhookAuthMode,
 } from '../../../../../api/v1/schema';
 import { useClient } from '../../../../../hooks/api';
+import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 import WebhookProfileSelectionCard from '../WebhookProfileSelectionCard';
 
 const api = vi.hoisted(() => ({
@@ -152,6 +153,30 @@ describe('WebhookProfileSelectionCard', () => {
     );
 
     expect(screen.getByRole('checkbox', { name: 'prod' })).toBeChecked();
+  });
+
+  // A desktop session does not reload by itself while a choice is unsaved.
+  it('holds an unsaved profile choice until it is undone', async () => {
+    getMock.mockResolvedValue(activeProfilesResponse);
+    const user = userEvent.setup();
+    render(
+      <WebhookProfileSelectionCard
+        fileName="example"
+        isAdmin
+        remoteNode="worker-a"
+        webhook={webhook}
+        onActiveProfileNamesChange={vi.fn()}
+        onWebhookChange={vi.fn()}
+      />
+    );
+    const checkbox = await screen.findByRole('checkbox', { name: 'prod' });
+    expect(hasUnsavedEdits()).toBe(false);
+
+    await user.click(checkbox);
+    expect(hasUnsavedEdits()).toBe(true);
+
+    await user.click(checkbox);
+    expect(hasUnsavedEdits()).toBe(false);
   });
 
   it('routes profile selection updates to the selected remote node', async () => {

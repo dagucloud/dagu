@@ -201,6 +201,28 @@ describe('AuditLogsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('names the project of an action in a project', async () => {
+    stubAuditResponse({
+      ...auditEntry,
+      workspace: 'platform-team',
+      projectId: 'f3a1c2d4-0000-4000-8000-000000000001',
+      project: 'payments',
+    } as typeof auditEntry);
+    renderPage();
+
+    const row = (await screen.findByText('notification_route_set_update'))
+      .closest('tr') as HTMLElement;
+    expect(within(row).getByText('payments')).toBeInTheDocument();
+    expect(within(row).queryByText('platform-team')).not.toBeInTheDocument();
+
+    fireEvent.click(row);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Audit entry',
+    });
+    const label = within(dialog).getByText('Project');
+    expect(label.nextElementSibling).toHaveTextContent('payments');
+  });
+
   it('shows and copies the complete raw audit entry', async () => {
     renderPage();
 

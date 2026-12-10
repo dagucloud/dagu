@@ -34,6 +34,9 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if r.options.BaseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(r.options.BaseConfigPath))
 	}
+	if len(r.options.BaseConfigFallback) > 0 {
+		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
+	}
 	if r.options.WorkspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
 	}
@@ -63,6 +66,12 @@ func (r *DAGRepository) Delete(ctx context.Context, id string) error {
 
 func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
+}
+
+// WithFileLocks runs fn while holding the write lock of each DAG file at
+// paths, as DAGDefinitionStore describes.
+func (r *DAGRepository) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	return r.store.WithFileLocks(ctx, paths, fn)
 }
 
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {

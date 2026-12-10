@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
@@ -152,12 +153,21 @@ func defaultProject() project.Project {
 }
 
 // projectManagerOptions binds a Manager to the project p while projects are
-// on.
-func projectManagerOptions(cfg *config.Config, p project.Project) []runtime.ManagerOption {
+// on. The runs of a project other than the default one get its wiki
+// directory; the default project's runs keep the configured one.
+func projectManagerOptions(cfg *config.Config, p project.Project) ([]runtime.ManagerOption, error) {
 	if !cfg.ProjectsEnabled {
-		return nil
+		return nil, nil
 	}
-	return []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if !strings.EqualFold(p.Name, project.DefaultName) {
+		dir, _, err := file.ProjectWikiDir(cfg, p)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, runtime.WithManagerWikiDir(dir))
+	}
+	return opts, nil
 }
 
 // takesDAGFile reports whether the first argument of the command names a
@@ -172,13 +182,26 @@ func takesDAGFile(commandName string) bool {
 	}
 }
 
+// loadsDAGFile reports whether the command loads the DAG that its first
+// argument names, to run, plan, or check it, rather than only reading the
+// runs stored for that name.
+func loadsDAGFile(commandName string) bool {
+	switch commandName {
+	case "start", "enqueue", "dry", "restart", "backfill start", "calendar fires":
+		return true
+	default:
+		return false
+	}
+}
+
 // checkDAGFile refuses a DAG argument whose file, found as the loader finds
 // it, lies in the DAG directory of a project other than the addressed one. A
 // file in the library, or in no project's DAG directory, is the addressed
-// project's to run.
+// project's to run. A command that loads the DAG also refuses a file that
+// does not load until its workspace label is settled.
 func (c *Context) checkDAGFile(args []string) error {
-	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 ||
-		!takesDAGFile(commandFamilyName(c.Command)) {
+	name := commandFamilyName(c.Command)
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || len(args) == 0 || !takesDAGFile(name) {
 		return nil
 	}
 	path, err := spec.ResolveDAGFile(args[0], c.projectPaths().DAGsDir)
@@ -187,11 +210,71 @@ func (c *Context) checkDAGFile(args []string) error {
 		return nil
 	}
 	owner, err := c.projectOf(path)
-	if err != nil || owner == "" || strings.EqualFold(owner, c.project.Name) {
+	if err != nil {
 		return err
 	}
-	return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
-		args[0], owner, c.project.Name, owner)
+	if owner != "" && !strings.EqualFold(owner, c.project.Name) {
+		return fmt.Errorf("%s belongs to project %s, not to project %s that this command addresses; run it with --project %s",
+			args[0], owner, c.project.Name, owner)
+	}
+	// A start from a past run runs the definition saved with that run.
+	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
+		return nil
+	}
+	return c.refuseBlocked(path)
+}
+
+// refuseBlocked refuses the DAG file that target names, a path or a DAG
+// name found as the loader finds it, when its workspace label keeps it from
+// loading: a label migration could not place in a project, or one that
+// names a project made from a v2 workspace. The error says how to settle
+// the label. It refuses nothing while projects are off.
+func (c *Context) refuseBlocked(target string) error {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return nil
+	}
+	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
+	if err != nil || !fileutil.FileExists(path) {
+		return nil
+	}
+	// Any other error is left to the command's own load to report.
+	if _, err := c.projectStores.DAGRepository.GetMetadata(c, path); errors.Is(err, persis.ErrDAGBlocked) {
+		return err
+	}
+	return nil
+}
+
+// dagTarget returns what a command loads for target, a DAG name or the path
+// of a DAG file: for a name that the addressed project's DAG directory
+// lacks, the existing file of that name that runs in place as the
+// project's. Any other target is returned as it is.
+func (c *Context) dagTarget(target string) (string, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.ContainsAny(target, `/\`) {
+		return target, nil
+	}
+	path, err := spec.ResolveDAGFile(target, c.projectPaths().DAGsDir)
+	if err != nil || fileutil.FileExists(path) {
+		return target, nil
+	}
+	files, err := c.inPlaceFiles()
+	if err != nil {
+		return target, err
+	}
+	name := fileutil.TrimYAMLFileExtension(target)
+	for _, file := range files {
+		// A record stays while its file is absent.
+		if fileutil.TrimYAMLFileExtension(filepath.Base(file)) == name && fileutil.IsFile(file) {
+			return file, nil
+		}
+	}
+	return target, nil
+}
+
+// inPlaceFiles returns the recorded paths of the files that run in place as
+// the addressed project's, whether or not each exists.
+func (c *Context) inPlaceFiles() ([]string, error) {
+	records := projectregistry.New(c.Config.Paths.DataDir).InPlace(c.Config.Paths.ProjectsDir)
+	return records.InPlaceFiles(c, c.project.Name)
 }
 
 // projectOf returns the name of the project the file at path belongs to,
@@ -215,18 +298,53 @@ func (c *Context) checkLibraryEnqueue() error {
 	return nil
 }
 
-// ownFiles keeps the selected files that lie in the addressed project's DAG
-// directory and in no project nested in it.
+// ownFiles keeps the selected files of the addressed project: its DAG files
+// and the test files that test them.
 func (c *Context) ownFiles(files []testFileRef) ([]testFileRef, error) {
 	if !c.Config.ProjectsEnabled || c.projectStores == nil {
 		return files, nil
 	}
 	var err error
 	return slices.DeleteFunc(files, func(f testFileRef) bool {
-		owner, ownerErr := c.projectOf(f.path)
-		err = errors.Join(err, ownerErr)
+		file, fileErr := c.projectFile(f.path)
+		owner, ownerErr := c.projectOf(file)
+		err = errors.Join(err, fileErr, ownerErr)
 		return !strings.EqualFold(owner, c.project.Name)
 	}), err
+}
+
+// addFilesInPlace lists in s each file that runs in place as the addressed
+// project's, and the test files beside it that test it.
+func (c *Context) addFilesInPlace(s *testSelection) error {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil {
+		return nil
+	}
+	files, err := c.inPlaceFiles()
+	if err != nil {
+		return err
+	}
+	inPlace := selectedFiles{}
+	var dirs []string
+	for _, path := range files {
+		if !fileutil.IsFile(path) {
+			continue
+		}
+		found, err := fileAt(path)
+		if err != nil {
+			return err
+		}
+		s.add(found)
+		inPlace.add(found.resolved)
+		if dir := filepath.Dir(found.abs); !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, dir := range dirs {
+		if err := s.addTestFilesOf(dir, inPlace); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // inProjectOf returns c, or a copy of c that addresses the project whose
@@ -246,7 +364,20 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 			return nil, err
 		}
 	}
+	return c.inProject(p)
+}
+
+// inProject returns c, or a copy of c that addresses p when that is another
+// project.
+func (c *Context) inProject(p project.Project) (*Context, error) {
+	if !c.Config.ProjectsEnabled || c.projectStores == nil || strings.EqualFold(p.Name, c.project.Name) {
+		return c, nil
+	}
 	stores, err := openProject(c.Context, c.Config, c.serverStores, p, c.storeOptions)
+	if err != nil {
+		return nil, err
+	}
+	managerOpts, err := projectManagerOptions(c.Config, p)
 	if err != nil {
 		return nil, err
 	}
@@ -256,8 +387,7 @@ func (c *Context) inProjectOf(path string) (*Context, error) {
 	clone.projectStores = stores
 	clone.settings = stores.ProjectSettings
 	clone.Persistence = persistence
-	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, p)...)
+	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config, managerOpts...)
 	return &clone, nil
 }
 
@@ -308,11 +438,22 @@ func (c *Context) projectPaths() config.ProjectPaths {
 // projectLoadOptions returns the options that load a DAG of the addressed
 // project: its base config and its DAG directory.
 func (c *Context) projectLoadOptions() []spec.LoadOption {
-	dagsDir := c.Config.Paths.DAGsDir
+	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(c.projectDAGsDir()))
+}
+
+// projectDAGsDir returns the DAG directory from which the addressed project
+// loads its DAGs.
+func (c *Context) projectDAGsDir() string {
 	if c.projectStores != nil {
-		dagsDir = c.projectStores.Paths.DAGsDir
+		return c.projectStores.Paths.DAGsDir
 	}
-	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(dagsDir))
+	return c.Config.Paths.DAGsDir
+}
+
+// projectSkillsDir returns the skills directory from which a load of the
+// addressed project reads the skills of a DAG (Spec 096, "Terms").
+func (c *Context) projectSkillsDir() string {
+	return filepath.Join(c.projectDAGsDir(), spec.SkillsDirName)
 }
 
 // projectBaseConfigOptions returns the options that apply the addressed
@@ -324,6 +465,7 @@ func (c *Context) projectBaseConfigOptions() []spec.LoadOption {
 	baseConfig, workspaceDir := c.projectStores.BaseConfig()
 	return []spec.LoadOption{
 		spec.WithBaseConfig(baseConfig),
+		spec.WithBaseConfigFallback(c.projectStores.BaseConfigFallback()...),
 		spec.WithWorkspaceBaseConfigDir(workspaceDir),
 	}
 }

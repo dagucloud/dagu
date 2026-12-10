@@ -5,6 +5,9 @@ import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
+import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
+import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
 import { workerAdminMessages } from '@/features/workers/messages';
@@ -73,6 +76,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
+  'Set the rules of the selected project.':
+    'Set the rules of the selected project.',
   'Set Global defaults and workspace overrides.':
     'Set Global defaults and workspace overrides.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -100,10 +105,12 @@ export const baseEnglish = {
   'Adding a channel does not send notifications. Set up a rule to start delivery.':
     'Adding a channel does not send notifications. Set up a rule to start delivery.',
   'Go to Rules': 'Go to Rules',
-  'Choose where workflow updates go and when they are sent.':
-    'Choose where workflow updates go and when they are sent.',
+  'Choose where this server sends workflow updates, and when.':
+    'Choose where this server sends workflow updates, and when.',
   'Applies to': 'Applies to',
   'Global defaults': 'Global defaults',
+  'Used unless a workflow has its own rules.':
+    'Used unless a workflow has its own rules.',
   'Used unless a workspace or workflow has its own rules.':
     'Used unless a workspace or workflow has its own rules.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -152,6 +159,7 @@ export const baseEnglish = {
     'One rule per channel. Select multiple events for each destination.',
   'All changes saved': 'All changes saved',
   'Rules take effect after saving.': 'Rules take effect after saving.',
+  'Project rules saved': 'Project rules saved',
   'Global rules saved': 'Global rules saved',
   'Workspace rules saved': 'Workspace rules saved',
   'Workspace now inherits Global rules': 'Workspace now inherits Global rules',
@@ -476,6 +484,8 @@ export const baseEnglish = {
   Connection: 'Connection',
   'Connection disabled': 'Connection disabled',
   Connections: 'Connections',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Connections are configured once, then selected by project or workflow incident routing.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Connections are configured once, then selected by Global, workspace, or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -496,6 +506,8 @@ export const baseEnglish = {
   Create: 'Create',
   'Create a channel before adding notification routes.':
     'Create a channel before adding notification routes.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -578,6 +590,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Default route for workflows without workflow overrides.':
+    'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
     'Default route for workflows without workspace or workflow overrides.',
   'Default sender': 'Default sender',
@@ -683,6 +697,8 @@ export const baseEnglish = {
   'Edit workflow': 'Edit workflow',
   Edited: 'Edited',
   'Effective Inherited Routes': 'Effective Inherited Routes',
+  'Effective order is workflow, then project.':
+    'Effective order is workflow, then project.',
   'Effective order is workflow, workspace, then Global.':
     'Effective order is workflow, workspace, then Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -822,6 +838,8 @@ export const baseEnglish = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    '{project} project defaults inherited by its workflows',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -956,7 +974,6 @@ export const baseEnglish = {
   'Loading API keys...': 'Loading API keys...',
   'Loading artifacts...': 'Loading artifacts...',
   'Loading audit logs...': 'Loading audit logs...',
-  'Loading workflow...': 'Loading workflow...',
   'Loading diff...': 'Loading diff...',
   'Loading event feed...': 'Loading event feed...',
   'Loading image preview...': 'Loading image preview...',
@@ -1198,6 +1215,7 @@ export const baseEnglish = {
   'No workers connected': 'No workers connected',
   'Version not reported': 'Version not reported',
   'older than the server': 'older than the server',
+  'gets only default-project runs': 'gets only default-project runs',
   'newer than the server': 'newer than the server',
   '{count} worker runs an older Dagu version than the server.':
     '{count} worker runs an older Dagu version than the server.',
@@ -1541,6 +1559,8 @@ export const baseEnglish = {
   'No error recorded': 'No error recorded',
   'Run of {time}': 'Run of {time}',
   'Backfill {id}': 'Backfill {id}',
+  'This run belongs to project {project}':
+    'This run belongs to project {project}',
   Slot: 'Slot',
   'the latest fire': 'the latest fire',
   'from the clock': 'from the clock',
@@ -1674,6 +1694,8 @@ export const baseEnglish = {
     'Remove missing items from sync tracking',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Remove this workflow override and inherit the project notification rules?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Remove this workflow override and inherit workspace or Global notification rules?',
   Rename: 'Rename',
@@ -2066,6 +2088,8 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
@@ -2417,6 +2441,7 @@ export const baseEnglish = {
   '{title} column': '{title} column',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} overrides layered on top of global defaults',
+  '{project} project': '{project} project',
   '{workspace} workspace': '{workspace} workspace',
   '{workspace} override': '{workspace} override',
   'Actions for {name}': 'Actions for {name}',
@@ -2502,6 +2527,8 @@ export const baseEnglish = {
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
   'Supporting files': 'Supporting files',
+  'A2A publishing file': 'A2A publishing file',
+  'A2A publishing files': 'A2A publishing files',
   synced: 'synced',
   viewer: 'viewer',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2667,6 +2694,7 @@ export const baseEnglish = {
   'Retrying steps': 'Retrying steps',
   'Failed steps': 'Failed steps',
   'Partial Success': 'Partial Success',
+  '{project} project rules': '{project} project rules',
   'Global rules': 'Global rules',
   '{workspace} workspace rules': '{workspace} workspace rules',
   'No events': 'No events',
@@ -2789,8 +2817,8 @@ export const baseEnglish = {
   'Disconnect this server': 'Disconnect this server',
   'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.':
     'Paid features become unavailable on this server and its slot in Dagu Console is freed for another server. Existing API keys remain active.',
-  'Could not start connecting to Dagu Console.':
-    'Could not start connecting to Dagu Console.',
+  'Could not start connecting to Dagu Cloud.':
+    'Could not start connecting to Dagu Cloud.',
   'Could not cancel the request. Try again.':
     'Could not cancel the request. Try again.',
   'Expires in {time}': 'Expires in {time}',
@@ -2839,22 +2867,66 @@ export const baseEnglish = {
   'Choose what this server reports': 'Choose what this server reports',
   'Choose what to report': 'Choose what to report',
   'Dismiss monitoring notice': 'Dismiss monitoring notice',
-  "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.":
-    "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails.",
+  "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.":
+    "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails.",
   'What to report': 'What to report',
-  "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.":
-    "Sends the Dagu version, OS, architecture, process start time, service counts (schedulers holding the scheduler lock, and registered coordinators), the scheduler's last tick and whether it is paused, how far remote access lets calls from Dagu Cloud go, and, on a paid plan or trial, the machine's CPU and memory use, load averages, and how full the data directory's disk is.",
-  "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.":
-    "Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times, with up to 200 of its steps, each as its name, status, start and finish times, and retry count. Also each scheduled DAG's next run, and whether its latest scheduled run started, and each queue holding runs: its name, how many runs are waiting and how many are running, how many may run at once, when the next run was queued, and why it cannot start when it waits for a worker. No parameters, logs, or outputs.",
-  'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.':
-    'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.',
-  'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.':
-    'Never sent: full logs, outputs, parameters, environment, step commands, DAG YAML, schedule expressions, and the values of workflow secrets.',
-  'Health and run status (recommended)': 'Health and run status (recommended)',
+  Health: 'Health',
+  'Run status': 'Run status',
+  'Error messages': 'Error messages',
+  'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
+  'Get an email when a workflow fails or this server goes down. Free for one server.':
+    'Get an email when a workflow fails or this server goes down. Free for one server.',
+  'Remote MCP through Dagu Cloud': 'Remote MCP through Dagu Cloud',
+  'Remote MCP': 'Remote MCP',
+  'Remote MCP role': 'Remote MCP role',
+  'Off: MCP calls are refused': 'Off: MCP calls are refused',
+  'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.':
+    'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.',
+  'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
+  '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.':
+    '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.',
+  'Dagu version, OS, uptime, and service status':
+    'Dagu version, OS, uptime, and service status',
+  'CPU, memory, and disk use, on a paid plan or trial':
+    'CPU, memory, and disk use, on a paid plan or trial',
+  'DAG and step names, run IDs, status, triggers, and times':
+    'DAG and step names, run IDs, status, triggers, and times',
+  'Queues, next scheduled runs, and workers':
+    'Queues, next scheduled runs, and workers',
+  'Error messages of failed steps, up to 2 KB each, with secrets masked':
+    'Error messages of failed steps, up to 2 KB each, with secrets masked',
+  'Never sent': 'Never sent',
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values':
+    'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values',
+  'Viewer: read DAGs, runs, and logs': 'Viewer: read DAGs, runs, and logs',
+  'Operator: also run DAGs': 'Operator: also run DAGs',
+  'Developer: also edit DAGs and run any command':
+    'Developer: also edit DAGs and run any command',
+  'What is sent?': 'What is sent?',
+  "Dagu Cloud emails alerts to the workspace's owners and admins.":
+    "Dagu Cloud emails alerts to the workspace's owners and admins.",
+  'Dagu Cloud alerts': 'Dagu Cloud alerts',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
+    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
+  'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
+    'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
+  'Alerts when this server goes down. Report run status to also get failed workflows.':
+    'Alerts when this server goes down. Report run status to also get failed workflows.',
+  "Emails the workspace's owners and admins when a workflow fails or this server goes down.":
+    "Emails the workspace's owners and admins when a workflow fails or this server goes down.",
+  Alerts: 'Alerts',
+  'Manage alerts': 'Manage alerts',
+  "Email to the workspace's owners and admins":
+    "Email to the workspace's owners and admins",
+  'Email, Slack, Teams, PagerDuty, and webhooks':
+    'Email, Slack, Teams, PagerDuty, and webhooks',
+  "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.":
+    "Alerts the emails and channels set in Dagu Console, such as Slack, Teams, PagerDuty, and webhooks, when this server goes down, a workflow fails, or a scheduled run doesn't start.",
+  "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.":
+    "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place.",
   'Health, run status, and error messages':
     'Health, run status, and error messages',
-  "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.":
-    "Sends everything Health and run status sends, plus why each failed run failed: the error messages of up to 5 failed steps and handlers, or the run's own, each up to 2 KB from its end. A step's error can end with the last lines of its stderr, with the values of workflow secrets masked.",
   'Not now': 'Not now',
   '{plan} plan': '{plan} plan',
   'License error': 'License error',
@@ -2866,17 +2938,19 @@ export const baseEnglish = {
   'Not reporting': 'Not reporting',
   'Not reporting since {time}': 'Not reporting since {time}',
   'Run history paused until {time}': 'Run history paused until {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console refused the report sent at {time}: {reason}',
   '{level}, last report {time}': '{level}, last report {time}',
   Server: 'Server',
-  'License, Dagu Console connection, monitoring, and remote access for this server.':
-    'License, Dagu Console connection, monitoring, and remote access for this server.',
+  'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
+    'License, Dagu Cloud connection, monitoring, and remote MCP for this server.',
   'Connected to {workspace}.': 'Connected to {workspace}.',
-  'Connected to Dagu Console.': 'Connected to Dagu Console.',
+  'Connected to Dagu Cloud.': 'Connected to Dagu Cloud.',
   'License activated.': 'License activated.',
   Disconnected: 'Disconnected',
   'Not connected': 'Not connected',
   'Copy license ID': 'Copy license ID',
-  'Could not connect to Dagu Console': 'Could not connect to Dagu Console',
+  'Could not connect to Dagu Cloud': 'Could not connect to Dagu Cloud',
   'Danger zone': 'Danger zone',
   'Use a license key': 'Use a license key',
   'Use a different license key': 'Use a different license key',
@@ -2907,29 +2981,10 @@ export const baseEnglish = {
   Free: 'Free',
   'Included in Team and Pro': 'Included in Team and Pro',
   'Connect to Dagu Cloud': 'Connect to Dagu Cloud',
-  'Use this server from MCP clients': 'Use this server from MCP clients',
-  'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.':
-    'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.',
   'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.':
     'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.',
-  'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.':
-    'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.',
-  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.":
-    "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting.",
-  "Dagu Console shows this server's health and emails you when the server stops reporting.":
-    "Dagu Console shows this server's health and emails you when the server stops reporting.",
-  'Reporting starts as soon as the server connects.':
-    'Reporting starts as soon as the server connects.',
-  'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.':
-    'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.',
-  'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.':
-    'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.',
   'Connect for free': 'Connect for free',
   'Connect and start trial': 'Connect and start trial',
-  'Also try paid features free for 14 days':
-    'Also try paid features free for 14 days',
-  'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.':
-    'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.',
   'Dagu Console stops monitoring this server, and its free slot becomes available to another server.':
     'Dagu Console stops monitoring this server, and its free slot becomes available to another server.',
   'The Free plan supports up to 2 API keys.':
@@ -3074,63 +3129,56 @@ export const baseEnglish = {
   'DAG name cannot contain spaces': 'DAG name cannot contain spaces',
   'Retried {count}×': 'Retried {count}×',
   'Get an email if this server stops': 'Get an email if this server stops',
-  'Alerts from this server stop if the server goes down.':
-    'Alerts from this server stop if the server goes down.',
-  'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.':
-    'Dagu Console emails you when a workflow fails or this server stops reporting. Free for one server.',
   'Set up for free': 'Set up for free',
   'Getting started': 'Getting started',
   'Run a workflow': 'Run a workflow',
   'Create your own workflow': 'Create your own workflow',
   'Put a workflow on a schedule': 'Put a workflow on a schedule',
   'Get alerted when something fails': 'Get alerted when something fails',
-  'The retry example fails once, then succeeds on its retry.':
-    'The retry example fails once, then succeeds on its retry.',
   'Start a workflow from the Workflows page.':
     'Start a workflow from the Workflows page.',
   'Define steps in YAML. Each step runs a command.':
     'Define steps in YAML. Each step runs a command.',
-  'A schedule runs a workflow while no one is watching.':
-    'A schedule runs a workflow while no one is watching.',
-  'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.':
-    'Get an email from Dagu Console when a workflow fails or this server stops, or send failures to a notification channel.',
-  'Send failures to Slack, email, or a webhook.':
-    'Send failures to Slack, email, or a webhook.',
-  'Open the retry example': 'Open the retry example',
   'Open Workflows': 'Open Workflows',
   'Scheduling guide': 'Scheduling guide',
-  'Add a notification channel': 'Add a notification channel',
   'Connect an account': 'Connect an account',
   'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.':
     'Sign in to an OAuth account once, and let workflows call its APIs and MCP tools by name.',
   'Open Connections': 'Open Connections',
-  'Connect an AI app': 'Connect an AI app',
-  'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.':
-    'Let Claude, ChatGPT, or a coding agent run and edit workflows here over MCP.',
-  'Use from Claude or ChatGPT': 'Use from Claude or ChatGPT',
-  'Set up a coding agent': 'Set up a coding agent',
-  'Could not change remote access.': 'Could not change remote access.',
-  'Remote access': 'Remote access',
-  'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.':
-    'Serves the MCP tools of this server through the Dagu Cloud MCP endpoint. The server connects out to Dagu Cloud, so no inbound port is opened.',
-  'MCP calls are refused.': 'MCP calls are refused.',
-  'MCP calls read DAGs, runs, and logs.':
-    'MCP calls read DAGs, runs, and logs.',
-  'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.':
-    'MCP calls read DAGs, runs, and logs, and start, retry, and stop runs.',
-  'MCP calls also change DAG definitions, so they can run any command on this machine.':
-    'MCP calls also change DAG definitions, so they can run any command on this machine.',
-  'Remote access status unavailable': 'Remote access status unavailable',
+  'Connect an MCP client': 'Connect an MCP client',
+  'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.':
+    'The bundled sample simulates a flaky API call: it fails once, then succeeds on its automatic retry.',
+  'Open the sample': 'Open the sample',
+  'Dagu Cloud': 'Dagu Cloud',
+  'Notification channel': 'Notification channel',
+  'Local MCP': 'Local MCP',
+  'Free for one server': 'Free for one server',
+  'Paid plan or trial': 'Paid plan or trial',
+  'Watches this server from outside: alerts when it goes down or a workflow fails.':
+    'Watches this server from outside: alerts when it goes down or a workflow fails.',
+  'This server posts failures to Slack, Teams, Telegram, email, or a webhook.':
+    'This server posts failures to Slack, Teams, Telegram, email, or a webhook.',
+  'Clients that can reach this server, such as Claude Code, connect with an API key.':
+    'Clients that can reach this server, such as Claude Code, connect with an API key.',
+  'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.':
+    'Clients anywhere, such as ChatGPT, connect through Dagu Cloud with OAuth. No open port or public IP.',
+  'Create an API key': 'Create an API key',
+  'Set up remote MCP': 'Set up remote MCP',
+  'Create a workflow': 'Create a workflow',
+  "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.":
+    "Add a cron schedule to the workflow's YAML. The scheduler starts it on time.",
+  'Could not change remote MCP.': 'Could not change remote MCP.',
+  'Remote MCP status unavailable': 'Remote MCP status unavailable',
   Access: 'Access',
   Approvals: 'Approvals',
-  'Let MCP calls complete human tasks. Needs Operator or Developer access.':
-    'Let MCP calls complete human tasks. Needs Operator or Developer access.',
+  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
+    'Let MCP calls complete human tasks. Needs the Operator or Developer role.',
   On: 'On',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.',
   Connected: 'Connected',
   'Connecting…': 'Connecting…',
-  'Agent activity': 'Agent activity',
+  'Recent MCP calls': 'Recent MCP calls',
   'No calls from Dagu Cloud yet.': 'No calls from Dagu Cloud yet.',
   'MCP URL': 'MCP URL',
   'Copy MCP URL': 'Copy MCP URL',
@@ -3154,30 +3202,23 @@ export const baseEnglish = {
     'Included in your trial until {date}. Choose a plan to keep MCP clients working.',
   'Use this server from Claude, ChatGPT, and other MCP clients':
     'Use this server from Claude, ChatGPT, and other MCP clients',
-  'Included in your trial. Turn on remote access, then add the MCP URL to your client.':
-    'Included in your trial. Turn on remote access, then add the MCP URL to your client.',
-  'Included in your plan. Turn on remote access, then add the MCP URL to your client.':
-    'Included in your plan. Turn on remote access, then add the MCP URL to your client.',
-  'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.':
-    'Needs a paid plan or a trial. The 14-day trial is free, with no card needed.',
-  'Turn on remote access, then add the MCP URL to your client.':
-    'Turn on remote access, then add the MCP URL to your client.',
+  'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.':
+    'Included in your trial. Turn on remote MCP, then add the MCP URL to your client.',
+  'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.':
+    'Included in your plan. Turn on remote MCP, then add the MCP URL to your client.',
+  'Needs a paid plan or a trial. No card needed for the 14-day free trial.':
+    'Needs a paid plan or a trial. No card needed for the 14-day free trial.',
+  'Turn on remote MCP, then add the MCP URL to your client.':
+    'Turn on remote MCP, then add the MCP URL to your client.',
   'MCP calls need a paid plan or a trial':
     'MCP calls need a paid plan or a trial',
-  'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.':
-    'Dagu Cloud refuses calls to this server until its workspace has one. The 14-day trial is free, with no card needed.',
-  'Choose remote access': 'Choose remote access',
+  'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.':
+    'Dagu Cloud refuses calls to this server until its workspace has one. No card needed for the 14-day free trial.',
+  'Choose the remote MCP role': 'Choose the remote MCP role',
   'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.':
     'The highest role a Dagu Cloud user gets on this server. Dagu Cloud may grant less, never more.',
-  'Read DAGs, runs, and logs.': 'Read DAGs, runs, and logs.',
-  'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.':
-    'Also start, enqueue, retry, and stop runs of existing DAGs, with any parameters those DAGs take.',
-  'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.':
-    'Also change DAG definitions and run inline specs. DAG steps run commands, so this runs any command on this machine.',
-  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.':
-    'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote access off closes the connection and ends the calls in flight.',
-  'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.':
-    'Developer lets the Dagu Cloud users this reaches run any command on this machine, as the user Dagu runs as. Choose it only where you would give them a shell here.',
+  'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
+    'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.',
   'Workspaces are removed in v3.0': 'Workspaces are removed in v3.0',
   'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
     'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.',
@@ -3396,6 +3437,9 @@ export const english = {
   ...workerAdminMessages.en,
   ...inventoryMessages.en,
   ...connectionMessages.en,
+  ...projectMessages.en,
+  ...libraryMessages.en,
+  ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;
 

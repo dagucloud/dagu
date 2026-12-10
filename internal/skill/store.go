@@ -99,10 +99,15 @@ func (s *Store) Dir(name string) string { return filepath.Join(s.root, name) }
 // Read reads one skill. It returns ErrNotFound when the folder does not exist
 // or the name cannot be the name of a folder.
 func (s *Store) Read(name string) (*Skill, error) {
+	return s.ReadContext(context.Background(), name)
+}
+
+// ReadContext is Read, which the end of ctx stops with the error of ctx.
+func (s *Store) ReadContext(ctx context.Context, name string) (*Skill, error) {
 	if !IsSafeFolderName(name) {
 		return nil, ErrNotFound
 	}
-	return Read(s.Dir(name))
+	return ReadContext(ctx, s.Dir(name))
 }
 
 // MaxListedSkills is the number of folders that one listing reads at most.

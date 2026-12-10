@@ -684,12 +684,17 @@ func Mode(values map[string]any) (ModeResult, error) {
 }
 
 // DAGUsesManaged reports whether a DAG has a host-compatible managed OpenCode step.
+// A step that uses a model connection never runs the managed server (Spec 093
+// "CLIs").
 func DAGUsesManaged(dag *ir.DAG) bool {
 	if dag == nil {
 		return false
 	}
 	for _, step := range dag.Steps {
 		if step.ExecutorConfig.Type != "harness" || step.Container != nil || step.ExecutorConfig.Config["provider"] != "opencode" {
+			continue
+		}
+		if len(ir.HarnessModelConnections(step, dag.Harnesses, dag.LLM)) > 0 {
 			continue
 		}
 		mode, err := Mode(step.ExecutorConfig.Config)

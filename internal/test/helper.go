@@ -277,7 +277,7 @@ func flagSet(name string) bool {
 }
 
 // noLiveRuns stops no run: a test's data directory has no v2 run.
-var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, error) { return nil, nil })
+var noLiveRuns = migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
 
 // Setup creates and returns a Helper preconfigured for tests.
 //
@@ -557,6 +557,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 	if cfg.ProjectsEnabled {
 		configData["experimental_projects"] = true
 		paths["projects_dir"] = cfg.Paths.ProjectsDir
+	}
+	if cfg.Paths.AltDAGsDir != "" {
+		// A subprocess finds the library DAGs its parent finds.
+		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
 	}
 	discovery := map[string]any{"recursive": cfg.DAGDiscovery.Recursive}
 	if len(cfg.DAGDiscovery.SkipDirs) > 0 {

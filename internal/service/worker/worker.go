@@ -221,6 +221,13 @@ func NewWorker(
 	return w
 }
 
+// projectsEnabled reports whether the worker has projects on. Such a worker
+// runs the tasks of every project, and takes tasks only from coordinators
+// that serve every project.
+func (w *Worker) projectsEnabled() bool {
+	return w.cfg != nil && w.cfg.ProjectsEnabled
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
@@ -311,6 +318,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
+			poller.projects = w.projectsEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1085,6 +1093,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
+		Projects:            w.projectsEnabled(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

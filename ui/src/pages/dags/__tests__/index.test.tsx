@@ -10,7 +10,15 @@ import {
 } from '@testing-library/react';
 import * as React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
@@ -47,6 +55,7 @@ const {
   updateViewMock,
   userPreferences,
   workspaceWriteCheckMock,
+  permissions,
 } = vi.hoisted(() => ({
   clientDeleteMock: vi.fn(),
   clientGetMock: vi.fn(),
@@ -64,6 +73,7 @@ const {
     pageLimit: 200,
   },
   workspaceWriteCheckMock: vi.fn(),
+  permissions: { write: true, views: true },
 }));
 
 vi.mock('@/contexts/UserPreference', () => ({
@@ -74,7 +84,8 @@ vi.mock('@/contexts/UserPreference', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
+  useCanWriteForWorkspace: () => permissions.write,
+  useCanManageViews: () => permissions.views,
   useWorkspaceWriteCheck: () => workspaceWriteCheckMock,
 }));
 
@@ -121,6 +132,8 @@ vi.mock('@/features/dags/components/dag-list', () => ({
     onSetDAGsPinned,
     canEditDAG,
     canPinDAG,
+    canManageWorkflowViews,
+    canDeleteDAGs,
   }: {
     dags: Array<{
       fileName: string;
@@ -158,8 +171,12 @@ vi.mock('@/features/dags/components/dag-list', () => ({
       fileName: string;
       dag: { name: string; workspace?: string };
     }) => boolean;
+    canManageWorkflowViews: boolean;
+    canDeleteDAGs: boolean;
   }) => (
     <div>
+      {canManageWorkflowViews && <span>Can manage views</span>}
+      {canDeleteDAGs && <span>Can delete workflows</span>}
       <input
         aria-label="Search DAGs"
         value={searchText}
@@ -1062,6 +1079,20 @@ describe('DagsPage', () => {
     expect(deleteResultsMock).toHaveBeenCalledWith([
       { fileName: 'demo.yaml', error: undefined },
     ]);
+  });
+
+  // Saved views follow the workspace role, and workflows the project role,
+  // so a project developer limited to viewing workspaces deletes workflows.
+  it('allows deletion and view changes by their own roles', () => {
+    permissions.write = true;
+    permissions.views = false;
+    onTestFinished(() => {
+      permissions.views = true;
+    });
+    renderPage();
+
+    expect(screen.getByText('Can delete workflows')).toBeInTheDocument();
+    expect(screen.queryByText('Can manage views')).not.toBeInTheDocument();
   });
 
   it('returns the individual delete error', async () => {

@@ -4,6 +4,8 @@
 import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { projectLink } from '@/lib/project';
 
 type ClickModifiers = { ctrlKey?: boolean; metaKey?: boolean };
 
@@ -14,14 +16,20 @@ type ClickModifiers = { ctrlKey?: boolean; metaKey?: boolean };
 export function useOpenPage(): (to: string, event?: ClickModifiers) => void {
   const navigate = useNavigate();
   const config = useConfig();
+  const project = useRequestProject();
   return useCallback(
     (to, event) => {
       if (event?.ctrlKey || event?.metaKey) {
-        window.open(`${config.basePath || ''}${to}`, '_blank', 'noopener');
+        // A new tab selects the project of the link, not the one kept last.
+        window.open(
+          `${config.basePath || ''}${projectLink(to, project)}`,
+          '_blank',
+          'noopener'
+        );
         return;
       }
       navigate(to);
     },
-    [config, navigate]
+    [config, navigate, project]
   );
 }

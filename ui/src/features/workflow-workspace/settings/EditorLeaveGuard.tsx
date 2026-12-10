@@ -4,11 +4,23 @@
 import { useEffect, useRef } from 'react';
 import { useHref, useLocation, useParams } from 'react-router-dom';
 import { useLeaveGuardHost } from '@/contexts/LeaveGuardHostContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { PROJECT_PARAM } from '@/lib/project';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
 import { useSettingsLeaveGuard } from './useSettingsLeaveGuard';
 
 function insideBase(pathname: string, base: string): boolean {
   return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+/**
+ * Whether url stays on the workflow shown: under its base, and naming no
+ * project other than project, since a switch shows another workflow.
+ */
+function staysOn(url: URL, base: string, project: string): boolean {
+  if (!insideBase(url.pathname.replace(/\/+$/, ''), base)) return false;
+  const linked = url.searchParams.get(PROJECT_PARAM)?.trim().toLowerCase();
+  return !project || !linked || linked === project.toLowerCase();
 }
 
 /**
@@ -24,6 +36,7 @@ export function EditorLeaveGuard() {
   const { setEditorDirty, guardLeave, leaveAtRisk, atRisk } =
     useSettingsLeaveGuard();
   const register = useLeaveGuardHost()?.register;
+  const project = useRequestProject();
   const { pathname, key } = useLocation();
   const { tab } = useParams<{ tab?: string }>();
   const trimmed = pathname.replace(/\/+$/, '');
@@ -65,7 +78,7 @@ export function EditorLeaveGuard() {
       if (anchor.hasAttribute('download')) return;
       const url = new URL(anchor.href, window.location.href);
       if (url.origin !== window.location.origin) return;
-      if (insideBase(url.pathname.replace(/\/+$/, ''), baseHref)) return;
+      if (staysOn(url, baseHref, project)) return;
       event.preventDefault();
       event.stopPropagation();
       guardLeave(() => {
@@ -85,9 +98,7 @@ export function EditorLeaveGuard() {
       if (typeof from !== 'number' || typeof to !== 'number' || from === to) {
         return;
       }
-      if (insideBase(window.location.pathname.replace(/\/+$/, ''), baseHref)) {
-        return;
-      }
+      if (staysOn(new URL(window.location.href), baseHref, project)) return;
       // A move that the user already accepted, such as the close of the
       // overlay, has nothing left to ask about.
       if (!leaveAtRisk()) return;
@@ -106,7 +117,7 @@ export function EditorLeaveGuard() {
       document.removeEventListener('click', onClick, true);
       window.removeEventListener('popstate', onPopState, true);
     };
-  }, [dirty, atRisk, baseHref, guardLeave, leaveAtRisk]);
+  }, [dirty, atRisk, baseHref, guardLeave, leaveAtRisk, project]);
 
   return null;
 }

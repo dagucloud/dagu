@@ -15,9 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A skills route refuses a JSON body with a field that the schema does not
-// have, a value of the wrong type and a body over the limit, whatever its
-// Content-Type: the generated handlers decode JSON whatever the header says.
+// A skills route, and a connection's create or change, refuses a JSON body
+// with a field that the schema does not have, a value of the wrong type and
+// a body over the limit, whatever its Content-Type: the generated handlers
+// decode JSON whatever the header says.
 // A JSON body with more than one value is refused too. The error never quotes
 // a value of the body. Other routes, and a path or a method that the document
 // does not have, pass unchanged.
@@ -77,6 +78,22 @@ func TestClosedBodyMiddleware(t *testing.T) {
 		w := send(http.MethodPut, filePath, contentType, "\xff\x00")
 		assert.Equal(t, http.StatusBadRequest, w.Code, "Content-Type %q", contentType)
 	}
+	// The create and change of a connection, whose body can hold a key, are
+	// closed too, with a limit of 1 MiB.
+	longKey := strings.Repeat("k", maxConnectionRequestBodyBytes)
+	for _, req := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodPost, "/api/v1/connections", `{"name":"main","key":"` + longKey + `"}`, http.StatusRequestEntityTooLarge},
+		{http.MethodPatch, "/api/v1/connections/main", `{"key":"` + longKey + `"}`, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, "/api/v1/connections", `{"name":"main","keys":"` + value + `"}`, http.StatusBadRequest},
+		{http.MethodPatch, "/api/v1/connections/main", `{"key":"x","provider":"` + value + `"}`, http.StatusBadRequest},
+	} {
+		w := send(req.method, req.path, "application/json", req.body)
+		assert.Equal(t, req.status, w.Code, "%s %s", req.method, req.path)
+		assert.NotContains(t, w.Body.String(), value)
+	}
 	require.Empty(t, reached, "a refused body never reaches the handler")
 
 	good := `{"content":"` + value + `"}`
@@ -86,11 +103,12 @@ func TestClosedBodyMiddleware(t *testing.T) {
 		{http.MethodPost, "/api/v1/auth/login", `{"username":"","password":""}`},
 		{http.MethodPost, "/api/v1/skills/demo", `{"a":1}`},
 		{http.MethodPut, "/api/v1/skills/demo/unknown", `{"b":2}`},
+		{http.MethodPatch, "/api/v1/connections/main", `{"key":"` + value + `"}`},
 	} {
 		w := send(req.method, req.path, "application/json", req.body)
 		assert.Equal(t, http.StatusNoContent, w.Code, "%s %s", req.method, req.path)
 	}
-	assert.Equal(t, []string{good, `{"anything":1}`, `{"username":"","password":""}`, `{"a":1}`, `{"b":2}`}, reached, "the handler reads the whole body")
+	assert.Equal(t, []string{good, `{"anything":1}`, `{"username":"","password":""}`, `{"a":1}`, `{"b":2}`, `{"key":"` + value + `"}`}, reached, "the handler reads the whole body")
 
 	w := send(http.MethodPut, "/api/v1/skills/demo/unknown", "application/json", tooLarge)
 	assert.Equal(t, http.StatusNoContent, w.Code, "an unknown route gets no 413, whatever its body")

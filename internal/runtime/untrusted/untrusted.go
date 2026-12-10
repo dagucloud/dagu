@@ -26,6 +26,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
@@ -114,6 +115,36 @@ func WithStep(ctx context.Context, step *Step) context.Context {
 		ctx = context.WithValue(ctx, ancestorKey{}, step.name)
 	}
 	return ctx
+}
+
+// childRunKey holds the work directory of the run of the untrusted step that
+// started a child run.
+type childRunKey struct{}
+
+// ForChildRun returns ctx for a child run that an untrusted step starts, such
+// as a DAG tool of the tool bridge. workDir is the work directory of the run
+// of the untrusted step. The child run is trusted: its processes do not get
+// the rules of the untrusted step. An untrusted step of the child run still
+// cannot get isolation, because the parent step holds the restricted user.
+func ForChildRun(ctx context.Context, workDir string) context.Context {
+	if FromContext(ctx) == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, childRunKey{}, workDir)
+	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
+}
+
+// ParentWorkDir returns the work directory of the run of the untrusted step
+// that started the child run of ctx, and false outside such a child run. The
+// untrusted step can change that directory while the child run runs, so its
+// trusted steps get the protections of a trusted step of a run with an
+// untrusted step.
+func ParentWorkDir(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	workDir, ok := ctx.Value(childRunKey{}).(string)
+	return workDir, ok
 }
 
 // FromContext returns the untrusted step of ctx, or nil for a trusted step.
@@ -329,6 +360,55 @@ func CheckWorkDir(workDir string) error {
 	}
 }
 
+// TempDir makes a new empty folder that only the user of the step's processes
+// can use, and returns it with the func that removes it. With isolation, the
+// folder is in the HOME of the step and belongs to the restricted user. A
+// step without isolation, and a trusted step (a nil Step), get a folder in
+// the temp folder of the system.
+func (s *Step) TempDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.tempDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// ReadOnlyDir makes a new empty folder for files that the worker writes for
+// the step's processes, which they can read and cannot write, rename, or
+// replace, and returns it with the func that removes it. With isolation, the
+// folder is in the private folder of the step and belongs to the user of the
+// worker. A step without isolation, and a trusted step (a nil Step), get a
+// folder in the temp folder of the system.
+func (s *Step) ReadOnlyDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.readOnlyDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// removeOwnDir removes dir, a folder of the process's own user, also when a
+// process left a folder in it that its owner cannot write or read.
+func removeOwnDir(dir string) error {
+	if fileutil.RemoveAll(dir) == nil {
+		return nil
+	}
+	// WalkDir passes each folder to the func before it reads the folder.
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700) //nolint:gosec // a folder of the step's own user
+		}
+		return nil
+	})
+	return fileutil.RemoveAll(dir)
+}
+
 // ShareReadOnly lets the restricted user read and run the regular file at path
 // and not write it; only the worker and the members of the restricted group
 // can read it. Without isolation, it does nothing.
@@ -337,6 +417,18 @@ func (s *Step) ShareReadOnly(path string) error {
 		return nil
 	}
 	return s.iso.shareReadOnly(path)
+}
+
+// ShareReadOnlyTree lets the restricted user read each folder and regular file
+// of the tree at dir, a folder that ReadOnlyDir made, and change none of them;
+// only the worker and the members of the restricted group can read them. No
+// file gets the execute permission. The end of ctx stops the share with its
+// error. Without isolation, it does nothing.
+func (s *Step) ShareReadOnlyTree(ctx context.Context, dir string) error {
+	if !s.Isolated() {
+		return nil
+	}
+	return s.iso.shareReadOnlyTree(ctx, dir)
 }
 
 func writeLine(w io.Writer, line string) {

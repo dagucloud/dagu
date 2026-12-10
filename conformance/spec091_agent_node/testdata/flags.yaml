@@ -1,0 +1,36 @@
+working_dir: .
+labels: [workspace=ops]
+env:
+  - PATCH_ID: p-42
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    output_schema:
+      type: object
+      additionalProperties: false
+      properties:
+        verdict: { type: string, enum: [accept, reject] }
+      required: [verdict]
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      effort: high
+      prompt: typed ${PATCH_ID}
+      system: Be brief.
+      max_tool_iterations: 7
+      tools:
+        builtin:
+          read: true
+          search: true
+          shell: { allow: ["git diff *"], deny: ["git push *"] }
+  - id: check
+    depends: [review]
+    untrusted: false
+    env:
+      - VERDICT: ${steps.review.outputs.verdict}
+      - TOOL_CALLS: ${steps.review.outputs.tool_calls}
+    with: { shell: bash }
+    run: printf '%s %s\n' "$VERDICT" "$TOOL_CALLS"
+    stdout: check.out

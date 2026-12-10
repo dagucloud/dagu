@@ -305,12 +305,16 @@ func (i *Installer) installResolved(ctx context.Context, cfg *ir.ToolConfig, opt
 			if err != nil {
 				return nil, err
 			}
-			manifest.Commands[command] = tools.Command{
+			entry := tools.Command{
 				Name:    command,
 				Path:    shimPath,
 				Package: pkg.Package,
 				Version: pkg.Version,
 			}
+			if pkg.Package == "nodejs/node" && command == "npx" {
+				entry.TargetPath = resolved.ExePath
+			}
+			manifest.Commands[command] = entry
 		}
 	}
 	if err := writeManifest(paths.ManifestFile, manifest); err != nil {
@@ -342,6 +346,23 @@ func readyManifest(paths tools.CacheLayout, platform, hash string) (*tools.Manif
 	for name, command := range manifest.Commands {
 		if name == "" || command.Name != name || !isPathWithin(paths.BinDir, command.Path) {
 			return nil, nil
+		}
+		if command.Package == "nodejs/node" && name == "npx" {
+			// Regenerate old manifests that cannot identify the original
+			// npx package layout, and rebuild if the target has disappeared.
+			if command.TargetPath == "" || !isPathWithin(paths.RootDir, command.TargetPath) {
+				return nil, nil
+			}
+			info, err := fileutil.Stat(command.TargetPath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil, nil
+				}
+				return nil, err
+			}
+			if !info.Mode().IsRegular() {
+				return nil, nil
+			}
 		}
 		info, err := os.Stat(command.Path)
 		if err != nil {

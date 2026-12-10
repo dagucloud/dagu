@@ -127,11 +127,7 @@ func TestMapperMapProjects(t *testing.T) {
 	mapper, err := New(Config{
 		DefaultRole:   auth.RoleOperator,
 		GroupMappings: map[string]auth.Role{"operators": auth.RoleOperator},
-		// Workspace keys are ignored while project mapping is on.
-		WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-			"operators": {{Workspace: "legacy", Role: auth.RoleManager}},
-		},
-		Projects: registry,
+		Projects:      registry,
 		ProjectMappings: map[string][]ProjectGrantConfig{
 			"payments-readers": {{Project: "payments", Role: auth.RoleViewer}},
 			"payments-devs":    {{Project: "Payments", Role: auth.RoleDeveloper}},
@@ -185,6 +181,123 @@ func TestMapperMapProjects(t *testing.T) {
 	assert.True(t, mapper.WorkspaceAccessPolicyActive())
 }
 
+// A workspace_mappings entry names the v2 workspace exactly, and so reaches
+// the project migration made of it under another name: con, a Windows
+// device name, became con-2, Ops became Ops-2 beside the workspace ops, and
+// billing became billing-2 beside a project billing. A project_mappings
+// entry names a project.
+func TestMapperMapsMigratedWorkspaces(t *testing.T) {
+	ctx := context.Background()
+	registry := projectregistry.New(t.TempDir())
+	ids := make(map[string]string)
+	created, err := registry.Create(ctx, project.CreateInput{Name: "billing"})
+	require.NoError(t, err)
+	billing, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: "billing-2", MigratedFrom: "billing"})
+	require.NoError(t, err)
+	require.NotEqual(t, created.ID, billing.ID)
+	ids["billing"] = billing.ID
+	for ws, name := range map[string]string{"con": "con-2", "ops": "ops", "Ops": "Ops-2"} {
+		p, err := registry.RegisterMigrated(ctx, project.CreateInput{Name: name, DisplayName: ws, MigratedFrom: ws})
+		require.NoError(t, err)
+		ids[ws] = p.ID
+	}
+	mappings := map[string][]ProjectGrantConfig{
+		"devs":        {{Project: "con", Role: auth.RoleDeveloper}, {Project: "Ops", Role: auth.RoleViewer}},
+		"ops":         {{Project: "ops", Role: auth.RoleManager}},
+		"by-name":     {{Project: "con-2", Role: auth.RoleManager}},
+		"stale":       {{Project: "OPS", Role: auth.RoleManager}},
+		"native-case": {{Project: "CON-2", Role: auth.RoleViewer}},
+		"legacy":      {{Project: "billing", Role: auth.RoleOperator}},
+	}
+	native, err := New(Config{
+		DefaultRole: auth.RoleViewer, Projects: registry, ProjectMappings: mappings,
+		DefaultProjectAccess: DefaultWorkspaceAccessNone,
+	})
+	require.NoError(t, err)
+	result, err := native.Map(ctx, []string{"legacy"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: created.ID, Role: auth.RoleOperator}}, result.ProjectGrants)
+
+	// The configuration loader reads workspace_mappings as these project
+	// mappings and keeps the workspace keys beside them.
+	mapper, err := New(Config{
+		DefaultRole:          auth.RoleViewer,
+		Projects:             registry,
+		WorkspaceMappings:    map[string][]WorkspaceGrantConfig{"legacy": {{Workspace: "billing", Role: auth.RoleOperator}}},
+		ProjectMappings:      mappings,
+		DefaultProjectAccess: DefaultWorkspaceAccessNone,
+	})
+	require.NoError(t, err)
+
+	result, err = mapper.Map(ctx, []string{"legacy"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: ids["billing"], Role: auth.RoleOperator}}, result.ProjectGrants)
+
+	// A workspace an older release let take the name default became
+	// default-2, and default still names the default project.
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	_, err = registry.RegisterMigrated(ctx, project.CreateInput{Name: "default-2", MigratedFrom: "default"})
+	require.NoError(t, err)
+	withDefault, err := New(Config{
+		DefaultRole:       auth.RoleViewer,
+		Projects:          registry,
+		GroupMappings:     map[string]auth.Role{"viewers": auth.RoleViewer},
+		WorkspaceMappings: map[string][]WorkspaceGrantConfig{"legacy": {{Workspace: "billing", Role: auth.RoleOperator}}},
+		ProjectMappings: map[string][]ProjectGrantConfig{
+			"legacy": {{Project: "billing", Role: auth.RoleOperator}, {Project: "default", Role: auth.RoleViewer}},
+		},
+		DefaultProjectAccess:          DefaultWorkspaceAccessNone,
+		DefaultAccessFromWorkspaceKey: true,
+	})
+	require.NoError(t, err)
+	result, err = withDefault.Map(ctx, []string{"legacy"})
+	require.NoError(t, err)
+	assert.Equal(t, sortedGrants(
+		auth.ProjectGrant{ProjectID: ids["billing"], Role: auth.RoleOperator},
+		auth.ProjectGrant{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true},
+	), result.ProjectGrants)
+	// A user no group matches under default access none saw the DAGs
+	// without a workspace on v2.
+	result, err = withDefault.Map(ctx, []string{"nobody"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}}, result.ProjectGrants)
+
+	// v2 applied a matched global role in place of the workspace grants.
+	result, err = withDefault.Map(ctx, []string{"legacy", "viewers"})
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, result.Role)
+	assert.Empty(t, result.ProjectGrants)
+
+	result, err = mapper.Map(ctx, []string{"devs", "ops"})
+	require.NoError(t, err)
+	assert.Equal(t, sortedGrants(
+		auth.ProjectGrant{ProjectID: ids["con"], Role: auth.RoleDeveloper},
+		auth.ProjectGrant{ProjectID: ids["Ops"], Role: auth.RoleViewer},
+		auth.ProjectGrant{ProjectID: ids["ops"], Role: auth.RoleManager},
+	), result.ProjectGrants)
+	assert.Empty(t, result.UnknownProjects)
+
+	// v2 told workspaces apart by case, so a workspace name that no
+	// project came from names no project of another case.
+	result, err = mapper.Map(ctx, []string{"stale"})
+	require.NoError(t, err)
+	assert.Empty(t, result.ProjectGrants)
+	assert.Equal(t, []string{"OPS"}, result.UnknownProjects)
+
+	// A workspace name names only the project made of it, never another
+	// project of that name.
+	result, err = mapper.Map(ctx, []string{"by-name"})
+	require.NoError(t, err)
+	assert.Empty(t, result.ProjectGrants)
+	assert.Equal(t, []string{"con-2"}, result.UnknownProjects)
+
+	// In project_mappings, two names of one project keep the stronger role.
+	result, err = native.Map(ctx, []string{"by-name", "native-case"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: ids["con"], Role: auth.RoleManager}}, result.ProjectGrants)
+}
+
 func TestMapperMapProjectsFallback(t *testing.T) {
 	registry, _ := newRegistry(t)
 
@@ -211,10 +324,44 @@ func TestMapperRejectsInvalidProjectMapping(t *testing.T) {
 	assert.ErrorContains(t, err, "not a role below admin")
 
 	_, err = New(Config{DefaultRole: auth.RoleViewer, Projects: registry, ProjectMappings: map[string][]ProjectGrantConfig{
-		"team": {{Project: "payments", Role: auth.RoleViewer}, {Project: "PAYMENTS", Role: auth.RoleOperator}},
+		"team": {{Project: "payments", Role: auth.RoleViewer}, {Project: "payments", Role: auth.RoleOperator}},
 	}})
 	assert.ErrorContains(t, err, "duplicate project")
 
 	_, err = New(Config{DefaultRole: auth.RoleViewer, Projects: registry, DefaultProjectAccess: "some"})
 	assert.ErrorContains(t, err, "invalid default project access")
+}
+
+// default_workspace_access: none keeps v2's meaning, viewer on the default
+// project for a user no mapping matches, also without workspace mappings.
+// default_project_access: none gives no role, also beside workspace
+// mappings.
+func TestMapperDefaultAccessNoneBySourceKey(t *testing.T) {
+	ctx := context.Background()
+	registry := projectregistry.New(t.TempDir())
+	def, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	newMapper := func(workspaceKey bool, workspaceMappings map[string][]WorkspaceGrantConfig) *Mapper {
+		t.Helper()
+		mapper, err := New(Config{
+			DefaultRole:                   auth.RoleViewer,
+			Projects:                      registry,
+			WorkspaceMappings:             workspaceMappings,
+			DefaultProjectAccess:          DefaultWorkspaceAccessNone,
+			DefaultAccessFromWorkspaceKey: workspaceKey,
+		})
+		require.NoError(t, err)
+		return mapper
+	}
+	legacyMappings := map[string][]WorkspaceGrantConfig{"ops": {{Workspace: "ops", Role: auth.RoleOperator}}}
+
+	result, err := newMapper(true, nil).Map(ctx, []string{"nobody"})
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: def.ID, Role: auth.RoleViewer, Fallback: true}}, result.ProjectGrants)
+
+	result, err = newMapper(false, legacyMappings).Map(ctx, []string{"nobody"})
+	require.NoError(t, err)
+	assert.Empty(t, result.ProjectGrants)
+	assert.Equal(t, auth.RoleViewer, result.Role)
+	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, result.WorkspaceAccess)
 }

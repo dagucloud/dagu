@@ -32,6 +32,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { applyCalendarNameExamples } from '@/lib/calendarNameExamples';
 import dayjs from '@/lib/dayjs';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
+import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -108,6 +109,7 @@ function CalendarPage(): React.ReactNode {
     key: editorKey,
     serverContent: data ? data.spec : null,
   });
+  useHoldUnsavedEdits(editor.hasUnsavedChanges);
   const content = editable ? editor.currentValue : (data?.spec ?? null);
   const { preview, isPreviewing, failed, retry } = useCalendarPreview({
     name,

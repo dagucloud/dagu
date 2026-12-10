@@ -5,8 +5,9 @@
 Not implemented.
 
 No version of Dagu reads the keys of this spec yet. A configuration that sets
-`coordinator.worker_pools` or `coordinator.dispatchers` has no effect, and `dagu validate` rejects
-the action `agent.run`.
+`coordinator.worker_pools` or `coordinator.dispatchers` has no effect. An `agent.run` step runs
+only in a local run ([Spec 091](091-agent-node.md#status)): on a worker, it fails before its CLI
+starts.
 
 ## Scope
 
@@ -38,7 +39,7 @@ This spec does not define:
 | [091: Agent Node](091-agent-node.md) | The action `agent.run` and the tool bridge that gives Dagu tools to the CLI agent. |
 | 092: Agent Workers | This spec. |
 | [093: Model Connections](093-model-connections.md) | Model API connections and the step keys that name them. |
-| [094: AI Gateway](094-ai-gateway.md) | The relay that sends model requests through the coordinator. |
+| [094: Model Gateway](094-ai-gateway.md) | The gateway that adds the key of a model connection, and the relay that carries a step's model requests to it. |
 | [096: Skills](096-skills.md) | Skills and the workspace bundle that carries them. |
 | [103: Untrusted Steps and Step Secrets](103-untrusted-steps.md) | Per-step secrets and the restricted user. |
 | [104: References to Agent Output](104-agent-output.md) | Where a step may reference agent output. |
@@ -58,7 +59,7 @@ credentials.
  +-------------+   mTLS    +--------------------+   HTTPS   +-------------------+
  | server      |---------->| worker pools       |---------->| model provider    |
  | scheduler   | dispatch  | registry secrets   |   (key)   | API               |
- | CLI         |           | AI gateway         |           +-------------------+
+ | CLI         |           | model gateway      |           +-------------------+
  +-------------+           +--------------------+
                                      ^
                                      | gRPC over mTLS, pool certificate
@@ -450,7 +451,7 @@ certificate:
 - the status report, and the log and artifact streams
 - the resolution of a secret or of a runtime profile
 - the claim and the completion of an agent session cleanup
-- the AI gateway calls `CheckAIEndpoint` and `RelayAIRequest`
+- the model gateway call `RelayModelRequest`
 
 A call from another identity fails with the gRPC code `PermissionDenied`:
 
@@ -543,10 +544,12 @@ worker:
   can read a file that holds a secret of the attempt.
 - Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` of a step that uses the relay. The deployment
   does not need to set them for this step.
-- The worker announces the capability `ai_relay.v1`. A run with a step that names a model
-  connection goes only to a worker with this capability.
-- The gateway needs the mutual TLS that an agent worker already has. It uses the pool and lease
-  checks of [Worker pools](#worker-pools) and of [Spec 103](103-untrusted-steps.md#resolution).
+- The worker reports the connection consumer `model`, and `model.<cli>` for each CLI adapter it
+  runs ([Spec 094](094-ai-gateway.md#version-check)). A run with a step that uses a model
+  connection goes only to a worker that reports each consumer the run uses.
+- The coordinator checks each relay stream as it checks a connection token request of Spec 107:
+  the claim token or the worker certificate of the attempt, and its lease. With
+  `coordinator.worker_pools`, the checks of [Worker pools](#worker-pools) apply too.
 - The coordinator needs outbound access to the provider. The worker still reaches only the
   coordinator and the proxy.
 

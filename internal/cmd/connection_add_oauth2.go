@@ -264,7 +264,7 @@ func (c *connectionCLI) addOAuth2(ctx context.Context, req oauth2AddRequest) err
 	if prompts != nil {
 		c.term = prompts
 	}
-	conn, err := c.client.createConnection(ctx, c.workspace, api.CreateConnectionRequest{
+	conn, err := c.client.createConnection(ctx, c.owner, api.CreateConnectionRequest{
 		Name:       req.name,
 		App:        &app.Id,
 		Grant:      &req.grant,
@@ -453,6 +453,8 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 	case api.CreateConnectionRequestGrantClientCredentials:
 		return api.OAuthClientTypeWeb
 	case api.CreateConnectionRequestGrantAuthorizationCode:
+	case api.CreateConnectionRequestGrantApiKey, api.CreateConnectionRequestGrantNone:
+		// The grants of a model connection, which add oauth2 never sends.
 	}
 	if resp, err := c.client.connectionProviders(ctx); err == nil {
 		for _, r := range resp.Redirects {
@@ -476,23 +478,30 @@ func scopesOf(cmd *cobra.Command) ([]string, error) {
 // authParamsOf returns the parameters that every --auth-param of cmd
 // names as key=value. The server checks the names and values.
 func authParamsOf(cmd *cobra.Command) (map[string]string, error) {
-	raw, err := cmd.Flags().GetStringArray(connectionAuthParamFlag.name)
+	return flagPairs(cmd, connectionAuthParamFlag, "key=value")
+}
+
+// flagPairs returns the pairs that every value of the repeated flag of cmd
+// names as key=value, split at the first '='. form shows the expected
+// shape in errors. A pair without a key, or a key given twice, fails.
+func flagPairs(cmd *cobra.Command, flag commandLineFlag, form string) (map[string]string, error) {
+	raw, err := cmd.Flags().GetStringArray(flag.name)
 	if err != nil {
 		return nil, err
 	}
-	params := make(map[string]string, len(raw))
+	pairs := make(map[string]string, len(raw))
 	for _, pair := range raw {
 		key, value, ok := strings.Cut(pair, "=")
 		key = strings.TrimSpace(key)
 		if !ok || key == "" {
-			return nil, fmt.Errorf("--auth-param %q must be key=value", pair)
+			return nil, fmt.Errorf("--%s %q must be %s", flag.name, pair, form)
 		}
-		if _, dup := params[key]; dup {
-			return nil, fmt.Errorf("--auth-param %s is given more than once", key)
+		if _, dup := pairs[key]; dup {
+			return nil, fmt.Errorf("--%s %s is given more than once", flag.name, key)
 		}
-		params[key] = value
+		pairs[key] = value
 	}
-	return params, nil
+	return pairs, nil
 }
 
 // splitScopes returns the scopes in raw, separated by commas or

@@ -18,7 +18,8 @@ import (
 )
 
 // The fixture follows Spec 107's examples: workspaces ops and sales, a
-// Google app with the agent flag and one without, and a service account.
+// Google app with the agent flag and one without, and a connection that
+// signs in no user.
 func TestAdmit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -28,6 +29,7 @@ func TestAdmit(t *testing.T) {
 		name      string
 		workspace string
 		conn      string
+		consumers []string
 		servers   []string
 		urls      []string
 		// wantErr is empty when the run is admitted.
@@ -37,7 +39,7 @@ func TestAdmit(t *testing.T) {
 		{name: "AgentApp", workspace: "ops", conn: "work-google", servers: []string{"gmail"}},
 		{name: "SameNameOtherWorkspace", workspace: "sales", conn: "work-google", servers: []string{"gmail"}},
 		{name: "NoServer", workspace: "ops", conn: "ops-mail"},
-		{name: "ServiceAccountNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
+		{name: "ClientCredentialsNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
 		{name: "NoWorkspaceLabel", conn: "shared"},
 		// Admission reads no token state, so a broken connection runs its
 		// other steps and fails only where a step asks for a token.
@@ -77,11 +79,22 @@ func TestAdmit(t *testing.T) {
 			name: "URLOffBoundHosts", workspace: "ops", conn: "ops-mail", urls: []string{"https://api.gmail.googleapis.com/v1"},
 			wantErr: `connection "ops-mail": http.request URL host api.gmail.googleapis.com is not one of its bound hosts (`,
 		},
+		{
+			name: "ModelConsumer", workspace: "ops", conn: "work-google", consumers: []string{connection.ConsumerClaude},
+			wantErr: `connection "work-google": a model step needs a model connection, not a google connection (claude)`,
+		},
+		{
+			// A model step beside another consumer fails on a connection of
+			// any provider.
+			name: "MixedConsumers", workspace: "ops", conn: "work-google", servers: []string{"gmail"},
+			consumers: []string{"mcp.call", connection.ConsumerCodex},
+			wantErr:   `connection "work-google": a model step needs a model connection, not a google connection (codex)`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.servers, tt.urls)
+			err := connection.Admit(ctx, store, tt.workspace, tt.conn, tt.consumers, tt.servers, tt.urls)
 			if tt.wantErr == "" {
 				assert.NoError(t, err)
 				return
@@ -110,7 +123,6 @@ func admissionStore(t *testing.T) connection.Store {
 	}
 	agentApp := newApp(connection.App{Name: "google-agent", ClientType: connection.ClientTypeWeb, Agent: true})
 	stdApp := newApp(connection.App{Name: "google-std", ClientType: connection.ClientTypeWeb})
-	robotApp := newApp(connection.App{Name: "google-robot", ClientType: connection.ClientTypeServiceAccount, ClientSecret: "key"})
 	invalidApp := newApp(connection.App{Name: "google-invalid", ClientType: connection.ClientTypeWeb, Agent: true})
 	_, err = store.UpdateApp(ctx, invalidApp.ID, func(app *connection.App) error {
 		app.Status = connection.AppStatusInvalid
@@ -127,8 +139,8 @@ func admissionStore(t *testing.T) connection.Store {
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
 		{
-			Workspace: "ops", Name: "ops-robot", App: robotApp.ID, Services: gmailRead,
-			Grant: connection.GrantServiceAccount, Subject: "ops@example.com",
+			Workspace: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
+			Grant: connection.GrantClientCredentials,
 		},
 		{Workspace: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
 		{Workspace: secret.GlobalWorkspace, Name: "shared", App: stdApp.ID, Services: gmailRead},
@@ -168,7 +180,43 @@ func TestAdmitMCPConnection(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.NoError(t, connection.Admit(ctx, store, "ops", "tracker", nil, nil))
-	err = connection.Admit(ctx, store, "ops", "tracker", []string{"gmail"}, nil)
+	require.NoError(t, connection.Admit(ctx, store, "ops", "tracker", nil, nil, nil))
+	err = connection.Admit(ctx, store, "ops", "tracker", nil, []string{"gmail"}, nil)
 	assert.ErrorContains(t, err, `connection "tracker": an mcp connection calls its one MCP server and takes no server (gmail)`)
+}
+
+// A model connection's key goes only to model steps: every other consumer
+// is refused, with or without a server or URL, alone or beside a model
+// step, and so is a reference that names no consumer, as one from before
+// consumers were recorded. A model step passes when the connection serves
+// one of its protocols.
+func TestAdmitModelConnection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store := admissionStore(t)
+	_, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
+		}},
+	})
+	require.NoError(t, err)
+
+	for _, origins := range [][]string{nil, {"https://api.anthropic.com"}} {
+		err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"http.request"}, nil, origins)
+		require.ErrorIs(t, err, connection.ErrModelConnection)
+		assert.ErrorContains(t, err, `connection "anthropic-main": a model connection serves only model steps`)
+	}
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{"mcp.call"}, []string{"gmail"}, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", nil, nil, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{connection.ConsumerClaude, "secret"}, nil, nil)
+	assert.ErrorIs(t, err, connection.ErrModelConnection)
+
+	consumers := []string{connection.ConsumerChatCompletion, connection.ConsumerClaude, connection.ConsumerPi}
+	require.NoError(t, connection.Admit(ctx, store, "ops", "anthropic-main", consumers, nil, nil))
+	err = connection.Admit(ctx, store, "ops", "anthropic-main", []string{connection.ConsumerClaude, connection.ConsumerCodex}, nil, nil)
+	require.ErrorIs(t, err, connection.ErrProtocolMismatch)
+	assert.EqualError(t, err, `codex cannot use connection "anthropic-main": it serves anthropic-messages, and codex needs openai-responses`)
 }

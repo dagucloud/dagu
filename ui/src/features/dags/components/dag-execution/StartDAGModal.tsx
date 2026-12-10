@@ -55,15 +55,12 @@ type Props = {
   dag?: DAGLike;
   /** The DAG's file, which previews the dates of the chosen slot. */
   fileName?: string;
-  loading?: boolean;
   loadError?: string | null;
   dismissModal: () => void;
   onSubmit: (request: StartRequest) => Promise<void> | void;
   action?: 'start' | 'enqueue';
   profiles?: components['schemas']['RuntimeProfileResponse'][];
-  profilesLoading?: boolean;
   defaultProfile?: string;
-  defaultProfileLoading?: boolean;
 };
 
 const DAG_DEFAULT_PROFILE_VALUE = '__dag_default__';
@@ -165,15 +162,12 @@ function StartDAGModal({
   visible,
   dag,
   fileName,
-  loading = false,
   loadError,
   dismissModal,
   onSubmit,
   action,
   profiles = [],
-  profilesLoading = false,
   defaultProfile = '',
-  defaultProfileLoading = false,
 }: Props) {
   const canUseProtectedProfiles = useIsAdmin();
   const dagDetails = dag as components['schemas']['DAGDetails'] | undefined;
@@ -237,11 +231,7 @@ function StartDAGModal({
         : profileSelection;
   const slotsFollowOtherProfile =
     recentFires.length > 0 && selectedProfileName !== defaultProfileName;
-  const showProfileSelector =
-    defaultProfileLoading ||
-    profilesLoading ||
-    hasDefaultProfile ||
-    activeProfiles.length > 0;
+  const showProfileSelector = hasDefaultProfile || activeProfiles.length > 0;
   const parameterCount = paramsForm.count;
 
   React.useEffect(() => {
@@ -308,7 +298,7 @@ function StartDAGModal({
   const cancelButtonRef = React.useRef<HTMLButtonElement>(null);
 
   const handleSubmit = React.useCallback(async () => {
-    if (!dag || loading || !!loadError || submitting || !!datesBlocked) {
+    if (!dag || !!loadError || submitting || !!datesBlocked) {
       return;
     }
 
@@ -367,7 +357,6 @@ function StartDAGModal({
     enqueue,
     hasDefaultProfile,
     loadError,
-    loading,
     isBuild,
     noReuse,
     nodeRequired,
@@ -432,7 +421,6 @@ function StartDAGModal({
     runIdReadOnly ||
     !!loadError ||
     !!submitError ||
-    loading ||
     parameterCount > 0;
 
   return (
@@ -498,7 +486,7 @@ function StartDAGModal({
                       onCheckedChange={(checked) =>
                         setEnqueue(checked as boolean)
                       }
-                      disabled={loading || submitting}
+                      disabled={submitting}
                     />
                     <Label htmlFor="enqueue" className="cursor-pointer">
                       <I18nText text={'Enqueue'} />
@@ -512,7 +500,7 @@ function StartDAGModal({
                   value={boundNode}
                   onValueChange={setBoundNode}
                   onEnterPress={() => void handleSubmit()}
-                  disabled={loading || submitting}
+                  disabled={submitting}
                   suggest={visible && remoteNode === 'local'}
                 />
               )}
@@ -527,7 +515,7 @@ function StartDAGModal({
                     placeholder="Enter a custom run ID"
                     value={dagRunId}
                     readOnly={runIdReadOnly}
-                    disabled={runIdReadOnly || loading || submitting}
+                    disabled={runIdReadOnly || submitting}
                     className={
                       runIdReadOnly
                         ? 'h-7 cursor-not-allowed bg-muted px-2'
@@ -549,7 +537,7 @@ function StartDAGModal({
                   </Label>
                   <Select
                     value={slotSelection}
-                    disabled={loading || submitting}
+                    disabled={submitting}
                     onValueChange={setSlotSelection}
                   >
                     <SelectTrigger
@@ -579,7 +567,7 @@ function StartDAGModal({
                         aria-label="Scheduled time"
                         placeholder="latest, 2026-11-09, 2026-11-09T02:00, or RFC 3339"
                         value={customSlot}
-                        disabled={loading || submitting}
+                        disabled={submitting}
                         className="h-7 px-2"
                         onChange={(event) => setCustomSlot(event.target.value)}
                       />
@@ -629,12 +617,7 @@ function StartDAGModal({
                   </Label>
                   <Select
                     value={profileSelection}
-                    disabled={
-                      loading ||
-                      submitting ||
-                      profilesLoading ||
-                      defaultProfileLoading
-                    }
+                    disabled={submitting}
                     onValueChange={setProfileSelection}
                   >
                     <SelectTrigger
@@ -706,7 +689,7 @@ function StartDAGModal({
                   id="no-reuse"
                   checked={noReuse}
                   onCheckedChange={(checked) => setNoReuse(checked as boolean)}
-                  disabled={loading || submitting}
+                  disabled={submitting}
                 />
                 <div className="space-y-0.5">
                   <Label htmlFor="no-reuse" className="cursor-pointer">
@@ -773,7 +756,7 @@ function StartDAGModal({
                 </Alert>
               )}
 
-              {(loading || parameterCount > 0) && (
+              {parameterCount > 0 && (
                 <section
                   aria-labelledby="dag-parameters-heading"
                   className="space-y-4"
@@ -792,13 +775,7 @@ function StartDAGModal({
                     </Badge>
                   </div>
 
-                  {loading && (
-                    <div className="rounded-md border border-border bg-muted/40 p-3 text-sm text-muted-foreground">
-                      <I18nText text={'Loading workflow...'} />
-                    </div>
-                  )}
-
-                  {!loading && dag && (
+                  {dag && (
                     <DAGParamsFields
                       form={paramsForm}
                       slotHints={paramHints}
@@ -825,7 +802,7 @@ function StartDAGModal({
           <Button
             variant="primary"
             onClick={() => void handleSubmit()}
-            disabled={loading || !!loadError || submitting || !!datesBlocked}
+            disabled={!!loadError || submitting || !!datesBlocked}
           >
             {enqueue ? (
               <>

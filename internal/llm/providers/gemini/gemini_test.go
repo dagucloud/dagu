@@ -705,6 +705,28 @@ func TestStreamResponse_Usage(t *testing.T) {
 	assert.Equal(t, llm.Usage{PromptTokens: 50, CompletionTokens: 15, TotalTokens: 65, CachedPromptTokens: 20, ReasoningTokens: 5}, *usage)
 }
 
+// With Google Search grounding, Gemini reports the search results it read as
+// tool-use prompt tokens, apart from the prompt; both are input.
+func TestStreamResponse_ToolUsePromptTokens(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":50,\"toolUsePromptTokenCount\":30,\"candidatesTokenCount\":10,\"totalTokenCount\":90}}\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var usage *llm.Usage
+	for event := range events {
+		require.NoError(t, event.Error)
+		if event.Done {
+			usage = event.Usage
+		}
+	}
+	require.NotNil(t, usage)
+	assert.Equal(t, llm.Usage{PromptTokens: 80, CompletionTokens: 10, TotalTokens: 90}, *usage)
+}
+
 // An error sent after the 200 status must fail the stream, even when text has
 // already arrived.
 func TestStreamResponse_Error(t *testing.T) {

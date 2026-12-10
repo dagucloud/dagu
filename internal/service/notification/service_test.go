@@ -719,7 +719,7 @@ func TestRenderWebhookBodyTemplateEscapesValues(t *testing.T) {
 		},
 	}
 
-	body := renderWebhookBodyTemplate(`{"text": "{{run.error}}"}`, event, "", "")
+	body := renderWebhookBodyTemplate(`{"text": "{{run.error}}"}`, event, "", runLinks{})
 
 	require.True(t, json.Valid([]byte(body)), "rendered body must be valid JSON: %s", body)
 	var decoded struct {
@@ -828,7 +828,7 @@ func TestTeamsPayloadForEventsSummarizesBatch(t *testing.T) {
 	payload := teamsPayloadForEvents("", []chatbridge.NotificationEvent{
 		notificationEventForRun(t, "run-1"),
 		notificationEventForRun(t, "run-2"),
-	}, "")
+	}, runLinks{})
 
 	assert.Equal(t, "daily-report: 2 notifications", payload["summary"])
 	assert.Equal(t, "daily-report: 2 notifications", payload["title"])
@@ -860,53 +860,82 @@ func TestMarshalTeamsPayloadFitsLimit(t *testing.T) {
 	assert.True(t, strings.HasSuffix(decoded.Text, "…"))
 }
 
+// Run links name the run's project only while projects are on, so links
+// stay as they were while projects are off.
 func TestService_SendTestWebhookIncludesRunLinks(t *testing.T) {
 	t.Parallel()
 
-	var receivedBody atomic.Value
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read request body: %v", err)
-			http.Error(w, "failed to read request body", http.StatusInternalServerError)
-			return
-		}
-		receivedBody.Store(string(body))
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer server.Close()
+	tests := []struct {
+		name     string
+		opts     []Option
+		wantPath string
+	}{
+		{
+			name:     "ProjectsOff",
+			opts:     []Option{WithProject("ops team")},
+			wantPath: "/dag-runs/daily-report/notification-test",
+		},
+		{
+			name:     "ProjectsOnWithoutProject",
+			opts:     []Option{WithProjectsEnabled(true)},
+			wantPath: "/dag-runs/daily-report/notification-test",
+		},
+		{
+			name:     "ProjectsOn",
+			opts:     []Option{WithProjectsEnabled(true), WithProject("ops team")},
+			wantPath: "/dag-runs/daily-report/notification-test?project=ops+team",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	settings, err := notificationmodel.Normalize(&notificationmodel.Settings{
-		DAGName: "daily-report",
-		Enabled: true,
-		Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
-		Targets: []notificationmodel.Target{{
-			ID:      "webhook-1",
-			Name:    "Ops Webhook",
-			Type:    notificationmodel.ProviderWebhook,
-			Enabled: true,
-			Webhook: &notificationmodel.WebhookTarget{
-				URL:                 server.URL,
-				AllowInsecureHTTP:   true,
-				AllowPrivateNetwork: true,
-			},
-		}},
-	}, "tester")
-	require.NoError(t, err)
-	svc := New(
-		newMemoryStore(settings),
-		nil,
-		WithPublicURL("https://dagu.example.com/workflows/"),
-	)
+			var receivedBody atomic.Value
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read request body: %v", err)
+					http.Error(w, "failed to read request body", http.StatusInternalServerError)
+					return
+				}
+				receivedBody.Store(string(body))
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer server.Close()
 
-	results, err := svc.SendTest(context.Background(), "daily-report", "webhook-1", eventstore.TypeDAGRunFailed)
-	require.NoError(t, err)
-	require.Len(t, results, 1)
-	assert.True(t, results[0].Delivered)
-	body, _ := receivedBody.Load().(string)
-	assert.Contains(t, body, `"runPath":"/dag-runs/daily-report/notification-test"`)
-	assert.Contains(t, body, `"runUrl":"https://dagu.example.com/workflows/dag-runs/daily-report/notification-test"`)
-	assert.Contains(t, body, `Run: https://dagu.example.com/workflows/dag-runs/daily-report/notification-test`)
+			settings, err := notificationmodel.Normalize(&notificationmodel.Settings{
+				DAGName: "daily-report",
+				Enabled: true,
+				Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+				Targets: []notificationmodel.Target{{
+					ID:      "webhook-1",
+					Name:    "Ops Webhook",
+					Type:    notificationmodel.ProviderWebhook,
+					Enabled: true,
+					Webhook: &notificationmodel.WebhookTarget{
+						URL:                 server.URL,
+						AllowInsecureHTTP:   true,
+						AllowPrivateNetwork: true,
+					},
+				}},
+			}, "tester")
+			require.NoError(t, err)
+			svc := New(
+				newMemoryStore(settings),
+				nil,
+				append([]Option{WithPublicURL("https://dagu.example.com/workflows/")}, tt.opts...)...,
+			)
+
+			results, err := svc.SendTest(context.Background(), "daily-report", "webhook-1", eventstore.TypeDAGRunFailed)
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			assert.True(t, results[0].Delivered)
+			body, _ := receivedBody.Load().(string)
+			assert.Contains(t, body, `"runPath":"`+tt.wantPath+`"`)
+			assert.Contains(t, body, `"runUrl":"https://dagu.example.com/workflows`+tt.wantPath+`"`)
+			assert.Contains(t, body, `Run: https://dagu.example.com/workflows`+tt.wantPath+`\n`)
+		})
+	}
 }
 
 func TestService_SendTestSlackUsesCustomMessageTemplate(t *testing.T) {
@@ -1040,7 +1069,7 @@ func TestNotificationTemplateRunPathSupportsSubDAGRun(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"{{run.path}}\n{{run.url}}\n{{run.link}}",
 		event,
-		"https://dagu.example.com/workflows/",
+		runLinks{publicURL: "https://dagu.example.com/workflows/"},
 	)
 
 	assert.Contains(t, rendered, "/dag-runs/root%20dag/root%20run?")
@@ -1049,6 +1078,10 @@ func TestNotificationTemplateRunPathSupportsSubDAGRun(t *testing.T) {
 	assert.Contains(t, rendered, "subDAGRunId=child+run")
 	assert.Contains(t, rendered, "https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
 	assert.Contains(t, rendered, "Run: https://dagu.example.com/workflows/dag-runs/root%20dag/root%20run?")
+	assert.NotContains(t, rendered, "project=")
+
+	rendered = renderNotificationTemplate("{{run.path}}", event, runLinks{project: "ops"})
+	assert.Equal(t, "/dag-runs/root%20dag/root%20run?dagRunId=root+run&dagRunName=root+dag&subDAGRunId=child+run&project=ops", rendered)
 }
 
 // A step failure leaves the run-level error empty; every error output must
@@ -1074,13 +1107,13 @@ func TestNotificationRunErrorFromFailedStep(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"Error: {{run.error}}\n{{error}}\nFailed steps: {{run.failed_steps}}",
 		event,
-		"",
+		runLinks{},
 	)
 	assert.Equal(t, "Error: "+wantError+"\n"+wantError+"\nFailed steps: fetch", rendered)
 
-	assert.Contains(t, bodyForEvents([]chatbridge.NotificationEvent{event}, ""), "Error: "+wantError+"\n")
+	assert.Contains(t, bodyForEvents([]chatbridge.NotificationEvent{event}, runLinks{}), "Error: "+wantError+"\n")
 
-	payload := webhookPayloadForEvents([]chatbridge.NotificationEvent{event}, "")
+	payload := webhookPayloadForEvents([]chatbridge.NotificationEvent{event}, runLinks{})
 	items, ok := payload["events"].([]map[string]any)
 	require.True(t, ok)
 	require.Len(t, items, 1)
@@ -1104,7 +1137,7 @@ func TestMarkupMessagesEscapeTokenValues(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		render   func(template string, events []chatbridge.NotificationEvent, publicURL string) string
+		render   func(template string, events []chatbridge.NotificationEvent, links runLinks) string
 		template string
 		want     string
 	}{
@@ -1117,7 +1150,7 @@ func TestMarkupMessagesEscapeTokenValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, tt.render(tt.template, events, ""), tt.want)
+			assert.Contains(t, tt.render(tt.template, events, runLinks{}), tt.want)
 		})
 	}
 }
@@ -1177,7 +1210,7 @@ func TestNotificationTemplateIncludesStepStatusLists(t *testing.T) {
 	rendered := renderNotificationTemplate(
 		"Failed: {{run.failed_steps}}\nPartial: {{run.partially_succeeded_steps}}\nAborted: {{run.aborted_steps}}\nSucceeded: {{run.succeeded_steps}}",
 		event,
-		"",
+		runLinks{},
 	)
 
 	assert.Equal(t, strings.Join([]string{
@@ -1190,7 +1223,7 @@ func TestNotificationTemplateIncludesStepStatusLists(t *testing.T) {
 	emptyEvent := chatbridge.NotificationEvent{Status: &ir.DAGRunStatus{
 		Nodes: []*ir.Node{{Step: ir.Step{Name: "fetch"}, Status: ir.NodeFailed}},
 	}}
-	assert.Empty(t, renderNotificationTemplate("{{run.succeeded_steps}}", emptyEvent, ""))
+	assert.Empty(t, renderNotificationTemplate("{{run.succeeded_steps}}", emptyEvent, runLinks{}))
 }
 
 func TestService_SendTestTelegramUsesCustomMessageTemplate(t *testing.T) {

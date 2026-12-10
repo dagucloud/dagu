@@ -132,6 +132,12 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	if body.Provider != nil {
+		return a.createModel(ctx, ws, body)
+	}
+	if hasModelFields(body) {
+		return nil, badConnectionRequest("preset, protocols, allowedModels, and key are taken only with provider model")
+	}
 	grant := connection.GrantAuthorizationCode
 	if body.Grant != nil {
 		grant = connection.Grant(*body.Grant)
@@ -276,9 +282,14 @@ func (a *API) createConnection(ctx context.Context, ws string, body *api.CreateC
 	if err := validateConnectionFields(conn); err != nil {
 		return nil, err
 	}
+	return a.storeConnection(ctx, conn)
+}
+
+// storeConnection stores conn, a new connection, refusing a taken name.
+func (a *API) storeConnection(ctx context.Context, conn *connection.Connection) (*connection.Connection, error) {
 	created, err := a.connectionStore.Create(ctx, conn)
 	if errors.Is(err, connection.ErrAlreadyExists) {
-		return nil, errConnectionExists(body.Name)
+		return nil, errConnectionExists(conn.Name)
 	}
 	if err != nil {
 		return nil, connectionWriteError("create connection", err)
@@ -340,6 +351,16 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	body := request.Body
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
+	}
+	if conn.Provider.HoldsModelKey() {
+		resp, err := a.updateModelConnection(ctx, conn, body)
+		if err != nil {
+			return nil, err
+		}
+		return api.UpdateConnection200JSONResponse(resp), nil
+	}
+	if body.Protocols != nil || body.AllowedModels != nil || body.Key != nil {
+		return nil, badConnectionRequest("protocols, allowedModels, and key are taken only for a model connection")
 	}
 	// Both checks run against the record the update replaces, so a change
 	// that lands first, or a connection created again under the name, is
@@ -496,6 +517,10 @@ func (a *API) AuditRevocation(ctx context.Context, r connect.Revocation) {
 // owns connections. Either would orphan them, and a workspace created later
 // under the old name would inherit them.
 func (a *API) requireNoConnections(ctx context.Context, workspaceName string) error {
+	// While projects are on, a workspace owns no connection.
+	if a.connectionProject() != "" {
+		return nil
+	}
 	store := a.connectionStore
 	if store == nil && a.storedConnections != nil {
 		var err error
@@ -527,7 +552,7 @@ func (a *API) requireNoConnections(ctx context.Context, workspaceName string) er
 // requireWorkspaceExists refuses a connection in a workspace that does not
 // exist, which a workspace created later under that name would inherit.
 func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) error {
-	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil {
+	if workspaceName == secretpkg.GlobalWorkspace || a.workspaceStore == nil || a.connectionProject() != "" {
 		return nil
 	}
 	_, err := a.workspaceStore.GetByName(ctx, workspaceName)
@@ -544,9 +569,11 @@ func (a *API) requireWorkspaceExists(ctx context.Context, workspaceName string) 
 	return nil
 }
 
-// connectionWorkspace returns the workspace that raw names, once the caller
-// is found to have a role there that allowed accepts. A caller without
-// access to the workspace finds no connection.
+// connectionWorkspace returns the owner of the connections that raw names,
+// once the caller is found to have a role there that allowed accepts: the
+// workspace raw names, or, while projects are on, the project the API
+// serves, whose connections take no workspace. A caller without access to
+// the owner finds no connection.
 func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func(auth.Role) bool) (string, error) {
 	if a.connectionStore == nil || a.connectEngine == nil {
 		return "", errConnectionsUnavailable
@@ -554,6 +581,12 @@ func (a *API) connectionWorkspace(ctx context.Context, raw *string, allowed func
 	ws, err := parseConnectionWorkspace(raw)
 	if err != nil {
 		return "", err
+	}
+	if project := a.connectionProject(); project != "" {
+		if ws != secretpkg.GlobalWorkspace {
+			return "", badConnectionRequest("a project's connection takes no workspace")
+		}
+		ws = project
 	}
 	role, ok, err := a.effectiveRoleForWorkspace(ctx, ws)
 	if err != nil {
@@ -590,7 +623,18 @@ func (a *API) connectionResponse(ctx context.Context, conn *connection.Connectio
 	if err != nil {
 		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
-	return toConnectionResponse(conn, state), nil
+	resp := toConnectionResponse(conn, state)
+	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
+		resp.Workspace = globalConnectionWorkspace
+	}
+	return resp, nil
+}
+
+// connectionProject returns the project whose connections the API serves
+// while projects are on, or "" while they are off, when workspaces own
+// connections.
+func (a *API) connectionProject() string {
+	return a.dagRunMgr.Project()
 }
 
 // storedTokenState returns conn's own token state, or nil when it has none:
@@ -638,6 +682,7 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 	for i, svc := range conn.Services {
 		resp.Services[i] = api.ConnectionService{Name: svc.Name, Access: api.ConnectionAccess(svc.Access), MissingScopes: []string{}}
 	}
+	setModelFields(&resp, conn, state)
 	if state == nil {
 		return resp
 	}
@@ -712,8 +757,8 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.Endpoints == nil || app.Endpoints.Device == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no deviceUrl, which the %s grant needs", app.Name, grant))
 		}
-	case connection.GrantServiceAccount:
-		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
+	case connection.GrantAPIKey, connection.GrantNone:
+		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
@@ -800,7 +845,7 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 	for i, svc := range conn.Services {
 		services[i] = svc.Name + ":" + string(svc.Access)
 	}
-	return map[string]any{
+	details := map[string]any{
 		"workspace":          connectionWorkspaceToAPI(conn.Workspace),
 		"name":               conn.Name,
 		"id":                 conn.ID,
@@ -813,4 +858,10 @@ func connectionAuditDetails(conn *connection.Connection) map[string]any {
 		"resource":           conn.Resource,
 		"allow_token_export": conn.AllowTokenExport,
 	}
+	if m := conn.Model; m != nil {
+		details["preset"] = m.Preset
+		details["origins"] = modelOrigins(conn)
+		details["allowed_models"] = nonNil(m.AllowedModels)
+	}
+	return details
 }

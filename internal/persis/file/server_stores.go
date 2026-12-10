@@ -51,6 +51,9 @@ type ServerStores struct {
 	// Calendars is the one source of business calendars for every
 	// project's DAGs.
 	Calendars *spec.CalendarSource
+	// QueueStore holds the queues defined in config.yaml, which every
+	// project shares. It is nil while projects are off.
+	QueueStore *store.ServerQueueStore
 
 	cfg     *config.Config
 	backend *Backend
@@ -77,7 +80,12 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 	pauses := store.NewSchedulerPauseStore(backend.Collection(persis.CollectionSchedulerProcess))
 	projects := projectregistry.New(cfg.Paths.DataDir)
 	inPlace := projects.InPlace(cfg.Paths.ProjectsDir)
+	var queues *store.ServerQueueStore
+	if cfg.ProjectsEnabled {
+		queues = store.NewServerQueueStore(backend.Collection(persis.CollectionQueue))
+	}
 	return &ServerStores{
+		QueueStore:      queues,
 		ServiceRegistry: registry,
 		ProjectReleases: registry,
 		DispatchTaskStore: store.NewDispatchTaskStore(
@@ -214,18 +222,32 @@ func (s *ServerStores) StoredConnectionStore() (connection.Store, error) {
 
 // ConnectionStore opens the store of OAuth apps, connections, their token
 // state, and their tool catalogs, encrypted with the server's key. It
-// creates the store's directories.
+// creates the directories of the apps and the notification connection.
+// While projects are on, each project's connections are in its settings
+// directory, and a connection's owner is its project.
 func (s *ServerStores) ConnectionStore() (connection.Store, error) {
 	enc, err := s.Encryptor()
 	if err != nil {
 		return nil, err
 	}
-	return NewConnectionStore(
-		s.backend.Collection(persis.CollectionOAuthApps),
+	apps := s.backend.Collection(persis.CollectionOAuthApps)
+	server, err := NewConnectionStore(
+		apps,
 		s.backend.Collection(persis.CollectionConnections),
 		s.backend.Collection(persis.CollectionConnectionTokens),
 		s.backend.Collection(persis.CollectionConnectionCatalogs),
 		s.backend.Lock(persis.CollectionConnections),
 		enc,
 	)
+	if err != nil || !s.cfg.ProjectsEnabled {
+		return server, err
+	}
+	return &projectConnections{
+		server:   server,
+		apps:     apps,
+		cfg:      s.cfg,
+		registry: projectregistry.New(s.cfg.Paths.DataDir),
+		enc:      enc,
+		projects: make(map[string]connection.Store),
+	}, nil
 }

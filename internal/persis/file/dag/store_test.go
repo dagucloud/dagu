@@ -746,6 +746,22 @@ func TestCatalogIncludingSearchPaths(t *testing.T) {
 	require.Equal(t, filepath.Join(searchDir, "alt-dag.yaml"), altDAG.Location)
 }
 
+// A search directory that does not exist, such as a library directory that
+// was never created, holds no DAGs.
+func TestCatalogIncludingMissingSearchPath(t *testing.T) {
+	baseDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "base-dag.yaml"), []byte("name: base-dag\nsteps: []\n"), 0600))
+
+	for _, recursive := range []bool{false, true} {
+		store := NewStore(baseDir, WithSearchPaths([]string{filepath.Join(t.TempDir(), "library")}),
+			WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+		catalog, err := store.CatalogIncludingSearchPaths(context.Background())
+		require.NoError(t, err, "recursive=%v", recursive)
+		require.Len(t, catalog.Items, 1)
+		assert.Equal(t, "base-dag", catalog.Items[0].ID)
+	}
+}
+
 func TestGetSpecAllowsExplicitSearchPaths(t *testing.T) {
 	baseDir := t.TempDir()
 	searchDir := t.TempDir()
@@ -1156,36 +1172,110 @@ func TestUpdateSpecIfMatch(t *testing.T) {
 	assert.Equal(t, won[0], spec)
 }
 
-// A plain update waits while a conditional update holds the lock of the file,
-// so it cannot land between the hash check and the write.
-func TestUpdateWaitsForSpecLock(t *testing.T) {
-	store := NewStore(t.TempDir(), WithSkipExamples(true))
-	ctx := context.Background()
-	initial := "name: lock-dag\nsteps:\n  - name: step1\n    run: echo initial\n"
-	require.NoError(t, store.Create(ctx, "lock-dag", []byte(initial)))
-	resolved, err := store.locateDAG(ctx, "lock-dag")
-	require.NoError(t, err)
+// holdFileLocks takes the locks of the DAG files at paths through store and
+// returns the function that releases them.
+func holdFileLocks(t *testing.T, store *Store, paths ...string) (release func()) {
+	t.Helper()
+	held, released, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- store.WithFileLocks(context.Background(), paths, func() error {
+			close(held)
+			<-released
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("the locks were not taken: %v", err)
+	}
+	return func() {
+		close(released)
+		require.NoError(t, <-done)
+	}
+}
 
-	unlock, err := store.lockSpec(ctx, "lock-dag", resolved)
-	require.NoError(t, err)
-	next := "name: lock-dag\nsteps:\n  - name: step1\n    run: echo next\n"
+// startBlockedWrite starts write, which must wait for a lock that the test
+// holds, and returns the channel of its result.
+func startBlockedWrite(t *testing.T, write func() error) <-chan error {
+	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- store.Update(ctx, "lock-dag", []byte(next)) }()
+	go func() { done <- write() }()
 	select {
 	case err := <-done:
-		unlock()
-		t.Fatalf("Update returned while the lock was held: %v", err)
+		t.Fatalf("the write returned while the lock was held: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	current, err := os.ReadFile(resolved.ResolvedPath)
-	require.NoError(t, err)
-	assert.Equal(t, initial, string(current))
+	return done
+}
 
-	unlock()
+// Every write of the store waits while WithFileLocks holds the lock of the
+// file it writes, so it cannot land between a check and a write that the
+// holder makes. The lock is keyed by the file, so the holder names it by path
+// and the write by DAG name.
+func TestWritesWaitForFileLocks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	initial := []byte("steps:\n  - run: echo initial\n")
+	next := []byte("steps:\n  - run: echo next\n")
+	sum := sha256.Sum256(initial)
+
+	tests := []struct {
+		name string
+		// locked is the name of the file whose lock is held.
+		locked string
+		// exists reports whether the DAG called dag exists before the write.
+		exists bool
+		write  func(store *Store) error
+	}{
+		{name: "Create", locked: "dag.yaml", write: func(store *Store) error { return store.Create(ctx, "dag", next) }},
+		{name: "Update", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Update(ctx, "dag", next) }},
+		{name: "UpdateIfMatch", locked: "dag.yaml", exists: true, write: func(store *Store) error {
+			return store.UpdateIfMatch(ctx, "dag", hex.EncodeToString(sum[:]), next)
+		}},
+		{name: "Delete", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Delete(ctx, "dag") }},
+		{name: "RenameSource", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+		{name: "RenameTarget", locked: "moved.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			store := NewStore(dir, WithSkipExamples(true))
+			if tt.exists {
+				require.NoError(t, store.Create(ctx, "dag", initial))
+			}
+
+			release := holdFileLocks(t, store, filepath.Join(dir, tt.locked))
+			done := startBlockedWrite(t, func() error { return tt.write(store) })
+			release()
+			require.NoError(t, <-done)
+		})
+	}
+}
+
+// A file that moves while a write waits for its lock, as a Git sync pull
+// moves a DAG to the extension the remote has, is written where it is now,
+// and the file it left is not made again.
+func TestUpdateFollowsMovedFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+	oldPath, newPath := filepath.Join(dir, "dag.yaml"), filepath.Join(dir, "dag.yml")
+
+	release := holdFileLocks(t, store, oldPath, newPath)
+	next := "steps:\n  - run: echo next\n"
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte(next)) })
+	require.NoError(t, os.Rename(oldPath, newPath))
+	release()
+
 	require.NoError(t, <-done)
-	current, err = os.ReadFile(resolved.ResolvedPath)
+	current, err := os.ReadFile(newPath)
 	require.NoError(t, err)
 	assert.Equal(t, next, string(current))
+	assert.NoFileExists(t, oldPath)
 }
 
 func TestDelete(t *testing.T) {
@@ -2890,6 +2980,29 @@ func TestSavedServiceDAGNames(t *testing.T) {
 	assert.Equal(t, []string{"svc"}, names)
 }
 
+// A command that starts one DAG opens a store of its own to read the DAG's
+// metadata. The read keeps the index that the server saved.
+func TestMetadataReadKeepsSavedIndex(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q1\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "svc.yaml"),
+		[]byte("restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"), 0600))
+	server := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err := server.Catalog(t.Context())
+	require.NoError(t, err)
+
+	command := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err = command.GetMetadata(t.Context(), "svc")
+	require.NoError(t, err)
+
+	names, ok := server.SavedServiceDAGNames()
+	assert.True(t, ok)
+	assert.Equal(t, []string{"svc"}, names)
+}
+
 // The saved service DAGs come from an index that exists, with what a listing
 // gives of each. The read never builds an index and takes no DAG file, so a
 // file written outside the store counts only after the next listing.
@@ -2905,14 +3018,14 @@ func TestSavedServiceDAGs(t *testing.T) {
 	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
 	write("plain", "steps:\n  - run: echo ok\n")
 
-	_, ok := store.SavedServiceDAGs()
+	_, ok := store.SavedServiceDAGs(t.Context())
 	assert.False(t, ok)
 	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
 
 	_, err := store.Catalog(context.Background())
 	require.NoError(t, err)
 	write("later", service)
-	items, ok := store.SavedServiceDAGs()
+	items, ok := store.SavedServiceDAGs(t.Context())
 	require.True(t, ok)
 	require.Len(t, items, 1)
 	assert.Equal(t, "svc", items[0].ID)

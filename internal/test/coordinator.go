@@ -5,6 +5,7 @@ package test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"runtime"
@@ -110,6 +111,11 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
+	if helper.Config.ProjectsEnabled {
+		// A coordinator with projects on serves every project, as the
+		// command's does; this one has no project other than the default.
+		cfg.Projects = defaultProjectOnly{}
+	}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -321,3 +327,13 @@ func waitForCoordinatorStart(t *testing.T, addr string) {
 
 	t.Fatalf("coordinator failed to start within %v", maxRetries*retryDelay)
 }
+
+// defaultProjectOnly is the project source of a coordinator whose registry
+// holds no project other than the default one.
+type defaultProjectOnly struct{}
+
+func (defaultProjectOnly) Stores(context.Context, dispatch.ProjectScope) (*coordinator.ProjectStores, error) {
+	return nil, errors.New("no project other than the default one is registered")
+}
+
+func (defaultProjectOnly) Projects() []dispatch.ProjectScope { return nil }

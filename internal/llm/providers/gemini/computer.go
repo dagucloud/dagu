@@ -310,20 +310,22 @@ type computerResponse struct {
 }
 
 // usageMetadata is a response's usage. The prompt count includes the cached
-// content; the candidates count leaves out the thinking tokens.
+// content but not the tool-use prompt, such as Google Search results; the
+// candidates count leaves out the thinking tokens.
 type usageMetadata struct {
 	PromptTokenCount        int `json:"promptTokenCount"`
+	ToolUsePromptTokenCount int `json:"toolUsePromptTokenCount"`
 	CandidatesTokenCount    int `json:"candidatesTokenCount"`
 	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
 	CachedContentTokenCount int `json:"cachedContentTokenCount"`
 	TotalTokenCount         int `json:"totalTokenCount"`
 }
 
-// llm returns the usage as llm.Usage, whose completion counts the thinking
-// tokens too.
+// llm returns the usage as llm.Usage, whose prompt counts the tool-use
+// prompt and whose completion counts the thinking tokens too.
 func (u usageMetadata) llm() llm.Usage {
 	return llm.Usage{
-		PromptTokens:       u.PromptTokenCount,
+		PromptTokens:       u.PromptTokenCount + u.ToolUsePromptTokenCount,
 		CompletionTokens:   u.CandidatesTokenCount + u.ThoughtsTokenCount,
 		TotalTokens:        u.TotalTokenCount,
 		CachedPromptTokens: u.CachedContentTokenCount,

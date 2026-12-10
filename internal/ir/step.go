@@ -55,6 +55,9 @@ type Step struct {
 	// Each entry represents a command to be executed sequentially.
 	// For single commands, this will contain exactly one entry.
 	Commands []CommandEntry `json:"commands,omitempty"`
+	// HarnessPromptFiles contains ordered, literal paths relative to the authored DAG.
+	// The runtime resolves them to a single prompt before creating the harness executor.
+	HarnessPromptFiles []string `json:"harnessPromptFiles,omitempty"`
 	// Stdin is the file whose contents are piped to the standard input.
 	Stdin string `json:"stdin,omitempty"`
 	// Stdout is the file to store the standard output.
@@ -163,6 +166,10 @@ const (
 	StepDeclaredOutputTypeString = "string"
 	StepDeclaredOutputTypeJSON   = "json"
 
+	// StepDeclaredOutputDisplayLink shows a string output that holds a complete
+	// HTTP(S) URL as a link in the run inspector.
+	StepDeclaredOutputDisplayLink = "link"
+
 	// StepDeclaredOutputSourceCapture marks an output published from the step's
 	// captured output. An empty source means the step writes the value to
 	// DAGU_OUTPUT_FILE.
@@ -207,6 +214,9 @@ type StepOutputDeclaration struct {
 	Name string `json:"name"`
 	Type string `json:"type,omitempty"`
 	Path string `json:"path,omitempty"`
+	// Display is a presentation hint for a string value output. It does not
+	// change the published value.
+	Display string `json:"display,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,68 @@ func TestConnectionShow(t *testing.T) {
 	}
 }
 
+// show prints a model connection's preset, each protocol's origin and
+// auth form, its allowed models, and when its key was set, reads no app,
+// and names rotate for a rejected key.
+func TestConnectionShowModel(t *testing.T) {
+	t.Parallel()
+	conn := testModelConnection()
+	conn.Status, conn.StatusReason = api.ConnectionStatusNeedsReconnect, new("key rejected")
+	conn.Protocols = &map[string]api.ModelProtocol{
+		"openai-responses": {Origin: "https://api.openai.com", Auth: api.ModelAuthBearer},
+		"openai-chat":      {Origin: "https://api.openai.com", Auth: api.ModelAuthBearer},
+	}
+	conn.Preset, conn.AllowedModels = new("openai"), &[]string{"gpt-5", "gpt-5-mini"}
+	fake, client := newFakeConnectionAPI(t, map[string]any{"GET /connections/anthropic-main": conn})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
+
+	require.NoError(t, c.show(context.Background(), "anthropic-main"))
+
+	assert.Equal(t, []string{"GET /connections/anthropic-main?workspace=ops"}, fake.sent())
+	assert.Regexp(t, `Provider:\s+model\n`+
+		`Status:\s+needs_reconnect: key rejected\n`+
+		`Preset:\s+openai\n`+
+		`Protocol openai-chat:\s+https://api.openai.com \(bearer\)\n`+
+		`Protocol openai-responses:\s+https://api.openai.com \(bearer\)\n`+
+		`Allowed models:\s+gpt-5, gpt-5-mini\n`+
+		`Key:\s+set at `+regexp.QuoteMeta(formatConnectionTime(&testKeyUpdatedAt))+`\n`, out.String())
+	assert.NotContains(t, out.String(), "App:")
+	assert.Contains(t, out.String(), "The provider rejected the key. Run 'dagu connection rotate anthropic-main --workspace ops' to replace it.")
+}
+
+// list prints the model connections in a table of their own, after the
+// sign-in connections, with their preset, protocol origins, allowed
+// models, the first three of a longer list, and key.
+func TestConnectionListModel(t *testing.T) {
+	t.Parallel()
+	limited := testModelConnection()
+	limited.Name, limited.AllowedModels = "limited", &[]string{"m1", "m2", "m3", "m4", "m5"}
+	local := testModelConnection()
+	local.Name, local.Preset, local.Grant = "local", new("ollama"), api.ConnectionGrantNone
+	local.Protocols = &map[string]api.ModelProtocol{
+		"openai-chat":        {Origin: "http://localhost:11434", Auth: api.ModelAuthBearer},
+		"anthropic-messages": {Origin: "http://localhost:11434", Auth: api.ModelAuthBearer},
+	}
+	_, client := newFakeConnectionAPI(t, map[string]any{
+		"GET /connections": api.ConnectionListResponse{Connections: []api.Connection{
+			testModelConnection(), testConnection(api.ConnectionStatusConnected, "ops@example.com"), limited, local,
+		}},
+	})
+	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
+
+	require.NoError(t, c.list(context.Background()))
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 7)
+	assert.Equal(t, []string{"work", "google", "ops@example.com", "connected", "gmail"}, strings.Fields(lines[1]))
+	assert.Empty(t, lines[2])
+	assert.Equal(t, []string{"NAME", "PRESET", "STATUS", "PROTOCOLS", "ALLOWED", "MODELS", "KEY"}, strings.Fields(lines[3]))
+	keySet := "set at " + formatConnectionTime(&testKeyUpdatedAt)
+	assert.Regexp(t, `^anthropic-main\s+anthropic\s+connected\s+anthropic-messages=https://api.anthropic.com\s+every model\s+`+keySet+`$`, lines[4])
+	assert.Regexp(t, `^limited\s+.*\s+m1, m2, m3 \+2 more\s+`+keySet+`$`, lines[5])
+	assert.Regexp(t, `^local\s+ollama\s+connected\s+anthropic-messages=http://localhost:11434,openai-chat=http://localhost:11434\s+every model\s+none, for a local model$`, lines[6])
+}
+
 // tools prints each service's tools as a table without control
 // characters, a tab becoming a space, and fails when a service's tools
 // could not be listed.
@@ -156,7 +219,7 @@ func TestConnectionProviders(t *testing.T) {
 				{Name: "chat", Preview: true, Apis: []string{"chat.googleapis.com"}},
 			},
 			SetupLinks: &api.ConnectionProviderSetupLinks{AdminTrust: new("https://admin.google.com/ac/owl")},
-		}, {Name: api.ConnectionProviderNameMicrosoft, Available: new(false)}},
+		}, {Name: api.ConnectionProviderNameOauth2, Available: new(false)}},
 	}})
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
@@ -169,7 +232,7 @@ func TestConnectionProviders(t *testing.T) {
 	assert.Contains(t, printed, "gmail    yes                     gmail.googleapis.com")
 	assert.Contains(t, printed, "chat     no (developer preview)")
 	assert.Contains(t, printed, "Admin trust:  https://admin.google.com/ac/owl")
-	assert.NotContains(t, printed, "Provider microsoft")
+	assert.NotContains(t, printed, "Provider oauth2")
 }
 
 // providers names the public_url config key when the server has no

@@ -3500,9 +3500,9 @@ func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
 	assert.Equal(t, spec, got.Spec)
 }
 
-// A run whose attempt exists before its first status is written reads as
-// not found yet, as a run whose status cannot be read does, instead of as a
-// server error. Clients poll a run they just started through this window.
+// A run whose attempt exists before its first status is written is not
+// absent: 404 would say it was never created, so it answers a server error
+// that tells a polling client to retry.
 func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -3511,5 +3511,5 @@ func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	server.Client().Get("/api/v1/dags/first_status/dag-runs/starting").
-		ExpectStatus(http.StatusNotFound).Send(t)
+		ExpectStatus(http.StatusInternalServerError).Send(t)
 }

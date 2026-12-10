@@ -136,3 +136,111 @@ func TestAPIProjectSettings(t *testing.T) {
 	code, body = get(t, base+"/wiki/page?path=runbook")
 	require.Equal(t, http.StatusNotFound, code, body)
 }
+
+// TestAPICalendarInUseAcrossProjects proves Spec 102 "Server-Wide and
+// Project State": calendars are server-wide, so a calendar that a DAG of
+// another project than the default one uses is not deleted, and the
+// refusal names the DAG with its project.
+func TestAPICalendarInUseAcrossProjects(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	// The install has no library directory, which holds no DAGs then.
+	calendars := filepath.Join(in.home, "calendars")
+	require.NoError(t, os.MkdirAll(calendars, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(calendars, "trading-days.yaml"), []byte("holidays: []\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "settle.yaml"),
+		[]byte("calendar: trading-days\nschedule: \"0 9 * * *\"\nsteps:\n  - run: \"true\"\n"), 0o600))
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	code, body := authorized(t, http.MethodDelete, base+"/calendars/trading-days", "", "")
+	require.Equal(t, http.StatusConflict, code, body)
+	require.Contains(t, body, "used by DAG settle (project intraday)")
+	require.FileExists(t, filepath.Join(calendars, "trading-days.yaml"))
+}
+
+// startProjectsServer starts dagu server on in and waits until every
+// project's stores are open.
+func startProjectsServer(t *testing.T, in projectsInstall) (*harness.Process, string) {
+	t.Helper()
+	port := harness.FreePort(t)
+	server := in.dagu.StartWithEnv(in.env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+	require.Eventually(t, func() bool {
+		for _, name := range []string{"day-ahead", "intraday"} {
+			if code, _ := get(t, base+"/dags?project="+name); code != http.StatusOK {
+				return false
+			}
+		}
+		return true
+	}, harness.WaitTimeout(t), 50*time.Millisecond)
+	return server, base
+}
+
+// TestAPILibraryRuns proves Spec 102 "Runs of Library DAGs": with library
+// beside project, the API reads a library DAG's run in the project that ran
+// it, also after a project DAG takes its name; without library, the name
+// addresses the project's DAG.
+func TestAPILibraryRuns(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	in.writeDAG(t, "library/report.yaml")
+	library := filepath.Join(in.home, "library", "report.yaml")
+	in.run(t, "start", "--project", "intraday", "--run-id", "lib-1", library).ExpectExitCode(0)
+	require.NoError(t, os.WriteFile(filepath.Join(in.home, "projects", "intraday", "report.yaml"),
+		[]byte("steps:\n  - id: own\n    run: \"true\"\n"), 0o600))
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	code, body := get(t, base+"/dag-runs/report/lib-1?project=intraday&library=true")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"statusLabel":"succeeded"`)
+	code, body = get(t, base+"/dag-runs/report/lib-1?project=intraday")
+	require.Equal(t, http.StatusNotFound, code, body)
+	code, body = get(t, base+"/dag-runs/report/lib-1?project=day-ahead&library=true")
+	require.Equal(t, http.StatusNotFound, code, body)
+
+	code, body = get(t, base+"/dags/report/spec?project=intraday&library=true")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "record")
+	code, body = get(t, base+"/dags/report/spec?project=intraday")
+	require.Equal(t, http.StatusOK, code, body)
+	require.NotContains(t, body, "record")
+}
+
+// TestAPISearchAcrossProjects proves Spec 102 "Search": a search that names
+// no project returns the matches of every project, each naming its
+// project, and one that names a project returns that project's alone.
+func TestAPISearchAcrossProjects(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	require.Equal(t, []string{"day-ahead/auction", "default/cleanup", "intraday/forecast"},
+		searchHits(t, base+"/search/dags?q=DAGU_PROJECT"))
+	require.Equal(t, []string{"intraday/forecast"},
+		searchHits(t, base+"/search/dags?q=DAGU_PROJECT&project=intraday"))
+}
+
+// searchHits returns the results of a DAG search as project/fileName.
+func searchHits(t *testing.T, url string) []string {
+	t.Helper()
+	code, body := get(t, url)
+	require.Equal(t, http.StatusOK, code, body)
+	var page struct {
+		Results []struct {
+			FileName string `json:"fileName"`
+			Project  string `json:"project"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &page))
+	hits := make([]string, 0, len(page.Results))
+	for _, item := range page.Results {
+		hits = append(hits, item.Project+"/"+item.FileName)
+	}
+	return hits
+}

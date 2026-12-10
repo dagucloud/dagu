@@ -207,6 +207,46 @@ func TestManager(t *testing.T) {
 		_, err = weather.GetCurrentStatus(ctx, dag.DAG, dagRunID)
 		require.Error(t, err, "another project's Manager does not reach the default project's run")
 	})
+	t.Run("GetCurrentStatusKeepsLibraryRunsApart", func(t *testing.T) {
+		t.Parallel()
+		// A library run and a project run of one DAG name and run ID in one
+		// project listen on two addresses.
+		dag := th.DAG(t, `steps:
+  - name: "1"
+    run: "exit 0"
+`)
+		ctx := th.Context
+		dagRunID := uuid.Must(uuid.NewV7()).String()
+		for _, name := range []string{"weather", "default"} {
+			own := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+				runtime.WithManagerProject(name))
+			library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+				runtime.WithManagerProject(name), runtime.WithManagerLibrary())
+			ref := ir.NewDAGRunRef(dag.Name, dagRunID)
+			require.NotEqual(t, own.SocketAddr(ref), library.SocketAddr(ref), name)
+
+			libraryStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
+			libraryStatus.Error = "library"
+			stopSocket := startStatusSocketServer(t, ctx, library.SocketAddr(ref), libraryStatus)
+			current, err := library.GetCurrentStatus(ctx, dag.DAG, dagRunID)
+			require.NoError(t, err, name)
+			require.Equal(t, "library", current.Error)
+			_, err = own.GetCurrentStatus(ctx, dag.DAG, dagRunID)
+			require.Error(t, err, "the project's Manager does not reach the library run of %s", name)
+			stopSocket()
+		}
+
+		// No earlier version kept library runs apart, so a library Manager
+		// never falls back to the address of one, which another install's
+		// run may hold.
+		library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+			runtime.WithManagerProject("default"), runtime.WithManagerLibrary())
+		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
+		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
+		defer stopLegacy()
+		_, err := library.GetCurrentStatus(ctx, dag.DAG, dagRunID)
+		require.Error(t, err, "a library Manager does not reach an earlier version's address")
+	})
 	t.Run("GetCurrentStatusSkipsStaleCanonicalSocket", func(t *testing.T) {
 		t.Parallel()
 		dag := th.DAG(t, `steps:
@@ -1435,6 +1475,10 @@ func (p *checkpointProcesses) ListAlive(context.Context, string) ([]ir.DAGRunRef
 	return nil, nil
 }
 
+func (p *checkpointProcesses) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
+	return nil, nil
+}
+
 func (p *checkpointProcesses) FreshEntriesByDAGName(context.Context, string, string) ([]procctrl.ProcEntry, error) {
 	return nil, nil
 }
@@ -1572,6 +1616,10 @@ type managerProcessRepository struct {
 }
 
 func (*managerProcessRepository) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) {
+	return nil, nil
+}
+
+func (*managerProcessRepository) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
 	return nil, nil
 }
 

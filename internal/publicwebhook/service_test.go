@@ -180,36 +180,41 @@ func digestOf(token string) string {
 
 // fakeRuns records the runs deliveries queue.
 type fakeRuns struct {
-	mu       sync.Mutex
-	queued   int
-	err      error
-	enqueued []enqueued
+	// unavailable makes DAG report the project unavailable.
+	unavailable atomic.Bool
+	mu          sync.Mutex
+	queued      int
+	err         error
+	enqueued    []enqueued
 }
 
 type enqueued struct {
 	dagName, runID, params string
 }
 
-func (r *fakeRuns) DAG(_ context.Context, dagName string) (*ir.DAG, error) {
-	if dagName == "missing" {
+func (r *fakeRuns) DAG(_ context.Context, wh *auth.Webhook) (*ir.DAG, error) {
+	if r.unavailable.Load() {
+		return nil, publicwebhook.ErrUnavailable
+	}
+	if wh.DAGName == "missing" {
 		return nil, errors.New("DAG missing not found")
 	}
-	return &ir.DAG{Name: dagName, Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
+	return &ir.DAG{Name: wh.DAGName, Webhook: &ir.WebhookConfig{ForwardHeaders: []string{"x-github-event"}}}, nil
 }
 
-func (r *fakeRuns) Queued(context.Context, *ir.DAG) (int, error) {
+func (r *fakeRuns) Queued(context.Context, *auth.Webhook, *ir.DAG) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.queued, nil
 }
 
-func (r *fakeRuns) Enqueue(_ context.Context, dagName string, _ *ir.DAG, runID, params string) error {
+func (r *fakeRuns) Enqueue(_ context.Context, wh *auth.Webhook, _ *ir.DAG, runID, params string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
 		return r.err
 	}
-	r.enqueued = append(r.enqueued, enqueued{dagName, runID, params})
+	r.enqueued = append(r.enqueued, enqueued{wh.DAGName, runID, params})
 	return nil
 }
 
@@ -451,7 +456,7 @@ func TestServiceDeliveryOutcomes(t *testing.T) {
 func TestServiceKeepsToThePlan(t *testing.T) {
 	h := newHarness(t, 1)
 	now := time.Now()
-	h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
+	newer := h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
 	older := h.addWebhook(t, "older", &auth.WebhookPublic{Token: "t-older", CreatedAt: now})
 	h.run(t)
 	ws := h.cloud.relay(t)
@@ -460,8 +465,41 @@ func TestServiceKeepsToThePlan(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"hook": hookOf(older), "digest": digestOf("t-older")}}, hooks["hooks"])
 	require.Eventually(t, func() bool {
 		left := h.status(t).LeftOut
-		return len(left) == 1 && left[0] == "newer"
+		return len(left) == 1 && left[0] == newer.ID
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// A URL turned on past the plan's limit leaves the relay's set as it was,
+// and shows as left out.
+func TestServiceReportsLeftOutWithTheSetUnchanged(t *testing.T) {
+	h := newHarness(t, 1)
+	now := time.Now()
+	h.addWebhook(t, "older", &auth.WebhookPublic{Token: "t-older", CreatedAt: now})
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+
+	newer := h.addWebhook(t, "newer", &auth.WebhookPublic{Token: "t-newer", CreatedAt: now.Add(time.Minute)})
+	require.Eventually(t, func() bool {
+		left := h.status(t).LeftOut
+		return len(left) == 1 && left[0] == newer.ID
+	}, 5*time.Second, 10*time.Millisecond)
+	ws.none(t, "hooks", 100*time.Millisecond)
+}
+
+// A delivery whose webhook's project cannot take it now waits at the
+// relay.
+func TestServiceRetriesUnavailableProject(t *testing.T) {
+	h := newHarness(t, 1000)
+	wh := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
+	h.runs.unavailable.Store(true)
+	h.run(t)
+	ws := h.cloud.relay(t)
+	ws.next(t, "hooks")
+
+	ws.write(t, deliveryFrame("d-wait", hookOf(wh), map[string]string{"X-Github-Event": "push"}, "{}"))
+	delivered := ws.next(t, "delivered")
+	assert.Equal(t, "retry", delivered["outcome"])
 }
 
 // A read that cannot account for every webhook never changes the relay's
@@ -517,14 +555,14 @@ func TestServiceWaitsAfterARefusal(t *testing.T) {
 // once, which would loop on tickets and connections.
 func TestServiceWaitsWhenThePlanAllowsNoURLs(t *testing.T) {
 	h := newHarness(t, 0)
-	h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
+	nightly := h.addWebhook(t, "nightly", &auth.WebhookPublic{Token: "token-1", CreatedAt: time.Now()})
 	h.run(t)
 	ws := h.cloud.relay(t)
 	assert.Equal(t, []any{}, ws.next(t, "hooks")["hooks"])
 	ws.waitClosed(t)
 
 	require.Eventually(t, func() bool { return h.status(t).Error == "The plan allows no public URLs." }, 5*time.Second, 10*time.Millisecond)
-	assert.Equal(t, []string{"nightly"}, h.status(t).LeftOut)
+	assert.Equal(t, []string{nightly.ID}, h.status(t).LeftOut)
 	time.Sleep(200 * time.Millisecond)
 	assert.Equal(t, int32(1), h.cloud.tickets.Load(), "the server waits before asking again")
 }

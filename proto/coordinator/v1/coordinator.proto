@@ -96,6 +96,11 @@ service CoordinatorService {
   // coordinator's connection store.
   rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
 
+  // RelayModelRequest carries one HTTP request that a step on a worker
+  // sends to a model connection, and its answer (Spec 094). The coordinator
+  // adds the connection's key. No message carries a key.
+  rpc RelayModelRequest (stream RelayClientMessage) returns (stream RelayServerMessage);
+
   // GetJoinReadiness reports, from the coordinator's own host, whether a
   // worker on another host can join it. It takes the peer token.
   rpc GetJoinReadiness (GetJoinReadinessRequest) returns (GetJoinReadinessResponse);
@@ -141,11 +146,19 @@ message PollRequest {
   // "http.request", and "secret". The worker claims only a task whose
   // connection_consumers it all runs.
   repeated string connection_consumers = 5;
+  // The worker has projects on and runs the tasks of every project. A
+  // worker that sends none claims only tasks of the default project's own
+  // DAGs.
+  bool projects = 6;
 }
 
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
+  // The coordinator has projects on and serves the tasks of every project.
+  // A worker with projects on takes no task from a coordinator that sends
+  // none.
+  bool projects = 2;
 }
 
 // Request message for dispatching a task.
@@ -323,6 +336,10 @@ message WorkerInfo {
   string invite_id = 15;
   // True while the worker's certificate is removing.
   bool removing = 16;
+  // True when the coordinator has projects on and the worker's last
+  // heartbeat did not say it has, so it gets only tasks of the default
+  // project's own DAGs.
+  bool default_project_only = 17;
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -358,6 +375,7 @@ message HeartbeatRequest {
   bool connection_tokens = 7; // As PollRequest.connection_tokens
   HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
   repeated string connection_consumers = 9; // As PollRequest.connection_consumers
+  bool projects = 10; // As PollRequest.projects
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -396,6 +414,7 @@ message HeartbeatResponse {
   // List of DAG runs that should be cancelled by the worker.
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 message AckTaskClaimRequest {
@@ -808,6 +827,76 @@ message ConnectionBinding {
   string resource = 4;             // Canonical server URL of an MCP connection
   bool allow_token_export = 5;     // A connection secret may export the token
   string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
+  repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
+}
+
+message RelayClientMessage {
+  oneof kind {
+    RelayOpen open = 1;     // The first message
+    RelayBody body = 2;     // Chunks of the request body
+    RelayCancel cancel = 3; // The client went away
+  }
+}
+
+message RelayOpen {
+  string worker_id = 1;
+  string attempt_key = 2;    // The attempt whose lease the coordinator checks
+  string attempt_id = 3;
+  string claim_token = 4;    // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;       // The attempt's DAG or a child DAG of it
+  string step_name = 6;
+  string connection = 7;     // The name of the model connection
+  string protocol = 8;       // The protocol that the step chose
+  string method = 9;
+  string path = 10;
+  string query = 11;
+  repeated RelayHeader headers = 12;
+  int64 content_length = 13; // -1 when unknown
+}
+
+message RelayHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message RelayBody {
+  bytes data = 1; // At most 65536 bytes
+  bool end = 2;   // The last chunk of the request body. The coordinator never sets it
+}
+
+message RelayCancel {
+}
+
+message RelayServerMessage {
+  oneof kind {
+    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayResponseHead head = 2;
+    RelayBody body = 3;
+    RelayError error = 4;       // A refusal, or a failed call
+    RelayEnd end = 5;           // The last message of a whole answer
+  }
+}
+
+message RelayAccepted {
+  int64 max_request_bytes = 1;
+  int64 max_response_bytes = 2;
+  int32 idle_timeout_sec = 3;
+}
+
+message RelayResponseHead {
+  int32 status = 1;
+  repeated RelayHeader headers = 2;
+}
+
+message RelayError {
+  string reason = 1;  // A reason of Spec 094, "Failure Reasons"
+  string message = 2; // No key, no header value
+}
+
+message RelayEnd {
+  // The reason that the provider's answer gives the attempt, such as
+  // key_rejected; empty when it gives none.
+  string reason = 1;
 }
 
 message ConnectionService {

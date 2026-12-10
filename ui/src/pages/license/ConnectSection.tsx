@@ -1,14 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import {
   LicenseConnectStatusState,
   LicenseMonitoringLevel,
+  LicenseRemoteAccessLevel,
 } from '@/api/v1/schema';
 import {
-  neverSent,
   ReportingChoices,
   type ReportingLevel,
 } from '@/components/MonitoringDialog';
@@ -19,7 +19,7 @@ import type { LicenseMonitoring } from '@/hooks/useLicenseMonitoring';
 import type { LicenseRemoteAccess } from '@/hooks/useLicenseRemoteAccess';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
-import { monitoringLevelLabels, remoteAccessLevelLabels } from '@/lib/license';
+import { monitoringLevelLabels, remoteMCPRoleLabels } from '@/lib/license';
 import { LicenseCallout } from './LicenseAlerts';
 import {
   DEFAULT_REMOTE_ACCESS_LEVEL,
@@ -45,6 +45,39 @@ function Countdown({ expiresAt }: { expiresAt?: string }) {
   );
 }
 
+/** A checkbox whose label is followed by a line on what it does. */
+function CheckboxOption({
+  checked,
+  disabled,
+  onChange,
+  label,
+  note,
+}: {
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  note: string;
+}) {
+  const noteId = useId();
+  return (
+    <div className="space-y-0.5">
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox
+          checked={checked}
+          disabled={disabled}
+          onCheckedChange={(value) => onChange(value === true)}
+          aria-describedby={noteId}
+        />
+        {label}
+      </label>
+      <p id={noteId} className="max-w-2xl pl-6 text-xs text-muted-foreground">
+        {note}
+      </p>
+    </div>
+  );
+}
+
 /**
  * Shows a request to connect the selected server to Dagu Console while it
  * waits for approval, or why the last request failed with a way to retry.
@@ -52,14 +85,14 @@ function Countdown({ expiresAt }: { expiresAt?: string }) {
  * for free, reporting from the moment it connects at the level chosen here,
  * or at the level the configuration sets, optionally to let MCP clients use
  * it through Dagu Cloud at a chosen level, which needs a plan or a trial, and
- * optionally to start the trial of paid features in the same approval.
+ * to start the trial of paid features in the same approval: always with
+ * remote MCP, and otherwise unless declined.
  */
 export function ConnectSection({
   connect,
   monitoring,
   remoteAccess,
   disabled,
-  trialRequested = false,
   mcpRequested = false,
 }: {
   connect: ReturnType<typeof useLicenseConnect>;
@@ -68,8 +101,6 @@ export function ConnectSection({
   /** How far MCP calls may go; unknown while loading or unavailable. */
   remoteAccess?: LicenseRemoteAccess;
   disabled: boolean;
-  /** Whether the trial starts out chosen, as when a page asked for it. */
-  trialRequested?: boolean;
   /**
    * Whether MCP clients, and the trial they need, start out chosen, as when a
    * page asked for remote access.
@@ -89,20 +120,15 @@ export function ConnectSection({
     cancel,
   } = connect;
   const [report, setReport] = useState<ReportingLevel>(
-    LicenseMonitoringLevel.runs
+    LicenseMonitoringLevel.errors
   );
-  const [trial, setTrial] = useState(trialRequested || mcpRequested);
+  const [trial, setTrial] = useState(true);
   const [mcp, setMCP] = useState(mcpRequested);
   const [mcpLevel, setMCPLevel] = useState<OnLevel>(
     DEFAULT_REMOTE_ACCESS_LEVEL
   );
   useEffect(() => {
-    if (trialRequested) setTrial(true);
-  }, [trialRequested]);
-  useEffect(() => {
-    if (!mcpRequested) return;
-    setMCP(true);
-    setTrial(true);
+    if (mcpRequested) setMCP(true);
   }, [mcpRequested]);
   // A level an administrator chose before, as on a server that connected
   // earlier, stays chosen.
@@ -118,12 +144,18 @@ export function ConnectSection({
   const accessConfigured = remoteAccess?.levelConfigured
     ? remoteAccess.level
     : undefined;
+  // Dagu Cloud refuses remote MCP without a plan or a trial, so choosing it
+  // starts the trial.
+  const trialRequired = accessConfigured
+    ? accessConfigured !== LicenseRemoteAccessLevel.off
+    : mcp;
+  const startsTrial = trial || trialRequired;
 
   if (failure)
     return (
       <LicenseCallout
         tone="error"
-        title={ts('Could not connect to Dagu Console')}
+        title={ts('Could not connect to Dagu Cloud')}
         action={
           <Button
             size="sm"
@@ -150,23 +182,12 @@ export function ConnectSection({
           <h2 id="license-free-monitoring" className="text-sm font-medium">
             {ts('Connect to Dagu Cloud')}
           </h2>
-          <p className="text-sm">
-            {(configured ?? report) === LicenseMonitoringLevel.health
-              ? ts(
-                  "Dagu Console shows this server's health and emails you when the server stops reporting."
-                )
-              : ts(
-                  "Dagu Console shows this server's runs, failures, and trends, and emails you when a workflow fails or the server stops reporting."
-                )}
-            {configured !== LicenseMonitoringLevel.off && (
-              <> {ts('Reporting starts as soon as the server connects.')}</>
-            )}
-          </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {ts(
-              trial
-                ? 'Free for one server, with 14 days of paid features. After the trial: reports every 5 minutes and keeps 7 days of run history.'
-                : 'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.'
+              'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.'
+            )}{' '}
+            {ts(
+              "A paid plan or a trial adds alerts when a scheduled run doesn't start or runs too long, and shows all your servers in one place."
             )}
           </p>
         </div>
@@ -183,23 +204,17 @@ export function ConnectSection({
             </p>
           </div>
         ) : (
-          <>
-            <ReportingChoices
-              selected={report}
-              onSelect={setReport}
-              disabled={disabled || starting}
-              className="sm:grid sm:grid-cols-2 sm:gap-2 sm:space-y-0"
-            />
-            <p className="text-xs text-muted-foreground">{ts(neverSent)}</p>
-          </>
+          <ReportingChoices
+            selected={report}
+            onSelect={setReport}
+            disabled={disabled || starting}
+          />
         )}
         {accessConfigured ? (
           <div className="space-y-1">
             <p className="flex flex-wrap gap-x-2 text-sm">
-              <span className="text-muted-foreground">
-                {ts('Remote access')}
-              </span>
-              <span>{ts(remoteAccessLevelLabels[accessConfigured])}</span>
+              <span className="text-muted-foreground">{ts('Remote MCP')}</span>
+              <span>{ts(remoteMCPRoleLabels[accessConfigured])}</span>
             </p>
             <p className="text-xs text-muted-foreground">
               {ts(
@@ -209,62 +224,36 @@ export function ConnectSection({
           </div>
         ) : (
           <div className="space-y-2">
-            <label className="flex items-start gap-2 text-sm">
-              <Checkbox
-                className="mt-0.5"
-                checked={mcp}
-                disabled={disabled || starting}
-                onCheckedChange={(checked) => {
-                  setMCP(checked === true);
-                  if (checked === true) setTrial(true);
-                }}
-              />
-              <span className="space-y-0.5">
-                <span className="block">
-                  {ts('Use this server from MCP clients')}
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {ts(
-                    'MCP clients reach this server through the Dagu Cloud MCP endpoint, up to the role chosen here. Needs a paid plan or a trial.'
-                  )}
-                </span>
-              </span>
-            </label>
+            <CheckboxOption
+              checked={mcp}
+              disabled={disabled || starting}
+              onChange={setMCP}
+              label={ts('Remote MCP through Dagu Cloud')}
+              note={ts(
+                'MCP clients connect to Dagu Cloud with OAuth. Dagu Cloud relays their calls over an outbound connection from this server, so it needs no public IP or open port.'
+              )}
+            />
             {mcp && (
               <RemoteAccessChoices
                 selected={mcpLevel}
                 onSelect={setMCPLevel}
                 disabled={disabled || starting}
-                className="sm:grid sm:grid-cols-3 sm:gap-2 sm:space-y-0"
+                className="ml-4"
               />
             )}
           </div>
         )}
-        <label className="flex items-start gap-2 text-sm">
-          <Checkbox
-            className="mt-0.5"
-            checked={trial}
-            disabled={disabled || starting}
-            onCheckedChange={(checked) => setTrial(checked === true)}
-          />
-          <span className="space-y-0.5">
-            <span className="block">
-              {ts('Also try paid features free for 14 days')}
-            </span>
-            <span className="block text-xs text-muted-foreground">
-              {ts(
-                'MCP access from Claude and ChatGPT, audit logs, role-based access, single sign-on, and chat and webhook alerts. No card needed; free monitoring stays when the trial ends.'
-              )}
-            </span>
-          </span>
-        </label>
-        {mcp && !trial && (
-          <p className="text-xs text-warning">
-            {ts(
-              'Remote access needs a paid plan or a trial. Without one, Dagu Cloud refuses MCP calls.'
-            )}
-          </p>
-        )}
+        <CheckboxOption
+          checked={startsTrial}
+          disabled={disabled || starting || trialRequired}
+          onChange={setTrial}
+          label={ts('Start free trial')}
+          note={ts(
+            trialRequired
+              ? 'Required for remote MCP. 14 days, no card needed. Also includes SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+              : '14 days, no card needed. Includes remote MCP, SSO, RBAC, audit logs, incident routing, and CPU, memory, and disk monitoring.'
+          )}
+        />
         <div className="flex justify-end">
           <Button
             size="sm"
@@ -273,7 +262,7 @@ export function ConnectSection({
             onClick={() =>
               void start(
                 configured ? undefined : report,
-                trial,
+                startsTrial,
                 mcp && !accessConfigured ? mcpLevel : undefined
               )
             }
@@ -283,7 +272,7 @@ export function ConnectSection({
             ) : (
               <ExternalLink className="h-3.5 w-3.5" />
             )}
-            {ts(trial ? 'Connect and start trial' : 'Connect for free')}
+            {ts(startsTrial ? 'Connect and start trial' : 'Connect for free')}
           </Button>
         </div>
       </section>

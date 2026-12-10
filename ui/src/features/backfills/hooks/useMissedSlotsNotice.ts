@@ -6,6 +6,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useSWRConfig } from 'swr';
 import { MissedSlotsReason } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import type { WorkspaceNotice } from '@/features/dags/components/dag-editor/hostTypes';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -32,19 +33,23 @@ const MAX_MISSED_SLOTS = 10000;
 const formatBound = (value: string) =>
   formatAbsoluteTime(value, { seconds: false }) ?? value;
 
-/** Whether an SWR key reads the missed slots of fileName on remoteNode. */
+/**
+ * Whether an SWR key reads the missed slots of fileName on remoteNode, in
+ * project ('' while projects are off).
+ */
 const readsMissedSlotsOf =
-  (fileName: string, remoteNode: string) => (key: unknown) => {
+  (fileName: string, remoteNode: string, project: string) => (key: unknown) => {
     if (!Array.isArray(key) || key[1] !== MISSED_SLOTS_PATH) return false;
     const { params } = (key[2] ?? {}) as {
       params?: {
         path?: { fileName?: string };
-        query?: { remoteNode?: string };
+        query?: { remoteNode?: string; project?: string };
       };
     };
     return (
       params?.path?.fileName === fileName &&
-      params?.query?.remoteNode === remoteNode
+      params?.query?.remoteNode === remoteNode &&
+      (params?.query?.project ?? '') === project
     );
   };
 
@@ -58,6 +63,7 @@ export function useDismissMissedSlotsOnStart(
   remoteNode: string
 ): () => Promise<void> {
   const client = useClient();
+  const project = useRequestProject();
   const { mutate } = useSWRConfig();
   return async () => {
     try {
@@ -71,7 +77,7 @@ export function useDismissMissedSlotsOnStart(
       }
       // The server now answers none, so the slots read are dropped.
       void mutate(
-        readsMissedSlotsOf(fileName, remoteNode),
+        readsMissedSlotsOf(fileName, remoteNode, project),
         {},
         { revalidate: false }
       );

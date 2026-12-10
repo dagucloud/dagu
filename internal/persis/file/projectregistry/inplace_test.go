@@ -90,6 +90,144 @@ func TestInPlaceRecords(t *testing.T) {
 
 // Registering a workspace's project again keeps its ID and name and
 // replaces its records with the new ones.
+// The records of the files with an unsettled workspace label say whether a
+// file loads, survive a reload of the registry, and are replaced as a
+// whole by a later record of migration.
+func TestUnsettledRecords(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	typo, gone := filepath.Join(root, "dags", "typo.yaml"), filepath.Join(root, "dags", "gone.yaml")
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, nil))
+
+	records := projectregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "projects"))
+	label, hideOnly, err := records.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=nowhere", label)
+	require.False(t, hideOnly)
+	label, _, err = records.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Empty(t, label)
+
+	require.NoError(t, reg.RecordUnsettled(ctx, nil, map[string]string{gone: "workspace=gone"}))
+	label, hideOnly, err = records.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=gone", label)
+	require.True(t, hideOnly)
+	label, _, err = records.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Empty(t, label, "a later record replaces the earlier one")
+
+	// Paths that differ only in case keep their own records, as on a file
+	// system that tells them apart. Another spelling of either finds the
+	// record that does not load only where it names the same file.
+	upper, lower := filepath.Join(root, "dags", "Case.yaml"), filepath.Join(root, "dags", "case.yaml")
+	require.NoError(t, reg.RecordUnsettled(ctx,
+		map[string]string{upper: "workspace=blocked"}, map[string]string{lower: "workspace=hidden"}))
+	label, hideOnly, err = records.UnsettledLabel(ctx, upper)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=blocked", label)
+	require.False(t, hideOnly)
+	label, hideOnly, err = records.UnsettledLabel(ctx, lower)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=hidden", label)
+	require.True(t, hideOnly)
+	other := filepath.Join(root, "dags", "CASE.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(upper), 0o750))
+	require.NoError(t, os.WriteFile(upper, nil, 0o600))
+	require.NoError(t, os.WriteFile(other, nil, 0o600))
+	label, hideOnly, err = records.UnsettledLabel(ctx, other)
+	require.NoError(t, err)
+	if sameFile(t, upper, other) {
+		require.Equal(t, "workspace=blocked", label)
+		require.False(t, hideOnly)
+	} else {
+		require.Empty(t, label, "a file made later under another spelling has no record")
+	}
+
+	// A record that ends is gone for every reader; the others stay.
+	require.NoError(t, reg.RecordUnsettled(ctx,
+		map[string]string{typo: "workspace=nowhere"}, map[string]string{gone: "workspace=gone"}))
+	require.NoError(t, records.EndUnsettled(ctx, typo))
+	require.NoError(t, records.EndUnsettled(ctx, upper), "a file without a record is left as it is")
+	reread := projectregistry.New(filepath.Join(root, "data")).InPlace(filepath.Join(root, "projects"))
+	label, _, err = reread.UnsettledLabel(ctx, typo)
+	require.NoError(t, err)
+	require.Empty(t, label)
+	label, _, err = reread.UnsettledLabel(ctx, gone)
+	require.NoError(t, err)
+	require.Equal(t, "workspace=gone", label)
+}
+
+// A workspace label names a project made from a v2 workspace by the
+// project's name, in any case, or by the workspace's name. A project made
+// on v3 is named by none.
+func TestMigratedProject(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	_, err := reg.RegisterMigrated(ctx, project.CreateInput{Name: "weather", MigratedFrom: "forecast"})
+	require.NoError(t, err)
+	_, err = reg.Create(ctx, project.CreateInput{Name: "ops"})
+	require.NoError(t, err)
+
+	records := reg.InPlace(filepath.Join(root, "projects"))
+	for label, want := range map[string]string{
+		"forecast": "weather", "weather": "weather", "Weather": "weather", "ops": "", "nowhere": "",
+	} {
+		got, err := records.MigratedProject(ctx, label)
+		require.NoError(t, err)
+		require.Equal(t, want, got, label)
+	}
+}
+
+// A name may be written composed or decomposed, as macOS lists it. Where
+// the file system opens both forms as one file, each record matches the
+// other form; where they are two files, neither does.
+func TestRecordsMatchOtherUnicodeForm(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	dags := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dags, 0o750))
+	// "が" and "ば", each decomposed and composed.
+	invoices, invoicesComposed := filepath.Join(dags, "が.yaml"), filepath.Join(dags, "が.yaml")
+	typo, typoComposed := filepath.Join(dags, "ば.yaml"), filepath.Join(dags, "ば.yaml")
+	reg := projectregistry.New(filepath.Join(root, "data"))
+	_, err := reg.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{invoices}})
+	require.NoError(t, err)
+	require.NoError(t, reg.RecordUnsettled(ctx, map[string]string{typo: "workspace=nowhere"}, nil))
+	for _, path := range []string{invoices, invoicesComposed, typo, typoComposed} {
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+	}
+
+	records := reg.InPlace(filepath.Join(root, "projects"))
+	owner, err := records.InPlaceOwner(ctx, invoicesComposed)
+	require.NoError(t, err)
+	label, _, err := records.UnsettledLabel(ctx, typoComposed)
+	require.NoError(t, err)
+	if sameFile(t, typo, typoComposed) {
+		require.Equal(t, "billing", owner)
+		require.Equal(t, "workspace=nowhere", label)
+	} else {
+		require.Empty(t, owner)
+		require.Empty(t, label)
+	}
+}
+
+// sameFile reports whether a and b name one existing file, as where the
+// file system ignores case.
+func sameFile(t *testing.T, a, b string) bool {
+	t.Helper()
+	ai, err := os.Stat(a)
+	require.NoError(t, err)
+	bi, err := os.Stat(b)
+	require.NoError(t, err)
+	return os.SameFile(ai, bi)
+}
+
 func TestRegisterMigrated(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -117,6 +255,38 @@ func TestRegisterMigrated(t *testing.T) {
 	require.NoError(t, err)
 	_, err = reg.RegisterMigrated(ctx, project.CreateInput{Name: "OPS", MigratedFrom: "OPS"})
 	require.ErrorIs(t, err, project.ErrNameTaken)
+}
+
+// EndInPlace ends the records of the files it names for the project it
+// names, and leaves the registry unwritten when no record ends.
+func TestEndInPlace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	data, projects := filepath.Join(root, "data"), filepath.Join(root, "projects")
+	invoices, reports := filepath.Join(root, "dags", "invoices.yaml"), filepath.Join(root, "dags", "reports.yaml")
+	reg := projectregistry.New(data)
+	_, err := reg.Create(ctx, project.CreateInput{Name: "billing", MigratedFrom: "billing", InPlaceFiles: []string{invoices, reports}})
+	require.NoError(t, err)
+	_, err = reg.Create(ctx, project.CreateInput{Name: "sales", MigratedFrom: "sales"})
+	require.NoError(t, err)
+	records := reg.InPlace(projects)
+	stored := filepath.Join(data, "projects.json")
+	before, err := os.Stat(stored)
+	require.NoError(t, err)
+
+	require.NoError(t, records.EndInPlace(ctx, "sales", []string{invoices}))
+	require.NoError(t, records.EndInPlace(ctx, "billing", []string{filepath.Join(root, "dags", "other.yaml")}))
+	require.NoError(t, records.EndInPlace(ctx, "unknown", []string{invoices}))
+	after, err := os.Stat(stored)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after) && before.ModTime().Equal(after.ModTime()),
+		"no record ended, so the registry is not written")
+
+	require.NoError(t, records.EndInPlace(ctx, "BILLING", []string{reports}))
+	files, err := reg.InPlace(projects).InPlaceFiles(ctx, "billing")
+	require.NoError(t, err)
+	require.Equal(t, []string{invoices}, files)
 }
 
 // A lookup that cannot store the end of a record still treats the record

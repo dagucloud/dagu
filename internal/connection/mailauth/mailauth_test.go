@@ -169,3 +169,15 @@ func TestCheckIMAP(t *testing.T) {
 	require.ErrorContains(t, auth.CheckIMAP(mailbox.Server{Host: "imap.example.com", Port: "993", TLSCertSHA256: "ab"}), "whose certificate is verified")
 	require.ErrorContains(t, auth.CheckIMAP(mailbox.Server{Host: "imap.example.com", Port: "143"}), "IMAP server imap.example.com:143 is not one")
 }
+
+// Mail takes a connection whose one token serves mail. An mcp
+// connection's token is for its MCP server, and a model connection has
+// none.
+func TestAccepts(t *testing.T) {
+	t.Parallel()
+	assert.True(t, mailauth.Accepts(connection.ProviderGoogle))
+	assert.True(t, mailauth.Accepts(connection.ProviderOAuth2))
+	for _, provider := range []connection.Provider{connection.ProviderMCP, connection.ProviderModel} {
+		assert.False(t, mailauth.Accepts(provider), provider)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"maps"
+	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 const runtimeProfileOrigin = "runtime_profile"
@@ -53,11 +55,14 @@ type Context struct {
 	// ScheduleWindow is the same window, as child runs inherit it.
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, as ${dates.NAME} inserts them.
-	Dates                cmnvalue.Values
-	DAG                  *ir.DAG
-	DAGLoader            DAGLoader
-	BaseEnv              *config.BaseEnv
-	EnvScope             *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	Dates     cmnvalue.Values
+	DAG       *ir.DAG
+	DAGLoader DAGLoader
+	BaseEnv   *config.BaseEnv
+	EnvScope  *cmnvalue.EnvScope // Unified environment scope for runtime variables
+	// HarnessSkillToolEnvs is worker-local tooling, intentionally excluded
+	// from the shared DAG scope and inherited/remote run environments.
+	HarnessSkillToolEnvs map[string]string
 	CoordinatorCli       dispatch.Dispatcher
 	RunStateStore        runstate.Store
 	StateStore           dagrun.StateStore
@@ -75,6 +80,7 @@ type Context struct {
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
+	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
 	RedirectRoot         RedirectRoot
 	// SecretValues, when non-nil, holds the secret values the run resolved
@@ -85,9 +91,17 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
+	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// from which an agent.run step mounts its skills. It is empty when the
+	// run has none.
+	SkillsDir string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// WebhookPayloadFile is the file with the request body of a webhook run
+	// (WEBHOOK_PAYLOAD_FILE). Unlike the variable, the workflow cannot change
+	// it.
+	WebhookPayloadFile string
 	// HasUntrustedStep reports whether a step of DAG is untrusted.
 	HasUntrustedStep bool
 	// StepGate lets an isolated untrusted step hold the run alone. It is nil
@@ -260,7 +274,11 @@ type contextOptions struct {
 	profileSelected    []string
 	profileSelectedSec []string
 	workDir            string
+	webhookPayloadFile string
 	artifactDir        string
+	// wikiDir is the wiki directory of the run's project, or empty for the
+	// configured one.
+	wikiDir string
 }
 
 // ContextOption configures optional parameters for NewContext.
@@ -322,6 +340,15 @@ func WithWorkerID(workerID string) ContextOption {
 func WithProject(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Project = name
+	}
+}
+
+// WithWikiDir sets the wiki directory of the run's project. Each step gets
+// its DAG's directory there as DAG_WIKI_DIR, in place of the one under the
+// configured wiki directory. An empty dir keeps the configured one.
+func WithWikiDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.wikiDir = dir
 	}
 }
 
@@ -573,6 +600,37 @@ func WithConnections(conns Connections) ContextOption {
 	}
 }
 
+// ModelGateway sends the model requests of a run's steps to their model
+// connections and adds each connection's key, so no step holds a key (Spec
+// 094).
+type ModelGateway interface {
+	// Transport returns the transport of the requests that step sends to
+	// conn in protocol. A line for each refused request goes to stepLog.
+	Transport(step string, conn *connection.Connection, protocol connection.Protocol, stepLog io.Writer) ModelTransport
+}
+
+// ModelTransport carries a step's model requests to the gateway.
+type ModelTransport interface {
+	http.RoundTripper
+	// Failure returns the reason that the gateway gave the latest request,
+	// or nil when it gave none.
+	Failure() error
+}
+
+// WithModelGateway sets the gateway of the run's model requests.
+func WithModelGateway(gateway ModelGateway) ContextOption {
+	return func(o *contextOptions) {
+		o.ModelGateway = gateway
+	}
+}
+
+// WithSkillsDir sets the skills directory of the run's project.
+func WithSkillsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillsDir = dir
+	}
+}
+
 // WithNoReuse records that manifest hits are disabled for the run.
 func WithNoReuse(disabled bool) ContextOption {
 	return func(o *contextOptions) {
@@ -616,6 +674,14 @@ func WithWorkDir(dir string) ContextOption {
 	}
 }
 
+// WithWebhookPayloadFile sets the file with the request body of a webhook
+// run, which the steps read through WEBHOOK_PAYLOAD_FILE.
+func WithWebhookPayloadFile(path string) ContextOption {
+	return func(o *contextOptions) {
+		o.webhookPayloadFile = path
+	}
+}
+
 // WithArtifactDir sets the per-DAG-run artifacts directory path.
 func WithArtifactDir(dir string) ContextOption {
 	return func(o *contextOptions) {
@@ -653,6 +719,29 @@ func NewContext(
 	params := stringutil.KeyValuesToMap(options.params)
 	managedEnvs := buildManagedDAGRunEnvs(ctx, dag, dagRunID, logFile, options)
 	selectedEnvs := stringutil.KeyValuesToMap(options.envs)
+	if options.webhookPayloadFile != "" {
+		selectedEnvs[runenv.EnvKeyWebhookPayloadFile] = options.webhookPayloadFile
+	}
+	// Mixed toolsets carry a separate complete environment for skill steps.
+	// Consume its transport keys here; they must never reach subprocesses.
+	for key, value := range selectedEnvs {
+		if name, ok := strings.CutPrefix(key, tools.HarnessSkillEnvPrefix); ok && tools.IsManagedEnvKey(name) {
+			if options.HarnessSkillToolEnvs == nil {
+				options.HarnessSkillToolEnvs = make(map[string]string)
+			}
+			options.HarnessSkillToolEnvs[name] = value
+			delete(selectedEnvs, key)
+		}
+	}
+	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
+		options.HarnessSkillToolEnvs = make(map[string]string)
+		for key, value := range selectedEnvs {
+			if tools.IsManagedEnvKey(key) {
+				options.HarnessSkillToolEnvs[key] = value
+				delete(selectedEnvs, key)
+			}
+		}
+	}
 	profileDefaults := stringutil.KeyValuesToMap(options.profileDefaults)
 	profileDefaultSecrets := stringutil.KeyValuesToMap(options.profileDefaultSec)
 	profileSelected := stringutil.KeyValuesToMap(options.profileSelected)
@@ -715,10 +804,11 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, git opens a bare repository only when
-	// the command names it (Spec 103, "Protections for later trusted steps").
+	// In a run with an untrusted step, and in a child run that an untrusted
+	// step started, git opens a bare repository only when the command names it
+	// (Spec 103, "Protections for later trusted steps").
 	hasUntrustedStep := dag.HasUntrustedStep()
-	if hasUntrustedStep {
+	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
 		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)
@@ -731,6 +821,7 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
+	options.WebhookPayloadFile = options.webhookPayloadFile
 	options.HasUntrustedStep = hasUntrustedStep
 	if hasUntrustedStep {
 		options.StepGate = NewStepGate()

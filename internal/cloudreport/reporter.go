@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
@@ -67,7 +68,9 @@ type Reporter struct {
 	registry    serviceregistry.ServiceRegistry
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
-	events    *eventFeed
+	events *eventFeed
+	// projects is set while projects are on; reports then speak protocol 3.
+	projects  func() ([]Project, bool)
 	scheduler Scheduler
 	queues    Queues
 	// workers is nil when reports leave distributed workers out.
@@ -118,6 +121,9 @@ type Reporter struct {
 	// queueRead is the last read of the queues, which reports reuse for
 	// queuesEvery.
 	queueRead queueRead
+	// scheduleRead is the last read of every project's schedules, which
+	// reports reuse for projectSchedulesEvery.
+	scheduleRead scheduleRead
 	// cpuFrom is when the newest CPU sample the last accepted report
 	// averaged was taken, so the next one averages the samples after it;
 	// cpuBuilt is that time for the report in flight.
@@ -145,6 +151,12 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
+// While projects are on, projects lists them, and false until they are
+// known: reports then speak protocol 3, read each project's run events, and
+// name each run's project. projects is nil while projects are off. A report
+// that Dagu Console refuses is logged once, and monitoring shows why until a
+// report is accepted.
+//
 // When the level is off, while running or at a later start, and the last
 // report sent was at a level that reports, one report tells Dagu Console that
 // the server no longer reports. It is retried until Dagu Console answers
@@ -156,6 +168,7 @@ func Start(
 	credentials func() (license.CloudCredentials, bool),
 	registry serviceregistry.ServiceRegistry,
 	events Events,
+	projects func() ([]Project, bool),
 	scheduler Scheduler,
 	queues Queues,
 	workers Workers,
@@ -166,7 +179,8 @@ func Start(
 	refresh func(context.Context) error,
 ) *Reporter {
 	r := newReporter(credentials, registry, monitoring)
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, projects)
+	r.projects = projects
 	r.scheduler = scheduler
 	r.queues = queues
 	r.workers = workers
@@ -442,9 +456,10 @@ func (r *Reporter) report(ctx context.Context) time.Duration {
 		// The license manager acts on rejected activations through its own
 		// heartbeat, so the reporter keeps its schedule.
 		r.backoff = 0
+		r.monitoring.recordRefusal(r.now(), res.status, res.message())
 		if r.changed(outcome{kind: outcomeRejected, status: res.status}) {
 			logger.Warn(ctx, "Dagu Console rejected the server report",
-				slog.Int("status", res.status), tag.Error(res.message()))
+				slog.Int("status", res.status), slog.Int("protocol", r.protocol()), tag.Error(res.message()))
 		}
 		return r.jitter(r.interval)
 
@@ -759,10 +774,18 @@ func (r *response) message() string {
 	return strings.TrimSpace(string(r.body))
 }
 
+// protocol is the report protocol the server speaks.
+func (r *Reporter) protocol() int {
+	if r.projects != nil {
+		return projectsProtocolVersion
+	}
+	return protocolVersion
+}
+
 // send sends a report at level.
 func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, level config.ReportLevel) (*response, error) {
 	report := reportRequest{
-		Protocol:  protocolVersion,
+		Protocol:  r.protocol(),
 		LicenseID: creds.LicenseID,
 		ServerID:  creds.ServerID,
 		Level:     level,
@@ -796,9 +819,8 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 			}
 		}
 		r.events.fill(ctx, &report)
-		if read && level.ReportsRuns() && r.events.reports() {
-			schedules, total := schedulesOf(state, now)
-			report.Schedules, report.SchedulesTotal = schedules, &total
+		if level.ReportsRuns() && r.events.reports() {
+			report.Schedules, report.SchedulesTotal = r.readSchedules(ctx, state, read, now)
 		}
 		if level.ReportsRuns() && r.events.reports() {
 			report.ServiceDAGs, report.ServiceDAGsTotal = r.events.serviceDAGs(ctx, level == config.ReportErrors, now)
@@ -864,6 +886,35 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 	return &body, nil
 }
 
+// readSchedules lists the scheduled DAGs for a report: those of state, as
+// read, while projects are off, and else those of every project, read at
+// most every projectSchedulesEvery. It returns nil while they cannot be
+// read.
+func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {
+	if r.projects == nil {
+		if !read {
+			return nil, nil
+		}
+		schedules, total := schedulesOf(state, now)
+		return schedules, &total
+	}
+	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= projectSchedulesEvery {
+		projects, ok := r.projects()
+		if !ok {
+			return nil, nil
+		}
+		listed, ok := readProjectSchedules(ctx, projects, now)
+		if !ok {
+			return nil, nil
+		}
+		r.scheduleRead = listed
+	}
+	// The total is copied, so the report sent keeps its own as the next
+	// read replaces this one.
+	total := r.scheduleRead.total
+	return r.scheduleRead.schedules, &total
+}
+
 // readQueues reads the queues for a report, at most every queuesEvery, and
 // returns nil while they cannot be read or are not reported.
 func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth, *int) {
@@ -871,7 +922,9 @@ func (r *Reporter) readQueues(ctx context.Context, now time.Time) ([]queueHealth
 		return nil, nil
 	}
 	if r.queueRead.at.IsZero() || now.Sub(r.queueRead.at) >= queuesEvery {
-		read, ok := r.queues.read(ctx, now, r.queueRead.checks)
+		queues := r.queues
+		queues.projects = r.projects
+		read, ok := queues.read(ctx, now, r.queueRead.checks)
 		if !ok {
 			return nil, nil
 		}

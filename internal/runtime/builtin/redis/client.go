@@ -7,8 +7,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/redis/go-redis/v9"
@@ -84,8 +86,11 @@ func createClientFromURL(cfg *Config) (redis.UniversalClient, error) {
 
 // createStandaloneClient creates a standalone Redis client.
 func createStandaloneClient(cfg *Config) (redis.UniversalClient, error) {
+	// JoinHostPort adds the brackets an IPv6 address needs, so drop any the
+	// host was already written with.
+	host := strings.TrimSuffix(strings.TrimPrefix(cfg.Host, "["), "]")
 	opts := &redis.Options{
-		Addr:       fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Addr:       net.JoinHostPort(host, strconv.Itoa(cfg.Port)),
 		Password:   cfg.Password,
 		Username:   cfg.Username,
 		DB:         cfg.DB,

@@ -54,6 +54,8 @@ type SeedRequest struct {
 	// every later attempt.
 	TriggerSubject *ir.TriggerSubject
 	RetryDisabled  bool
+	// A2AContextID is the A2A contextId of an A2A run.
+	A2AContextID string
 	// Ephemeral stores the run apart from the history and marks it so that it
 	// leaves no trace.
 	Ephemeral bool
@@ -118,6 +120,7 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 		ir.WithBackfillID(req.BackfillID),
 		ir.WithTriggerSubject(req.TriggerSubject),
 		ir.WithRetryDisabled(req.RetryDisabled),
+		ir.WithA2AContextID(req.A2AContextID),
 		ir.WithTriggerActor(req.TriggerActor),
 		ir.WithRuntimeProfile(req.ProfileName, "", nil),
 		ir.WithDAGDefinitionID(req.DefinitionID),

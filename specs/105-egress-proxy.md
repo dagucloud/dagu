@@ -23,8 +23,8 @@ This spec does not define:
 
 - the network of a deployment and the environment of an agent worker. See
   [Spec 092](092-agent-workers.md#deployment-requirements).
-- the AI gateway, which carries the model traffic of a `claude` step without the proxy. See
-  Spec 094.
+- the model gateway, which carries the model traffic of a step with a model connection without
+  the proxy. See [Spec 094](094-ai-gateway.md).
 
 ## Goal
 
@@ -72,7 +72,9 @@ refuses the others with the status 403.
 ## Key injection
 
 These options add a route to one upstream, with the real key of a model API. The route serves a CLI
-provider other than `claude`. A `claude` step names an endpoint instead (Spec 094).
+with no adapter. A step of a CLI with an adapter that names a model connection uses
+that connection instead
+([Spec 093](093-model-connections.md#policy), Spec 094).
 
 | Option | Rule |
 | --- | --- |
@@ -206,7 +208,7 @@ dagu egress-proxy serve --listen 0.0.0.0:8081 \
 
 A request to `http://example.com/` through this proxy gets the status 403.
 
-A proxy with key injection, for a CLI provider other than `claude` that uses the OpenAI API:
+A proxy with key injection, for a CLI with no adapter that uses the OpenAI API:
 
 ```text
 dagu egress-proxy serve --listen 0.0.0.0:8081 \

@@ -82,7 +82,7 @@ func TestResumeAdmissionDispatch(t *testing.T) {
 				require.NoError(t, err)
 				d := f.processor.newQueueDispatcher()
 				d.dagRunRepository = persis.NewDAGRunRepository(&failedAdmissionAck{}, nil, persis.DAGRunRepositoryOptions{})
-				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}))
+				assert.False(t, d.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil))
 			} else {
 				f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			}

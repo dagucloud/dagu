@@ -84,3 +84,21 @@ func SetCheckProxyForTest(t testing.TB, proxy *url.URL) {
 func RereadRemovalsForTest(h *Handler) {
 	h.rereadRemovals(context.Background())
 }
+
+// SetRelayRecheckIntervalForTest sets how often an open model relay stream
+// checks its lease again.
+func SetRelayRecheckIntervalForTest(h *Handler, interval time.Duration) {
+	h.relayRecheckInterval = interval
+}
+
+// SetRelayOpenTimeoutForTest sets how long a model relay stream may take to
+// send its open message.
+func SetRelayOpenTimeoutForTest(h *Handler, timeout time.Duration) {
+	h.relayOpenTimeout = timeout
+}
+
+// AllowRelayLocalURLsForTest lets the model relay call a provider on this
+// host, where the fake provider of a test listens.
+func AllowRelayLocalURLsForTest(h *Handler) {
+	h.relayLocalURLs = true
+}

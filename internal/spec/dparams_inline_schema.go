@@ -79,8 +79,10 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 
 	schemaOrder := topLevelSchemaOrder(root)
 	schemaProperties := map[string]*jsonschema.Schema{}
+	var schemaPatterns []string
 	if root != nil {
 		maps.Copy(schemaProperties, root.Properties)
+		schemaPatterns = slices.Collect(maps.Keys(root.PatternProperties))
 	}
 
 	typedDefaults := explicitInlineSchemaDefaults(root)
@@ -96,6 +98,7 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 		schema:           resolved,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaPatterns:   schemaPatterns,
 		schemaClosed:     schemaDisallowsAdditionalProperties(root),
 		entries:          entriesFromTypedMap(typedDefaults, schemaOrder),
 	}

@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { PROJECT_PARAM, projectLink } from '@/lib/project';
+
 type DAGRunPageURLInput = {
   rootDAGRunName: string;
   rootDAGRunId: string;
@@ -242,7 +244,7 @@ export function legacyRunPageRedirectURL(
   // The tab of a sub-run link is a tab of the sub-run, not of the dock of
   // its root.
   const tab = subRun ? null : search.get('tab');
-  return buildWorkspaceDAGPageURL({
+  const url = buildWorkspaceDAGPageURL({
     fileName: rootName || name,
     remoteNode: search.get('remoteNode')?.trim() || fallbackRemoteNode,
     workspace: search.get('workspace') || undefined,
@@ -251,6 +253,8 @@ export function legacyRunPageRedirectURL(
     step: search.get('step') || undefined,
     dock: (tab && LEGACY_RUN_TAB_DOCK[tab]) || undefined,
   });
+  // A link that names a project opens the run in it.
+  return projectLink(url, search.get(PROJECT_PARAM)?.trim() || '');
 }
 
 type RunningTaskLike = {

@@ -14,15 +14,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <body>
     <main>
       <section>
-        <h2>General</h2>
-        <label class="check">
-          <input type="checkbox" id="open-at-login" />
-          Open Dagu Desktop in the tray at login
-        </label>
-        <p class="hint">Dagu runs in the background either way.</p>
-      </section>
-
-      <section>
         <h2>Web</h2>
         <form id="port-form" class="row">
           <label for="port">Port</label>
@@ -49,12 +40,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
         <button type="button" id="show-peer-token">Show Peer Token…</button>
       </section>
 
-      <section>
+      <section id="sign-in-section" hidden>
         <h2>Browser sign-in</h2>
-        <p class="hint">Browsers sign in as the desktop user with the browser password.</p>
+        <p class="hint" id="sign-in"></p>
         <div class="row">
-          <button type="button" id="show-browser-password">Show Password…</button>
-          <button type="button" id="change-browser-password">Set New Password…</button>
+          <button type="button" id="show-browser-password" hidden>Show Password…</button>
+          <button type="button" id="change-browser-password" hidden>Set New Password…</button>
         </div>
       </section>
 
@@ -82,6 +73,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
           writes it to the client's settings. Setting a client up again
           replaces its key.
         </p>
+      </section>
+
+      <section id="notices-section" hidden>
+        <h2>Licenses</h2>
+        <button type="button" id="show-notices">Show Third-Party Notices</button>
+      </section>
+
+      <section id="remove" hidden>
+        <h2>Remove</h2>
+        <p class="hint">
+          Stops Dagu and removes its background service and the copies of Dagu Desktop.
+          Runs in progress keep running, and your workflows and data stay.
+        </p>
+        <button type="button" id="remove-app">Remove Dagu Desktop…</button>
       </section>
 
       <p id="status" role="status"></p>

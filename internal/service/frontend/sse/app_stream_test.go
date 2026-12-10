@@ -50,6 +50,81 @@ func TestLegacySuspendFlagEvent(t *testing.T) {
 	}
 }
 
+// A slot taken in a queue that every project shares refreshes the queues
+// of every project, and so does the queue's index, which puts a run in line
+// after its item is written.
+func TestSharedQueueEvent(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"admitted_0a1b.json", ".queue-index.json"} {
+		queueDir := filepath.Join(t.TempDir(), "queues", "shared")
+		require.NoError(t, os.MkdirAll(queueDir, 0o750))
+		service, err := NewAppStreamService(AppStreamConfig{SharedQueueDir: filepath.Dir(queueDir)})
+		require.NoError(t, err)
+		t.Cleanup(service.Shutdown)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		events, unsubscribe := service.Subscribe(ctx)
+		require.NoError(t, os.WriteFile(filepath.Join(queueDir, name), []byte("{}"), 0o600))
+		select {
+		case event := <-events:
+			assert.Equal(t, AppEventTypeSharedQueue, event.Type)
+		case <-ctx.Done():
+			t.Fatalf("writing %s in a shared queue did not refresh the queues", name)
+		}
+		unsubscribe()
+		cancel()
+	}
+}
+
+// Changes of several shared queues in one window merge into one event,
+// since each wake reads every shared queue.
+func TestSharedQueueEventsMerge(t *testing.T) {
+	t.Parallel()
+	service, err := NewAppStreamService(AppStreamConfig{})
+	require.NoError(t, err)
+	t.Cleanup(service.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	events, unsubscribe := service.Subscribe(ctx)
+	defer unsubscribe()
+
+	service.handleSharedQueueEvent("", filepath.Join("nightly", "item_a.json"), fsnotify.Create)
+	service.handleSharedQueueEvent("", filepath.Join("shared", "admitted_b.json"), fsnotify.Create)
+	select {
+	case event := <-events:
+		assert.Equal(t, AppEventTypeSharedQueue, event.Type)
+	case <-ctx.Done():
+		t.Fatal("the shared queue changes raised no event")
+	}
+	select {
+	case event := <-events:
+		t.Fatalf("the changes raised a second event: %+v", event)
+	case <-time.After(3 * appStreamDebounceInterval):
+	}
+}
+
+// The queues every project shares failing to be watched cost only their
+// own live updates: the other directories are still watched.
+func TestUnwatchableSharedQueuesSpareOthers(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dagsDir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
+	// A file where the directory belongs cannot be watched.
+	sharedDir := filepath.Join(root, "queues")
+	require.NoError(t, os.WriteFile(sharedDir, nil, 0o600))
+	service, err := NewAppStreamService(AppStreamConfig{
+		Paths: config.PathsConfig{
+			DAGsDir:    dagsDir,
+			BaseConfig: filepath.Join(root, "base.yaml"),
+		},
+		SharedQueueDir: sharedDir,
+	})
+	require.NoError(t, err)
+	t.Cleanup(service.Shutdown)
+
+	writeBaseConfig(t, service, filepath.Join(root, "base.yaml"))
+}
+
 // Every DAG inherits the global and its workspace base config, so a write to
 // either has to refresh the DAGs.
 func TestBaseConfigEvent(t *testing.T) {
@@ -128,16 +203,21 @@ func writeBaseConfig(t *testing.T, service *AppStreamService, path string) {
 }
 
 // recordingFileWatcher records the paths added to it, keeps the set of
-// watched paths, and delivers the errors sent on errs.
+// watched paths, and delivers the errors sent on errs. beforeAdd, when set,
+// runs before each path is watched.
 type recordingFileWatcher struct {
-	added   []string
-	watched map[string]bool
-	errs    chan error
+	added     []string
+	watched   map[string]bool
+	errs      chan error
+	beforeAdd func(name string)
 }
 
 func (*recordingFileWatcher) Events() <-chan fsnotify.Event { return nil }
 func (w *recordingFileWatcher) Errors() <-chan error        { return w.errs }
 func (w *recordingFileWatcher) Add(name string) error {
+	if w.beforeAdd != nil {
+		w.beforeAdd(name)
+	}
 	w.added = append(w.added, name)
 	if w.watched == nil {
 		w.watched = make(map[string]bool)
@@ -343,6 +423,28 @@ func TestSharedWatcherOverflowRewatches(t *testing.T) {
 	}
 }
 
+// A directory made just before the root's watch takes effect raises no
+// event, so it is watched only if the root is listed after it is watched. A
+// queue every project shares gets its directory this way on its first run,
+// right after the directory of the shared queues appears and is attached.
+func TestWatcherWatchesDirMadeWhileAttaching(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	queue := filepath.Join(root, "shared")
+	recorder := &recordingFileWatcher{beforeAdd: func(name string) {
+		if name == root {
+			require.NoError(t, os.Mkdir(queue, 0o750))
+		}
+	}}
+	mux := newWatchMux(t.Context(), recorder, func(string) {})
+	t.Cleanup(mux.Close)
+	watcher := newOneLevelDirectoryWatcher(mux, root, false, func(string, string, fsnotify.Op) {}, func(string) {})
+	require.NoError(t, watcher.Start(t.Context()))
+
+	assert.True(t, recorder.watched[queue], "the directory made while the root was attached is not watched")
+}
+
 func TestDirectoryWatcherStopIsIdempotent(t *testing.T) {
 	t.Parallel()
 
@@ -472,8 +574,7 @@ func TestRecursiveWatchPathsIncludesNestedDirs(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "a", "b"), 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "a", "b", "doc.md"), []byte("# doc\n"), 0600))
 
-	paths, err := recursiveWatchPaths(root, "")
-	require.NoError(t, err)
+	paths := recursiveWatchPathsOf(t, root, "")
 
 	assert.Contains(t, paths, root)
 	assert.Contains(t, paths, filepath.Join(root, "a"))
@@ -487,12 +588,23 @@ func TestRecursiveWatchPathsSkipsAttachmentSubtree(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "guides"), 0750))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, wikiPageAttachmentsDirName, "guides", "doc"), 0750))
 
-	paths, err := recursiveWatchPaths(root, wikiPageAttachmentsDirName)
-	require.NoError(t, err)
+	paths := recursiveWatchPathsOf(t, root, wikiPageAttachmentsDirName)
 
 	assert.Contains(t, paths, filepath.Join(root, "guides"))
 	assert.NotContains(t, paths, filepath.Join(root, wikiPageAttachmentsDirName))
 	assert.NotContains(t, paths, filepath.Join(root, wikiPageAttachmentsDirName, "guides"))
+}
+
+// recursiveWatchPathsOf returns the directories that recursiveWatchPaths
+// watches.
+func recursiveWatchPathsOf(t *testing.T, root, skipDirName string) []string {
+	t.Helper()
+	var paths []string
+	require.NoError(t, recursiveWatchPaths(root, skipDirName, func(path string) error {
+		paths = append(paths, path)
+		return nil
+	}))
+	return paths
 }
 
 func TestRecursiveWatcherSkipsCreatedAttachmentDirectory(t *testing.T) {

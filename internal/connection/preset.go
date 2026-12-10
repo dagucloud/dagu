@@ -4,6 +4,7 @@
 package connection
 
 import (
+	"maps"
 	"net/url"
 	"slices"
 )
@@ -130,10 +131,7 @@ var presets = []Preset{
 }
 
 // userScopes are asked for by every connection of a provider that signs in
-// a user, whatever its services. Google's let Dagu show the account. A
-// service account connection takes its account from its subject instead,
-// and domain-wide delegation fails a token request for a scope the admin
-// did not authorize.
+// a user, whatever its services. Google's let Dagu show the account.
 var userScopes = map[Provider][]string{
 	ProviderGoogle: {"openid", "email"},
 }
@@ -209,9 +207,15 @@ func (c *Connection) RequestedScopes() []string {
 
 // AllBoundHosts returns the hosts that may receive c's access tokens: the
 // hosts of its services' presets, its BoundHosts, and the host of its
-// Resource, as host:port when the URL names a port, each once.
+// Resource, as host:port when the URL names a port, each once. For a model
+// connection they are the hosts of its base URLs, which receive its key.
 func (c *Connection) AllBoundHosts() []string {
 	var hosts []string
+	if c.Model != nil {
+		for _, protocol := range slices.Sorted(maps.Keys(c.Model.Protocols)) {
+			hosts = appendUnique(hosts, urlHost(c.Model.Protocols[protocol].Origin))
+		}
+	}
 	for _, svc := range c.Services {
 		if p, ok := LookupPreset(c.Provider, svc.Name); ok {
 			hosts = appendUnique(hosts, p.Hosts()...)

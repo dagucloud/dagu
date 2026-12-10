@@ -5,6 +5,8 @@ package value_test
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -148,4 +150,266 @@ func TestResolverWithoutCommandSubstitutionPreservesDynamicEvalCommands(t *testi
 	got, err := resolver.String(context.Background(), "`printf one` and $(printf two)", value.ConditionEvalField("steps[0].preconditions[0].eval"))
 	require.NoError(t, err)
 	assert.Equal(t, "`printf one` and $(printf two)", got)
+}
+
+func TestDynamicEvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	tmpDir := t.TempDir()
+	backtickMarker := filepath.Join(tmpDir, "backtick.marker")
+	subshellMarker := filepath.Join(tmpDir, "subshell.marker")
+	backtickPayload := fmt.Sprintf("`touch %q`", backtickMarker)
+	subshellPayload := fmt.Sprintf("$(touch %q)", subshellMarker)
+	dataJSON := fmt.Sprintf(`{"cmd":%q}`, backtickPayload)
+	stepOut := subshellPayload
+
+	trickyPayload := `a'b"c\d$GREETING`
+
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("WEBHOOK_PAYLOAD", backtickPayload, value.EnvSourceDAGEnv).
+		WithEntry("SUBSHELL_PAYLOAD", subshellPayload, value.EnvSourceDAGEnv).
+		WithEntry("DATA", dataJSON, value.EnvSourceDAGEnv).
+		WithEntry("TRICKY", trickyPayload, value.EnvSourceDAGEnv).
+		WithEntry("GREETING", "hello", value.EnvSourceDAGEnv)
+
+	resolver := value.NewResolver(
+		value.StaticScope{
+			Params: value.Values{"greeting": "hi", "payload": subshellPayload},
+		},
+		value.RuntimeScope{
+			Params: value.Values{"greeting": "hi", "payload": subshellPayload},
+			Env:    scope,
+			Steps: map[string]value.StepInfo{
+				"step1": {Stdout: stepOut},
+			},
+		},
+	)
+
+	cases := []struct {
+		name  string
+		raw   string
+		field value.Field
+		want  string
+	}{
+		{
+			name:  "condition eval unbraced backtick payload",
+			raw:   "$WEBHOOK_PAYLOAD",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "condition eval braced subshell payload",
+			raw:   "${SUBSHELL_PAYLOAD}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "dynamic param eval unbraced and braced payloads",
+			raw:   "$WEBHOOK_PAYLOAD:${WEBHOOK_PAYLOAD}",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload + ":" + backtickPayload,
+		},
+		{
+			name:  "quoted reference payload in eval",
+			raw:   `{"body":"${WEBHOOK_PAYLOAD}"}`,
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  fmt.Sprintf(`{"body":%q}`, backtickPayload),
+		},
+		{
+			name:  "json path reference in eval",
+			raw:   "${DATA.cmd} $DATA.cmd",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload + " " + backtickPayload,
+		},
+		{
+			name:  "step stdout reference in eval",
+			raw:   "${step1.stdout}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command runs while expanded payload stays data",
+			raw:   "`printf ok` $WEBHOOK_PAYLOAD ${params.greeting}",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  "ok " + backtickPayload + " hi",
+		},
+		{
+			name:  "authored command still receives safe variable value",
+			raw:   "`printf '%s' $GREETING`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  "hello",
+		},
+		{
+			name:  "backtick command with double-quoted backtick payload stays data",
+			raw:   "`printf '%s' \"$WEBHOOK_PAYLOAD\"`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "backtick command with double-quoted subshell payload prevents second-order eval",
+			raw:   "`printf '%s' \"$SUBSHELL_PAYLOAD\"`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "subshell command with double-quoted subshell payload stays data",
+			raw:   `$(printf '%s' "$SUBSHELL_PAYLOAD")`,
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "subshell command with double-quoted backtick payload stays data",
+			raw:   `$(printf '%s' "$WEBHOOK_PAYLOAD")`,
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "backtick command with braced quoted variable stays data",
+			raw:   "`printf '%s' \"${WEBHOOK_PAYLOAD}\"`",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "subshell command with braced quoted variable stays data",
+			raw:   `$(printf '%s' "${SUBSHELL_PAYLOAD}")`,
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command with unquoted variable payload stays data",
+			raw:   "`printf '%s' $WEBHOOK_PAYLOAD`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "authored command with json path payload stays data",
+			raw:   "$(printf '%s' ${DATA.cmd})",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  backtickPayload,
+		},
+		{
+			name:  "authored command with step stdout payload stays data",
+			raw:   "`printf '%s' ${step1.stdout}`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  subshellPayload,
+		},
+		{
+			name:  "authored command with strict param payload stays data",
+			raw:   "`printf '%s' \"${params.payload}\"`|$(printf '%s' ${params.payload})",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  subshellPayload + "|" + subshellPayload,
+		},
+		{
+			name:  "authored command keeps single-quoted json body valid",
+			raw:   "`printf '%s' '{\"body\":\"${WEBHOOK_PAYLOAD}\"}'`",
+			field: value.ConditionEvalField("steps[0].preconditions[0].eval"),
+			want:  fmt.Sprintf(`{"body":%q}`, backtickPayload),
+		},
+		{
+			name:  "authored command preserves tricky quotes and literal dollar bytes",
+			raw:   "`printf '%s' \"$TRICKY\"`|$(printf '%s' $TRICKY)",
+			field: value.DynamicParamEvalField("params[0].eval"),
+			want:  trickyPayload + "|" + trickyPayload,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolver.String(context.Background(), tc.raw, tc.field)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	assert.NoFileExists(t, backtickMarker)
+	assert.NoFileExists(t, subshellMarker)
+}
+
+// A value inserted into a here-document body must not end the body early,
+// since the lines after it would then run as commands. A quoted reference in
+// the body keeps its JSON quoting and stays data.
+func TestDynamicEvalHereDocValue(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	marker := filepath.Join(t.TempDir(), "heredoc.marker")
+	touch := fmt.Sprintf("touch %q", marker)
+	multiLine := "{\n  \"body\": \"`printf hi` $(printf hi)\"\n}"
+	quoted := fmt.Sprintf(`he said "hi" $(%s) `+"`%s`", touch, touch)
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("ENDS_BODY", "x\nEOF\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
+		WithEntry("ENDS_TAB_BODY", "x\n\tEOF\n"+touch+"\ncat <<-EOF", value.EnvSourceDAGEnv).
+		WithEntry("HEAD", "x\nEO", value.EnvSourceDAGEnv).
+		WithEntry("TAIL", "F\n"+touch+"\ncat <<EOF", value.EnvSourceDAGEnv).
+		WithEntry("MULTI_LINE", multiLine, value.EnvSourceDAGEnv).
+		WithEntry("QUOTED", quoted, value.EnvSourceDAGEnv)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	cases := []struct {
+		name string
+		raw  string
+		want string // empty when evaluation must fail
+	}{
+		{name: "unquoted delimiter", raw: "`cat <<EOF\n$ENDS_BODY\nEOF\n`"},
+		{name: "quoted delimiter", raw: "`cat <<'EOF'\n$ENDS_BODY\nEOF\n`"},
+		{name: "tab-stripped delimiter", raw: "`cat <<-EOF\n$ENDS_TAB_BODY\nEOF\n`"},
+		{name: "adjacent values", raw: "`cat <<EOF\n$HEAD$TAIL\nEOF\n`"},
+		{name: "multi-line data", raw: "`cat <<EOF\n$MULTI_LINE\nEOF\n`", want: multiLine},
+		{name: "quoted multi-line data", raw: "`cat <<'EOF'\n$MULTI_LINE\nEOF\n`", want: multiLine},
+		{name: "quoted reference", raw: "`cat <<EOF\n{\"body\": \"${QUOTED}\"}\nEOF\n`", want: fmt.Sprintf(`{"body": %q}`, quoted)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolver.String(context.Background(), tc.raw, value.ConditionEvalField("preconditions[0].eval"))
+			if tc.want == "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			}
+			assert.NoFileExists(t, marker)
+		})
+	}
+}
+
+// Shells run $(...) inside arithmetic even when it is single-quoted, so a
+// value in $(( )) or (( )) must be a plain number.
+func TestDynamicEvalArithmeticValue(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	cases := []struct {
+		name string
+		raw  string
+		want string // empty when evaluation must fail
+	}{
+		{name: "number", raw: "`echo $(( $COUNT + 1 ))`", want: "4"},
+		{name: "payload in expansion", raw: "`echo $(( $PAYLOAD + 1 ))`"},
+		{name: "payload in command", raw: "`(( $PAYLOAD > 2 )) && echo big`"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := filepath.Join(t.TempDir(), "arithmetic.marker")
+			scope := value.NewEnvScope(nil, false).
+				WithEntry("COUNT", "3", value.EnvSourceDAGEnv).
+				WithEntry("PAYLOAD", fmt.Sprintf("$(touch %q)1", marker), value.EnvSourceDAGEnv)
+			resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+			got, err := resolver.String(context.Background(), tc.raw, value.DynamicParamEvalField("params[0].eval"))
+			if tc.want == "" {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			}
+			assert.NoFileExists(t, marker)
+		})
+	}
 }

@@ -53,8 +53,14 @@ var exitProjectHelp = os.Exit
 // unknownProjectCommand prints and returns the error of a command that does
 // not exist.
 func unknownProjectCommand(cmd *cobra.Command) error {
+	return unknownCommand(cmd, projectCommandName)
+}
+
+// unknownCommand prints and returns the error of the command group name,
+// which does not exist while projects are off.
+func unknownCommand(cmd *cobra.Command, name string) error {
 	root := cmd.Root()
-	err := fmt.Errorf("unknown command %q for %q", projectCommandName, root.Name())
+	err := fmt.Errorf("unknown command %q for %q", name, root.Name())
 	cmd.SilenceErrors = true
 	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
 	cmd.PrintErrf("Run '%v --help' for usage.\n", root.CommandPath())

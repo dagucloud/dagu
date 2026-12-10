@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,7 +25,7 @@ func TestMigrationGate(t *testing.T) {
 		[]GateEndpoint{
 			{Addr: "127.0.0.1:0", HealthPath: "/api/v1/health"},
 			// An endpoint may open its own listener, as the local socket does.
-			{Listen: func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }, HealthPath: "/api/v1/health"},
+			{Listen: func() (net.Listener, error) { return net.Listen("unix", filepath.Join(t.TempDir(), "s.sock")) }, HealthPath: "/api/v1/health"},
 			{Listen: func() (net.Listener, error) { return nil, unavailable }, Optional: true},
 		},
 		func() any { return map[string]any{"phase": "moving", "moved": 3} },
@@ -44,29 +45,32 @@ func TestMigrationGate(t *testing.T) {
 		assert.ErrorIs(t, err, unavailable)
 	})
 
+	// Health tells the progress on every endpoint, and the process and its
+	// admission only on the Unix socket, since TCP may face a network.
 	t.Run("HealthReportsProgress", func(t *testing.T) {
-		for i := range 2 {
+		progress := map[string]any{"phase": "moving", "moved": float64(3)}
+		for i, want := range []map[string]any{
+			{"status": "migrating", "migration": progress},
+			{
+				"status": "migrating", "migration": progress,
+				"instanceId": "instance-1", "profileId": "profile-1",
+				"admission": "closed", "admissionReason": gateRefusal,
+			},
+		} {
 			addr, err := gate.Listening(i)
 			require.NoError(t, err)
-			resp, err := http.Get("http://" + addr.String() + "/api/v1/health")
+			client := &http.Client{Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return (&net.Dialer{}).DialContext(ctx, addr.Network(), addr.String())
+				},
+			}}
+			resp, err := client.Get("http://gate/api/v1/health")
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			var body struct {
-				Status          string         `json:"status"`
-				InstanceID      string         `json:"instanceId"`
-				ProfileID       string         `json:"profileId"`
-				Admission       string         `json:"admission"`
-				AdmissionReason string         `json:"admissionReason"`
-				Migration       map[string]any `json:"migration"`
-			}
+			var body map[string]any
 			require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 			_ = resp.Body.Close()
-			assert.Equal(t, "migrating", body.Status)
-			assert.Equal(t, "instance-1", body.InstanceID)
-			assert.Equal(t, "profile-1", body.ProfileID)
-			assert.Equal(t, "closed", body.Admission)
-			assert.Equal(t, gateRefusal, body.AdmissionReason)
-			assert.Equal(t, map[string]any{"phase": "moving", "moved": float64(3)}, body.Migration)
+			assert.Equal(t, want, body, addr.Network())
 		}
 	})
 

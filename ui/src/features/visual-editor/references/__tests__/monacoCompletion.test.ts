@@ -412,6 +412,10 @@ describe('computeReferenceCompletions', () => {
       ['handler name', 'handler_on:\n  exit:\n    name: ${\n    run: a\n'],
       ['output name', 'steps:\n  - run: a\n    outputs:\n      - name: ${\n'],
       [
+        'output display',
+        'steps:\n  - run: a\n    outputs:\n      - name: a\n        display: ${\n',
+      ],
+      [
         'foreach alias',
         'steps:\n  - foreach:\n      as: ${\n      items: [a]\n',
       ],

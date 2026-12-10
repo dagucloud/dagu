@@ -701,6 +701,34 @@ func TestBoundDispatchWaitsForReplacementWithinGrace(t *testing.T) {
 	assert.Equal(t, "run-replaced", polled.Task.DagRunId)
 }
 
+// A run of another project bound to a worker that restarts without
+// projects fails, rather than waiting for a claim the worker never makes.
+func TestBoundDispatchFailsWhenWorkerLosesProjects(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	weather := dispatch.ProjectScope{ID: "weather-id"}
+	f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), Projects: true,
+	}))
+	task := boundTask("run-bound")
+	task.Project = convert.ProjectScopeToProto(weather)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	now := time.Now().Add(2 * holdWait)
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Contains(t, runStatus.Error, "without projects")
+}
+
 // A run is not failed before its task has waited the grace, however long ago
 // its worker was last seen.
 func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {

@@ -23,7 +23,7 @@ func TestActionNameRoundTrip(t *testing.T) {
 	withFields := map[string]string{
 		"a2a.get_task":        "{agent_url: https://agents.example.com/a, task_id: t}",
 		"a2a.send":            "{agent_url: https://agents.example.com/a, message: m}",
-		"agent.run":           "{provider: codex, prompt: review}",
+		"agent.run":           "{provider: claude, prompt: review}",
 		"artifact.list":       "",
 		"artifact.read":       "{path: a.txt}",
 		"artifact.write":      "{path: a.txt, content: x}",
@@ -125,11 +125,6 @@ func TestActionNameRoundTrip(t *testing.T) {
 			if !ok {
 				want = action
 			}
-			if action == "agent.run" {
-				// The action is refused at load, after its checks.
-				assert.Equal(t, want, refusedActionName(t, yaml))
-				return
-			}
 			assert.Equal(t, want, loadedActionName(t, yaml))
 		})
 	}
@@ -187,18 +182,6 @@ func TestActionNameOutsideBuiltinTable(t *testing.T) {
 			assert.Equal(t, tt.want, loadedActionName(t, tt.yaml))
 		})
 	}
-}
-
-// refusedActionName loads a DAG of one step that only the refusal of its
-// action fails, and returns the step's action name.
-func refusedActionName(t *testing.T, yaml string) string {
-	t.Helper()
-	dag, err := LoadYAML(context.Background(), []byte(yaml), WithAllowBuildErrors())
-	require.NoError(t, err)
-	require.Len(t, dag.BuildErrors, 1)
-	require.ErrorIs(t, dag.BuildErrors[0], errAgentRunRefused)
-	require.Len(t, dag.Steps, 1)
-	return ActionName(&dag.Steps[0])
 }
 
 // loadedActionName loads a DAG of one step and returns the step's action name.

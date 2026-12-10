@@ -87,6 +87,10 @@ type SubWorkflowRequest struct {
 	// TargetNodes is the parent's node list, which narrows the child's steps
 	// with nodes too (RFC 013 §Narrowing a run).
 	TargetNodes []string
+	// ConfirmRecord asks the runner to name, in RunStatus.AttemptID, the
+	// attempt whose status the run lookup reads back after a fresh run. A
+	// runner that does not check leaves AttemptID empty.
+	ConfirmRecord bool
 }
 
 // SubWorkflowRetryRequest describes a child workflow step retry.

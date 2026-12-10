@@ -23,7 +23,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { I18nProps } from '@/i18n/I18nProps';
 
 function Queues() {
-  const { ts } = useI18n();
+  const { t, ts } = useI18n();
   const appBarContext = React.useContext(AppBarContext);
   const searchState = useSearchState();
   const remoteKey = appBarContext.selectedRemoteNode || 'local';
@@ -140,6 +140,9 @@ function Queues() {
   const totalQueues =
     (data?.queues.length ?? 0) +
     countIdleServiceDAGQueues(data?.queues ?? [], serviceDAGs);
+  const hiddenTotal =
+    (data?.summary.totalHiddenRunning ?? 0) +
+    (data?.summary.totalHiddenQueued ?? 0);
   const shownQueues =
     filteredQueues.length +
     countIdleServiceDAGQueues(filteredQueues, filteredServiceDAGs);
@@ -179,6 +182,11 @@ function Queues() {
           /></I18nProps>
         </div>
         <div className="flex items-center gap-2">
+          {hiddenTotal > 0 && (
+            <span className="text-xs text-muted-foreground">
+              {t('common.runsInOtherProjects', { count: hiddenTotal })}
+            </span>
+          )}
           {data?.queues && (
             <span className="text-xs text-muted-foreground">
               {shownQueues !== totalQueues

@@ -26,6 +26,7 @@ var (
 		usage:  "Reconnect later with a code entered on another device (RFC 8628); needs a public client and a device authorization URL",
 		isBool: true,
 	}
+	refreshTokenInput = secretInput{prompt: "Refresh token", name: "refresh token", stdinFlag: connectionRefreshTokenStdinFlag}
 )
 
 func connectionImportCommand() *cobra.Command {
@@ -125,11 +126,11 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 	if app.Provider != api.ConnectionProviderNameOauth2 {
 		return fmt.Errorf("OAuth app %s is a %s app; an import takes an oauth2 app", app.Name, app.Provider)
 	}
-	token, err := c.refreshToken(ctx, req.tokenStdin)
+	token, err := c.readSecretInput(ctx, refreshTokenInput, req.tokenStdin)
 	if err != nil {
 		return err
 	}
-	imported, err := c.client.importConnection(ctx, c.workspace, req.name, api.ImportConnectionRequest{
+	imported, err := c.client.importConnection(ctx, c.owner, req.name, api.ImportConnectionRequest{
 		App:          app.Id,
 		Grant:        &req.grant,
 		Scopes:       req.scopes,
@@ -152,7 +153,11 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 		c.term.printf("Imported connection %s. The server names no account; ask for the openid scope to see it.\n", conn.Name)
 	}
 	if len(imported.Duplicates) > 0 {
-		c.term.printf("Warning: %s in this workspace hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "))
+		owner := "workspace"
+		if c.owner.project != "" {
+			owner = "project"
+		}
+		c.term.printf("Warning: %s in this %s hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "), owner)
 	}
 	c.term.printf(`Replace every oauth block that holds this refresh token with:
   connection: %s
@@ -160,25 +165,4 @@ A copy left behind refreshes on its own and stops working when its token expires
 With a provider that revokes reused tokens, the two copies can break each other.
 `, conn.Name)
 	return nil
-}
-
-// refreshToken reads the refresh token to import: from stdin with
-// --refresh-token-stdin, or without echo on a terminal, which asks for it
-// either way.
-func (c *connectionCLI) refreshToken(ctx context.Context, fromStdin bool) (string, error) {
-	switch {
-	case c.term.interactive:
-		c.term.printf("Refresh token, not shown: ")
-	case !fromStdin:
-		return "", fmt.Errorf("pass --%s with the token on stdin, or run the command on a terminal to be asked for it", connectionRefreshTokenStdinFlag.name)
-	}
-	token, err := c.term.readSecret(ctx)
-	if err != nil {
-		return "", fmt.Errorf("failed to read the refresh token: %w", err)
-	}
-	token = strings.TrimSpace(token)
-	if token == "" {
-		return "", errors.New("the refresh token is empty")
-	}
-	return token, nil
 }

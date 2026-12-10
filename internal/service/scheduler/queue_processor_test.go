@@ -724,7 +724,7 @@ func TestQueueDispatcher_DistributedDispatchHandsOffWithAdmissionToken(t *testin
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, func() {}, func() {}, nil)
 	require.True(t, dispatched)
 	assert.NotEmpty(t, dispatcher.LastRequest().AdmissionReservationToken)
 	procRepository.AssertExpectations(t)
@@ -1413,7 +1413,7 @@ func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *test
 				},
 			})
 
-			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {})
+			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil)
 
 			assert.Equal(t, tc.dispatched, dispatched)
 			assert.Equal(t, int32(map[bool]int{true: 1}[tc.dispatched]), dispatcher.callCount.Load())
@@ -1459,7 +1459,7 @@ func TestQueueProcessor_SuspendedManualQueuedRunStillDispatches(t *testing.T) {
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, func() {}, func() {}, nil)
 	require.True(t, dispatched)
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 

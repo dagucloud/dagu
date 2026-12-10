@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   useAuth,
-  useCanManageNotifications,
+  useCanChangeNotificationChannels,
   useCanWrite,
   useIsAdmin,
 } from '@/contexts/AuthContext';
@@ -19,7 +19,7 @@ import { type GettingStarted, useGettingStarted } from '../useGettingStarted';
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: vi.fn(),
-  useCanManageNotifications: vi.fn(),
+  useCanChangeNotificationChannels: vi.fn(),
   useCanWrite: vi.fn(),
   useIsAdmin: vi.fn(),
 }));
@@ -160,7 +160,7 @@ describe('useGettingStarted', () => {
     useQueryMock.mockReset();
     vi.mocked(useCanWrite).mockReturnValue(true);
     vi.mocked(useIsAdmin).mockReturnValue(true);
-    vi.mocked(useCanManageNotifications).mockReturnValue(true);
+    vi.mocked(useCanChangeNotificationChannels).mockReturnValue(true);
     // No user, so no role that may create connections.
     vi.mocked(useAuth).mockReturnValue({ user: null } as never);
   });
@@ -262,7 +262,7 @@ describe('useGettingStarted', () => {
     ['a licensed server', licensed, true],
     ['a user who cannot manage notifications', community, false],
   ])('skips channels for %s', (_, license, canManage) => {
-    vi.mocked(useCanManageNotifications).mockReturnValue(canManage);
+    vi.mocked(useCanChangeNotificationChannels).mockReturnValue(canManage);
     serve({ sample: list(examples) });
 
     const { result } = renderGettingStarted({ license });
@@ -275,7 +275,7 @@ describe('useGettingStarted', () => {
 
   it('leaves out alerts and AI apps for a user who cannot set them up', () => {
     vi.mocked(useIsAdmin).mockReturnValue(false);
-    vi.mocked(useCanManageNotifications).mockReturnValue(false);
+    vi.mocked(useCanChangeNotificationChannels).mockReturnValue(false);
     serve({ sample: list(examples) });
 
     const { result } = renderGettingStarted();

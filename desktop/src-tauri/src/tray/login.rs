@@ -1,9 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Starts the app at login, hidden in the tray, unless Settings turned that
-//! off (RFC 033 §Everyday use). The background service starts at login on
-//! its own, whatever this says.
+//! Starts the app at login, hidden in the tray, so that the tray icon shows
+//! while the background service runs Dagu (RFC 033 §Everyday use).
 //!
 //! | OS | Entry |
 //! | --- | --- |
@@ -24,12 +23,23 @@ pub(super) fn apply(enabled: bool) -> io::Result<()> {
     os::apply(&executable()?, enabled)
 }
 
-/// Returns the executable that the entry starts: the AppImage itself, not
-/// the copy it mounts, or the running executable.
-fn executable() -> io::Result<PathBuf> {
+/// Removes the login item when it starts executable, and leaves one that
+/// the other installation wrote. Debug builds leave the entry alone.
+#[cfg(target_os = "linux")]
+pub(super) fn remove_if_starts(executable: &std::path::Path) -> io::Result<()> {
+    if cfg!(debug_assertions) {
+        return Ok(());
+    }
+    os::xdg::remove_if_starts(executable)
+}
+
+/// Returns the executable that the entry starts: for an AppImage, the stable
+/// link to the active version once there is one, else the AppImage itself,
+/// not the copy it mounts; otherwise the running executable.
+pub(super) fn executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
-    if let Some(image) = std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
-        return Ok(PathBuf::from(image));
+    if let Some(launcher) = crate::service::systemd::launcher() {
+        return Ok(launcher);
     }
     std::env::current_exe()
 }
@@ -121,21 +131,27 @@ mod os {
     #[cfg(not(target_os = "macos"))]
     pub(super) mod xdg {
         use std::io;
-        use std::path::{Path, PathBuf};
+        use std::path::Path;
 
-        use crate::service::account_home;
+        use crate::service::config_home;
         use crate::tray::HIDDEN;
 
         const ENTRY: &str = "dagu-desktop.desktop";
 
         /// Writes or removes the autostart entry of the desktop.
         pub(in super::super) fn apply(executable: &Path, enabled: bool) -> io::Result<()> {
-            let config = std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|config| config.is_absolute())
-                .map_or_else(|| account_home().map(|home| home.join(".config")), Ok)?;
-            let path = config.join("autostart").join(ENTRY);
+            let path = config_home()?.join("autostart").join(ENTRY);
             super::write_or_remove(&path, &entry(executable), enabled)
+        }
+
+        /// Removes the autostart entry when it starts executable.
+        #[cfg(target_os = "linux")]
+        pub(in super::super) fn remove_if_starts(executable: &Path) -> io::Result<()> {
+            let path = config_home()?.join("autostart").join(ENTRY);
+            if std::fs::read(&path).is_ok_and(|current| current == entry(executable).as_bytes()) {
+                super::write_or_remove(&path, "", false)?;
+            }
+            Ok(())
         }
 
         /// Returns the autostart entry, which starts executable at login.

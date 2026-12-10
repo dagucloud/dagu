@@ -13,10 +13,13 @@ builds:
       - CGO_ENABLED=0
     # Signs each Windows binary in place before it is archived and checksummed,
     # and does nothing unless the release workflow configured Artifact Signing.
+    # Then writes the third-party notices of the binary beside it, with the
+    # web UI part that the release workflow wrote.
     hooks:
       post:
         - cmd: bash scripts/ci/sign-windows.sh "{{ .Path }}"
           output: true
+        - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
     goos:
       - linux
       - darwin
@@ -52,6 +55,9 @@ builds:
     binary: dagu
     env:
       - CGO_ENABLED=0
+    hooks:
+      post:
+        - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
     goos:
       - linux
     goarch:
@@ -78,8 +84,14 @@ changelog:
 archives:
   # The default tar.gz archive for every platform. The PowerShell installer,
   # the Inno Setup job, the npm packages, and the packslip attestation all
-  # download these, so their names must not change.
+  # download these, so their names must not change. Each archive carries the
+  # third-party notices of its binary.
   - id: default
+    files:
+      - LICENSE*
+      - README*
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        strip_parent: true
 
   # Scoop can only install from zip archives, so Windows builds are also
   # packaged as zip. Non-Windows targets are skipped with the "none" format
@@ -91,11 +103,16 @@ archives:
       - goos: windows
         formats:
           - zip
+    files:
+      - LICENSE*
+      - README*
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        strip_parent: true
 
-# The server package: the binary, a system unit that runs it as the dagu
-# account, and an install-owner marker that tells `dagu upgrade` to defer to
-# apt or dnf. The marker sits next to the binary, so the binary lives in
-# /usr/lib/dagu and /usr/bin/dagu links to it.
+# The server package: the binary with its third-party notices, a system unit
+# that runs it as the dagu account, and an install-owner marker that tells
+# `dagu upgrade` to defer to apt or dnf. The marker sits next to the binary,
+# so the binary lives in /usr/lib/dagu and /usr/bin/dagu links to it.
 nfpms:
   - id: dagu
     package_name: dagu
@@ -120,6 +137,10 @@ nfpms:
       - src: /usr/lib/dagu/dagu
         dst: /usr/bin/dagu
         type: symlink
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        dst: /usr/lib/dagu/THIRD-PARTY-NOTICES.txt
+        file_info:
+          mode: 0644
       - src: scripts/packaging/linux/deb/install-owner
         dst: /usr/lib/dagu/install-owner
         packager: deb
@@ -177,6 +198,9 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    install: |
+      bin.install "dagu"
+      prefix.install "THIRD-PARTY-NOTICES.txt"
     caveats: |
       Start Dagu as a background service:
         brew services start dagu
@@ -202,6 +226,9 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    install: |
+      bin.install "dagu"
+      prefix.install "THIRD-PARTY-NOTICES.txt"
     caveats: |
       Start Dagu as a background service:
         brew services start dagu

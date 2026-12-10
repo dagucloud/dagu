@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,10 +40,10 @@ func setupProjectDAGsServer(t *testing.T) (test.Server, string) {
 }
 
 // setupProjectDAGsServerWith is setupProjectDAGsServer with mutate also
-// applied to the configuration.
-func setupProjectDAGsServerWith(t *testing.T, mutate func(*config.Config)) (test.Server, string) {
+// applied to the configuration, and opts to the server.
+func setupProjectDAGsServerWith(t *testing.T, mutate func(*config.Config), opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
-	server := setupProjectsAuthServerWith(t, mutate, "payments", "infra")
+	server := setupBuiltinAuthServerWith(t, append(projectsOn(t, mutate, "payments", "infra"), opts...)...)
 	writeProjectDAG(t, server, "default", "cleanup")
 	writeProjectDAG(t, server, "payments", "etl")
 	writeProjectDAG(t, server, "infra", "etl")
@@ -330,6 +331,13 @@ func TestProjectParam_AuditNamesProject(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, infra.ID, entry.ProjectID)
 	assert.Equal(t, "infra", entry.Project)
+
+	var listed api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?action=dag_delete").WithBearerToken(token).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &listed)
+	require.Len(t, listed.Entries, 1)
+	assert.Equal(t, &infra.ID, listed.Entries[0].ProjectId)
+	assert.Equal(t, new("infra"), listed.Entries[0].Project)
 }
 
 // A run in a project takes its runtime profile from the project: a profile
@@ -408,13 +416,58 @@ func TestProjectParam_QueuedResume(t *testing.T) {
 	assert.NotNil(t, after.Nodes[0].ApprovedAt, "the approval is not saved")
 }
 
+// The run change feed lists the DAGs of the project that project names, to
+// a caller with access to it. A key with no access to the default project
+// once listed the default project's DAG names and change times.
+func TestProjectParam_RunChangesNeedProjectAccess(t *testing.T) {
+	t.Parallel()
+	server, token := setupProjectDAGsServer(t)
+	server.Client().Post("/api/v1/dags/cleanup/start", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	feed := func(token, path string) api.DAGRunChanges {
+		var changes api.DAGRunChanges
+		server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &changes)
+		return changes
+	}
+	changed := func(token, path string) []string {
+		var names []string
+		for _, change := range feed(token, path).Changes {
+			names = append(names, change.FileName)
+		}
+		return names
+	}
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(token, "/api/v1/dag-run-changes"), "cleanup")
+	}, 15*time.Second, 100*time.Millisecond)
+
+	viewer := createAPIKey(t, server, token, newProjectAPIKeyRequest("payments-viewer",
+		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	resp := projectGet(t, server, viewer.Key, "/api/v1/dag-run-changes")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Contains(t, errorMessage(t, resp), `project "default" not found`)
+
+	// A project's run events are read while a stream watches it, from the
+	// time the reader starts, when the feed's since moves before its readAt.
+	openStream(t, server, token, streamQuery("payments", "dagrunchanges:all"))
+	require.Eventually(t, func() bool {
+		changes := feed(viewer.Key, "/api/v1/dag-run-changes?project=Payments")
+		return changes.Since.Before(changes.ReadAt)
+	}, 15*time.Second, 100*time.Millisecond)
+	server.Client().Post("/api/v1/dags/etl/start?project=payments", api.ExecuteDAGJSONRequestBody{}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	require.Eventually(t, func() bool {
+		return slices.Contains(changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "etl")
+	}, 15*time.Second, 100*time.Millisecond)
+	assert.NotContains(t, changed(viewer.Key, "/api/v1/dag-run-changes?project=Payments"), "cleanup")
+}
+
 // A path that takes no project refuses one, rather than answer for
 // another project.
 func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	t.Parallel()
 	server, token := setupProjectDAGsServer(t)
 
-	resp := projectGet(t, server, token, "/api/v1/dags/etl/webhook/public?project=payments")
+	resp := projectGet(t, server, token, "/api/v1/users?project=payments")
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 
@@ -425,7 +478,7 @@ func TestProjectParam_RefusedWhereNotTaken(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "does not take the project parameter")
 }
 
-// While projects are off, project selects nothing, as on v2.
+// While projects are off, project and library select nothing, as on v2.
 func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
@@ -435,6 +488,7 @@ func TestProjectParam_IgnoredWhileProjectsOff(t *testing.T) {
 	token := getAdminToken(t, server)
 
 	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?project=missing"))
+	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
 // A project's service DAG list reads the project's own restart backoff.

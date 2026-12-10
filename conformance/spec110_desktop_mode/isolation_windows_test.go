@@ -15,10 +15,10 @@ import (
 )
 
 // TestRunIsolationUnavailable shows the desktop service that runs inside a
-// job object keeping admission closed: health reports why, a start gets
-// 503, and the API keeps serving. The harness starts each process inside a
-// job object, and hosted runners run their steps inside one, so the service
-// always does.
+// job object keeping admission closed: health on the local socket reports
+// why, a start gets 503, and the API keeps serving. The harness starts each
+// process inside a job object, and hosted runners run their steps inside
+// one, so the service always does.
 func TestRunIsolationUnavailable(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
@@ -32,7 +32,8 @@ func TestRunIsolationUnavailable(t *testing.T) {
 		Admission       string `json:"admission"`
 		AdmissionReason string `json:"admissionReason"`
 	}
-	require.Equal(t, http.StatusOK, call(t, http.MethodGet, api+"/health", nil, &health))
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	require.Equal(t, http.StatusOK, send(t, socket, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, &health))
 	assert.Equal(t, "closed", health.Admission)
 	assert.Equal(t, "Run isolation unavailable", health.AdmissionReason)
 	assert.Equal(t, http.StatusServiceUnavailable, send(t, serviceClient, http.MethodPost, api+"/dags/held/start", "", map[string]any{}, nil))

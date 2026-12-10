@@ -91,7 +91,7 @@ type readInput struct {
 	Target       string `json:"target" jsonschema:"Read target: dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, runs, run, run_logs, step_log, foreach_items, foreach_item, nodes, node, inventories, connections, connection, or reference."`
 	Name         string `json:"name,omitempty" jsonschema:"DAG name for dag, dag_spec, dag_profile, run, run_logs, and step_log targets, node name for the node target, or connection name for the connection target."`
 	DAGRunID     string `json:"dagRunId,omitempty" jsonschema:"DAG-run ID for run, run_logs, and step_log targets. The value latest is accepted where Dagu accepts it."`
-	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run and step_log targets, addressed under the root run identified by name and dagRunId."`
+	SubRunID     string `json:"subRunId,omitempty" jsonschema:"Child DAG-run ID for run, run_logs, and step_log targets, addressed under the root run identified by name and dagRunId."`
 	StepName     string `json:"stepName,omitempty" jsonschema:"Step name for the step_log, foreach_items, and foreach_item targets."`
 	Item         string `json:"item,omitempty" jsonschema:"Foreach item path for the foreach_item target, or with bodyStepName for step_log. A top-level item is its index; a nested item is the foreachParent a body step reports, a dot, and the index."`
 	BodyStepName string `json:"bodyStepName,omitempty" jsonschema:"Body step name inside a foreach item for the step_log target; requires item."`
@@ -104,6 +104,17 @@ type readInput struct {
 	Cursor       string `json:"cursor,omitempty" jsonschema:"Opaque cursor returned by wiki_search or dag_search."`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Maximum search results to return, from 1 to 50."`
 	URI          string `json:"uri,omitempty" jsonschema:"Resource URI to read directly, for example dagu://reference/authoring."`
+	Project      string `json:"project,omitempty" jsonschema:"Project to read while projects are on. Defaults to default."`
+	Library      bool   `json:"library,omitempty" jsonschema:"Read the library DAGs that run in the project, and their runs there."`
+	// space is the part of the wiki a Wiki target addresses.
+	space wikiSpace
+	// acrossProjects marks a search of every project the caller can see.
+	acrossProjects bool
+}
+
+// ref returns the project the input addresses.
+func (input readInput) ref() projectRef {
+	return projectRef{name: input.Project, library: input.Library}
 }
 
 // readToolInputSchema returns the read tool's input schema, which lists the
@@ -127,7 +138,7 @@ func readToolInputSchema(connections bool) json.RawMessage {
 			},
 			"subRunId": {
 				"type": "string",
-				"description": "Child DAG-run ID for run, step_log, foreach_items, and foreach_item targets. Reads the child run addressed under the root run identified by name and dagRunId."
+				"description": "Child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item targets. Reads the child run addressed under the root run identified by name and dagRunId."
 			},
 			"stepName": {
 				"type": "string",
@@ -209,7 +220,7 @@ type readResourcePath struct {
 }
 
 func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
-	input, readErr := parseReadToolInput(req.Params.Arguments)
+	input, readErr := parseReadToolInput(req.Params.Arguments, svc.projectsEnabled())
 	// While connections are off, their targets read as unknown, before
 	// any check of their fields.
 	target := input.Target
@@ -223,18 +234,36 @@ func (svc *Service) readTool(ctx context.Context, req *mcpsdk.CallToolRequest) (
 		return readErrorResult(readErr), nil
 	}
 
-	result, output, err := auditToolCall(ctx, svc.api, req, toolRead, readAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
+	scoped, scopeErr := svc.readScope(ctx, input)
+	result, output, err := auditToolCall(scoped, svc.api, req, toolRead, readAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
+		if scopeErr != nil {
+			return nil, nil, scopeErr
+		}
 		return svc.readToolImpl(ctx, input)
 	})
 	if err != nil {
 		readErr := classifyReadToolError(input, err)
-		if readErr.Details == nil && isDAGNotFound(err) {
-			readErr.Details = svc.didYouMeanDetails(ctx, input.Name)
+		if readErr.Details == nil && isDAGNotFound(err) && scopeErr == nil {
+			readErr.Details = svc.didYouMeanDetails(scoped, input.Name)
 		}
 		return readErrorResult(readErr), nil
 	}
 	result.StructuredContent = output
 	return result, nil
+}
+
+// readScope returns ctx addressing the project input reads while projects
+// are on. A search that names no project covers every project the caller
+// can see.
+func (svc *Service) readScope(ctx context.Context, input readInput) (context.Context, error) {
+	switch {
+	case !svc.projectsEnabled() || !readTargetTakesProject(input.Target):
+		return ctx, nil
+	case input.acrossProjects:
+		return acrossProjects(ctx), nil
+	default:
+		return svc.inProject(ctx, input.ref())
+	}
 }
 
 func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -259,7 +288,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetDAG:
 		if err = svc.requireAPI(); err == nil {
 			var raw any
-			raw, err = svc.api.GetDAGDetailsData(ctx, input.Name)
+			raw, err = svc.apiIn(ctx).GetDAGDetailsData(ctx, input.Name)
 			if err == nil {
 				data, err = normalizeDAGDetails(raw, input.Name)
 			}
@@ -275,43 +304,43 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 	case readTargetDAGProfile:
 		if err = svc.requireAPI(); err == nil {
 			var selection frontendapi.DAGProfileSelection
-			selection, err = svc.api.GetDAGProfileSelection(ctx, input.Name)
+			selection, err = svc.apiIn(ctx).GetDAGProfileSelection(ctx, input.Name)
 			if err == nil {
 				data = dagProfileData(input.Name, selection)
 			}
 		}
 	case readTargetDAGSearch:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.searchDAGs(ctx, input.Workspace, input.Search, input.Cursor, input.Limit)
+			data, err = svc.searchDAGs(ctx, input)
 		}
 	case readTargetWiki:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.listWikiPages(ctx, input.Workspace, input.Query)
+			data, err = svc.listWikiPages(ctx, input.space, input.Query)
 		}
 	case readTargetWikiPage:
 		if err = svc.requireAPI(); err == nil {
 			var page daguapi.WikiPageResponse
-			page, err = svc.getWikiPage(ctx, input.Workspace, input.Path)
+			page, err = svc.getWikiPage(ctx, input.space, input.Path)
 			if err == nil {
-				data = normalizeWikiPage(page, input.Workspace)
+				data = normalizeWikiPage(page, input.space)
 			}
 		}
 	case readTargetWikiSearch:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.searchWikiPages(ctx, input.Workspace, input.Search, input.Prefix, input.Cursor, input.Limit)
+			data, err = svc.searchWikiPages(ctx, input.space, input.Search, input.Prefix, input.Cursor, input.Limit)
 		}
 	case readTargetWorkbook:
 		// A workbook can be any file the server can read, so describing one
 		// takes the trust of DAG authoring.
 		if err = svc.requireAPI(); err == nil {
-			if err = svc.api.RequireDAGAuthoring(ctx); err == nil {
+			if err = svc.apiIn(ctx).RequireDAGAuthoring(ctx); err == nil {
 				data, err = readWorkbook(ctx, input)
 			}
 		}
 	case readTargetRuns:
 		if err = svc.requireAPI(); err == nil {
 			var raw any
-			raw, err = svc.api.GetDAGRunsListData(ctx, input.Query)
+			raw, err = svc.apiIn(ctx).GetDAGRunsListData(ctx, input.Query)
 			if err == nil {
 				data, err = normalizeRunList(raw)
 			}
@@ -320,7 +349,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		if err = svc.requireAPI(); err == nil {
 			var result frontendapi.DAGRunDetailsWithOutputs
 			addr := runAddress{name: input.Name, dagRunID: input.DAGRunID, subRunID: input.SubRunID}
-			result, err = svc.api.GetDAGRunDetailsWithOutputsData(ctx, input.Name, input.DAGRunID, input.SubRunID)
+			result, err = svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, input.DAGRunID, input.SubRunID)
 			if err == nil {
 				var run daguapi.DAGRunDetails
 				var details map[string]any
@@ -336,24 +365,28 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		}
 	case readTargetRunLogs:
 		if err = svc.requireAPI(); err == nil {
+			if input.SubRunID != "" {
+				data, err = svc.subRunLogsData(ctx, input.Name, input.DAGRunID, input.SubRunID, input.Query)
+				break
+			}
 			identifier := input.Name + "/" + input.DAGRunID
 			if input.Query != "" {
 				identifier += "?" + input.Query
 			}
-			data, err = svc.api.GetDAGRunLogsData(ctx, identifier)
+			data, err = svc.apiIn(ctx).GetDAGRunLogsData(ctx, identifier)
 		}
 	case readTargetForeachItems:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.api.GetForeachItemsDataByRef(ctx, ir.NewDAGRunRef(input.Name, input.DAGRunID), input.SubRunID, input.StepName, foreachItemsQuery(input.Query))
+			data, err = svc.apiIn(ctx).GetForeachItemsDataByRef(ctx, ir.NewDAGRunRef(input.Name, input.DAGRunID), input.SubRunID, input.StepName, foreachItemsQuery(input.Query))
 		}
 	case readTargetForeachItem:
 		if err = svc.requireAPI(); err == nil {
-			data, err = svc.api.GetForeachItemDataByRef(ctx, ir.NewDAGRunRef(input.Name, input.DAGRunID), input.SubRunID, input.StepName, input.Item)
+			data, err = svc.apiIn(ctx).GetForeachItemDataByRef(ctx, ir.NewDAGRunRef(input.Name, input.DAGRunID), input.SubRunID, input.StepName, input.Item)
 		}
 	case readTargetStepLog:
 		if err = svc.requireAPI(); err == nil {
 			if input.Item != "" {
-				data, err = svc.api.GetForeachStepLogDataByRef(
+				data, err = svc.apiIn(ctx).GetForeachStepLogDataByRef(
 					ctx,
 					ir.NewDAGRunRef(input.Name, input.DAGRunID),
 					input.SubRunID,
@@ -363,7 +396,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 					stepLogReadOptions(input.Query),
 				)
 			} else if input.SubRunID != "" {
-				data, err = svc.api.GetSubStepLogDataByRef(
+				data, err = svc.apiIn(ctx).GetSubStepLogDataByRef(
 					ctx,
 					ir.NewDAGRunRef(input.Name, input.DAGRunID),
 					input.SubRunID,
@@ -371,7 +404,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 					stepLogReadOptions(input.Query),
 				)
 			} else {
-				data, err = svc.api.GetStepLogDataByRef(
+				data, err = svc.apiIn(ctx).GetStepLogDataByRef(
 					ctx,
 					ir.NewDAGRunRef(input.Name, input.DAGRunID),
 					input.StepName,
@@ -403,13 +436,25 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 		return nil, nil, unsupportedReadTargetError(input.Target)
 	}
 	if err != nil {
+		if readTargetAddressesDAG(input.Target) {
+			err = svc.explainMissingDAG(ctx, input.Name, err)
+		}
 		return nil, nil, err
+	}
+	if !input.acrossProjects {
+		data = input.ref().scopeData(data)
 	}
 
 	output := map[string]any{
 		"target":     input.Target,
 		"data":       data,
 		"references": defaultReferenceURIs(),
+	}
+	if input.Project != "" {
+		output[fieldProject] = input.Project
+	}
+	if input.Library {
+		output[fieldLibrary] = true
 	}
 	if input.Target == readTargetStepLog || input.Target == readTargetForeachItems || input.Target == readTargetForeachItem {
 		output["name"] = input.Name
@@ -468,7 +513,9 @@ func dagProfileData(name string, selection frontendapi.DAGProfileSelection) map[
 	}
 }
 
-func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
+// parseReadToolInput parses the read tool's arguments. While projects are
+// on, it takes project and library too.
+func parseReadToolInput(raw json.RawMessage, projects bool) (readInput, *readToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -480,9 +527,11 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 
 	values := make(map[string]string, len(fields))
 	limit := 0
+	library := false
 	emptyTarget := false
 	for field, value := range fields {
-		if !isReadInputField(field) {
+		projectField := projects && (field == fieldProject || field == fieldLibrary)
+		if !isReadInputField(field) && !projectField {
 			return readInput{}, &readToolError{
 				Code:    readErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -491,6 +540,12 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 		}
 
 		if string(value) == "null" {
+			continue
+		}
+		if field == fieldLibrary {
+			if err := json.Unmarshal(value, &library); err != nil {
+				return readInput{}, invalidToolInput("Field library must be a boolean.", fieldLibrary)
+			}
 			continue
 		}
 		if field == readFieldLimit {
@@ -537,10 +592,14 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 			readFieldSearch,
 			readFieldPrefix,
 			readFieldCursor,
+			fieldProject,
 		} {
 			if values[field] != "" {
 				mixed = append(mixed, field)
 			}
+		}
+		if library {
+			mixed = append(mixed, fieldLibrary)
 		}
 		if len(mixed) > 0 {
 			readErr := &readToolError{
@@ -558,7 +617,7 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 		if limit != 0 {
 			return readInput{}, invalidToolInput("URI mode cannot be combined with target-mode fields.", readFieldLimit)
 		}
-		return parseReadResourceURI(values[readFieldURI])
+		return parseReadResourceURI(values[readFieldURI], projects)
 	}
 
 	target := canonicalReadTarget(values[readFieldTarget])
@@ -585,8 +644,10 @@ func parseReadToolInput(raw json.RawMessage) (readInput, *readToolError) {
 		Prefix:       values[readFieldPrefix],
 		Cursor:       values[readFieldCursor],
 		Limit:        limit,
+		Project:      values[fieldProject],
+		Library:      library,
 	}
-	if err := validateTargetReadInput(&input); err != nil {
+	if err := validateTargetReadInput(&input, projects); err != nil {
 		return readInput{}, err
 	}
 	return input, nil
@@ -629,7 +690,92 @@ func canonicalReadTarget(target string) string {
 	}
 }
 
-func parseReadResourceURI(rawURI string) (readInput, *readToolError) {
+// parseReadResourceURI parses a resource URI of the read tool. While
+// projects are on, the first segment of a wiki URI names a project, and a
+// DAG or run URI names its project with the project and library query
+// parameters.
+func parseReadResourceURI(rawURI string, projects bool) (readInput, *readToolError) {
+	if !projects {
+		input, readErr := parseResourceURI(rawURI)
+		if readErr == nil {
+			input.space = wikiSpace{name: input.Workspace}
+		}
+		return input, readErr
+	}
+	resource, readErr := parseReadResourcePath(rawURI)
+	if readErr != nil {
+		return readInput{}, readErr
+	}
+	switch resource.host {
+	case readTargetWiki, legacyReadTargetDocs:
+		return parseProjectWikiURI(resource)
+	case readTargetDAGs, readTargetRuns:
+		ref, rest, problem := splitProjectQuery(resource.query)
+		if problem != "" {
+			return readInput{}, invalidResourceURI(rawURI, problem)
+		}
+		base, _, _ := strings.Cut(rawURI, "?")
+		input, readErr := parseResourceURI(uriWithQuery(base, rest))
+		if readErr != nil {
+			readErr.URI = rawURI
+			return readInput{}, readErr
+		}
+		input.Project, input.Library = ref.name, ref.library
+		if readErr := validateReadProject(&input); readErr != nil {
+			readErr.Code, readErr.URI, readErr.Field = readErrorInvalidResourceURI, rawURI, ""
+			return readInput{}, readErr
+		}
+		input.URI = ref.scopeURI(input.URI)
+		return input, nil
+	default:
+		return parseResourceURI(rawURI)
+	}
+}
+
+// parseProjectWikiURI parses a wiki URI while projects are on:
+// dagu://wiki and dagu://wiki/{project} list a project's pages, the default
+// project's for the first, and dagu://wiki/{project}/{path} reads a page.
+func parseProjectWikiURI(resource readResourcePath) (readInput, *readToolError) {
+	rawURI := resource.rawURI
+	switch len(resource.segments) {
+	case 0, 1:
+		if err := validateReadQuery(readTargetWiki, resource.query, true, rawURI); err != nil {
+			return readInput{}, err
+		}
+		input := readInput{Target: readTargetWiki, Query: resource.query}
+		if len(resource.segments) == 1 {
+			input.Project = resource.segments[0]
+		}
+		input.space = wikiSpace{name: input.ref().projectName(), project: true}
+		input.URI = uriWithQuery(input.space.collectionURI(), resource.query)
+		if len(resource.segments) == 0 {
+			input.URI = uriWithQuery(readResourceWikiCollectionURI, resource.query)
+		}
+		return input, nil
+	case 2:
+		if resource.query != "" {
+			return readInput{}, invalidResourceURI(rawURI, "Wiki page resources do not support query parameters.")
+		}
+		input := readInput{
+			Target:  readTargetWikiPage,
+			Project: resource.segments[0],
+			Path:    resource.segments[1],
+		}
+		if err := validateTargetReadInput(&input, true); err != nil {
+			err.Code = readErrorInvalidResourceURI
+			err.URI = rawURI
+			err.Field = ""
+			return readInput{}, err
+		}
+		return input, nil
+	default:
+		return readInput{}, invalidResourceURI(rawURI, "Unsupported Wiki resource path.")
+	}
+}
+
+// parseResourceURI parses a resource URI as it reads while projects are
+// off.
+func parseResourceURI(rawURI string) (readInput, *readToolError) {
 	resource, readErr := parseReadResourcePath(rawURI)
 	if readErr != nil {
 		return readInput{}, readErr
@@ -713,7 +859,7 @@ func parseReadResourceURI(rawURI string) (readInput, *readToolError) {
 				Path:      resource.segments[1],
 				URI:       wikiPageURI(resource.segments[0], resource.segments[1]),
 			}
-			if err := validateTargetReadInput(&input); err != nil {
+			if err := validateTargetReadInput(&input, false); err != nil {
 				err.Code = readErrorInvalidResourceURI
 				err.URI = rawURI
 				err.Field = ""
@@ -778,6 +924,18 @@ func parseReadResourceURI(rawURI string) (readInput, *readToolError) {
 				SubRunID: resource.segments[3],
 				URI:      subRunURI(resource.segments[0], resource.segments[1], resource.segments[3]),
 			}, nil
+		case isSubRunLogsResourceSegments(resource.segments):
+			if err := validateReadQuery(readTargetRunLogs, resource.query, true, rawURI); err != nil {
+				return readInput{}, err
+			}
+			return readInput{
+				Target:   readTargetRunLogs,
+				Name:     resource.segments[0],
+				DAGRunID: resource.segments[1],
+				SubRunID: resource.segments[3],
+				Query:    resource.query,
+				URI:      uriWithQuery(subRunURI(resource.segments[0], resource.segments[1], resource.segments[3])+"/logs", resource.query),
+			}, nil
 		case isSubStepLogResourceSegments(resource.segments):
 			if err := validateReadQuery(readTargetStepLog, resource.query, true, rawURI); err != nil {
 				return readInput{}, err
@@ -830,12 +988,118 @@ func parseReadResourcePath(rawURI string) (readResourcePath, *readToolError) {
 	}, nil
 }
 
-func validateTargetReadInput(input *readInput) *readToolError {
+// readTargetTakesProject reports whether a read target addresses one
+// project's data while projects are on, as its REST path takes project.
+func readTargetTakesProject(target string) bool {
+	switch target {
+	case readTargetReferences, readTargetReference, readTargetWorkbook:
+		return false
+	default:
+		return true
+	}
+}
+
+// readTargetTakesLibrary reports whether a read target reads library DAGs
+// or their runs with library, as its REST path takes library.
+func readTargetTakesLibrary(target string) bool {
+	switch target {
+	case readTargetDAGs, readTargetDAG, readTargetDAGSpec, readTargetDAGSearch,
+		readTargetRuns, readTargetRun, readTargetRunLogs, readTargetStepLog,
+		readTargetForeachItems, readTargetForeachItem:
+		return true
+	default:
+		return false
+	}
+}
+
+// readTargetAddressesDAG reports whether a read target reads one DAG, whose
+// not-found error names the projects that have it.
+func readTargetAddressesDAG(target string) bool {
+	return target == readTargetDAG || target == readTargetDAGSpec || target == readTargetDAGProfile
+}
+
+func isWikiReadTarget(target string) bool {
+	return target == readTargetWiki || target == readTargetWikiPage || target == readTargetWikiSearch
+}
+
+// validateReadProject checks the project fields of input while projects
+// are on, and selects the wiki space and the search of every project.
+func validateReadProject(input *readInput) *readToolError {
+	refuse := func(field, message string) *readToolError {
+		return &readToolError{Code: readErrorInvalidToolInput, Message: message, Target: input.Target, Field: field}
+	}
+	if input.Project != "" && !readTargetTakesProject(input.Target) {
+		return refuse(fieldProject, projectFieldHint(fieldProject, "target "+input.Target))
+	}
+	if input.Library && !readTargetTakesLibrary(input.Target) {
+		return refuse(fieldLibrary, projectFieldHint(fieldLibrary, "target "+input.Target))
+	}
+	switch {
+	case isWikiReadTarget(input.Target):
+		if input.Workspace != "" {
+			return refuse(readFieldWorkspace, "The workspace field does not apply to Wiki targets while projects are on: name the project with project, "+
+				"and give a page of a v2 workspace by its path in the default project's Wiki, such as ops/runbook.")
+		}
+		input.space = wikiSpace{name: input.ref().projectName(), project: true}
+		if input.Target == readTargetWikiSearch && input.Project == "" {
+			input.space.name, input.acrossProjects = "", true
+		}
+	case input.Target == readTargetDAGSearch:
+		if input.Workspace != "" {
+			return refuse(readFieldWorkspace, "The workspace field does not apply to dag_search while projects are on: name the project with project, "+
+				"or omit it to search every project you can see.")
+		}
+		input.acrossProjects = input.Project == "" && !input.Library
+	case input.Target == readTargetConnections || input.Target == readTargetConnection:
+		if input.Workspace != "" {
+			return refuse(readFieldWorkspace, "The workspace field does not apply to connections while projects are on: a project owns its connections, so name it with project.")
+		}
+	}
+	return nil
+}
+
+// wikiCollectionURIOf returns the URI of the Wiki collection input lists.
+func (input readInput) wikiCollectionURIOf() string {
+	if input.space.project {
+		return input.space.collectionURI()
+	}
+	return wikiCollectionURI(input.Workspace)
+}
+
+// wikiPageURIOf returns the URI of the Wiki page at path of input's space.
+func (input readInput) wikiPageURIOf(path string) string {
+	if input.space.project {
+		return input.space.pageURI(input.space.name, path)
+	}
+	return wikiPageURI(input.Workspace, path)
+}
+
+// validateTargetReadInput checks the fields of input for its target and
+// fills in their defaults. While projects are on, it checks the project
+// fields too.
+func validateTargetReadInput(input *readInput, projects bool) *readToolError {
+	if projects {
+		if err := validateReadProject(input); err != nil {
+			return err
+		}
+	}
+	if err := validateTargetFields(input, projects); err != nil {
+		return err
+	}
+	if projects {
+		input.URI = input.ref().scopeURI(input.URI)
+	} else {
+		input.space = wikiSpace{name: input.Workspace}
+	}
+	return nil
+}
+
+func validateTargetFields(input *readInput, projects bool) *readToolError {
 	stepTarget := input.Target == readTargetStepLog || input.Target == readTargetForeachItems || input.Target == readTargetForeachItem
 	if input.StepName != "" && !stepTarget {
 		return invalidTargetField(input.Target, readFieldStepName)
 	}
-	if input.SubRunID != "" && input.Target != readTargetRun && !stepTarget {
+	if input.SubRunID != "" && input.Target != readTargetRun && input.Target != readTargetRunLogs && !stepTarget {
 		return invalidTargetField(input.Target, readFieldSubRunID)
 	}
 	if input.Item != "" && input.Target != readTargetStepLog && input.Target != readTargetForeachItem {
@@ -937,7 +1201,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" {
+		if input.Workspace == "" && !projects {
 			input.Workspace = "all"
 		}
 		if input.Search == "" {
@@ -950,7 +1214,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.DAGRunID != "" {
 			return invalidTargetField(input.Target, readFieldDAGRunID)
 		}
-		if input.Workspace == "" {
+		if input.Workspace == "" && !projects {
 			input.Workspace = "all"
 		}
 		if input.Prefix != "" {
@@ -967,7 +1231,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if err := validateReadQuery(input.Target, input.Query, false, ""); err != nil {
 			return err
 		}
-		input.URI = uriWithQuery(wikiCollectionURI(input.Workspace), input.Query)
+		input.URI = uriWithQuery(input.wikiCollectionURIOf(), input.Query)
 	case readTargetWorkbook:
 		if input.Name != "" {
 			return invalidTargetField(input.Target, readFieldName)
@@ -994,7 +1258,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" {
+		if input.Workspace == "" && !projects {
 			return missingTargetField(input.Target, readFieldWorkspace)
 		}
 		if input.Workspace == "all" {
@@ -1006,7 +1270,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if err := wiki.ValidatePageID(input.Path); err != nil {
 			return invalidTargetValue(input.Target, readFieldPath, err.Error())
 		}
-		input.URI = wikiPageURI(input.Workspace, input.Path)
+		input.URI = input.wikiPageURIOf(input.Path)
 	case readTargetWikiSearch:
 		if input.Name != "" {
 			return invalidTargetField(input.Target, readFieldName)
@@ -1017,7 +1281,7 @@ func validateTargetReadInput(input *readInput) *readToolError {
 		if input.Query != "" {
 			return invalidTargetField(input.Target, readFieldQuery)
 		}
-		if input.Workspace == "" {
+		if input.Workspace == "" && !projects {
 			input.Workspace = "all"
 		}
 		if input.Search == "" {
@@ -1059,6 +1323,9 @@ func validateTargetReadInput(input *readInput) *readToolError {
 			return err
 		}
 		input.URI = runLogsURIWithQuery(input.Name, input.DAGRunID, input.Query)
+		if input.SubRunID != "" {
+			input.URI = uriWithQuery(subRunURI(input.Name, input.DAGRunID, input.SubRunID)+"/logs", input.Query)
+		}
 	case readTargetStepLog:
 		if input.Name == "" {
 			return missingTargetField(input.Target, readFieldName)
@@ -1434,8 +1701,14 @@ func normalizeDAGList(raw any) (map[string]any, error) {
 		if dag.NextRun != nil {
 			item["nextRun"] = dag.NextRun.Format(time.RFC3339)
 		}
+		// A run keeps the name its DAG gives it, which may differ from the
+		// file's name.
+		runName := string(dag.LatestDAGRun.Name)
+		if runName == "" {
+			runName = name
+		}
 		if latest := runSummaryEntry(
-			name,
+			runName,
 			string(dag.LatestDAGRun.DagRunId),
 			dag.LatestDAGRun.Status,
 			string(dag.LatestDAGRun.StatusLabel),
@@ -1476,8 +1749,10 @@ func normalizeDAGDetails(raw any, fallbackName string) (map[string]any, error) {
 		name = dag.Name
 	}
 	out := map[string]any{
-		"name":      name,
-		"specUri":   dagSpecURI(name),
+		"name": name,
+		// A spec is read by its file's name, which the DAG's name may differ
+		// from.
+		"specUri":   dagSpecURI(fallbackName),
 		"suspended": resp.Suspended,
 	}
 	if dag != nil {
@@ -2050,6 +2325,14 @@ func classifyReadToolError(input readInput, err error) *readToolError {
 			URI:     resourceURIForReadError(input),
 		}
 	}
+	if errors.Is(err, dagrun.ErrNoStatusData) {
+		return &readToolError{
+			Code:    readErrorResourceUnavailable,
+			Message: err.Error(),
+			Target:  input.Target,
+			URI:     resourceURIForReadError(input),
+		}
+	}
 	if isReadResourceNotFound(err) {
 		return resourceNotFoundReadError(input, err.Error())
 	}
@@ -2064,7 +2347,6 @@ func classifyReadToolError(input readInput, err error) *readToolError {
 func isReadResourceNotFound(err error) bool {
 	return isDAGNotFound(err) ||
 		errors.Is(err, dagrun.ErrDAGRunIDNotFound) ||
-		errors.Is(err, dagrun.ErrNoStatusData) ||
 		looksNotFound(err)
 }
 
@@ -2092,9 +2374,9 @@ func resourceURIForReadError(input readInput) string {
 	case readTargetDAGSpec:
 		return dagSpecURI(input.Name)
 	case readTargetWiki:
-		return uriWithQuery(wikiCollectionURI(input.Workspace), input.Query)
+		return uriWithQuery(input.wikiCollectionURIOf(), input.Query)
 	case readTargetWikiPage:
-		return wikiPageURI(input.Workspace, input.Path)
+		return input.wikiPageURIOf(input.Path)
 	case readTargetRun:
 		if input.SubRunID != "" {
 			return subRunURI(input.Name, input.DAGRunID, input.SubRunID)
@@ -2261,7 +2543,9 @@ func readResourceLinks(uri string) []resourceLink {
 			}}
 		}
 		if len(resource.segments) == 2 {
-			return []resourceLink{linkForDAGSpec(resource.segments[0])}
+			link := linkForDAGSpec(resource.segments[0])
+			link.uri = resource.rawURI
+			return []resourceLink{link}
 		}
 	case readTargetWiki:
 		if len(resource.segments) <= 1 {
@@ -2274,7 +2558,9 @@ func readResourceLinks(uri string) []resourceLink {
 			}}
 		}
 		if len(resource.segments) == 2 {
-			return []resourceLink{linkForWikiPage(resource.segments[0], resource.segments[1])}
+			link := linkForWikiPage(wikiSpace{name: resource.segments[0]}, resource.segments[1])
+			link.uri = resource.rawURI
+			return []resourceLink{link}
 		}
 	case readTargetRuns:
 		if len(resource.segments) == 0 {
@@ -2307,6 +2593,15 @@ func readResourceLinks(uri string) []resourceLink {
 					name:        "sub_dag_run_step_log",
 					title:       "Sub DAG-run step log",
 					description: "Log output for this child DAG-run step.",
+					mimeType:    resourceMIMEJSON,
+				}}
+			}
+			if isSubRunLogsResourceSegments(resource.segments) {
+				return []resourceLink{{
+					uri:         resource.rawURI,
+					name:        "sub_dag_run_logs",
+					title:       "Sub DAG-run logs",
+					description: "Scheduler log of this child DAG-run.",
 					mimeType:    resourceMIMEJSON,
 				}}
 			}

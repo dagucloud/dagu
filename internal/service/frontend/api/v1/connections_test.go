@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -353,6 +354,23 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 	}
 }
 
+// The API takes no provider microsoft and no service_account client type,
+// and refuses each as it refuses any other unknown provider or client type.
+func TestCreateOAuthAppRefusesRemovedValues(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
+	token := getAdminToken(t, server)
+	post := func(change map[string]any, status int) {
+		t.Helper()
+		body := map[string]any{"name": "Google", "provider": "google", "clientId": "client-id", "clientSecret": testClientSecret, "clientType": "web"}
+		maps.Copy(body, change)
+		server.Client().Post("/api/v1/oauth-apps", body).WithBearerToken(token).ExpectStatus(status).Send(t)
+	}
+	post(nil, http.StatusCreated)
+	post(map[string]any{"provider": "microsoft"}, http.StatusBadRequest)
+	post(map[string]any{"clientType": "service_account"}, http.StatusBadRequest)
+}
+
 // A workspace that owns connections cannot be deleted or renamed, since a
 // workspace created later under its name would inherit them.
 func TestWorkspaceWithConnections(t *testing.T) {
@@ -467,6 +485,8 @@ type connectionsFixture struct {
 	tokens     *failingTokens
 	audit      *recordingAuditStore
 	dataDir    string
+	// states is the connect engine's store.
+	states *failingStates
 }
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
@@ -495,9 +515,10 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	f := &connectionsFixture{
 		store: store, workspaces: workspaces, provider: &fakeGoogle{Provider: googleProvider},
 		tokens: &failingTokens{Source: tokens}, audit: &recordingAuditStore{}, dataDir: dataDir,
+		states: &failingStates{Store: store},
 	}
 	engine, err := connect.New(connect.Config{
-		Store:     store,
+		Store:     f.states,
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
@@ -615,6 +636,21 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 		return "", 0, s.err
 	}
 	return s.Source.Token(ctx, conn, resource, minTTL)
+}
+
+// failingStates is the connection store, whose next token state write
+// fails with err once it is set.
+type failingStates struct {
+	connection.Store
+	err error
+}
+
+func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
+	if err := s.err; err != nil {
+		s.err = nil
+		return nil, err
+	}
+	return s.Store.UpdateTokenState(ctx, conn, fn)
 }
 
 // fakeGoogle is the Google provider with a consent, an identity, probes,

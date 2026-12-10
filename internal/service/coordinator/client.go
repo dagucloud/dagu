@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc"
+	grpcbackoff "google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health/grpc_health_v1"
@@ -157,6 +158,9 @@ type clientImpl struct {
 
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
+
+	// older holds the coordinators a worker with projects on polls no more.
+	older olderCoordinators
 }
 
 type pinnedStateCoordinator struct {
@@ -214,6 +218,12 @@ func (s *ownerArtifactStream) CloseAndRecv() (*coordinatorv1.StreamArtifactsResp
 // Default gRPC limit is 4 MB; we increase to 16 MB to handle large status
 // payloads that include LLM session messages from workers.
 const grpcMaxMsgSize = 16 * 1024 * 1024
+
+// reconnectMaxDelay caps the wait between attempts to reconnect to a
+// coordinator, so one back from an outage is reached within it. gRPC's
+// default cap of two minutes would spend much of the outage that distributed
+// runs survive.
+const reconnectMaxDelay = 10 * time.Second
 
 const maxPinnedStateCoordinators = 1024
 
@@ -283,6 +293,9 @@ func (cli *clientImpl) Dispatch(ctx context.Context, req dispatch.DispatchReques
 
 		members, err := cli.getCoordinatorMembers(ctx)
 		if err != nil {
+			return err
+		}
+		if members, err = cli.projectMembers(members, task.Project); err != nil {
 			return err
 		}
 
@@ -413,6 +426,7 @@ func (cli *clientImpl) prepareTaskWorkspace(ctx context.Context, task *dispatch.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target),
 		spec.WithSkills(task.Skills),
+		spec.WithQueue(task.QueueName),
 	}
 	if task.SourceWorkDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(task.SourceWorkDir))
@@ -468,11 +482,31 @@ func (cli *clientImpl) Poll(ctx context.Context, policy backoff.RetryPolicy, req
 		if err != nil {
 			return err
 		}
+		if req.Projects {
+			if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+				return errNoCoordinatorServesProjects
+			}
+		}
 
 		err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
-			resp, err := client.client.Poll(ctx, req)
+			pollCtx := ctx
+			if req.Projects {
+				// A heartbeat that finds the coordinator older ends the
+				// poll waiting on it.
+				var cancel context.CancelFunc
+				pollCtx, cancel = context.WithCancel(ctx)
+				defer cancel()
+				defer cli.older.track(member, cancel)()
+			}
+			resp, err := client.client.Poll(pollCtx, req)
 			if err != nil {
+				if ctx.Err() == nil && pollCtx.Err() != nil {
+					return fmt.Errorf("coordinator %s does not serve projects", member.ID)
+				}
 				return fmt.Errorf("failed to poll task from coordinator %s: %w", member.ID, err)
+			}
+			if req.Projects && !resp.Projects {
+				return cli.refuseOlderCoordinator(ctx, member)
 			}
 
 			if resp.Task != nil {
@@ -853,6 +887,9 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
+	// A coordinator a worker with projects on refused would answer for its
+	// project runs as for default-project ones.
+	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
 			for i, member := range candidates[:len(candidates)-1] {
@@ -883,6 +920,18 @@ func (cli *clientImpl) memberCallContext(ctx context.Context, remainingMembers i
 		return context.WithCancel(ctx)
 	}
 	return context.WithTimeout(ctx, timeout)
+}
+
+// isCoordinatorUnavailable reports whether err shows that the coordinator
+// cannot serve the call now: it did not answer, before the caller's deadline
+// either, is not serving, or answered Unavailable, which asks the caller to
+// retry.
+func isCoordinatorUnavailable(err error) bool {
+	if errors.Is(err, errCoordinatorNotServing) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	code := status.Code(err)
+	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
 func isOwnerFailoverError(err error) bool {
@@ -973,6 +1022,10 @@ func (cli *clientImpl) forgetOwnerRoute(owner, failed serviceregistry.HostInfo) 
 	}
 }
 
+// errCoordinatorNotServing reports a coordinator whose health check says it
+// does not serve, as while it shuts down.
+var errCoordinatorNotServing = errors.New("coordinator not healthy")
+
 func (cli *clientImpl) isHealthy(ctx context.Context, client *client) error {
 	// Check health
 	req := &grpc_health_v1.HealthCheckRequest{
@@ -985,7 +1038,7 @@ func (cli *clientImpl) isHealthy(ctx context.Context, client *client) error {
 	}
 
 	if resp.Status != grpc_health_v1.HealthCheckResponse_SERVING {
-		return fmt.Errorf("coordinator not healthy: %s", resp.Status)
+		return fmt.Errorf("%w: %s", errCoordinatorNotServing, resp.Status)
 	}
 
 	return nil
@@ -1315,6 +1368,8 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
+	// Only a coordinator with projects on reports it.
+	worker.DefaultProjectOnly = worker.DefaultProjectOnly || other.DefaultProjectOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.
 	certificateRow := worker.Connection == coordinatorv1.WorkerConnection_WORKER_CONNECTION_UNSPECIFIED ||
@@ -1347,12 +1402,22 @@ func (cli *clientImpl) Heartbeat(ctx context.Context, req *coordinatorv1.Heartbe
 	if err != nil {
 		return nil, heartbeatContextError(ctx, err)
 	}
+	if req.Projects {
+		if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+			return nil, errNoCoordinatorServesProjects
+		}
+	}
 
 	var resp *coordinatorv1.HeartbeatResponse
-	call := func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
+	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		callResp, callErr := client.client.Heartbeat(ctx, req)
 		if callErr != nil {
 			return fmt.Errorf("heartbeat failed: %w", callErr)
+		}
+		if req.Projects && !callResp.Projects {
+			// An older coordinator's cancellations address the default
+			// project's runs.
+			return cli.refuseOlderCoordinator(ctx, member)
 		}
 		resp = callResp
 		return nil
@@ -1424,6 +1489,10 @@ func (cli *clientImpl) ClaimAgentSessionCleanup(
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, err
+	}
+	// A refused coordinator could not take the claim's completion.
+	if members = cli.older.serving(members, time.Now()); len(members) == 0 {
+		return nil, errNoCoordinatorServesProjects
 	}
 	var resp *coordinatorv1.ClaimAgentSessionCleanupResponse
 	err = cli.attemptCall(ctx, members, func(ctx context.Context, _ serviceregistry.HostInfo, client *client) error {
@@ -1602,6 +1671,9 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return nil, err
 	}
 
@@ -1618,7 +1690,17 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 	}
 
 	var resp *coordinatorv1.GetDAGRunStatusResponse
-	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+	// answered keeps an error a coordinator answered with, so a member tried
+	// later that cannot serve the call does not hide it. A restarted
+	// coordinator answers Unavailable for a project until its stores open,
+	// so that answer is not kept.
+	var answered error
+	err = cli.attemptCall(ctx, members, func(ctx context.Context, member serviceregistry.HostInfo, client *client) (err error) {
+		defer func() {
+			if err != nil && !isCoordinatorUnavailable(err) {
+				answered = err
+			}
+		}()
 		var callErr error
 		resp, callErr = client.client.GetDAGRunStatus(ctx, req)
 		if callErr != nil {
@@ -1632,7 +1714,13 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Proje
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case err == nil:
+	case answered != nil:
+		return nil, answered
+	case isCoordinatorUnavailable(err):
+		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
+	default:
 		return nil, err
 	}
 
@@ -1657,6 +1745,9 @@ func (cli *clientImpl) GetDAG(ctx context.Context, name string) (string, error) 
 func (cli *clientImpl) getDAG(ctx context.Context, scope dispatch.ProjectScope, caller *coordinatorv1.CallerAttempt, name string) (string, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return "", err
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return "", err
 	}
 
@@ -1697,6 +1788,9 @@ func (cli *clientImpl) RequestCancel(ctx context.Context, dagName, dagRunID stri
 func (cli *clientImpl) requestCancel(ctx context.Context, scope dispatch.ProjectScope, dagName, dagRunID string, rootRef *ir.DAGRunRef) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
+		return err
+	}
+	if members, err = cli.projectMembers(members, scope); err != nil {
 		return err
 	}
 
@@ -1936,6 +2030,13 @@ func getDialOptions(config *Config) ([]grpc.DialOption, error) {
 		grpc.MaxCallRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxCallSendMsgSize(grpcMaxMsgSize),
 	))
+	reconnect := grpcbackoff.DefaultConfig
+	reconnect.MaxDelay = reconnectMaxDelay
+	opts = append(opts, grpc.WithConnectParams(grpc.ConnectParams{
+		Backoff: reconnect,
+		// gRPC's default.
+		MinConnectTimeout: 20 * time.Second,
+	}))
 	// An invite worker's certificate takes the place of the peer token, and
 	// enrollment takes none.
 	if !config.inviteWorker() && (config.Token != "" || config.TokenFile != "") {

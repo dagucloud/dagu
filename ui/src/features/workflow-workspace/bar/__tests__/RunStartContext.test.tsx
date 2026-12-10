@@ -464,6 +464,7 @@ describe('RunStartContext', () => {
         fileName: 'etl.yaml',
         dagRunId: 'new-run',
         remoteNode: 'local',
+        project: '',
       })
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

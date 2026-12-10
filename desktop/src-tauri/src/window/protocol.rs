@@ -3,7 +3,9 @@
 
 //! The custom protocol of the window. The core sends each request of a page
 //! to the server over a checked connection to the local socket, and answers
-//! the page with the whole response (RFC 033 §Desktop window).
+//! the page with the whole response (RFC 033 §Desktop window). A page loads
+//! only once the socket accepts the desktop user; until then the window
+//! shows the splash page.
 
 use std::io::{self, BufReader, Read};
 
@@ -13,7 +15,7 @@ use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
 use super::http;
 use super::os::Socket;
 use super::policy;
-use super::socket::{Locator, Unavailable};
+use super::socket::{Locator, Report, Unavailable};
 
 /// Request headers that the core does not forward: those of the page's
 /// connection, and Accept-Encoding, so that the server sends bodies as they
@@ -31,7 +33,7 @@ const DROPPED_REQUEST_HEADERS: &[&str] = &[
     "upgrade",
 ];
 /// Response headers of the connection to the socket, not of the response.
-const DROPPED_RESPONSE_HEADERS: &[&str] = &[
+pub(super) const DROPPED_RESPONSE_HEADERS: &[&str] = &[
     "connection",
     "content-length",
     "keep-alive",
@@ -55,6 +57,13 @@ const REFUSED_ROUTES: &[&str] = &[
     "/users/*/reset-password",
 ];
 const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue tokens. Open Dagu in your browser for this.";
+/// How many seconds the page that says why Dagu is not available waits
+/// before it loads its address again.
+const RETRY_SECONDS: u32 = 3;
+/// The page that the window shows while Dagu starts. It does not load its
+/// address again, as each load would be a refused request; the app loads
+/// the window again once the socket accepts the desktop user.
+const SPLASH: &str = include_str!("../../../splash/index.html");
 
 /// Answers request, a request of a page of the window.
 pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -68,6 +77,17 @@ pub(super) fn answer(locator: &Locator, request: &Request<Vec<u8>>) -> Response<
 
 /// Returns the response to request, before the policy headers.
 fn respond(locator: &Locator, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    // The web UI would show its sign-in forms, whose passwords the window
+    // refuses.
+    if wants_page(request) {
+        match locator.report() {
+            Ok(Report {
+                refused: Some(_), ..
+            }) => return html(StatusCode::SERVICE_UNAVAILABLE, SPLASH.to_owned()),
+            Ok(_) => {}
+            Err(err) => return unavailable(request, &err),
+        }
+    }
     let connection = match locator.connect() {
         Ok(connection) => connection,
         Err(err) => return unavailable(request, &err),
@@ -118,42 +138,34 @@ fn forward(socket: Socket, request: &Request<Vec<u8>>) -> io::Result<Response<Ve
 /// Reports whether a request with method for path is for a refused route
 /// of the API at api_path.
 fn is_refused(method: &Method, path: &str, api_path: &str) -> bool {
-    if method != Method::POST {
-        return false;
-    }
-    let Some(route) = path.strip_prefix(api_path.trim_end_matches('/')) else {
-        return false;
-    };
-    let route = route.strip_suffix('/').unwrap_or(route);
-    REFUSED_ROUTES.iter().any(|pattern| {
-        let mut segments = route.split('/');
-        let matched = pattern.split('/').all(|expected| {
-            segments.next().is_some_and(|segment| {
-                segment == expected || (expected == "*" && !segment.is_empty())
-            })
-        });
-        matched && segments.next().is_none()
-    })
+    method == Method::POST && policy::is_api_route(path, api_path, REFUSED_ROUTES)
 }
 
-/// Answers a request that cannot reach Dagu: a page that says why, or an
-/// API error for a request that is not for a page.
-fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec<u8>> {
-    let wants_page = request
+/// Reports whether request loads a page, rather than what a page uses.
+fn wants_page(request: &Request<Vec<u8>>) -> bool {
+    request
         .headers()
         .get(ACCEPT)
         .and_then(|accept| accept.to_str().ok())
-        .is_some_and(|accept| accept.contains("text/html"));
-    if !wants_page {
+        .is_some_and(|accept| accept.contains("text/html"))
+}
+
+/// Answers a request that cannot reach Dagu: a page that says why and
+/// loads its address again every RETRY_SECONDS until Dagu answers, or an
+/// API error for a request that is not for a page.
+fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec<u8>> {
+    if !wants_page(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
     let page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title>\
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"refresh\" content=\"{}\"><title>{}</title>\
          <style>:root{{color-scheme:light dark}}body{{font-family:-apple-system,BlinkMacSystemFont,\
          'Segoe UI',Roboto,sans-serif;margin:0;min-height:100vh;display:flex;flex-direction:column;\
          align-items:center;justify-content:center;gap:12px}}h1{{font-size:20px;margin:0}}\
          p{{margin:0;font-size:14px}}</style></head><body><h1>Dagu is not available</h1>\
          <p>{}</p><p><a href=\"/\">Try again</a></p></body></html>",
+        RETRY_SECONDS,
         super::TITLE,
         escape(&reason.0)
     );
@@ -214,6 +226,10 @@ mod tests {
     use super::*;
 
     fn echo(request: &Received) -> Vec<u8> {
+        // The socket accepts the desktop user.
+        if request.head.starts_with("GET /api/v1/auth/me ") {
+            return b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec();
+        }
         let mut body = request.head.clone().into_bytes();
         body.extend_from_slice(&request.body);
         let mut reply = format!(
@@ -224,6 +240,13 @@ mod tests {
         reply.extend_from_slice(&body);
         reply.extend_from_slice(b"\r\n0\r\n\r\n");
         reply
+    }
+
+    fn page(path: &str) -> Request<Vec<u8>> {
+        Request::get(format!("{}{path}", super::super::ORIGIN))
+            .header("Accept", "text/html,application/xhtml+xml")
+            .body(Vec::new())
+            .unwrap()
     }
 
     fn post(path: &str, body: &[u8]) -> Request<Vec<u8>> {
@@ -304,16 +327,42 @@ mod tests {
         assert_eq!(answer(&locator, &list).status(), StatusCode::CREATED);
     }
 
+    // Before the desktop user is bound, a page shows the splash, not the
+    // web UI's sign-in forms, whose passwords the window refuses.
+    #[test]
+    fn answer_shows_the_splash_before_bind() {
+        let desktop = Desktop::new(PROFILE, |request| {
+            if !request.head.starts_with("GET /api/v1/auth/me ") {
+                return echo(request);
+            }
+            let body = r#"{"message": "Authentication required"}"#;
+            format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+        });
+
+        let response = answer(&desktop.locator(), &page("/dags"));
+
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = String::from_utf8(response.body().clone()).unwrap();
+        assert!(body.contains("Starting Dagu"), "{body}");
+        assert!(
+            desktop
+                .received
+                .try_iter()
+                .all(|request| !request.head.starts_with("GET /dags ")),
+            "the page reached Dagu"
+        );
+    }
+
     #[test]
     fn answer_explains_an_unavailable_server() {
         let desktop = Desktop::new(PROFILE, echo);
         std::fs::remove_file(desktop.run().join(format!("{}.sock", &PROFILE[..16]))).unwrap();
-        let page = Request::get(format!("{}/", super::super::ORIGIN))
-            .header("Accept", "text/html,application/xhtml+xml")
-            .body(Vec::new())
-            .unwrap();
 
-        let response = answer(&desktop.locator(), &page);
+        let response = answer(&desktop.locator(), &page("/"));
 
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
         let body = String::from_utf8(response.body().clone()).unwrap();
@@ -321,6 +370,32 @@ mod tests {
         let response = answer(&desktop.locator(), &post("/api/v1/dags", b"{}"));
         let error: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
         assert_eq!(error["code"], "bad_gateway");
+    }
+
+    // The page that says Dagu is not running loads its own address again,
+    // so the window shows the UI once Dagu answers, with no click on Try
+    // again.
+    #[test]
+    fn answer_retries_an_unavailable_server() {
+        let desktop = Desktop::new(PROFILE, echo);
+        let socket = desktop.run().join(format!("{}.sock", &PROFILE[..16]));
+        let aside = socket.with_extension("aside");
+        std::fs::rename(&socket, &aside).unwrap();
+        let locator = desktop.locator();
+        let dag = page("/dags/a");
+
+        let response = answer(&locator, &dag);
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = String::from_utf8(response.body().clone()).unwrap();
+        let refresh = format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">");
+        assert!(body.contains(&refresh), "{body}");
+        // Dagu answers on its socket again: the same address shows the UI.
+        std::fs::rename(&aside, &socket).unwrap();
+        assert_eq!(answer(&locator, &dag).status(), StatusCode::CREATED);
+        // The check of the desktop user comes first.
+        let received = desktop.received.try_iter().last().unwrap();
+        assert!(received.head.starts_with("GET /dags/a "), "{received:?}");
     }
 
     #[test]

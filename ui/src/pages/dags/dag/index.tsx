@@ -13,6 +13,7 @@ import {
 } from 'react-router-dom';
 import { components } from '../../../api/v1/schema';
 import { AppBarContext } from '../../../contexts/AppBarContext';
+import { useProjects } from '../../../contexts/ProjectContext';
 import {
   useFullBleed,
   useHideBreadcrumb,
@@ -89,9 +90,12 @@ function DAGDetails() {
   const remoteNode = queryRemoteNode || appBarRemoteNode || 'local';
   const preserveRemoteNode =
     searchParams.has('remoteNode') || remoteNode !== 'local';
-  const queryWorkspace = sanitizeWorkspaceName(
-    searchParams.get('workspace') ?? ''
-  );
+  // While projects are on, a workspace label is an ordinary label: the
+  // workflow belongs to the project, and no workspace narrows the page.
+  const { enabled: projectsOn } = useProjects();
+  const queryWorkspace = projectsOn
+    ? ''
+    : sanitizeWorkspaceName(searchParams.get('workspace') ?? '');
   const appWorkspaceSelection = appBarContext.workspaceSelection;
   const workspaceSelection = useMemo(() => {
     if (queryWorkspace) {
@@ -219,8 +223,8 @@ function DAGDetails() {
     ...(dagData?.dag?.labels ?? []),
     ...(dagData?.dag?.tags ?? []),
   ];
-  const dagWorkspaceName = workspaceNameFromLabels(dagLabels);
-  const dagHasWorkspaceLabel = hasWorkspaceLabel(dagLabels);
+  const dagWorkspaceName = projectsOn ? '' : workspaceNameFromLabels(dagLabels);
+  const dagHasWorkspaceLabel = !projectsOn && hasWorkspaceLabel(dagLabels);
   // The same page in the workspace of the workflow.
   const ownWorkspaceTo = useMemo(() => {
     const query = new URLSearchParams(location.search);

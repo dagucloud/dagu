@@ -21,9 +21,10 @@ import { RefreshButton } from '@/components/ui/refresh-button';
 import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
-import { downloadFromUrl } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useStepLogSSE } from '../../../../hooks/useStepLogSSE';
 import {
@@ -170,6 +171,7 @@ function StepLogContent({
 }: ContentProps) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const config = useConfig();
   const { preferences, updatePreference } = useUserPreferences();
   const [viewMode, setViewMode] = useState<LogViewMode>('tail');
@@ -501,13 +503,14 @@ function StepLogContent({
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
+    if (project) url.searchParams.set('project', project);
     url.searchParams.set('stream', stream);
 
     const fileStem = foreach
       ? `${dagName}-${dagRunId}-${foreach.stepName}-${foreach.item}-${stepName}`
       : `${dagName}-${dagRunId}-${stepName}`;
     try {
-      await downloadFromUrl(url.toString(), `${fileStem}-${stream}.log`);
+      await downloadFile(url.toString(), `${fileStem}-${stream}.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }
@@ -519,6 +522,7 @@ function StepLogContent({
     stream,
     dagRun,
     foreach,
+    project,
     remoteNode,
   ]);
 

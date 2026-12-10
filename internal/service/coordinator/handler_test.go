@@ -449,6 +449,9 @@ func (m *mockDAGRunStore) FindSubAttempt(_ context.Context, rootRef ir.DAGRunRef
 func (m *mockDAGRunStore) RemoveOldDAGRuns(_ context.Context, _ persis.DAGRunRetentionRequest) ([]ir.DAGRunRef, error) {
 	return nil, nil
 }
+func (m *mockDAGRunStore) RemoveExpiredDAGRuns(_ context.Context, _ persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	return persis.DAGRunExpiryResult{}, nil
+}
 func (m *mockDAGRunStore) RemoveDAGRun(_ context.Context, _ persis.DAGRunRemoveRequest) error {
 	return nil
 }
@@ -4540,6 +4543,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			Status:         ir.Queued,
 			TriggerSubject: subject,
 			RetryDisabled:  true,
+			A2AContextID:   "ctx-1",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
 		})
@@ -4561,6 +4565,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.Equal(t, ir.Failed, persisted.Status)
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
+		assert.Equal(t, "ctx-1", persisted.A2AContextID)
 		assert.Equal(t, []string{"web01"}, persisted.TargetNodes, "a report from a worker without node lists")
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
 	})
@@ -7270,4 +7275,52 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+func TestDispatchDynamicQueue(t *testing.T) {
+	t.Parallel()
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	const def = "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: wait\n    run: echo ok\n"
+	setup := func(t *testing.T) (*Handler, *mockDAGRunStore, dispatch.DAGRunLeaseStore) {
+		t.Helper()
+		ctx, baseDir := t.Context(), t.TempDir()
+		hs := newTestWorkerHeartbeatStore(baseDir)
+		require.NoError(t, hs.Upsert(ctx, dispatch.WorkerHeartbeatRecord{WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli()}))
+		runs := newMockDAGRunStore()
+		ls := newTestDAGRunLeaseStore(baseDir)
+		h := NewHandler(HandlerConfig{DAGRunRepository: runs.repository, DispatchTaskStore: newTestDispatchTaskStore(baseDir), DAGRunLeaseStore: ls, WorkerHeartbeatStore: hs})
+		t.Cleanup(func() { h.Close(context.Background()) })
+		return h, runs, ls
+	}
+
+	pollAndAck := func(t *testing.T, h *Handler, ls dispatch.DAGRunLeaseStore, task *coordinatorv1.Task, wantQueue string) {
+		t.Helper()
+		ctx := t.Context()
+		_, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+		require.NoError(t, err)
+		require.NotNil(t, polled.Task)
+		assert.Equal(t, wantQueue, polled.Task.QueueName)
+		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{WorkerId: "worker-1", ClaimToken: polled.Task.ClaimToken, AttemptKey: polled.Task.AttemptKey})
+		require.NoError(t, err)
+		require.True(t, ack.Accepted)
+		lease, err := ls.Get(ctx, polled.Task.AttemptKey)
+		require.NoError(t, err)
+		assert.Equal(t, wantQueue, lease.QueueName)
+	}
+
+	h, runs, ls := setup(t)
+	prev := &ir.DAGRunStatus{Name: "dyn-dag", DAGRunID: "run-q", AttemptID: "att-q", Status: ir.Queued, ProcGroup: "bench-bench-a", ParamsList: []string{"DEVICE_ID=bench-a"}}
+	runs.addAttempt(ir.DAGRunRef{Name: "dyn-dag", ID: "run-q"}, prev).SetDAG(&ir.DAG{Name: "dyn-dag", Queue: "bench-bench-a", YamlData: []byte(def)})
+	protoPrev, err := convert.DAGRunStatusToProto(prev)
+	require.NoError(t, err)
+	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_RETRY, DagRunId: "run-q", Target: "dyn-dag", QueueName: "bench-bench-a", Definition: def, PreviousStatus: protoPrev}, "bench-bench-a")
+
+	admitted, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
+	require.NoError(t, err)
+	assert.True(t, admitted)
+
+	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-s", Target: "dyn-dag", Params: "DEVICE_ID=bench-b", Definition: def}, "bench-bench-b")
 }

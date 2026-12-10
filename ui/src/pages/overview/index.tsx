@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Tab, Tabs } from '@/components/ui/tabs';
-import { useCanWrite, useCanWriteForWorkspace } from '@/contexts/AuthContext';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanManageViews } from '@/contexts/AuthContext';
+import { workspaceRoleTarget } from '@/lib/workspaceAccess';
 import { ViewEditorDialog } from '@/features/views/ViewEditorDialog';
 import { ViewPanel } from '@/features/views/ViewPanel';
 import { PeekHost } from '@/features/peek/PeekHost';
@@ -66,7 +68,11 @@ export default function OverviewPage({
   initialTab,
 }: OverviewPageProps): React.ReactElement {
   const { views, isLoading: viewsLoading } = useViews();
-  const canWrite = useCanWrite();
+  const appBarContext = React.useContext(AppBarContext);
+  // A new view takes the selected workspace, as the editor does.
+  const canWrite = useCanManageViews(
+    workspaceRoleTarget(appBarContext.workspaceSelection)
+  );
   const [activeTab, setActiveTab] = React.useState<OverviewTab>(() =>
     getInitialTab(initialTab)
   );
@@ -92,7 +98,7 @@ export default function OverviewPage({
   const activeView = activeViewId
     ? views.find((v) => v.id === activeViewId)
     : undefined;
-  const canEditActiveView = useCanWriteForWorkspace(activeView?.workspace ?? '');
+  const canEditActiveView = useCanManageViews(activeView?.workspace ?? '');
 
   // If the active view tab references a view that no longer exists once views
   // have loaded, fall back to the default tab instead of a blank panel.

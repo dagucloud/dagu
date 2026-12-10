@@ -22,6 +22,8 @@ import (
 //	    top_p: 0.9
 //	    base_url: https://api.example.com
 //	    api_key_name: OPENAI_API_KEY
+//	  - connection: anthropic-main
+//	    name: claude-sonnet-4-6
 type ModelValue struct {
 	raw     any          // Original value for error reporting
 	isSet   bool         // Whether the field was set in YAML
@@ -31,7 +33,8 @@ type ModelValue struct {
 
 // ModelEntry represents a single model in the model array for fallback support.
 type ModelEntry struct {
-	Provider      string   // Required: LLM provider
+	Provider      string   // Required without Connection: LLM provider
+	Connection    string   // Required without Provider: model connection
 	Name          string   // Required: Model name
 	Temperature   *float64 // Optional: Override temperature (0.0-2.0)
 	MaxTokens     *int     // Optional: Override max tokens (>=1)
@@ -88,12 +91,21 @@ func (m *ModelValue) UnmarshalYAML(data []byte) error {
 func parseModelEntry(m map[string]any, index int) (ModelEntry, error) {
 	entry := ModelEntry{}
 
-	// Required: provider
+	// Required: provider, or a connection in its place. The loader checks
+	// that an entry does not have both.
+	connection, ok := m["connection"].(string)
+	if _, present := m["connection"]; present && !ok {
+		return entry, fmt.Errorf("model[%d].connection: must be a string", index)
+	}
 	provider, ok := m["provider"].(string)
-	if !ok || provider == "" {
-		return entry, fmt.Errorf("model[%d].provider: required", index)
+	if _, present := m["provider"]; present && !ok {
+		return entry, fmt.Errorf("model[%d].provider: must be a string", index)
+	}
+	if connection == "" && provider == "" {
+		return entry, fmt.Errorf("model[%d].provider: required unless the entry names a connection", index)
 	}
 	entry.Provider = provider
+	entry.Connection = connection
 
 	// Required: name
 	name, ok := m["name"].(string)

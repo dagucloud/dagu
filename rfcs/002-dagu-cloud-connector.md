@@ -628,7 +628,20 @@ projects:
   server's default project.
 - The reporter reads every project's run events and keeps a cursor for each.
   It sends Dagu Cloud one opaque `cursor` for the set, still at most 4096
-  bytes, and reports a gap when any project lost events.
+  bytes, and reports a gap when any project lost events. The `cursor` is a
+  digest of every project's cursor, so its size does not grow with the
+  number of projects.
+- The scheduled DAGs and queues of every project are read at most once a
+  minute and listed together, in protocol 2's order and limits, with a
+  count of all. A queue defined in `config.yaml` is listed once, with the
+  runs of every project.
+- A server that turns projects on starts each project at its newest event
+  and reports a gap from its last protocol 2 report. A project created later
+  is read from its oldest event.
+- A Dagu Cloud that does not speak protocol 3 refuses the report. The server
+  keeps its schedule and cursors, logs the refusal once, and its license
+  settings page shows why until Dagu Cloud accepts a report. It does not
+  fall back to protocol 2.
 
 ### What a binding enables
 
@@ -653,8 +666,9 @@ projects:
 
 ## Observability
 
-- **License settings page:** connected workspace, last report, reporting
-  state, remote access level and approvals, whether the connection for calls
+- **License settings page:** connected workspace, last report, why Dagu
+  Cloud refused the reports since then, reporting state, remote access
+  level and approvals, whether the connection for calls
   holds or why Dagu Cloud refused it, and the latest calls.
 - **Metrics:** reports sent and failed, event lag, connection state, remote
   calls by status.

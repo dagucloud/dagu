@@ -8,6 +8,7 @@ import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useSSE } from '@/hooks/useSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
+import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 
 type ConnectionAttention = components['schemas']['ConnectionAttention'];
 
@@ -40,9 +41,14 @@ export function useConnectionAttention(): ConnectionAttention {
     enabled && streamLocal,
     LOCAL_NODE
   );
+  // The project selected for another node may not exist here, so while one
+  // is selected the count is this server's default project's.
+  const query = streamLocal
+    ? { remoteNode: LOCAL_NODE }
+    : { remoteNode: LOCAL_NODE, project: DEFAULT_PROJECT_NAME };
   const { data, mutate } = useQuery(
     '/connection-attention',
-    whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
+    whenEnabled(enabled, { params: { query } }),
     sseFallbackOptions(sse, FALLBACK_INTERVAL_MS)
   );
   useSSECacheSync(sse, mutate);

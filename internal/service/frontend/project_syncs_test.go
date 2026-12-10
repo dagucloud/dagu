@@ -5,8 +5,10 @@ package frontend
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -17,10 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
 // A project's git sync pulls its own path of the repository into its DAG
@@ -167,4 +171,529 @@ func TestProjectSyncsUnknownSettings(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// A project whose saved settings conflict with git_sync's, as when git_sync
+// is turned on in config.yaml after the save, stays stopped. Its status
+// and each call to it say what conflicts and how to fix it, and git_sync
+// keeps the project's path.
+func TestProjectSyncsConflictAtStart(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.GitSync = config.GitSyncConfig{Enabled: true, Repository: testSyncRepo, Branch: "main"}
+	inWiki := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki/ops"}
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": inWiki})
+	global := gitsync.NewConfigFromGlobal(cfg.GitSync)
+	conflict := gitsync.CheckProjectSync(global, "ops", inWiki, nil)
+	require.Error(t, conflict)
+
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	require.NotNil(t, status.LastError)
+	assert.Equal(t, conflict.Error(), *status.LastError)
+	_, err = svc.Pull(t.Context())
+	requireAPIError(t, err, http.StatusConflict, conflict.Error())
+
+	excluded, err := syncs.excluded(global)
+	require.NoError(t, err)
+	assert.NotContains(t, excluded, "wiki/ops")
+
+	// Once git_sync's operation in flight ends, the next one leaves out the
+	// path of the settings that repair the conflict, and the inventory file.
+	// Only the path's files change hands: the inventory file holds no DAG.
+	barrier := &barrierGitSync{excluded: func() ([]string, error) { return syncs.excluded(global) }}
+	syncs.gitSyncService = barrier
+	require.NoError(t, replaceConfig(t.Context(), svc, gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops", InventoryPath: "hosts/ops.json",
+	}))
+	assert.Subset(t, barrier.seen, []string{"ops", "hosts/ops.json"})
+	assert.Equal(t, []string{"ops"}, barrier.released)
+
+	// A later save that keeps the path, such as one that rotates a token,
+	// hands nothing over again.
+	barrier.released = nil
+	require.NoError(t, replaceConfig(t.Context(), svc, gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops", InventoryPath: "hosts/ops.json",
+		AutoSync: gitsync.AutoSyncConfig{Enabled: true, Interval: 300},
+	}))
+	assert.Nil(t, barrier.released)
+}
+
+// Servers sharing a data directory each check a save against the settings
+// stored by the others. Overlapping settings saved at once leave the
+// project first by name running and the other stopped with the conflict.
+func TestProjectSyncsOverlapAcrossServers(t *testing.T) {
+	alpha := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	beta := &gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops/beta"}
+	cfg := &config.Config{}
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
+		"alpha": alpha, "beta": beta, "gamma": nil,
+	})
+	conflict := gitsync.CheckProjectSync(nil, "beta", beta, map[string]*gitsync.Config{"alpha": alpha})
+	require.Error(t, conflict)
+	status, err := projectSyncService{syncs: syncs, project: projects["alpha"]}.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+	_, err = projectSyncService{syncs: syncs, project: projects["beta"]}.Pull(t.Context())
+	requireAPIError(t, err, http.StatusConflict, conflict.Error())
+
+	// Another server holds the lock while it saves gamma's settings, which
+	// this one has not read. A save here waits, then checks against them.
+	lock, err := fileutil.TryLockFile(t.Context(), filepath.Join(cfg.Paths.DataDir, settingsLockFile), 0o600)
+	require.NoError(t, err)
+	saved := make(chan error, 1)
+	go func() {
+		saved <- replaceConfig(t.Context(), projectSyncService{syncs: syncs, project: projects["alpha"]}, gitsync.Config{
+			Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web/alpha",
+		})
+	}()
+	gammaSync, err := syncs.lookup(projects["gamma"])
+	require.NoError(t, err)
+	store, err := gammaSync.stores.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web",
+	}))
+	select {
+	case err := <-saved:
+		t.Fatalf("the save ended while another server held the lock: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	require.NoError(t, lock.Unlock())
+	err = <-saved
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project gamma")
+
+	// Another server creates delta and saves its settings while it holds
+	// the lock. The save waiting here holds saves, so this server cannot
+	// hear of delta before the save checks against it.
+	lock, err = fileutil.TryLockFile(t.Context(), filepath.Join(cfg.Paths.DataDir, settingsLockFile), 0o600)
+	require.NoError(t, err)
+	go func() {
+		saved <- replaceConfig(t.Context(), projectSyncService{syncs: syncs, project: projects["alpha"]}, gitsync.Config{
+			Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "infra/alpha",
+		})
+	}()
+	require.Eventually(t, func() bool {
+		if syncs.saves.TryLock() {
+			syncs.saves.Unlock()
+			return false
+		}
+		return true
+	}, 10*time.Second, 5*time.Millisecond, "the save holds saves while it waits for the lock")
+	_, err = projectregistry.New(cfg.Paths.DataDir).Create(t.Context(), project.CreateInput{Name: "delta"})
+	require.NoError(t, err)
+	delta, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), "delta")
+	require.NoError(t, err)
+	store, err = delta.GitSyncStore()
+	require.NoError(t, err)
+	require.NoError(t, store.Save(t.Context(), &gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "infra",
+	}))
+	require.NoError(t, lock.Unlock())
+	err = <-saved
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project delta")
+}
+
+// An update starts from the settings stored, not from those this server
+// read: a token that another server sharing the data directory rotated
+// since is kept when this server changes another field, and this server
+// runs the result.
+func TestProjectSyncsUpdateStored(t *testing.T) {
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops",
+		Auth: gitsync.AuthConfig{Type: gitsync.AuthTypeToken, Token: "old-token"}}
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{"ops": new(settings)})
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	running, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	store, err := running.stores.GitSyncStore()
+	require.NoError(t, err)
+	rotated := settings
+	rotated.Auth.Token = "new-token"
+	require.NoError(t, store.Save(t.Context(), &rotated))
+
+	saved, _, err := svc.UpdateConfig(t.Context(), func(cfg *gitsync.Config) error {
+		cfg.PushEnabled = true
+		return nil
+	})
+	require.NoError(t, err)
+	stored, err := store.Get(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "new-token", stored.Auth.Token)
+	assert.True(t, stored.PushEnabled)
+	assert.Equal(t, stored, saved)
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, stored, current)
+}
+
+// A project that takes over a path git_sync syncs takes its files: git_sync
+// removes its copies there before the project's first pull, which follows
+// at once, and keeps the files it never synced. A save that would lose an unpublished edit is
+// refused and names the file. A copy that cannot be removed leaves the save
+// done with a warning, and git_sync's status names it until a later pass
+// removes it. The project's pull keeps a local DAG it never tracked as a
+// conflict.
+func TestProjectSyncsHandoff(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory whose entries the test cannot remove")
+	}
+	remote := filepath.Join(t.TempDir(), "remote")
+	repo, err := git.PlainInit(remote, false)
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewSymbolicReference(
+		plumbing.HEAD, plumbing.NewBranchReferenceName("main"))))
+	wt, err := repo.Worktree()
+	require.NoError(t, err)
+	for _, file := range []string{"main.yaml", "ops/etl.yaml", "ops/report.yaml", "ops/mine.yaml", "ops/held/audit.yaml"} {
+		full := filepath.Join(remote, filepath.FromSlash(file))
+		require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o750))
+		require.NoError(t, os.WriteFile(full, []byte("steps: []\n"), 0o600))
+		_, err = wt.Add(file)
+		require.NoError(t, err)
+	}
+	_, err = wt.Commit("add DAGs", &git.CommitOptions{
+		Author: &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+
+	cfg := &config.Config{}
+	cfg.GitSync = config.GitSyncConfig{Enabled: true, Repository: remote, Branch: "main"}
+	// The project starts with its sync off, on the same repository and
+	// branch, so the save keeps the clone made below.
+	off := &gitsync.Config{Repository: remote, Branch: "main", Path: "ops"}
+	syncs, projects := startProjectSyncs(t, cfg, map[string]*gitsync.Config{"ops": off})
+	var released []string
+	syncs.onRelease = func(_ context.Context, _ project.Project, removed []string) { released = append(released, removed...) }
+	running, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	opsPaths := running.stores.Paths
+	// The test's remote is a local path, which a clone does not take as a
+	// URL, so each clone is made beforehand where the sync keeps it.
+	for _, dir := range []string{cfg.Paths.DataDir, opsPaths.StateDir} {
+		_, err := git.PlainClone(filepath.Join(dir, "gitsync", "repo"), false, &git.CloneOptions{
+			URL: remote, ReferenceName: plumbing.NewBranchReferenceName("main"), SingleBranch: true,
+		})
+		require.NoError(t, err)
+	}
+	global := gitsync.NewService(gitsync.NewConfigFromGlobal(cfg.GitSync), cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir,
+		gitsync.WithExcludedPaths(syncs.excluded))
+	syncs.gitSyncService = global
+	_, err = global.Pull(t.Context())
+	require.NoError(t, err)
+	copyOf := func(file string) string { return filepath.Join(cfg.Paths.DAGsDir, filepath.FromSlash(file)) }
+	require.FileExists(t, copyOf("ops/etl.yaml"))
+	require.NoError(t, os.WriteFile(copyOf("ops/local.yaml"), []byte("steps: [local]\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(opsPaths.DAGsDir, "mine.yaml"), []byte("steps: [mine]\n"), 0o600))
+	_, err = global.GetStatus(t.Context())
+	require.NoError(t, err)
+
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	on := *off
+	on.Enabled = true
+	// A path a pull would refuse hands nothing over.
+	absolute := on
+	absolute.Path = "/ops"
+	err = replaceConfig(t.Context(), svc, absolute)
+	var invalid *gitsync.ValidationError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "path", invalid.Field)
+	assert.FileExists(t, copyOf("ops/etl.yaml"))
+
+	require.NoError(t, os.WriteFile(copyOf("ops/report.yaml"), []byte("steps: [edited]\n"), 0o600))
+	err = replaceConfig(t.Context(), svc, on)
+	requireAPIError(t, err, http.StatusConflict,
+		`the default project has unpublished edits to files under "ops" that git_sync syncs: ops/report.yaml; publish or discard them, then save`)
+	assert.FileExists(t, copyOf("ops/etl.yaml"))
+	stored, err := syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.False(t, stored.Enabled)
+
+	require.NoError(t, os.WriteFile(copyOf("ops/report.yaml"), []byte("steps: []\n"), 0o600))
+	held := copyOf("ops/held")
+	require.NoError(t, os.Chmod(held, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(held, 0o750) })
+	_, warnings, err := svc.UpdateConfig(t.Context(), func(cfg *gitsync.Config) error {
+		cfg.Enabled = true
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"the settings are saved, but these files that git_sync synced to the default project could not be removed: " +
+		"ops/held/audit.yaml (permission denied); delete them, or retry: the next git_sync pull removes those not edited"}, warnings)
+	assert.Equal(t, []string{"ops/etl", "ops/mine", "ops/report"}, released)
+	for _, file := range []string{"ops/etl.yaml", "ops/report.yaml", "ops/mine.yaml"} {
+		assert.NoFileExists(t, copyOf(file))
+	}
+	assert.FileExists(t, copyOf("ops/local.yaml"), "a file git_sync never synced stays")
+
+	// The project pulls at once, though its settings do not pull on start.
+	require.Eventually(t, func() bool {
+		status, err := svc.GetStatus(t.Context())
+		return err == nil && status.LastSyncAt != nil
+	}, 10*time.Second, 20*time.Millisecond)
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(opsPaths.DAGsDir, "etl.yaml"))
+	require.Contains(t, status.Items, "mine")
+	assert.Equal(t, gitsync.StatusConflict, status.Items["mine"].Status)
+	mine, err := os.ReadFile(filepath.Join(opsPaths.DAGsDir, "mine.yaml")) // #nosec G304 -- the test's own file.
+	require.NoError(t, err)
+	assert.Equal(t, "steps: [mine]\n", string(mine))
+
+	// The leftover does not hold up git_sync's own pulls.
+	_, err = global.Pull(t.Context())
+	require.NoError(t, err)
+	assert.FileExists(t, copyOf("main.yaml"))
+	status, err = global.GetStatus(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, status.LastError)
+	assert.Contains(t, *status.LastError, "ops/held/audit.yaml; delete them, or retry")
+	assert.Equal(t, gitsync.SummaryError, status.Summary)
+	require.NoError(t, os.Chmod(held, 0o750))
+	status, err = global.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, status.LastError)
+	assert.NoFileExists(t, copyOf("ops/held/audit.yaml"))
+}
+
+// barrierGitSync stands for git_sync's service. A save hands it paths, or
+// reads its settings, which waits for its operation in flight;
+// barrierGitSync then records the paths an operation starting at that
+// moment would leave out.
+type barrierGitSync struct {
+	gitsync.Service
+	excluded func() ([]string, error)
+	seen     []string
+	released []string
+}
+
+func (b *barrierGitSync) GetConfig(context.Context) (*gitsync.Config, error) {
+	b.seen, _ = b.excluded()
+	return &gitsync.Config{}, nil
+}
+
+func (b *barrierGitSync) Release(_ context.Context, paths []string, commit func() error) ([]string, error) {
+	b.released = paths
+	if err := commit(); err != nil {
+		return nil, err
+	}
+	b.seen, _ = b.excluded()
+	return nil, nil
+}
+
+// A save applies a project's settings at once. A change of repository or
+// branch removes the clone and keeps the DAG files; a change of path keeps
+// the clone. Settings overlapping another project's path of the same
+// branch, or that the store refuses, change nothing.
+func TestProjectSyncsSave(t *testing.T) {
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{
+		"ops": nil,
+		"web": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "web"},
+	})
+	var saved []string
+	syncs.onSave = func(p project.Project) { saved = append(saved, p.Name) }
+	ops := projects["ops"]
+	svc := projectSyncService{syncs: syncs, project: ops}
+	_, err := svc.Pull(t.Context())
+	requireAPIError(t, err, http.StatusServiceUnavailable,
+		"git sync is off for project ops: an admin sets its repository and turns it on in the project's git sync settings")
+
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+	assert.Equal(t, testSyncRepo, status.Repository)
+	assert.Equal(t, []string{"ops"}, saved)
+
+	running, err := syncs.lookup(ops)
+	require.NoError(t, err)
+	paths := running.stores.Paths
+	clone := filepath.Join(paths.StateDir, "gitsync", "repo")
+	dagFile := filepath.Join(paths.DAGsDir, "etl.yaml")
+	require.NoError(t, os.WriteFile(dagFile, []byte("steps: []\n"), 0o600))
+	require.NoError(t, os.MkdirAll(clone, 0o750))
+	settings.Path = "ops/dags"
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
+	assert.DirExists(t, clone)
+	settings.Branch = "release"
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
+	assert.NoDirExists(t, clone)
+	assert.FileExists(t, dagFile)
+
+	err = replaceConfig(t.Context(), svc, gitsync.Config{
+		Enabled: true, Repository: "https://EXAMPLE.com/acme/dags", Branch: "main", Path: "web/ops",
+	})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project web")
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "release", current.Branch)
+	stored, err := syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "release", stored.Branch)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(clone, ".git"), 0o750))
+	err = replaceConfig(t.Context(), svc, gitsync.Config{
+		Enabled: true, Repository: "https://ci:s3cret@example.com/acme/dags.git", Branch: "main", Path: "ops/dags",
+	})
+	require.ErrorAs(t, err, &validation)
+	assert.DirExists(t, filepath.Join(clone, ".git"), "a refused save keeps the clone")
+}
+
+// A save that cannot set aside the clone of the previous branch changes
+// nothing and keeps the sync running, so the same save succeeds once the
+// clone can go. A save after the project's stores were released, as before
+// a delete removes its state directory, writes nothing.
+func TestProjectSyncsSaveFailure(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory whose entries the test cannot remove")
+	}
+	settings := gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "ops"}
+	syncs, projects := startProjectSyncs(t, &config.Config{}, map[string]*gitsync.Config{"ops": new(settings)})
+	svc := projectSyncService{syncs: syncs, project: projects["ops"]}
+	running, err := syncs.lookup(projects["ops"])
+	require.NoError(t, err)
+	clones := filepath.Join(running.stores.Paths.StateDir, "gitsync")
+	require.NoError(t, os.MkdirAll(filepath.Join(clones, "repo", ".git"), 0o750))
+	require.NoError(t, os.Chmod(clones, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(clones, 0o750) })
+
+	settings.Branch = "release"
+	err = replaceConfig(t.Context(), svc, settings)
+	require.ErrorContains(t, err, "the settings did not change")
+	current, err := svc.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", current.Branch)
+	stored, err := syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "main", stored.Branch)
+	status, err := svc.GetStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "main", status.Branch, "the sync runs with the settings it had")
+
+	require.NoError(t, os.Chmod(clones, 0o750))
+	require.NoError(t, replaceConfig(t.Context(), svc, settings))
+	assert.NoDirExists(t, filepath.Join(clones, "repo"))
+
+	running.stop()
+	settings.Path = "ops/dags"
+	err = replaceConfig(t.Context(), svc, settings)
+	requireAPIError(t, err, http.StatusServiceUnavailable,
+		"the git sync settings of project ops have not been read yet; retry in a few seconds, and see the server log if this persists")
+	stored, err = syncs.read(running.stores)
+	require.NoError(t, err)
+	assert.Equal(t, "ops", stored.Path)
+}
+
+// A change of git_sync's settings that a project's git sync would conflict
+// with is refused and leaves git_sync as it was.
+func TestProjectSyncsGitSyncUpdate(t *testing.T) {
+	cfg := &config.Config{}
+	syncs, _ := startProjectSyncs(t, cfg, map[string]*gitsync.Config{
+		"ops": {Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "wiki"},
+	})
+	global := gitsync.NewService(&gitsync.Config{}, cfg.Paths.DAGsDir, "", "", cfg.Paths.DataDir)
+	checked := checkedGitSync{Service: global, projects: syncs}
+
+	err := replaceConfig(t.Context(), checked, gitsync.Config{Enabled: true, Repository: testSyncRepo, Branch: "main"})
+	var validation *gitsync.ValidationError
+	require.ErrorAs(t, err, &validation)
+	assert.Contains(t, err.Error(), "project ops")
+	current, err := global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.False(t, current.Enabled)
+
+	require.NoError(t, replaceConfig(t.Context(), checked, gitsync.Config{
+		Enabled: true, Repository: testSyncRepo, Branch: "main", Path: "dags",
+	}))
+	current, err = global.GetConfig(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "dags", current.Path)
+}
+
+// testSyncRepo is a repository the tests never reach: their settings start
+// no pull.
+const testSyncRepo = "https://example.com/acme/dags.git"
+
+// replaceConfig saves cfg as the settings of svc, whatever they were.
+func replaceConfig(ctx context.Context, svc apiv1.SyncService, cfg gitsync.Config) error {
+	_, _, err := svc.UpdateConfig(ctx, func(current *gitsync.Config) error {
+		*current = cfg
+		return nil
+	})
+	return err
+}
+
+// startProjectSyncs runs the git syncs of an install with cfg's git_sync
+// and a project of each name in settings, which has those git sync
+// settings when not nil. It returns, with the projects by name, once every
+// project's settings are read.
+func startProjectSyncs(t *testing.T, cfg *config.Config, settings map[string]*gitsync.Config) (*projectSyncs, map[string]project.Project) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	root := t.TempDir()
+	cfg.ProjectsEnabled = true
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Paths.ProjectsDir = filepath.Join(root, "dags", "projects")
+	server := persisfile.NewServerStores(cfg)
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	_, err := registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	projects := make(map[string]project.Project, len(settings))
+	for name, saved := range settings {
+		projects[name], err = registry.Create(ctx, project.CreateInput{Name: name})
+		require.NoError(t, err)
+		paths, err := cfg.ProjectPaths(name)
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(paths.DAGsDir, 0o750))
+		if saved == nil {
+			continue
+		}
+		stores, err := persisfile.NewProjectSettings(cfg, server, name)
+		require.NoError(t, err)
+		store, err := stores.GitSyncStore()
+		require.NoError(t, err)
+		require.NoError(t, store.Save(ctx, saved))
+	}
+
+	open := func(ctx context.Context, p project.Project) (*persisfile.ProjectStores, error) {
+		return persisfile.NewProjectStores(ctx, cfg, server, p, persisfile.ProjectStoreOptions{})
+	}
+	defaults, err := open(ctx, project.Project{Name: project.DefaultName})
+	require.NoError(t, err)
+	cache := persisfile.NewProjectStoreCache(registry, defaults, open, server.ProjectReleases)
+	cacheDone := make(chan struct{})
+	go func() {
+		defer close(cacheDone)
+		cache.Run(ctx)
+	}()
+	syncs := newProjectSyncs(ctx, cfg, cache)
+	syncs.follow(nil)
+	t.Cleanup(func() {
+		syncs.stop()
+		cancel()
+		<-cacheDone
+	})
+	require.Eventually(t, func() bool {
+		syncs.mu.Lock()
+		defer syncs.mu.Unlock()
+		return syncs.known && len(syncs.running) == len(settings)
+	}, 10*time.Second, 20*time.Millisecond)
+	return syncs, projects
+}
+
+// requireAPIError requires err to be an API error with status and message.
+func requireAPIError(t *testing.T, err error, status int, message string) {
+	t.Helper()
+	var apiErr *apiv1.Error
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, status, apiErr.HTTPStatus)
+	assert.Equal(t, message, apiErr.Message)
 }

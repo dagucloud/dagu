@@ -1226,6 +1226,21 @@ func (n *Node) evaluateCommandArgs(ctx context.Context) error {
 }
 
 func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) {
+	if len(step.HarnessPromptFiles) > 0 {
+		if step.ExecutorConfig.Type != "harness" || len(step.Commands) > 0 {
+			return ir.Step{}, fmt.Errorf("with.prompt_files requires a harness step without an inline prompt")
+		}
+		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles)
+		if err != nil {
+			return ir.Step{}, err
+		}
+		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if err := validateHarnessPromptDependencies(ctx, GetEnv(ctx), field, prompt); err != nil {
+			return ir.Step{}, err
+		}
+		step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		step.HarnessPromptFiles = nil
+	}
 	// Explicit jq arguments keep filter source literal; config values resolve separately.
 	if _, hasArgs := step.ExecutorConfig.Config["args"]; step.ExecutorConfig.Type == "jq" && hasArgs {
 		return step, nil

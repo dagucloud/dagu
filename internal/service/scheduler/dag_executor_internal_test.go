@@ -5,66 +5,19 @@ package scheduler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// A run of a project other than the default one is not sent to a worker,
-// whether it starts or is dispatched from its queue: a dispatch task does
-// not carry its project. The refusal is a definition error, so a queued
-// run fails instead of waiting forever.
-func TestDAGExecutorRefusesWorkerRunsOfOtherProjects(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dispatcher := &countingDispatcher{}
-	e := NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "", withDAGExecutorProject("weather"))
-	dag := &ir.DAG{Name: "forecast", YamlData: []byte("name: forecast\n"), WorkerSelector: map[string]string{"type": "gpu"}}
-
-	for operation, run := range map[string]func() error{
-		"start": func() error {
-			return e.HandleJob(ctx, DAGEntry{DAG: dag}, dispatch.DispatchOperationStart,
-				"run-1", ir.TriggerTypeScheduler, time.Time{}, "")
-		},
-		"retry": func() error {
-			return e.ExecuteDAG(ctx, dag, dispatch.DispatchOperationRetry,
-				"run-2", &ir.DAGRunStatus{Status: ir.Queued}, ir.TriggerTypeManual, "")
-		},
-	} {
-		err := run()
-		_, ok := errors.AsType[*dispatch.DefinitionError](err)
-		assert.True(t, ok, "%s: %v", operation, err)
-		require.ErrorIs(t, err, project.ErrWorkerRun, operation)
-		assert.Contains(t, err.Error(), "project weather cannot send scheduled or queued runs to workers yet", operation)
-	}
-	assert.Zero(t, dispatcher.dispatched, "a run sent to a worker")
-}
-
-// countingDispatcher counts the runs it is asked to dispatch.
-type countingDispatcher struct {
-	dispatch.Dispatcher
-	dispatched int
-}
-
-func (d *countingDispatcher) Dispatch(context.Context, dispatch.DispatchRequest) error {
-	d.dispatched++
-	return nil
-}
 
 func TestDAGExecutorPrepareScheduledDAGUsesWorkspaceBaseConfig(t *testing.T) {
 	t.Parallel()

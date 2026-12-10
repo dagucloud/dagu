@@ -4,11 +4,14 @@
 package dag
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/fsnotify/fsnotify"
 )
@@ -18,19 +21,27 @@ type baseWatchPath struct {
 	workspace bool
 }
 
-func (er *entryReaderImpl) addInitialWatches(dirs []string) error {
+// addInitialWatches watches dirs and the base config directories. A
+// directory that cannot be watched now, as while a shared watcher is busy
+// with another project's stalled file system, leaves the reader to watch
+// it at its first refresh, which then comes at once, rather than failing
+// the reader: the scheduler of the reader's project then starts on time.
+func (er *entryReaderImpl) addInitialWatches(ctx context.Context, dirs []string) error {
 	dirs, err := er.withBaseWatchDirs(dirs)
 	if err != nil {
 		return err
 	}
+	resolved := resolveDirs(dirs)
 	for _, dir := range dirs {
 		if _, exists := er.watchedDirs[dir]; exists {
 			continue
 		}
 		if err := er.watcher.Add(dir); err != nil {
-			return fmt.Errorf("failed to watch directory %s: %w", dir, err)
+			logger.Error(ctx, "Failed to watch DAG directory; watching it at the first refresh", tag.Dir(dir), tag.Error(err))
+			er.rewatch = true
+			continue
 		}
-		er.watchedDirs[dir] = struct{}{}
+		er.watchedDirs[dir] = resolved[dir]
 	}
 	return nil
 }

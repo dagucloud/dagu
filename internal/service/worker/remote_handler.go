@@ -634,7 +634,7 @@ func (h *remoteTaskHandler) loadTaskDAG(ctx context.Context, task *coordinatorv1
 		cleanupFunc()
 		return nil, err
 	}
-	loadOpts = append(loadOpts, spec.WithParams(params))
+	loadOpts = append(loadOpts, spec.WithParams(params), spec.WithQueue(task.QueueName))
 
 	dag, err := spec.Load(ctx, tempFile, loadOpts...)
 	if err != nil {
@@ -681,7 +681,7 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		cleanupFunc()
 		return nil, err
 	}
-	loadOpts = append(loadOpts, spec.WithParams(params))
+	loadOpts = append(loadOpts, spec.WithParams(params), spec.WithQueue(task.QueueName))
 
 	dag, err := spec.Load(ctx, workspace.dagFile, loadOpts...)
 	if err != nil {
@@ -900,7 +900,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		if dagYAML == "" {
 			return nil, nil
 		}
-		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name))
+		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name), spec.DeferQueue())
 		if loadErr != nil {
 			return nil, fmt.Errorf("failed to parse DAG from remote: %w", loadErr)
 		}

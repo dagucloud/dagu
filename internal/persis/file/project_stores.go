@@ -47,6 +47,8 @@ const (
 	// are on. Beside a runs directory set apart, as v2 keeps them, they
 	// could take the name of another project's runs directory.
 	ephemeralRunsDirName = "dag-runs-ephemeral"
+	// projectWikiDirName is the wiki directory in a project's DAG directory.
+	projectWikiDirName = "wiki"
 )
 
 // ProjectStores holds the stores of one project, each opened on the
@@ -81,6 +83,9 @@ type ProjectStores struct {
 	libraryState dagrun.StateStore
 	// project is the project's stores in Library, and nil in the project's.
 	project *ProjectStores
+	// ownQueues holds the project's own queues. QueueStore adds the shared
+	// ones to them while projects are on.
+	ownQueues *store.QueueStore
 }
 
 // ProjectStoreOptions configures NewProjectStores. The caches are keyed by
@@ -128,6 +133,10 @@ func NewProjectStores(
 		calendars: server.Calendars,
 		records:   backend.Collection(persis.CollectionSchedulerState),
 		library:   cfg.Paths.AltDAGsDir,
+		// Creating a project makes its DAG directory, and only the default
+		// project's gets example DAGs. A directory gone later marks the
+		// project missing, so no repository of its DAGs makes it again.
+		unseeded: !isDefault,
 	}
 	if cfg.ProjectsEnabled {
 		dags.project, dags.owners = p.Name, server.owners
@@ -136,6 +145,9 @@ func NewProjectStores(
 	case cfg.ProjectsEnabled:
 		if dags.baseConfig, err = cfg.ProjectBaseConfig(p.Name); err != nil {
 			return nil, err
+		}
+		if !isDefault && p.MigratedFrom != "" {
+			dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
 		}
 	case isDefault:
 		dags.baseConfig = cfg.Paths.BaseConfig
@@ -164,15 +176,9 @@ func NewProjectStores(
 		dags:                     dags,
 	}
 	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
+	s.shareQueues(cfg, server, p)
 	s.projectState = s.StateStore
-	dagOpts := []DAGRepositoryOption{WithDAGFileCache(opts.DAGCache)}
-	if !isDefault {
-		// Creating a project makes its DAG directory. A directory gone
-		// later marks the project missing, so opening its stores must not
-		// make it again.
-		dagOpts = append(dagOpts, WithDAGSkipExamples(true), WithDAGSkipDirectoryCreation(true))
-	}
-	if s.DAGRepository, err = s.OpenDAGRepository(dagOpts...); err != nil {
+	if s.DAGRepository, err = s.OpenDAGRepository(WithDAGFileCache(opts.DAGCache)); err != nil {
 		return nil, fmt.Errorf("open the DAG store of project %s: %w", p.Name, err)
 	}
 	if cfg.ProjectsEnabled {
@@ -182,6 +188,39 @@ func NewProjectStores(
 	}
 	logger.Debug(ctx, "Opened project stores", tag.Name(p.Name), tag.Dir(paths.StateDir))
 	return s, nil
+}
+
+// shareQueues makes the queues defined in config.yaml, in s's queue store,
+// the server-wide ones that every project shares while projects are on. A
+// run of the default project records no project.
+func (s *ProjectStores) shareQueues(cfg *config.Config, server *ServerStores, p project.Project) {
+	if server.QueueStore == nil {
+		return
+	}
+	id := p.ID
+	if strings.EqualFold(p.Name, project.DefaultName) {
+		id = ""
+	}
+	s.QueueStore = server.QueueStore.ForProject(id, s.ownQueues, serverQueueNames(cfg))
+}
+
+// OwnQueueStore returns the project's own queues. While projects are on, it
+// leaves out the queues config.yaml defines, which every project shares.
+func (s *ProjectStores) OwnQueueStore() *store.QueueStore {
+	return s.ownQueues
+}
+
+// serverQueueNames names the queues defined in config.yaml, which every
+// project shares while projects are on.
+func serverQueueNames(cfg *config.Config) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.Queues.Config))
+	for _, q := range cfg.Queues.Config {
+		names = append(names, q.Name)
+	}
+	return names
 }
 
 // openRuns opens on paths the stores that record runs: their records and
@@ -205,7 +244,8 @@ func (s *ProjectStores) openRuns(
 	s.DAGRunRepository = newDAGRunRepository(cfg, paths, ephemeralDir, runPaths, dagRunOpts...)
 	s.ArtifactRepository = newArtifactRepository(paths.ArtifactDir, runPaths, artifactOpts...)
 	s.ProcRepository = newProcRepository(cfg, paths.ProcDir)
-	s.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.ownQueues = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
+	s.QueueStore = s.ownQueues
 	s.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 }
 
@@ -224,7 +264,7 @@ func (s *ProjectStores) openLibrary(cfg *config.Config, name string, opts Projec
 
 	library := *s
 	library.ProjectSettings = &ProjectSettings{Paths: paths, cfg: cfg, server: s.server, backend: s.backend}
-	library.openRuns(cfg, paths, newProjectBackend(paths), runPaths(cfg, paths, false),
+	library.openRuns(cfg, paths, NewProjectBackend(paths), runPaths(cfg, paths, false),
 		filepath.Join(paths.OtherStateDir, ephemeralRunsDirName), opts)
 	library.libraryState = library.StateStore
 	library.StateStore = scopedStateStore{dag: library.libraryState, rootDAG: library.libraryState, other: s.projectState}
@@ -321,6 +361,28 @@ func (s *ProjectStores) BaseConfig() (file, workspaceDir string) {
 	return s.dags.baseConfig, s.dags.workspaceBaseConfigDir
 }
 
+// BaseConfigFallback returns the base config files that apply, each over
+// the one before it, while the file of BaseConfig does not exist: v2's
+// order for a project made from a v2 workspace. It is empty for any other
+// project.
+func (s *ProjectStores) BaseConfigFallback() []string {
+	return s.dags.baseConfigFallback
+}
+
+// migratedBaseConfig returns the base config files that v2 applied to the
+// DAGs of the workspace called name: paths.base_config, then the
+// workspace's own, which a name that breaks v2's workspace name rules,
+// such as default, never had.
+func migratedBaseConfig(cfg *config.Config, name string) []string {
+	var files []string
+	for _, file := range []string{cfg.Paths.BaseConfig, workspace.BaseConfigPath(cfg.Paths.DAGsDir, name)} {
+		if file != "" {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
 // OpenDAGRepository opens another repository of the project's DAG files,
 // which also finds DAGs in the library. Options apply as they do to
 // NewDAGRepository.
@@ -328,22 +390,58 @@ func (s *ProjectStores) OpenDAGRepository(opts ...DAGRepositoryOption) (*persis.
 	return newDAGRepository(s.cfg, s.dags, opts...)
 }
 
+// LibraryDAGRepository opens a repository of the library's DAG files alone,
+// loaded with the project's base config and skills. It follows no symbolic
+// link out of the library. It fails while projects are off.
+func (s *ProjectStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
+	project := s
+	if s.project != nil {
+		project = s.project
+	}
+	if project.library == nil || s.dags.library == "" {
+		return nil, errors.New("the library is served only while projects are on")
+	}
+	src := project.dags
+	src.paths = project.library.Paths
+	src.paths.DAGsDir = s.dags.library
+	// A library DAG runs with the project's skills.
+	src.loadDir = project.dags.paths.DAGsDir
+	src.library, src.project, src.owners = "", "", nil
+	src.confined = true
+	// Renames and deletes of library DAGs move no scheduler record.
+	src.records = nil
+	return newDAGRepository(s.cfg, src,
+		WithDAGSkipExamples(true),
+		WithDAGSkipDirectoryCreation(true),
+	)
+}
+
 // CheckStart refuses an explicit start of the library DAG file at path in
 // the project when the project has a DAG of the same name, since the name
-// there addresses the project's own DAG. Any other file passes. It passes
-// everything while projects are off.
+// there addresses the project's own DAG, and a start of a file that does
+// not load until its workspace label is settled. Any other file passes. It
+// passes everything while projects are off.
 func (s *ProjectStores) CheckStart(ctx context.Context, path string) error {
 	if s.dags.owners == nil {
 		return nil
 	}
 	owner, err := s.dags.owners.Of(ctx, path)
-	if err != nil || !owner.Library {
+	if err != nil {
 		return err
+	}
+	if !owner.Library {
+		// The lookup refuses a blocked file with the error that says how
+		// to settle its label; any other error is the start's to report.
+		if _, err := s.DAGRepository.GetMetadata(ctx, path); errors.Is(err, persis.ErrDAGBlocked) {
+			return err
+		}
+		return nil
 	}
 	name := fileutil.TrimYAMLFileExtension(filepath.Base(path))
 	own, err := s.DAGRepository.GetMetadata(ctx, name)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	// A blocked file of the name still shadows the library DAG.
+	case errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGBlocked):
 		return nil
 	case err != nil:
 		return fmt.Errorf("library DAG %s cannot start in project %q: read its DAG named %s in %s: %w",
@@ -368,7 +466,7 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 		Paths:   paths,
 		cfg:     cfg,
 		server:  server,
-		backend: newProjectBackend(paths),
+		backend: NewProjectBackend(paths),
 		v2Dirs:  v2Dirs,
 	}, nil
 }
@@ -379,6 +477,30 @@ func NewProjectSettings(cfg *config.Config, server *ServerStores, name string) (
 func ProjectStorePaths(cfg *config.Config, name string) (config.ProjectPaths, error) {
 	paths, _, err := projectPaths(cfg, name)
 	return paths, err
+}
+
+// ProjectWikiDir returns the directory that holds the wiki pages of p, a
+// registered project other than the default one: wiki/ in its DAG
+// directory. For a project that migration made from a v2 workspace, it is
+// the workspace's directory under the default wiki directory until that
+// wiki/ exists, and inPlace is set.
+func ProjectWikiDir(cfg *config.Config, p project.Project) (dir string, inPlace bool, err error) {
+	paths, err := ProjectStorePaths(cfg, p.Name)
+	if err != nil {
+		return "", false, err
+	}
+	dir = filepath.Join(paths.DAGsDir, projectWikiDirName)
+	if p.MigratedFrom == "" {
+		return dir, false, nil
+	}
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && info.IsDir():
+		return dir, false, nil
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", false, fmt.Errorf("inspect %s: %w", dir, err)
+	}
+	return filepath.Join(cfg.Paths.WikiDir, p.MigratedFrom), true, nil
 }
 
 // ProjectSchedulerStateDir returns the directory of the project's scheduler

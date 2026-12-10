@@ -50,6 +50,13 @@ func TestCreate(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Power Grid", named.DisplayName)
 	require.NotEqual(t, created.ID, named.ID)
+
+	// A restore registers a project under the ID that its state records.
+	restored, err := reg.Create(ctx, project.CreateInput{ID: "a-recorded-id", Name: "intraday"})
+	require.NoError(t, err)
+	require.Equal(t, "a-recorded-id", restored.ID)
+	_, err = reg.Create(ctx, project.CreateInput{ID: "a-recorded-id", Name: "billing"})
+	require.ErrorIs(t, err, project.ErrNameTaken)
 }
 
 func TestCreateRefusesBrokenRules(t *testing.T) {

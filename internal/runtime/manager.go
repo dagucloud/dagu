@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -75,6 +76,24 @@ func WithManagerProject(name string) ManagerOption {
 	}
 }
 
+// WithManagerWikiDir sets the wiki directory of the Manager's project. Each
+// run the Manager executes gives its steps their DAG's directory there as
+// DAG_WIKI_DIR.
+func WithManagerWikiDir(dir string) ManagerOption {
+	return func(m *Manager) {
+		m.wikiDir = dir
+	}
+}
+
+// WithManagerLibrary binds the Manager to the runs of the library DAGs of
+// its project, whose control sockets are apart from those of the project's
+// own runs of the same names.
+func WithManagerLibrary() ManagerOption {
+	return func(m *Manager) {
+		m.library = true
+	}
+}
+
 // AllHistory returns a Manager whose latest-status lookups search all retained
 // runs, whatever the latest_status_today setting says.
 func (m Manager) AllHistory() Manager {
@@ -110,6 +129,12 @@ type Manager struct {
 	// project names the project whose runs the Manager handles. It is
 	// empty while projects are off.
 	project string
+	// wikiDir is the wiki directory of the project, or empty when the runs
+	// use the configured one.
+	wikiDir string
+	// library reports that the Manager handles the runs of the library DAGs
+	// of its project.
+	library bool
 	// dataDir is the data directory of the install, which keeps the control
 	// sockets of its runs apart from those of other installs on the host.
 	dataDir string
@@ -121,14 +146,25 @@ func (m Manager) Project() string {
 	return m.project
 }
 
+// WikiDir returns the wiki directory of the project whose runs the Manager
+// handles, or "" when its runs use the configured one.
+func (m Manager) WikiDir() string {
+	return m.wikiDir
+}
+
 // SocketAddr returns the address at which a run that the Manager handles
 // listens for control requests.
 func (m Manager) SocketAddr(dagRun ir.DAGRunRef) string {
+	if m.library {
+		// A project name holds no ".", so no project has this name.
+		return proc.ProjectDAGSocketAddr(m.dataDir, m.project+".library", dagRun)
+	}
 	return proc.ProjectDAGSocketAddr(m.dataDir, m.project, dagRun)
 }
 
 type processRepository interface {
 	ListAlive(ctx context.Context, groupName string) ([]ir.DAGRunRef, error)
+	ListAllAlive(ctx context.Context) (map[string][]ir.DAGRunRef, error)
 	IsRunAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef) (bool, error)
 	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
 	FreshEntriesByDAGName(ctx context.Context, groupName, dagName string) ([]proc.ProcEntry, error)
@@ -144,8 +180,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 
 	if dagRunID == "" {
 		// If DAGRunID is not specified, stop all matching DAG runs
-		// Get the list of running DAG runs for the queue proc name
-		aliveRuns, err := m.procRepository.ListAlive(ctx, dag.ProcGroup())
+		aliveRuns, err := m.aliveRunsOf(ctx, dag)
 		if err != nil {
 			return fmt.Errorf("failed to list alive DAG runs: %w", err)
 		}
@@ -158,6 +193,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 
 		// Collect all matching DAG run IDs
 		var matchingRunIDs []string
+		runDAGs := make(map[string]*ir.DAG)
 		for _, runRef := range aliveRuns {
 			// Find the attempt for this run
 			attempt, err := m.dagRunRepository.FindAttempt(ctx, runRef)
@@ -182,6 +218,7 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 			// Check if the DAG name matches
 			if runDAG.Name == dag.Name {
 				matchingRunIDs = append(matchingRunIDs, runRef.ID)
+				runDAGs[runRef.ID] = runDAG
 				logger.Info(ctx, "Found matching DAG run to stop",
 					tag.RunID(runRef.ID),
 				)
@@ -197,7 +234,8 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 		// Stop all matching DAG runs
 		var stopErrors []error
 		for _, runID := range matchingRunIDs {
-			if err := m.stopSingleDAGRun(ctx, dag, runID, ""); err != nil {
+			// The run's own DAG names the queue the run is in.
+			if err := m.stopSingleDAGRun(ctx, runDAGs[runID], runID, ""); err != nil {
 				stopErrors = append(stopErrors, fmt.Errorf("failed to stop DAG run %s: %w", runID, err))
 			}
 		}
@@ -212,6 +250,27 @@ func (m *Manager) Stop(ctx context.Context, dag *ir.DAG, dagRunID string) error 
 
 	// If dagRunID is specified, stop just that specific run
 	return m.stopSingleDAGRun(ctx, dag, dagRunID, "")
+}
+
+// aliveRunsOf returns the alive runs that may be the DAG's: those in its
+// queue, or in every queue when each run resolves its own.
+func (m *Manager) aliveRunsOf(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunRef, error) {
+	if !dag.QueuePerRun() {
+		return m.procRepository.ListAlive(ctx, dag.ProcGroup())
+	}
+	byGroup, err := m.procRepository.ListAllAlive(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var refs []ir.DAGRunRef
+	for _, group := range slices.Sorted(maps.Keys(byGroup)) {
+		for _, ref := range byGroup[group] {
+			if ref.Name == dag.Name {
+				refs = append(refs, ref)
+			}
+		}
+	}
+	return refs, nil
 }
 
 // StopAttempt stops one attempt of a DAG-run, as Stop does for the run. It
@@ -558,8 +617,8 @@ func (m *Manager) currentStatusAt(dagRunID string, addrs ...string) (*ir.DAGRunS
 // own, then those of earlier versions, which named no data directory.
 func (m *Manager) dagSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []string {
 	addrs := []string{m.SocketAddr(dagRun)}
-	// Earlier versions served the default project only.
-	if m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
+	// Earlier versions served the default project's own runs only.
+	if m.library || m.project != "" && !strings.EqualFold(m.project, project.DefaultName) {
 		return addrs
 	}
 	addrs = append(addrs, sock.LegacyAddr(dagRun.Name, dagRun.ID))
@@ -675,7 +734,7 @@ func (m *Manager) readLatestStatus(ctx context.Context, dag *ir.DAG, backfill bo
 	}
 
 	attempt, err := m.dagRunRepository.LatestAttempt(ctx, dag.Name, m.latestAttemptOptions)
-	if errors.Is(err, dagrun.ErrNoStatusData) {
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 		return ir.InitialStatus(dag), nil
 	}
 	if err != nil {

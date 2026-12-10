@@ -3,6 +3,7 @@
 
 import { useCallback } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { sanitizeWorkspaceName } from '@/lib/workspace';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
@@ -13,11 +14,12 @@ import { useWorkspaceUrl } from '../state/workspaceUrl';
  * and a sub-run of that run that the link opens on the sub-run stack.
  * A run link names the run by its DAG name, as the run links of the server
  * do, and always names its node: it opens the same run for anyone, also
- * after the file is renamed.
+ * after the file is renamed. While projects are on, it names the project.
  */
 export function useWorkflowShare(fileName: string) {
   const config = useConfig();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const [url] = useWorkspaceUrl();
 
   const scopedRemote = !!url.carry.remoteNode || remoteNode !== 'local';
@@ -30,13 +32,21 @@ export function useWorkflowShare(fileName: string) {
       const query = new URLSearchParams();
       if (scopedRemote || run) query.set('remoteNode', remoteNode);
       if (scopedWorkspace) query.set('workspace', scopedWorkspace);
+      if (project) query.set('project', project);
       if (run) query.set('run', run.dagRunId);
       if (run && subRunId) query.set('subRun', subRunId);
       const search = query.toString();
       const path = `/dags/${encodeURIComponent(run?.name ?? fileName)}`;
       return `${window.location.origin}${basePrefix}${path}${search ? `?${search}` : ''}`;
     },
-    [config.basePath, fileName, remoteNode, scopedRemote, scopedWorkspace]
+    [
+      config.basePath,
+      fileName,
+      project,
+      remoteNode,
+      scopedRemote,
+      scopedWorkspace,
+    ]
   );
   const getPageLink = useCallback(() => getRunLink(), [getRunLink]);
 

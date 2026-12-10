@@ -97,8 +97,7 @@ export function useLicenseConnect(remoteNode: string) {
         );
         if (apiError || !data) {
           throw new Error(
-            apiError?.message ||
-              ts('Could not start connecting to Dagu Console.')
+            apiError?.message || ts('Could not start connecting to Dagu Cloud.')
           );
         }
         setStatus(data);
@@ -113,7 +112,7 @@ export function useLicenseConnect(remoteNode: string) {
         setError(
           err instanceof Error
             ? err.message
-            : ts('Could not start connecting to Dagu Console.')
+            : ts('Could not start connecting to Dagu Cloud.')
         );
       } finally {
         setStarting(false);

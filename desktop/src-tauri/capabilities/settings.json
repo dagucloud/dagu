@@ -6,11 +6,12 @@
     "allow-read-settings",
     "allow-save-port",
     "allow-save-coordinator",
-    "allow-save-open-at-login",
     "allow-show-peer-token",
     "allow-show-browser-password",
     "allow-change-browser-password",
     "allow-install-cli",
-    "allow-set-up-mcp-client"
+    "allow-set-up-mcp-client",
+    "allow-remove-app",
+    "allow-show-notices"
   ]
 }

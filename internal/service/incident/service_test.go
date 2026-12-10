@@ -200,7 +200,7 @@ func TestServicePagerDutyTriggerAndResolvePayloads(t *testing.T) {
 	require.True(t, ok)
 
 	require.Len(t, requests, 2)
-	expectedDedupKey := systemDedupKey(provider.ID, failure)
+	expectedDedupKey := svc.dedupKey(provider.ID, failure)
 	assert.Equal(t, provider.PagerDuty.RoutingKey, requests[0]["routing_key"])
 	assert.Equal(t, "trigger", requests[0]["event_action"])
 	assert.Equal(t, expectedDedupKey, requests[0]["dedup_key"])
@@ -493,7 +493,7 @@ func TestServiceReopenedIncidentUsesFreshOpenedAt(t *testing.T) {
 	require.True(t, svc.FlushNotificationBatch(context.Background(), destinations[0], chatbridge.NotificationBatch{
 		Events: []chatbridge.NotificationEvent{failure},
 	}, false))
-	dedupKey := systemDedupKey(provider.ID, failure)
+	dedupKey := svc.dedupKey(provider.ID, failure)
 	state, err := store.GetState(context.Background(), provider.ID, dedupKey)
 	require.NoError(t, err)
 	firstOpenedAt := state.OpenedAt
@@ -580,7 +580,7 @@ func TestServiceSolarWindsTriggerAndResolvePayloads(t *testing.T) {
 	require.True(t, ok)
 
 	require.Len(t, requests, 2)
-	expectedDedupKey := systemDedupKey(provider.ID, failure)
+	expectedDedupKey := svc.dedupKey(provider.ID, failure)
 	assert.Equal(t, "trigger", requests[0]["status"])
 	assert.Equal(t, expectedDedupKey, requests[0]["event_id"])
 	assert.Equal(t, "Dagu daily failed", requests[0]["message"])
@@ -590,6 +590,66 @@ func TestServiceSolarWindsTriggerAndResolvePayloads(t *testing.T) {
 	assert.Equal(t, expectedDedupKey, requests[1]["event_id"])
 	assert.NotContains(t, requests[1], "message")
 	assert.NotContains(t, requests[1], "description")
+}
+
+// Run links name the run's project only while projects are on, so links
+// stay as they were while projects are off.
+func TestIncidentRunLinksProject(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		opts    []Option
+		wantURL string
+	}{
+		{
+			name:    "ProjectsOff",
+			opts:    []Option{WithProject("p-1", "ops team")},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
+		},
+		{
+			name:    "ProjectsOnWithoutProject",
+			opts:    []Option{WithProjectsEnabled(true)},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1",
+		},
+		{
+			name:    "ProjectsOn",
+			opts:    []Option{WithProjectsEnabled(true), WithProject("p-1", "ops team")},
+			wantURL: "https://dagu.example.com/dag-runs/daily/run-1?project=ops+team",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := New(nil, append([]Option{WithPublicURL("https://dagu.example.com")}, tt.opts...)...)
+			event := failedEvent("daily", "run-1")
+			assert.Equal(t, tt.wantURL, incidentCustomDetails(event, svc.runLinks())["runUrl"])
+			assert.Equal(t, tt.wantURL, renderIncidentTemplate("{{run.url}}", event, svc.runLinks()))
+		})
+	}
+}
+
+// A DAG name can repeat across projects, so while projects are on, the
+// dedup key of an incident in a project other than the default one names
+// the project's ID, which a rename keeps. The default project's keys, and
+// every key while projects are off, stay those that v2 sent.
+func TestIncidentDedupKeyProject(t *testing.T) {
+	t.Parallel()
+
+	const v2Key = "dagu:v1:44bc243c79d93e2b0c71757a91a31449"
+	key := func(opts ...Option) string {
+		event := failedEvent("daily", "run-1")
+		event.Status.Labels = []string{"workspace=ops"}
+		return New(nil, opts...).dedupKey("pd-1", event)
+	}
+
+	assert.Equal(t, v2Key, key(WithProject("p-1", "payments")))
+	assert.Equal(t, v2Key, key(WithProjectsEnabled(true), WithProject("p-0", "default")))
+	payments := key(WithProjectsEnabled(true), WithProject("p-1", "payments"))
+	assert.NotEqual(t, v2Key, payments)
+	assert.NotEqual(t, payments, key(WithProjectsEnabled(true), WithProject("p-2", "infra")))
+	assert.Equal(t, payments, key(WithProjectsEnabled(true), WithProject("p-1", "billing")))
 }
 
 // A step failure leaves the run-level error empty; incident text and details
@@ -605,9 +665,9 @@ func TestIncidentRunErrorFromFailedStep(t *testing.T) {
 		Error:  "exit status 11",
 	}}
 
-	description := renderIncidentTemplate(incidentmodel.DefaultDescriptionTemplate, event, "")
+	description := renderIncidentTemplate(incidentmodel.DefaultDescriptionTemplate, event, runLinks{})
 	assert.Equal(t, "Run run-1 finished with status failed.\n\nfetch: exit status 11", description)
-	assert.Equal(t, "fetch: exit status 11", incidentCustomDetails(event, "")["error"])
+	assert.Equal(t, "fetch: exit status 11", incidentCustomDetails(event, runLinks{})["error"])
 }
 
 // A message template that renders step errors can exceed the Events API v2

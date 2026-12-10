@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { cn } from '@/lib/utils';
@@ -52,9 +53,9 @@ const SIGN_IN_WARNING_MS = 2 * 24 * 60 * 60_000;
 
 export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.google]: 'Google Workspace',
-  [ConnectionProviderName.microsoft]: 'Microsoft 365',
   [ConnectionProviderName.oauth2]: 'OAuth2',
   [ConnectionProviderName.mcp]: 'MCP server',
+  [ConnectionProviderName.model]: 'Model API',
 };
 
 const STATUS_BADGES: Record<
@@ -76,6 +77,21 @@ export function workspaceForSelection(selection?: WorkspaceSelection): string {
     return sanitized.workspace;
   }
   return GLOBAL_WORKSPACE;
+}
+
+/**
+ * The workspace whose connections a page addresses: the one its address
+ * names, else fallback. While projects are on, the page's project owns its
+ * connections, which the API lists under the global workspace, so a
+ * workspace that an older link names is ignored.
+ */
+export function useConnectionWorkspace(
+  named: string | null,
+  fallback: string = GLOBAL_WORKSPACE
+): string {
+  const { enabled } = useProjects();
+  if (enabled) return GLOBAL_WORKSPACE;
+  return named || fallback;
 }
 
 export function connectionsPath(workspace: string): string {
@@ -120,9 +136,9 @@ export function connectionPath(name: string, workspace: string): string {
 }
 
 /**
- * What the current user may do with the connections of a workspace:
- * test them and list their tools as developer, and change, connect, and
- * remove them as manager.
+ * What the current user may do with the connections of a workspace, or,
+ * while projects are on, of the page's project: test them and list their
+ * tools as developer, and change, connect, and remove them as manager.
  */
 export function useConnectionAccess(workspace: string): {
   canTest: boolean;
@@ -130,13 +146,17 @@ export function useConnectionAccess(workspace: string): {
 } {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') {
     return { canTest: true, canManage: true };
   }
-  const role = effectiveWorkspaceRole(
-    user,
-    workspace === GLOBAL_WORKSPACE ? '' : workspace
-  );
+  const role =
+    projectRole !== undefined
+      ? projectRole
+      : effectiveWorkspaceRole(
+          user,
+          workspace === GLOBAL_WORKSPACE ? '' : workspace
+        );
   return {
     canTest: roleAtLeast(role, UserRole.developer),
     canManage: roleAtLeast(role, UserRole.manager),
@@ -145,13 +165,20 @@ export function useConnectionAccess(workspace: string): {
 
 /**
  * Whether the current user may read OAuth apps: developer or above, or
- * manager in some workspace (Spec 107, Permissions).
+ * manager in some workspace, or, while projects are on, in some project
+ * (Spec 107, Permissions).
  */
 export function useCanReadOAuthApps(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const { enabled, projects } = useProjects();
   if (config.authMode !== 'builtin') return true;
   if (roleAtLeast(user?.role ?? null, UserRole.developer)) return true;
+  if (enabled) {
+    return projects.some((project) =>
+      roleAtLeast(project.role, UserRole.manager)
+    );
+  }
   return normalizeAccess(user?.workspaceAccess).grants.some((grant) =>
     roleAtLeast(grant.role, UserRole.manager)
   );

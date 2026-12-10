@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,6 +167,17 @@ func TestSessionAvailableUsesPersistedProviderState(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, available)
+}
+
+// An opencode step that takes llm.connection as an untrusted step is
+// refused at set-up, so its DAG does not start the managed server.
+func TestDAGUsesManagedSkipsModelConnection(t *testing.T) {
+	step := ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": "opencode"}}}
+	dag := &ir.DAG{Steps: []ir.Step{step}, LLM: &ir.LLMConfig{Connection: "openai-team", Model: "gpt-5"}}
+	assert.True(t, DAGUsesManaged(dag))
+
+	dag.Steps[0].Untrusted = true
+	assert.False(t, DAGUsesManaged(dag))
 }
 
 func TestModeTreatsSharingAsCLIOnly(t *testing.T) {

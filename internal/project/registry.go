@@ -49,10 +49,10 @@ type Registry interface {
 	// GetByID returns the project with the given ID.
 	GetByID(ctx context.Context, id string) (Project, error)
 
-	// Create registers a project under a new ID and returns it. It returns
-	// ErrInvalidName or ErrInvalidDisplayName when in breaks the name rules,
-	// and ErrNameTaken when a project has the same name without regard to
-	// case.
+	// Create registers a project under in.ID, or a new ID when it is empty,
+	// and returns it. It returns ErrInvalidName or ErrInvalidDisplayName
+	// when in breaks the name rules, and ErrNameTaken when a project has the
+	// same name without regard to case or the same ID.
 	Create(ctx context.Context, in CreateInput) (Project, error)
 
 	// EnsureDefault returns the default project, registering it first when
@@ -83,6 +83,9 @@ type Registry interface {
 
 // CreateInput describes a project to register.
 type CreateInput struct {
+	// ID is the ID of a project that its state directories record, set
+	// only to restore that project. Empty gets a new ID.
+	ID   string
 	Name string
 	// DisplayName is the name when empty.
 	DisplayName string

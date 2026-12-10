@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -26,6 +27,7 @@ import (
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
@@ -187,8 +189,8 @@ func TestProjectUnitsReadInPlaceOncePerPass(t *testing.T) {
 }
 
 // A failed read of the records of the files that run in place keeps a
-// running unit that reads no DAG and starts none, so a missing project
-// stays stopped, and a project whose DAG directory goes stops as before.
+// running dirless unit and starts none, so a missing project stays
+// stopped, and a project whose DAG directory goes stops as before.
 func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
@@ -202,39 +204,23 @@ func TestProjectUnitsInPlaceReadFails(t *testing.T) {
 	f.inPlace.fail.Store(true)
 	require.NoError(t, fileutil.RemoveAll(filepath.Join(f.cfg.Paths.ProjectsDir, weather.Name)))
 	f.awaitPasses(t, 2)
-	assert.True(t, f.units.isRunning(billing.ID), "a running unit that reads no DAG")
+	assert.True(t, f.units.isRunning(billing.ID), "a running dirless unit")
 	assert.False(t, f.units.isRunning(sim.ID), "a missing project")
 	assert.False(t, f.units.isRunning(weather.ID), "a project whose DAG directory is gone")
 }
 
-// The unit of a project with no DAG directory leaves the project's saved
-// schedule state and restart backoff as they are, so the slots its DAGs
-// missed are still replayed once the directory returns.
-func TestProjectUnitsKeepStateWithoutDAGDirectory(t *testing.T) {
+// A project with no DAG directory schedules the files that run in place
+// as its, as for a v2 workspace that migration made a project, so none of
+// its DAGs stops being scheduled at the upgrade.
+func TestProjectUnitsScheduleFilesInPlace(t *testing.T) {
 	t.Parallel()
 	f := newUnitsFixture(t, 0)
-	billing, _ := f.migrate(t, "billing", "invoices")
-	lastTick := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
-	f.saveLastTick(t, billing, "invoices", lastTick)
-	backoff := f.server.RestartBackoffStore.ForProject(billing.ID)
-	saved := map[string]schedulerstate.RestartBackoff{"invoices": {RunID: "run-1", Failures: 2}}
-	require.NoError(t, backoff.Save(context.Background(), saved))
+	billing, file := f.migrate(t, "billing", "invoices")
+	require.NoError(t, os.WriteFile(file, []byte("schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n"), 0o600))
 
 	f.registry.show(f.defaults, billing)
-	f.requireRunning(t, billing.ID)
-	f.process.runTickSafely(context.Background(), time.Now().Truncate(time.Minute).Add(time.Minute))
-	// The restart scanner of a unit saves its backoff as it starts.
-	require.Never(t, func() bool {
-		got, err := backoff.Load(context.Background())
-		return err != nil || len(got) == 0
-	}, 500*time.Millisecond, 10*time.Millisecond, "the saved restart backoff is cleared")
-
-	stores, err := persisfile.NewProjectStores(context.Background(), f.cfg, f.server, billing, persisfile.ProjectStoreOptions{})
-	require.NoError(t, err)
-	state, err := stores.SchedulerStateStore.Load(context.Background())
-	require.NoError(t, err)
-	assert.True(t, state.LastTick.Equal(lastTick), "last tick %v", state.LastTick)
-	assert.Contains(t, state.DAGs, "invoices")
+	f.requireDirless(t, billing.ID, true)
+	assert.Equal(t, "billing/invoices", f.nextRun(t), "the slot of the minute the unit starts in")
 }
 
 // After a takeover, a unit replays the slots its project missed within the
@@ -519,6 +505,10 @@ type unitsFixture struct {
 	onOpen    func(project.Project)
 	onStop    func(project.Project)
 	onRelease func([]string)
+	// webhooks holds, by project name, the webhooks a unit is built with.
+	webhooks map[string]publicwebhook.Webhooks
+	// failOpen names the projects whose units fail to build.
+	failOpen map[string]bool
 
 	// ctx and wg run the cache and the units until the test ends.
 	ctx context.Context
@@ -599,10 +589,17 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 	if f.onOpen != nil {
 		f.onOpen(p)
 	}
+	if f.failOpen[p.Name] {
+		return nil, errors.New("the unit cannot be built")
+	}
 	baseConfig, workspaceDir := stores.BaseConfig()
+	var readerOpts []filedag.EntryReaderOption
+	if p.MigratedFrom != "" {
+		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
+	}
 	unit, err := f.process.newUnit(f.cfg, p, stores, Dependencies{
 		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
-			false, baseConfig, workspaceDir),
+			false, baseConfig, workspaceDir, readerOpts...),
 		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, f.cfg),
 		DAGRepository:       stores.DAGRepository,
 		DAGRunRepository:    stores.DAGRunRepository,
@@ -610,6 +607,7 @@ func (f *unitsFixture) openUnit(_ context.Context, p project.Project, stores *pe
 		ProcRepository:      stores.ProcRepository,
 		SchedulerStateStore: stores.SchedulerStateStore,
 		RestartBackoffStore: f.server.RestartBackoffStore.ForProject(p.ID),
+		Webhooks:            f.webhooks[p.Name],
 		CoordinatorClient: stopHook{onStop: func() {
 			if f.onStop != nil {
 				f.onStop(p)
@@ -844,10 +842,10 @@ func (h stopHook) Cleanup(context.Context) error {
 	return nil
 }
 
-// A unit sends no run to a worker, so its queue scan reads no distributed
-// state, while its restart scanner still sees an attempt of its project
-// that the coordinator holds for a worker and does not fail the run.
-func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
+// A unit's queues count the tasks of its project's runs that wait for a
+// worker, and its restart scanner sees an attempt of its project that the
+// coordinator holds for a worker and does not fail the run.
+func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
@@ -885,12 +883,102 @@ func TestUnitReadsDistributedStateOnlyToRestart(t *testing.T) {
 	}, false)
 	require.NoError(t, err)
 
-	assert.Nil(t, unit.queueProcessor.dispatchTaskStore)
-	assert.Nil(t, unit.queueProcessor.dispatchAdmissionStore)
-	assert.Nil(t, unit.queueProcessor.dagRunLeaseStore)
+	outstanding, err := unit.queueProcessor.newQueueDispatcher().countOutstandingDispatchReservations(ctx, "service")
+	require.NoError(t, err)
+	assert.Equal(t, 1, outstanding)
+	require.NotNil(t, unit.queueProcessor.dispatchAdmissionStore)
 	require.NotNil(t, unit.restartScanner.cfg.IsDispatchPending)
 	pending, err := unit.restartScanner.cfg.IsDispatchPending(ctx, status)
 	require.NoError(t, err)
 	assert.True(t, pending)
 	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
+}
+
+// newLeasedUnit returns the unit of a project in a scheduler that holds lock,
+// and the store the unit saves its planner state to.
+func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateStore) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := &config.Config{ProjectsEnabled: true}
+	cfg.Core.Location = time.UTC
+	cfg.Paths = config.PathsConfig{
+		DAGsDir:     filepath.Join(root, "dags"),
+		ProjectsDir: filepath.Join(root, "projects"),
+		DataDir:     filepath.Join(root, "data"),
+		LogDir:      filepath.Join(root, "logs"),
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
+
+	lease, err := startLockLease(ctx, lock, testLeaseStale)
+	require.NoError(t, err)
+	process := &Scheduler{quit: make(chan any), clock: time.Now, dagExecutor: &DAGExecutor{}, dirLock: lock}
+	process.lease.Store(lease)
+
+	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+	baseConfig, workspaceDir := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
+			false, baseConfig, workspaceDir),
+		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:       stores.DAGRepository,
+		DAGRunRepository:    stores.DAGRunRepository,
+		QueueStore:          stores.QueueStore,
+		ProcRepository:      stores.ProcRepository,
+		DAGRunLeaseStore:    server.DAGRunLeaseStore,
+		DispatchTaskStore:   server.DispatchTaskStore,
+		SchedulerStateStore: store,
+	}, false)
+	require.NoError(t, err)
+	return unit, store
+}
+
+// A unit runs under the lock of the scheduler it runs in, so its planner
+// saves no state as it stops once that lock is lost.
+func TestUnitSavesNoStateWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	var lost atomic.Bool
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(int32) error {
+		if lost.Load() {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+	require.NoError(t, unit.planner.Init(context.Background(), nil))
+	saved := store.saveCount()
+	require.Equal(t, 1, saved, "Init saves the state while the lock is held")
+
+	lost.Store(true)
+	unit.planner.Advance(nextTick())
+	unit.planner.Stop(context.Background())
+
+	require.Equal(t, saved, store.saveCount(), "state saved without the lock")
+}
+
+// A unit that finds the lock of its scheduler lost as it starts fails to
+// start: its planner, once started, would save state without the lock.
+func TestUnitStartFailsWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	// The first renewal confirms the lock as it is acquired, and the next
+	// finds it taken over.
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(beat int32) error {
+		if beat > 1 {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+
+	var loops sync.WaitGroup
+	err := unit.startAsUnit(context.Background(), &loops)
+
+	require.ErrorIs(t, err, ErrLockLost)
+	loops.Wait()
+	require.False(t, unit.planner.started.Load(), "the planner started without the lock")
+	require.Zero(t, store.saveCount(), "state saved without the lock")
 }

@@ -18,6 +18,31 @@ type ProjectGrant struct {
 	ProjectID string `json:"project_id"`
 	// Role is below RoleAdmin, which applies only server-wide.
 	Role Role `json:"role"`
+	// Fallback marks the viewer grant on the default project that keeps
+	// v2's view for a user limited to workspaces or matched by no mapping:
+	// v2 showed such a user the DAGs without a workspace label, and no DAG
+	// whose label named no workspace.
+	Fallback bool `json:"fallback,omitempty"`
+}
+
+// FallbackOnlyIn reports whether the role in the project with the given ID
+// comes only from a Fallback grant, with no server-wide role and no other
+// grant on that project.
+func FallbackOnlyIn(serverRole Role, grants []ProjectGrant, projectID string) bool {
+	if serverRole.Valid() {
+		return false
+	}
+	fallback := false
+	for _, grant := range grants {
+		if grant.ProjectID != projectID {
+			continue
+		}
+		if !grant.Fallback {
+			return false
+		}
+		fallback = true
+	}
+	return fallback
 }
 
 // ServerRole returns the role that applies in every project to a user or
@@ -44,6 +69,24 @@ func RoleInProject(serverRole Role, grants []ProjectGrant, projectID string) Rol
 		}
 	}
 	return role
+}
+
+// ValidateAccess checks the role, workspace access, and project grants of a
+// user or API key. With project grants, workspace access may be limited to
+// no workspace, which leaves no server-wide role; the role is then viewer.
+// Otherwise the workspace access must pass ValidateWorkspaceAccess.
+func ValidateAccess(role Role, workspaceAccess *WorkspaceAccess, projectGrants []ProjectGrant) error {
+	if err := ValidateProjectGrants(projectGrants, nil); err != nil {
+		return err
+	}
+	access := NormalizeWorkspaceAccess(workspaceAccess)
+	if len(projectGrants) > 0 && !access.All && len(access.Grants) == 0 {
+		if role != RoleViewer {
+			return fmt.Errorf("%w: scoped workspace access requires global role viewer", ErrInvalidWorkspaceAccess)
+		}
+		return nil
+	}
+	return ValidateWorkspaceAccess(role, workspaceAccess, nil)
 }
 
 // ValidateProjectGrants returns an error wrapping ErrInvalidProjectGrant when

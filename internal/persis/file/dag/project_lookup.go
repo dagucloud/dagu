@@ -26,6 +26,8 @@ type projectScope struct {
 // callers treat it as any DAG they cannot find.
 type projectLookupError struct {
 	msg string
+	// owned reports a target that a project other than the store's owns.
+	owned bool
 }
 
 func (e *projectLookupError) Error() string { return e.msg }
@@ -66,7 +68,8 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 			strings.EqualFold(filepath.Base(resolved.ResolvedPath), filepath.Base(store.baseConfigPath)) &&
 			sameFile(resolved.ResolvedPath, store.baseConfigPath)
 	}
-	accept := func(resolved ResolvedFile) (bool, error) {
+	// dir is the search path that found resolved, or "" for the library.
+	accept := func(resolved ResolvedFile, dir string) (bool, error) {
 		if isBaseConfig(resolved) {
 			return false, nil
 		}
@@ -74,8 +77,25 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		if err != nil {
 			return false, err
 		}
+		if err := scope.refuseUnsettled(ctx, target, owner); err != nil {
+			return false, err
+		}
 		if owner.Library || owner.Is(scope.name) {
 			return true, nil
+		}
+		// A DAG file found in a directory that belongs to no project, as
+		// that of a caller outside every project, runs in the project as
+		// its caller does. A caller's directory is absolute; a relative
+		// one, as the "." of a queued run that has no file, is the
+		// process's working directory, which no caller chose.
+		if owner.Project == "" && filepath.IsAbs(dir) {
+			dirOwner, err := scope.owners.OfIn(ctx, scope.name, dir)
+			if err != nil {
+				return false, err
+			}
+			if dirOwner.Project == "" && !dirOwner.Library {
+				return true, nil
+			}
 		}
 		if other.Project == "" {
 			other = owner
@@ -94,7 +114,7 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		if !ok {
 			continue
 		}
-		if accepted, err := accept(resolved); err != nil {
+		if accepted, err := accept(resolved, dir); err != nil {
 			return ResolvedFile{}, err
 		} else if accepted {
 			return resolved, nil
@@ -114,7 +134,7 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 			return ResolvedFile{}, err
 		}
 		if ok {
-			if accepted, err := accept(resolved); err != nil {
+			if accepted, err := accept(resolved, ""); err != nil {
 				return ResolvedFile{}, err
 			} else if accepted {
 				return resolved, nil
@@ -129,6 +149,11 @@ func (store *Store) locateInProject(ctx context.Context, target string) (Resolve
 		owner, err := scope.owners.OfIn(ctx, scope.name, file)
 		if err != nil {
 			return ResolvedFile{}, err
+		}
+		if exists {
+			if err := scope.refuseUnsettled(ctx, target, owner); err != nil {
+				return ResolvedFile{}, err
+			}
 		}
 		if exists && (owner.Library || owner.Is(scope.name)) {
 			resolved, ok, err := resolveTargetFile(file)
@@ -243,5 +268,5 @@ func (scope *projectScope) lookupError(target string, other Owner, linkOut bool)
 	if linkOut {
 		msg += "; a project never follows a symbolic link out of its DAG directory"
 	}
-	return &projectLookupError{msg: msg}
+	return &projectLookupError{msg: msg, owned: other.Project != "" && !other.Is(scope.name)}
 }

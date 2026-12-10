@@ -166,9 +166,6 @@ func normalizeStepExecutionRaw(raw map[string]any, registry *customStepTypeRegis
 	}
 
 	if err := normalizeActionStep(normalized, raw, registry); err != nil {
-		if action, _ := raw["action"].(string); strings.TrimSpace(action) == agentRunAction {
-			return nil, ir.ErrorList{err, agentRunRefusal()}
-		}
 		return nil, err
 	}
 	return normalized, nil
@@ -670,8 +667,27 @@ func optionalCommandAction(executorType, field string) builtinAction {
 }
 
 func normalizeHarnessRunAction(normalized map[string]any, with map[string]any) error {
-	if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
-		return err
+	if raw, ok := with["skills"]; ok {
+		// An explicit empty list must survive normalization so a child
+		// handler can clear inherited skills.
+		if _, err := ir.ParseHarnessSkills(raw); err != nil {
+			return ir.NewValidationError("with.skills", nil, err)
+		}
+	}
+	if files, ok := with["prompt_files"]; ok {
+		if _, hasPrompt := with["prompt"]; hasPrompt {
+			return ir.NewValidationError("with.prompt_files", files, fmt.Errorf("with.prompt and with.prompt_files are mutually exclusive"))
+		}
+		if err := finishAction(normalized, "harness", with); err != nil {
+			return err
+		}
+	} else {
+		if _, ok := with["prompt"]; !ok {
+			return ir.NewValidationError("with", with, fmt.Errorf("with.prompt is required when with.prompt_files is not supplied"))
+		}
+		if err := normalizeCommandAction(normalized, "harness", with, "prompt"); err != nil {
+			return err
+		}
 	}
 	cfg, _ := normalized["with"].(map[string]any)
 	if stdin, ok := cfg["stdin"]; ok {

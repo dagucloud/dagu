@@ -37,12 +37,16 @@ func (c *Context) inLibraryOf(args []string) (*Context, error) {
 	if err != nil || stores == c.projectStores {
 		return c, err
 	}
+	managerOpts, err := projectManagerOptions(c.Config, c.project)
+	if err != nil {
+		return nil, err
+	}
 	persistence := c.desktopCoordinator.persistence(newPersistence(c.serverStores, stores))
 	clone := *c
 	clone.projectStores = stores
 	clone.Persistence = persistence
 	clone.DAGRunMgr = runtime.NewManager(persistence.DAGRunRepository, persistence.ProcRepository, c.Config,
-		projectManagerOptions(c.Config, c.project)...)
+		append(managerOpts, runtime.WithManagerLibrary())...)
 	return &clone, nil
 }
 

@@ -2936,6 +2936,35 @@ steps:
         - provider: team-agent
 `,
 		},
+		{
+			name: "AcceptStepSkills",
+			spec: `
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+      provider: claude
+      skills:
+        - source: obra/superpowers@22f0b463e7a5e579904dd6211a520321035526f7
+          name: test-driven-development
+`,
+		},
+		{
+			name: "RejectSkillsInHarnessDefaults",
+			spec: `
+harness:
+  provider: claude
+  skills:
+    - source: obra/superpowers
+      name: test-driven-development
+
+steps:
+  - action: harness.run
+    with:
+      prompt: Implement the plan
+`,
+			wantErr: "harness",
+		},
 	}
 
 	for _, tt := range tests {
@@ -3319,6 +3348,196 @@ steps:
       prompt: Hello.
 `)
 			err := resolved.Validate(doc)
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
+// A chat.completion step names a model connection under with, in a model
+// entry, or through the DAG-level llm block, never beside provider,
+// base_url, api_key_name, or a model list. Another action takes no
+// connection, in its llm block or in a model entry.
+func TestDAGSchemaChatConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: claude-sonnet-4-6, prompt: Hi.}
+`, valid: true},
+		"entry": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model:
+        - {provider: openai, name: gpt-4o}
+        - {connection: anthropic-main, name: claude-sonnet-4-6}
+`, valid: true},
+		"dag default": {doc: `
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: chat.completion
+    with: {prompt: Hi.}
+`, valid: true},
+		"step provider": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, provider: anthropic, model: m, prompt: Hi.}
+`},
+		"entry base url": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{connection: anthropic-main, base_url: "https://api.example.com", name: m}]
+`},
+		"entry without provider": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      prompt: Hi.
+      model: [{name: m}]
+`},
+		"reference": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: "${CONN}", model: m, prompt: Hi.}
+`},
+		"other action": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {connection: anthropic-main, model: m}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"other action entry": {doc: `
+steps:
+  - action: browser.run
+    with:
+      llm: {model: [{connection: anthropic-main, name: m}]}
+      url: https://portal.example.com
+      do:
+        - act: Sign in
+`},
+		"step model list": {doc: `
+steps:
+  - action: chat.completion
+    with:
+      connection: anthropic-main
+      prompt: Hi.
+      model: [{connection: openai-team, name: gpt-4o}]
+`},
+		"step provider list": {doc: `
+steps:
+  - action: chat.completion
+    with: {connection: anthropic-main, model: [{provider: openai, name: m}], prompt: Hi.}
+`},
+		"legacy step model list": {doc: `
+steps:
+  - type: chat
+    llm:
+      connection: anthropic-main
+      model: [{connection: openai-team, name: gpt-4o}]
+    messages: [{role: user, content: Hi.}]
+`},
+		"legacy step": {doc: `
+steps:
+  - type: chat
+    llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+    messages: [{role: user, content: Hi.}]
+`, valid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
+// A harness.run attempt takes connection, model, and effort. The schema
+// rejects only a connection beside a provider that is a reference: whether
+// a provider is a built-in CLI depends on the harnesses entries, which can
+// replace one, so the loader makes the checks that depend on it, and the
+// schema accepts each form that the loader may accept.
+func TestDAGSchemaHarnessConnection(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for name, tc := range map[string]struct {
+		doc   string
+		valid bool
+	}{
+		"step": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: "${MODEL}", effort: high, prompt: Review.}
+`, valid: true},
+		"fallback": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: pi, connection: openai-team, model: gpt-5, effort: xhigh}]
+`, valid: true},
+		"custom harness": {doc: `
+harnesses:
+  my-cli: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: my-cli, connection: "${PROFILE}", prompt: Review.}
+`, valid: true},
+		"custom harness named like a built-in": {doc: `
+harnesses:
+  claude: {binary: my-agent}
+  gemini: {binary: my-agent}
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: "${PROFILE}", effort: extreme, settings: ./s.json, prompt: Review.}
+  - action: harness.run
+    with: {provider: gemini, connection: "${PROFILE}", prompt: Review.}
+`, valid: true},
+		"option set to false": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: claude, connection: openai-team, model: sonnet, settings: false, prompt: Review.}
+  - action: harness.run
+    with: {provider: opencode, connection: openai-team, model: m, managed: false, attach: false, prompt: Review.}
+`, valid: true},
+		"provider reference": {doc: `
+steps:
+  - action: harness.run
+    with: {provider: "${CLI}", connection: openai-team, model: m, prompt: Review.}
+`},
+		"fallback provider reference": {doc: `
+steps:
+  - action: harness.run
+    with:
+      provider: claude
+      prompt: Review.
+      fallback: [{provider: "${CLI}", connection: openai-team, model: m}]
+`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := resolved.Validate(mustParseYAMLDocument(t, tc.doc))
 			if tc.valid {
 				require.NoError(t, err)
 				return

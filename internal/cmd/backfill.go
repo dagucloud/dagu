@@ -95,14 +95,12 @@ var (
 
 // Backfill creates the 'backfill' command group.
 func Backfill() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "backfill",
 		Short: "Run a scheduled DAG for past schedule slots",
 		Long: `A backfill runs a DAG once for each past slot of its schedule that needs
 a run, oldest first. Each run gets its slot's scheduled time and window.
 The scheduler starts the runs through the DAG's queue.`,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(backfillStartCommand())
 	cmd.AddCommand(backfillLsCommand())
@@ -656,10 +654,19 @@ func parseBackfillStartFlags(ctx *Context) (backfillStartOptions, error) {
 }
 
 func loadBackfillDAG(ctx *Context, name string) (*ir.DAG, error) {
-	return spec.Load(ctx, name, append(ctx.projectLoadOptions(),
+	dag, err := ctx.loadDAGArg(name,
 		spec.WithoutEval(),
 		spec.WithCalendarsDir(ctx.Config.Paths.CalendarsDir),
-	)...)
+	)
+	if err != nil {
+		return nil, err
+	}
+	if ctx.projectStores != nil {
+		if err := ctx.projectStores.CheckStart(ctx, dag.Location); err != nil {
+			return nil, err
+		}
+	}
+	return dag, nil
 }
 
 // showBackfillPlan prints a plan with how it would run on the DAG's queue

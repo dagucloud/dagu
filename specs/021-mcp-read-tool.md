@@ -48,7 +48,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `target` | string | Target mode only. | Required for target mode. | Case-sensitive read target literal. |
 | `name` | string | Target mode only. | Required for `dag`, `dag_spec`, `run`, `run_logs`, `step_log`, `foreach_items`, `foreach_item`, `node`, and `connection`; optional for `reference`; forbidden for the remaining targets. | DAG name, node name, connection name, or reference topic name. |
 | `dagRunId` | string | Target mode only. | Required for `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | DAG-run identifier. |
-| `subRunId` | string | Target mode only. | Optional for `run`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Child DAG-run identifier addressed under the root run selected by `name` and `dagRunId`. |
+| `subRunId` | string | Target mode only. | Optional for `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Child DAG-run identifier addressed under the root run selected by `name` and `dagRunId`. |
 | `stepName` | string | Target mode only. | Required for `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Step name inside the DAG-run. |
 | `item` | string | Target mode only. | Required for `foreach_item`; optional for `step_log`, where it requires `bodyStepName`; forbidden for all other targets. | Foreach item path: the item index, or for an item of a nested foreach the `foreachParent` a body step reports followed by `.` and the index. |
 | `bodyStepName` | string | Target mode only. | Optional for `step_log`, where it requires `item`; forbidden for all other targets. | Body step name or ID inside the foreach item. |
@@ -104,6 +104,8 @@ Rules:
   - `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` resolves to
     `step_log`.
   - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` resolves to `run`.
+  - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` resolves to
+    `run_logs` with `subRunId`.
   - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs`
     resolves to `step_log`.
   - `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` resolves to
@@ -132,7 +134,7 @@ Rules:
 | `workbook` | `path`. | `password`. | Omitted. | Workbook model. The output also carries `path` as supplied. |
 | `runs` | None. | `query`. | Omitted in target mode; `dagu://runs` plus query in URI mode. | Run collection model. |
 | `run` | `name`, `dagRunId`. | `subRunId`. | `dagu://runs/{name}/{dagRunId}` or its `/sub/{subRunId}` child URI. | Run detail model. |
-| `run_logs` | `name`, `dagRunId`. | `query`. | `dagu://runs/{name}/{dagRunId}/logs`, with the supplied query appended when present. | Run-log model. |
+| `run_logs` | `name`, `dagRunId`. | `subRunId`, `query`. | `dagu://runs/{name}/{dagRunId}/logs`, or its `/sub/{subRunId}/logs` child URI, with the supplied query appended when present. | Run-log model; a child run's has its scheduler log and no step logs. |
 | `step_log` | `name`, `dagRunId`, `stepName`. | `subRunId`, `query`, `item` with `bodyStepName`. | The root or child step-log URI, or the foreach step-log URI when `item` is supplied, with the supplied query appended when present. | Step-log model. |
 | `foreach_items` | `name`, `dagRunId`, `stepName`. | `subRunId`, `query`. | The root or child foreach-items URI, with the supplied query appended when present. | Foreach items model. |
 | `foreach_item` | `name`, `dagRunId`, `stepName`, `item`. | `subRunId`. | The root or child foreach-item URI. | Foreach item model. |
@@ -292,6 +294,7 @@ such as `title` and `description`, may be present.
 | `dagu://runs/{name}/{dagRunId}/logs` | `dag_run_logs` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | `dag_run_step_log` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `sub_dag_run` | `application/json` |
+| `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` | `sub_dag_run_logs` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs` | `sub_dag_run_step_log` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `dag_run_foreach_items` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `dag_run_foreach_item` | `application/json` |
@@ -299,6 +302,51 @@ such as `title` and `description`, may be present.
 | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `sub_dag_run_foreach_items`, `sub_dag_run_foreach_item`, `sub_dag_run_foreach_step_log` | `application/json` |
 | `dagu://wiki` and `dagu://wiki/{workspace}` | `wiki` | `application/json` |
 | `dagu://wiki/{workspace}/{path}` | `wiki_page` | `text/markdown` |
+
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), the
+input takes two more fields, and the tool reads each target as the API path
+it reads does:
+
+| Field | Type | Allowed in mode | Required rule | Meaning |
+| --- | --- | --- | --- | --- |
+| `project` | string | Target mode only. | Optional for every target except `references`, `reference`, and `workbook`, where it is forbidden. | Project name, matched without regard to case. Defaults to `default`. |
+| `library` | boolean | Target mode only. | Optional for `dags`, `dag`, `dag_spec`, `dag_search`, `runs`, `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | `true` reads the library DAGs that run in the project, and their runs there, apart from the project's own DAGs of the same names. |
+
+Rules:
+
+- A target reads the project `project` names, or the default project. A
+  project the caller cannot see fails with `resource_not_found`, as one that
+  does not exist; a project whose stores are not open fails with
+  `resource_unavailable`. The caller's role in the project decides access.
+- `dags` lists the project's DAGs, or the library's with `library`, as
+  `GET /dags` does; it does not mix library DAGs into a project's list.
+- `dag_search` and `wiki_search` without `project` search every project the
+  caller can see, a few at a time, in project name order, and each result
+  carries `project`. With `project`, they search that project alone. With
+  `library`, `dag_search` searches the library through the project and marks
+  each result `library`. A cursor continues only the search that made it, as
+  Spec 102 "Search" states.
+- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`,
+  `dag_search`, `connections`, and `connection`, and the error says to name
+  the project instead. A page of a v2 workspace in the default project is
+  read by its path, such as `ops/runbook`. A project owns its connections
+  ([Spec 107](107-connections.md)).
+- A DAG target for a DAG the project lacks fails with `resource_not_found`,
+  and the message names the projects the caller can see that have a DAG of
+  that name.
+- In URI mode, DAG and run URIs take the `project` and `library` query
+  parameters, and Wiki URIs are `dagu://wiki/{project}` and
+  `dagu://wiki/{project}/{path}`, as Spec 020 "Projects" states. `project`
+  and `library` beside `uri` fail as target-mode fields.
+- Every DAG and run URI in the output, `uri` and the resource link included,
+  carries `project` and `library` as the read named them, and a search
+  result of every project carries its own project. The output echoes
+  `project` and `library` when the input names them.
+
+While `experimental_projects` is off, `project` and `library` are unknown
+fields and fail with `invalid_tool_input`.
 
 ## Errors
 

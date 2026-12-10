@@ -1156,6 +1156,7 @@ paths:
         - $ref: "#/components/parameters/PerPage"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "name"
           in: "query"
@@ -1376,6 +1377,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -1468,6 +1470,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -2373,6 +2376,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
         - name: includeEphemeral
           in: query
@@ -2439,6 +2443,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -2620,6 +2625,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -2666,13 +2672,14 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update DAG spec"
-      description: "Modifies the YAML specification of a DAG definition"
+      description: "Modifies the YAML specification of a DAG definition. With library=true, it saves the library DAG of the name, which only an admin may, even where the project has a DAG of that name, and answers 404 when the library has none."
       operationId: "updateDAGSpec"
       tags:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -2900,6 +2907,7 @@ paths:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: "q"
           in: "query"
           required: true
@@ -2944,6 +2952,8 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSearchSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "q"
           in: "query"
@@ -2988,6 +2998,7 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSearchSelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/WikiPagePrefix"
         - name: "q"
@@ -3038,6 +3049,8 @@ paths:
       parameters:
         - $ref: "#/components/parameters/DAGFileName"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - name: "q"
           in: "query"
           required: true
@@ -3088,6 +3101,7 @@ paths:
         - "search"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Workspace"
         - name: "path"
           in: "query"
@@ -3342,13 +3356,16 @@ paths:
         Lists the DAG files whose root runs changed lately, as the run events
         that this server reads tell, so that a DAG list reads the activity of
         those DAGs again. The `dagrunchanges:all` topic of the stream gives the
-        same feed, at most once a minute. A file is listed when the caller can
-        see the run, by the workspace label of the run.
+        same feed, at most once a minute. While projects are on, the feed is
+        of the project that `project` names, and lists every file of it to a
+        caller who can see the project. While they are off, a file is listed
+        when the caller can see the run, by the workspace label of the run.
       operationId: "getDAGRunChanges"
       tags:
         - "dags"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "A successful response"
@@ -3385,6 +3402,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
         - $ref: "#/components/parameters/ExcludeServiceDAGRuns"
         - name: "name"
@@ -3808,6 +3826,7 @@ paths:
         - $ref: "#/components/parameters/DAGRunListCursor"
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/Workspace"
       responses:
         "200":
@@ -3839,6 +3858,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -3909,6 +3929,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4203,6 +4224,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "parentSubDAGRunId"
@@ -4276,6 +4298,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -4312,6 +4335,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4349,6 +4373,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactRecursive"
@@ -4382,6 +4407,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4415,6 +4441,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/ArtifactPath"
@@ -4454,6 +4481,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4486,6 +4514,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -4742,6 +4771,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -4764,6 +4794,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4802,6 +4833,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4861,6 +4893,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4925,6 +4958,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4958,6 +4992,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -4991,6 +5026,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5034,6 +5070,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5071,6 +5108,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5105,6 +5143,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5145,6 +5184,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5194,6 +5234,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       responses:
@@ -5235,6 +5276,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
       requestBody:
@@ -5283,6 +5325,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/StepName"
@@ -5659,6 +5702,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5702,6 +5746,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5746,6 +5791,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5788,6 +5834,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5831,6 +5878,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5870,6 +5918,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5909,6 +5958,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -5954,6 +6004,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/Tail"
@@ -5998,6 +6049,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6047,6 +6099,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6095,6 +6148,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - $ref: "#/components/parameters/NodeRunsFailedOnly"
@@ -6132,6 +6186,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6173,6 +6228,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6213,6 +6269,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6259,6 +6316,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6314,6 +6372,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6361,6 +6420,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6415,6 +6475,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
         - $ref: "#/components/parameters/ProjectSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
         - $ref: "#/components/parameters/DAGName"
         - $ref: "#/components/parameters/DAGRunId"
         - name: "subDAGRunId"
@@ -6786,12 +6847,13 @@ paths:
   /queues:
     get:
       summary: "List all execution queues with summary statistics"
-      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing."
+      description: "Returns queue list with running and queued counts. Use /queues/{name} for queue details and /queues/{name}/items for queued backlog browsing. While projects are on, the list holds the queues of the project the request addresses and the queues defined in config.yaml, which hold the runs of every project the caller can see and count those of the others."
       operationId: "listQueues"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "A successful response"
@@ -6809,12 +6871,13 @@ paths:
   /queues/{name}:
     get:
       summary: "Get summary information for a specific queue"
-      description: "Returns queue metadata, running items, and queued counts for the specified queue."
+      description: "Returns queue metadata, running items, and queued counts for the specified queue. While projects are on, a queue defined in config.yaml lists the runs of every project the caller can see and counts those of the others; any other queue is the addressed project's."
       operationId: "getQueue"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: name
           in: path
           description: "Queue name"
@@ -6844,12 +6907,13 @@ paths:
   /queues/{name}/items:
     get:
       summary: "Get queued items for a specific queue"
-      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry."
+      description: "Returns one forward-only page of queued DAG-runs for the specified queue, ordered from the queue head toward the tail. The opaque cursor resumes after the last scanned queue entry. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see, and its cursor resumes in line even once the run it continues from has left the queue; any other queue is the addressed project's."
       operationId: "listQueueItems"
       tags:
         - "queues"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/QueueListLimit"
         - $ref: "#/components/parameters/QueueListCursor"
         - name: "backfill"
@@ -8838,6 +8902,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8870,6 +8935,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8913,6 +8979,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8946,6 +9013,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "200":
@@ -8980,6 +9048,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       requestBody:
         required: true
@@ -9024,6 +9093,7 @@ paths:
         - "webhooks"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/DAGFileName"
       responses:
         "204":
@@ -9510,7 +9580,7 @@ paths:
             type: string
         - name: surface
           in: query
-          description: "Filter by accepted credential surface (e.g., mcp, rest_api)"
+          description: "Filter by accepted credential surface (e.g., mcp, rest_api, a2a)"
           required: false
           schema:
             type: string
@@ -9709,6 +9779,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Sync status retrieved successfully"
@@ -9732,6 +9803,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Pull completed successfully"
@@ -9755,6 +9827,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -9768,6 +9841,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SyncResultResponse"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -9778,12 +9857,13 @@ paths:
   /sync/test-connection:
     post:
       summary: "Test connection to remote repository"
-      description: "Tests authentication and connectivity to the configured Git repository"
+      description: "Tests authentication and connectivity to the configured Git repository of the project the request addresses. Only an admin may."
       operationId: "syncTestConnection"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection test result"
@@ -9801,12 +9881,13 @@ paths:
   /sync/config:
     get:
       summary: "Get Git sync configuration"
-      description: "Returns the current Git sync configuration"
+      description: "Returns the current Git sync configuration of the project the request addresses. Credentials are never returned: tokenSet, sshKeySet, and sshPassphraseSet tell whether each is set, and repository omits the credentials its URL may carry."
       operationId: "getSyncConfig"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Configuration retrieved successfully"
@@ -9822,12 +9903,13 @@ paths:
                 $ref: "#/components/schemas/Error"
     put:
       summary: "Update Git sync configuration"
-      description: "Updates the Git sync configuration"
+      description: "Updates the Git sync configuration of the project the request addresses. Only an admin may. A project other than the default one keeps its settings with its other settings, its credentials encrypted with the server's key, and this server applies them at once; a change of repository or branch makes the project's clone again on its next pull. The default project's settings are git_sync's, changed on this server until it restarts. A repository equal to the one GET returns keeps the stored URL with its credentials. Settings that would sync files another git sync syncs, or read an inventory file another project syncs, are refused with 400, and the error names the conflict. A project that takes over a path git_sync syncs takes its files: git_sync removes its copies there from the default project, and the save is refused with 409 while any of them has unpublished edits."
       operationId: "updateSyncConfig"
       tags:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -9841,6 +9923,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SyncConfigResponse"
+        "409":
+          description: "The project would take over a path where the default project has unpublished edits to files git_sync syncs; the error names them"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -9857,6 +9945,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -9892,6 +9981,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -9918,7 +10008,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict detected"
+          description: "Conflict detected, or the sync path changed and no pull of it has finished; retry once it does"
           content:
             application/json:
               schema:
@@ -9939,6 +10029,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -9974,6 +10065,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -10015,6 +10107,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The sync item identifier. Supporting file IDs include their extension."
@@ -10053,6 +10146,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -10069,6 +10168,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: itemId
           in: path
           description: "The current sync item identifier. Supporting file IDs include their extension."
@@ -10113,7 +10213,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "Conflict detected"
+          description: "Conflict detected, or the sync path changed and no pull of it has finished; retry once it does"
           content:
             application/json:
               schema:
@@ -10134,6 +10234,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -10169,6 +10270,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -10185,6 +10292,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10222,6 +10330,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "409":
+          description: "The sync path changed and no pull of it has finished; retry once it does"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         default:
           description: "Unexpected error"
           content:
@@ -10238,6 +10352,7 @@ paths:
         - "sync"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Cleanup completed successfully"
@@ -15335,6 +15450,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -15348,13 +15464,14 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     post:
       summary: "Create a connection"
-      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials."
+      description: "Creates a connection in pending status, without tokens, for the authorization code grant. A client_credentials connection fetches its token at once: it is connected when the fetch succeeds, and otherwise pending with the provider's error as its reason. A model connection, with provider model, is connected at once with its key, or with no key for the none grant, and calls no provider. The workspace must exist. Needs manager or above in the workspace, and admin to allow token export or to use client_credentials. A body over 1 MiB is refused with 413."
       operationId: "createConnection"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15382,6 +15499,8 @@ paths:
       operationId: "getConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection"
@@ -15393,10 +15512,12 @@ paths:
           $ref: "#/components/responses/ConnectionError"
     patch:
       summary: "Change a connection's metadata"
-      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection."
+      description: "Changes the fields given and leaves the tokens as they are, so a service added later shows its missing scopes until a reconnect. New scopes of a client_credentials connection instead replace its token with one fetched for them; when that fetch fails, the change still succeeds, no token is left, and the next token request fetches again. The name, workspace, app, and resource never change. A model connection takes only protocols, allowedModels, and key: a key rotates the stored one, and the key, base URLs, and auth forms change together. Needs manager or above in the workspace, and admin to change token export or to set the scopes or bound hosts of a client_credentials connection. A body over 1 MiB is refused with 413."
       operationId: "updateConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15418,6 +15539,8 @@ paths:
       operationId: "deleteConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Connection removed"
@@ -15427,12 +15550,13 @@ paths:
   /connection-attention:
     get:
       summary: "Count the connections that need attention"
-      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
+      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
       operationId: "getConnectionAttention"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connections that need attention"
@@ -15498,6 +15622,8 @@ paths:
       operationId: "startConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -15521,6 +15647,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Session status"
@@ -15538,6 +15665,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Session cancelled"
@@ -15555,6 +15683,8 @@ paths:
       operationId: "completeConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15578,6 +15708,8 @@ paths:
       operationId: "confirmConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15605,6 +15737,8 @@ paths:
       operationId: "fetchConnectionToken"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection connected"
@@ -15626,6 +15760,8 @@ paths:
       operationId: "importConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15653,6 +15789,8 @@ paths:
       operationId: "testConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "One result per service"
@@ -15675,6 +15813,7 @@ paths:
       tags:
         - "connections"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: server
           in: query
           description: "The service whose tools to list. Omitted, every MCP service of the connection."
@@ -15707,6 +15846,8 @@ paths:
       operationId: "callConnectionTool"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15739,6 +15880,8 @@ paths:
       operationId: "answerConnectionToolCall"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15943,7 +16086,7 @@ paths:
   /projects:
     get:
       summary: "List projects"
-      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
+      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
       operationId: "listProjects"
       tags:
         - "projects"
@@ -16009,6 +16152,127 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "A project of that name exists in any case, a state directory of that name records another project, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/migration-report:
+    get:
+      summary: "Get the report of the migration to projects"
+      description: "Returns the report that the migration of the install to projects recorded before its first move: the projects it made from v2 workspaces, the paths of the default project's state that moved, and the groups of items that need attention, each with what to do. Admin only. Not found while projects are off, and when the install has no report, as when a release without the report migrated it."
+      operationId: "getProjectsMigrationReport"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The report of the migration"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrationReport"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Projects are off, or the install has no report"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}/restore:
+    post:
+      summary: "Restore the project of unattached state directories"
+      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off."
+      operationId: "restoreUnattachedProject"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The project as registered"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "The recorded name breaks the rules of a project name; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}:
+    delete:
+      summary: "Delete unattached state directories"
+      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off."
+      operationId: "deleteUnattachedStateDirs"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "The state directories were removed"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed"
           content:
             application/json:
               schema:
@@ -16192,6 +16456,22 @@ components:
         minLength: 1
         maxLength: 64
         pattern: "^[A-Za-z0-9_-]+$"
+
+    LibrarySelector:
+      name: library
+      in: query
+      description: "With true, the request addresses the library DAG of the name and the runs of library DAGs in the project, apart from the project's own DAGs and their runs. Read only while projects are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while projects are off."
+      required: false
+      schema:
+        type: string
+
+    ProjectSearchSelector:
+      name: project
+      in: query
+      description: "Name of the project to search, matched without regard to case. Omitted means every project the caller can see while projects are on, and the default project otherwise. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does."
+      required: false
+      schema:
+        type: string
 
     ProjectSelector:
       name: project
@@ -16430,7 +16710,7 @@ components:
     ConnectionWorkspace:
       name: workspace
       in: query
-      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name."
+      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it."
       required: false
       schema:
         type: string
@@ -16454,6 +16734,14 @@ components:
       in: query
       description: "The session handle that starting the session returned."
       required: true
+      schema:
+        type: string
+
+    UnattachedProjectName:
+      name: unattachedProjectName
+      in: path
+      required: true
+      description: "Name of the project that unattached state directories record, as the list of projects gives it"
       schema:
         type: string
 
@@ -16767,6 +17055,12 @@ components:
         workspace:
           type: string
           description: "Canonical workspace for filtering"
+        projectId:
+          type: string
+          description: "ID of the project the action was in, for an action in a project"
+        project:
+          type: string
+          description: "Name of that project when the action happened"
         credentialId:
           type: string
           description: "Credential ID used for the request"
@@ -19924,7 +20218,7 @@ components:
 
     HealthResponse:
       type: object
-      description: "Response object for the health check endpoint"
+      description: "Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them"
       properties:
         status:
           type: string
@@ -20211,6 +20505,9 @@ components:
         workspace:
           type: string
           description: "Workspace the DAG belongs to, if any"
+        project:
+          type: string
+          description: "Project the DAG belongs to, while projects are on"
         via:
           type: string
           description: "The calendar the DAG names, when it uses this calendar through includes"
@@ -20539,6 +20836,7 @@ components:
         - "file"
         - "restart"
         - "backfill"
+        - "a2a"
 
     RestartPolicy:
       type: string
@@ -21196,6 +21494,9 @@ components:
           type: string
         value:
           type: string
+        link:
+          type: boolean
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."
@@ -21599,6 +21900,9 @@ components:
         workspace:
           type: string
           description: "Workspace label value for the DAG-run. Omitted for default DAG-runs and invalid workspace labels."
+        project:
+          type: string
+          description: "Name of the project the DAG-run belongs to. Set only while projects are on, on the DAG-runs that the queue paths list for a queue defined in config.yaml, which lists the runs of several projects."
         status:
           $ref: "#/components/schemas/Status"
         statusLabel:
@@ -22733,6 +23037,11 @@ components:
             - string
             - json
           description: "Output value type. JSON outputs must contain valid JSON text."
+        display:
+          type: string
+          enum:
+            - link
+          description: "Optional presentation hint for string value outputs only, not JSON or path outputs."
         path:
           type: string
           description: "Regular-file path published atomically by a build step"
@@ -22933,6 +23242,12 @@ components:
         workspace:
           type: string
           description: "Workspace label value for the matching DAG. Omitted for default DAGs and invalid workspace labels."
+        project:
+          type: string
+          description: "Project the result belongs to. Set only while projects are on."
+        library:
+          type: boolean
+          description: "True when the result is a library DAG, from a search with library=true. Pass library=true with project to open it."
         hasMoreMatches:
           type: boolean
           description: "Whether additional snippets are available beyond the preview"
@@ -22985,6 +23300,9 @@ components:
         workspace:
           type: string
           description: "Workspace that owns this Wiki page. Omitted for default Wiki pages."
+        project:
+          type: string
+          description: "Project the result belongs to. Set only while projects are on."
         modifiedAt:
           type: string
           format: date-time
@@ -24114,6 +24432,9 @@ components:
         removing:
           type: boolean
           description: "True while the worker's certificate is removing: the worker gets no new runs, and its certificate is revoked once the runs it holds end. Absent otherwise."
+        defaultProjectOnly:
+          type: boolean
+          description: "True when projects are on and the worker runs a Dagu version without projects, or has projects off: it gets only runs of the default project's own DAGs. Absent otherwise."
         environment:
           $ref: "#/components/schemas/HostEnvironment"
       required:
@@ -24607,9 +24928,17 @@ components:
         queuedCountCapped:
           type: boolean
           description: "True when counting stopped at the server-side scan cap, so queuedCount is a lower bound rather than an exact total"
+        hiddenRunningCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that hold one of the queue's slots. They are counted, never listed or named. Set only while projects are on, for a queue defined in config.yaml, whose limit the runs of every project share."
+          minimum: 0
+        hiddenQueuedCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the queue. It is an exact total, the same as the hiddenQueuedCount of the queue's item pages, and they are never listed or named. Set only while projects are on, for a queue defined in config.yaml."
+          minimum: 0
         running:
           type: array
-          description: "List of currently running DAG-runs (bounded by maxConcurrency)"
+          description: "List of currently running DAG-runs (bounded by maxConcurrency). While projects are on, a queue defined in config.yaml lists the runs of the projects the caller can see that hold its slots, a run admitted to a slot and still starting included."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
       required:
@@ -24625,12 +24954,16 @@ components:
       properties:
         items:
           type: array
-          description: "List of queued DAG-run summaries"
+          description: "List of queued DAG-run summaries. While projects are on, a queue defined in config.yaml lists the waiting runs of every project the caller can see."
           items:
             $ref: "#/components/schemas/DAGRunSummary"
         nextCursor:
           type: string
           description: "Opaque cursor for loading the next page of queued DAG-runs"
+        hiddenQueuedCount:
+          type: integer
+          description: "Number of DAG-runs of projects the caller cannot see that wait in the whole queue, whatever the cursor and the backfill filter: the same on every page, and the same as the queue's hiddenQueuedCount. Set only while projects are on, for a queue defined in config.yaml."
+          minimum: 0
       required:
         - items
 
@@ -24653,6 +24986,14 @@ components:
         totalQueuedCapped:
           type: boolean
           description: "True when at least one queue's count reached the server-side scan cap, so totalQueued is a lower bound"
+        totalHiddenRunning:
+          type: integer
+          description: "Sum of the queues' hiddenRunningCount. Set only while projects are on."
+          minimum: 0
+        totalHiddenQueued:
+          type: integer
+          description: "Sum of the queues' hiddenQueuedCount. Set only while projects are on."
+          minimum: 0
         totalCapacity:
           type: integer
           description: "Sum of all queue maxConcurrency values"
@@ -24660,7 +25001,7 @@ components:
         utilizationPercentage:
           type: number
           format: float
-          description: "System-wide utilization (totalRunning / totalCapacity * 100)"
+          description: "System-wide utilization ((totalRunning + totalHiddenRunning) / totalCapacity * 100). The runs of projects the caller cannot see count, since they hold slots of the queues defined in config.yaml."
           minimum: 0.0
           maximum: 100.0
       required:
@@ -24793,7 +25134,7 @@ components:
 
     ProjectGrants:
       type: array
-      description: "Roles in single projects, read and written only while projects are on. A key whose workspaceAccess has all=false and no grants has no role outside these grants."
+      description: "Roles in single projects, read and written only while projects are on. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
       items:
         $ref: "#/components/schemas/ProjectGrant"
 
@@ -25012,6 +25353,13 @@ components:
           type: string
           format: date-time
           description: "When Dagu Console stores this server's finished runs again, after its workspace reached the daily limit; absent when the last accepted report was not told of a pause"
+        lastRefusal:
+          type: string
+          description: "Why Dagu Console refused the last report this server sent, as it answered, with the HTTP status; absent before a refusal and once Dagu Console accepts a report"
+        lastRefusalAt:
+          type: string
+          format: date-time
+          description: "When Dagu Console refused the last report; absent with lastRefusal"
       required:
         - level
         - auditLevel
@@ -25115,6 +25463,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
       required:
         - username
         - password
@@ -25133,6 +25483,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
         isDisabled:
           type: boolean
           description: "Whether to disable the user account"
@@ -25151,6 +25503,8 @@ components:
           $ref: "#/components/schemas/UserRole"
         workspaceAccess:
           $ref: "#/components/schemas/WorkspaceAccess"
+        projectGrants:
+          $ref: "#/components/schemas/ProjectGrants"
         authProvider:
           $ref: "#/components/schemas/UserAuthProvider"
         isDisabled:
@@ -25235,7 +25589,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25332,7 +25686,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25388,7 +25742,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25440,6 +25794,7 @@ components:
         - doc-asset
         - file
         - calendar
+        - a2a-publishing
 
     SyncItem:
       type: object
@@ -25552,6 +25907,9 @@ components:
         lastError:
           type: string
           description: "Error message from last failed sync"
+        pendingPath:
+          type: string
+          description: "The configured path in the repository, set while the last pull synced another path. A change of path starts a pull of it. Until one finishes, publish, delete, and move answer 409, except that one arriving while the pull runs waits for it and then runs."
         items:
           type: array
           description: "Sync state for each item"
@@ -25757,11 +26115,31 @@ components:
             - ssh
         token:
           type: string
-          description: "Personal access token (write-only)"
+          description: "Personal access token (write-only). An empty string clears it."
           writeOnly: true
         sshKeyPath:
           type: string
-          description: "Path to SSH private key"
+          description: "Path to SSH private key on the server. Only the default project's git sync reads a key file; another project takes sshKey."
+        sshKey:
+          type: string
+          description: "SSH private key in PEM form (write-only). An empty string clears it."
+          writeOnly: true
+        sshPassphrase:
+          type: string
+          description: "Passphrase of the SSH key (write-only). An empty string clears it."
+          writeOnly: true
+        tokenSet:
+          type: boolean
+          description: "Whether a token is set"
+          readOnly: true
+        sshKeySet:
+          type: boolean
+          description: "Whether an SSH key is set"
+          readOnly: true
+        sshPassphraseSet:
+          type: boolean
+          description: "Whether an SSH key passphrase is set"
+          readOnly: true
       required:
         - type
 
@@ -25775,7 +26153,7 @@ components:
           type: boolean
         interval:
           type: integer
-          description: "Sync interval in seconds"
+          description: "Sync interval in seconds, from 0 to 31536000 (one year). 0 pulls on no schedule. An update with another value is refused with 400."
       required:
         - enabled
         - onStartup
@@ -25810,6 +26188,14 @@ components:
           type: boolean
         commit:
           $ref: "#/components/schemas/SyncCommitConfig"
+        inventoryPath:
+          type: string
+          description: "Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. Empty means a pull leaves them alone."
+        warnings:
+          type: array
+          items:
+            type: string
+          description: "What a save that succeeded left undone, such as files of the default project that git_sync synced in a path the project took over and that could not be removed. Absent when there is none."
       required:
         - enabled
 
@@ -25833,6 +26219,9 @@ components:
           type: boolean
         commit:
           $ref: "#/components/schemas/SyncCommitConfig"
+        inventoryPath:
+          type: string
+          description: "Path, from the repository's root, of the JSON file whose node inventories each pull applies to the project's. An empty string stops applying one."
 
     CreateRemoteNodeRequest:
       type: object
@@ -26290,18 +26679,17 @@ components:
       type: string
       enum:
         - google
-        - microsoft
         - oauth2
         - mcp
+        - model
 
     OAuthClientType:
       type: string
-      description: "web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key."
+      description: "web for the server callback, desktop for loopback and paste, and public for a client without a secret."
       enum:
         - web
         - desktop
         - public
-        - service_account
 
     OAuthApp:
       type: object
@@ -26342,8 +26730,6 @@ components:
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26424,7 +26810,6 @@ components:
           description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
           enum:
             - google
-            - microsoft
             - oauth2
             - mcp
         clientFile:
@@ -26440,8 +26825,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26468,8 +26851,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26536,19 +26917,41 @@ components:
           type: string
         workspace:
           type: string
-          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name."
+          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project."
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
           type: string
-          description: "The ID of the OAuth app."
+          description: "The ID of the OAuth app. Empty for a model connection."
         grant:
           type: string
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model."
           enum:
             - authorization_code
             - device_code
             - client_credentials
-            - service_account
+            - api_key
+            - none
+        preset:
+          type: string
+          description: "model only: the preset ID, or custom."
+        protocols:
+          type: object
+          description: "model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocol"
+        allowedModels:
+          type: array
+          description: "model only: the model IDs that requests may name. Empty allows every model."
+          items:
+            type: string
+        keySet:
+          type: boolean
+          description: "model only: whether the connection holds a key. No response holds the key or a value derived from it."
+        keyUpdatedAt:
+          type: string
+          format: date-time
+          description: "model only: when the key was set."
         services:
           type: array
           items:
@@ -26598,6 +27001,35 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ModelAuth:
+      type: string
+      description: "The header that carries a model connection's key: x-api-key, or Authorization with bearer."
+      enum:
+        - x-api-key
+        - bearer
+
+    ModelProtocol:
+      type: object
+      required:
+        - origin
+        - auth
+      properties:
+        origin:
+          type: string
+          description: "The scheme and host of the base URL."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
+
+    ModelProtocolRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        baseUrl:
+          type: string
+          description: "Defaults to the preset's base URL. https with no user information, query, or fragment; a local-model preset and custom also take http."
+        auth:
+          $ref: "#/components/schemas/ModelAuth"
 
     ConnectionAttention:
       type: object
@@ -26687,14 +27119,35 @@ components:
       additionalProperties: false
       required:
         - name
-        - services
       properties:
         name:
           type: string
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
+        provider:
+          type: string
+          description: "Only model, which makes a model connection with no app. Other connections take the provider of their app."
+          enum:
+            - model
+        preset:
+          type: string
+          description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
+        protocols:
+          type: object
+          description: "model only: the protocols the connection serves, keyed by anthropic-messages, openai-chat, or openai-responses. Omitted, every protocol of the preset with its defaults. A protocol the preset lacks is refused; custom takes any."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        allowedModels:
+          type: array
+          description: "model only: the model IDs that requests may name, matched exactly. At most 1000 distinct IDs, each 1 to 256 bytes of UTF-8 with no control character."
+          items:
+            type: string
+        key:
+          type: string
+          writeOnly: true
+          description: "model only: the API key, required for the api_key grant and refused for none. It is stored encrypted and never returned. At most 8192 bytes of UTF-8 with no control character."
         app:
           type: string
-          description: "The ID of the OAuth app. The connection takes its provider. Required without resource. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
+          description: "The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
         resource:
           type: string
           description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs."
@@ -26706,14 +27159,18 @@ components:
             - dcr
         grant:
           type: string
-          description: "Defaults to authorization_code. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin."
+          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key."
           enum:
             - authorization_code
             - device_code
             - client_credentials
+            - api_key
+            - none
         services:
           type: array
-          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp connection has none."
+          x-go-type-skip-optional-pointer: true
+          x-omitempty: false
+          description: "Presets of the provider. An oauth2 connection has none, and names its scopes and bound hosts instead. An mcp or model connection has none."
           items:
             $ref: "#/components/schemas/ConnectionServiceRequest"
         scopes:
@@ -26779,6 +27236,20 @@ components:
       type: object
       additionalProperties: false
       properties:
+        protocols:
+          type: object
+          description: "model only: the full set of protocols the connection serves from now on; a protocol left out is removed. Omitted, the stored protocols stay. An entry without baseUrl or auth takes the preset's default, not the stored value, so an auth-only change of a protocol with a custom base URL repeats that URL. An empty map resets the connection to every protocol of the preset, with the preset's defaults. A new or changed base URL of a connection that holds a key needs key in the same request."
+          additionalProperties:
+            $ref: "#/components/schemas/ModelProtocolRequest"
+        allowedModels:
+          type: array
+          description: "model only: replaces the allowed model IDs. Empty allows every model."
+          items:
+            type: string
+        key:
+          type: string
+          writeOnly: true
+          description: "model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key."
         services:
           type: array
           items:
@@ -28132,10 +28603,15 @@ components:
           $ref: "#/components/schemas/ProjectState"
         role:
           $ref: "#/components/schemas/UserRole"
+        inPlaceFiles:
+          type: array
+          description: "The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only"
+          items:
+            type: string
 
     UnattachedStateDir:
       type: object
-      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it"
+      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them"
       required:
         - path
         - name
@@ -28160,6 +28636,141 @@ components:
           description: "Listed for admins only"
           items:
             $ref: "#/components/schemas/UnattachedStateDir"
+        warnings:
+          type: array
+          description: "The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only"
+          items:
+            type: string
+
+    MigrationReport:
+      type: object
+      description: "What the migration to projects made of the install, recorded before its first move"
+      required:
+        - projects
+        - moves
+        - attention
+      properties:
+        projects:
+          type: array
+          description: "The projects made from v2 workspaces, by name"
+          items:
+            $ref: "#/components/schemas/MigrationReportProject"
+        moves:
+          type: array
+          description: "The paths of v2's state that moved into projects"
+          items:
+            $ref: "#/components/schemas/MigrationReportMove"
+        attention:
+          type: array
+          description: "The groups of items that need an admin's attention, in the order of their kinds"
+          items:
+            $ref: "#/components/schemas/MigrationAttentionGroup"
+
+    MigrationReportProject:
+      type: object
+      required:
+        - name
+        - displayName
+        - files
+        - baseConfig
+        - baseConfigV2Order
+        - stateDir
+        - runsDir
+        - logDir
+        - artifactDir
+        - runWorkDir
+      properties:
+        name:
+          type: string
+        displayName:
+          type: string
+          description: "The name of the workspace the project was made from"
+        files:
+          type: array
+          description: "The workspace's DAG files, which run in place as the project's"
+          items:
+            type: string
+        baseConfig:
+          type: array
+          description: "The base config files the project reads, in order"
+          items:
+            type: string
+        baseConfigV2Order:
+          type: boolean
+          description: "The project reads its base config in v2's order until its own base.yaml exists"
+        stateDir:
+          type: string
+          description: "The directory of the project's state"
+        runsDir:
+          type: string
+          description: "The directory of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        logDir:
+          type: string
+          description: "The directory of the logs of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        artifactDir:
+          type: string
+          description: "The directory of the artifacts of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+        runWorkDir:
+          type: string
+          description: "The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart"
+
+    MigrationReportMove:
+      type: object
+      required:
+        - from
+        - to
+      properties:
+        from:
+          type: string
+        to:
+          type: string
+        stays:
+          type: array
+          description: "The directories in from that stayed where they were, such as the admin logs in the log directory"
+          items:
+            type: string
+
+    MigrationAttentionGroup:
+      type: object
+      required:
+        - kind
+        - title
+        - action
+        - items
+      properties:
+        kind:
+          type: string
+          description: "Identifies the group; its values do not change between releases"
+          enum:
+            - path-overlap
+            - cancelled-run
+            - renamed-workspace
+            - file-in-place
+            - copied-global-setting
+            - library-in-dags-dir
+            - link-out-of-dags-dir
+            - labelled-library-dag
+            - unsettled-label
+            - hidden-label
+            - later-document
+            - shadowed-in-place
+            - missing-skill
+            - cross-project-call
+            - variable-call-target
+            - library-base-config
+            - shared-dag-name
+            - shared-dag-file-name
+            - shared-queue
+        title:
+          type: string
+          description: "The group's title, as text for people"
+        action:
+          type: string
+          description: "What to do about the items, as text for people"
+        items:
+          type: array
+          items:
+            type: string
 
     WorkspaceDeprecationResponse:
       type: object

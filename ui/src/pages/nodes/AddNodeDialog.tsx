@@ -20,6 +20,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useClient } from '@/hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -82,6 +83,7 @@ export function AddNodeDialog({
 }): React.ReactElement {
   const client = useClient();
   const { apiURL } = useConfig();
+  const project = useRequestProject();
   const { ts } = useI18n();
   const [fields, setFields] = useState<Fields>(() => ({
     ...EMPTY,
@@ -128,7 +130,9 @@ export function AddNodeDialog({
         { node: built, accept: accept.length > 0 ? accept : undefined },
         (event) => {
           result = event;
-        }
+        },
+        undefined,
+        project
       );
       setTested({ fields: fieldsKey, accept, result });
     } catch (error) {

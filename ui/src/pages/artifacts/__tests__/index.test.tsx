@@ -52,6 +52,7 @@ vi.mock('@/contexts/SearchStateContext', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
+  useCanManageViews: () => true,
 }));
 
 vi.mock('@/hooks/useViews', () => ({

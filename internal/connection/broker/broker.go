@@ -23,7 +23,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +49,10 @@ const (
 
 // redacted replaces a secret in a provider's error text.
 const redacted = "[redacted]"
+
+// keyRejectedReason is the status reason of a model connection whose key
+// the provider answered 401 to.
+const keyRejectedReason = "the provider rejected the key (401)"
 
 // StepMinTTL is the minTTL that a step using a token in process asks for.
 const StepMinTTL = 5 * time.Minute
@@ -72,17 +78,26 @@ var ErrNeedsAttention = errors.New("connection needs attention")
 // holds the provider's error, without secrets, and the status stays.
 var ErrRefreshFailed = errors.New("token refresh failed")
 
+// ErrKeyMissing reports a model connection of the api_key grant that holds
+// no key: key_missing.
+var ErrKeyMissing = errors.New("the connection has no key")
+
 var (
 	// errStartOver drops a refresh result that a concurrent change made
 	// stale, so the call reads the token state again.
 	errStartOver = errors.New("token state changed during the refresh")
 	// errNoChange skips a status write that another process already made.
 	errNoChange = errors.New("status already set")
+	// errStaleKey skips the status write of a rejected key that a rotation
+	// or a change of base URLs has replaced.
+	errStaleKey = errors.New("the rejected key is no longer stored")
 )
 
 // Source hands out the access tokens of connections. The local Broker
 // refreshes them; a process without the connection store asks one that
-// has it.
+// has it. A model connection has no token: both methods fail for it with
+// connection.ErrModelConnection. Its key is handed out only by the
+// Broker's ModelKey, which is not part of Source.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -122,6 +137,18 @@ type StatusChange struct {
 	AppFrom, AppTo connection.AppStatus
 	// Reason is the provider's error, without secrets.
 	Reason string
+	// KeyRejected marks a model connection whose provider refused its key,
+	// which a rotation fixes, not a reconnect.
+	KeyRejected bool
+}
+
+// ModelKey is what the gateway sends a model connection's requests with.
+type ModelKey struct {
+	// Credential holds the key, empty for the none grant, and the full
+	// base URL and auth form of each protocol.
+	Credential connection.ModelCredential
+	// Generation names the stored credential, for ModelKeyRejected.
+	Generation int64
 }
 
 // Config is what a Broker needs.
@@ -205,6 +232,14 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	if conn == nil {
 		return "", 0, connection.ErrNotFound
 	}
+	// A stored record may name a provider this build does not have. Its
+	// connection gets no token, and an admin can remove it.
+	if !conn.Provider.Known() {
+		return "", 0, fmt.Errorf("connection %q: provider %q is not supported; remove the connection", conn.Name, conn.Provider)
+	}
+	if conn.Provider.HoldsModelKey() {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
+	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
 		return "", 0, err
@@ -262,6 +297,113 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 		return "", 0, err
 	}
 	return result(token)
+}
+
+// ModelKey returns the stored key of conn, a model connection, with the
+// base URLs and auth forms saved with it and its generation. It is not
+// part of Source, so no step and no worker reaches it: only the gateway
+// of a process with the connection store calls it.
+//
+// It hands out a key only while conn is connected: it fails with
+// ErrReconnectRequired while conn is pending or needs a reconnect, and
+// fails for a status it does not know. It also fails with ErrKeyMissing
+// for the api_key grant without a key, and when a base URL is not on one
+// of conn's bound hosts. A connection of another provider fails with
+// connection.ErrNotModelConnection.
+func (b *Broker) ModelKey(ctx context.Context, conn *connection.Connection) (ModelKey, error) {
+	if err := modelConnection(conn); err != nil {
+		return ModelKey{}, err
+	}
+	state, err := b.store.TokenState(ctx, conn)
+	if err != nil {
+		return ModelKey{}, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	switch state.Status {
+	case connection.TokenStatusConnected:
+	case connection.TokenStatusPending:
+		return ModelKey{}, reconnectRequired(conn, "the connection was never connected")
+	case connection.TokenStatusNeedsReconnect:
+		return ModelKey{}, needsReconnect(conn, state.StatusReason)
+	default:
+		// A status this build does not know, such as one a newer binary
+		// wrote, hands out no key.
+		return ModelKey{}, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
+	}
+	cred := state.ModelCredential
+	switch {
+	case conn.Grant == connection.GrantAPIKey && (cred == nil || cred.Key == ""):
+		return ModelKey{}, fmt.Errorf("connection %q: %w", conn.Name, ErrKeyMissing)
+	case cred == nil:
+		return ModelKey{}, fmt.Errorf("connection %q has no stored base URLs", conn.Name)
+	}
+	for _, protocol := range slices.Sorted(maps.Keys(cred.Endpoints)) {
+		u, err := url.Parse(cred.Endpoints[protocol].BaseURL)
+		if err != nil || !conn.BindsModelURL(protocol, u) {
+			// The record's origins are the bound hosts; a credential that
+			// a change wrote before its record fails until the record
+			// follows.
+			return ModelKey{}, fmt.Errorf("connection %q: the base URL of %s is not on one of its bound hosts (%s)",
+				conn.Name, protocol, strings.Join(conn.AllBoundHosts(), ", "))
+		}
+	}
+	return ModelKey{Credential: *cred, Generation: state.Generation}, nil
+}
+
+// ModelKeyRejected reports that the provider answered 401 to the key of
+// conn, a model connection, that ModelKey returned with generation: the one
+// cause of a rejected key (Spec 093 "Connection Status"). It sets
+// needs_reconnect once and only while generation is still stored, so a
+// rejection from before a rotation or a change of base URLs changes
+// nothing. The process whose write changed the status reports it. A
+// connection of the none grant holds no key, so its status never changes.
+// Like ModelKey, it is not part of Source.
+//
+// The status, the connection event, its notification, and the audit entry
+// carry one fixed reason, so no request or answer data reaches them.
+func (b *Broker) ModelKeyRejected(ctx context.Context, conn *connection.Connection, generation int64) error {
+	if err := modelConnection(conn); err != nil {
+		return err
+	}
+	if conn.Grant == connection.GrantNone {
+		return nil
+	}
+	var from connection.TokenStatus
+	_, err := b.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if st.Generation != generation {
+			return errStaleKey
+		}
+		if st.Status == connection.TokenStatusNeedsReconnect {
+			return errNoChange
+		}
+		from = st.Status
+		st.Status = connection.TokenStatusNeedsReconnect
+		st.StatusReason = keyRejectedReason
+		return nil
+	})
+	switch {
+	case errors.Is(err, errStaleKey), errors.Is(err, errNoChange):
+		return nil
+	case err != nil:
+		return fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	if b.onStatusChange != nil {
+		change := newStatusChange(conn, keyRejectedReason)
+		change.ConnectionFrom, change.ConnectionTo = from, connection.TokenStatusNeedsReconnect
+		change.KeyRejected = true
+		b.onStatusChange(context.WithoutCancel(ctx), *change)
+	}
+	return nil
+}
+
+// modelConnection reports why conn is not a model connection.
+func modelConnection(conn *connection.Connection) error {
+	switch {
+	case conn == nil:
+		return connection.ErrNotFound
+	case !conn.Provider.HoldsModelKey():
+		return fmt.Errorf("connection %q: %w", conn.Name, connection.ErrNotModelConnection)
+	}
+	return nil
 }
 
 // acquire returns the gate of key. Without the cache a gate only coalesces
@@ -467,19 +609,14 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 		}
 		return token, GrantedScopes(token, grant.Scopes), nil
 	}
-	token, err := refreshGrant(grant, app, conn, state.RefreshToken, state.GrantedScopes).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, state.RefreshToken).Refresh(ctx, nil)
 	return token, nil, err
 }
 
 // refreshGrant returns grant, the requests of app's client, set to refresh
-// refreshToken of conn, whose grant holds scopes.
-func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string, scopes []string) oauthrefresh.Grant {
+// refreshToken of conn.
+func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string) oauthrefresh.Grant {
 	grant.RefreshToken = refreshToken
-	// Without scopes, a provider grants those of the original grant (RFC
-	// 6749, section 6); some require them anyway.
-	if app.Provider.RefreshSendsScopes() {
-		grant.Scopes = oauthrefresh.MicrosoftScopes(scopes)
-	}
 	// The MCP authorization spec asks for the resource in every token
 	// request, so the server keeps issuing tokens for the MCP server alone.
 	if app.Provider.ResourceBound() {
@@ -496,7 +633,7 @@ func Refresh(ctx context.Context, app *connection.App, conn *connection.Connecti
 	if err != nil {
 		return nil, err
 	}
-	token, err := refreshGrant(grant, app, conn, refreshToken, conn.RequestedScopes()).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, refreshToken).Refresh(ctx, nil)
 	if err != nil {
 		return nil, errors.New(redact(err.Error(), refreshToken, app.ClientSecret))
 	}
@@ -550,9 +687,8 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantServiceAccount:
-		// A service account's token comes from a signed assertion, which
-		// the broker does not make yet.
+	case connection.GrantAPIKey, connection.GrantNone:
+		// A model connection has no token.
 		return false
 	}
 	return false
@@ -779,10 +915,7 @@ func (r request) usableCached(token *oauth2.Token) bool {
 // resourceKey returns the key under which conn keeps the token of
 // resource.
 func resourceKey(conn *connection.Connection, resource string) (string, error) {
-	switch {
-	case conn.Provider.TokenPerResource():
-		// Such resources come with the provider's service presets.
-	case resource == "", conn.Provider.ResourceBound() && resource == conn.Resource:
+	if resource == "" || conn.Provider.ResourceBound() && resource == conn.Resource {
 		return "", nil
 	}
 	return "", fmt.Errorf("connection %q does not serve resource %q", conn.Name, resource)

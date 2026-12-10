@@ -41,6 +41,10 @@ Rules:
   in `supportedVersions`, and responses carry no `Mcp-Session-Id`.
 - A client on an earlier revision initializes a session, and its later
   requests carry the session's `Mcp-Session-Id`.
+- A session ends once none of its requests has been in flight for one hour. An
+  open standalone event stream (`GET`) is a request in flight. A request that
+  carries the `Mcp-Session-Id` of an ended session receives `404 Not Found`, and
+  the client initializes a new session.
 - A client gets the same tools, resources, prompts, and resource update
   notifications on every revision. On `2026-07-28` it receives the
   notifications on a `subscriptions/listen` stream.
@@ -137,6 +141,7 @@ Supported resource families:
 | Run logs | `dagu://runs/{name}/{dagRunId}/logs` | `application/json` | Current log data for the named DAG run. |
 | Step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one DAG-run step. |
 | Child run details | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | Current details for a child DAG run addressed under its root run, plus top-level `outputs`, `outputsOmitted`, and `outputsError` fields beside `dagRunDetails`, as for run details. |
+| Child run logs | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` | `application/json` | Current scheduler log of a child DAG run addressed under its root run, in the run log model. |
 | Child step log | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one child-run step. |
 | Foreach items | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `application/json` | Items of a foreach step with the status each body run reached. |
 | Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
@@ -166,6 +171,36 @@ Rules:
   collection, run detail, or run log resources.
 - Run log and step log resources may accept query parameters supported by the
   Dagu log reader.
+
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), DAGs,
+runs, and Wiki pages belong to a project, and MCP addresses them as the
+API does:
+
+- Every DAG and run resource takes the `project` query parameter, a project
+  name matched without regard to case, and `library=true` for the library
+  DAGs that run in the project and their runs there. Without `project`, a
+  resource addresses the default project. The parameters select the
+  project; they do not change the identity of the resource inside it.
+- Every DAG and run URI that a tool result or a resource returns carries
+  the `project` and `library` parameters of the call that made it, so it
+  reads back the same project. A result of a search of every project names
+  its own project.
+- Wiki URIs are `dagu://wiki/{project}` for a project's page tree and
+  `dagu://wiki/{project}/{path}` for a page. `dagu://wiki` is the default
+  project's page tree. No workspace narrows a project's Wiki: a page of a
+  v2 workspace in the default project is addressed by its path, such as
+  `ops/runbook`.
+- A resource of a project the caller cannot see is not found, as for a
+  project that does not exist. A resource of a project whose stores are not
+  open fails as unavailable.
+- Reference resources and skills belong to no project.
+- The tool descriptions, the tool reference topics, and the prompts state
+  these rules.
+
+While `experimental_projects` is off, no URI takes `project` or `library`,
+and the first segment of a Wiki URI names a workspace.
 
 ### Skills
 

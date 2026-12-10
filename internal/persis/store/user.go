@@ -392,8 +392,11 @@ func (s *UserStore) Patch(ctx context.Context, id string, patch auth.UserPatch) 
 	if patch.WorkspaceAccess != nil {
 		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(patch.WorkspaceAccess)
 	}
-	if patch.Role != nil || patch.WorkspaceAccess != nil {
-		if err := auth.ValidateWorkspaceAccess(stored.Role, stored.WorkspaceAccess, nil); err != nil {
+	if patch.ProjectGrants != nil {
+		stored.ProjectGrants = slices.Clone(*patch.ProjectGrants)
+	}
+	if patch.Role != nil || patch.WorkspaceAccess != nil || patch.ProjectGrants != nil {
+		if err := auth.ValidateAccess(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants); err != nil {
 			return nil, err
 		}
 	}

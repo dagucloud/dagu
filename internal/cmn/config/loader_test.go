@@ -33,6 +33,35 @@ func testLoadWithError(t *testing.T, opts ...ConfigLoaderOption) error {
 	return err
 }
 
+func TestLoad_DAGRunsRetention(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "")
+		cfg := testLoad(t)
+		assert.Zero(t, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+dag_runs:
+  retention_days: 30
+`)
+		assert.Equal(t, 30, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "14")
+		cfg := testLoad(t)
+		assert.Equal(t, 14, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Negative", func(t *testing.T) {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("dag_runs:\n  retention_days: -1\n"), 0600))
+		err := testLoadWithError(t, WithConfigFile(configFile))
+		require.ErrorContains(t, err, "dag_runs.retention_days must be >= 0")
+	})
+}
+
 func TestLoad_DAGDiscovery(t *testing.T) {
 	t.Run("Default", func(t *testing.T) {
 		t.Setenv("DAGU_DAG_DISCOVERY_RECURSIVE", "")
@@ -324,6 +353,7 @@ func TestLoad_Env(t *testing.T) {
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -348,6 +378,7 @@ func TestLoad_Env(t *testing.T) {
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         filepath.Join(testPaths, "base.yaml"),
 			CalendarsDir:       filepath.Join(testPaths, "calendars"),
+			A2ADir:             filepath.Join(testPaths, "dags", "a2a"),
 			DAGRunsDir:         filepath.Join(testPaths, "runs"),
 			DAGRunWorkDir:      filepath.Join(testPaths, "data", "dag-run-work"),
 			ProcDir:            filepath.Join(testPaths, "proc"),
@@ -1299,6 +1330,7 @@ scheduler:
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -1321,6 +1353,7 @@ scheduler:
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         resolvedTestPath(t, "/var/dagu/base.yaml"),
 			CalendarsDir:       resolvedTestPath(t, "/var/dagu/calendars"),
+			A2ADir:             resolvedTestPath(t, "/var/dagu/dags/a2a"),
 			Executable:         resolvedTestPath(t, "/usr/local/bin/dagu"),
 			DAGRunsDir:         resolvedTestPath(t, "/var/dagu/data/dag-runs"),
 			DAGRunWorkDir:      resolvedTestPath(t, "/var/dagu/data/dag-run-work"),

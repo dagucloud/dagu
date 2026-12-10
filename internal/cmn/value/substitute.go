@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -109,9 +110,14 @@ func runCommandWithContext(ctx context.Context, cmdStr string) (string, error) {
 	commandCtx, cancel, timeout := withCommandTimeout(ctx, substituteCommandTimeout())
 	defer cancel()
 
-	// Binding arguments reach the shell after Dagu identifies the authored command.
+	// Unresolved bindings become shell-safe tokens, while expanded variables and
+	// resolved references are formatted as literal data for the active shell.
 	protected, _ := commandCtx.Value(protectedReferencesKey{}).(protectedReferences)
-	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
+	shellName := commandShellNameFromContext(ctx)
+	cmdStr, err := restoreProtectedCommandArguments(cmdStr, shellName, protected)
+	if err != nil {
+		return "", err
+	}
 
 	var cmd *exec.Cmd
 	if shell, ok := commandSubstitutionShellFromContext(ctx); ok {
@@ -146,6 +152,221 @@ func runCommandWithContext(ctx context.Context, cmdStr string) (string, error) {
 		)
 	}
 	return restoreProtectedReferences(strings.TrimSpace(stdout.String()), protected.fromCommand), nil
+}
+
+func commandShellNameFromContext(ctx context.Context) string {
+	if shell, ok := commandSubstitutionShellFromContext(ctx); ok {
+		return shell[0]
+	}
+	name, _ := splitShellCommand(shellCommandFromContext(ctx))
+	return name
+}
+
+// hereDocSlot is where a value was written into a here-document body.
+type hereDocSlot struct {
+	start, end int
+	doc        hereDoc
+}
+
+// errValueEndsHereDoc reports a value that would close the here-document it
+// is inserted into, so that the body lines after it would run as commands.
+var errValueEndsHereDoc = errors.New("an inserted value would end a here-document early")
+
+// errValueNotCmdWord reports a value that cmd.exe could read as syntax.
+// cmd.exe has no quoting that keeps every value literal.
+var errValueNotCmdWord = errors.New(`cmd.exe takes an inserted value only as one word of ASCII letters, digits, and - _ . / \ : characters`)
+
+// errValueNotArithmeticNumber reports a value inside shell arithmetic. The
+// shell expands arithmetic text again, so $(...) runs there even when quoted.
+var errValueNotArithmeticNumber = errors.New("shell arithmetic takes an inserted value only as a plain decimal number")
+
+// decimalNumberPattern matches a plain decimal number.
+var decimalNumberPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
+
+func restoreProtectedCommandArguments(cmdStr, shellName string, protected protectedReferences) (string, error) {
+	cmdStr = restoreProtectedReferences(cmdStr, protected.toCommand)
+	if !strings.ContainsRune(cmdStr, '\uE000') {
+		return cmdStr, nil
+	}
+
+	byPlaceholder := make(map[string]shieldedValue, len(protected.literals)+8)
+	for _, entry := range protected.literals {
+		byPlaceholder[entry.placeholder] = entry
+	}
+	if protected.shield != nil {
+		for _, entry := range protected.shield.entries {
+			byPlaceholder[entry.placeholder] = entry
+		}
+	}
+	if len(byPlaceholder) == 0 {
+		return cmdStr, nil
+	}
+
+	isCmd := cmdutil.IsCmdShell(shellName)
+	syntax := posixSyntax
+	if cmdutil.IsPowerShell(shellName) {
+		syntax = powerShellSyntax
+	}
+	var b strings.Builder
+	var slots []hereDocSlot
+	pos := 0
+	for pos < len(cmdStr) {
+		rel := strings.Index(cmdStr[pos:], "\uE000DAGU_")
+		if rel < 0 {
+			b.WriteString(cmdStr[pos:])
+			break
+		}
+		idx := pos + rel
+		matchedKey := ""
+		var matchedEntry shieldedValue
+		for key, entry := range byPlaceholder {
+			if strings.HasPrefix(cmdStr[idx:], key) {
+				matchedKey = key
+				matchedEntry = entry
+				break
+			}
+		}
+		if matchedKey == "" {
+			b.WriteString(cmdStr[pos : idx+len("\uE000DAGU_")])
+			pos = idx + len("\uE000DAGU_")
+			continue
+		}
+
+		b.WriteString(cmdStr[pos:idx])
+		pos = idx + len(matchedKey)
+		if isCmd {
+			if !isCmdWord(matchedEntry.raw) {
+				return "", errValueNotCmdWord
+			}
+			b.WriteString(matchedEntry.slotText())
+			continue
+		}
+		info := shellQuoteInfoAt(cmdStr, idx, syntax)
+		if info.arithmetic && !decimalNumberPattern.MatchString(matchedEntry.raw) {
+			return "", errValueNotArithmeticNumber
+		}
+		start := b.Len()
+		b.WriteString(formatProtectedCommandLiteral(matchedEntry, shellName, info))
+		if info.context == shellHereDoc {
+			slots = append(slots, hereDocSlot{start: start, end: b.Len(), doc: info.hereDoc})
+		}
+	}
+	restored := b.String()
+	for _, slot := range slots {
+		if slotEndsHereDoc(restored, slot) {
+			return "", errValueEndsHereDoc
+		}
+	}
+	return restored, nil
+}
+
+// slotEndsHereDoc reports whether a body line that holds part of the slot
+// closes its here-document. Whole lines are checked, so text next to the
+// slot, including another inserted value, counts too.
+func slotEndsHereDoc(cmdStr string, slot hereDocSlot) bool {
+	lineStart := strings.LastIndexByte(cmdStr[:slot.start], '\n') + 1
+	lineEnd := len(cmdStr)
+	if i := strings.IndexByte(cmdStr[slot.end:], '\n'); i >= 0 {
+		lineEnd = slot.end + i
+	}
+	for line := range strings.SplitSeq(cmdStr[lineStart:lineEnd], "\n") {
+		if slot.doc.ends(line) {
+			return true
+		}
+	}
+	return false
+}
+
+var (
+	posixDoubleQuotedReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`$`, `\$`,
+		"`", "\\`",
+	)
+	posixUnquotedHereDocReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`$`, `\$`,
+		"`", "\\`",
+	)
+	posixANSICReplacer = strings.NewReplacer(
+		`\`, `\\`,
+		`'`, `\'`,
+		"\n", `\n`,
+		"\r", `\r`,
+		"\t", `\t`,
+	)
+	// PowerShell reads the typographic quotes as quotes too.
+	powerShellDoubleQuotedReplacer = strings.NewReplacer(
+		"`", "``",
+		`"`, `""`,
+		"\u201C", "`\u201C",
+		"\u201D", "`\u201D",
+		"\u201E", "`\u201E",
+		`$`, "`$",
+		"\n", "`n",
+		"\r", "`r",
+		"\t", "`t",
+		"\x00", "`0",
+	)
+	powerShellSingleQuotedReplacer = strings.NewReplacer(
+		"'", "''",
+		"\u2018", "\u2018\u2018",
+		"\u2019", "\u2019\u2019",
+		"\u201A", "\u201A\u201A",
+		"\u201B", "\u201B\u201B",
+	)
+)
+
+// isCmdWord reports whether cmd.exe reads value as one literal word.
+func isCmdWord(value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9') ||
+			strings.IndexByte(`-_./\:`, c) >= 0 {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func formatProtectedCommandLiteral(entry shieldedValue, shellName string, info shellQuoteInfo) string {
+	slotText := entry.slotText()
+
+	if cmdutil.IsPowerShell(shellName) {
+		switch info.context {
+		case shellSingleQuoted:
+			return powerShellSingleQuotedReplacer.Replace(slotText)
+		case shellDoubleQuoted:
+			return powerShellDoubleQuotedReplacer.Replace(entry.raw)
+		case shellUnquoted, shellHereDoc:
+			// Quoted as one word below.
+		}
+		if decimalNumberPattern.MatchString(entry.raw) {
+			// A quoted number is a string to PowerShell: '10' -gt 3 is false.
+			return entry.raw
+		}
+		return "'" + powerShellSingleQuotedReplacer.Replace(entry.raw) + "'"
+	}
+
+	switch info.context {
+	case shellSingleQuoted:
+		if info.ansic {
+			return posixANSICReplacer.Replace(slotText)
+		}
+		return strings.ReplaceAll(slotText, "'", `'\''`)
+	case shellDoubleQuoted:
+		return posixDoubleQuotedReplacer.Replace(entry.raw)
+	case shellHereDoc:
+		if info.hereDoc.quoted {
+			return slotText
+		}
+		return posixUnquotedHereDocReplacer.Replace(slotText)
+	case shellUnquoted:
+		// Quoted as one word below.
+	}
+	return cmdutil.ShellQuote(entry.raw)
 }
 
 func buildShellCommandArgsContext(ctx context.Context, shell []string, cmdStr string) *exec.Cmd {
@@ -244,6 +465,9 @@ func substituteCommandsWithContext(ctx context.Context, input string) (string, e
 					if err != nil {
 						return "", err
 					}
+					if shield := expandedValueShieldFrom(ctx); shield != nil {
+						output = shield.shield(output)
+					}
 					result.WriteString(output)
 				}
 				cmdBuilder.Reset()
@@ -288,6 +512,9 @@ func substituteShellCommandsWithContext(ctx context.Context, input string) (stri
 		output, err := runCommandWithContext(ctx, unescapeDollars(ctx, read.cmd))
 		if err != nil {
 			return "", err
+		}
+		if shield := expandedValueShieldFrom(ctx); shield != nil {
+			output = shield.shield(output)
 		}
 		result.WriteString(output)
 		i = read.end

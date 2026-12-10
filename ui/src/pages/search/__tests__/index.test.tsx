@@ -7,6 +7,7 @@ import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useInfinite } from '@/hooks/api';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import { SearchStateProvider } from '@/contexts/SearchStateContext';
 import SearchPage from '../index';
 
@@ -113,6 +114,45 @@ describe('SearchPage', () => {
     expect(
       screen.getByText('Enter a search term and press Enter or click Search')
     ).toBeInTheDocument();
+  });
+
+  it('searches the selected project', () => {
+    mockUseInfinite.mockReturnValue({
+      data: [],
+      error: undefined,
+      isLoading: false,
+      isValidating: false,
+      setSize: vi.fn(),
+      mutate: vi.fn(),
+    } as never);
+
+    render(
+      <ProjectContext.Provider
+        value={{
+          enabled: true,
+          projects: [],
+          loaded: true,
+          error: null,
+          project: 'infra',
+          selectProject: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        <MemoryRouter initialEntries={['/search?q=needle']}>
+          <SearchStateProvider>
+            <SearchPage />
+          </SearchStateProvider>
+        </MemoryRouter>
+      </ProjectContext.Provider>
+    );
+
+    const calls = (useInfinite as unknown as { mock: { calls: unknown[][] } })
+      .mock.calls;
+    const getKey = calls[calls.length - 1]![1] as (
+      index: number,
+      previous: null
+    ) => { params: { query: { project?: string } } };
+    expect(getKey(0, null).params.query.project).toBe('infra');
   });
 
   it('treats the legacy docs scope as Wiki search', () => {

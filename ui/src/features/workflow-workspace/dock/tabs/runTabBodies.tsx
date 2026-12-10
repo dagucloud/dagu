@@ -68,6 +68,8 @@ import { AgentRunSummary } from './AgentRunSummary';
 import { logTargetFromUrl } from './logTarget';
 import { scopeDetailsToStep } from './stepScope';
 import type { DockTabBodyProps, RunTabProps } from './types';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { projectLink } from '@/lib/project';
 
 type AgentEvent = components['schemas']['AgentEvent'];
 
@@ -143,6 +145,7 @@ export function RunTimelineWithOpener({
 }) {
   const openOnStack = useOpenSubRun();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const hidden = useDockHidden();
   const newTab = useRef(false);
   const note = (event: MouseEvent | KeyboardEvent) => {
@@ -155,16 +158,19 @@ export function RunTimelineWithOpener({
         return;
       }
       window.open(
-        buildDAGRunPageURL({
-          rootDAGRunName: details.rootDAGRunName || details.name,
-          rootDAGRunId: details.rootDAGRunId || details.dagRunId,
-          subDAGRunId: entry.dagRunId,
-          remoteNode,
-        }),
+        projectLink(
+          buildDAGRunPageURL({
+            rootDAGRunName: details.rootDAGRunName || details.name,
+            rootDAGRunId: details.rootDAGRunId || details.dagRunId,
+            subDAGRunId: entry.dagRunId,
+            remoteNode,
+          }),
+          project
+        ),
         '_blank'
       );
     },
-    [details, openOnStack, remoteNode]
+    [details, openOnStack, project, remoteNode]
   );
   return (
     <div className={className} onClickCapture={note} onKeyDownCapture={note}>
@@ -362,7 +368,9 @@ function ActionsBody({ run, details, step }: RunTabProps) {
       ...waitingSubRunNodes,
     ].some((n) => n.step.name === step);
     const waiting = details.status === Status.Waiting;
-    const resumePending = waiting && details.approvalResumePending;
+    const resumePending =
+      (waiting || details.status === Status.Queued) &&
+      details.approvalResumePending;
     const taskResumePending = waiting && details.humanTaskResumePending;
     if (!waits && !resumePending && !taskResumePending) {
       return <RunTabEmpty>{ts('This step needs no action.')}</RunTabEmpty>;
@@ -383,9 +391,11 @@ function ActionsBody({ run, details, step }: RunTabProps) {
   }
   return (
     <div className={`${SCROLL} space-y-4`}>
-      {details.status === Status.Waiting && details.approvalResumePending && (
-        <ApprovalResumeAlert dagRun={details} />
-      )}
+      {(details.status === Status.Waiting ||
+        details.status === Status.Queued) &&
+        details.approvalResumePending && (
+          <ApprovalResumeAlert dagRun={details} />
+        )}
       {hasHumanTaskWork && (
         <HumanTasksTab dagRun={details} onChanged={run.refresh} bare />
       )}

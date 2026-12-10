@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -24,8 +26,14 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-// projectParam is the query parameter that names the project of a request.
-const projectParam = "project"
+const (
+	// projectParam is the query parameter that names the project of a
+	// request.
+	projectParam = "project"
+	// libraryParam is the query parameter that, set to true, addresses the
+	// library DAGs that run in the project of a request.
+	libraryParam = "library"
+)
 
 // While projects are on, a request reaches the API of the project it names:
 //
@@ -34,11 +42,23 @@ const projectParam = "project"
 //	                      project checks the caller's role there
 //	              yes ──▶ that project's API, or 404 when the caller
 //	                      cannot see the project
+//	            library=true ──▶ the project's library API instead
 //
 // Each project's API holds that project's stores, so a handler reads and
-// writes only the project the request addresses.
+// writes only the project the request addresses. A project's library API
+// holds the library's DAGs and the runs of library DAGs in the project.
 
-type projectScopeKey struct{}
+type (
+	projectScopeKey struct{}
+	libraryScopeKey struct{}
+)
+
+// inLibraryScope reports whether a request addresses the library DAGs of
+// its project.
+func inLibraryScope(ctx context.Context) bool {
+	library, _ := ctx.Value(libraryScopeKey{}).(bool)
+	return library
+}
 
 // withProjectScope returns ctx carrying the project a request addresses and
 // the caller's role in it.
@@ -55,18 +75,21 @@ func projectScopeFrom(ctx context.Context) (projectaccess.Access, bool) {
 
 // WithProjectAPIs sets what serves the DAGs and runs of each project while
 // projects are on. projects holds the projects a request may name. lookup
-// returns the API of a registered project, the default one included, and
-// dags returns its DAG store. Each reports false while the project's stores
-// are not open, as while the project is being deleted.
+// returns the API of a registered project, the default one included, dags
+// returns its DAG store, and library returns the API of the library DAGs
+// that run in it. Each reports false while the project's stores are not
+// open, as while the project is being deleted.
 func WithProjectAPIs(
 	projects project.Registry,
 	lookup func(project.Project) (*API, bool),
 	dags func(project.Project) (*persis.DAGRepository, bool),
+	library func(project.Project) (*API, bool),
 ) APIOption {
 	return func(a *API) {
 		a.projectRequests = projectaccess.New(projects)
 		a.projectAPIs = lookup
 		a.projectDAGs = dags
+		a.libraryAPIs = library
 	}
 }
 
@@ -75,19 +98,31 @@ func WithProjectAPIs(
 type projectOperations struct {
 	// takes holds the IDs of the operations that take project.
 	takes map[string]bool
+	// library holds the IDs of the operations that take library.
+	library map[string]bool
 	// byRoute holds the ID of each operation by its method and path
 	// template, such as "GET /dags/{fileName}".
 	byRoute map[string]string
 }
 
 func newProjectOperations(swagger *openapi3.T) projectOperations {
-	ops := projectOperations{takes: make(map[string]bool), byRoute: make(map[string]string)}
+	ops := projectOperations{
+		takes:   make(map[string]bool),
+		library: make(map[string]bool),
+		byRoute: make(map[string]string),
+	}
 	for path, item := range swagger.Paths.Map() {
 		for method, op := range item.Operations() {
 			ops.byRoute[method+" "+path] = op.OperationID
 			for _, param := range op.Parameters {
-				if param.Value != nil && param.Value.In == openapi3.ParameterInQuery && param.Value.Name == projectParam {
+				if param.Value == nil || param.Value.In != openapi3.ParameterInQuery {
+					continue
+				}
+				switch param.Value.Name {
+				case projectParam:
 					ops.takes[op.OperationID] = true
+				case libraryParam:
+					ops.library[op.OperationID] = true
 				}
 			}
 		}
@@ -95,9 +130,9 @@ func newProjectOperations(swagger *openapi3.T) projectOperations {
 	return ops
 }
 
-// refusal returns the error for a request to routes that names a project
-// on an operation that does not take one, and nil for any other request.
-func (ops projectOperations) refusal(routes http.Handler, r *http.Request) error {
+// refusal returns the error for a request to routes that sets param on an
+// operation absent from takes, and nil for any other request.
+func (ops projectOperations) refusal(routes http.Handler, r *http.Request, param string, takes map[string]bool) error {
 	mux, ok := routes.(chi.Routes)
 	if !ok {
 		return nil
@@ -107,14 +142,84 @@ func (ops projectOperations) refusal(routes http.Handler, r *http.Request) error
 		path = rctx.RoutePath
 	}
 	id, ok := ops.byRoute[r.Method+" "+mux.Find(chi.NewRouteContext(), r.Method, path)]
-	if !ok || ops.takes[id] {
+	if !ok || takes[id] {
 		return nil
+	}
+	hint := "this path serves no single project; remove project"
+	if param == libraryParam {
+		hint = "library applies to reading library DAGs and their runs, to starting, retrying, and stopping those runs, and to saving a library DAG's spec; remove library"
 	}
 	return &Error{
 		HTTPStatus: http.StatusBadRequest,
 		Code:       api.ErrorCodeBadRequest,
-		Message:    fmt.Sprintf("%s does not take the %s parameter", id, projectParam),
+		Message:    fmt.Sprintf("%s does not take the %s parameter: %s", id, param, hint),
 	}
+}
+
+// singleValue returns the value of param in query, and whether query sets
+// it. A parameter given more than once is refused, since the request would
+// otherwise address only one of the values.
+func singleValue(query url.Values, param string) (string, bool, error) {
+	values, ok := query[param]
+	switch {
+	case !ok:
+		return "", false, nil
+	case len(values) > 1:
+		return "", true, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    fmt.Sprintf("the %s parameter is given %d times: give it once", param, len(values)),
+		}
+	case len(values) == 0:
+		return "", true, nil
+	default:
+		return values[0], true, nil
+	}
+}
+
+// libraryRequested reports whether query sets library, and to true.
+func libraryRequested(query url.Values) (requested, named bool, err error) {
+	value, named, err := singleValue(query, libraryParam)
+	if err != nil || !named {
+		return false, named, err
+	}
+	library, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, true, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    fmt.Sprintf("the %s parameter must be true or false, not %q", libraryParam, value),
+		}
+	}
+	return library, true, nil
+}
+
+// refuseRemoteLibrary refuses a request that sets library and names a
+// remote node. A node that does not keep library runs apart ignores library
+// and would act on its own run of the same name.
+func refuseRemoteLibrary(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		node := query.Get("remoteNode")
+		if _, ok := query[libraryParam]; ok && node != "" && node != "local" {
+			WriteErrorResponse(w, &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Code:       api.ErrorCodeBadRequest,
+				Message: fmt.Sprintf("the %s parameter is not served through remote nodes: send the request to the API of node %s itself",
+					libraryParam, node),
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// errNoLibrary answers a request for the library while no library is
+// configured.
+var errNoLibrary = &Error{
+	HTTPStatus: http.StatusNotFound,
+	Code:       api.ErrorCodeNotFound,
+	Message:    "no library is configured: set paths.alt_dags_dir to the library's directory to read library DAGs and their runs",
 }
 
 // projectRoutes returns the handler of the API's routes, built once by
@@ -128,9 +233,11 @@ func (a *API) projectRoutes(build func(*API) http.Handler) http.Handler {
 
 // dispatchProjects serves a request that names a project with that
 // project's API, and any other request with the API of the default
-// project. Each API serves the operations with middlewares and options.
-// A request that names a project on an operation that does not take one
-// gets 400 before its project is looked up.
+// project. A request that sets library to true is served with the library
+// API of its project. Each API serves the operations with middlewares and
+// options. A request that names a project or sets library, to any value,
+// on an operation that does not take it gets 400 before its project is
+// looked up.
 func (a *API) dispatchProjects(
 	swagger *openapi3.T,
 	middlewares []api.StrictMiddlewareFunc,
@@ -143,36 +250,59 @@ func (a *API) dispatchProjects(
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		routes := a.projectRoutes(build)
-		values, named := r.URL.Query()[projectParam]
-		if !named {
-			routes.ServeHTTP(w, r)
-			return
+		query := r.URL.Query()
+		name, named, err := singleValue(query, projectParam)
+		library, libraryNamed := false, false
+		if err == nil {
+			library, libraryNamed, err = libraryRequested(query)
 		}
-		if err := ops.refusal(routes, r); err != nil {
+		if err == nil && libraryNamed {
+			err = ops.refusal(routes, r, libraryParam, ops.library)
+		}
+		if err == nil && named {
+			err = ops.refusal(routes, r, projectParam, ops.takes)
+		}
+		if err == nil && library && a.config.Paths.AltDAGsDir == "" {
+			err = errNoLibrary
+		}
+		if err != nil {
 			a.handleError(w, r, err)
 			return
 		}
-		name := ""
-		if len(values) > 0 {
-			name = values[0]
+		if !named && !library {
+			routes.ServeHTTP(w, r)
+			return
+		}
+		if !named {
+			name = project.DefaultName
 		}
 		access, err := a.projectAccessFor(r.Context(), name)
 		if err != nil {
 			a.handleError(w, r, err)
 			return
 		}
-		target, ok := a.projectAPIs(access.Project)
+		lookup := a.projectAPIs
+		if library {
+			lookup = a.libraryAPIs
+		}
+		target, ok := lookup(access.Project)
 		if !ok {
 			a.handleError(w, r, projectUnserved(access.Project, name))
 			return
 		}
-		target.projectRoutes(build).ServeHTTP(w, r.WithContext(withProjectScope(r.Context(), access)))
+		ctx := withProjectScope(r.Context(), access)
+		if library {
+			ctx = context.WithValue(ctx, libraryScopeKey{}, true)
+		}
+		target.projectRoutes(build).ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
 // projectScopeMiddleware gives an operation that takes project the caller's
 // access to the default project when the request names none, and names the
-// project in the audit entries the operation logs.
+// project in the audit entries the operation logs. A search that names no
+// project reads every project the caller can see, so it gets no default
+// access.
 func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 		if !takes[operationID] {
@@ -180,6 +310,9 @@ func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddleware
 		}
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			scope, ok := projectScopeFrom(ctx)
+			if !ok && searchesProjects[operationID] {
+				return next(context.WithValue(ctx, allProjectsSearchKey{}, true), w, r, request)
+			}
 			if !ok {
 				access, err := a.projectAccessFor(ctx, project.DefaultName)
 				if err != nil {
@@ -231,7 +364,7 @@ func projectUnserved(p project.Project, name string) *Error {
 	return &Error{
 		HTTPStatus: http.StatusServiceUnavailable,
 		Code:       api.ErrorCodeInternalError,
-		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open", name),
+		Message:    fmt.Sprintf("project %q is unavailable: its stores are not open yet; retry in a few seconds, and see the server log if this persists", name),
 	}
 }
 
@@ -247,7 +380,7 @@ func projectNotFound(name string) *Error {
 // called name and the addressed project has no such DAG, an error that
 // names the projects the caller can see that have one.
 func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) error {
-	if err == nil || name == "" {
+	if err == nil || name == "" || inLibraryScope(ctx) {
 		return err
 	}
 	if _, _, status := a.resolveError(err); status != http.StatusNotFound {
@@ -388,6 +521,10 @@ type webhookManager interface {
 	ConfigureWebhookHMAC(ctx context.Context, dagName string, authMode auth.WebhookAuthMode, enforcementMode auth.WebhookHMACEnforcementMode) (*auth.Webhook, error)
 	RegenerateWebhookHMACSecret(ctx context.Context, dagName string) (*authservice.WebhookHMACSecretResult, error)
 	DisableWebhookHMAC(ctx context.Context, dagName string) (*auth.Webhook, error)
+	EnablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
+	DisablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
+	RegeneratePublicWebhookToken(ctx context.Context, dagName string) (*auth.Webhook, error)
+	ConfigurePublicWebhookSender(ctx context.Context, dagName string, input authservice.PublicWebhookSenderInput) (*authservice.PublicWebhookSenderResult, error)
 }
 
 // webhookManagement checks that the caller may manage webhooks and returns

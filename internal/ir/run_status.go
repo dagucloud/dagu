@@ -113,6 +113,25 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoProjectWorkerConditions are the conditions a run of a project other
+// than the default one waits under when every matching worker runs a Dagu
+// version without projects, or has projects off. The scheduler's queue and
+// the coordinator write the same pair.
+func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoProjectWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoProjectWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoProjectWorkerConditions.
+const (
+	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
+	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+)
+
 // Messages of NoConnectionWorkerConditions.
 const (
 	NoConnectionWorkerRunnableMessage = "The DAG-run cannot start because it declares connections, which no healthy matching worker supports. Upgrade the matching workers."
@@ -262,6 +281,9 @@ type DAGRunStatus struct {
 	// TriggerSubject names the external subject that owns the run, such as an
 	// A2A task. Later attempts keep it.
 	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
+	// A2AContextID is the A2A contextId the client supplied. Later attempts
+	// keep it.
+	A2AContextID string `json:"a2aContextId,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -369,10 +391,13 @@ type ReusedInput struct {
 	Changes []StepChange `json:"changes,omitempty"`
 }
 
-// ResumeAdmission identifies one checkpoint's queue publication. Admitted
-// means its item was durably published, not that execution has started or
-// succeeded. It is retained after dequeue so a repeated completion cannot
-// recreate an item already accepted by a dispatcher.
+// ResumeAdmission identifies one checkpoint's queue publication. The publisher
+// records ID when marking the run Queued, before the queue item becomes
+// visible, and writes nothing further to the run's status after hand-off.
+// Admitted is set by the dispatcher before dispatching or removing the item
+// (or by older publishers before this change); it records acknowledgement, not
+// that execution has started or succeeded, and is retained after dequeue so a
+// repeated completion cannot recreate an item already accepted by a dispatcher.
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`

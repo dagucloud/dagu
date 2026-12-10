@@ -174,7 +174,7 @@ func startMarkerReaderMode(t *testing.T, dagsDir, markerPath string, recursive b
 	t.Helper()
 	repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), persis.DAGRepositoryOptions{})
 	opts := append([]EntryReaderOption{
-		withWatcherFactory(newSilentWatcher),
+		WithWatcher(newSilentWatcher),
 		withResyncInterval(0),
 		WithChangeMarker(readerMarkerPath(markerPath), 25*time.Millisecond),
 		withMarkerRefreshGap(0),

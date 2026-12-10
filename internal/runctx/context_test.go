@@ -6,9 +6,11 @@ package runctx_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -305,6 +308,23 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.
+// The variable alone, which a workflow can set, names no payload file.
+func TestNewContext_WebhookPayloadFile(t *testing.T) {
+	t.Parallel()
+
+	const payloadFile = "/tmp/dagu-webhook-1/payload"
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "test.log",
+		runctx.WithWebhookPayloadFile(payloadFile))
+	rCtx := runctx.GetContext(ctx)
+	assert.Equal(t, payloadFile, rCtx.WebhookPayloadFile)
+	assert.Equal(t, payloadFile, rCtx.UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
+
+	dag := &ir.DAG{Name: "test-dag", Env: []string{runenv.EnvKeyWebhookPayloadFile + "=/etc/passwd"}}
+	ctx = runctx.NewContext(context.Background(), dag, "run-1", "test.log")
+	assert.Empty(t, runctx.GetContext(ctx).WebhookPayloadFile)
 }
 
 func TestNewContext_DAGRunArtifactsDir(t *testing.T) {
@@ -710,4 +730,46 @@ func TestPendingStepRetryJSON(t *testing.T) {
 		assert.Equal(t, "step1", retry.StepName)
 		assert.Equal(t, 2*time.Second, retry.Interval)
 	})
+}
+
+func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		Env: []string{"PATH=/image/bin", "USER_VAR=user"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runctx.NewContext(t.Context(), dag, "run", "run.log",
+		runctx.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json", "EXTRA=value"))
+	rCtx := runctx.GetContext(ctx)
+	require.Equal(t, "/image/bin", rCtx.UserEnvsMap()["PATH"])
+	require.NotContains(t, rCtx.UserEnvsMap(), "DAGU_TOOLS_MANIFEST")
+	require.Equal(t, "value", rCtx.UserEnvsMap()["EXTRA"])
+	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
+	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
+	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
+}
+
+// A child run that an untrusted step started has the git setting of a run with
+// an untrusted step, also when it has no untrusted step of its own (Spec 103).
+func TestNewContextChildOfUntrustedGetsGitSafety(t *testing.T) {
+	t.Parallel()
+
+	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	require.NoError(t, err)
+	gitSafety := func(ctx context.Context) bool {
+		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
+		count, _ := scope.Get("GIT_CONFIG_COUNT")
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 1 {
+			return false
+		}
+		key, _ := scope.Get("GIT_CONFIG_KEY_" + strconv.Itoa(n-1))
+		return key == "safe.bareRepository"
+	}
+
+	assert.True(t, gitSafety(untrusted.ForChildRun(untrusted.WithStep(parent, step), t.TempDir())))
+	assert.False(t, gitSafety(context.Background()), "a run with no untrusted step keeps git as it is")
 }

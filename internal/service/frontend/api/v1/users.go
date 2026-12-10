@@ -29,15 +29,40 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	if err != nil {
 		return nil, err
 	}
+	grants, err := a.userGrants(ctx)
+	if err != nil {
+		return nil, err
+	}
 	mapping := a.currentOIDCMapping()
 	workspaceSync := a.oidcWorkspaceSync(mapping)
 
+	apiUsers := make([]api.User, len(users))
+	for i, user := range users {
+		apiUsers[i] = grants.toAPIUser(user)
+	}
 	return api.ListUsers200JSONResponse{
-		Users:                           toAPIUsers(users),
+		Users:                           apiUsers,
 		OidcWorkspaceAccessSyncEnabled:  &workspaceSync,
 		ManagedRoleProviders:            a.managedProviders(a.oidcRoleSync(mapping)),
 		ManagedWorkspaceAccessProviders: a.managedProviders(workspaceSync),
 	}, nil
+}
+
+// userGrants returns the projects in which an admin grants users roles, or
+// nil while projects are off, when users have no project grants.
+func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
+	if a.projectAccess == nil {
+		return nil, nil
+	}
+	return a.apiKeyManager(ctx)
+}
+
+// toAPIUser converts user, naming each project of its grants. Grants are
+// left out while projects are off.
+func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
+	apiUser := toAPIUser(user)
+	apiUser.ProjectGrants = m.namedGrants(user.ProjectGrants)
+	return apiUser
 }
 
 func (a *API) managedProviders(oidcSyncEnabled bool) []api.UserAuthProvider {
@@ -124,8 +149,26 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 			HTTPStatus: http.StatusBadRequest,
 		}
 	}
-	workspaceAccess, err := a.parseAndValidateWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess)
+	grants, err := a.userGrants(ctx)
 	if err != nil {
+		return nil, err
+	}
+	var projectGrants []auth.ProjectGrant
+	if grants != nil && request.Body.ProjectGrants != nil {
+		if projectGrants, err = grants.projectGrants(*request.Body.ProjectGrants); err != nil {
+			return nil, err
+		}
+	}
+	workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, role, request.Body.WorkspaceAccess, len(projectGrants) > 0)
+	if err != nil {
+		return nil, err
+	}
+
+	// A project delete removes grants under the same lock, so no grant
+	// written here outlives its project.
+	a.apiKeyWriteMu.Lock()
+	defer a.apiKeyWriteMu.Unlock()
+	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
 		return nil, err
 	}
 
@@ -134,6 +177,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		Password:        request.Body.Password,
 		Role:            role,
 		WorkspaceAccess: workspaceAccess,
+		ProjectGrants:   projectGrants,
 	})
 	if err != nil {
 		if errors.Is(err, auth.ErrUserAlreadyExists) {
@@ -160,17 +204,24 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
+		if errors.Is(err, auth.ErrInvalidProjectGrant) {
+			return nil, badProjectGrantError(err.Error())
+		}
 		return nil, err
 	}
 
-	a.logAudit(ctx, audit.CategoryUser, "user_create", map[string]string{
+	createDetails := map[string]any{
 		"target_user_id":  user.ID,
 		"target_username": user.Username,
 		"role":            string(user.Role),
-	})
+	}
+	if named := grants.namedGrants(user.ProjectGrants); named != nil {
+		createDetails["project_grants"] = named
+	}
+	a.logAudit(ctx, audit.CategoryUser, "user_create", createDetails)
 
 	return api.CreateUser201JSONResponse{
-		User: toAPIUser(user),
+		User: grants.toAPIUser(user),
 	}, nil
 }
 
@@ -194,9 +245,13 @@ func (a *API) GetUser(ctx context.Context, request api.GetUserRequestObject) (ap
 		}
 		return nil, err
 	}
+	grants, err := a.userGrants(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return api.GetUser200JSONResponse{
-		User: toAPIUser(user),
+		User: grants.toAPIUser(user),
 	}, nil
 }
 
@@ -220,6 +275,15 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		}
 	}
 
+	grants, err := a.userGrants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The lock keeps the grants as checked here until the update writes
+	// them; a project delete removes grants under the same lock.
+	a.apiKeyWriteMu.Lock()
+	defer a.apiKeyWriteMu.Unlock()
+
 	input := authservice.UpdateUserInput{}
 	if request.Body.Username != nil {
 		input.Username = request.Body.Username
@@ -235,25 +299,61 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		}
 		input.Role = &role
 	}
+	var currentUser *auth.User
+	loadCurrent := func() error {
+		if currentUser != nil {
+			return nil
+		}
+		user, err := a.authService.GetUser(ctx, request.UserId)
+		if err != nil {
+			if errors.Is(err, auth.ErrUserNotFound) {
+				return &Error{
+					Code:       api.ErrorCodeNotFound,
+					Message:    "User not found",
+					HTTPStatus: http.StatusNotFound,
+				}
+			}
+			return err
+		}
+		currentUser = user
+		return nil
+	}
+	if grants != nil && request.Body.ProjectGrants != nil {
+		if err := loadCurrent(); err != nil {
+			return nil, err
+		}
+		projectGrants, err := grants.projectGrants(*request.Body.ProjectGrants)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
+			return nil, err
+		}
+		keepFallback(projectGrants, currentUser.ProjectGrants)
+		input.ProjectGrants = &projectGrants
+	}
 	if request.Body.WorkspaceAccess != nil {
 		var roleForAccess auth.Role
 		if input.Role != nil {
 			roleForAccess = *input.Role
 		} else {
-			currentUser, err := a.authService.GetUser(ctx, request.UserId)
-			if err != nil {
-				if errors.Is(err, auth.ErrUserNotFound) {
-					return nil, &Error{
-						Code:       api.ErrorCodeNotFound,
-						Message:    "User not found",
-						HTTPStatus: http.StatusNotFound,
-					}
-				}
+			if err := loadCurrent(); err != nil {
 				return nil, err
 			}
 			roleForAccess = currentUser.Role
 		}
-		workspaceAccess, err := a.parseAndValidateWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess)
+		// A request that leaves the grants out keeps the user's own.
+		var hasProjectGrants bool
+		switch {
+		case input.ProjectGrants != nil:
+			hasProjectGrants = len(*input.ProjectGrants) > 0
+		case grants != nil:
+			if err := loadCurrent(); err != nil {
+				return nil, err
+			}
+			hasProjectGrants = len(currentUser.ProjectGrants) > 0
+		}
+		workspaceAccess, err := a.parseAPIKeyWorkspaceAccess(ctx, roleForAccess, request.Body.WorkspaceAccess, hasProjectGrants)
 		if err != nil {
 			return nil, err
 		}
@@ -300,6 +400,9 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		if errors.Is(err, auth.ErrInvalidWorkspaceAccess) {
 			return nil, badWorkspaceAccessError(err.Error())
 		}
+		if errors.Is(err, auth.ErrInvalidProjectGrant) {
+			return nil, badProjectGrantError(err.Error())
+		}
 		return nil, err
 	}
 
@@ -313,13 +416,16 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 	if input.WorkspaceAccess != nil {
 		changes["workspace_access"] = toAPIWorkspaceAccess(input.WorkspaceAccess)
 	}
+	if input.ProjectGrants != nil {
+		changes["project_grants"] = grants.namedGrants(*input.ProjectGrants)
+	}
 	if input.IsDisabled != nil {
 		changes["is_disabled"] = *input.IsDisabled
 	}
 	a.logAudit(ctx, audit.CategoryUser, "user_update", changes)
 
 	return api.UpdateUser200JSONResponse{
-		User: toAPIUser(user),
+		User: grants.toAPIUser(user),
 	}, nil
 }
 

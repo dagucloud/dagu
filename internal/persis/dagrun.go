@@ -23,6 +23,10 @@ type DAGRunStore interface {
 	OpenLog(ctx context.Context, path string) (io.ReadCloser, error)
 	CreateAttempt(ctx context.Context, req DAGRunCreateAttemptRequest) (dagrun.Attempt, error)
 	RecentStatuses(ctx context.Context, name string, limit int) ([]ir.DAGRunStatus, error)
+	// LatestAttempt returns the newest visible attempt of the query's DAG
+	// that holds a status. It returns dagrun.ErrDAGRunIDNotFound when the
+	// DAG has no run in the query's range, and dagrun.ErrNoStatusData when
+	// it has runs but none of them holds a status.
 	LatestAttempt(ctx context.Context, query DAGRunLatestAttemptQuery) (dagrun.Attempt, error)
 	// LatestStatuses returns the status of each DAG's newest run when that
 	// run was created at or after NotBefore and matches the query's filters.
@@ -35,7 +39,17 @@ type DAGRunStore interface {
 	// status yet.
 	ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error)
 	FindSubAttempt(ctx context.Context, root ir.DAGRunRef, childRunID string) (dagrun.Attempt, error)
+	// RemoveOldDAGRuns removes the runs of a DAG beyond the newest KeepRuns
+	// when that is set, and its expired runs otherwise.
 	RemoveOldDAGRuns(ctx context.Context, req DAGRunRetentionRequest) ([]ir.DAGRunRef, error)
+	// RemoveExpiredDAGRuns removes the finished runs of a DAG that were
+	// created and last updated before the request's time, oldest first. A
+	// run it cannot remove does not stop it: the error reports how many
+	// were left.
+	RemoveExpiredDAGRuns(ctx context.Context, req DAGRunExpiryRequest) (DAGRunExpiryResult, error)
+	// SweepExpiredDAGRuns removes the finished runs past retention in every
+	// run history of the store, whether or not its DAG is defined.
+	SweepExpiredDAGRuns(ctx context.Context, req DAGRunSweepRequest) (DAGRunSweepResult, error)
 	RemoveDAGRun(ctx context.Context, req DAGRunRemoveRequest) error
 	// PruneArtifacts removes artifact directories and index records that no
 	// surviving DAG run points to.
@@ -126,6 +140,105 @@ type DAGRunRetentionRequest struct {
 	DryRun    bool
 }
 
+// DAGRunRetention is how long a run history keeps its finished runs.
+type DAGRunRetention struct {
+	// Days is the age past which a finished run is removed.
+	Days int
+	// KeepRuns marks a history that keeps a number of runs, which no
+	// removal by age touches.
+	KeepRuns bool
+	// KeepNewest is how many of the newest runs a removal by age leaves,
+	// whatever their age.
+	KeepNewest int
+}
+
+// NewDAGRunRetention returns the retention of the runs of dag on a server
+// that keeps runs for serverDays. The server's days never shorten the DAG's.
+// A DAG with a restart policy keeps its ir.RestartRecentRuns newest runs: its
+// next run follows them, and they record whether an operator stopped it.
+func NewDAGRunRetention(dag *ir.DAG, serverDays int) DAGRunRetention {
+	service := dag.RestartPolicy.Enabled()
+	days, runs := ir.HistRetention(dag.HistRetentionDays, dag.HistRetentionRuns, service)
+	if runs > 0 {
+		return DAGRunRetention{KeepRuns: true}
+	}
+	retention := DAGRunRetention{Days: max(days, serverDays)}
+	if service {
+		retention.KeepNewest = ir.RestartRecentRuns
+	}
+	return retention
+}
+
+// Merge returns the retention of a history that two DAGs share: the longer
+// of the two, and a number of runs when either keeps one.
+func (r DAGRunRetention) Merge(other DAGRunRetention) DAGRunRetention {
+	return DAGRunRetention{
+		Days:       max(r.Days, other.Days),
+		KeepRuns:   r.KeepRuns || other.KeepRuns,
+		KeepNewest: max(r.KeepNewest, other.KeepNewest),
+	}
+}
+
+// DAGRunRemoval is a top-level run that a removal by age found expired.
+type DAGRunRemoval struct {
+	DAGRun ir.DAGRunRef
+	// Status is the latest status of the run.
+	Status *ir.DAGRunStatus
+	// SubStatuses are the latest statuses of its sub-runs.
+	SubStatuses []*ir.DAGRunStatus
+}
+
+// DAGRunRemovalHooks are called for each run a removal by age removes, while
+// no attempt of the run can be created.
+type DAGRunRemovalHooks struct {
+	// Prepare is called before the run is removed. An error keeps the run.
+	// A dry run does not call it.
+	Prepare func(ctx context.Context, removal DAGRunRemoval) error
+	// Removed is called once the run is removed, and in a dry run for each
+	// run that would be. Its error is reported, and the run still counts as
+	// removed.
+	Removed func(ctx context.Context, removal DAGRunRemoval) error
+}
+
+// DAGRunExpiryRequest selects the expired runs of one DAG.
+type DAGRunExpiryRequest struct {
+	Name string
+	// OlderThan is the time before which a run was created and last
+	// updated to count as expired.
+	OlderThan TimeInUTC
+	DryRun    bool
+	Hooks     DAGRunRemovalHooks
+}
+
+// DAGRunExpiryResult counts what a removal by age did.
+type DAGRunExpiryResult struct {
+	Removed int
+	// Skipped counts the expired runs that hold no status to judge them by.
+	Skipped int
+	// Failed counts the expired runs that could not be read or removed.
+	Failed int
+}
+
+// DAGRunSweepRequest describes a removal by age over every run history.
+type DAGRunSweepRequest struct {
+	Now TimeInUTC
+	// ServerDays is the server's retention: no history keeps its runs for
+	// fewer days.
+	ServerDays int
+	// Definitions is the retention of each defined DAG by name. A history
+	// without one keeps what its newest run recorded.
+	Definitions map[string]DAGRunRetention
+	Hooks       DAGRunRemovalHooks
+}
+
+// DAGRunSweepResult counts what a sweep did.
+type DAGRunSweepResult struct {
+	DAGRunExpiryResult
+	// Unknown counts the histories left alone because neither a definition
+	// nor a run tells their retention.
+	Unknown int
+}
+
 // DAGRunRemoveRequest identifies a DAG run to remove.
 type DAGRunRemoveRequest struct {
 	DAGRun       ir.DAGRunRef
@@ -168,7 +281,10 @@ type DAGRunRepositoryOptions struct {
 	LatestStatusToday bool
 	Location          *time.Location
 	Now               func() time.Time
-	RemovalEnqueuer   DAGRunRemovalEnqueuer
+	// RetentionDays is the server's retention of finished runs. A DAG
+	// keeps its runs at least this long, and 0 leaves each DAG its own.
+	RetentionDays   int
+	RemovalEnqueuer DAGRunRemovalEnqueuer
 	// EphemeralStore holds ephemeral runs apart from the history. Without it
 	// the repository cannot create an ephemeral run.
 	EphemeralStore DAGRunStore

@@ -5,15 +5,24 @@ import { waitFor } from '@testing-library/react';
 import { renderHook } from '@/test/renderHook';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { UserRole } from '@/api/v1/schema';
+import { ProjectState, UserRole } from '@/api/v1/schema';
 import {
   AuthProvider,
   TOKEN_KEY,
   useAuth,
+  useCanAccessGitSync,
   useCanExecute,
   useCanExecuteForWorkspace,
+  useCanManageWebhooks,
+  useCanTestNodes,
+  useCanWrite,
+  useCanWriteForWorkspace,
+  useCanWriteGitSync,
+  useCanWriteWorkspaceSettings,
+  useWorkspaceWriteCheck,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
+import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
 
 function renderExecuteChecks(runDags: boolean) {
   const config = {
@@ -69,6 +78,166 @@ describe('execute permission hooks', () => {
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.canExecute).toBe(expected);
       expect(result.current.canExecuteForWorkspace).toBe(expected);
+    }
+  );
+});
+
+// Nodes and webhooks are kept per project, so the server checks the role in
+// the project, which a grant may raise above the server-wide one.
+describe('write permission hooks', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  // The server refuses DAG and Wiki changes when the write_dags permission
+  // is off, whatever the user's role, so write controls must follow it in
+  // builtin auth too. Workspace settings take the role alone.
+  it.each([
+    { writeDags: true, expected: true },
+    { writeDags: false, expected: false },
+  ])(
+    'returns $expected for a developer when writeDags is $writeDags',
+    async ({ writeDags, expected }) => {
+      localStorage.setItem(TOKEN_KEY, 'token');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              user: { id: 'user-1', username: 'dev', role: UserRole.developer },
+            }),
+            { status: 200 }
+          )
+        )
+      );
+      const config = {
+        apiURL: '/api/v1',
+        authMode: 'builtin',
+        setupRequired: false,
+        permissions: { writeDags, runDags: true },
+      } as unknown as Config;
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <ConfigContext.Provider value={config}>
+          <AuthProvider>{children}</AuthProvider>
+        </ConfigContext.Provider>
+      );
+
+      const { result } = renderHook(
+        () => ({
+          user: useAuth().user,
+          canWrite: useCanWrite(),
+          canWriteForWorkspace: useCanWriteForWorkspace(''),
+          canWriteChecked: useWorkspaceWriteCheck()(''),
+          canWriteGitSync: useCanWriteGitSync(),
+          canWriteWorkspaceSettings: useCanWriteWorkspaceSettings(''),
+        }),
+        { wrapper }
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.canWrite).toBe(expected);
+      expect(result.current.canWriteForWorkspace).toBe(expected);
+      expect(result.current.canWriteChecked).toBe(expected);
+      expect(result.current.canWriteGitSync).toBe(expected);
+      expect(result.current.canWriteWorkspaceSettings).toBe(true);
+    }
+  );
+});
+
+describe('project-scoped permission hooks', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  /** Renders hooks for a user whose role in the selected project, ops, is projectRole. */
+  function renderInProject<T>(
+    user: Record<string, unknown>,
+    projectRole: UserRole,
+    hooks: () => T
+  ) {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ user }), { status: 200 })
+        )
+    );
+    const config = {
+      apiURL: '/api/v1',
+      authMode: 'builtin',
+      setupRequired: false,
+      permissions: { writeDags: true, runDags: true },
+    } as unknown as Config;
+    const projects: ProjectContextValue = {
+      enabled: true,
+      projects: [
+        {
+          name: 'ops',
+          displayName: 'ops',
+          createdAt: '2026-01-01T00:00:00Z',
+          state: ProjectState.active,
+          role: projectRole,
+        },
+      ],
+      loaded: true,
+      error: null,
+      project: 'ops',
+      selectProject: vi.fn(),
+      refresh: vi.fn(),
+    };
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <ConfigContext.Provider value={config}>
+        <ProjectContext.Provider value={projects}>
+          <AuthProvider>{children}</AuthProvider>
+        </ProjectContext.Provider>
+      </ConfigContext.Provider>
+    );
+    return renderHook(() => ({ user: useAuth().user, ...hooks() }), {
+      wrapper,
+    });
+  }
+
+  it('read the role in the selected project', async () => {
+    const { result } = renderInProject(
+      { id: 'user-1', username: 'v', role: UserRole.viewer },
+      UserRole.developer,
+      () => ({ webhooks: useCanManageWebhooks(), nodes: useCanTestNodes() })
+    );
+
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    expect(result.current.webhooks).toBe(true);
+    expect(result.current.nodes).toBe(true);
+  });
+
+  // After migration, a user once limited to workspaces has only grants:
+  // the selected project's role decides git sync, as the server checks it.
+  it.each([
+    { projectRole: UserRole.developer, write: true },
+    { projectRole: UserRole.viewer, write: false },
+  ])(
+    'let a $projectRole grant read git sync, and pull and push: $write',
+    async ({ projectRole, write }) => {
+      const { result } = renderInProject(
+        {
+          id: 'user-1',
+          username: 'grantee',
+          role: UserRole.viewer,
+          workspaceAccess: { all: false, grants: [] },
+        },
+        projectRole,
+        () => ({
+          read: useCanAccessGitSync(),
+          write: useCanWriteGitSync(),
+        })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.read).toBe(true);
+      expect(result.current.write).toBe(write);
     }
   );
 });

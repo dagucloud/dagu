@@ -10,7 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
+	"strconv"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
@@ -20,7 +20,6 @@ import (
 const (
 	providerName        = "openai"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -166,7 +165,11 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		chatReq.Temperature = req.Temperature
 	}
 	if req.MaxTokens != nil {
-		chatReq.MaxTokens = req.MaxTokens
+		if usesMaxCompletionTokens(req.Model) {
+			chatReq.MaxCompletionTokens = req.MaxTokens
+		} else {
+			chatReq.MaxTokens = req.MaxTokens
+		}
 	}
 	if req.TopP != nil {
 		chatReq.TopP = req.TopP
@@ -197,9 +200,9 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 
 	// Add reasoning configuration if enabled
 	if req.Thinking != nil && req.Thinking.Enabled {
-		chatReq.Reasoning = &reasoningRequest{Effort: string(reasoningEffort(req.Thinking.Effort))}
+		chatReq.ReasoningEffort = string(reasoningEffort(req.Thinking.Effort))
 
-		// For reasoning models, use max_completion_tokens instead of max_tokens
+		// Thinking requests always use max_completion_tokens instead of max_tokens
 		if req.MaxTokens != nil {
 			chatReq.MaxCompletionTokens = req.MaxTokens
 			chatReq.MaxTokens = nil
@@ -264,11 +267,10 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
 			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 			return
@@ -350,23 +352,18 @@ type streamOptions struct {
 }
 
 type chatCompletionRequest struct {
-	Model               string            `json:"model"`
-	Messages            []message         `json:"messages"`
-	Temperature         *float64          `json:"temperature,omitempty"`
-	MaxTokens           *int              `json:"max_tokens,omitempty"`
-	MaxCompletionTokens *int              `json:"max_completion_tokens,omitempty"`
-	TopP                *float64          `json:"top_p,omitempty"`
-	Stop                []string          `json:"stop,omitempty"`
-	Stream              bool              `json:"stream,omitempty"`
-	StreamOptions       *streamOptions    `json:"stream_options,omitempty"`
-	Reasoning           *reasoningRequest `json:"reasoning,omitempty"`
-	Tools               []tool            `json:"tools,omitempty"`
-	ToolChoice          any               `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
-}
-
-// reasoningRequest represents OpenAI's reasoning configuration for o1/o3/GPT-5 models.
-type reasoningRequest struct {
-	Effort string `json:"effort"`
+	Model               string         `json:"model"`
+	Messages            []message      `json:"messages"`
+	Temperature         *float64       `json:"temperature,omitempty"`
+	MaxTokens           *int           `json:"max_tokens,omitempty"`
+	MaxCompletionTokens *int           `json:"max_completion_tokens,omitempty"`
+	TopP                *float64       `json:"top_p,omitempty"`
+	Stop                []string       `json:"stop,omitempty"`
+	Stream              bool           `json:"stream,omitempty"`
+	StreamOptions       *streamOptions `json:"stream_options,omitempty"`
+	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
+	Tools               []tool         `json:"tools,omitempty"`
+	ToolChoice          any            `json:"tool_choice,omitempty"` // "auto", "required", "none", or object
 }
 
 type chatCompletionResponse struct {
@@ -408,4 +405,19 @@ type streamChunk struct {
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
 	Usage *chatusage.Usage `json:"usage,omitempty"`
+}
+
+// usesMaxCompletionTokens reports whether the model rejects max_tokens on
+// chat completions and needs max_completion_tokens: the o-series and GPT-5
+// or later. Other IDs, such as custom deployments, keep max_tokens.
+func usesMaxCompletionTokens(model string) bool {
+	if reasoningModelPattern.MatchString(model) {
+		return true
+	}
+	match := gptVersionPattern.FindStringSubmatch(model)
+	if match == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(match[1])
+	return major >= 5
 }

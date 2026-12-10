@@ -27,14 +27,37 @@ func WithWorkspaceSeed(ctx context.Context, seed WorkspaceSeed) context.Context 
 	return context.WithValue(ctx, workspaceSeedKey{}, seed)
 }
 
+// WithoutWorkspaceSeed shadows an inherited seed at a new run boundary.
+func WithoutWorkspaceSeed(ctx context.Context) context.Context {
+	return context.WithValue(ctx, workspaceSeedKey{}, struct{}{})
+}
+
 func workspaceSeedFromContext(ctx context.Context) (WorkspaceSeed, bool) {
 	seed, ok := ctx.Value(workspaceSeedKey{}).(WorkspaceSeed)
 	return seed, ok
 }
 
+// WorkspaceDAGPath returns the authored definition's relative path in the
+// materialized run workspace, when an immutable workspace was supplied.
+func WorkspaceDAGPath(ctx context.Context) (string, bool) {
+	seed, ok := workspaceSeedFromContext(ctx)
+	return seed.Descriptor.DAGPath, ok
+}
+
 // PrepareDAGWorkspace snapshots the files declared by a DAG.
 func PrepareDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, error) {
-	root, opts, err := dagWorkspacePackOptions(ctx, dag)
+	return prepareDAGWorkspace(ctx, dag, true)
+}
+
+// PrepareLocalDAGWorkspace snapshots local file dependencies without requiring
+// the authored DAG to be inside the dependency root. Local prompts still read
+// from the authored DAG directory.
+func PrepareLocalDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, error) {
+	return prepareDAGWorkspace(ctx, dag, false)
+}
+
+func prepareDAGWorkspace(ctx context.Context, dag *ir.DAG, distributed bool) (*WorkspaceSeed, error) {
+	root, opts, err := dagWorkspacePackOptions(ctx, dag, distributed)
 	if err != nil || opts == nil {
 		return nil, err
 	}
@@ -47,7 +70,7 @@ func PrepareDAGWorkspace(ctx context.Context, dag *ir.DAG) (*WorkspaceSeed, erro
 
 // PrepareDAGWorkspaceFile snapshots declared files into a staged archive under bundleDir.
 func PrepareDAGWorkspaceFile(ctx context.Context, dag *ir.DAG, bundleDir string) (*workspacebundle.Descriptor, string, error) {
-	root, opts, err := dagWorkspacePackOptions(ctx, dag)
+	root, opts, err := dagWorkspacePackOptions(ctx, dag, true)
 	if err != nil || opts == nil {
 		return nil, "", err
 	}
@@ -61,7 +84,7 @@ func PrepareDAGWorkspaceFile(ctx context.Context, dag *ir.DAG, bundleDir string)
 	return descriptor, archivePath, nil
 }
 
-func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG) (string, *workspacebundle.PackOptions, error) {
+func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG, distributed bool) (string, *workspacebundle.PackOptions, error) {
 	includes := dagFileDependencies(dag)
 	if len(includes) == 0 {
 		return "", nil, nil
@@ -90,6 +113,12 @@ func dagWorkspacePackOptions(ctx context.Context, dag *ir.DAG) (string, *workspa
 		if err != nil {
 			return "", nil, fmt.Errorf("resolve DAG working directory %q: %w", dag.WorkingDir, err)
 		}
+	}
+	// A distributed worker has only the dependency workspace. A local run
+	// instead reads prompts from the authored source even when the bundle
+	// contains a synthetic workflow path.
+	if distributed && dagHasHarnessPromptFiles(dag) && (sourceFile == "" || !workspacebundle.IsPathWithin(root, sourceFile)) {
+		return "", nil, fmt.Errorf("with.prompt_files: authored DAG must be inside the file dependency workspace")
 	}
 	dagPath, err := workspaceDAGPath(root, sourceFile)
 	if err != nil {
@@ -137,16 +166,31 @@ func HasDAGFileDependencies(dag *ir.DAG) bool {
 }
 
 func dagFileDependencies(dag *ir.DAG) []string {
-	if dag == nil {
-		return nil
-	}
 	var dependencies []string
+	walkDAGFileSteps(dag, func(step *ir.Step) {
+		dependencies = append(dependencies, step.Dependencies...)
+	})
+	return dependencies
+}
+
+func dagHasHarnessPromptFiles(dag *ir.DAG) bool {
+	found := false
+	walkDAGFileSteps(dag, func(step *ir.Step) {
+		found = found || len(step.HarnessPromptFiles) > 0
+	})
+	return found
+}
+
+func walkDAGFileSteps(dag *ir.DAG, visit func(*ir.Step)) {
+	if dag == nil {
+		return
+	}
 	var collect func(*ir.Step)
 	collect = func(step *ir.Step) {
 		if step == nil {
 			return
 		}
-		dependencies = append(dependencies, step.Dependencies...)
+		visit(step)
 		if step.Foreach != nil {
 			for i := range step.Foreach.Steps {
 				collect(&step.Foreach.Steps[i])
@@ -167,7 +211,6 @@ func dagFileDependencies(dag *ir.DAG) []string {
 		collect(handler)
 	}
 	for _, localDAG := range dag.LocalDAGs {
-		dependencies = append(dependencies, dagFileDependencies(localDAG)...)
+		walkDAGFileSteps(localDAG, visit)
 	}
-	return dependencies
 }

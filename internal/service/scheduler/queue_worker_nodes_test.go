@@ -120,24 +120,33 @@ func TestQueueProcessor_FailsWorkerBoundRunWhenNodeChanged(t *testing.T) {
 }
 
 // A coordinator refuses a queued run bound to gw-1 because its worker is
-// being removed. The run fails rather than staying queued, as for a worker
-// that is offline.
+// being removed, or runs a version without projects for another project's
+// run. The run fails rather than staying queued, as for a worker that is
+// offline.
 func TestQueueProcessor_FailsWorkerBoundRunOfRemovedWorker(t *testing.T) {
-	f := newQueueFixture(t).withDAG("deploy-one", 1).
-		withProcessor(config.Queues{}).
-		simulateQueue(1, false)
-	refusal := status.Errorf(codes.FailedPrecondition, "worker node %q is being removed", "gw-1")
-	dispatcher := &mockDispatcher{errFunc: func(int32) error { return refusal }}
-	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
-	f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
-	f.enqueueBound("gw-1")
+	for name, refusal := range map[string]string{
+		"Removing": `worker node "gw-1" is being removed`,
+		"WithoutProjects": `worker node "gw-1": no workers match the required selector: the run belongs to another project than the default one, ` +
+			`and no matching worker has projects on: gw-1 (Dagu 2.28.1); upgrade them to Dagu 3.0.0 and turn projects on`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newQueueFixture(t).withDAG("deploy-one", 1).
+				withProcessor(config.Queues{}).
+				simulateQueue(1, false)
+			refused := status.Error(codes.FailedPrecondition, refusal)
+			dispatcher := &mockDispatcher{errFunc: func(int32) error { return refused }}
+			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
+			f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
+			f.enqueueBound("gw-1")
 
-	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
-	status := f.queuedRunStatus()
-	assert.Equal(t, ir.Failed, status.Status)
-	assert.Contains(t, status.Error, "is being removed")
-	items, err := f.queueStore.List(f.ctx, f.dag.Name)
-	require.NoError(t, err)
-	assert.Empty(t, items)
+			status := f.queuedRunStatus()
+			assert.Equal(t, ir.Failed, status.Status)
+			assert.Contains(t, status.Error, refusal)
+			items, err := f.queueStore.List(f.ctx, f.dag.Name)
+			require.NoError(t, err)
+			assert.Empty(t, items)
+		})
+	}
 }

@@ -90,6 +90,22 @@ func TestDesktopServiceOverrides(t *testing.T) {
 	assert.NotContains(t, service.Output(), adminPassword)
 }
 
+// TestDesktopServiceHostFlag shows the --host=127.0.0.1 that the host passes
+// winning over a config file with host: 0.0.0.0, which the service would
+// otherwise refuse (TestDesktopServiceRefuses).
+func TestDesktopServiceHostFlag(t *testing.T) {
+	t.Parallel()
+	install := newDesktopInstall(t)
+	p := install.writeServerProfile(t)
+	writeFile(t, p.configFile, "host: 0.0.0.0\n")
+	port := harness.FreePort(t)
+	// An empty DAGU_HOST leaves host to the config file.
+	service, _ := install.startDesktopService(t, append(serverEnv(port), "DAGU_HOST="), "--host=127.0.0.1")
+
+	awaitAPI(t, service, port)
+	waitForOutput(t, service, fmt.Sprintf("addr=127.0.0.1:%d", port))
+}
+
 // TestDesktopServiceIgnoresSocketUser shows server.local_socket_user binding
 // no one in the desktop service: a socket request without a credential gets
 // 401, where a socket server that opts in acts as the user

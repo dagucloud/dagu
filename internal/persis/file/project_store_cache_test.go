@@ -6,6 +6,8 @@ package file_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
@@ -252,6 +255,45 @@ func TestProjectStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 	assert.Same(t, defaults, got)
 	_, ok = cache.Get(weather.ID)
 	assert.False(t, ok)
+}
+
+// StoredGitSync reads the git sync settings of every registered project
+// from disk, also of one the cache has not heard of, and names the
+// directory of settings it cannot read.
+func TestProjectStoreCacheStoredGitSync(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	server := persisfile.NewServerStores(cfg)
+	registry := projectregistry.New(cfg.Paths.DataDir)
+	defaults, err := persisfile.NewProjectStores(ctx, cfg, server, project.Project{Name: project.DefaultName}, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	// The cache never runs, so it hears of no project.
+	cache := persisfile.NewProjectStoreCache(registry, defaults, nil, nil)
+	for _, name := range []string{"ops", "web"} {
+		_, err := registry.Create(ctx, project.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
+	ops, err := persisfile.NewProjectSettings(cfg, server, "ops")
+	require.NoError(t, err)
+	store, err := ops.GitSyncStore()
+	require.NoError(t, err)
+	saved := &gitsync.Config{Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main", Path: "ops"}
+	require.NoError(t, store.Save(ctx, saved))
+
+	stored, err := cache.StoredGitSync(ctx)
+	require.NoError(t, err)
+	require.Len(t, stored, 1, "web has no settings")
+	assert.Equal(t, "ops", stored["ops"].Path)
+
+	// Valid JSON of the wrong shape, whose error names no file.
+	webPaths, err := persisfile.ProjectStorePaths(cfg, "web")
+	require.NoError(t, err)
+	dir := filepath.Join(webPaths.SettingsDir, "git-sync")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"enabled":"yes"}`), 0o600))
+	_, err = cache.StoredGitSync(ctx)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "project web in "+dir)
 }
 
 // runCache runs cache until the test ends.

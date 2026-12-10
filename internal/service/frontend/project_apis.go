@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -41,59 +42,112 @@ import (
 )
 
 // projectAPIs keeps an API for each project other than the default one,
-// built on the stores that the cache holds for the project. An API lives as
-// long as those stores: a lookup drops the API of each project whose stores
-// the cache has released.
+// and a library API for each project, built on the stores that the cache
+// holds for the project. An API lives as long as those stores: a lookup
+// drops the API of each project whose stores the cache has released.
 type projectAPIs struct {
 	ctx    context.Context
 	stores *persisfile.ProjectStoreCache
 	// root is the default project's API.
-	root  func() *apiv1.API
-	build func(project.Project, *persisfile.ProjectStores) (*apiv1.API, error)
+	root func() *apiv1.API
+	// build builds the API of a project, or its library API when library
+	// is set.
+	build func(p project.Project, stores *persisfile.ProjectStores, library bool) (*apiv1.API, error)
 
 	// builds lets one lookup build a project's API while the others of the
 	// same project wait for it and those of other projects go on.
 	builds singleflight.Group
 	mu     sync.Mutex
-	apis   map[string]projectAPI
+	apis   map[projectAPIKey]projectAPI
+	// forgets counts the calls to forget of each project, by project ID, so
+	// that an API whose build began before one is not kept. mu guards it.
+	forgets map[string]int
+}
+
+// forget drops the API of p, so the next lookup builds it again on p's
+// current settings.
+func (p *projectAPIs) forget(proj project.Project) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.apis, projectAPIKey{id: proj.ID})
+	p.forgets[proj.ID]++
+}
+
+// connectionsChanged tells the default project's API, and each project's
+// API kept, that a connection's status may have changed.
+func (p *projectAPIs) connectionsChanged() {
+	p.root().ConnectionsChanged()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, kept := range p.apis {
+		if !key.library {
+			kept.api.ConnectionsChanged()
+		}
+	}
+}
+
+// projectAPIKey names the API of a project, or its library API.
+type projectAPIKey struct {
+	id      string
+	library bool
 }
 
 type projectAPI struct {
-	stores *persisfile.ProjectStores
-	api    *apiv1.API
+	project project.Project
+	stores  *persisfile.ProjectStores
+	api     *apiv1.API
 }
 
 // get returns the API of p, and false while the cache holds no stores of
 // p.
 func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
-	if strings.EqualFold(proj.Name, project.DefaultName) {
+	if isDefaultProject(proj) {
 		return p.root(), true
 	}
-	stores, ok := p.stores.Get(proj.ID)
+	return p.lookup(proj, false)
+}
+
+// library returns the API of the library DAGs that run in p, and false
+// while the cache holds no stores of p.
+func (p *projectAPIs) library(proj project.Project) (*apiv1.API, bool) {
+	return p.lookup(proj, true)
+}
+
+func (p *projectAPIs) lookup(proj project.Project, library bool) (*apiv1.API, bool) {
+	key := projectAPIKey{id: proj.ID, library: library}
+	stores, ok := p.open(proj)
 	if !ok {
 		return nil, false
 	}
-	if api, ok := p.kept(proj.ID, stores); ok {
+	if api, ok := p.kept(key, stores, false); ok {
 		return api, true
 	}
-	// The key names the stores too, so a lookup never joins a build on
-	// stores that the cache has since replaced.
-	key := fmt.Sprintf("%s\x00%p", proj.ID, stores)
-	built, err, _ := p.builds.Do(key, func() (any, error) {
-		if api, ok := p.kept(proj.ID, stores); ok {
+	p.mu.Lock()
+	forgets := p.forgets[proj.ID]
+	p.mu.Unlock()
+	// The key names the stores and the forgets too, so a lookup never
+	// joins a build on stores that the cache has since replaced, or on
+	// settings that a save has since replaced.
+	build := fmt.Sprintf("%s\x00%t\x00%p\x00%d", proj.ID, library, stores, forgets)
+	built, err, _ := p.builds.Do(build, func() (any, error) {
+		if api, ok := p.kept(key, stores, true); ok {
 			return api, nil
 		}
-		api, err := p.build(proj, stores)
+		api, err := p.build(proj, stores, library)
 		if err != nil {
 			return nil, err
 		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		// The cache may have released the stores while the API was built.
-		if current, ok := p.stores.Get(proj.ID); !ok || current != stores {
+		if current, ok := p.open(proj); !ok || current != stores {
 			return (*apiv1.API)(nil), nil
 		}
-		p.apis[proj.ID] = projectAPI{stores: stores, api: api}
+		// A save during the build leaves it to serve this lookup alone.
+		if p.forgets[proj.ID] != forgets {
+			return api, nil
+		}
+		p.apis[key] = projectAPI{project: proj, stores: stores, api: api}
 		return api, nil
 	})
 	if err != nil {
@@ -104,28 +158,57 @@ func (p *projectAPIs) get(proj project.Project) (*apiv1.API, bool) {
 	return api, api != nil
 }
 
-// kept returns the API kept for the project with the given ID when it was
-// built on stores. It first drops the APIs of the projects whose stores the
-// cache has released.
-func (p *projectAPIs) kept(id string, stores *persisfile.ProjectStores) (*apiv1.API, bool) {
+// open returns the stores that the cache holds for p.
+func (p *projectAPIs) open(proj project.Project) (*persisfile.ProjectStores, bool) {
+	if isDefaultProject(proj) {
+		return p.stores.Default(), true
+	}
+	return p.stores.Get(proj.ID)
+}
+
+// kept returns the API kept for key when it was built on stores. With
+// evict, it first drops the APIs of the projects whose stores the cache
+// has released; a lookup evicts only before it builds an API, so a lookup
+// of a kept API costs no scan.
+func (p *projectAPIs) kept(key projectAPIKey, stores *persisfile.ProjectStores, evict bool) (*apiv1.API, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for other, kept := range p.apis {
-		if open, ok := p.stores.Get(other); !ok || open != kept.stores {
-			delete(p.apis, other)
+	if evict {
+		for other, kept := range p.apis {
+			if open, ok := p.open(kept.project); !ok || open != kept.stores {
+				delete(p.apis, other)
+			}
 		}
 	}
-	kept, ok := p.apis[id]
+	kept, ok := p.apis[key]
 	if !ok || kept.stores != stores {
 		return nil, false
 	}
 	return kept.api, true
 }
 
+// projectOf returns the project whose API, not its library API, is api.
+// It reports false for the default project's API and for an API it does
+// not keep.
+func (p *projectAPIs) projectOf(api *apiv1.API) (project.Project, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for key, kept := range p.apis {
+		if !key.library && kept.api == api {
+			return kept.project, true
+		}
+	}
+	return project.Project{}, false
+}
+
+func isDefaultProject(p project.Project) bool {
+	return strings.EqualFold(p.Name, project.DefaultName)
+}
+
 // dags returns the DAG store of p, and false while the cache holds no
 // stores of p.
 func (p *projectAPIs) dags(proj project.Project) (*persis.DAGRepository, bool) {
-	if strings.EqualFold(proj.Name, project.DefaultName) {
+	if isDefaultProject(proj) {
 		return p.stores.Default().DAGRepository, true
 	}
 	stores, ok := p.stores.Get(proj.ID)
@@ -181,6 +264,55 @@ func projectConfig(cfg *config.Config, stores *persisfile.ProjectStores) *config
 	return &projectCfg
 }
 
+// projectGitSyncMode returns the part of the git sync settings of p, whose
+// stores are stores, that decides whether p's API refuses DAG edits: p's
+// own git sync in read-only mode, never git_sync's.
+func projectGitSyncMode(ctx context.Context, p project.Project, stores *persisfile.ProjectStores) config.GitSyncConfig {
+	var settings *gitsync.Config
+	store, err := stores.GitSyncStore()
+	if err == nil {
+		// Settings whose credentials do not decrypt still say their mode.
+		settings, err = store.Get(ctx)
+	}
+	if settings == nil {
+		if err != nil {
+			logger.Warn(ctx, "Failed to read the git sync settings of a project; its DAG files stay editable",
+				tag.Name(p.Name), tag.Error(err))
+		}
+		return config.GitSyncConfig{}
+	}
+	return config.GitSyncConfig{Enabled: settings.Enabled, PushEnabled: settings.PushEnabled}
+}
+
+// libraryStores returns the library's DAG store and the stores that record
+// the runs of the library DAGs in the project of stores.
+func libraryStores(stores *persisfile.ProjectStores) (*persis.DAGRepository, *persisfile.ProjectStores, error) {
+	runs := stores.Library()
+	if runs == nil {
+		return nil, nil, errors.New("the project keeps no library runs")
+	}
+	dags, err := stores.LibraryDAGRepository()
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the library's DAG store: %w", err)
+	}
+	return dags, runs, nil
+}
+
+// libraryAPIOptions returns the options that give a project's API the run
+// logs and artifacts of the library runs that runs records. The project's
+// settings stay those of the project. Library DAGs are not scheduled, so
+// the API keeps no backfills, slots, or scheduler state, and never shows a
+// project DAG's of the same name.
+func libraryAPIOptions(runs *persisfile.ProjectStores) []apiv1.APIOption {
+	return []apiv1.APIOption{
+		apiv1.WithRunDirs(runs.Paths.LogDir, runs.Paths.ArtifactDir),
+		apiv1.WithArtifactRepository(runs.ArtifactRepository),
+		apiv1.WithBackfillStore(nil),
+		apiv1.WithPeriodStore(nil),
+		apiv1.WithSchedulerStateStore(nil),
+	}
+}
+
 // projectAPIOptions returns the options of a project's API: base, the
 // options of the default project's API, with the project's own stores in
 // place of the default project's.
@@ -192,6 +324,7 @@ func projectAPIOptions(
 ) ([]apiv1.APIOption, error) {
 	opts := append(slices.Clone(base),
 		apiv1.WithRunDirs(stores.Paths.LogDir, stores.Paths.ArtifactDir),
+		apiv1.WithBaseConfigFallback(stores.BaseConfigFallback()...),
 		apiv1.WithArtifactRepository(stores.ArtifactRepository),
 		apiv1.WithSchedulerStateStore(stores.SchedulerStateStore),
 		apiv1.WithBackfillStore(stores.BackfillStore),
@@ -236,10 +369,10 @@ func projectAPIOptions(
 type projectSettingServices struct {
 	// notifications builds a notification service on a project's stores,
 	// or is nil when the server serves no notification routes.
-	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository) *notificationservice.Service
+	notifications func(notification.Store, *persis.DAGRepository, *persis.DAGRunRepository, string) *notificationservice.Service
 	// incidents builds an incident service on a project's store, or is nil
 	// when the server serves no incident policies.
-	incidents func(incident.Store) *incidentservice.Service
+	incidents func(store incident.Store, projectID, projectName string) *incidentservice.Service
 	publicURL func() string
 	// wiki returns a project's wiki, or is nil when the server serves no
 	// wiki.
@@ -259,7 +392,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		if store, err := stores.NotificationStore(); err != nil {
 			logger.Warn(ctx, "Failed to open a project's notification store", tag.Name(p.Name), tag.Error(err))
 		} else {
-			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository)
+			svc := s.notifications(store, stores.DAGRepository, stores.DAGRunRepository, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
 			notifications = svc
 		}
@@ -270,7 +403,7 @@ func (s projectSettingServices) options(ctx context.Context, p project.Project, 
 		if store, err := stores.IncidentStore(); err != nil {
 			logger.Warn(ctx, "Failed to open a project's incident store", tag.Name(p.Name), tag.Error(err))
 		} else {
-			svc := s.incidents(store)
+			svc := s.incidents(store, p.ID, p.Name)
 			svc.SetPublicURLResolver(s.publicURL)
 			incidents = svc
 		}
@@ -394,13 +527,24 @@ func projectBackoff(backoff schedulerstate.RestartBackoffStore, p project.Projec
 	return perProject.ForProject(p.ID)
 }
 
-// projectRunManager returns the manager of the runs of p.
-func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores) runtime.Manager {
-	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, runtime.WithManagerProject(p.Name))
+// projectRunManager returns the manager of the runs of p, or of the library
+// DAGs that run in p when library is set.
+func projectRunManager(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, library bool) runtime.Manager {
+	opts := []runtime.ManagerOption{runtime.WithManagerProject(p.Name)}
+	if library {
+		opts = append(opts, runtime.WithManagerLibrary())
+	}
+	return runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg, opts...)
 }
 
-// projectCoordinator returns cc addressing the runs of p's own DAGs, so the
-// runs that p's API sends to workers, cancels, or reads are p's.
-func projectCoordinator(cc coordinator.Client, p project.Project) coordinator.Client {
-	return coordinator.InProject(cc, dispatch.ProjectScope{ID: p.ID})
+// projectCoordinator returns cc addressing the runs of p's own DAGs, or of
+// the library DAGs that run in p when library is set, so the runs that p's
+// API sends to workers, cancels, or reads are those.
+func projectCoordinator(cc coordinator.Client, p project.Project, library bool) coordinator.Client {
+	scope := dispatch.ProjectScope{ID: p.ID, Library: library}
+	if isDefaultProject(p) {
+		// The default project is addressed by no ID.
+		scope.ID = ""
+	}
+	return coordinator.InProject(cc, scope)
 }

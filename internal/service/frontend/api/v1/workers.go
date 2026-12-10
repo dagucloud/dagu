@@ -99,6 +99,9 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 		if w.Removing {
 			worker.Removing = &w.Removing
 		}
+		if w.DefaultProjectOnly {
+			worker.DefaultProjectOnly = &w.DefaultProjectOnly
+		}
 		if environment, ok := hostEnvironments[w.Environment]; ok {
 			worker.Environment = &environment
 		}

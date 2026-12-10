@@ -688,6 +688,21 @@ func (iso *isolation) makePrivateDir() error {
 	return nil
 }
 
+// tempDir makes a new folder in HOME that belongs to the restricted user.
+// The restricted user can replace the folder with a link; os.RemoveAll then
+// removes the link and never follows it.
+func (iso *isolation) tempDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.home, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.home, err)
+	}
+	if err := os.Lchown(dir, int(iso.uid), int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
+}
+
 // setOutputTarget records the file that the runtime reads, and returns the
 // file that the process writes.
 func (iso *isolation) setOutputTarget(target string) string {
@@ -713,6 +728,27 @@ func (iso *isolation) writeRestrictedFile(path string, data []byte, mode fs.File
 		return stepError(iso.step, "write the file", path, err)
 	}
 	return nil
+}
+
+// readOnlyDir makes a new folder in the private folder of the step, which
+// the restricted user can pass and cannot write, so it cannot rename or
+// replace the folder. The folder keeps the user of the worker as owner and
+// gets the group of the restricted user with the mode 0750, so that the
+// restricted user reads it and cannot write in it.
+func (iso *isolation) readOnlyDir(pattern string) (string, func() error, error) {
+	dir, err := os.MkdirTemp(iso.privateDir, pattern)
+	if err != nil {
+		return "", nil, stepError(iso.step, "make a folder in", iso.privateDir, err)
+	}
+	if err := os.Lchown(dir, iso.workerUID, int(iso.gid)); err != nil {
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the owner of", dir, err)
+	}
+	if err := os.Chmod(dir, 0o750); err != nil { //nolint:gosec // The group is the restricted user's, which reads the folder and cannot write it.
+		_ = os.Remove(dir)
+		return "", nil, stepError(iso.step, "change the mode of", dir, err)
+	}
+	return dir, func() error { return os.RemoveAll(dir) }, nil
 }
 
 // prepare applies the isolation to cmd. The caller calls release once the
@@ -1052,6 +1088,46 @@ func (iso *isolation) shareReadOnly(path string) error {
 	})
 	if err != nil {
 		return stepError(iso.step, "share", path, err)
+	}
+	return nil
+}
+
+// maxSharedTreeDepth bounds the folders of a tree that the worker shares. The
+// tree is a copy that the worker wrote, such as a skill, whose path of up to
+// 512 bytes has up to 256 folders below a short prefix of the caller.
+const maxSharedTreeDepth = maxWalkDepth + 16
+
+// shareReadOnlyTree gives each folder and regular file of the tree at dir the
+// worker as owner and the group of the restricted user, with the mode 0750 for
+// a folder and 0440 for a file, so that the restricted user reads them and
+// cannot change them. The changes go through descriptors, so a link that
+// replaces a path cannot redirect them, and any other entry fails.
+func (iso *isolation) shareReadOnlyTree(ctx context.Context, dir string) error {
+	if err := iso.checkTraversable(dir); err != nil {
+		return stepError(iso.step, "share", dir, err)
+	}
+	err := walkFDDepth(dir, maxSharedTreeDepth, func(e *fsEntry) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		mode := uint32(0o440)
+		switch {
+		case e.isDir():
+			mode = 0o750
+		case !e.isRegular() || e.st.Nlink > 1:
+			return true, fmt.Errorf("%s is not a folder or a regular file with one link", e.path)
+		}
+		if err := chownFD(e, iso.workerUID, int(iso.gid)); err != nil {
+			return true, err
+		}
+		// The mode sets the mask of an access ACL, as in shareReadOnly.
+		if err := removeACLs(e); err != nil {
+			return true, err
+		}
+		return false, chmodFD(e, mode)
+	})
+	if err != nil {
+		return stepError(iso.step, "share", dir, err)
 	}
 	return nil
 }

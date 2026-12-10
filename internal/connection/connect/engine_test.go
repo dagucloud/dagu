@@ -1197,6 +1197,17 @@ type failingStore struct {
 	// onDelete runs before each Delete. An error it returns fails the
 	// Delete without calling the store.
 	onDelete func() error
+	// onUpdate, when set, runs before each Update, as onDelete does.
+	onUpdate func() error
+}
+
+func (s *failingStore) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
+	if s.onUpdate != nil {
+		if err := s.onUpdate(); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.Update(ctx, key, fn)
 }
 
 func (s *failingStore) fail(err error) {

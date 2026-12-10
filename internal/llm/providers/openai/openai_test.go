@@ -66,25 +66,23 @@ func TestStreamResponse_Error(t *testing.T) {
 	assert.True(t, llm.IsRetryable(got[1].Error))
 }
 
-// Reasoning effort passes through, except that an unset effort is medium
-// and max becomes xhigh.
+// Reasoning effort is sent as the Chat Completions reasoning_effort string and
+// passes through, except that an unset effort is medium and max becomes xhigh.
 func TestBuildRequestBody_ReasoningEffort(t *testing.T) {
 	t.Parallel()
 
 	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
-	reasoning := func(effort string) map[string]any { return map[string]any{"effort": effort} }
-
 	tests := []struct {
 		name     string
 		thinking *llm.ThinkingRequest
 		expected any
 	}{
 		{name: "Disabled", thinking: &llm.ThinkingRequest{Effort: llm.ThinkingEffortHigh}},
-		{name: "Unset", thinking: &llm.ThinkingRequest{Enabled: true}, expected: reasoning("medium")},
-		{name: "None", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortNone}, expected: reasoning("none")},
-		{name: "Minimal", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortMinimal}, expected: reasoning("minimal")},
-		{name: "XHigh", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortXHigh}, expected: reasoning("xhigh")},
-		{name: "Max", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortMax}, expected: reasoning("xhigh")},
+		{name: "Unset", thinking: &llm.ThinkingRequest{Enabled: true}, expected: "medium"},
+		{name: "None", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortNone}, expected: "none"},
+		{name: "Minimal", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortMinimal}, expected: "minimal"},
+		{name: "XHigh", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortXHigh}, expected: "xhigh"},
+		{name: "Max", thinking: &llm.ThinkingRequest{Enabled: true, Effort: llm.ThinkingEffortMax}, expected: "xhigh"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -99,7 +97,48 @@ func TestBuildRequestBody_ReasoningEffort(t *testing.T) {
 
 			var parsed map[string]any
 			require.NoError(t, json.Unmarshal(body, &parsed))
-			assert.Equal(t, tt.expected, parsed["reasoning"])
+			assert.Equal(t, tt.expected, parsed["reasoning_effort"])
+			assert.NotContains(t, parsed, "reasoning")
+		})
+	}
+}
+
+func TestBuildRequestBody_MaxTokensParameter(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	tests := []struct {
+		model      string
+		completion bool
+	}{
+		{"gpt-5", true},
+		{"gpt-5.4-mini", true},
+		{"o3-mini", true},
+		{"gpt-4o", false},
+		{"gpt-oss-20b", false},
+		{"my-deployment", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model, func(t *testing.T) {
+			t.Parallel()
+			maxTokens := 100
+			req := &llm.ChatRequest{
+				Model:     tt.model,
+				Messages:  []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+				MaxTokens: &maxTokens,
+			}
+			body, err := provider.buildRequestBody(req, false)
+			require.NoError(t, err)
+
+			var parsed map[string]any
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			if tt.completion {
+				assert.Equal(t, float64(100), parsed["max_completion_tokens"])
+				assert.NotContains(t, parsed, "max_tokens")
+			} else {
+				assert.Equal(t, float64(100), parsed["max_tokens"])
+				assert.NotContains(t, parsed, "max_completion_tokens")
+			}
 		})
 	}
 }

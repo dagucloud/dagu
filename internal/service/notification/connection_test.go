@@ -375,6 +375,7 @@ func TestConnectionText(t *testing.T) {
 		eventType eventstore.EventType
 		change    eventstore.ConnectionChange
 		publicURL string
+		projects  bool
 		want      string
 	}{{
 		name:      "NeedsReconnect",
@@ -392,11 +393,41 @@ Reconnect: https://dagu.example.com/base/connections/work-google?workspace=ops`,
 Reason: invalid_grant
 Reconnect it on the Connections page, or run: dagu connection reconnect work-google --workspace ops`,
 	}, {
+		// While projects are on, a connection event names the project.
+		name:      "InProject",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		publicURL: "https://dagu.example.com",
+		projects:  true,
+		want: `Connection work-google (ops) needs to be reconnected.
+Reconnect: https://dagu.example.com/connections/work-google?project=ops`,
+	}, {
+		name:      "InProjectNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect"},
+		projects:  true,
+		want: `Connection work-google (ops) needs to be reconnected.
+Reconnect it on the Connections page, or run: dagu connection reconnect work-google --project ops`,
+	}, {
 		name:      "GlobalNoPublicURL",
 		eventType: eventstore.TypeConnectionNeedsAttention,
 		change:    eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Name: "shared"}}, Status: "needs_reconnect"},
 		want: `Connection shared needs to be reconnected.
 Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
+	}, {
+		name:      "KeyRejected",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true},
+		publicURL: "https://dagu.example.com",
+		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
+Reason: the provider rejected the key (401)
+Rotate the key: https://dagu.example.com/connections/work-google?workspace=ops`,
+	}, {
+		name:      "KeyRejectedNoPublicURL",
+		eventType: eventstore.TypeConnectionNeedsAttention,
+		change:    eventstore.ConnectionChange{Connections: ops, Status: "needs_reconnect", KeyRejected: true},
+		want: `Connection work-google (ops): Key rejected. Its model steps fail until a manager rotates the key.
+Rotate the key on the Connections page.`,
 	}, {
 		name:      "Restored",
 		eventType: eventstore.TypeConnectionRestored,
@@ -414,7 +445,7 @@ Reconnect it on the Connections page, or run: dagu connection reconnect shared`,
 			t.Parallel()
 			change := tt.change
 			event := chatbridge.NotificationEvent{Type: tt.eventType, Connection: &change}
-			assert.Equal(t, tt.want, connectionText(event, tt.publicURL))
+			assert.Equal(t, tt.want, connectionText(event, runLinks{publicURL: tt.publicURL, projects: tt.projects}))
 		})
 	}
 }

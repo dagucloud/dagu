@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The service host, `dagu-desktop --service`, which the OS service manager
-//! starts at login (RFC 033).
+//! starts at login, or on Linux at boot (RFC 033).
 //!
 //! ```text
 //! app --- private IPC: start, stop, status ---> service host <--- settings.json
@@ -16,23 +16,37 @@
 //! app asks for, and ending the host closes the lifeline, which stops the
 //! service without ending its runs.
 
+#[cfg(target_os = "macos")]
+pub(crate) mod agent;
 pub(crate) mod credentials;
 pub(crate) mod environment;
+#[cfg(windows)]
+pub(crate) mod installer;
 mod ipc;
 mod launch;
 #[cfg_attr(unix, path = "os_unix.rs")]
 #[cfg_attr(windows, path = "os_windows.rs")]
 mod os;
+#[cfg(target_os = "linux")]
+mod secret_service;
 pub(crate) mod settings;
 mod supervisor;
+#[cfg(target_os = "linux")]
+pub(crate) mod systemd;
+#[cfg(windows)]
+pub(crate) mod task;
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Instant, SystemTime};
 
-use credentials::{Keychain, Store};
+use credentials::{Credentials, Keychain, Store};
 pub(crate) use ipc::{NOT_RUNNING, keep, send};
 pub(crate) use launch::{is_dagu_variable, url_port};
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) use os::config_home;
 #[cfg(unix)]
 pub(crate) use os::{account_home, account_name, connect_as_user, owned_folder};
 pub(crate) use os::{create_private_dir, desktop_folder, private_options, process_runs};
@@ -41,6 +55,39 @@ pub(crate) use supervisor::{Command, State, Status};
 
 /// The argument that runs the app as the service host.
 pub(crate) const FLAG: &str = "--service";
+
+/// A handoff of the service that this app made when it started.
+#[derive(Clone, Debug)]
+pub(crate) struct Handoff {
+    /// The version that the service ran before.
+    pub(crate) previous: String,
+    pub(crate) at: Instant,
+    /// The time of the handoff, to compare with file times.
+    pub(crate) time: SystemTime,
+}
+
+/// The handoff that this app made, if any.
+static HANDOFF: Mutex<Option<Handoff>> = Mutex::new(None);
+
+/// Records that this app handed the service over from previous.
+fn handed_over(previous: &str) {
+    *HANDOFF.lock().unwrap_or_else(PoisonError::into_inner) = Some(Handoff {
+        previous: previous.to_owned(),
+        at: Instant::now(),
+        time: SystemTime::now(),
+    });
+}
+
+/// Returns the handoff of the service that this app made, if any.
+pub(crate) fn handoff() -> Option<Handoff> {
+    HANDOFF
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+/// The folder beside the app that holds the `dagu` it bundles on Windows,
+/// which the installer can add to `PATH`.
+const CLI_FOLDER: &str = "bin";
 
 /// Runs the service host until the OS ends it, and returns its exit code.
 pub(crate) fn run() -> i32 {
@@ -54,18 +101,41 @@ pub(crate) fn run() -> i32 {
 }
 
 fn serve() -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if systemd::removing() {
+        eprintln!("Dagu Desktop service: the package is being removed");
+        return Ok(());
+    }
     let executable = std::env::current_exe()?;
-    let folder = executable.parent().unwrap_or(Path::new(""));
-    let dagu = folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX));
+    // Ending the logon task would end a host in its job, and with it the
+    // lifeline, so the task's process keeps the host outside the job and
+    // starts it again when it exits (RFC 033).
+    #[cfg(windows)]
+    if !std::env::args_os().any(|arg| arg == os::RELAUNCHED) && os::in_job()? {
+        return task::watch(&executable);
+    }
+    let dagu = dagu_path(&executable);
     let paths = Paths::new(&os::desktop_folder()?, dagu);
-    let Some(_lock) = lock_host(&paths.lock)? else {
+    let Some(lock) = lock_host(&paths.lock)? else {
         eprintln!("Dagu Desktop service: another service host runs");
         return Ok(());
     };
     let listener = os::listen(&paths.run)?;
     let settings = paths.settings.clone();
-    let (supervisor, requests) =
-        Supervisor::new(paths, std::env::vars_os().collect(), Box::new(Keychain));
+    let inherited = std::env::vars_os().collect();
+    // Only Linux runs AppImages.
+    let inherited = if cfg!(target_os = "linux") {
+        launch::without_appimage(inherited)
+    } else {
+        inherited
+    };
+    // The host on Linux may start at boot, before a login unlocks the
+    // keychain.
+    #[cfg(target_os = "linux")]
+    let credentials: Box<dyn Credentials> = Box::new(secret_service::SecretService);
+    #[cfg(not(target_os = "linux"))]
+    let credentials: Box<dyn Credentials> = Box::new(Keychain);
+    let (supervisor, requests) = Supervisor::new(paths, inherited, credentials);
     ipc::serve(listener, move |command, keep| {
         // The host keeps the items it reads, so that the keychain lets it
         // read them without asking.
@@ -75,14 +145,67 @@ fn serve() -> io::Result<()> {
         requests.send(command)
     });
     supervisor.run();
+    drop(lock);
     Ok(())
 }
 
-/// Returns the `dagu` that the app bundles, beside its executable.
+/// Returns the `dagu` that the host at executable starts: on macOS the one
+/// beside the service bundle that holds the host, else the one beside the
+/// host.
+fn dagu_path(executable: &Path) -> PathBuf {
+    let mut folder = executable.parent().unwrap_or(Path::new(""));
+    // The host of a bundle runs from <bundle>.app/Contents/MacOS.
+    if cfg!(target_os = "macos")
+        && let Some(bundle) = folder.parent().and_then(Path::parent)
+        && bundle
+            .extension()
+            .is_some_and(|extension| extension == "app")
+    {
+        folder = bundle.parent().unwrap_or(bundle);
+    }
+    folder.join(format!("dagu{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Returns the `dagu` that the app bundles.
 pub(crate) fn bundled_dagu() -> Result<PathBuf, String> {
     let executable = std::env::current_exe()
         .map_err(|err| format!("Cannot find the Dagu Desktop executable: {err}"))?;
-    Ok(executable.with_file_name(format!("dagu{}", std::env::consts::EXE_SUFFIX)))
+    Ok(dagu_of(&executable))
+}
+
+/// Returns the `dagu` that the app at executable bundles: beside it, or on
+/// Windows in its CLI_FOLDER.
+fn dagu_of(executable: &Path) -> PathBuf {
+    let dagu = format!("dagu{}", std::env::consts::EXE_SUFFIX);
+    if cfg!(windows) {
+        executable.with_file_name(CLI_FOLDER).join(dagu)
+    } else {
+        executable.with_file_name(dagu)
+    }
+}
+
+/// How the OS service manager runs the host for the running app, as the tray
+/// tells it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+// Other, WhileOpen and UntilLogout arise only on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum Registration {
+    /// The service manager runs the host of this installation, or the app
+    /// registers none, as a development build does.
+    #[default]
+    Registered,
+    /// The service manager runs the host of the other installation, which
+    /// this names; the running app can take the service over.
+    Other(&'static str),
+    /// No service manager: the app runs the host while it is open.
+    WhileOpen,
+    /// The service manager runs the host of this installation from login
+    /// to logout only: lingering, which keeps it at boot and after logout,
+    /// is off.
+    UntilLogout,
+    /// macOS runs the host only once the user allows it in Login Items.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    NeedsApproval,
 }
 
 /// The settings file in the Desktop folder desktop.
@@ -214,5 +337,22 @@ mod tests {
         assert!(lock_host(&path).unwrap().is_none());
         drop(first);
         assert!(lock_host(&path).unwrap().is_some());
+    }
+
+    #[test]
+    fn dagu_path_finds_the_dagu_of_the_host() {
+        let dagu = format!("dagu{}", std::env::consts::EXE_SUFFIX);
+        let host = Path::new("opt").join("dagu-desktop").join("dagu-desktop");
+        assert_eq!(
+            dagu_path(&host),
+            Path::new("opt").join("dagu-desktop").join(&dagu)
+        );
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            dagu_path(Path::new(
+                "/versions/1.0.0/Dagu Desktop Service.app/Contents/MacOS/dagu-desktop"
+            )),
+            Path::new("/versions/1.0.0/dagu")
+        );
     }
 }

@@ -9,22 +9,39 @@ repository = "https://github.com/dagucloud/dagu"
 edition = "2024"
 publish = false
 
+[features]
+# The probe of the window, which a test build runs with --probe.
+probe = []
+
 [build-dependencies]
 tauri-build = "2.8.0"
 
 [dependencies]
+base64 = "0.22.1"
 getrandom = "0.3.4"
 httparse = "1.10.1"
 keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+minisign-verify = "0.3.0"
+percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
 rfd = { version = "0.18.0", default-features = false, features = ["common-controls-v6", "gtk3"] }
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std"] }
+semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+sha2 = "0.11.3"
 tauri = { version = "2.13.0", features = ["image-png", "tray-icon"] }
 tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-updater = "2.14.1"
 tungstenite = "0.30.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSString"] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9.12"
@@ -44,11 +61,16 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_Security_Credentials",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Environment",
   "Win32_System_IO",
+  "Win32_System_JobObjects",
   "Win32_System_Pipes",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+minisign = "0.10.0"

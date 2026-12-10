@@ -6,18 +6,27 @@ package frontend
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
+	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
 // projectSyncs runs the git sync of each project other than the default
@@ -30,13 +39,19 @@ import (
 //
 // git_sync leaves out what the projects sync, so it refuses to pull or
 // write, and does not start, while the settings of a project are unknown.
+// A project whose settings conflict with git_sync's does not run, and
+// git_sync does not leave its path out.
 type projectSyncs struct {
 	ctx context.Context
 	cfg *config.Config
 	// stores is the cache whose changes projectSyncs follows.
 	stores *persisfile.ProjectStoreCache
-	// global is git_sync's service, or nil.
+	// global is git_sync's service to start, or nil.
 	global gitsync.Service
+	// gitSyncService is git_sync's service, or nil, whose operation in
+	// flight a save waits for before the project's sync starts on paths
+	// that operation may still use.
+	gitSyncService gitsync.Service
 
 	mu sync.Mutex
 	// running holds the sync of each project whose stores are open, by
@@ -46,6 +61,26 @@ type projectSyncs struct {
 	// project, by project ID, kept while its stores are not open or it is
 	// marked deleting, so git_sync keeps leaving its path out. mu guards it.
 	settings map[string]*gitsync.Config
+	// names holds the name of each registered project, by project ID. mu
+	// guards it.
+	names map[string]string
+	// blocked holds the IDs of the projects whose settings conflict with
+	// gitSync and do not run. mu guards it.
+	blocked map[string]bool
+	// gitSync holds git_sync's settings as this server runs them: those of
+	// config.yaml, then each update through the API. mu guards it.
+	gitSync *gitsync.Config
+	// saves lets one settings change at a time pass its checks, so no two
+	// changes conflict unseen. heard holds it while it reads and applies a
+	// project's settings.
+	saves sync.Mutex
+	// onSave is called for each project whose settings a save applied, or
+	// is nil.
+	onSave func(project.Project)
+	// onRelease is called with the IDs of the items whose files git_sync
+	// removed from the default project when a save handed their path to
+	// proj, or is nil.
+	onRelease func(ctx context.Context, proj project.Project, removed []string)
 	// known reports that settings have been read of every project not
 	// marked deleting, and globalStarted that git_sync has started. mu
 	// guards them.
@@ -67,13 +102,23 @@ type projectSyncs struct {
 }
 
 // projectSync is the git sync of one project.
+//
+// ops is held shared by each API call to svc, and exclusively while svc
+// stops or is replaced, so no call runs on a stopped service and two
+// services never work on the clone at once. A write to svc, err, cancel,
+// or stopped of a sync in running holds ops and mu.
 type projectSync struct {
 	stores *persisfile.ProjectStores
-	// svc is nil when the project has no enabled git sync.
-	svc    gitsync.Service
+	ops    sync.RWMutex
+	// svc is nil when the project's git sync does not run.
+	svc gitsync.Service
+	// err says why an enabled git sync does not run, or is nil.
+	err    error
 	cancel context.CancelFunc
 	// start runs the service's start, whose first pull may take long.
 	start sync.WaitGroup
+	// stopped reports that the sync has stopped for good.
+	stopped bool
 }
 
 // newProjectSyncs returns the git syncs of the projects that stores
@@ -87,6 +132,9 @@ func newProjectSyncs(ctx context.Context, cfg *config.Config, stores *persisfile
 		stores:   stores,
 		running:  make(map[string]*projectSync),
 		settings: make(map[string]*gitsync.Config),
+		names:    make(map[string]string),
+		blocked:  make(map[string]bool),
+		gitSync:  gitsync.NewConfigFromGlobal(cfg.GitSync),
 		quit:     make(chan struct{}),
 		synced:   make(chan struct{}),
 	}
@@ -112,8 +160,12 @@ func (p *projectSyncs) excluded(global *gitsync.Config) ([]string, error) {
 		return nil, errSettingsUnknown
 	}
 	projects := make([]*gitsync.Config, 0, len(p.settings))
-	for _, settings := range p.settings {
-		projects = append(projects, settings)
+	for id, settings := range p.settings {
+		// git_sync keeps the paths of a project in conflict, as it did
+		// before the project had them.
+		if !p.blocked[id] {
+			projects = append(projects, settings)
+		}
 	}
 	return gitsync.ExcludedPaths(p.cfg, global, projects), nil
 }
@@ -151,13 +203,14 @@ func (p *projectSyncs) heard(projects []project.Project) {
 	// A project marked deleting keeps its path out of git_sync until it
 	// leaves the registry, so neither the delete nor a refused one lets
 	// git_sync copy its files.
-	registered := make(map[string]bool, len(projects))
+	clear(p.names)
 	for _, proj := range projects {
-		registered[proj.ID] = true
+		p.names[proj.ID] = proj.Name
 	}
 	for id := range p.settings {
-		if !registered[id] {
+		if _, registered := p.names[id]; !registered {
 			delete(p.settings, id)
+			delete(p.blocked, id)
 		}
 	}
 	p.mu.Unlock()
@@ -183,7 +236,12 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		}
 	}
 	p.mu.Unlock()
-	for id, proj := range live {
+	// In name order, so of two projects whose settings conflict, the same
+	// one runs at each start.
+	for _, proj := range slices.SortedFunc(maps.Values(live), func(a, b project.Project) int {
+		return strings.Compare(a.Name, b.Name)
+	}) {
+		id := proj.ID
 		stores, ok := p.stores.Get(id)
 		if !ok {
 			p.mu.Lock()
@@ -198,6 +256,9 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		if known {
 			continue
 		}
+		// A save waits while the settings are read and applied, so the
+		// sync never runs with settings older than those saved.
+		p.saves.Lock()
 		settings, err := p.read(stores)
 		if err != nil {
 			logger.Warn(p.ctx, "Failed to read the git sync settings of a project",
@@ -206,6 +267,7 @@ func (p *projectSyncs) heard(projects []project.Project) {
 		p.mu.Lock()
 		if p.stopped {
 			p.mu.Unlock()
+			p.saves.Unlock()
 			<-p.synced
 			return
 		}
@@ -216,17 +278,15 @@ func (p *projectSyncs) heard(projects []project.Project) {
 			unknown = unknown || !read
 			retry = true
 			p.mu.Unlock()
+			p.saves.Unlock()
 			continue
 		}
 		p.settings[id] = settings
 		running := &projectSync{stores: stores, cancel: func() {}}
 		p.running[id] = running
-		// Settings whose credentials did not decrypt name the paths
-		// git_sync leaves out, but do not run.
-		if err == nil && settings != nil && settings.Enabled {
-			p.startLocked(proj, running, settings)
-		}
+		p.applyLocked(proj, running, settings, err, false)
 		p.mu.Unlock()
+		p.saves.Unlock()
 	}
 
 	p.mu.Lock()
@@ -279,17 +339,57 @@ func (p *projectSyncs) read(stores *persisfile.ProjectStores) (*gitsync.Config, 
 	return store.Get(p.ctx)
 }
 
-// startLocked starts the sync of proj in the background. The caller holds
-// mu.
-func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config) {
+// errUndecryptable says why settings whose credentials did not decrypt do
+// not run.
+var errUndecryptable = errors.New("its credentials cannot be decrypted with this server's key; an admin sets them again in the project's git sync settings")
+
+// applyLocked starts the sync of proj with settings, which read failed to
+// decrypt when readErr is set, unless they are off or cannot run, and with
+// a pull at once when pull is set. The caller holds mu, and ops of running
+// unless running is not in running yet.
+func (p *projectSyncs) applyLocked(proj project.Project, running *projectSync, settings *gitsync.Config, readErr error, pull bool) {
+	delete(p.blocked, proj.ID)
+	if settings == nil || !settings.Enabled {
+		return
+	}
+	// Another project's settings conflict only when servers sharing the
+	// data directory saved them at once; the project read first keeps its
+	// path.
+	others := make(map[string]*gitsync.Config, len(p.settings))
+	for id, other := range p.settings {
+		if id != proj.ID && !p.blocked[id] {
+			others[p.names[id]] = other
+		}
+	}
+	if conflict := gitsync.CheckProjectSync(p.gitSync, proj.Name, settings, others); conflict != nil {
+		// As when git_sync was turned on in config.yaml after the
+		// project's settings were saved.
+		p.blocked[proj.ID] = true
+		running.err = conflict
+		logger.Error(p.ctx, "Not starting the git sync of a project whose settings conflict with git_sync's or another project's",
+			slog.String("project", proj.Name), tag.Error(conflict))
+		return
+	}
+	if readErr != nil {
+		// They still name the paths git_sync leaves out.
+		running.err = errUndecryptable
+		return
+	}
+	p.startLocked(proj, running, settings, pull)
+}
+
+// startLocked starts the sync of proj in the background, with a pull at
+// once when pull is set. The caller holds mu.
+func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, settings *gitsync.Config, pull bool) {
 	// A missing DAG directory, such as one on a volume not mounted, is
 	// not made again by a pull.
 	if _, err := os.Stat(running.stores.Paths.DAGsDir); err != nil {
 		logger.Warn(p.ctx, "Not starting the git sync of a project whose DAG directory is missing",
 			slog.String("project", proj.Name), tag.Error(err))
+		running.err = errDAGDirMissing
 		return
 	}
-	var opts []gitsync.ServiceOption
+	opts := []gitsync.ServiceOption{gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks)}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {
@@ -304,6 +404,11 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 	running.cancel = cancel
 	svc := running.svc
 	running.start.Go(func() {
+		// Start pulls itself when the settings say so. The pull records
+		// its outcome in the status.
+		if pull && !settings.AutoSync.OnStartup {
+			_, _ = svc.Pull(ctx)
+		}
 		if err := svc.Start(ctx); err != nil {
 			logger.Error(ctx, "Failed to start the git sync of a project",
 				slog.String("project", proj.Name), tag.Error(err))
@@ -373,11 +478,366 @@ func (p *projectSyncs) stop() {
 // stopWait bounds how long stop waits for git_sync.
 const stopWait = 10 * time.Second
 
-// stop stops the sync and waits for its start and auto-sync loop to end.
+// errDAGDirMissing says why a sync whose DAG directory is missing does not
+// run.
+var errDAGDirMissing = errors.New("its DAG directory is missing; once the directory is back, an admin saves the project's git sync settings again, or the server restarts")
+
+// stop stops the sync for good, once the API calls in flight have ended,
+// and waits for its start and auto-sync loop to end.
 func (s *projectSync) stop() {
+	s.ops.Lock()
+	defer s.ops.Unlock()
+	s.stopped = true
+	s.halt()
+}
+
+// halt stops the service and waits for its start and auto-sync loop to
+// end. The caller holds ops.
+func (s *projectSync) halt() {
 	s.cancel()
 	s.start.Wait()
 	if s.svc != nil {
 		_ = s.svc.Stop()
 	}
+}
+
+// errSettingsNotKnown refuses a change of git sync settings while the
+// settings of some project have not been read, since the change might
+// conflict with them.
+var errSettingsNotKnown = &apiv1.Error{
+	HTTPStatus: http.StatusServiceUnavailable,
+	Code:       api.ErrorCodeInternalError,
+	Message:    "the git sync settings of every project have not been read yet; retry in a few seconds, and see the server log if this persists",
+}
+
+// errSyncUnready is the error for a call to the git sync of proj before its
+// stores are open and its settings read.
+func errSyncUnready(proj project.Project) *apiv1.Error {
+	return &apiv1.Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       api.ErrorCodeInternalError,
+		Message: fmt.Sprintf("the git sync settings of project %s have not been read yet; retry in a few seconds, and see the server log if this persists",
+			proj.Name),
+	}
+}
+
+// lookup returns the sync of proj while its stores are open and its
+// settings read.
+func (p *projectSyncs) lookup(proj project.Project) (*projectSync, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if running, ok := p.running[proj.ID]; ok {
+		return running, nil
+	}
+	return nil, errSyncUnready(proj)
+}
+
+// settingsOf returns a copy of the git sync settings of proj, empty when it
+// has none.
+func (p *projectSyncs) settingsOf(proj project.Project) *gitsync.Config {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if settings := p.settings[proj.ID]; settings != nil {
+		copied := *settings
+		return &copied
+	}
+	return &gitsync.Config{}
+}
+
+// save applies update to the stored git sync settings of proj, read afresh
+// so that what another server saved is kept, saves the result, and applies
+// it on this server, returning it: it stops the project's sync, once the
+// API calls in flight have ended, and starts it again with the result. A
+// change of repository or branch removes the project's clone, which the
+// next pull makes again from the new source; the sync state and the DAG
+// files stay, so a local edit not yet published is kept. Settings that
+// conflict with git_sync's or another project's are refused, and a save
+// that fails changes nothing.
+//
+// A path that git_sync syncs goes to the project: git_sync removes its
+// copies there from the default project, and a save that would lose their
+// unpublished edits is refused. The returned warnings name the copies
+// that could not be removed.
+func (p *projectSyncs) save(ctx context.Context, proj project.Project, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
+	p.saves.Lock()
+	defer p.saves.Unlock()
+
+	p.mu.Lock()
+	running, open := p.running[proj.ID]
+	known, global, previous := p.known, p.gitSync, p.settings[proj.ID]
+	// The settings git_sync leaves the paths of out now: none for a project
+	// in conflict.
+	held := previous
+	if p.blocked[proj.ID] {
+		held = nil
+	}
+	others := make(map[string]*gitsync.Config, len(p.settings))
+	for id, other := range p.settings {
+		if id != proj.ID {
+			others[p.names[id]] = other
+		}
+	}
+	p.mu.Unlock()
+	if !open {
+		return nil, nil, errSyncUnready(proj)
+	}
+	if !known {
+		return nil, nil, errSettingsNotKnown
+	}
+	store, err := running.stores.GitSyncStore()
+	if err != nil {
+		return nil, nil, fmt.Errorf("open the git sync settings of project %s: %w", proj.Name, err)
+	}
+
+	// The release of the project's stores, before a delete removes its
+	// state directory, waits for ops, so no settings are written after it.
+	running.ops.Lock()
+	defer running.ops.Unlock()
+	if running.stopped {
+		return nil, nil, errSyncUnready(proj)
+	}
+	// Servers sharing the data directory take turns from the read of the
+	// stored settings to their save, so of two saves at once the later one
+	// starts from the earlier one's result.
+	lock, err := p.lockSettings(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the settings did not change: lock the git sync settings of projects: %w", err)
+	}
+	unlock := sync.OnceFunc(func() { _ = lock.Unlock() })
+	defer unlock()
+	settings, err := store.Get(ctx)
+	if settings == nil {
+		if err != nil {
+			return nil, nil, fmt.Errorf("the settings did not change: read the git sync settings of project %s: %w", proj.Name, err)
+		}
+		settings = &gitsync.Config{}
+	}
+	// A credential that does not decrypt is left empty, for update to set
+	// it again.
+	if err := update(settings); err != nil {
+		return nil, nil, err
+	}
+	if err := gitsync.CheckProjectSync(global, proj.Name, settings, others); err != nil {
+		return nil, nil, err
+	}
+	// Another server may have saved settings, of a project this server has
+	// not heard of yet too, while it held the lock.
+	stored, err := p.stores.StoredGitSync(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the settings did not change: %w", err)
+	}
+	if err := gitsync.CheckProjectSync(nil, proj.Name, settings, stored); err != nil {
+		return nil, nil, err
+	}
+
+	undecryptable := errors.Is(running.err, errUndecryptable)
+	running.halt()
+	// A clone fetches only the branch it was made for, and refuses to reach
+	// another repository than the one it was made from. It is set aside
+	// until the settings are saved, so a save that fails keeps it.
+	clone := projectClone(running.stores)
+	aside, setAside := clone+".previous", false
+	if previous == nil || previous.Repository != settings.Repository || previous.Branch != settings.Branch {
+		err := fileutil.RemoveAll(aside)
+		if err == nil {
+			err = fileutil.Rename(clone, aside)
+			setAside = err == nil
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			p.restart(proj, running, previous, undecryptable, false)
+			return nil, nil, fmt.Errorf("the settings did not change: set aside the clone of project %s made from its previous repository or branch: %w",
+				proj.Name, err)
+		}
+	}
+	// commit stores the settings. They passed the check against git_sync's,
+	// so each git_sync operation that starts from then on leaves their path
+	// out.
+	committed := false
+	commit := func() error {
+		if err := store.Save(ctx, settings); err != nil {
+			return err
+		}
+		committed = true
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if _, registered := p.names[proj.ID]; registered {
+			p.settings[proj.ID] = settings
+		}
+		delete(p.blocked, proj.ID)
+		return nil
+	}
+	var warnings []string
+	handoff := handoffPaths(p.cfg, global, held, settings)
+	released := len(handoff) > 0 && p.gitSyncService != nil
+	if released {
+		// git_sync gives the paths up while none of its operations runs,
+		// and removes its copies there before the project's first pull,
+		// so no DAG is in both projects at once.
+		var removed []string
+		removed, err = p.gitSyncService.Release(ctx, handoff, commit)
+		if len(removed) > 0 && p.onRelease != nil {
+			p.onRelease(ctx, proj, removed)
+		}
+		if err != nil && committed {
+			logger.Warn(ctx, "Failed to remove files of the default project whose path a project's git sync took over",
+				slog.String("project", proj.Name), tag.Error(err))
+			warnings = append(warnings, fmt.Sprintf("the settings are saved, but these files that git_sync synced to the default project could not be removed: %v; delete them, or retry: the next git_sync pull removes those not edited", err))
+			err = nil
+		}
+		quoted := make([]string, len(handoff))
+		for i, handed := range handoff {
+			quoted[i] = strconv.Quote(handed)
+		}
+		if unpublished, ok := errors.AsType[*gitsync.UnpublishedEditsError](err); ok {
+			err = &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeConflict,
+				Message: fmt.Sprintf("the default project has unpublished edits to files under %s that git_sync syncs: %s; publish or discard them, then save",
+					strings.Join(quoted, " and "), strings.Join(unpublished.Items, ", ")),
+			}
+		} else if errors.Is(err, gitsync.ErrPathPullPending) {
+			err = &apiv1.Error{
+				HTTPStatus: http.StatusConflict,
+				Code:       api.ErrorCodeConflict,
+				Message: fmt.Sprintf("the default project's git sync cannot hand %s over to project %s yet: %v",
+					strings.Join(quoted, " and "), proj.Name, err),
+			}
+		}
+	} else {
+		err = commit()
+	}
+	unlock()
+	if err != nil {
+		if setAside {
+			if renameErr := fileutil.Rename(aside, clone); renameErr != nil {
+				// The next pull clones the repository again.
+				logger.Warn(ctx, "Failed to restore the clone of a project's git sync",
+					slog.String("project", proj.Name), tag.Error(renameErr))
+			}
+		}
+		p.restart(proj, running, previous, undecryptable, false)
+		return nil, nil, err
+	}
+	if setAside {
+		if err := fileutil.RemoveAll(aside); err != nil {
+			// The next change of repository or branch removes it.
+			logger.Warn(ctx, "Failed to remove the previous clone of a project's git sync",
+				slog.String("project", proj.Name), tag.Error(err))
+		}
+	}
+	if !released && p.gitSyncService != nil {
+		// git_sync fixes the paths it leaves out for the whole of each
+		// operation, so one in flight may still use a path the settings
+		// now claim. Reading its settings waits for that operation to end.
+		_, _ = p.gitSyncService.GetConfig(ctx)
+	}
+	// The project brings back at once the DAGs that git_sync handed over.
+	p.restart(proj, running, settings, false, released)
+	if p.onSave != nil {
+		p.onSave(proj)
+	}
+	saved := *settings
+	return &saved, warnings, nil
+}
+
+// handoffPaths returns the paths, relative to the repository's root, whose
+// files git_sync, with settings global, hands to a project whose settings
+// change from held, those git_sync leaves the paths of out now, to
+// settings: those of the project's path that git_sync leaves out for
+// settings and not yet for held, none while git_sync is off. git_sync
+// leaves the project's inventory file out too, but its copy there, never a
+// DAG the project would import, stays.
+func handoffPaths(cfg *config.Config, global, held, settings *gitsync.Config) []string {
+	if global == nil || !global.Enabled {
+		return nil
+	}
+	base := gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{held})
+	dags := *settings
+	dags.InventoryPath = ""
+	var paths []string
+	for _, excluded := range gitsync.ExcludedPaths(cfg, global, []*gitsync.Config{&dags}) {
+		if !slices.Contains(base, excluded) {
+			paths = append(paths, excluded)
+		}
+	}
+	return paths
+}
+
+// settingsLockFile is the file in the data directory that servers sharing
+// it lock while one reads, checks, and saves a project's git sync settings.
+const settingsLockFile = "project-git-sync.lock"
+
+// lockSettings waits, until ctx ends, for the lock of settingsLockFile.
+func (p *projectSyncs) lockSettings(ctx context.Context) (*fileutil.FileLock, error) {
+	path := filepath.Join(p.cfg.Paths.DataDir, settingsLockFile)
+	for {
+		lock, err := fileutil.TryLockFile(ctx, path, 0o600)
+		if !errors.Is(err, fileutil.ErrLocked) {
+			return lock, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// restart starts the sync of proj again with settings, whose credentials
+// did not decrypt when undecryptable is set, and with a pull at once when
+// pull is set. The caller holds ops of running, whose service has stopped.
+func (p *projectSyncs) restart(proj project.Project, running *projectSync, settings *gitsync.Config, undecryptable, pull bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	running.svc, running.err, running.cancel = nil, nil, func() {}
+	if p.stopped || p.running[proj.ID] != running {
+		return
+	}
+	var readErr error
+	if undecryptable {
+		readErr = errUndecryptable
+	}
+	p.applyLocked(proj, running, settings, readErr, pull)
+}
+
+// updateGitSync changes git_sync's settings to settings through svc, its
+// service, unless the git sync of a project that runs would conflict with
+// them.
+func (p *projectSyncs) updateGitSync(ctx context.Context, svc gitsync.Service, settings *gitsync.Config) error {
+	p.saves.Lock()
+	defer p.saves.Unlock()
+
+	p.mu.Lock()
+	known := p.known
+	projects := make(map[string]*gitsync.Config, len(p.settings))
+	for id, other := range p.settings {
+		// A project already in conflict does not run, and stays so.
+		if !p.blocked[id] {
+			projects[p.names[id]] = other
+		}
+	}
+	p.mu.Unlock()
+	if settings.Enabled && !known {
+		return errSettingsNotKnown
+	}
+	for _, name := range slices.Sorted(maps.Keys(projects)) {
+		if err := gitsync.CheckProjectSync(settings, name, projects[name], nil); err != nil {
+			return err
+		}
+	}
+	if err := svc.UpdateConfig(ctx, settings); err != nil {
+		return err
+	}
+	copied := *settings
+	p.mu.Lock()
+	p.gitSync = &copied
+	p.mu.Unlock()
+	return nil
+}
+
+// projectClone returns where the git sync of the project whose stores are
+// stores keeps its clone: where gitsync.NewService keeps it in the state
+// directory that startLocked gives it.
+func projectClone(stores *persisfile.ProjectStores) string {
+	return filepath.Join(stores.Paths.StateDir, "gitsync", "repo")
 }

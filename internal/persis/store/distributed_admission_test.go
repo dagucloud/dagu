@@ -595,3 +595,56 @@ func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
 	require.NoError(t, result.err)
 	assert.True(t, result.decision.Reserved)
 }
+
+// Two projects' queues of the same name each have their own capacity: the
+// tasks, leases, and reservations of one project's queue leave the other's
+// free, and a reservation binds only a task of its own project.
+func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := newDispatchAdmissionTestStores(t)
+	s := stores.first
+	weather := dispatch.ProjectScope{ID: "weather"}
+	require.NoError(t, s.Enqueue(ctx, dispatchAdmissionTask("queue-a", "default-pending", "default-pending")))
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey:      "default-lease",
+		DAGRun:          ir.NewDAGRunRef("dag-a", "run-default-lease"),
+		Root:            ir.NewDAGRunRef("dag-a", "run-default-lease"),
+		AttemptID:       "default-lease",
+		QueueName:       "queue-a",
+		WorkerID:        "worker-a",
+		LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+	}))
+	full := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "default-new", "default-new", 2))
+	require.NoError(t, full.err)
+	require.False(t, full.decision.Reserved, "the default project's queue is full")
+
+	req := dispatchAdmissionRequest("queue-a", "weather-a", "weather-a", 1)
+	req.Project = weather
+	first := reserveAdmission(ctx, s, req)
+	require.NoError(t, first.err)
+	require.True(t, first.decision.Reserved, "weather's queue of the same name is empty")
+
+	second := dispatchAdmissionRequest("queue-a", "weather-b", "weather-b", 1)
+	second.Project = weather
+	result := reserveAdmission(ctx, s, second)
+	require.NoError(t, result.err)
+	assert.False(t, result.decision.Reserved, "weather's queue holds its one slot")
+
+	task := dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID)
+	require.ErrorIs(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: first.decision.ReservationToken, Task: task,
+	}), dispatch.ErrDispatchAdmissionConflict, "a default-project task binds weather's reservation")
+	task.Project = weather
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: first.decision.ReservationToken, Task: task,
+	}))
+
+	count, err := s.CountOutstandingByQueue(ctx, weather, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}

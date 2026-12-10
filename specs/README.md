@@ -92,6 +92,7 @@ It must not be treated as product behavior until implementation catches up.
 | [091: Agent Node](091-agent-node.md) | Not implemented |
 | [092: Agent Workers](092-agent-workers.md) | Not implemented |
 | [093: Model Connections](093-model-connections.md) | Not implemented |
+| [094: Model Gateway](094-ai-gateway.md) | Not implemented |
 | [095: MCP Servers](095-mcp-servers.md) | Not implemented |
 | [096: Skills](096-skills.md) | Partially implemented |
 | [097: Derived Dates](097-derived-dates.md) | Implemented |
@@ -108,6 +109,7 @@ It must not be treated as product behavior until implementation catches up.
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
+| [111: A2A Agents (Inbound)](111-a2a-agents.md) | Partially implemented |
 
 **Writing guidelines:**
 

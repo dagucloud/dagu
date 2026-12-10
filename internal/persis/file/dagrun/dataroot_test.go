@@ -160,7 +160,8 @@ func TestDataRootRuns(t *testing.T) {
 		_ = root.CreateTestDAGRun(t, "test-id2", ts2)
 		_ = root.CreateTestDAGRun(t, "test-id3", ts3)
 
-		runs := root.Latest(context.Background(), 2)
+		runs, err := root.Latest(context.Background(), 2)
+		require.NoError(t, err)
 		require.Len(t, runs, 2)
 
 		assert.Equal(t, "test-id3", runs[0].dagRunID, "Latest should return the most recent runs")
@@ -179,7 +180,7 @@ func TestDataRootRuns(t *testing.T) {
 		latest := root.CreateTestDAGRun(t, "test-id3", ts3)
 
 		_, err := root.LatestAfter(context.Background(), ts4)
-		require.ErrorIs(t, err, dagrun.ErrNoStatusData, "LatestAfter should return ErrNoStatusData when no runs are found")
+		require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound, "LatestAfter should return ErrDAGRunIDNotFound when no runs are found")
 
 		run, err := root.LatestAfter(context.Background(), ts3)
 		require.NoError(t, err)

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Status } from '@/api/v1/schema';
 import { isAbortLikeError } from '@/lib/requestTimeout';
 import { useDAGRunSSE } from '@/hooks/useDAGRunSSE';
+import { useRequestProject } from '@/contexts/ProjectContext';
 import { useSubDAGRunSSE } from '@/hooks/useSubDAGRunSSE';
 import {
   type DAGRunDetails,
@@ -55,10 +56,15 @@ function shouldUsePollingFallback(sseState: {
 }
 
 export function useBoundedDAGRunDetails({
-  target,
+  target: requested,
   enabled = true,
   pollIntervalMs = 0,
 }: UseBoundedDAGRunDetailsOptions): UseBoundedDAGRunDetailsResult {
+  const project = useRequestProject();
+  const target = useMemo(
+    () => (requested && project ? { ...requested, project } : requested),
+    [project, requested]
+  );
   const isSubDAGRunTarget = Boolean(
     target?.subDAGRunId && target?.parentName && target?.parentDAGRunId
   );

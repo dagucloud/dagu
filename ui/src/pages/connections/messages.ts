@@ -11,6 +11,9 @@ export const connectionMessages = defineMessages({
     Account: 'Account',
     'Loading connections…': 'Loading connections…',
     'No connections in this workspace.': 'No connections in this workspace.',
+    'No connections in this project.': 'No connections in this project.',
+    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
+      'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.',
     'Loading tools…': 'Loading tools…',
     'This connection has no MCP services.':
       'This connection has no MCP services.',
@@ -20,6 +23,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Connection not found',
     'No connection {name} in workspace {workspace}.':
       'No connection {name} in workspace {workspace}.',
+    'No connection {name} in this project.':
+      'No connection {name} in this project.',
     'Back to connections': 'Back to connections',
     "Couldn't load the connection.": "Couldn't load the connection.",
     'The test failed.': 'The test failed.',
@@ -105,6 +110,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connect Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'The connection belongs to workspace {workspace}.',
+    'The connection belongs to project {project}.':
+      'The connection belongs to project {project}.',
     'Create and sign in': 'Create and sign in',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs, and more.',
@@ -346,6 +353,9 @@ export const connectionMessages = defineMessages({
     Account: '账号',
     'Loading connections…': '正在加载连接…',
     'No connections in this workspace.': '此工作区没有连接。',
+    'No connections in this project.': '此项目没有连接。',
+    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
+      '此项目的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
     'Loading tools…': '正在加载工具…',
     'This connection has no MCP services.': '此连接没有 MCP 服务。',
     'Listed {time}': '列出于 {time}',
@@ -354,6 +364,7 @@ export const connectionMessages = defineMessages({
     'Connection not found': '未找到连接',
     'No connection {name} in workspace {workspace}.':
       '工作区 {workspace} 中没有连接 {name}。',
+    'No connection {name} in this project.': '此项目中没有连接 {name}。',
     'Back to connections': '返回连接',
     "Couldn't load the connection.": '无法加载连接。',
     'The test failed.': '测试失败。',
@@ -437,6 +448,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': '连接 Google Workspace',
     'The connection belongs to workspace {workspace}.':
       '该连接属于工作区 {workspace}。',
+    'The connection belongs to project {project}.':
+      '该连接属于项目 {project}。',
     'Create and sign in': '创建并登录',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs 等。',
@@ -671,6 +684,9 @@ export const connectionMessages = defineMessages({
     'Loading connections…': '接続を読み込んでいます…',
     'No connections in this workspace.':
       'このワークスペースに接続はありません。',
+    'No connections in this project.': 'このプロジェクトに接続はありません。',
+    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
+      'このプロジェクトの DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
     'Loading tools…': 'ツールを読み込んでいます…',
     'This connection has no MCP services.':
       'この接続には MCP サービスがありません。',
@@ -680,6 +696,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': '接続が見つかりません',
     'No connection {name} in workspace {workspace}.':
       'ワークスペース {workspace} に接続 {name} はありません。',
+    'No connection {name} in this project.':
+      'このプロジェクトに接続 {name} はありません。',
     'Back to connections': '接続一覧に戻る',
     "Couldn't load the connection.": '接続を読み込めませんでした。',
     'The test failed.': 'テストに失敗しました。',
@@ -764,6 +782,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace を接続',
     'The connection belongs to workspace {workspace}.':
       'この接続はワークスペース {workspace} に属します。',
+    'The connection belongs to project {project}.':
+      'この接続はプロジェクト {project} に属します。',
     'Create and sign in': '作成してサインイン',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs など。',
@@ -1010,6 +1030,9 @@ export const connectionMessages = defineMessages({
     'Loading connections…': 'Verbindungen werden geladen…',
     'No connections in this workspace.':
       'Keine Verbindungen in diesem Arbeitsbereich.',
+    'No connections in this project.': 'Keine Verbindungen in diesem Projekt.',
+    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
+      'Konten, die DAGs in diesem Projekt per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
     'Loading tools…': 'Tools werden geladen…',
     'This connection has no MCP services.':
       'Diese Verbindung hat keine MCP-Dienste.',
@@ -1019,6 +1042,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Verbindung nicht gefunden',
     'No connection {name} in workspace {workspace}.':
       'Keine Verbindung {name} im Arbeitsbereich {workspace}.',
+    'No connection {name} in this project.':
+      'Keine Verbindung {name} in diesem Projekt.',
     'Back to connections': 'Zurück zu den Verbindungen',
     "Couldn't load the connection.":
       'Die Verbindung konnte nicht geladen werden.',
@@ -1107,6 +1132,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Google Workspace verbinden',
     'The connection belongs to workspace {workspace}.':
       'Die Verbindung gehört zum Arbeitsbereich {workspace}.',
+    'The connection belongs to project {project}.':
+      'Die Verbindung gehört zum Projekt {project}.',
     'Create and sign in': 'Erstellen und anmelden',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs und mehr.',
@@ -1355,6 +1382,9 @@ export const connectionMessages = defineMessages({
     'Loading connections…': 'Chargement des connexions…',
     'No connections in this workspace.':
       'Aucune connexion dans cet espace de travail.',
+    'No connections in this project.': 'Aucune connexion dans ce projet.',
+    'Accounts that DAGs in this project use by name. Dagu keeps and refreshes their tokens.':
+      'Comptes que les DAG de ce projet utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
     'Loading tools…': 'Chargement des outils…',
     'This connection has no MCP services.':
       'Cette connexion n’a aucun service MCP.',
@@ -1364,6 +1394,8 @@ export const connectionMessages = defineMessages({
     'Connection not found': 'Connexion introuvable',
     'No connection {name} in workspace {workspace}.':
       'Aucune connexion {name} dans l’espace de travail {workspace}.',
+    'No connection {name} in this project.':
+      'Aucune connexion {name} dans ce projet.',
     'Back to connections': 'Retour aux connexions',
     "Couldn't load the connection.": 'Impossible de charger la connexion.',
     'The test failed.': 'Le test a échoué.',
@@ -1450,6 +1482,8 @@ export const connectionMessages = defineMessages({
     'Connect Google Workspace': 'Connecter Google Workspace',
     'The connection belongs to workspace {workspace}.':
       'La connexion appartient à l’espace de travail {workspace}.',
+    'The connection belongs to project {project}.':
+      'La connexion appartient au projet {project}.',
     'Create and sign in': 'Créer et se connecter',
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs et plus encore.',
