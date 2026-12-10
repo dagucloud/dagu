@@ -160,13 +160,16 @@ fixed headers.
   that can hold a secret, from everything the server returns before Dagu
   stores it, shows it, or passes it on: tool listings, tool results,
   errors, and confirmation requests. A part that can hold a secret is the
-  whole path, the whole query, the whole request URI, and each path
-  segment, query name, and query value of at least 8 bytes. A URL
-  component shorter than 8 bytes is not treated as a secret on its own;
-  it is removed only within the whole path or query. Each value, at any
-  length, and each such part is removed wherever it occurs, also inside
-  a longer word, as given, as sent, URL-decoded or URL-escaped, and
-  JSON-escaped.
+  whole path, the whole query, and each path segment, query name, and
+  query value of at least 8 bytes once decoded, a path part decoded as a
+  path and a query part as a query. A URL component shorter than 8 bytes
+  is not treated as a secret on its own; it is removed only within the
+  whole path or query. Each value, at any length as it is sent, and each
+  such part is removed wherever it occurs, also inside a longer word.
+  Dagu recognizes a secret part in returned text as written, and after
+  one level of percent-decoding and of JSON string unescaping; another
+  transformation, such as a second level of encoding, base64, or a
+  reversed or split value, is not recognized.
 - On a connection with stored values, any change of `resource` needs the
   credential again in the same request, so no one can send a stored value
   to a URL of their choosing. The values and `resource` change together:

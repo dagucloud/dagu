@@ -141,7 +141,7 @@ func http1Only(base http.RoundTripper) (*http.Transport, error) {
 type staticTransport struct {
 	cred    *connection.StaticCredential
 	base    http.RoundTripper
-	redact  func(string) string
+	redact  *connection.StaticRedactor
 	current func(context.Context) error
 	// rejected is set by a 401, after which nothing more is sent.
 	rejected atomic.Bool
@@ -184,25 +184,27 @@ func (t *staticTransport) mayDispatch(req *http.Request) error {
 // explain returns err without the credential's secrets, as an
 // ErrCredentialRejected when a request of the listing got a 401.
 func (t *staticTransport) explain(err error) error {
-	text := t.redact(err.Error())
+	text := t.redact.Text(err.Error())
 	if t.rejected.Load() {
 		return fmt.Errorf("%w: %s", ErrCredentialRejected, text)
 	}
 	return errors.New(text)
 }
 
-// redactTool removes what redact replaces from every text of tool,
-// including each key and value of its schema and annotations.
-func redactTool(tool *connection.Tool, redact func(string) string) {
-	tool.Name = redact(tool.Name)
-	tool.Description = redact(tool.Description)
+// redactTool removes the secrets that redact finds from every text of
+// tool, including each key and value of its schema and annotations. Each
+// of these is a value the session decoded from the server's JSON.
+func redactTool(tool *connection.Tool, redact *connection.StaticRedactor) {
+	tool.Name = redact.Value(tool.Name)
+	tool.Description = redact.Value(tool.Description)
 	tool.InputSchema = redactJSON(tool.InputSchema, redact)
 	tool.Annotations = redactJSON(tool.Annotations, redact)
 }
 
-// redactJSON applies redact to each key and value of raw. A value is
-// redacted decoded, so an escape in the JSON text cannot hide a secret.
-func redactJSON(raw json.RawMessage, redact func(string) string) json.RawMessage {
+// redactJSON removes the secrets that redact finds from each key and
+// value of raw, decoded, so an escape in the JSON text cannot hide one.
+// Raw that does not decode is redacted as text.
+func redactJSON(raw json.RawMessage, redact *connection.StaticRedactor) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
@@ -210,19 +212,19 @@ func redactJSON(raw json.RawMessage, redact func(string) string) json.RawMessage
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return json.RawMessage(redact(string(raw)))
+		return json.RawMessage(redact.Text(string(raw)))
 	}
 	out, err := json.Marshal(redactValue(v, redact))
 	if err != nil {
-		return json.RawMessage(redact(string(raw)))
+		return json.RawMessage(redact.Text(string(raw)))
 	}
 	return out
 }
 
-func redactValue(v any, redact func(string) string) any {
+func redactValue(v any, redact *connection.StaticRedactor) any {
 	switch v := v.(type) {
 	case string:
-		return redact(v)
+		return redact.Value(v)
 	case json.Number:
 		return redactLiteral(v.String(), v, redact)
 	case bool:
@@ -237,7 +239,7 @@ func redactValue(v any, redact func(string) string) any {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for key, value := range v {
-			out[redact(key)] = redactValue(value, redact)
+			out[redact.Value(key)] = redactValue(value, redact)
 		}
 		return out
 	default:
@@ -247,8 +249,8 @@ func redactValue(v any, redact func(string) string) any {
 
 // redactLiteral returns v, a number, boolean, or null whose JSON text is
 // text, or the redacted text in its place when text is a secret.
-func redactLiteral(text string, v any, redact func(string) string) any {
-	if redacted := redact(text); redacted != text {
+func redactLiteral(text string, v any, redact *connection.StaticRedactor) any {
+	if redacted := redact.Value(text); redacted != text {
 		return redacted
 	}
 	return v

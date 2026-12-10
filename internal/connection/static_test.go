@@ -5,8 +5,10 @@ package connection_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,61 +146,76 @@ func TestAdmitStaticConnection(t *testing.T) {
 	}
 }
 
-// The redactor removes each value at any length, and the whole path,
-// query, and request URI, and each path segment, query name, and query
-// value of at least 8 bytes, wherever it occurs, in every form a server
-// can echo it: as given, as sent on the wire, decoded or escaped for a URL,
-// and escaped in JSON. A shorter part is no secret on its own, and the
-// host is kept.
+// The redactor recognizes each secret as written, and after one level of
+// percent-decoding, in any hex case, with "+" kept or as a space, and of
+// JSON string unescaping. Each value counts at any length, as it is sent;
+// the whole path and query count; and so does each path segment, query
+// name, and query value of at least 8 bytes once decoded, a path part
+// decoded as a path and a query part as a query. The host is kept.
 func TestStaticRedactor(t *testing.T) {
 	t.Parallel()
 	cred := connection.StaticCredential{
-		Resource: "https://docs.example.com/t/seg%2Bment/mcp?sig=val%2Bue123&tenantkey=1&flag&barefield1",
+		Resource: "https://docs.example.com/t/seg%2bment/%61+%62%63/a%20bc/mcp?tenant%2bname=1&sig=val%2bue123&flag&barefield1",
 		Token:    "tok-1&<x>",
-		Headers:  map[string]string{"x-api-key": "  padded-key  ", "x-short": "k9"},
+		Headers:  map[string]string{"x-api-key": "  team/key  ", "x-short": "k9"},
 	}
 	redact := cred.Redactor()
-	for name, echo := range map[string]string{
-		"Token":          "tok-1&<x>",
-		"TokenJSON":      `tok-1\u0026\u003cx\u003e`,
-		"TokenURL":       "tok-1%26%3Cx%3E",
-		"HeaderWire":     "padded-key",
-		"ShortHeader":    "k9",
-		"SegmentEscaped": "seg%2Bment",
-		"SegmentDecoded": "seg+ment",
-		"ValueEscaped":   "val%2Bue123",
-		"ValueDecoded":   "val+ue123",
-		"QueryName":      "tenantkey",
-		"BareField":      "barefield1",
-		"Path":           "/t/seg%2Bment/mcp",
+	for name, tt := range map[string]struct{ text, want string }{
+		"Token":                  {"echo tok-1&<x>.", "echo [redacted]."},
+		"TokenJSON":              {`{"e":"tok-1\u0026\u003cx\u003e"}`, `{"e":"[redacted]"}`},
+		"TokenURL":               {"q=tok-1%26%3Cx%3E", "q=[redacted]"},
+		"HeaderSentEscaped":      {"echo team%2Fkey.", "echo [redacted]."},
+		"ShortHeader":            {"id_k9_x", "id_[redacted]_x"},
+		"QueryNameOtherCase":     {"tenant%2Bname", "[redacted]"},
+		"QueryNameSameCase":      {"tenant%2bname", "[redacted]"},
+		"QueryNameDecoded":       {"tenant+name", "[redacted]"},
+		"ValueOtherCase":         {"val%2Bue123", "[redacted]"},
+		"SegmentOtherCase":       {"seg%2Bment", "[redacted]"},
+		"SegmentPartlyEscaped":   {"seg%2bm%65nt", "[redacted]"},
+		"BareField":              {"barefield1", "[redacted]"},
+		"InsideIdentifier":       {"id_tenant%2Bname_x", "id_[redacted]_x"},
+		"WholePathReencoded":     {"/t/seg+ment/a+bc/a%20bc/mcp", "[redacted]"},
+		"WholeQueryMixedCase":    {"tenant%2bname=1&sig=val%2Bue123&flag&barefield1", "[redacted]"},
+		"FullURL":                {"https://docs.example.com/t/seg%2bment/%61+%62%63/a%20bc/mcp?tenant%2bname=1&sig=val%2bue123&flag&barefield1", "https://docs.example.com[redacted]?[redacted]"},
+		"ShortSegmentAlone":      {"see a%20bc and a bc", "see a%20bc and a bc"},
+		"PlusInSegmentNotSpace":  {"seg ment", "seg ment"},
+		"ShortPartsInIdentifier": {"mcp_search flag t", "mcp_search flag t"},
 	} {
-		assert.Equal(t, "id_[redacted]_x", redact("id_"+echo+"_x"), "%s inside a longer word", name)
+		assert.Equal(t, tt.want, redact.Text(tt.text), name)
 	}
-	assert.Equal(t, "https://docs.example.com[redacted]", redact("https://docs.example.com/t/seg%2Bment/mcp?sig=val%2Bue123&tenantkey=1&flag&barefield1"))
-	// A part under 8 bytes, such as mcp or the bare field flag, is no secret
-	// on its own.
-	assert.Equal(t, "mcp_search flag t", redact("mcp_search flag t"))
 }
 
-// A part is redacted whichever hex case its escapes were stored with and
-// whichever case the server echoes them in.
-func TestStaticRedactorHexCase(t *testing.T) {
+// The whole path and query are recognized as Go's standard encoders spell
+// them again, with "+" for a space and for itself in the path.
+func TestStaticRedactorReencoded(t *testing.T) {
 	t.Parallel()
-	lower := connection.StaticCredential{Resource: "https://docs.example.com/t/seg%2bment/mcp?tenant%2bname=1&sig=val%2bue123"}
-	upper := connection.StaticCredential{Resource: "https://docs.example.com/t/seg%2Bment/mcp?tenant%2Bname=1&sig=val%2Bue123"}
-	for name, tt := range map[string]struct {
-		cred connection.StaticCredential
-		echo string
-	}{
-		"QueryNameStoredLower": {lower, "tenant%2Bname"},
-		"QueryNameStoredUpper": {upper, "tenant%2bname"},
-		"ValueStoredLower":     {lower, "val%2Bue123"},
-		"ValueStoredUpper":     {upper, "val%2bue123"},
-		"SegmentStoredLower":   {lower, "seg%2Bment"},
-		"SegmentStoredUpper":   {upper, "seg%2bment"},
-		"PathStoredLower":      {lower, "/t/seg%2Bment/mcp"},
-		"QueryStoredUpper":     {upper, "tenant%2bname=1&sig=val%2bue123"},
-	} {
-		assert.Equal(t, "id_[redacted]_x", tt.cred.Redactor()("id_"+tt.echo+"_x"), name)
+	cred := connection.StaticCredential{Resource: "https://docs.example.com/a%2bb/c%20d?a=hi%20x&b=%2b"}
+	assert.Equal(t, "[redacted]?[redacted]", cred.Redactor().Text("/a+b/c%20d?a=hi+x&b=%2B"))
+}
+
+// Overlapping occurrences of a secret give one marker.
+func TestStaticRedactorOverlap(t *testing.T) {
+	t.Parallel()
+	cred := connection.StaticCredential{Token: "abcabc"}
+	assert.Equal(t, "x [redacted] y", cred.Redactor().Text("x abcabcabc y"))
+}
+
+// A text at the size limit of a tool, with the most and the longest values
+// that a connection holds, each almost matching everywhere, is redacted in
+// time linear in its length. A matcher that went back over the text for
+// each partial match would take minutes.
+func TestStaticRedactorBound(t *testing.T) {
+	t.Parallel()
+	value := strings.Repeat("a", 8191) + "b"
+	cred := connection.StaticCredential{Token: value, Headers: map[string]string{}}
+	for i := range 16 {
+		cred.Headers[fmt.Sprintf("x-h%d", i)] = strings.Repeat("a", 8190-i) + "b"
 	}
+	text := strings.Repeat("a%61", 16<<10)
+	redact := cred.Redactor()
+
+	start := time.Now()
+	got := redact.Text(text)
+	assert.Equal(t, text, got)
+	assert.Less(t, time.Since(start), 10*time.Second)
 }
