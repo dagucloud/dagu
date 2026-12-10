@@ -3,8 +3,7 @@ steps:
     action: agent.run
     with:
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
+      connection: anthropic-main
+      model: claude-sonnet-4-6
       prompt: hi
-      bogus: 1
+      api_tokn: sk-leaked-value

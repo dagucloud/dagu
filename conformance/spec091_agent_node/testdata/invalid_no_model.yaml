@@ -3,6 +3,5 @@ steps:
     action: agent.run
     with:
       provider: claude
-      endpoint:
-        name: test-endpoint
-      prompt: "Say hello."
+      connection: anthropic-main
+      prompt: hi

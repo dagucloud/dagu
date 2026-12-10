@@ -99,6 +99,7 @@ type Definition struct {
 	Terminal   *TerminalDef   `mapstructure:"terminal"`
 	Audit      *AuditDef      `mapstructure:"audit"`
 	EventStore *EventStoreDef `mapstructure:"event_store"`
+	DAGRuns    *DAGRunsDef    `mapstructure:"dag_runs"`
 	Webhooks   *WebhooksDef   `mapstructure:"webhooks"`
 	SSE        *SSEDef        `mapstructure:"sse"`
 	A2A        *A2ADef        `mapstructure:"a2a"`
@@ -544,6 +545,11 @@ type TerminalDef struct {
 type AuditDef struct {
 	Enabled       *bool `mapstructure:"enabled"`        // Default: true
 	RetentionDays *int  `mapstructure:"retention_days"` // Default: 7
+}
+
+// DAGRunsDef configures stored DAG runs.
+type DAGRunsDef struct {
+	RetentionDays *int `mapstructure:"retention_days"` // Default: 0
 }
 
 // EventStoreDef configures the centralized event store.

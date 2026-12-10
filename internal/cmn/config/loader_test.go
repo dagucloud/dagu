@@ -33,6 +33,35 @@ func testLoadWithError(t *testing.T, opts ...ConfigLoaderOption) error {
 	return err
 }
 
+func TestLoad_DAGRunsRetention(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "")
+		cfg := testLoad(t)
+		assert.Zero(t, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+dag_runs:
+  retention_days: 30
+`)
+		assert.Equal(t, 30, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "14")
+		cfg := testLoad(t)
+		assert.Equal(t, 14, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Negative", func(t *testing.T) {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("dag_runs:\n  retention_days: -1\n"), 0600))
+		err := testLoadWithError(t, WithConfigFile(configFile))
+		require.ErrorContains(t, err, "dag_runs.retention_days must be >= 0")
+	})
+}
+
 func TestLoad_DAGDiscovery(t *testing.T) {
 	t.Run("Default", func(t *testing.T) {
 		t.Setenv("DAGU_DAG_DISCOVERY_RECURSIVE", "")

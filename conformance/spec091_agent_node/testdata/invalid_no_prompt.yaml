@@ -3,6 +3,5 @@ steps:
     action: agent.run
     with:
       provider: claude
-      endpoint:
-        name: test-endpoint
-        model: claude-test
+      connection: anthropic-main
+      model: claude-sonnet-4-6

@@ -585,6 +585,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	l.loadSecretsConfig(&cfg, def)
 	l.loadEventStoreConfig(&cfg, def)
+	l.loadDAGRunsConfig(&cfg, def)
 
 	// Load service-specific sections
 	sectionLoaders := []struct {
@@ -941,6 +942,13 @@ func (l *ConfigLoader) loadEventStoreConfig(cfg *Config, def Definition) {
 	cfg.EventStore.RetentionDays = l.v.GetInt("event_store.retention_days")
 	if def.EventStore != nil && def.EventStore.RetentionDays != nil {
 		cfg.EventStore.RetentionDays = *def.EventStore.RetentionDays
+	}
+}
+
+func (l *ConfigLoader) loadDAGRunsConfig(cfg *Config, def Definition) {
+	cfg.DAGRuns.RetentionDays = l.v.GetInt("dag_runs.retention_days")
+	if def.DAGRuns != nil && def.DAGRuns.RetentionDays != nil {
+		cfg.DAGRuns.RetentionDays = *def.DAGRuns.RetentionDays
 	}
 }
 
@@ -2749,6 +2757,7 @@ var envBindings = []envBinding{
 	{key: "audit.retention_days", env: "AUDIT_RETENTION_DAYS"},
 	{key: "event_store.enabled", env: "EVENT_STORE_ENABLED"},
 	{key: "event_store.retention_days", env: "EVENT_STORE_RETENTION_DAYS"},
+	{key: "dag_runs.retention_days", env: "DAG_RUNS_RETENTION_DAYS"},
 	{key: "webhooks.max_payload_size", env: "WEBHOOKS_MAX_PAYLOAD_SIZE"},
 	{key: "sse.max_topics_per_connection", env: "SSE_MAX_TOPICS_PER_CONNECTION"},
 	{key: "sse.max_clients", env: "SSE_MAX_CLIENTS"},

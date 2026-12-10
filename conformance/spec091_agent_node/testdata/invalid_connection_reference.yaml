@@ -1,0 +1,10 @@
+env:
+  - CONN: anthropic-main
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: ${CONN}
+      model: claude-sonnet-4-6
+      prompt: hi

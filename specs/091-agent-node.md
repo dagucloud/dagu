@@ -71,8 +71,8 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the MCP gateway of the step; the other admission errors of Spec 093; the UI
-contract; and the conformance tests in `conformance/spec091_agent_node/`.
+Not implemented: the MCP gateway of the step; the other admission errors of Spec 093; and the UI
+contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -729,12 +729,11 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 ## Conformance
 
-Black-box tests go in `conformance/spec091_agent_node/`. No test is there yet. The tests run a fake
+Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 `claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
-bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A local
-OpenAI-compatible model API serves the test of `chat.completion`. Each project has a model
-connection that the fixtures name. Its model API is a stub that the fake `claude` never calls. No
-test needs an external service or the user ID 0.
+bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. Each
+project has a model connection that the fixtures name. Its model API is a stub that the fake
+`claude` never calls. No test needs an external service or the user ID 0.
 
 ## Not covered by this spec
 

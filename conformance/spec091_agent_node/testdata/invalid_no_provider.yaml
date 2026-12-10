@@ -1,11 +1,7 @@
-working_dir: .
-env:
-  - LLM_BASE_URL: ${LLM_BASE_URL}
-  - FAKE_CLAUDE_DIR: ${FAKE_CLAUDE_DIR}
-  - FAKE_CLAUDE_SCENARIO: ${FAKE_CLAUDE_SCENARIO}
 steps:
   - id: review
     action: agent.run
     with:
-      model: m
-      prompt: "Say hello."
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: hi

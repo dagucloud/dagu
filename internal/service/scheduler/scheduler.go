@@ -557,7 +557,7 @@ func newScheduler(
 		IsQueued:        isQueued,
 		GetLatestStatus: allHistory.ReadLatestStatus,
 		RecentRuns: func(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunStatus, error) {
-			return dagRunRepository.RecentStatuses(ctx, dag.Name, restartRecentRuns)
+			return dagRunRepository.RecentStatuses(ctx, dag.Name, ir.RestartRecentRuns)
 		},
 		IsStopRequested: func(ctx context.Context, dag *ir.DAG, runID string) (bool, error) {
 			return IsStopRequested(ctx, dagRunRepository, dag, runID)
@@ -1060,6 +1060,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	})
 
 	wg.Go(func() {
+		s.startRetentionSweeper(ctx)
+	})
+
+	wg.Go(func() {
 		s.startBackfillDispatcher(ctx)
 	})
 
@@ -1223,6 +1227,33 @@ func (s *Scheduler) startHeartbeat(ctx context.Context) {
 	if err := s.lease.Load().run(ctx, s.quit); err != nil {
 		s.selfFence(ctx, err)
 	}
+}
+
+// startRetentionSweeper removes the DAG runs past the server's retention
+// until the scheduler stops. It does nothing while the retention is unset.
+func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
+	retentionDays := s.config.DAGRuns.RetentionDays
+	if retentionDays <= 0 {
+		return
+	}
+
+	logger.Info(ctx, "Started DAG run retention sweeper",
+		tag.Interval(retentionSweepInterval),
+		slog.Duration("delay", retentionSweepDelay),
+		slog.Int("retention_days", retentionDays),
+	)
+	sweepCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		select {
+		case <-s.quit:
+			cancel()
+		case <-sweepCtx.Done():
+		}
+	}()
+
+	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries).run(sweepCtx)
 }
 
 func (s *Scheduler) startRetryScanner(ctx context.Context) {
