@@ -3,13 +3,69 @@
 
 package api
 
-import "github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+import (
+	"net/http"
+	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/getkin/kin-openapi/openapi3"
+)
+
+// API path areas whose derived checks use the workflow and run actions.
+const (
+	externalAreaDAGs    = "dags"
+	externalAreaDAGRuns = "dag-runs"
+)
+
+// derivedExternalChecks returns the check of each operation of swagger that
+// externalOperations does not list, so that a new operation needs an entry
+// there only when the derived check does not fit it.
+func derivedExternalChecks(swagger *openapi3.T) map[string][]externalCheck {
+	derived := make(map[string][]externalCheck)
+	for path, item := range swagger.Paths.Map() {
+		for method, op := range item.Operations() {
+			if _, listed := externalOperations[op.OperationID]; !listed {
+				derived[op.OperationID] = []externalCheck{deriveExternalCheck(method, path)}
+			}
+		}
+	}
+	return derived
+}
+
+// deriveExternalCheck returns the check of an operation from its method and
+// its path in the API: the action is "<area>.read" for a GET or HEAD and
+// "<area>.write" for any other method, where area is the first path segment
+// with "-" as "_", asked on the request's project, or on the server when
+// the operation takes no project. A path of a workflow is asked as
+// workflows.read or workflows.write on that workflow, and a path of a run
+// as runs.read or runs.update on that run.
+func deriveExternalCheck(method, path string) externalCheck {
+	area, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	reads := method == http.MethodGet || method == http.MethodHead
+	switch {
+	case area == externalAreaDAGs && strings.Contains(path, "{fileName}"):
+		if reads {
+			return externalCheck{extauthz.ActionWorkflowsRead, scopeWorkflow}
+		}
+		return externalCheck{extauthz.ActionWorkflowsWrite, scopeWorkflow}
+	case area == externalAreaDAGRuns && strings.Contains(path, "{name}"):
+		if reads {
+			return externalCheck{extauthz.ActionRunsRead, scopeRun}
+		}
+		return externalCheck{extauthz.ActionRunsUpdate, scopeRun}
+	}
+	verb := "write"
+	if reads {
+		verb = "read"
+	}
+	return externalCheck{extauthz.Action(strings.ReplaceAll(area, "-", "_") + "." + verb), scopeProject}
+}
 
 // externalOperations holds the checks the PDP must allow before each REST
-// operation runs. Operations that need no credential, such as the health
-// check and incoming webhooks, are absent: authentication lets them through
-// before any check. Any other operation absent from the map is denied, and
-// TestExternalOperationsCoverAPI fails until it is added.
+// operation runs, for the operations whose checks deriveExternalCheck does
+// not give. Operations that need no credential, such as the health check
+// and incoming webhooks, are absent: authentication lets them through
+// before any check.
 var externalOperations = map[string][]externalCheck{
 	// Workflows.
 	"ListDAGs":           {{extauthz.ActionWorkflowsList, scopeProject}},

@@ -150,6 +150,9 @@ type externalRoute struct {
 	scope func(context.Context) context.Context
 	// request is the decoded request object the operation receives.
 	request any
+	// derived holds the checks of operations that externalOperations does
+	// not list.
+	derived map[string][]externalCheck
 }
 
 // serve sends one request for target to route as sub, or without a token
@@ -164,7 +167,7 @@ func (e externalTestEnv) serve(t *testing.T, route externalRoute, target, sub st
 		return nil, nil
 	}
 	takes := map[string]bool{route.operationID: route.takesProject}
-	wrapped := e.api.externalAuthorizationMiddleware(takes)(handler, route.operationID)
+	wrapped := e.api.externalAuthorizationMiddleware(takes, route.derived)(handler, route.operationID)
 
 	r := chi.NewRouter()
 	r.Use(e.api.externalIdentityMiddleware(frontendauth.PublicPathMatcher(frontendauth.Options{
@@ -396,17 +399,28 @@ func TestExternalAuthzProjectResource(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// An operation absent from externalOperations is denied without asking the
-// PDP.
+// An operation absent from externalOperations is asked as the check derived
+// from its method and path, and one absent from the API spec too is denied
+// without asking the PDP.
 func TestExternalAuthzUnmappedOperation(t *testing.T) {
 	t.Parallel()
-	env := newExternalTestEnv(t)
-	route := externalRoute{method: http.MethodGet, pattern: "/api/v1/new", operationID: "NoSuchOperation"}
+	env := newExternalTestEnv(t, "alice new_things.write project:default")
+	route := externalRoute{method: http.MethodPost, pattern: "/api/v1/new-things", operationID: "NoSuchOperation", takesProject: true}
 
-	code, called := env.serve(t, route, "/api/v1/new", "alice")
+	code, called := env.serve(t, route, "/api/v1/new-things", "alice")
 	require.Equal(t, http.StatusForbidden, code)
 	require.False(t, called)
 	require.Empty(t, env.pdp.questions())
+
+	route.derived = map[string][]externalCheck{
+		route.operationID: {deriveExternalCheck(route.method, "/new-things")},
+	}
+	code, called = env.serve(t, route, "/api/v1/new-things", "alice")
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, called)
+
+	require.Equal(t, externalCheck{extauthz.ActionWorkflowsWrite, scopeWorkflow}, deriveExternalCheck(http.MethodPost, "/dags/{fileName}/new"))
+	require.Equal(t, externalCheck{extauthz.ActionRunsRead, scopeRun}, deriveExternalCheck(http.MethodGet, "/dag-runs/{name}/{dagRunId}/new"))
 }
 
 func TestExternalAuthzPublicPaths(t *testing.T) {
@@ -578,16 +592,15 @@ func TestExternalAuthzDisabled(t *testing.T) {
 		called = true
 		return nil, nil
 	}
-	wrapped := a.externalAuthorizationMiddleware(nil)(next, "ExecuteDAG")
+	wrapped := a.externalAuthorizationMiddleware(nil, nil)(next, "ExecuteDAG")
 	_, err := wrapped(context.Background(), nil, httptest.NewRequest(http.MethodPost, "/", nil), nil)
 	require.NoError(t, err)
 	require.True(t, called)
 }
 
-// Every operation of the API either needs no credential, by the rule
-// authentication applies, or has checks in externalOperations, so that a
-// new operation cannot ship without an action. Each check's scope must fit
-// the operation's path and parameters.
+// Every entry of externalOperations names an operation of the API that
+// needs a credential, and each check's scope, listed or derived, fits the
+// operation's path and parameters.
 func TestExternalOperationsCoverAPI(t *testing.T) {
 	t.Parallel()
 	swagger, err := loadBaseOpenAPISpec()
@@ -598,6 +611,7 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 	require.NoError(t, err)
 	isPublic := frontendauth.PublicPathMatcher(opts)
 	takes := newProjectOperations(swagger).takes
+	derived := derivedExternalChecks(swagger)
 	pathParam := regexp.MustCompile(`\{[^}]+\}`)
 
 	seen := map[string]bool{}
@@ -610,7 +624,9 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 				require.Falsef(t, mapped, "%s needs no credential but has external checks", id)
 				continue
 			}
-			require.Truef(t, mapped, "%s (%s) has no external checks: add it to externalOperations", id, path)
+			if !mapped {
+				checks = derived[id]
+			}
 			for _, check := range checks {
 				switch check.scope {
 				case scopeServer:

@@ -828,7 +828,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
 			localhostOrigin(a.evaluateBasePath(ctx)),
-			a.externalAuthorizationMiddleware(newProjectOperations(swagger).takes),
+			a.externalAuthorizationMiddleware(newProjectOperations(swagger).takes, derivedExternalChecks(swagger)),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {

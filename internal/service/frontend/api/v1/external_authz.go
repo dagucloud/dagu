@@ -101,13 +101,17 @@ func isExternalPublic(ctx context.Context) bool {
 // externalAuthorizationMiddleware asks the PDP the checks of each REST
 // operation before it runs. The subject comes from
 // externalIdentityMiddleware. takesProject holds the IDs of the operations
-// that take the project parameter.
-func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool) api.StrictMiddlewareFunc {
+// that take the project parameter, and derived the checks of the operations
+// that externalOperations does not list. An operation in neither is denied.
+func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool, derived map[string][]externalCheck) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 		if a.externalAuthz == nil {
 			return next
 		}
 		checks, mapped := externalOperations[operationID]
+		if !mapped {
+			checks, mapped = derived[operationID]
+		}
 		takes := takesProject[operationID]
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			if isExternalPublic(ctx) {

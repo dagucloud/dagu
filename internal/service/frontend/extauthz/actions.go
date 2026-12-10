@@ -9,7 +9,9 @@ type Action string
 // Action names sent to the PDP. The names, and the resources each one is
 // asked on, are part of the public contract of the hook: a PDP policy is
 // written against them. A request is asked as one or more actions, each of
-// which the PDP must allow. Dagu still applies its own checks afterwards,
+// which the PDP must allow. An API operation without an action of its own
+// here is asked as "<area>.read" or "<area>.write", where area is the first
+// segment of its path with "-" as "_". Dagu still applies its own checks afterwards,
 // such as permissions.write_dags, so the PDP cannot allow what Dagu denies.
 const (
 	// ActionWorkflowsList lists the workflows of a project with each one's
