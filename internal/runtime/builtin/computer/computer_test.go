@@ -981,6 +981,64 @@ func TestHealedActKnowsWhatTheReplayDid(t *testing.T) {
 	})
 }
 
+// A replay that stops on an action the application did not confirm tells
+// the model that takes over, even when nothing else was carried out, so the
+// model does not press a button a second time that may already have acted.
+func TestHealedActKnowsAnActionMayHaveRun(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"input": "direct", "do": [{"act": "Save the invoice"}]}`
+		run := elementRun(t)
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
+		require.NoError(t, run.execute(steps, nil).err)
+
+		run.elements.failPattern("saveButton", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
+		healed := run.execute(steps, nil)
+		require.NoError(t, healed.err)
+		require.Len(t, run.sessionOptions, 2)
+		handoff := run.sessionOptions[1].System
+		assert.NotContains(t, handoff, "already carried out")
+		assert.Contains(t, handoff, `It then sent click on button "保存", which the application did not confirm, so it may or may not have taken effect.`)
+		assert.Contains(t, handoff, "Repeat that action only if the screen shows it did not happen.")
+
+		// An element that refuses before acting leaves nothing in doubt.
+		run.elements.failPattern("saveButton", desktop.ErrRefused)
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
+		require.NoError(t, run.execute(steps, nil).err)
+		require.Len(t, run.sessionOptions, 3)
+		assert.NotContains(t, run.sessionOptions[2].System, "did not confirm")
+	})
+}
+
+// An element a model pressed that did not confirm may have acted, so the
+// model is told not to repeat it blindly and no other model starts the task
+// again.
+func TestUnconfirmedElementActionCountsAsTouched(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.llm = &ir.LLMConfig{Models: []ir.ModelEntry{
+			{Provider: "anthropic", Name: "first"},
+			{Provider: "openai", Name: "second"},
+		}}
+		var pressed []string
+		run.elements.onRefuse = func(e desktop.Element, _ desktop.Pattern, _ error) { pressed = append(pressed, e.ID) }
+		run.elements.failPattern("saveButton", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+		first := &scriptedSession{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+		}}
+		run.sessions = []*scriptedSession{first, {turns: []*computeruse.Turn{done("should not run")}}}
+		failed := run.execute(`{"cache": false, "do": [{"act": "Save the invoice"}]}`, nil)
+		require.ErrorContains(t, failed.err, "no scripted turn left")
+		require.Equal(t, []string{"saveButton"}, pressed)
+		require.Len(t, first.observations, 2)
+		assert.Contains(t, first.observations[1].Results[0].Error, "The action may have taken effect. Repeat that action only if the screen shows it did not happen.")
+	})
+}
+
 // Under ai: never an act replays its recording without a model, and fails
 // when there is none or the screen no longer matches, without a model
 // request. The recording it missed is kept for a run that lets the model
