@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -46,13 +47,14 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	if err != nil {
 		return nil, err
 	}
-	dag, sched, err := a.backfillDAG(ctx, request.FileName, valueOf(request.Body.Profile))
+	dag, sched, err := a.backfillDAG(ctx, request.FileName, "")
 	if err != nil {
 		return nil, err
 	}
-	// Every slot runs with the backfill's profile, so the profile is checked
-	// as for a single run: a protected profile needs an administrator.
-	profile, err := a.ensureRunnableRuntimeProfile(ctx, valueOf(request.Body.Profile))
+	// An omitted profile is the DAG's saved default, the profile the
+	// scheduler runs that schedule under. An explicit profile still
+	// overrides it.
+	profile, err := a.backfillProfile(ctx, request.FileName, dag, valueOf(request.Body.Profile))
 	if err != nil {
 		return nil, err
 	}
@@ -112,6 +114,13 @@ func (a *API) ListDAGSlots(ctx context.Context, request api.ListDAGSlotsRequestO
 	if err != nil {
 		return nil, err
 	}
+	// The slot list names no profile. It shows the slots the scheduler
+	// would run, under the DAG's default profile.
+	profile, err := a.backfillProfile(ctx, request.FileName, dag, "")
+	if err != nil {
+		return nil, err
+	}
+	sched.Profile = profile
 	planReq, _, err := backfill.Request{From: request.Params.From, To: valueOf(request.Params.To)}.Resolve(dag, sched, a.config.Scheduler.BackfillMaxSlots, time.Now())
 	if err != nil {
 		return nil, backfillError(err)
@@ -455,6 +464,21 @@ func (a *API) ResumeBackfill(ctx context.Context, request api.ResumeBackfillRequ
 		})
 	}
 	return api.ResumeBackfill200JSONResponse(response), nil
+}
+
+// backfillProfile is the profile a backfill runs under. An empty request is
+// the DAG's saved default, the profile the scheduler uses. A protected
+// profile needs an administrator, as for a single run.
+func (a *API) backfillProfile(ctx context.Context, fileName string, dag *ir.DAG, requested string) (string, error) {
+	name := strings.TrimSpace(requested)
+	if name == "" {
+		resolved, err := a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
+		if err != nil {
+			return "", err
+		}
+		name = resolved
+	}
+	return a.ensureRunnableRuntimeProfile(ctx, name)
 }
 
 // backfillDAG loads the DAG of a backfill, checks the caller may run it, and
