@@ -2093,7 +2093,7 @@ func fileMissing(path string) bool {
 	if path == "" {
 		return true
 	}
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- callers pass the location of a loaded DAG, not request input.
 	return errors.Is(err, os.ErrNotExist)
 }
 

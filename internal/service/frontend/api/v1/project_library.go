@@ -270,7 +270,7 @@ func (a *API) libraryDAGByLink(ctx context.Context, name string, dag *ir.DAG) (*
 		return nil, fmt.Errorf("find the link of library DAG %s: %w", name, err)
 	}
 	isLink := func(path string) bool {
-		info, err := os.Lstat(path)
+		info, err := os.Lstat(path) // #nosec G703 -- path is an entry found under the library directory.
 		return err == nil && info.Mode()&os.ModeSymlink != 0 && sameDAGFile(path, dag.Location)
 	}
 	// A name resolves at the top of the library first, then, with

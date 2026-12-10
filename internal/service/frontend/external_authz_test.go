@@ -137,7 +137,6 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 		resp, err := client.Do(req)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = resp.Body.Close() })
 		return resp
 	}
 	status := func(method, path, tok string) int {
@@ -147,8 +146,10 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	}
 	// errorCode returns the code of the JSON error that a request gets.
 	errorCode := func(method, path, tok string) string {
+		resp := send(method, path, tok)
+		defer func() { _ = resp.Body.Close() }()
 		var body struct{ Code string }
-		require.NoError(t, json.NewDecoder(send(method, path, tok).Body).Decode(&body))
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
 		return body.Code
 	}
 
@@ -170,6 +171,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	// An open stream is asked again at each heartbeat and closes once the
 	// policy no longer allows it.
 	stream := send(http.MethodGet, "/api/v1/events/stream", token("carol"))
+	defer func() { _ = stream.Body.Close() }()
 	require.Equal(t, http.StatusOK, stream.StatusCode)
 	mu.Lock()
 	delete(allowed, "carol stream.read project:default")

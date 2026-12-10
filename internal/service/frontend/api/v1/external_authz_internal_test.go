@@ -450,7 +450,7 @@ func TestExternalAuthzRemoteNode(t *testing.T) {
 func (e externalTestEnv) openExternalStream(t *testing.T, query, sub string) (int, context.Context) {
 	t.Helper()
 	var streamCtx context.Context
-	handler := e.api.ExternalStreamAuthorization(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := e.api.ExternalStreamAuthorization(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		streamCtx = r.Context()
 	}))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream"+query, nil)
@@ -621,6 +621,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					require.Containsf(t, path, "{name}", "%s is checked on the runs of a name it lacks", id)
 				case scopeRunAs:
 					requireRunAsName(t, id)
+				case scopeProject, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
+					// These fit any path: they read the project or the body.
 				}
 			}
 		}

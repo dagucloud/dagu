@@ -94,7 +94,7 @@ const (
 	// passwords.
 	ActionUsersWrite Action = "users.write"
 	// ActionAPIKeysRead reads API keys, without their secrets.
-	ActionAPIKeysRead Action = "api_keys.read"
+	ActionAPIKeysRead Action = "api_keys.read" // #nosec G101 -- an action name, not a credential.
 	// ActionAPIKeysWrite creates, changes or deletes API keys.
 	ActionAPIKeysWrite Action = "api_keys.write"
 	// ActionAuditRead reads the audit log.
