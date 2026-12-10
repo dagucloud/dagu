@@ -5,6 +5,7 @@ package dagrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -374,4 +375,22 @@ func TestRemoveExpiredUnlocksOnPanic(t *testing.T) {
 	defer cancel()
 	_, err := f.store.CreateAttempt(ctx, persis.DAGRunCreateAttemptRequest{DAG: dag, Timestamp: f.now, DAGRunID: "new"})
 	require.NoError(t, err)
+}
+
+// A run whose cleanup fails once it is removed counts as removed, and the
+// error reports the cleanup.
+func TestRemoveExpiredReportsFailedCleanup(t *testing.T) {
+	t.Parallel()
+	f := newRetentionFixture(t)
+	dag := &ir.DAG{Name: "daily"}
+	f.run(dag, "old", 40, ir.Succeeded)
+	cleanupErr := errors.New("work directory is busy")
+
+	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{
+		Removed: func(context.Context, persis.DAGRunRemoval) error { return cleanupErr },
+	})
+
+	require.ErrorIs(t, err, cleanupErr)
+	require.Equal(t, persis.DAGRunExpiryResult{Removed: 1}, result)
+	require.Empty(t, f.runIDs(dag.Name))
 }

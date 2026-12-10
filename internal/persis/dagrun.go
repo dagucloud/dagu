@@ -195,7 +195,8 @@ type DAGRunRemovalHooks struct {
 	// A dry run does not call it.
 	Prepare func(ctx context.Context, removal DAGRunRemoval) error
 	// Removed is called once the run is removed, and in a dry run for each
-	// run that would be.
+	// run that would be. Its error is reported, and the run still counts as
+	// removed.
 	Removed func(ctx context.Context, removal DAGRunRemoval) error
 }
 

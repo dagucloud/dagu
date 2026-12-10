@@ -81,7 +81,7 @@ func (r *retentionSweeper) sweepOnce(ctx context.Context) {
 	}
 	switch {
 	case err != nil && ctx.Err() == nil:
-		logger.Warn(ctx, "DAG run retention sweep left runs behind", append(attrs, tag.Error(err))...)
+		logger.Warn(ctx, "DAG run retention sweep finished with errors", append(attrs, tag.Error(err))...)
 	case result.Removed+result.Skipped+result.Unknown > 0:
 		logger.Info(ctx, "Removed DAG runs past retention", attrs...)
 	}

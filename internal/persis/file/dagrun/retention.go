@@ -195,8 +195,9 @@ func (dr DataRoot) daysBefore(ctx context.Context, cutoff time.Time) ([]string, 
 
 // removeExpired removes the finished runs created and last updated before
 // cutoff, oldest first, except the keepNewest newest runs, and tells hooks of
-// each. A run it cannot judge or remove is counted and passed over; the error
-// then reports the first cause.
+// each. A run it cannot judge or remove is counted as failed and passed over.
+// A run whose cleanup fails once it is removed still counts as removed. The
+// error reports the first cause of each.
 func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, keepNewest int, dryRun bool, hooks persis.DAGRunRemovalHooks) (persis.DAGRunExpiryResult, error) {
 	e := &expiry{root: dr, cutoff: cutoff.UTC(), keepNewest: keepNewest, dryRun: dryRun, hooks: hooks, hold: removalLockHold}
 	// Deferred, so that a hook that panics does not leave the history locked.
@@ -204,6 +205,9 @@ func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, keepNewe
 	err := e.run(ctx)
 	if e.result.Failed > 0 {
 		err = errors.Join(err, fmt.Errorf("%d DAG runs were not removed: %w", e.result.Failed, e.firstErr))
+	}
+	if e.cleanupFailed > 0 {
+		err = errors.Join(err, fmt.Errorf("%d cleanups after removing DAG runs failed: %w", e.cleanupFailed, e.cleanupErr))
 	}
 	return e.result, err
 }
@@ -225,8 +229,13 @@ type expiry struct {
 	// kept names the directories of the newest runs that are kept.
 	kept map[string]struct{}
 
-	result   persis.DAGRunExpiryResult
+	result persis.DAGRunExpiryResult
+	// firstErr is the first cause of a run counted as failed.
 	firstErr error
+	// cleanupFailed counts the cleanups that failed after a removal, and
+	// cleanupErr is the first cause.
+	cleanupFailed int
+	cleanupErr    error
 
 	locked    bool
 	lockedAt  time.Time
@@ -300,7 +309,7 @@ func (e *expiry) removeDay(ctx context.Context, dayPath string) error {
 		// the directory from being empty.
 		dagrunindex.DeleteIndex(dayPath)
 		if err := e.root.removeEmptyDir(dayPath); err != nil {
-			e.fail(err)
+			e.failCleanup(err)
 		}
 	}
 	return nil
@@ -357,7 +366,7 @@ func (e *expiry) told(ctx context.Context, removal persis.DAGRunRemoval) {
 		return
 	}
 	if err := e.hooks.Removed(ctx, removal); err != nil {
-		e.fail(err)
+		e.failCleanup(err)
 	}
 }
 
@@ -465,9 +474,18 @@ func (e *expiry) unlock(ctx context.Context) {
 	}
 }
 
+// fail counts a run that was not removed.
 func (e *expiry) fail(err error) {
 	e.result.Failed++
 	if e.firstErr == nil {
 		e.firstErr = err
+	}
+}
+
+// failCleanup counts a cleanup that failed after a removal.
+func (e *expiry) failCleanup(err error) {
+	e.cleanupFailed++
+	if e.cleanupErr == nil {
+		e.cleanupErr = err
 	}
 }
