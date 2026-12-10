@@ -72,7 +72,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
-	"github.com/getkin/kin-openapi/routers/gorillamux"
+	"github.com/getkin/kin-openapi/routers"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
@@ -810,7 +810,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.config.Server.StrictValidation {
 			// The limit of a skills body applies before the validator reads it.
 			r.Use(closedBodyLimitMiddleware(swagger, mountedAPIPath))
-			r.Use(a.strictValidatorMiddleware(swagger))
+			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
 		if a.projectAPIs != nil {
@@ -1046,42 +1046,46 @@ func isCredentialWrite(op *openapi3.Operation) bool {
 	return slices.ContainsFunc(credentialWriteOperations, func(id string) bool { return strings.EqualFold(id, op.OperationID) })
 }
 
-// strictValidatorMiddleware is the strict request validation of
-// server.strict_validation, for every route. The OpenAPI router picks the
-// operation, as the validator does. For an operation whose body can hold a
-// credential, a refusal holds no substring of the request body or of a
-// path parameter: it names a field declared in the schema and the schema
-// keyword it broke. Every other operation gets the stock validator's
-// answer.
-func (a *API) strictValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
-	router, err := gorillamux.NewRouter(swagger)
-	if err != nil {
-		panic(err)
+// writeValidationError answers a request that strict validation refused,
+// from the one route match the validator made. For an operation whose body
+// can hold a credential, the answer holds no substring of the request body
+// or of a path parameter, as valueFreeValidationMessage builds it. Every
+// other request gets the status and text that the validator writes without
+// an error handler.
+func writeValidationError(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimiddleware.ErrorHandlerOpts) {
+	if opts.MatchedRoute != nil && isCredentialWrite(opts.MatchedRoute.Route.Operation) {
+		http.Error(w, valueFreeValidationMessage(err, opts.MatchedRoute.Route.Operation), opts.StatusCode)
+		return
 	}
-	stock := a.createValidatorMiddleware(swagger)
-	valueFree := oapimiddleware.OapiRequestValidatorWithOptions(swagger, &oapimiddleware.Options{
-		SilenceServersWarning: true,
-		Options: openapi3filter.Options{
-			AuthenticationFunc: func(context.Context, *openapi3filter.AuthenticationInput) error { return nil },
-		},
-		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimiddleware.ErrorHandlerOpts) {
-			var op *openapi3.Operation
-			if opts.MatchedRoute != nil {
-				op = opts.MatchedRoute.Route.Operation
-			}
-			http.Error(w, valueFreeValidationMessage(err, op), opts.StatusCode)
-		},
-	})
-	return func(next http.Handler) http.Handler {
-		stockNext, valueFreeNext := stock(next), valueFree(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if route, _, err := router.FindRoute(r); err == nil && isCredentialWrite(route.Operation) {
-				valueFreeNext.ServeHTTP(w, r)
-				return
-			}
-			stockNext.ServeHTTP(w, r)
-		})
+	status, message := stockValidationAnswer(err, opts)
+	http.Error(w, message, status)
+}
+
+// stockValidationAnswer returns the status and text that the validator
+// writes for err without an error handler, which the handler's options
+// map differently: a missing method gets 405, a request error its first
+// line, and a list of errors 400.
+func stockValidationAnswer(err error, opts oapimiddleware.ErrorHandlerOpts) (int, string) {
+	if opts.MatchedRoute == nil {
+		if errors.Is(err, routers.ErrMethodNotAllowed) {
+			return http.StatusMethodNotAllowed, err.Error()
+		}
+		return http.StatusNotFound, err.Error()
 	}
+	if multi, ok := errors.AsType[openapi3.MultiError](err); ok {
+		return http.StatusBadRequest, multi.Error()
+	}
+	switch e := err.(type) {
+	case *openapi3filter.RequestError:
+		// The validator formats the first line as a format string with no
+		// argument; an empty argument list keeps its text byte for byte.
+		first, _, _ := strings.Cut(e.Error(), "\n")
+		return http.StatusBadRequest, fmt.Errorf(first, []any{}...).Error()
+	case *openapi3filter.SecurityRequirementsError:
+		return http.StatusUnauthorized, e.Error()
+	}
+	// The handler's options already wrap this error as the validator does.
+	return http.StatusInternalServerError, err.Error()
 }
 
 // valueFreeValidationMessage describes a failed validation of a request to
@@ -1152,6 +1156,7 @@ func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) 
 					return nil
 				},
 			},
+			ErrorHandlerWithOpts: writeValidationError,
 		},
 	)
 }

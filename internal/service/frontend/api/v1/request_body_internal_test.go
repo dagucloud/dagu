@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,7 +156,7 @@ func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), value, req.body)
 	}
 
-	strict := (&API{}).strictValidatorMiddleware(swagger)(next)
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
 	w := sendRequest(strict, http.MethodPut, "/api/v1/skills/demo", "", `{"content":"x"}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code, "a skills write without a Content-Type is refused")
 }
@@ -168,7 +171,7 @@ func TestStrictValidationQuotesNoRequestText(t *testing.T) {
 	t.Parallel()
 	swagger := testSwagger(t)
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	strict := (&API{}).strictValidatorMiddleware(swagger)(next)
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
 	const marker = "privatemarker"
 	number := "987654321987654321e400"
 	create := `"name":"docs","grant":"static","resource":"https://docs.example.com/mcp-` + marker + `"`
@@ -210,6 +213,35 @@ func TestStrictValidationQuotesNoRequestText(t *testing.T) {
 		for _, secret := range tt.secrets {
 			assert.NotContains(t, w.Body.String(), secret, tt.name)
 		}
+	}
+}
+
+// Every request that is not a connection's create or change gets the
+// status and text of strict validation as on main, where the validator
+// had no error handler.
+func TestStrictValidationAnswersAsBefore(t *testing.T) {
+	t.Parallel()
+	swagger := testSwagger(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
+	onMain := oapimiddleware.OapiRequestValidatorWithOptions(testSwagger(t), &oapimiddleware.Options{
+		SilenceServersWarning: true,
+		Options: openapi3filter.Options{
+			AuthenticationFunc: func(context.Context, *openapi3filter.AuthenticationInput) error { return nil },
+		},
+	})(next)
+	for _, req := range []struct{ method, path, contentType, body string }{
+		{http.MethodPost, "/api/v1/skills-download", "application/json", `{"names":"demo"}`},
+		{http.MethodPut, "/api/v1/skills/demo", "", `{"content":"x"}`},
+		{http.MethodPost, "/api/v1/notification-settings/connection", "application/json", `{"app":42,"scopes":[],"boundHosts":[]}`},
+		{http.MethodGet, "/api/v1/no-such-route", "", ""},
+		{http.MethodDelete, "/api/v1/connection-providers", "", ""},
+	} {
+		got := sendRequest(strict, req.method, req.path, req.contentType, req.body)
+		want := sendRequest(onMain, req.method, req.path, req.contentType, req.body)
+		assert.Equal(t, want.Code, got.Code, "%s %s", req.method, req.path)
+		assert.Equal(t, want.Body.String(), got.Body.String(), "%s %s", req.method, req.path)
+		assert.NotEqual(t, http.StatusNoContent, got.Code, "%s %s is refused", req.method, req.path)
 	}
 }
 
