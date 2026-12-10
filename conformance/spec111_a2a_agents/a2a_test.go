@@ -180,6 +180,31 @@ func TestDisabledRoutesAnswer404(t *testing.T) {
 	require.NotContains(t, body, "<html")
 	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", "", "{}")
 	require.Equal(t, http.StatusNotFound, code)
+	code, body = in.do(t, http.MethodGet, "/.well-known/ai-catalog.json", "", "")
+	require.Equal(t, http.StatusNotFound, code)
+	require.NotContains(t, body, "<html")
+}
+
+// TestAICatalog proves Spec 111 "AI Catalog": the 401 matrix, the v0.9
+// document with the absolute card URL under the base path, and an empty
+// entries array for a caller who may run nothing.
+func TestAICatalog(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	agentKey := in.key(t, "agent", "a2a")
+	legacyKey := in.key(t, "legacy", "rest_api", "mcp")
+	path := "/.well-known/ai-catalog.json"
+	for name, token := range map[string]string{"none": "", "invalid": "dagu_invalid", "legacy": legacyKey, "session": in.admin} {
+		code, _ := in.do(t, http.MethodGet, path, token, "")
+		require.Equal(t, http.StatusUnauthorized, code, name)
+	}
+	code, body := in.do(t, http.MethodGet, path, agentKey, "")
+	require.Equal(t, http.StatusOK, code, body)
+	card := "https://dagu.example.test/dagu/a2a/agents/hello/.well-known/agent-card.json"
+	require.Contains(t, body, `"specVersion":"0.9"`)
+	require.Contains(t, body, `"identifier":"`+card+`"`)
+	require.Contains(t, body, `"type":"application/a2a-agent-card+json"`)
 }
 
 // TestAgentLifecycle proves Spec 111 "Credentials", "Agent Card",

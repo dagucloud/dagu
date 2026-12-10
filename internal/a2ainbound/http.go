@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2asrv"
@@ -33,6 +34,9 @@ type Server struct {
 	// AgentURL returns the absolute JSON-RPC URL of an agent.
 	AgentURL func(id string) string
 	MaxWait  time.Duration
+
+	mu       sync.Mutex
+	reported map[string]struct{}
 }
 
 // entry finds the agent of the request, or answers 404.
