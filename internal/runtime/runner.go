@@ -2408,6 +2408,10 @@ func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
 		return false
 	}
+	// A repeat is another attempt, which an unsettled failure never gets.
+	if executor.IsUnsettled(execErr) {
+		return false
+	}
 
 	rp := node.Step().RepeatPolicy
 

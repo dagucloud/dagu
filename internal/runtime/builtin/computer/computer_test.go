@@ -1070,6 +1070,7 @@ func TestFailureAfterAnUnconfirmedActionIsUnsettled(t *testing.T) {
 	}{
 		{name: "no answer", err: errors.New("invoke: no answer within 5s; the application may still be handling it"), unsettled: true},
 		{name: "refused", err: desktop.ErrRefused},
+		{name: "the operation ended first", err: context.DeadlineExceeded},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
