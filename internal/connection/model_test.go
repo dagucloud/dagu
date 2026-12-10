@@ -259,6 +259,9 @@ func TestAdmitOnWorker(t *testing.T) {
 		{origin: "http://0.0.0.0:11434", local: true},
 		{origin: "http://[::]:11434", local: true},
 		{origin: "http://[::ffff:127.0.0.1]:11434", local: true},
+		// A resolver maps these Unicode spellings to localhost.
+		{origin: "http://localhost\u3002:11434", local: true},
+		{origin: "http://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:11434", local: true},
 	}
 	for _, tt := range tests {
 		conn := &connection.Connection{Name: "local", Provider: connection.ProviderModel, Model: &connection.ModelSettings{

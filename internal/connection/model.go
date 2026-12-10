@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 // Protocol is the form of the HTTP API of a model provider.
@@ -285,9 +287,13 @@ func (c *Connection) AdmitOnWorker() error {
 // RFC 6761 reserves them), a loopback address, or the unspecified address.
 // isLoopback grants plain http, where a missed spelling fails closed; this
 // check refuses, where a missed spelling would fail open, so it takes
-// every spelling.
+// every spelling, including a Unicode one that a resolver maps to ASCII,
+// such as localhost written with an ideographic full stop.
 func dialsLocalHost(host string) bool {
 	host = normalizeHost(host)
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = normalizeHost(ascii)
+	}
 	if host == localhostName || strings.HasSuffix(host, "."+localhostName) {
 		return true
 	}
