@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -131,14 +130,24 @@ func (d toolDAGs) GetDAG(_ context.Context, name string) (*ir.DAG, error) {
 }
 
 // toolRuns runs each child run of a tool call with the output answer, and
-// records its params.
+// records its params. It names the attempt of the run when the request asks
+// to confirm its record.
 type toolRuns struct{ params chan string }
 
 func (toolRuns) ShouldRun(context.Context, executor.SubWorkflowRequest) bool { return true }
 
 func (r toolRuns) Run(_ context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
 	r.params <- req.Params
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}}, nil
+	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, Outputs: map[string]string{"answer": "42"}, AttemptID: confirmed(req)}, nil
+}
+
+// confirmed returns an attempt when req asks to confirm the record of the
+// run, as the local runner does, and "" otherwise.
+func confirmed(req executor.SubWorkflowRequest) string {
+	if req.ConfirmRecord {
+		return "attempt-1"
+	}
+	return ""
 }
 
 func (toolRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
@@ -159,14 +168,15 @@ func (b bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 // An attempt of a step with dags serves the DAG tools through the tool bridge
 // of Spec 091: the MCP config has the server dagu on 127.0.0.1 with the
 // secret of the attempt, each tool is the allow rule mcp__dagu__<name>, a call
-// runs the DAG as a child run and returns its outputs, and the step's logs,
-// stream file and outputs mask the secret. The config and the listener end
-// with the attempt.
+// runs the DAG as a child run and returns its outputs, a call over
+// max_tool_calls gets an error result, and the step's logs, stream file and
+// outputs mask the secret. The record holds the catalog and the child run of
+// the call. The config and the listener end with the attempt.
 func TestAgentRunClaudeToolBridge(t *testing.T) {
 	t.Parallel()
 	stdoutLog := filepath.Join(t.TempDir(), "review.out")
 	run := newAgentRun(t, ir.AgentRun{
-		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.", MaxToolCalls: 1,
 		CLI: &ir.AgentCLIConfig{
 			Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup",
 				Params: map[string]ir.ToolParam{"TICKET": {Value: "t-42"}}}},
@@ -221,20 +231,125 @@ func TestAgentRunClaudeToolBridge(t *testing.T) {
 	assert.False(t, result.IsError)
 	assert.JSONEq(t, `{"answer":"42"}`, result.Content[0].(*mcpsdk.TextContent).Text)
 	assert.Equal(t, `{"TICKET":"t-42"}`, <-runs.params)
+	result, err = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"})
+	require.NoError(t, err)
+	assert.True(t, result.IsError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 1 tool calls", result.Content[0].(*mcpsdk.TextContent).Text)
 	_ = session.Close()
 
-	run.finish(t, `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
+	run.finish(t, `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"connected"}]}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__dagu__lookup","input":{"key":"`+secret+`"}}]}}
 {"type":"result","subtype":"success","is_error":false,"result":"done"}`, "0")
 	require.NoError(t, <-done)
 	assert.Equal(t, map[string]any{"tool_calls": []string{"lookup"}}, run.exec.(executor.OutputsProvider).GetOutputs())
+	tools := run.exec.(executor.ToolDefinitionProvider).GetToolDefinitions()
+	require.Len(t, tools, 1)
+	assert.Equal(t, "lookup", tools[0].Name)
+	assert.Equal(t, "Look up a ticket", tools[0].Description)
+	assert.Equal(t, "dag:lookup", tools[0].Source)
+	assert.NotContains(t, tools[0].Parameters, "TICKET", "the record has no fixed input")
+	subRuns := run.exec.(executor.SubRunProvider).GetSubRuns()
+	require.Len(t, subRuns, 1, "the refused call started no child run")
+	assert.Equal(t, "lookup", subRuns[0].DAGName)
+	assert.NotEmpty(t, subRuns[0].DAGRunID)
+	assert.Empty(t, subRuns[0].Params, "the record has no input value")
 	stream, err := os.ReadFile(stdoutLog + agentStreamSuffix)
 	require.NoError(t, err)
 	assert.NotContains(t, string(stream), secret)
 	assert.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
-	address := strings.TrimSuffix(strings.TrimPrefix(server.URL, "http://"), "/mcp")
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+	requireBridgeClosed(t, server.URL, secret)
+}
+
+// requireBridgeClosed checks that no MCP server answers at url with secret.
+// The port of a closed bridge can serve another listener of a parallel test,
+// so the check is a failed MCP session, not a free port.
+func requireBridgeClosed(t *testing.T, url, secret string) {
+	t.Helper()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "fake", Version: "v0"}, nil)
+	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+		Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport{token: secret}},
+		DisableStandaloneSSE: true, MaxRetries: -1,
+	}, nil)
+	if err == nil {
+		_ = session.Close()
+	}
+	require.Error(t, err, "the bridge no longer answers")
+}
+
+// newBridgeAgentRun prepares an agent.run step of the fake claude with the
+// DAG tool lookup.
+func newBridgeAgentRun(t *testing.T) *cliRun {
+	t.Helper()
+	return newAgentRun(t, ir.AgentRun{
+		Connection: "anthropic-main", Model: "claude-sonnet-4-6", Prompt: "Review.",
+		CLI: &ir.AgentCLIConfig{Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}}},
+	}, nil, runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+}
+
+// A CLI whose event system/init does not give the server dagu the status
+// connected fails the attempt with bridge_unavailable. Reported at its start,
+// the CLI is stopped there: the fake never exits on its own. The MCP config
+// and the listener of the bridge end with the attempt, and the record keeps
+// the catalog. A failure of the kind auth_required keeps its kind (Spec 091,
+// "Check at start").
+func TestAgentRunClaudeBridgeUnreached(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		// init is printed when the CLI starts, and stream when it exits.
+		init, stream string
+		kind         executor.AgentFailureKind
+		reason       string
+		exitCode     int
+	}{
+		"failed at start": {
+			init: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"failed"}]}` + "\n",
+			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+		},
+		"absent from a successful attempt": {
+			stream: `{"type":"system","subtype":"init","mcp_servers":[]}
+{"type":"result","subtype":"success","is_error":false,"result":"done"}`,
+			kind: executor.AgentKindError, reason: "bridge_unavailable", exitCode: 1,
+		},
+		"auth_required keeps its kind": {
+			stream: `{"type":"system","subtype":"init","mcp_servers":[{"name":"dagu","status":"pending"}]}
+{"type":"result","subtype":"success","is_error":true,"api_error_status":401}`,
+			kind: executor.AgentKindAuthRequired, reason: "auth_required", exitCode: 77,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run := newBridgeAgentRun(t)
+			var err error
+			if tc.init != "" {
+				// The step returns only once Dagu stopped the CLI.
+				require.NoError(t, os.WriteFile(filepath.Join(run.out, "init"), []byte(tc.init), 0o600))
+				err = run.exec.Run(run.ctx)
+			} else {
+				_, done := run.start(t, run.ctx)
+				run.finish(t, tc.stream, "1")
+				err = <-done
+			}
+			agentErr, ok := executor.AsAgentError(err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, tc.kind, agentErr.Kind)
+			assert.Equal(t, tc.reason, agentErr.Reason)
+			assert.Equal(t, tc.exitCode, run.exec.(executor.ExitCoder).ExitCode())
+			assert.Contains(t, run.stderr.String(), "agent: attempt ended "+string(tc.kind)+"\n")
+			assert.Nil(t, run.exec.(executor.OutputsProvider).GetOutputs())
+			assert.Len(t, run.exec.(executor.ToolDefinitionProvider).GetToolDefinitions(), 1)
+			args := strings.Split(strings.TrimSuffix(run.file(t, "args"), "\n"), "\n")
+			assert.NoFileExists(t, args[slices.Index(args, "--mcp-config")+1], "the MCP config ends with the attempt")
+			var config struct {
+				MCPServers map[string]struct {
+					URL     string            `json:"url"`
+					Headers map[string]string `json:"headers"`
+				} `json:"mcpServers"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(run.file(t, "mcp.json")), &config))
+			server := config.MCPServers["dagu"]
+			requireBridgeClosed(t, server.URL, strings.TrimPrefix(server.Headers["Authorization"], "Bearer "))
+		})
+	}
 }
 
 // The CLI takes at most 64 characters for mcp__dagu__<name>, so a tool name of
@@ -505,6 +620,29 @@ func TestAgentRunClaudeRefused(t *testing.T) {
 	require.NoError(t, err)
 	err = run.exec.Run(run.ctx)
 	require.EqualError(t, err, "agent.run: the tools.builtin.shell.deny[0] holds the value of a secret of the run, which never goes in the arguments of the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// The record and the allow rules hold the tool and DAG names, so the
+	// name that a tool DAG declares cannot hold a secret either.
+	tools := agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"}},
+	}})
+	run, err = setUpStep(t, "claude", tools, nil, runtime.WithSecrets([]string{"TOKEN=s3cr3t-value"}),
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "dag-s3cr3t-value", YamlData: []byte("steps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: a tool or DAG name of with.dags[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI")
+	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
+
+	// The tool name that Dagu derives from the entry name is checked too.
+	tools = agentRunStep(ir.AgentRun{Connection: "anthropic-main", Model: "m", Prompt: "Review.", CLI: &ir.AgentCLIConfig{
+		Tools: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "ops.lookup", DAG: "lookup"}},
+	}})
+	run, err = setUpStep(t, "claude", tools, nil, runtime.WithSecrets([]string{"TOKEN=ops_lookup"}),
+		runtime.WithDAGLoader(toolDAGs{"lookup": {Name: "lookup", YamlData: []byte("steps:\n  - run: echo\n")}}))
+	require.NoError(t, err)
+	err = run.exec.Run(run.ctx)
+	require.EqualError(t, err, "agent.run: a tool or DAG name of with.dags[0] holds the value of a secret of the run, which Dagu never records or passes to the CLI")
 	assert.NoFileExists(t, filepath.Join(run.out, "args"), "the CLI did not start")
 }
 

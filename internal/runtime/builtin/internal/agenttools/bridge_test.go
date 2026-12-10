@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -30,15 +31,22 @@ import (
 
 // childRuns stands in for the runner of child runs. It records each run and
 // answers with the outputs of the DAG, no output for the DAG "quiet", or a
-// failure for the DAG "boom". A run
+// failure for the DAG "boom", each naming the attempt testAttempt that the
+// run lookup reads back when the request asks to confirm the record. With loadErr, it refuses each run before its launch, as
+// a child that fails to load, and with noRecord it answers a failure whose
+// status the lookup cannot read, as a child that stopped before it wrote
+// one. A run
 // waits while hold is set, until its context ends or hold is closed; with
 // stubborn, only until hold is closed. A cancel waits for cancelHold when set.
 type childRuns struct {
 	mu         sync.Mutex
 	runs       []childRun
+	runIDs     []string
 	hold       chan struct{}
 	stubborn   bool
 	cancelHold chan struct{}
+	loadErr    error
+	noRecord   bool
 
 	running, peak atomic.Int32
 }
@@ -70,8 +78,12 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 	c.runs = append(c.runs, childRun{dag: req.DAG.Name, params: req.Params, trusted: untrusted.FromContext(ctx) == nil,
 		parentWorkDir: parentWorkDir, workDir: req.WorkDir, definition: string(req.DAG.YamlData),
 		baseConfig: string(req.DAG.BaseConfigData), location: req.DAG.Location, sourceFile: req.DAG.SourceFile})
+	c.runIDs = append(c.runIDs, req.RunID)
 	hold := c.hold
 	c.mu.Unlock()
+	if c.loadErr != nil {
+		return nil, c.loadErr
+	}
 	switch {
 	case hold != nil && c.stubborn:
 		<-hold
@@ -82,14 +94,25 @@ func (c *childRuns) Run(ctx context.Context, req executor.SubWorkflowRequest) (*
 			return nil, ctx.Err()
 		}
 	}
-	switch req.DAG.Name {
-	case "boom":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, nil
-	case "quiet":
-		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded}, nil
+	switch {
+	case c.noRecord:
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed}, errors.New("missing dependency")
+	case req.DAG.Name == "boom":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Failed, AttemptID: confirmed(req)}, nil
+	case req.DAG.Name == "quiet":
+		return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded, AttemptID: confirmed(req)}, nil
 	}
 	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Status: ir.Succeeded,
-		Outputs: map[string]string{"answer": "42"}}, nil
+		Outputs: map[string]string{"answer": "42"}, AttemptID: confirmed(req)}, nil
+}
+
+// confirmed returns testAttempt when req asks to confirm the record of the
+// run, as the local runner does, and "" otherwise.
+func confirmed(req executor.SubWorkflowRequest) string {
+	if req.ConfirmRecord {
+		return testAttempt
+	}
+	return ""
 }
 
 func (*childRuns) Retry(context.Context, executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {
@@ -114,6 +137,8 @@ const (
 	testWorkDir = "/tmp/run-1"
 	// relaySecret stands for the relay secret of the attempt.
 	relaySecret = "relay-secret-value"
+	// testAttempt is the attempt that records each child run of childRuns.
+	testAttempt = "attempt-1"
 )
 
 // definedDAG is a tool DAG with the text of its definition, which a child
@@ -130,13 +155,13 @@ func definedDAG(name, description string, params ...string) *ir.DAG {
 // as the tools of an untrusted step. The entry lookup fixes the input ID.
 func startTestBridge(t *testing.T, runs *childRuns) *Bridge {
 	t.Helper()
-	bridge, _ := startTestBridgeWith(t, runs)
+	bridge, _ := startTestBridgeWith(t, runs, 0)
 	return bridge
 }
 
-// startTestBridgeWith is startTestBridge that also returns the local DAGs of
-// the run.
-func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir.DAG) {
+// startTestBridgeWith is startTestBridge with the limit maxToolCalls, which
+// also returns the local DAGs of the run.
+func startTestBridgeWith(t *testing.T, runs *childRuns, maxToolCalls int) (*Bridge, map[string]*ir.DAG) {
 	t.Helper()
 
 	locals := map[string]*ir.DAG{
@@ -158,7 +183,8 @@ func startTestBridgeWith(t *testing.T, runs *childRuns) (*Bridge, map[string]*ir
 		dagEntry("quiet"),
 	})
 	require.NoError(t, err)
-	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
+	bridge, err := StartBridge(ctx, BridgeOptions{Registry: registry, MaxToolCalls: maxToolCalls,
+		Secrets: []string{relaySecret}, DAGRunID: "run-1", Step: "ask"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = bridge.Close() })
 	return bridge, locals
@@ -301,6 +327,12 @@ func TestBridgeCallsTheTools(t *testing.T) {
 	assert.Equal(t, childRun{dag: "lookup", params: `{"ID":"c-42"}`, trusted: true, parentWorkDir: testWorkDir,
 		definition: "name: lookup\nsteps:\n  - run: echo lookup\n", baseConfig: "{}\n", sourceFile: "/srv/dags/lookup.yaml"}, recorded[0])
 	assert.Equal(t, "boom", recorded[2].dag)
+
+	runs.mu.Lock()
+	ids := runs.runIDs
+	runs.mu.Unlock()
+	assert.Equal(t, []ir.SubDAGRun{{DAGRunID: ids[0], DAGName: "lookup"}, {DAGRunID: ids[1], DAGName: "quiet"}, {DAGRunID: ids[2], DAGName: "boom"}},
+		bridge.SubRuns(), "the record names the child run of each call, with no input value")
 }
 
 // A call runs the definition that the catalog checked, also when the DAG of
@@ -312,7 +344,7 @@ func TestBridgeRunsTheCheckedDefinition(t *testing.T) {
 	t.Parallel()
 
 	runs := &childRuns{}
-	bridge, locals := startTestBridgeWith(t, runs)
+	bridge, locals := startTestBridgeWith(t, runs, 0)
 	changed := definedDAG("lookup", "Changed")
 	changed.YamlData = []byte("name: lookup\nsteps:\n  - action: human.task\n")
 	locals["lookup"] = changed
@@ -336,20 +368,16 @@ func TestBridgeCloseDrainsBesideTheChildStop(t *testing.T) {
 	runs := &childRuns{hold: make(chan struct{}), stubborn: true, cancelHold: make(chan struct{})}
 	bridge := startTestBridge(t, runs)
 	ctx, session := connect(t, bridge)
-	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
 	go func() { _, _ = session.CallTool(ctx, &mcpsdk.CallToolParams{Name: "lookup"}) }()
 	require.Eventually(t, func() bool { return runs.running.Load() == 1 }, 10*time.Second, 5*time.Millisecond)
 
 	closed := make(chan error, 1)
 	go func() { closed <- bridge.Close() }()
-	require.Eventually(t, func() bool {
-		listener, err := net.Listen("tcp", address)
-		if err != nil {
-			return false
-		}
-		_ = listener.Close()
-		return true
-	}, 10*time.Second, 10*time.Millisecond, "the listener stops while the child stop waits")
+	select {
+	case <-bridge.served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listener did not stop while the child stop waited")
+	}
 	select {
 	case <-closed:
 		t.Fatal("Close returned before the child stop ended")
@@ -397,6 +425,51 @@ func TestBridgeLimits(t *testing.T) {
 	assert.Len(t, runs.recorded(), defaultMaxToolCalls)
 }
 
+// A call whose child run wrote no status that the run lookup can read gets
+// an error result and leaves no child run in the record: a child that
+// refuses a fixed input when it loads, and a child that stops before its
+// first status, such as one with a missing file in dependencies or with no
+// history.
+func TestBridgeRecordsOnlyLaunchedRuns(t *testing.T) {
+	t.Parallel()
+
+	for name, runs := range map[string]*childRuns{
+		"refused before launch": {loadErr: errors.New("invalid params")},
+		"missing dependency":    {noRecord: true},
+	} {
+		bridge := startTestBridge(t, runs)
+		ctx, session := connect(t, bridge)
+
+		_, isError := call(t, ctx, session, "lookup", nil)
+		assert.True(t, isError, name)
+		assert.Empty(t, bridge.SubRuns(), name)
+	}
+}
+
+// The limit of max_tool_calls replaces the default: a call over it gets an
+// error result that names the limit and starts no child run, and the bridge
+// goes on answering.
+func TestBridgeMaxToolCalls(t *testing.T) {
+	t.Parallel()
+
+	runs := &childRuns{}
+	bridge, _ := startTestBridgeWith(t, runs, 2)
+	ctx, session := connect(t, bridge)
+
+	for range 2 {
+		_, isError := call(t, ctx, session, "lookup", nil)
+		require.False(t, isError)
+	}
+	text, isError := call(t, ctx, session, "lookup", nil)
+	assert.True(t, isError)
+	assert.Equal(t, "tool call refused: the attempt reached the limit of 2 tool calls", text)
+	assert.Len(t, runs.recorded(), 2)
+	assert.Len(t, bridge.SubRuns(), 2)
+	listed, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	assert.Len(t, listed.Tools, 3)
+}
+
 // Close ends an open call and its child run, and returns once no listener
 // remains. A request after Close gets no answer of the bridge.
 func TestBridgeClose(t *testing.T) {
@@ -405,7 +478,6 @@ func TestBridgeClose(t *testing.T) {
 	runs := &childRuns{hold: make(chan struct{})}
 	bridge := startTestBridge(t, runs)
 	ctx, session := connect(t, bridge)
-	address := strings.TrimSuffix(strings.TrimPrefix(bridge.URL(), "http://"), BridgePath)
 
 	done := make(chan struct{})
 	go func() {
@@ -429,10 +501,7 @@ func TestBridgeClose(t *testing.T) {
 		t.Fatal("the open call did not end")
 	}
 	require.NoError(t, bridge.Close(), "Close can run twice")
-
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+	requireStoppedServing(t, bridge)
 }
 
 // Close answers 401 to a request that has the secret and still sends its
@@ -457,10 +526,19 @@ func TestBridgeCloseAnswersAnOpenRequest(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	requireStoppedServing(t, bridge)
+}
 
-	listener, err := net.Listen("tcp", address)
-	require.NoError(t, err, "no listener of the bridge remains on its port")
-	_ = listener.Close()
+// requireStoppedServing checks that the bridge no longer serves: its Serve
+// returns only once its listener is closed. A test does not bind the
+// released port instead, which a parallel test can take.
+func requireStoppedServing(t *testing.T, b *Bridge) {
+	t.Helper()
+	select {
+	case <-b.served:
+	default:
+		t.Fatal("the listener of the bridge remains")
+	}
 }
 
 func activeConns(b *Bridge) int {

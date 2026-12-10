@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
@@ -110,14 +111,20 @@ func TestLocalAgentRunSkills(t *testing.T) {
 // The DAG tools of an agent.run step reach claude through the tool bridge:
 // the CLI allows mcp__dagu__lookup, reads the bridge from its MCP config, and
 // a call runs the DAG lookup as a child run with the fixed input of the entry
-// and returns its output. tool_calls lists the call, and the bridge secret is
-// in no log and no file of the run (Spec 091 §Tool bridge).
+// and returns its output. A call over max_tool_calls gets an error result and
+// the attempt goes on. tool_calls lists the calls, the record of the step
+// holds the catalog with the source dag:lookup and the child run of the call,
+// and the bridge secret is in no log and no file of the run. A CLI that
+// reports the bridge as failed in its event system/init is stopped there, and
+// the step fails with bridge_unavailable; the MCP config and the listener of
+// the bridge end with it (Spec 091 §Tool bridge).
 func TestLocalAgentRunToolBridge(t *testing.T) {
 	t.Parallel()
 	fake := &provider{}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "untrusted_off_config.yaml", "agent_run_bridge.yaml")
+	env = claudeEnv(t, dagu, env)
+	result := dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", "agent_run_bridge.yaml")
 	result.ExpectExitCode(0)
 
 	require.Contains(t, cliValues(t, dagu)["args"], " --tools  --allowedTools mcp__dagu__lookup --strict-mcp-config --mcp-config ")
@@ -128,16 +135,63 @@ func TestLocalAgentRunToolBridge(t *testing.T) {
 		key, value, _ := strings.Cut(line, "=")
 		bridge[key] = value
 	}
-	require.Equal(t, "false", bridge["is_error"], bridge["result"])
-	require.Contains(t, bridge["result"], "ticket t-42")
-	dagu.ExpectTextFileContent("tool_calls.txt", `["lookup"]`+"\n")
+	require.Equal(t, "false", bridge["is_error_1"], bridge["result_1"])
+	require.Contains(t, bridge["result_1"], "ticket t-42")
+	require.Equal(t, "true", bridge["is_error_2"])
+	require.Equal(t, "tool call refused: the attempt reached the limit of 1 tool calls", bridge["result_2"])
+	dagu.ExpectTextFileContent("tool_calls.txt", `["lookup","lookup"]`+"\n")
 
 	secret := bridge["secret"]
 	require.Len(t, secret, 43, "32 random bytes")
 	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
-	eachFile(t, strings.TrimPrefix(env[0], "DAGU_HOME="), func(path, text string) {
+	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
+	var records []string
+	eachFile(t, home, func(path, text string) {
 		require.NotContains(t, text, secret, path)
+		for line := range strings.SplitSeq(text, "\n") {
+			if strings.Contains(line, `"source":"dag:lookup"`) {
+				records = append(records, line)
+			}
+		}
 	})
+	require.NotEmpty(t, records, "the record of the step holds the catalog of the bridge")
+	for _, record := range records {
+		require.Equal(t, 1, strings.Count(record, `"dagName":"lookup"`), "the record holds the child run of the one call that ran")
+	}
+
+	result = dagu.RunWithEnv(env, "start", "--config", "untrusted_off_config.yaml", "agent_run_bridge_unreached.yaml")
+	result.ExpectExitCode(1)
+	require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error (bridge_unavailable)")
+	unreached := map[string]string{}
+	data, err = fileutil.ReadFile(dagu.ProjectPath("unreached.txt"))
+	require.NoError(t, err)
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		unreached[key] = value
+	}
+	require.NoFileExists(t, unreached["mcp_config"], "the MCP config ends with the attempt")
+	// The port can serve another listener by now, so the check is a failed
+	// MCP session with the secret of the attempt, not a free port.
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "check", Version: "v0"}, nil)
+	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
+		Endpoint:             unreached["url"],
+		HTTPClient:           &http.Client{Transport: bearer(unreached["secret"])},
+		DisableStandaloneSSE: true,
+		MaxRetries:           -1,
+	}, nil)
+	if err == nil {
+		_ = session.Close()
+	}
+	require.Error(t, err, "the bridge no longer answers")
+}
+
+// bearer adds the header Authorization with its token to each request.
+type bearer string
+
+func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(req)
 }
 
 // An agent.run step with output_schema passes the schema to claude in

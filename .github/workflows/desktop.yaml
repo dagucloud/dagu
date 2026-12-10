@@ -24,6 +24,8 @@ on:
       # decides whether the service admits runs.
       - internal/launcher/job_*.go
       - internal/cmd/run_isolation.go
+      # Writes the notices of dagu that the bundles carry.
+      - scripts/notices/**
       - .github/workflows/desktop.yaml
       - .github/actions/desktop-notices/**
       - .github/actions/macos-signing/**
@@ -36,6 +38,8 @@ on:
       # decides whether the service admits runs.
       - internal/launcher/job_*.go
       - internal/cmd/run_isolation.go
+      # Writes the notices of dagu that the bundles carry.
+      - scripts/notices/**
       - .github/workflows/desktop.yaml
       - .github/actions/desktop-notices/**
       - .github/actions/macos-signing/**
@@ -167,6 +171,13 @@ jobs:
             CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/dagu" ./cmd
           fi
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Write the notices of dagu
+        if: runner.os != 'Windows'
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          sh scripts/notices/generate.sh dagu "$DAGU_BINARY" "$RUNNER_TEMP/web-ui-notices.txt" "$RUNNER_TEMP/dagu-notices.txt"
+          echo "DAGU_NOTICES=$RUNNER_TEMP/dagu-notices.txt" >> "$GITHUB_ENV"
 
       # The Windows installer carries no notices yet.
       - name: Write the third-party notices
@@ -377,6 +388,12 @@ jobs:
           done
           lipo -create -output "$RUNNER_TEMP/dagu" "$RUNNER_TEMP/dagu-arm64" "$RUNNER_TEMP/dagu-amd64"
           echo "DAGU_BINARY=$RUNNER_TEMP/dagu" >> "$GITHUB_ENV"
+
+      - name: Write the notices of dagu
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          sh scripts/notices/generate.sh dagu "$DAGU_BINARY" "$RUNNER_TEMP/web-ui-notices.txt" "$RUNNER_TEMP/dagu-notices.txt"
+          echo "DAGU_NOTICES=$RUNNER_TEMP/dagu-notices.txt" >> "$GITHUB_ENV"
 
       - name: Write the third-party notices
         uses: ./.github/actions/desktop-notices

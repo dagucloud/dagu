@@ -1,0 +1,19 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: Report the bridge as failed.
+      dags:
+        - name: lookup
+          params:
+            TICKET: t-42
+---
+name: lookup
+params: [TICKET]
+steps:
+  - run: echo "ticket $TICKET"

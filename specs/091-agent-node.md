@@ -7,8 +7,8 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `max_tool_calls` and `mcp_servers`. A DAG with such a step
-does not load, so Dagu never saves, queues or runs it.
+built-in `claude`, and the key `mcp_servers`. A DAG with such a step does not load, so Dagu never
+saves, queues or runs it.
 
 The checks are:
 
@@ -36,7 +36,7 @@ The checks are:
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the refusals of the step, such as
-`key "max_tool_calls" of agent.run is not supported by this version of Dagu yet`.
+`key "mcp_servers" of agent.run is not supported by this version of Dagu yet`.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
 of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
@@ -57,7 +57,11 @@ the skill. The embedded engine API gives its runs no skills directory yet, so a 
 there with `skills_mount` before its CLI starts.
 
 The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
-authentication, list and call, names and limits, with the default of 100 calls in an attempt. Each
+authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
+in an attempt, the check at start with `bridge_unavailable`, and the record of the effective catalog
+and of the child run of each call, as `chat.completion` records them. The check reads the first
+event `system/init` and stops the CLI when that event does not give the server `dagu` the status
+`connected`; a stream with no such event gets no check. Each
 DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
 the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
 (#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
@@ -67,9 +71,8 @@ is not a command step that runs on this host or has `approval`, if the DAG has `
 shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
 that the step checked, in a work directory of its own.
 
-Not implemented: the key `max_tool_calls`, the check at start and the record of the tool bridge; the
-MCP gateway of the step; the other admission errors of Spec 093; the UI contract; and the
-conformance tests in `conformance/spec091_agent_node/`.
+Not implemented: the MCP gateway of the step; the other admission errors of Spec 093; the UI
+contract; and the conformance tests in `conformance/spec091_agent_node/`.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).

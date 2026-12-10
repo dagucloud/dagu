@@ -350,6 +350,7 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
 		TargetNodes:       rCtx.TargetNodes,
+		ConfirmRecord:     runParams.ConfirmRecord,
 	}
 	if e.workspaceSeed != nil {
 		req.Workspace = &SubWorkflowWorkspace{

@@ -189,29 +189,14 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
 // step that this version checks and does not run yet: a provider other than
-// the built-in claude, and the key max_tool_calls of a claude step. The field
-// of each error starts with at.
+// the built-in claude. The field of each error starts with at.
 func agentRunRefusals(at string, run *ir.AgentRun, defs ir.HarnessDefinitions) ir.ErrorList {
-	if run.Provider == "" {
+	if run.Provider == "" || isAgentRunClaude(run.Provider, defs) {
 		return nil
 	}
-	if !isAgentRunClaude(run.Provider, defs) {
-		return ir.ErrorList{ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
-			"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
-			run.Provider, claudeProvider))}
-	}
-	var errs ir.ErrorList
-	for _, later := range []struct {
-		field, key string
-		used       bool
-	}{
-		{"with.max_tool_calls", "max_tool_calls", run.MaxToolCalls > 0},
-	} {
-		if later.used {
-			errs = append(errs, agentRunNotYet(at+later.field, later.key))
-		}
-	}
-	return errs
+	return ir.ErrorList{ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
+		"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
+		run.Provider, claudeProvider))}
 }
 
 // refuseFailedAgentRun appends the refusals of a compiled agent.run step that

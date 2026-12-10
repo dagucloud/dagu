@@ -826,10 +826,9 @@ steps:
 }
 
 // A step of the built-in claude loads, in the steps and in a handler, also
-// with builtin tools and DAG tools. A step
-// with another provider, or with a key whose runtime comes later, is refused
-// with an error that names the provider or the key, in the steps and in a
-// handler. A step with other errors gets its refusals after them.
+// with builtin tools, DAG tools and max_tool_calls. A step with another
+// provider is refused with an error that names the provider, in the steps
+// and in a handler. A step with other errors gets its refusals after them.
 func TestAgentRunIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -847,6 +846,7 @@ steps:
       system: be brief
       effort: high
       max_tool_iterations: 3
+      max_tool_calls: 10
       tools: { builtin: { read: true, shell: { allow: ['git diff *'] } } }
       dags: [{ name: lookup }]
   - id: empty
@@ -859,7 +859,6 @@ steps:
 	for _, tc := range []struct{ head, with, want string }{
 		{"", "provider: codex", `field 'steps.s.with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider "claude"`},
 		{"harnesses:\n  claude:\n    binary: my-claude\n", "provider: claude", `field 'steps.s.with.provider': the provider "claude" ` + agentRunNotYet + `; it runs only the built-in provider "claude"`},
-		{"", "provider: claude\n      max_tool_calls: 100", `field 'steps.s.with.max_tool_calls': key "max_tool_calls" ` + agentRunNotYet},
 	} {
 		dag, err := loadAgentRun(t, t.TempDir(), tc.head+"steps:\n  - id: s\n    action: agent.run\n    with:\n      prompt: hello\n      "+tc.with+"\n")
 		require.EqualError(t, err, tc.want, tc.with)

@@ -141,18 +141,18 @@ jobs:
         working-directory: desktop
         run: sh packaging/set-version.sh "$VERSION"
 
-      # go-licenses reads the Go modules of dagu for the notices, and nfpm
-      # builds the Linux packages.
+      # nfpm builds the Linux packages.
       - name: Set up Go
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
           cache: false
 
       # The app ships the dagu that the release carries, signed as the
-      # release signed it; on macOS the two architectures make one binary.
-      # Paths stay relative: Git's tar on Windows reads "D:" as a host.
+      # release signed it, with the notices that it carries; on macOS the
+      # two architectures make one binary. Paths stay relative: Git's tar
+      # on Windows reads "D:" as a host.
       - name: Download the published dagu
         env:
           GH_TOKEN: ${{ github.token }}
@@ -167,10 +167,12 @@ jobs:
             asset="dagu_${VERSION}_${arch}.tar.gz"
             gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$dir"
             mkdir -p "$dir/$arch"
-            tar -xzf "$dir/$asset" -C "$dir/$arch" "$executable"
+            tar -xzf "$dir/$asset" -C "$dir/$arch" "$executable" THIRD-PARTY-NOTICES.txt
           done
           if [ "$PLATFORM" = darwin_universal ]; then
             lipo -create -output "$dir/dagu" "$dir/darwin_arm64/dagu" "$dir/darwin_amd64/dagu"
+            # The universal dagu holds both, so their notices must agree.
+            cmp "$dir/darwin_arm64/THIRD-PARTY-NOTICES.txt" "$dir/darwin_amd64/THIRD-PARTY-NOTICES.txt"
           else
             cp "$dir/$PLATFORM/$executable" "$dir/$executable"
           fi
@@ -179,6 +181,7 @@ jobs:
             binary=$(cygpath -w "$binary")
           fi
           echo "DAGU_BINARY=$binary" >> "$GITHUB_ENV"
+          echo "DAGU_NOTICES=$PWD/$dir/${archs%% *}/THIRD-PARTY-NOTICES.txt" >> "$GITHUB_ENV"
 
       # The Windows installer carries no notices yet.
       - name: Write the third-party notices
