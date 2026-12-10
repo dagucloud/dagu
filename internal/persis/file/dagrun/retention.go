@@ -199,8 +199,9 @@ func (dr DataRoot) daysBefore(ctx context.Context, cutoff time.Time) ([]string, 
 // then reports the first cause.
 func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, keepNewest int, dryRun bool, hooks persis.DAGRunRemovalHooks) (persis.DAGRunExpiryResult, error) {
 	e := &expiry{root: dr, cutoff: cutoff.UTC(), keepNewest: keepNewest, dryRun: dryRun, hooks: hooks, hold: removalLockHold}
+	// Deferred, so that a hook that panics does not leave the history locked.
+	defer e.unlock(ctx)
 	err := e.run(ctx)
-	e.unlock(ctx)
 	if e.result.Failed > 0 {
 		err = errors.Join(err, fmt.Errorf("%d DAG runs were not removed: %w", e.result.Failed, e.firstErr))
 	}

@@ -355,3 +355,23 @@ func TestRemoveExpiredStopsOnCancel(t *testing.T) {
 	require.Equal(t, 1, result.Removed)
 	require.Len(t, f.runIDs(dag.Name), 4)
 }
+
+// A hook that panics leaves the history unlocked, so the runs of the DAG
+// keep starting.
+func TestRemoveExpiredUnlocksOnPanic(t *testing.T) {
+	t.Parallel()
+	f := newRetentionFixture(t)
+	dag := &ir.DAG{Name: "daily"}
+	f.run(dag, "old", 40, ir.Succeeded)
+
+	require.Panics(t, func() {
+		_, _ = f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{
+			Prepare: func(context.Context, persis.DAGRunRemoval) error { panic("hook failed") },
+		})
+	})
+
+	ctx, cancel := context.WithTimeout(f.ctx, 5*time.Second)
+	defer cancel()
+	_, err := f.store.CreateAttempt(ctx, persis.DAGRunCreateAttemptRequest{DAG: dag, Timestamp: f.now, DAGRunID: "new"})
+	require.NoError(t, err)
+}
