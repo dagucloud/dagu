@@ -71,6 +71,7 @@ type run struct {
 	stepName  string
 	workerID  string
 	project   string
+	library   bool
 	store     *browserhost.Store
 	browser   string
 	secrets   map[string]string
@@ -195,6 +196,7 @@ func newRun(ctx context.Context, e *browserExecutor) (*run, error) {
 		stepName:  e.step.Name,
 		workerID:  env.WorkerID,
 		project:   env.Project,
+		library:   env.Library,
 		store:     browserhost.NewStore(browserDir),
 		browser:   browserDir,
 		secrets:   secrets,
@@ -928,6 +930,7 @@ func (r *run) launch(ctx context.Context, recordID string, generation int) error
 		DAGRunID:         r.dagRunID,
 		StepName:         r.stepName,
 		Project:          r.project,
+		Library:          r.library,
 		Generation:       generation,
 		State:            browserhost.StateRunning,
 		CDPURL:           handle.CDPURL,
