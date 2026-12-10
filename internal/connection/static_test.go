@@ -144,16 +144,18 @@ func TestAdmitStaticConnection(t *testing.T) {
 	}
 }
 
-// The redactor removes each value and each part of the resource past its
-// host, of any length, in every form a server can echo it: as given, as
-// sent on the wire, decoded or escaped for a URL, and escaped in JSON. It
-// keeps the host.
+// The redactor removes each value at any length, and the whole path,
+// query, and request URI, and each path segment, query name, and query
+// value of at least 8 bytes, wherever it occurs, in every form a server
+// can echo it: as given, as sent on the wire, decoded or escaped for a URL,
+// and escaped in JSON. A shorter part is no secret on its own, and the
+// host is kept.
 func TestStaticRedactor(t *testing.T) {
 	t.Parallel()
 	cred := connection.StaticCredential{
-		Resource: "https://docs.example.com/t/s%2Bv/mcp?sig=a%2Bb&k=x7q",
+		Resource: "https://docs.example.com/t/seg%2Bment/mcp?sig=val%2Bue123&tenantkey=1&flag&barefield1",
 		Token:    "tok-1&<x>",
-		Headers:  map[string]string{"x-api-key": "  padded-key  "},
+		Headers:  map[string]string{"x-api-key": "  padded-key  ", "x-short": "k9"},
 	}
 	redact := cred.Redactor()
 	for name, echo := range map[string]string{
@@ -161,15 +163,19 @@ func TestStaticRedactor(t *testing.T) {
 		"TokenJSON":      `tok-1\u0026\u003cx\u003e`,
 		"TokenURL":       "tok-1%26%3Cx%3E",
 		"HeaderWire":     "padded-key",
-		"ShortQuery":     "x7q",
-		"QueryEscaped":   "a%2Bb",
-		"QueryDecoded":   "a+b",
-		"SegmentEscaped": "s%2Bv",
-		"SegmentDecoded": "s+v",
-		"Path":           "/t/s%2Bv/mcp",
+		"ShortHeader":    "k9",
+		"SegmentEscaped": "seg%2Bment",
+		"SegmentDecoded": "seg+ment",
+		"ValueEscaped":   "val%2Bue123",
+		"ValueDecoded":   "val+ue123",
+		"QueryName":      "tenantkey",
+		"BareField":      "barefield1",
+		"Path":           "/t/seg%2Bment/mcp",
 	} {
-		got := redact("echo " + echo + ".")
-		assert.Equal(t, "echo [redacted].", got, name)
+		assert.Equal(t, "id_[redacted]_x", redact("id_"+echo+"_x"), "%s inside a longer word", name)
 	}
-	assert.Equal(t, "https://docs.example.com[redacted]", redact("https://docs.example.com/t/s%2Bv/mcp?sig=a%2Bb&k=x7q"))
+	assert.Equal(t, "https://docs.example.com[redacted]", redact("https://docs.example.com/t/seg%2Bment/mcp?sig=val%2Bue123&tenantkey=1&flag&barefield1"))
+	// A part under 8 bytes, such as mcp or the bare field flag, is no secret
+	// on its own.
+	assert.Equal(t, "mcp_search flag t", redact("mcp_search flag t"))
 }

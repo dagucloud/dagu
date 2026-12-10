@@ -104,14 +104,15 @@ func (c *StaticCredential) SetHeaders(h http.Header) {
 	}
 }
 
-// Redactor returns a function that replaces in a text each of c's values
-// and each part of its resource past its host, whatever its length: each
-// path segment, query value, and the path and query whole. Each secret is
-// replaced in every form a server can echo: as given, as sent on the wire,
-// decoded and escaped for a URL, and escaped in JSON. A secret shorter than
-// 8 bytes is replaced only where no letter or digit adjoins it, so that a
-// part such as "t" does not replace the letter in every word; it is still
-// replaced wherever it stands on its own.
+// Redactor returns a function that replaces in a text each of c's values,
+// at any length, and each part of its resource past its host that can hold
+// a secret: the whole path, the whole query, the whole request URI, and
+// each path segment, query name, and query value of at least 8 bytes. A
+// shorter segment, name, or value is not a secret on its own; it is
+// replaced only within the whole path or query. Each secret is replaced
+// wherever it occurs, also inside a longer word, in every form a server can
+// echo it: as given, as sent on the wire, decoded and escaped for a URL,
+// and escaped in JSON.
 func (c *StaticCredential) Redactor() func(string) string {
 	var secrets []string
 	add := func(s string) {
@@ -134,6 +135,11 @@ func (c *StaticCredential) Redactor() func(string) string {
 			}
 		}
 	}
+	addPart := func(part string) {
+		if len(part) >= minSecretPart {
+			addForms(part)
+		}
+	}
 	addForms(c.Token)
 	for _, value := range c.Headers {
 		addForms(value)
@@ -147,60 +153,31 @@ func (c *StaticCredential) Redactor() func(string) string {
 			}
 		}
 		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
-			addForms(segment)
+			addPart(segment)
 		}
-		for pair := range strings.SplitSeq(u.RawQuery, "&") {
-			_, value, _ := strings.Cut(pair, "=")
-			addForms(value)
+		// A field without "=" is a name alone, which can hold a secret too.
+		for field := range strings.SplitSeq(u.RawQuery, "&") {
+			name, value, _ := strings.Cut(field, "=")
+			addPart(name)
+			addPart(value)
 		}
 	}
 	if len(secrets) == 0 {
 		return func(text string) string { return text }
 	}
-	// Longer secrets go first, so none leaves a part of itself behind.
+	// The replacer tries its pairs in order at each position, so a longer
+	// secret goes first and leaves no part of itself behind.
 	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	byFirst := make(map[byte][]string)
+	pairs := make([]string, 0, 2*len(secrets))
 	for _, secret := range secrets {
-		byFirst[secret[0]] = append(byFirst[secret[0]], secret)
+		pairs = append(pairs, secret, redactedText)
 	}
-	return func(text string) string {
-		var b strings.Builder
-		for i := 0; i < len(text); {
-			if n := matchSecret(text, i, byFirst[text[i]]); n > 0 {
-				b.WriteString(redactedText)
-				i += n
-				continue
-			}
-			b.WriteByte(text[i])
-			i++
-		}
-		return b.String()
-	}
+	return strings.NewReplacer(pairs...).Replace
 }
 
-// minFreeSecret is the length from which a secret is replaced wherever it
-// occurs, also inside a word.
-const minFreeSecret = 8
-
-// matchSecret returns the length of the first of secrets that text holds
-// at i, or 0. A secret shorter than minFreeSecret matches only where no
-// letter or digit adjoins it.
-func matchSecret(text string, i int, secrets []string) int {
-	for _, secret := range secrets {
-		end := i + len(secret)
-		if !strings.HasPrefix(text[i:], secret) {
-			continue
-		}
-		if len(secret) >= minFreeSecret || ((i == 0 || !isAlnum(text[i-1])) && (end == len(text) || !isAlnum(text[end]))) {
-			return len(secret)
-		}
-	}
-	return 0
-}
-
-func isAlnum(c byte) bool {
-	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
-}
+// minSecretPart is the length from which a path segment, query name, or
+// query value of a static connection's resource is a secret on its own.
+const minSecretPart = 8
 
 // wireForm returns value as an HTTP/1.1 header carries it, without the
 // spaces and tabs around it.

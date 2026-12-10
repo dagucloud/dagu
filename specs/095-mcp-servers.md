@@ -25,13 +25,14 @@ Implemented so far:
   tool catalog read of `GET /connections/{name}/tools`. Each sends the
   values only to `resource` itself, over HTTP/1.1, follows no redirect,
   sends nothing more after a 401, and runs while no change of the
-  credential runs. It removes the values and every part of the URL past
-  its host from the tools and errors it stores or shows. A connection
-  whose create stopped before its credential was written shows as
-  `broken`. A Test of a connection in `needs_reconnect` sends
-  nothing. A 401 does not set `needs_reconnect` yet: it fails the
-  listing, leaves a rotation `pending`, and changes nothing on a Test or
-  a catalog read of a `connected` connection.
+  credential runs. It removes the values and the parts of the URL that
+  [Static Credentials](#static-credentials) names from the tools and
+  errors it stores or shows. A connection whose create stopped before
+  its credential was written shows as `broken`. A Test of a connection
+  in `needs_reconnect` sends nothing. A 401 does not set
+  `needs_reconnect` yet: it fails the listing, leaves a rotation
+  `pending`, and changes nothing on a Test or a catalog read of a
+  `connected` connection.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
@@ -158,7 +159,14 @@ fixed headers.
 - Dagu removes the values, and `resource` past its host or any part of it
   that can hold a secret, from everything the server returns before Dagu
   stores it, shows it, or passes it on: tool listings, tool results,
-  errors, and confirmation requests.
+  errors, and confirmation requests. A part that can hold a secret is the
+  whole path, the whole query, the whole request URI, and each path
+  segment, query name, and query value of at least 8 bytes. A URL
+  component shorter than 8 bytes is not treated as a secret on its own;
+  it is removed only within the whole path or query. Each value, at any
+  length, and each such part is removed wherever it occurs, also inside
+  a longer word, as given, as sent, URL-decoded or URL-escaped, and
+  JSON-escaped.
 - On a connection with stored values, any change of `resource` needs the
   credential again in the same request, so no one can send a stored value
   to a URL of their choosing. The values and `resource` change together:
