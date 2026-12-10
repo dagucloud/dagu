@@ -111,9 +111,21 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 	var replayed []recordedTurn
 	spent, handoff := 0, ""
 	pinned := false
+	// An act that paused to be let use the screen goes on with the model
+	// from what it carried out, which no replay starts again.
+	resuming := len(r.resumed) > 0
+	if resuming {
+		replayed, r.resumed = r.resumed, nil
+		var carried []recordedAction
+		for _, turn := range replayed {
+			carried = append(carried, turn.Actions...)
+		}
+		spent = len(carried)
+		handoff = replayHandoff(carried, nil, "the step waited for a person to let it use the screen")
+	}
 	// A pinned act runs its authored steps first on every device of its
 	// system, ahead of this device's own recording.
-	if choice != aiEveryRun {
+	if !resuming && choice != aiEveryRun {
 		if steps := spec.Recorded[r.system]; len(steps) > 0 {
 			pinned = true
 			// A pinned step's placeholders, like the instruction's, must
@@ -153,7 +165,7 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 			handoff = replayHandoff(outcome.carried, outcome.unsure, outcome.reason)
 		}
 	}
-	if !pinned && choice != aiEveryRun {
+	if !resuming && !pinned && choice != aiEveryRun {
 		key = replayKey(index, spec.Instruction)
 		entry, ok := r.cache.Lookup(key)
 		switch unfit := r.unfit(spec.Instruction, entry); {
@@ -217,6 +229,9 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 	}
 
 	outcome, err := r.drive(ctx, index, spec, spent, handoff)
+	if errors.Is(err, errScreenWanted) {
+		r.paused = append(slices.Clone(replayed), r.paused...)
+	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
 			return fmt.Errorf("act did not finish within %s", timeout)
@@ -251,6 +266,8 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 	if len(r.models) == 0 {
 		return actOutcome{}, errors.New("no model is configured")
 	}
+	r.driving = true
+	defer func() { r.driving = false }()
 	// The model chooses its actions on what its application's window
 	// shows, which the act looks at where the window is; see reachAct.
 	if err := r.reachAct(ctx); err != nil {
@@ -262,7 +279,7 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 		if err == nil {
 			return outcome, nil
 		}
-		if touched || ctx.Err() != nil || errors.Is(err, errDesktopInUse) {
+		if touched || ctx.Err() != nil || errors.Is(err, errDesktopInUse) || errors.Is(err, errScreenWanted) {
 			return actOutcome{}, err
 		}
 		errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
@@ -286,6 +303,11 @@ func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, 
 	turner, ok := session.(computeruse.ElementTurner)
 	loop := &actLoop{r: r, index: index, session: session, limit: session.ImageLimit(), budget: r.cfg.maxActions(spec), spent: spent, elementTurns: ok && turner.ElementTurns()}
 	err = loop.run(ctx)
+	// What the act carried out before it stopped to be let use the screen
+	// is kept for the act that resumes.
+	if errors.Is(err, errScreenWanted) {
+		r.paused = loop.outcome.recording.Turns
+	}
 	return loop.outcome, loop.touched, err
 }
 

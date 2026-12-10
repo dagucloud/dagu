@@ -606,3 +606,82 @@ func TestModelActionWaitingForTheDesktopMeetsAChangedWindow(t *testing.T) {
 		assert.Contains(t, session.observations[1].Results[0].Error, "the window changed while the step waited for the desktop")
 	})
 }
+
+// Under screen: ask a step takes the desktop only once a person lets it.
+// An operation that needs it from its start pauses the step before it does
+// anything, and runs from its start when the person agrees; a person who
+// refuses fails the step, and nothing reached the desktop either way.
+func TestStepAsksBeforeItTakesTheScreen(t *testing.T) {
+	t.Parallel()
+
+	const steps = `{"screen": "ask", "idle": "0", "do": [{"launch": "C:\\Apps\\expense.exe"}]}`
+	for _, tc := range []struct {
+		name     string
+		status   ir.AgentInteractionStatus
+		launches int
+		wantErr  string
+	}{
+		{name: "allowed", status: ir.AgentInteractionAnswered, launches: 1},
+		{name: "refused", status: ir.AgentInteractionRejected, wantErr: "the step was not let use the screen"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				paused := run.execute(steps, nil)
+				require.NoError(t, paused.err)
+				session := paused.exec.GetAgentSession()
+				assert.Equal(t, ir.AgentSessionWaiting, session.State)
+				require.Len(t, session.Interactions, 1)
+				assert.Equal(t, ir.AgentInteractionPermission, session.Interactions[0].Kind)
+				assert.Equal(t, ir.AgentPermissionComputerScreen, session.Interactions[0].Permission)
+				assert.Empty(t, run.launches, "nothing ran before the person answered")
+
+				session.Interactions[0].Status = tc.status
+				resumed := run.execute(steps, session)
+				if tc.wantErr != "" {
+					require.ErrorContains(t, resumed.err, tc.wantErr)
+				} else {
+					require.NoError(t, resumed.err)
+				}
+				assert.Len(t, run.launches, tc.launches)
+			})
+		})
+	}
+}
+
+// An act that pressed an element in its window where it is, and then
+// needs the pointer, pauses the step to ask for the screen. Once the person
+// agrees, the model goes on from what the act carried out: it is told of
+// the press, the press is not sent again, and the recording keeps it.
+func TestActAsksForTheScreenAndGoesOn(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"screen": "ask", "idle": "0", "do": [{"act": "Save the invoice"}]}`
+		run, form := actsIn(t, "expense")
+		run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+			actions(clickAt(30, 40)),
+		}}}
+		paused := run.execute(steps, nil)
+		require.NoError(t, paused.err)
+		session := paused.exec.GetAgentSession()
+		assert.Equal(t, ir.AgentSessionWaiting, session.State)
+		assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs(), "only the press its window took where it is")
+		assert.Empty(t, run.backend.raisedWindows())
+
+		session.Interactions[0].Status = ir.AgentInteractionAnswered
+		writeWorkApp(run.desktopLock, "run-1", "expense")
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(30, 40)), done("Saved")}}}
+		resumed := run.execute(steps, session)
+		require.NoError(t, resumed.err)
+		require.Len(t, run.sessionOptions, 2)
+		assert.Contains(t, run.sessionOptions[1].System, `already carried out: click on button "保存"`)
+		assert.Equal(t, 1, strings.Count(strings.Join(run.backend.inputs(), "\n"), "invoke saveButton"), "the press is not sent again")
+		assert.Contains(t, strings.Join(run.backend.inputs(), "\n"), "left down #1")
+		assert.Len(t, lookupRecording(t, run, "Save the invoice").Turns, 2)
+	})
+}

@@ -375,6 +375,22 @@ operation timeout, which bounds what the step does, not what it waits for;
 a person who keeps using the desktop for an hour fails the operation.
 `idle: 0` turns the waiting and the skipping off.
 
+`screen` sets how a step comes to take the desktop. Under `when_away`, the
+default, it takes it once nobody has used the desktop for `idle`. Under
+`ask` it takes it only once a person lets it: the first operation that
+needs the desktop puts the step in Waiting with a permission named
+`computer.screen`, holding neither the desktop nor its application, and
+nothing that needs the desktop runs meanwhile, a screenshot of a failure
+included. A person who allows it resumes the step at that operation, which
+then holds the desktop as under `when_away` for the rest of the attempt; one
+who refuses fails the step. An operation that pauses before any of its
+elements acted runs from its start. An `act` the model drives that pauses
+after elements acted in its window goes on with the model from what it
+carried out, which is neither repeated nor left out of its recording. Any
+other operation in which an element already acted takes the desktop as
+under `when_away`, since it cannot start over. The step waits up to 24
+hours for the answer.
+
 A step that runs in a remote desktop session rather than the one attached
 to the physical console does not wait for a person unless `with.idle` is
 set: nobody at the keyboard shares that desktop, and the remote connection

@@ -5,6 +5,7 @@ package computer
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,58 @@ import (
 )
 
 const askQuestionHeader = "Computer input"
+
+// screenQuestionHeader heads the question a step asks before it takes the
+// screen, and screenAskTimeout bounds how long it waits for the answer.
+const (
+	screenQuestionHeader = "Use your screen"
+	screenAskTimeout     = 24 * time.Hour
+)
+
+// waitForScreen records that the operation at index runs once a person
+// lets the step use the screen, and puts the step into Waiting until they
+// answer. The step holds neither the desktop nor its application
+// meanwhile, and the desktop keeps its windows as they are.
+func (r *run) waitForScreen(index int, kind string) error {
+	generation := r.exec.GetAgentSession().Generation
+	deadline := time.Now().Add(screenAskTimeout)
+	record := computerhost.Record{
+		DAGName:    r.dagName,
+		DAGRunID:   r.dagRunID,
+		StepName:   r.stepName,
+		Generation: generation,
+		Deadline:   deadline,
+		Cursor:     index,
+		Outputs:    r.outputs,
+		Screen:     true,
+	}
+	if len(r.paused) > 0 {
+		turns, err := json.Marshal(r.paused)
+		if err != nil {
+			return r.fail(context.Background(), index, kind, err)
+		}
+		record.ActTurns = turns
+	}
+	record.ReplayPending, record.ReplayUsed = r.cache.Held()
+	if err := r.store.Save(record); err != nil {
+		return r.fail(context.Background(), index, kind, err)
+	}
+	question := "This step needs the pointer and the keyboard"
+	if app := r.homeApp(); app != "" {
+		question += " to work in " + app
+	}
+	question += ". Let it use your screen now?"
+	r.shutdown()
+
+	r.timeline.Operation(agentstep.Report{Index: index, Kind: kind, Subject: question, Status: agentstep.StatusWaiting})
+	r.exec.updateSession(func(s *ir.AgentSession) {
+		s.State = ir.AgentSessionWaiting
+		s.Usage = r.agentUsage()
+		s.Interactions = append(s.Interactions, agentstep.PermissionInteraction(index, generation, ir.AgentPermissionComputerScreen, nil, screenQuestionHeader, question, deadline))
+	})
+	r.exec.setNodeStatus(ir.NodeWaiting)
+	return nil
+}
 
 // waitForInput records where to resume, frees the desktop for other steps,
 // and puts the step into Waiting until a person answers. The desktop keeps
@@ -50,8 +103,11 @@ func (r *run) waitForInput(_ context.Context, index int, spec askSpec) error {
 	return nil
 }
 
-// resume applies the answer to a paused step and returns the operation
-// after the ask. An answer that cannot be read back or cleared for now stays
+// errScreenDenied reports a person who did not let the step use the screen.
+var errScreenDenied = errors.New("the step was not let use the screen")
+
+// resume applies the answer to a paused step and returns the operation to
+// run next: the one after an ask, or the one that asked to use the screen. An answer that cannot be read back or cleared for now stays
 // pending, so a retry can still resume; one that can never be used is
 // marked applied, so a retry starts the step over.
 func (r *run) resume(session *ir.AgentSession, answer agentstep.AskAnswer) (int, error) {
@@ -76,10 +132,21 @@ func (r *run) resume(session *ir.AgentSession, answer agentstep.AskAnswer) (int,
 		return 0, errors.New("the paused step can no longer be resumed; retry the step to start over")
 	}
 	if answer.Rejected {
+		if record.Screen {
+			return 0, errScreenDenied
+		}
 		return 0, agentstep.ErrAskRejected
 	}
 	if !record.Waiting(time.Now()) {
 		return 0, errors.New("the answer arrived after ask.timeout; retry the step to start over")
+	}
+	if record.Screen {
+		r.granted = true
+		if len(record.ActTurns) > 0 {
+			if err := json.Unmarshal(record.ActTurns, &r.resumed); err != nil {
+				return 0, fmt.Errorf("read what the paused act carried out: %w", err)
+			}
+		}
 	}
 	for index, value := range agentstep.AnsweredAsks(session) {
 		if index < len(r.cfg.Do) && r.cfg.Do[index].Ask != nil {
