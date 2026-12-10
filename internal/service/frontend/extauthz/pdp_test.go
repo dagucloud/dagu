@@ -160,6 +160,23 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 	})
 }
 
+// A redirect would resend the PDP token to another URL, so the client
+// treats it as a failure instead of following it.
+func TestEvaluateRefusesRedirect(t *testing.T) {
+	t.Parallel()
+	target, targetSrv := newFakePDP(t, decisionKey("alice", "runs.start", "daily-report"))
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, targetSrv.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirect.Close)
+	client := NewPDPClient(PDPConfig{BaseURL: redirect.URL, Token: "pdp-token", Timeout: time.Second})
+
+	allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, WorkflowResource("daily-report", ""))
+	require.ErrorContains(t, err, "HTTP 307")
+	require.False(t, allowed)
+	require.Zero(t, target.callCount(), "the redirect target never receives the PDP token")
+}
+
 func TestEvaluateCache(t *testing.T) {
 	t.Parallel()
 	pdp, srv := newFakePDP(t, decisionKey("alice", "workflows.read", "a"))

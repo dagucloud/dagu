@@ -71,28 +71,31 @@ type PDPConfig struct {
 	Token    string
 	Timeout  time.Duration
 	CacheTTL time.Duration
-	// HTTPClient is used for PDP requests; nil means a new client.
-	HTTPClient *http.Client
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
 }
 
 // PDPClient calls an OpenID AuthZEN Authorization API 1.0 PDP.
 type PDPClient struct {
-	cfg   PDPConfig
-	cache *decisionCache
+	cfg    PDPConfig
+	client *http.Client
+	cache  *decisionCache
 }
 
-// NewPDPClient returns an AuthZEN client.
+// NewPDPClient returns an AuthZEN client. It does not follow redirects: a
+// redirect would resend the PDP token to another URL, so a 3xx answer is a
+// failed evaluation.
 func NewPDPClient(cfg PDPConfig) *PDPClient {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{}
-	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	c := &PDPClient{cfg: cfg}
+	c := &PDPClient{
+		cfg: cfg,
+		client: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
 	if cfg.CacheTTL > 0 {
 		c.cache = &decisionCache{ttl: cfg.CacheTTL, now: cfg.Now, entries: map[string]cacheEntry{}}
 	}
@@ -173,7 +176,7 @@ func (c *PDPClient) post(ctx context.Context, path string, body, answer any) err
 		req.Header.Set("Authorization", "Bearer "+c.cfg.Token)
 	}
 
-	resp, err := c.cfg.HTTPClient.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
 		return fmt.Errorf("PDP request failed: %w", err)
 	}
