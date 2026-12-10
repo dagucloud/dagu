@@ -180,6 +180,9 @@ func TestStructuredOutputToolLimit(t *testing.T) {
 		result := dagu.RunWithEnv([]string{"LLM_BASE_URL=" + model.URL()}, "start", fixture)
 		requests := model.Close()
 		result.ExpectNonZeroExitCode()
+		// Without the tool, two rejected answers also fail the step after two
+		// requests, so only the reason ties the failure to the limit.
+		result.ExpectStderrContains("max tool iterations (2) reached without a respond answer")
 		require.Len(t, requests, 2)
 	})
 }
