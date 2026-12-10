@@ -113,16 +113,15 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 	pinned := false
 	// An act that paused to be let use the screen goes on with the model
 	// from what it carried out, which no replay starts again.
-	resuming := len(r.resumed) > 0
+	// What another operation carried out is not this act's: the one that
+	// paused may have been skipped since.
+	resuming := r.resumed != nil && r.resumedAt == index
+	var carried []recordedAction
 	if resuming {
-		replayed, r.resumed = r.resumed, nil
-		var carried []recordedAction
-		for _, turn := range replayed {
-			carried = append(carried, turn.Actions...)
-		}
-		spent = len(carried)
-		handoff = replayHandoff(carried, nil, "the step waited for a person to let it use the screen")
+		replayed, spent, carried = r.resumed.Turns, r.resumed.Spent, r.resumed.Carried
+		handoff, r.unsettled = r.resumed.handoff(), r.resumed.Unsettled
 	}
+	r.resumed = nil
 	// A pinned act runs its authored steps first on every device of its
 	// system, ahead of this device's own recording.
 	if !resuming && choice != aiEveryRun {
@@ -161,7 +160,7 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 			}
 			logAction(r.timeline, index, "pinned steps stopped: "+outcome.reason)
 			status = agentstep.StatusHealed
-			replayed, spent = outcome.ran, outcome.performed
+			replayed, spent, carried = outcome.ran, outcome.performed, outcome.carried
 			handoff = replayHandoff(outcome.carried, outcome.unsure, outcome.reason)
 		}
 	}
@@ -223,14 +222,31 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 			// The recording is dropped unless the act that heals it records
 			// what it did.
 			r.cache.Drop(key)
-			replayed, spent = entry.Turns[:replay.turns], replay.actions
+			replayed, spent, carried = entry.Turns[:replay.turns], replay.actions, replay.carried
 			handoff = replayHandoff(replay.carried, replay.unsure, replay.reason)
 		}
 	}
 
 	outcome, err := r.drive(ctx, index, spec, spent, handoff)
+	// The act that resumes goes on from what the replay and the model
+	// carried out, and knows of an action that may have taken effect.
 	if errors.Is(err, errScreenWanted) {
-		r.paused = append(slices.Clone(replayed), r.paused...)
+		driven := actPause{}
+		if r.paused != nil {
+			driven = *r.paused
+		}
+		for _, turn := range driven.Turns {
+			carried = append(carried, turn.Actions...)
+		}
+		r.paused = &actPause{
+			Turns:     append(slices.Clone(replayed), driven.Turns...),
+			Carried:   carried,
+			Spent:     spent + driven.Spent,
+			Unsettled: r.unsettled,
+		}
+		if len(r.paused.Carried) == 0 && r.paused.Unsettled == "" {
+			r.paused = nil
+		}
 	}
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() != nil {
@@ -306,7 +322,7 @@ func (r *run) driveModel(ctx context.Context, index int, spec actSpec, m model, 
 	// What the act carried out before it stopped to be let use the screen
 	// is kept for the act that resumes.
 	if errors.Is(err, errScreenWanted) {
-		r.paused = loop.outcome.recording.Turns
+		r.paused = &actPause{Turns: loop.outcome.recording.Turns, Spent: loop.outcome.actions}
 	}
 	return loop.outcome, loop.touched, err
 }

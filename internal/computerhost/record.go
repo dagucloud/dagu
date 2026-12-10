@@ -55,11 +55,12 @@ type Record struct {
 	ReplayPending map[string]json.RawMessage `json:"replayPending,omitempty"`
 	ReplayUsed    map[string]json.RawMessage `json:"replayUsed,omitempty"`
 	// Screen marks a step that paused to be let use the screen, which
-	// resumes at Cursor holding that leave. ActTurns holds what the act at
-	// Cursor carried out before it paused, which the resumed act neither
-	// repeats nor forgets.
-	Screen   bool            `json:"screen,omitempty"`
-	ActTurns json.RawMessage `json:"actTurns,omitempty"`
+	// resumes at Cursor holding that leave, and Granted one a person let
+	// use it before the pause. Act holds what the act at Cursor carried out
+	// before it paused, which the resumed act neither repeats nor forgets.
+	Screen  bool            `json:"screen,omitempty"`
+	Granted bool            `json:"granted,omitempty"`
+	Act     json.RawMessage `json:"act,omitempty"`
 }
 
 // Waiting reports whether the record still accepts a resume at now.

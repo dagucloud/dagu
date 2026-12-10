@@ -4,6 +4,7 @@
 package computer
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -636,6 +637,7 @@ func TestStepAsksBeforeItTakesTheScreen(t *testing.T) {
 				require.Len(t, session.Interactions, 1)
 				assert.Equal(t, ir.AgentInteractionPermission, session.Interactions[0].Kind)
 				assert.Equal(t, ir.AgentPermissionComputerScreen, session.Interactions[0].Permission)
+				assert.Equal(t, "screen-0-1", session.Interactions[0].ID, "not the ID of the operation's own question")
 				assert.Empty(t, run.launches, "nothing ran before the person answered")
 
 				session.Interactions[0].Status = tc.status
@@ -683,5 +685,60 @@ func TestActAsksForTheScreenAndGoesOn(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(strings.Join(run.backend.inputs(), "\n"), "invoke saveButton"), "the press is not sent again")
 		assert.Contains(t, strings.Join(run.backend.inputs(), "\n"), "left down #1")
 		assert.Len(t, lookupRecording(t, run, "Save the invoice").Turns, 2)
+	})
+}
+
+// Leave to use the screen lasts for the attempt: a step a person let use
+// it, which then pauses for an answer, does not ask for the screen again.
+func TestScreenGrantLastsAcrossAnAsk(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"screen": "ask", "idle": "0", "do": [{"launch": "C:\\Apps\\expense.exe"},
+			{"ask": {"prompt": "Enter the one-time code", "as": "otp"}}, {"launch": "C:\\Apps\\ledger.exe"}]}`
+		run := elementRun(t)
+		session := run.execute(steps, nil).exec.GetAgentSession()
+		require.Len(t, session.Interactions, 1)
+		session.Interactions[0].Status = ir.AgentInteractionAnswered
+
+		asked := run.execute(steps, session)
+		require.NoError(t, asked.err)
+		session = asked.exec.GetAgentSession()
+		require.Len(t, session.Interactions, 2)
+		assert.Equal(t, ir.AgentInteractionQuestion, session.Interactions[1].Kind)
+		session.Interactions[1].Status = ir.AgentInteractionAnswered
+		session.Interactions[1].Answers = [][]string{{"731902"}}
+
+		finished := run.execute(steps, session)
+		require.NoError(t, finished.err)
+		assert.Len(t, finished.exec.GetAgentSession().Interactions, 2, "the screen was asked for once")
+		assert.Len(t, run.launches, 2)
+	})
+}
+
+// An act that pauses for the screen after an element's action the
+// application did not confirm tells the model that goes on about it, so
+// the action is repeated only if the screen shows it did not happen.
+func TestActThatAsksForTheScreenKeepsAnUnconfirmedAction(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const steps = `{"screen": "ask", "cache": false, "idle": "0", "do": [{"act": "Save the invoice"}]}`
+		run, form := actsIn(t, "expense")
+		form.failPattern("saveButton", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+		run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+			actions(clickAt(30, 40)),
+		}}}
+		session := run.execute(steps, nil).exec.GetAgentSession()
+		require.Equal(t, ir.AgentSessionWaiting, session.State)
+
+		session.Interactions[0].Status = ir.AgentInteractionAnswered
+		writeWorkApp(run.desktopLock, "run-1", "expense")
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("Saved")}}}
+		require.NoError(t, run.execute(steps, session).err)
+		require.Len(t, run.sessionOptions, 2)
+		assert.Contains(t, run.sessionOptions[1].System, `An action on button "保存" was sent and the application did not confirm it`)
 	})
 }

@@ -98,14 +98,15 @@ type run struct {
 	own     *desktop.WindowID
 	// granted records that a person let the step use the screen, acted
 	// that an element acted in the operation running now, and driving that
-	// a model drives it; see wantsScreen. paused is what an act the model
-	// drove carried out before the step paused to ask, and resumed what a
-	// resumed step's act carried out before it did.
-	granted bool
-	acted   bool
-	driving bool
-	paused  []recordedTurn
-	resumed []recordedTurn
+	// a model drives it; see wantsScreen. paused is what an act carried
+	// out before the step paused to ask, and resumed what the act at
+	// resumedAt carried out before a resumed step paused.
+	granted   bool
+	acted     bool
+	driving   bool
+	paused    *actPause
+	resumed   *actPause
+	resumedAt int
 	// unsettled names the element whose action the application did not
 	// confirm in the operation running now, which may have taken effect;
 	// see applyPattern.

@@ -19,6 +19,35 @@ import (
 
 const askQuestionHeader = "Computer input"
 
+// actPause is what an act carried out before its step paused to be let
+// use the screen, so the act that resumes goes on from it.
+type actPause struct {
+	// Turns are the turns the act completed, which its recording keeps.
+	Turns []recordedTurn `json:"turns,omitempty"`
+	// Carried are the actions that ran, those of an unfinished replayed
+	// turn included, which the model that goes on is told of, and Spent
+	// how many of the act's actions are used.
+	Carried []recordedAction `json:"carried,omitempty"`
+	Spent   int              `json:"spent,omitempty"`
+	// Unsettled names the element whose action the application did not
+	// confirm; see run.unsettled.
+	Unsettled string `json:"unsettled,omitempty"`
+}
+
+// handoff tells the model that goes on what the act carried out, and of
+// an action that may have taken effect.
+func (p actPause) handoff() string {
+	const reason = "the step waited for a person to let it use the screen"
+	note := replayHandoff(p.Carried, nil, reason)
+	if p.Unsettled == "" {
+		return note
+	}
+	if note == "" {
+		note = "\nThe task was started before the step waited for a person to let it use the screen. Look at the screen and do only what is still needed; if the task is already done, finish without acting."
+	}
+	return note + " An action on " + p.Unsettled + " was sent and the application did not confirm it, so it may or may not have taken effect. " + repeatOnlyIfUndone
+}
+
 // screenQuestionHeader heads the question a step asks before it takes the
 // screen, and screenAskTimeout bounds how long it waits for the answer.
 const (
@@ -43,12 +72,12 @@ func (r *run) waitForScreen(index int, kind string) error {
 		Outputs:    r.outputs,
 		Screen:     true,
 	}
-	if len(r.paused) > 0 {
-		turns, err := json.Marshal(r.paused)
+	if r.paused != nil {
+		act, err := json.Marshal(r.paused)
 		if err != nil {
 			return r.fail(context.Background(), index, kind, err)
 		}
-		record.ActTurns = turns
+		record.Act = act
 	}
 	record.ReplayPending, record.ReplayUsed = r.cache.Held()
 	if err := r.store.Save(record); err != nil {
@@ -65,7 +94,7 @@ func (r *run) waitForScreen(index int, kind string) error {
 	r.exec.updateSession(func(s *ir.AgentSession) {
 		s.State = ir.AgentSessionWaiting
 		s.Usage = r.agentUsage()
-		s.Interactions = append(s.Interactions, agentstep.PermissionInteraction(index, generation, ir.AgentPermissionComputerScreen, nil, screenQuestionHeader, question, deadline))
+		s.Interactions = append(s.Interactions, agentstep.ScreenInteraction(index, generation, ir.AgentPermissionComputerScreen, screenQuestionHeader, question, deadline))
 	})
 	r.exec.setNodeStatus(ir.NodeWaiting)
 	return nil
@@ -85,6 +114,7 @@ func (r *run) waitForInput(_ context.Context, index int, spec askSpec) error {
 		Deadline:   deadline,
 		Cursor:     index + 1,
 		Outputs:    r.outputs,
+		Granted:    r.granted,
 	}
 	record.ReplayPending, record.ReplayUsed = r.cache.Held()
 	if err := r.store.Save(record); err != nil {
@@ -140,12 +170,12 @@ func (r *run) resume(session *ir.AgentSession, answer agentstep.AskAnswer) (int,
 	if !record.Waiting(time.Now()) {
 		return 0, errors.New("the answer arrived after ask.timeout; retry the step to start over")
 	}
-	if record.Screen {
-		r.granted = true
-		if len(record.ActTurns) > 0 {
-			if err := json.Unmarshal(record.ActTurns, &r.resumed); err != nil {
-				return 0, fmt.Errorf("read what the paused act carried out: %w", err)
-			}
+	// Leave to use the screen lasts for the attempt, across its pauses.
+	r.granted = record.Screen || record.Granted
+	if len(record.Act) > 0 {
+		r.resumed, r.resumedAt = &actPause{}, record.Cursor
+		if err := json.Unmarshal(record.Act, r.resumed); err != nil {
+			return 0, fmt.Errorf("read what the paused act carried out: %w", err)
 		}
 	}
 	for index, value := range agentstep.AnsweredAsks(session) {
