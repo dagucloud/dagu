@@ -358,6 +358,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	var eventHandlers []ir.HandlerType
+	deferredFailureHandler := false
 	finalStatus := r.Status(ctx, plan)
 	switch finalStatus {
 	case ir.Succeeded:
@@ -372,6 +373,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		if r.shouldRunFailureHandler(plan, finalStatus) {
 			eventHandlers = append(eventHandlers, ir.HandlerOnFailure)
 		} else {
+			deferredFailureHandler = true
 			logger.Info(ctx, "Skipping failure handler while effective DAG retry policy is pending",
 				slog.Int("autoRetryCount", r.dagRunAutoRetryCount),
 				slog.Int("autoRetryLimit", r.dagRunAutoRetryLimit),
@@ -446,6 +448,24 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 		}
 
 		r.report(handlerCtx, progressCh, handlerNode)
+	}
+	// If onFailure was deferred pending an automatic DAG retry and onExit then
+	// recorded an unsettled failure, automatic retries will now be skipped so
+	// run the deferred failure handler before finishing.
+	if deferredFailureHandler && r.shouldRunFailureHandler(plan, r.Status(handlerCtx, plan)) {
+		r.handlerMu.RLock()
+		failureHandler := r.handlers[ir.HandlerOnFailure]
+		r.handlerMu.RUnlock()
+		if failureHandler != nil {
+			logger.Debug(handlerCtx, "Handler execution started",
+				tag.Handler(failureHandler.Name()),
+			)
+			if err := r.runEventHandler(handlerCtx, plan, failureHandler, nil); err != nil {
+				r.setLastError(err)
+			}
+
+			r.report(handlerCtx, progressCh, failureHandler)
+		}
 	}
 	// A handler with nodes counts too, and runs after the check above.
 	if !r.isError() && r.noListedNode(ctx) {
