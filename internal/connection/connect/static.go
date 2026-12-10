@@ -26,6 +26,15 @@ type StaticUpdate struct {
 	Values *connection.StaticValues
 }
 
+// ErrStatusNotSaved reports that a static connection's credential was
+// saved, but the status that its listing earned was not. The stored status
+// is then pending, with unlistedReason, or the listing's error.
+var ErrStatusNotSaved = errors.New("the credential was saved, but its status was not")
+
+// unlistedReason is the status reason of a static connection whose stored
+// credential has not listed the tools yet.
+const unlistedReason = "the tools were not listed with this credential yet"
+
 // staticState is the part of a static connection's token state that a
 // credential write replaces.
 type staticState struct {
@@ -47,8 +56,9 @@ type staticState struct {
 //
 // After a write, it lists the tools with the credential it wrote, as Spec
 // 095 "Connection Status" states: a listing sets connected, and a failed
-// one leaves pending with the error. A failed status write leaves pending,
-// which the returned record's token state shows.
+// one leaves pending with the error. A failed status write leaves pending
+// with unlistedReason and returns the record with an error that wraps
+// ErrStatusNotSaved: the credential is saved.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the values or
 // the record would be invalid, or when u changes the resource of a
@@ -93,7 +103,9 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 		return nil, nil, err
 	}
 	if w.written {
-		_ = e.listStatic(ctx, w.updated, lock, w.cred, w.generation, w.replaced)
+		if _, statusErr := e.listStatic(ctx, w.updated, lock, w.cred, w.generation, w.replaced); statusErr != nil {
+			return w.updated, w.previous, statusErr
+		}
 	}
 	return w.updated, w.previous, nil
 }
@@ -138,7 +150,7 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, l
 		st.Generation++
 		// Until its listing succeeds, no stored status vouches for the new
 		// credential, also when a later status write fails.
-		st.Status, st.StatusReason = connection.TokenStatusPending, ""
+		st.Status, st.StatusReason = connection.TokenStatusPending, unlistedReason
 		w.generation, w.replaced = st.Generation, replaced.Status
 		return nil
 	})
@@ -255,15 +267,16 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 	if cred == nil {
 		return nil, fmt.Errorf("connection %q has no stored credential: its create did not finish; remove it and add it again", conn.Name)
 	}
-	if origin := cred.Origin(); origin != conn.Resource {
-		repaired, _, err := e.writeStaticRecord(ctx, conn, lock, origin)
-		if err != nil {
-			return nil, fmt.Errorf("connection %q: repair the record: %w", conn.Name, err)
-		}
-		conn = repaired
+	// The caller's copy of the record may predate changes that ran before
+	// the lock was taken, so the record is read, and repaired when a
+	// stopped change left it behind the credential, under the lock.
+	current, _, err := e.writeStaticRecord(ctx, conn, lock, cred.Origin())
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: read the record: %w", conn.Name, err)
 	}
+	conn = current
 	probe := connection.Probe{}
-	if err := e.listStatic(ctx, conn, lock, *cred, state.Generation, state.Status); err != nil {
+	if err := errors.Join(e.listStatic(ctx, conn, lock, *cred, state.Generation, state.Status)); err != nil {
 		probe.Error = err.Error()
 	}
 	return []connection.Probe{probe}, nil
@@ -271,24 +284,24 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 
 // listStatic lists conn's tools with cred, the credential of generation,
 // saves the catalog, and settles conn's status, while lock is held. from
-// is the status before the change or Test that lists. The error it
-// returns holds no secret; it is the listing's, or, after a listing, the
-// status write's.
-func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, cred connection.StaticCredential, generation int64, from connection.TokenStatus) error {
+// is the status before the change or Test that lists. It returns the
+// listing's error and, apart, the error of a status write that failed,
+// which wraps ErrStatusNotSaved. Neither holds a secret.
+func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, cred connection.StaticCredential, generation int64, from connection.TokenStatus) (listErr, statusErr error) {
 	if e.catalog == nil {
-		return fmt.Errorf("%w: no tool catalog", ErrUnsupported)
+		listErr = fmt.Errorf("%w: no tool catalog", ErrUnsupported)
+	} else {
+		callCtx, cancel := e.callContext(ctx)
+		lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(context.Context) error {
+			return lock.Held()
+		}}
+		_, listErr = e.catalog.Probe(callCtx, conn, "", lister)
+		cancel()
 	}
-	callCtx, cancel := e.callContext(ctx)
-	defer cancel()
-	lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(context.Context) error {
-		return lock.Held()
-	}}
-	_, listErr := e.catalog.Probe(callCtx, conn, "", lister)
-	if err := e.settleStatic(ctx, conn, lock, generation, listErr, from); err != nil && listErr == nil {
-		// The tools were listed, but the status they earn was not saved.
-		return fmt.Errorf("connection %q: the tools were listed, but the status was not saved: %w", conn.Name, err)
+	if err := e.settleStatic(ctx, conn, lock, generation, listErr, from); err != nil {
+		statusErr = fmt.Errorf("connection %q: %w: %w", conn.Name, ErrStatusNotSaved, err)
 	}
-	return listErr
+	return listErr, statusErr
 }
 
 // settleStatic sets conn's status after a listing with the credential of

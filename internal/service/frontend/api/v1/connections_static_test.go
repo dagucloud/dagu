@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,6 +37,8 @@ type staticServer struct {
 	mu     sync.Mutex
 	status int
 	apiKey []string
+	// onRequest, when set, runs before each request is answered.
+	onRequest func()
 }
 
 func newStaticServer(t *testing.T) *staticServer {
@@ -56,8 +59,11 @@ func newStaticServer(t *testing.T) *staticServer {
 	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.apiKey = append(s.apiKey, r.Header.Get("X-Api-Key"))
-		status := s.status
+		status, onRequest := s.status, s.onRequest
 		s.mu.Unlock()
+		if onRequest != nil {
+			onRequest()
+		}
 		if status != 0 {
 			http.Error(w, "refused "+r.Header.Get("X-Api-Key"), status)
 			return
@@ -270,4 +276,39 @@ func TestIncompleteStaticConnection(t *testing.T) {
 
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
+}
+
+// When the listing and the status write after a saved credential both
+// fail, the route says so instead of answering success, the credential
+// and the connection stay, the change is audited, and the stored state says
+// why the connection is pending.
+func TestStaticStatusNotSaved(t *testing.T) {
+	t.Parallel()
+	mcp := newStaticServer(t)
+	f := newConnectionsFixtureWith(t, mcp.srv.Client().Transport)
+	manager := opsManager()
+	failNextWrite := func() {
+		mcp.mu.Lock()
+		mcp.status = http.StatusBadGateway
+		mcp.onRequest = func() { f.states.fail(errors.New("disk full")) }
+		mcp.mu.Unlock()
+	}
+
+	failNextWrite()
+	_, err := f.createStatic(manager, &apigen.CreateConnectionRequest{
+		Name: "docs", Resource: new(mcp.srv.URL + testStaticPath), Headers: &map[string]string{"x-api-key": testStaticKey},
+	})
+	requireStatus(t, http.StatusInternalServerError, err)
+	assert.ErrorContains(t, err, "the credential was saved, but its status was not")
+	assertNoStaticSecret(t, err.Error())
+	st := f.storedState(t, "docs")
+	require.NotNil(t, st.StaticCredential, "the connection and its credential stay")
+	assert.Equal(t, connection.TokenStatusPending, st.Status)
+	assert.Equal(t, "the tools were not listed with this credential yet", st.StatusReason)
+
+	failNextWrite()
+	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Token: new(testStaticToken)})
+	requireStatus(t, http.StatusInternalServerError, err)
+	assert.Equal(t, testStaticToken, f.storedState(t, "docs").StaticCredential.Token)
+	assert.Equal(t, []string{"connection_create", "connection_update"}, auditActions(f.audit))
 }

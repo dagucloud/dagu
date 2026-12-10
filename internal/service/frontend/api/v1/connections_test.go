@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -652,12 +653,24 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 // fails with err once it is set.
 type failingStates struct {
 	connection.Store
+	mu  sync.Mutex
 	err error
 }
 
+// fail makes the next token state write fail with err. It is safe to call
+// from a server's handler while a request runs.
+func (s *failingStates) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
 func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
-	if err := s.err; err != nil {
-		s.err = nil
+	s.mu.Lock()
+	err := s.err
+	s.err = nil
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	return s.Store.UpdateTokenState(ctx, conn, fn)

@@ -323,7 +323,7 @@ func TestTestStatic(t *testing.T) {
 	probes, err := f.engine.Test(ctx, conn)
 	require.NoError(t, err)
 	require.Len(t, probes, 1)
-	assert.Contains(t, probes[0].Error, "status was not saved")
+	assert.Contains(t, probes[0].Error, "its status was not")
 	f.writes.fail(nil)
 	assert.Equal(t, connection.TokenStatusPending, f.stateOf(t, conn).Status)
 
@@ -347,9 +347,10 @@ func TestTestStatic(t *testing.T) {
 	assert.Equal(t, requests, mcp.requestCount())
 }
 
-// A rotation's credential write marks the connection pending, so a
-// rotation whose listing fails, and whose status write then fails too,
-// never leaves the new credential marked connected.
+// A rotation's credential write marks the connection pending and says
+// why, so a rotation whose listing fails, and whose status write then
+// fails too, never leaves the new credential marked connected, and the
+// caller learns that the status was not saved.
 func TestUpdateStaticStatusWriteFails(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -362,12 +363,15 @@ func TestUpdateStaticStatusWriteFails(t *testing.T) {
 	// The listing fails, and every token state write after it fails too.
 	mcp.answer(http.StatusBadGateway)
 	mcp.setOnRequest(func() { f.writes.fail(errors.New("disk full")) })
-	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
-	require.NoError(t, err)
+	updated, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.ErrorIs(t, err, connect.ErrStatusNotSaved)
+	assert.ErrorContains(t, err, "disk full")
+	require.NotNil(t, updated)
 	f.writes.fail(nil)
 	st := f.stateOf(t, conn)
 	assert.Equal(t, "key-2", st.StaticCredential.Headers["x-api-key"])
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
+	assert.Equal(t, "the tools were not listed with this credential yet", st.StatusReason)
 }
 
 // A change that stopped after its credential write, before its record
@@ -435,4 +439,34 @@ func TestTestStaticWaitsForChange(t *testing.T) {
 	for _, key := range sent {
 		assert.Equal(t, "key-2", key)
 	}
+}
+
+// A Test given a copy of the record from before a change reads the record
+// again under the lock, so a move back that stopped before its record
+// followed is repaired, not taken as already in place.
+func TestTestStaticReadsCurrentRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mcp := newStaticMCP(t)
+	f, conn := newStaticFixture(t, mcp)
+	stale, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: mcp.resource(), Values: keyValues("key-1")})
+	require.NoError(t, err)
+
+	// A move to another host completes, then a move back stops after its
+	// credential write, leaving the record on the other host.
+	_, _, err = f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: "https://[::1]:1/mcp", Values: keyValues("key-2")})
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, stale, func(st *connection.TokenState) error {
+		st.StaticCredential.Resource = mcp.resource()
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+
+	probes, err := f.engine.Test(ctx, stale)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Probe{{}}, probes)
+	got, err := f.store.Get(ctx, stale.Key())
+	require.NoError(t, err)
+	assert.Equal(t, stale.Resource, got.Resource)
 }
