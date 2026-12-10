@@ -692,8 +692,10 @@ func directReason(err error) string {
 // disabled or gone is looked at again within findWithin, as a missing one
 // is, since the application may still be getting ready. A step that does
 // not hold the desktop gets desktop.ErrForeground for an element whose
-// pattern brings its window forward.
-func (r *run) direct(ctx context.Context, index, position, total int, els desktop.Elements, rec recordedAction, found desktop.Element, findWithin time.Duration) (bool, string, error) {
+// pattern brings its window forward. An action the element may have
+// performed without saying so, as when the application does not answer in
+// time, is noted in outcome as unsure.
+func (r *run) direct(ctx context.Context, index, position, total int, els desktop.Elements, rec recordedAction, found desktop.Element, findWithin time.Duration, outcome *replayOutcome) (bool, string, error) {
 	pattern, ok := directInput(rec)
 	if !ok {
 		if plainClick(rec.Action) && rec.Element.Selector.Role == desktop.RoleTextField {
@@ -778,6 +780,9 @@ func (r *run) direct(ctx context.Context, index, position, total int, els deskto
 				}
 			}
 		default:
+			if !desktop.Refused(err) {
+				outcome.unsure = &rec
+			}
 			return false, fmt.Sprintf("%s could not be %s at turn %d of %d: %v", rec.Element.describe(), patternVerbs[pattern], position+1, total, err), nil
 		}
 	}
@@ -855,7 +860,7 @@ func (r *run) replayByElement(ctx context.Context, index, position, total int, t
 				}
 			}
 			if (direct || rec.Invoked || choosesOption(found)) && i != onScreen {
-				done, reason, err := r.direct(ctx, index, position, total, els, rec, found, findWithin)
+				done, reason, err := r.direct(ctx, index, position, total, els, rec, found, findWithin, outcome)
 				// An element whose pattern brings its window forward performs it
 				// once the step holds the desktop, from a fresh look.
 				if errors.Is(err, desktop.ErrForeground) {
