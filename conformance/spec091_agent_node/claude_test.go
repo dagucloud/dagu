@@ -89,8 +89,8 @@ func TestClaudeFlagsMinimal(t *testing.T) {
 // A step with no output_schema writes the text of the result to stdout as
 // written, reads no JSON from it, and publishes only tool_calls. tool_calls
 // lists each tool_use of the stream but StructuredOutput, with the names of
-// Spec 091. A shell entry with no other built-in tool gives its allow and
-// deny rules. The stream file next to the stdout log keeps the raw stream,
+// Spec 091. With no system, the built-in tools come right after the model,
+// with every allow and deny rule. The stream file next to the stdout log keeps the raw stream,
 // the line that is not JSON included (Spec 091 §Typed result, §Flags of the
 // claude provider).
 func TestClaudeTextResult(t *testing.T) {
@@ -99,7 +99,18 @@ func TestClaudeTextResult(t *testing.T) {
 	p.start("text.yaml").ExpectExitCode(0)
 
 	argv := p.argv(1)
-	require.Equal(t, []string{"--tools", "Bash", "--allowedTools", "Bash(git diff *)", "--disallowedTools", "Bash(git push *)"}, toolFlags(t, argv))
+	require.Equal(t, []string{
+		"-p", "text",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--tools", "Read,Grep,Glob,Bash",
+		"--allowedTools", "Read", "Grep", "Glob", "Bash(git diff *)",
+		"--disallowedTools", "Bash(git push *)",
+		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
+		"--setting-sources", "user",
+	}, argv)
 
 	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `["read","search","search","shell","docs__search","WebFetch"]`+"\n")
@@ -246,8 +257,20 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, string(original), p.file("mounted-review-guide.md"))
 
 	argv := p.argv(1)
-	require.Equal(t, []string{"--tools", "Skill", "--allowedTools", "Skill"}, toolFlags(t, argv))
-	require.NoDirExists(t, flagValue(t, argv, "--add-dir"), "the agent directory ends with the attempt")
+	agentDir := flagValue(t, argv, "--add-dir")
+	require.Equal(t, []string{
+		"-p", "quiet",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--tools", "Skill",
+		"--allowedTools", "Skill",
+		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
+		"--add-dir", agentDir,
+		"--setting-sources", "user",
+	}, argv)
+	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
 
 	skills := p.node("skills", "review").SkillDefinitions
 	require.Len(t, skills, 1)

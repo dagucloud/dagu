@@ -11,6 +11,8 @@ steps:
       prompt: text
       tools:
         builtin:
+          read: true
+          search: true
           shell: { allow: ["git diff *"], deny: ["git push *"] }
   - id: check
     depends: [review]
