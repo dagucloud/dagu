@@ -1,0 +1,283 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package connect
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+)
+
+// StaticUpdate is a change of a static mcp connection. A zero field keeps
+// what is stored.
+type StaticUpdate struct {
+	// Resource replaces the URL of the MCP server, in the canonical form
+	// of connection.CanonicalStaticResource.
+	Resource string
+	// Values replace the stored token and headers as a whole.
+	Values *connection.StaticValues
+}
+
+// staticState is the part of a static connection's token state that a
+// credential write replaces.
+type staticState struct {
+	Credential   *connection.StaticCredential
+	Status       connection.TokenStatus
+	StatusReason string
+}
+
+// UpdateStatic applies u to conn, a static mcp connection, and returns the
+// record as stored after the change and the record it replaced. Under the
+// connection's lock, the values and the resource are written together,
+// encrypted in the token state, by one compare-and-swap that increases the
+// generation, and the record then takes the resource's origin. When the
+// record write fails, the credential it followed is put back. A change
+// that leaves the values and the resource as stored writes nothing.
+//
+// After a write, and outside the lock, it lists the tools with the
+// credential it wrote, as Spec 095 "Connection Status" states: a listing
+// sets connected, and a failed one sets pending with the error.
+//
+// It fails with connection.ErrInvalid, writing nothing, when the values or
+// the record would be invalid, or when u changes the resource of a
+// connection that holds values without giving the values again, so no one
+// sends stored values to a URL of their choosing. Other connections fail
+// with ErrUnsupported.
+func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (updated, previous *connection.Connection, err error) {
+	if conn.Grant != connection.GrantStatic {
+		return nil, nil, fmt.Errorf("%w: connection %q holds no static credential", ErrUnsupported, conn.Name)
+	}
+	next := *conn
+	if u.Resource != "" {
+		canonical, err := connection.CanonicalStaticResource(u.Resource)
+		if err != nil {
+			return nil, nil, err
+		}
+		u.Resource = canonical
+		next.Resource = connection.ResourceOrigin(canonical)
+	}
+	if u.Values != nil {
+		headers, err := connection.ValidateStaticValues(*u.Values)
+		if err != nil {
+			return nil, nil, err
+		}
+		u.Values = &connection.StaticValues{Token: u.Values.Token, Headers: headers}
+	}
+	// The record is checked before the credential is written, so a change
+	// that the record refuses changes neither.
+	if err := next.Validate(); err != nil {
+		return nil, nil, err
+	}
+	cred, generation, written, updated, previous, err := e.writeStatic(ctx, conn, next.Resource, u)
+	if err != nil {
+		return nil, nil, err
+	}
+	if written {
+		// The listing outlives a caller that goes away, so the status
+		// follows the credential.
+		_ = e.listStatic(context.WithoutCancel(ctx), updated, cred, generation, true)
+	}
+	return updated, previous, nil
+}
+
+// writeStatic writes the credential that u makes of conn's stored one and
+// the record's resource, origin, under the connection's lock. It returns
+// the credential written and its generation, with written false when u
+// leaves the credential as stored.
+func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, origin string, u StaticUpdate) (cred connection.StaticCredential, generation int64, written bool, updated, previous *connection.Connection, err error) {
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
+	// Once the credential is written, the record follows it even when the
+	// caller goes away.
+	ctx = context.WithoutCancel(ctx)
+
+	var replaced staticState
+	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		next, err := nextStaticCredential(st.StaticCredential, u, e.now())
+		if err != nil {
+			return err
+		}
+		if u.Values == nil && st.StaticCredential != nil && next.Resource == st.StaticCredential.Resource {
+			return errUnchanged
+		}
+		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
+		st.StaticCredential = &next
+		st.Generation++
+		cred, generation = next, st.Generation
+		return nil
+	})
+	written = err == nil
+	if errors.Is(err, errUnchanged) {
+		err = nil
+	}
+	if err != nil {
+		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	updated, previous, err = e.writeStaticRecord(ctx, conn, lock, origin)
+	if err != nil {
+		if written {
+			err = errors.Join(err, e.restoreStatic(ctx, conn, lock, replaced))
+		}
+		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return cred, generation, written, updated, previous, nil
+}
+
+// nextStaticCredential returns the credential that u makes of stored.
+func nextStaticCredential(stored *connection.StaticCredential, u StaticUpdate, now time.Time) (connection.StaticCredential, error) {
+	var next connection.StaticCredential
+	if stored != nil {
+		next = *stored
+	}
+	if u.Resource != "" && u.Resource != next.Resource {
+		if u.Values == nil && stored.HasValues() {
+			return next, fmt.Errorf("%w: a new resource needs the credential again in the same request", connection.ErrInvalid)
+		}
+		next.Resource = u.Resource
+	}
+	if u.Values != nil {
+		next.Token, next.Headers, next.UpdatedAt = u.Values.Token, u.Values.Headers, now
+	}
+	if next.Resource == "" {
+		return next, fmt.Errorf("%w: a static mcp connection needs resource", connection.ErrInvalid)
+	}
+	return next, nil
+}
+
+// writeStaticRecord sets conn's record's resource to origin and returns
+// the record as stored and the one it replaced. A record that already has
+// origin is not written.
+func (e *Engine) writeStaticRecord(ctx context.Context, conn *connection.Connection, lock connection.Lock, origin string) (updated, previous *connection.Connection, err error) {
+	var unchanged *connection.Connection
+	updated, err = e.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		// A holder that lost the lock may race the next one's write.
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		if c.ID != conn.ID {
+			return connection.ErrNotFound
+		}
+		before := *c
+		previous = &before
+		if c.Resource == origin {
+			unchanged = &before
+			return errUnchanged
+		}
+		c.Resource = origin
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return unchanged, previous, nil
+	}
+	return updated, previous, err
+}
+
+// restoreStatic puts back what a credential write replaced, after the
+// record write that follows it failed. The generation increases again, so
+// a rejection of the credential that was briefly stored does not match.
+func (e *Engine) restoreStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, replaced staticState) error {
+	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
+		st.StaticCredential = replaced.Credential
+		st.Status, st.StatusReason = replaced.Status, replaced.StatusReason
+		st.Generation++
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("restore the credential: %w", err)
+	}
+	return nil
+}
+
+// testStatic lists the tools of conn, a static mcp connection, with its
+// stored values, and settles its status as a Test does: a listing sets a
+// pending connection connected. A connection in needs_reconnect sends
+// nothing, since only a rotation clears that status.
+func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([]connection.Probe, error) {
+	state, err := e.store.TokenState(ctx, conn)
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	switch state.Status {
+	case connection.TokenStatusPending, connection.TokenStatusConnected:
+	case connection.TokenStatusNeedsReconnect:
+		return nil, fmt.Errorf("%w: connection %q: %s; rotate its credentials", broker.ErrReconnectRequired, conn.Name, state.StatusReason)
+	default:
+		return nil, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
+	}
+	cred := state.StaticCredential
+	if cred == nil || cred.Origin() != conn.Resource {
+		return nil, fmt.Errorf("connection %q has no stored credential for %s", conn.Name, conn.Resource)
+	}
+	probe := connection.Probe{}
+	if err := e.listStatic(ctx, conn, *cred, state.Generation, false); err != nil {
+		probe.Error = err.Error()
+	}
+	return []connection.Probe{probe}, nil
+}
+
+// listStatic lists conn's tools with cred, the credential of generation,
+// saves the catalog, and settles conn's status. rotation marks a listing
+// that follows a credential write. The error it returns holds no secret.
+func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64, rotation bool) error {
+	if e.catalog == nil {
+		return fmt.Errorf("%w: no tool catalog", ErrUnsupported)
+	}
+	callCtx, cancel := e.callContext(ctx)
+	defer cancel()
+	_, listErr := e.catalog.Probe(callCtx, conn, "", toolcatalog.StaticLister{Credential: cred, Base: e.transport})
+	e.settleStatic(ctx, conn, generation, listErr, rotation)
+	return listErr
+}
+
+// settleStatic sets conn's status after a listing with the credential of
+// generation, only while that generation is stored: connected after a
+// listing, and pending with the error after a failure of a pending
+// connection or of the listing that follows a rotation. A Test that fails
+// on a connected connection leaves its status.
+func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, generation int64, listErr error, rotation bool) {
+	ctx, cancel := writeContext(ctx)
+	defer cancel()
+	var from connection.TokenStatus
+	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if st.Generation != generation {
+			return errUnchanged
+		}
+		from = st.Status
+		switch {
+		case listErr == nil:
+			if st.Status == connection.TokenStatusConnected && st.StatusReason == "" {
+				return errUnchanged
+			}
+			st.Status, st.StatusReason = connection.TokenStatusConnected, ""
+		case rotation || st.Status == connection.TokenStatusPending:
+			st.Status, st.StatusReason = connection.TokenStatusPending, truncate(listErr.Error(), maxReasonBytes)
+		default:
+			return errUnchanged
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, errUnchanged):
+	case err != nil:
+		logger.Warn(ctx, "Failed to record the status of a static mcp connection", tag.Name(conn.Name), tag.Error(err))
+	case listErr == nil:
+		e.reportConnected(ctx, conn, from)
+	}
+}

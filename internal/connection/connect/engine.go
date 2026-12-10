@@ -29,6 +29,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -44,6 +45,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 )
 
 const (
@@ -117,6 +119,13 @@ type Config struct {
 	// Tokens hands out the live access tokens that Test probes with. Test
 	// fails with ErrUnsupported without it.
 	Tokens broker.Source
+	// Catalog saves the tools that a static mcp connection lists when it is
+	// created, rotated, or tested. Those fail with ErrUnsupported without
+	// it.
+	Catalog *toolcatalog.Reader
+	// Transport sends the requests of those listings, or
+	// http.DefaultTransport when nil.
+	Transport http.RoundTripper
 	// AnyUserConfirms lets any caller confirm any session. It is set when
 	// authentication is off.
 	AnyUserConfirms bool
@@ -160,6 +169,8 @@ type Engine struct {
 	providers       map[connection.Provider]Provider
 	enc             *crypto.Encryptor
 	tokens          broker.Source
+	catalog         *toolcatalog.Reader
+	transport       http.RoundTripper
 	anyUserConfirms bool
 	onStatusChange  func(context.Context, broker.StatusChange)
 	onRevoke        func(context.Context, Revocation)
@@ -280,6 +291,8 @@ func New(cfg Config) (*Engine, error) {
 		providers:       cfg.Providers,
 		enc:             cfg.Encryptor,
 		tokens:          cfg.Tokens,
+		catalog:         cfg.Catalog,
+		transport:       cfg.Transport,
 		anyUserConfirms: cfg.AnyUserConfirms,
 		onStatusChange:  cfg.OnStatusChange,
 		onRevoke:        cfg.OnRevoke,

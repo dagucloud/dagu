@@ -425,6 +425,7 @@ func newConnectEngine(
 		},
 		Encryptor:       encryptor,
 		Tokens:          tokens,
+		Catalog:         catalog,
 		AnyUserConfirms: cfg.Server.Auth.Mode == config.AuthModeNone,
 		OnStatusChange:  recorder.Record,
 		OnRevoke:        events.Revoked,

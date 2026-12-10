@@ -174,6 +174,8 @@ func TestMCPListerUnboundHost(t *testing.T) {
 type mcpServer struct {
 	srv *httptest.Server
 	mux *http.ServeMux
+	// mcp serves MCP at any path.
+	mcp http.Handler
 
 	mu           sync.Mutex
 	auth         []string
@@ -222,6 +224,7 @@ func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
 		server.AddTool(tool, handler)
 	}
 	mcp := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
+	m.mcp = mcp
 
 	m.mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		authorization := r.Header.Get("Authorization")
