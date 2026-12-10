@@ -3,17 +3,21 @@ labels: [workspace=ops]
 steps:
   - id: review
     action: agent.run
-    stdout: answer.txt
+    stdout: review.out
+    stderr: review.err
     with:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-4-6
-      prompt: Review the change.
-      max_tool_calls: 1
+      prompt: bridge
+      max_tool_calls: 3
+      tools:
+        builtin: { read: true }
       dags:
         - name: lookup
           params:
             TICKET: t-42
+        - name: broken
   - id: check
     depends: [review]
     untrusted: false
@@ -21,7 +25,7 @@ steps:
       - TOOL_CALLS: ${steps.review.outputs.tool_calls}
     with: { shell: bash }
     run: printf '%s\n' "$TOOL_CALLS"
-    stdout: tool_calls.txt
+    stdout: check.out
 ---
 name: lookup
 description: Look up a ticket
@@ -29,3 +33,8 @@ params: [TICKET]
 steps:
   - run: echo "ticket $TICKET"
     output: ANSWER
+---
+name: broken
+description: A tool whose child run fails
+steps:
+  - run: exit 3
