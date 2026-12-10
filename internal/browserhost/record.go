@@ -63,6 +63,9 @@ type Record struct {
 	DAGName  string `json:"dagName"`
 	DAGRunID string `json:"dagRunId"`
 	StepName string `json:"stepName"`
+	// Project names the DAG run's project while projects are on, so a sweep
+	// reads the run's status from that project's runs.
+	Project string `json:"project,omitempty"`
 	// Generation is the agent-session generation that owns the browser.
 	Generation int   `json:"generation"`
 	State      State `json:"state"`
