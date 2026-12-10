@@ -812,4 +812,58 @@ func TestStatusJSON(t *testing.T) {
 			"steps":    []any{},
 		}, obj)
 	})
+
+	t.Run("IncludesFailedLifecycleHandler", func(t *testing.T) {
+		t4 := time.Now().UTC().Add(-4 * time.Minute)
+		runHandlerID := uuid.Must(uuid.NewV7()).String()
+		exitOut := filepath.Join(logDir, "run4-exit.out")
+		exitErr := filepath.Join(logDir, "run4-exit.err")
+		writeRun(runHandlerID, t4, ir.DAGRunStatus{
+			Status:     ir.Failed,
+			StartedAt:  t4.Format(time.RFC3339),
+			FinishedAt: t4.Add(time.Second).Format(time.RFC3339),
+			Nodes: []*ir.Node{
+				{
+					Step:   ir.Step{Name: "build"},
+					Status: ir.NodeSucceeded,
+					Stdout: run1Stdout,
+					Stderr: run1Stderr,
+				},
+			},
+			OnExit: &ir.Node{
+				Step:   ir.Step{Name: "onExit"},
+				Status: ir.NodeFailed,
+				Error:  "exit status 1",
+				Stdout: exitOut,
+				Stderr: exitErr,
+			},
+		})
+
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", "--run-id=" + runHandlerID, dagFile.Location,
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingleJSONObject(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     dag.Name,
+			"dagRunId": runHandlerID,
+			"status":   "failed",
+			"steps": []any{
+				map[string]any{
+					"name":   "build",
+					"status": "succeeded",
+					"stdout": run1Stdout,
+					"stderr": run1Stderr,
+				},
+				map[string]any{
+					"name":   "onExit",
+					"status": "failed",
+					"error":  "exit status 1",
+					"stdout": exitOut,
+					"stderr": exitErr,
+				},
+			},
+		}, obj)
+	})
 }

@@ -163,8 +163,9 @@ func renderStatusJSON(out io.Writer, dag *ir.DAG, dagStatus *ir.DAGRunStatus) er
 	if name == "" && dag != nil {
 		name = dag.Name
 	}
-	steps := make([]statusStepJSON, 0, len(dagStatus.Nodes))
-	for _, node := range dagStatus.Nodes {
+	nodes := dagStatus.NodesInRunOrder()
+	steps := make([]statusStepJSON, 0, len(nodes))
+	for _, node := range nodes {
 		if node == nil {
 			continue
 		}

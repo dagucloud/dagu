@@ -531,7 +531,7 @@ func TestRemoteRestartSendsScheduledAt(t *testing.T) {
 				if stopped.Load() {
 					status = ir.Aborted
 				}
-				_, _ = fmt.Fprintf(w, `{"dagRunId":"run-1","status":%d}`, status)
+				_, _ = fmt.Fprintf(w, `{"dagRunDetails":{"dagRunId":"run-1","status":%d}}`, status)
 			default:
 				_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
 			}
@@ -1006,6 +1006,13 @@ func TestRemoteStatusJSON(t *testing.T) {
 					Stderr: "/var/log/dagu/run-fail/load.err",
 				},
 			},
+			OnExit: &api.Node{
+				Step:   api.Step{Name: "onExit"},
+				Status: api.NodeStatus(ir.NodeFailed),
+				Error:  new("cleanup failed"),
+				Stdout: "/var/log/dagu/run-fail/onExit.out",
+				Stderr: "/var/log/dagu/run-fail/onExit.err",
+			},
 		},
 	}
 
@@ -1019,9 +1026,13 @@ func TestRemoteStatusJSON(t *testing.T) {
 				Dag: &api.DAGDetails{Name: "etl"},
 			}))
 		case "/dag-runs/etl/run-ok":
-			assert.NoError(t, json.NewEncoder(w).Encode(runs["run-ok"]))
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
+				DagRunDetails: *runs["run-ok"],
+			}))
 		case "/dag-runs/etl/run-fail", "/dag-runs/etl/latest":
-			assert.NoError(t, json.NewEncoder(w).Encode(runs["run-fail"]))
+			assert.NoError(t, json.NewEncoder(w).Encode(api.GetDAGRunDetails200JSONResponse{
+				DagRunDetails: *runs["run-fail"],
+			}))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"message":"dag run not found"}`))
@@ -1115,6 +1126,13 @@ func TestRemoteStatusJSON(t *testing.T) {
 					"error":  "exit status 2",
 					"stdout": "/var/log/dagu/run-fail/load.out",
 					"stderr": "/var/log/dagu/run-fail/load.err",
+				},
+				map[string]any{
+					"name":   "onExit",
+					"status": "failed",
+					"error":  "cleanup failed",
+					"stdout": "/var/log/dagu/run-fail/onExit.out",
+					"stderr": "/var/log/dagu/run-fail/onExit.err",
 				},
 			},
 		}, obj)
