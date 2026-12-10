@@ -24,11 +24,6 @@ const ConsumerMCPServers = "mcp_servers"
 const (
 	// maxStaticHeaders is the most headers a static connection holds.
 	maxStaticHeaders = 16
-	// minRedactedPart is the shortest path segment or query value of a
-	// static connection's resource that is redacted on its own. A shorter
-	// part cannot hold a usable secret, and redacting it would mangle
-	// ordinary words. The whole path and query are redacted at any length.
-	minRedactedPart = 8
 	// headerAuthorization carries a static connection's token.
 	headerAuthorization = "authorization"
 )
@@ -110,62 +105,107 @@ func (c *StaticCredential) SetHeaders(h http.Header) {
 }
 
 // Redactor returns a function that replaces in a text each of c's values
-// and each part of its resource past its host that can hold a secret.
+// and each part of its resource past its host, whatever its length: each
+// path segment, query value, and the path and query whole. Each secret is
+// replaced in every form a server can echo: as given, as sent on the wire,
+// decoded and escaped for a URL, and escaped in JSON. A secret shorter than
+// 8 bytes is replaced only where no letter or digit adjoins it, so that a
+// part such as "t" does not replace the letter in every word; it is still
+// replaced wherever it stands on its own.
 func (c *StaticCredential) Redactor() func(string) string {
 	var secrets []string
-	add := func(s string, minLen int) {
-		if len(s) >= minLen && !slices.Contains(secrets, s) {
+	add := func(s string) {
+		if s != "" && !slices.Contains(secrets, s) {
 			secrets = append(secrets, s)
 		}
 	}
-	// A server may echo a value escaped, as in a JSON or URL text.
-	addValue := func(value string) {
-		add(value, 1)
-		add(url.QueryEscape(value), 1)
-		if quoted, err := json.Marshal(value); err == nil {
-			add(string(quoted[1:len(quoted)-1]), 1)
+	addForms := func(s string) {
+		forms := []string{s, wireForm(s), url.QueryEscape(s), url.PathEscape(s)}
+		if decoded, err := url.QueryUnescape(s); err == nil {
+			forms = append(forms, decoded)
+		}
+		if decoded, err := url.PathUnescape(s); err == nil {
+			forms = append(forms, decoded)
+		}
+		for _, form := range forms {
+			add(form)
+			if quoted, err := json.Marshal(form); err == nil {
+				add(string(quoted[1 : len(quoted)-1]))
+			}
 		}
 	}
-	addValue(c.Token)
+	addForms(c.Token)
 	for _, value := range c.Headers {
-		addValue(value)
+		addForms(value)
 	}
 	// The host is shown, so the URL is redacted from its path on.
 	if u, err := url.Parse(c.Resource); err == nil {
 		// A bare "/" names no secret and is in nearly every text.
-		add(u.RequestURI(), 2)
-		add(u.EscapedPath(), 2)
-		add(u.Path, 2)
-		add(u.RawQuery, 1)
-		if q, err := url.QueryUnescape(u.RawQuery); err == nil {
-			add(q, 1)
-		}
-		// Each part goes in both its decoded and its escaped form, since a
-		// server may echo either.
-		for segment := range strings.SplitSeq(u.Path, "/") {
-			add(segment, minRedactedPart)
+		for _, part := range []string{u.RequestURI(), u.EscapedPath(), u.RawQuery} {
+			if part != "/" {
+				addForms(part)
+			}
 		}
 		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
-			add(segment, minRedactedPart)
+			addForms(segment)
 		}
-		for _, values := range u.Query() {
-			for _, value := range values {
-				add(value, minRedactedPart)
-				add(url.QueryEscape(value), minRedactedPart)
-			}
+		for pair := range strings.SplitSeq(u.RawQuery, "&") {
+			_, value, _ := strings.Cut(pair, "=")
+			addForms(value)
 		}
 	}
 	if len(secrets) == 0 {
 		return func(text string) string { return text }
 	}
-	// The replacer tries its pairs in order at each position, so a longer
-	// secret goes first and leaves no part of itself behind.
+	// Longer secrets go first, so none leaves a part of itself behind.
 	slices.SortFunc(secrets, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
-	pairs := make([]string, 0, 2*len(secrets))
-	for _, s := range secrets {
-		pairs = append(pairs, s, redactedText)
+	byFirst := make(map[byte][]string)
+	for _, secret := range secrets {
+		byFirst[secret[0]] = append(byFirst[secret[0]], secret)
 	}
-	return strings.NewReplacer(pairs...).Replace
+	return func(text string) string {
+		var b strings.Builder
+		for i := 0; i < len(text); {
+			if n := matchSecret(text, i, byFirst[text[i]]); n > 0 {
+				b.WriteString(redactedText)
+				i += n
+				continue
+			}
+			b.WriteByte(text[i])
+			i++
+		}
+		return b.String()
+	}
+}
+
+// minFreeSecret is the length from which a secret is replaced wherever it
+// occurs, also inside a word.
+const minFreeSecret = 8
+
+// matchSecret returns the length of the first of secrets that text holds
+// at i, or 0. A secret shorter than minFreeSecret matches only where no
+// letter or digit adjoins it.
+func matchSecret(text string, i int, secrets []string) int {
+	for _, secret := range secrets {
+		end := i + len(secret)
+		if !strings.HasPrefix(text[i:], secret) {
+			continue
+		}
+		if len(secret) >= minFreeSecret || ((i == 0 || !isAlnum(text[i-1])) && (end == len(text) || !isAlnum(text[end]))) {
+			return len(secret)
+		}
+	}
+	return 0
+}
+
+func isAlnum(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
+}
+
+// wireForm returns value as an HTTP/1.1 header carries it, without the
+// spaces and tabs around it.
+func wireForm(value string) string {
+	return strings.Trim(value, " \t")
 }
 
 // redactedText replaces a secret in a text.

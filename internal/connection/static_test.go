@@ -144,31 +144,32 @@ func TestAdmitStaticConnection(t *testing.T) {
 	}
 }
 
-// The redactor removes the values, also as JSON or a URL escapes them, and
-// each part of the resource past its host that can hold a secret, and
+// The redactor removes each value and each part of the resource past its
+// host, of any length, in every form a server can echo it: as given, as
+// sent on the wire, decoded or escaped for a URL, and escaped in JSON. It
 // keeps the host.
 func TestStaticRedactor(t *testing.T) {
-	t.Run("EscapedParts", func(t *testing.T) {
-		t.Parallel()
-		cred := connection.StaticCredential{Resource: "https://docs.example.com/t/secret%2Bvalue/mcp?sig=alpha%2Bbeta1"}
-		got := cred.Redactor()("echo secret%2Bvalue and alpha%2Bbeta1, or secret+value and alpha+beta1")
-		for _, secret := range []string{"secret", "alpha"} {
-			assert.NotContains(t, got, secret)
-		}
-	})
 	t.Parallel()
 	cred := connection.StaticCredential{
-		Resource: "https://docs.example.com/t/0123456789abcdef/mcp?sig=qwertyuiop&v=1",
+		Resource: "https://docs.example.com/t/s%2Bv/mcp?sig=a%2Bb&k=x7q",
 		Token:    "tok-1&<x>",
-		Headers:  map[string]string{"x-api-key": "key-1"},
+		Headers:  map[string]string{"x-api-key": "  padded-key  "},
 	}
 	redact := cred.Redactor()
-	got := redact(`Post "https://docs.example.com/t/0123456789abcdef/mcp?sig=qwertyuiop&v=1": tok-1&<x>, key-1, ` +
-		`/t/0123456789abcdef/mcp, sig=qwertyuiop&v=1, 0123456789abcdef, qwertyuiop, version v=1, ` +
-		`{"error":"tok-1\u0026\u003cx\u003e"}, token=tok-1%26%3Cx%3E`)
-	for _, secret := range []string{"tok-1", "key-1", "0123456789abcdef", "qwertyuiop", "/t/"} {
-		assert.NotContains(t, got, secret)
+	for name, echo := range map[string]string{
+		"Token":          "tok-1&<x>",
+		"TokenJSON":      `tok-1\u0026\u003cx\u003e`,
+		"TokenURL":       "tok-1%26%3Cx%3E",
+		"HeaderWire":     "padded-key",
+		"ShortQuery":     "x7q",
+		"QueryEscaped":   "a%2Bb",
+		"QueryDecoded":   "a+b",
+		"SegmentEscaped": "s%2Bv",
+		"SegmentDecoded": "s+v",
+		"Path":           "/t/s%2Bv/mcp",
+	} {
+		got := redact("echo " + echo + ".")
+		assert.Equal(t, "echo [redacted].", got, name)
 	}
-	assert.Contains(t, got, "docs.example.com")
-	assert.Contains(t, got, "version", "a short part of the query is redacted only within the whole query")
+	assert.Equal(t, "https://docs.example.com[redacted]", redact("https://docs.example.com/t/s%2Bv/mcp?sig=a%2Bb&k=x7q"))
 }

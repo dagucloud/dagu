@@ -190,6 +190,8 @@ type serverOptions struct {
 	tools []*sdk.Tool
 	// endlessPages answers each tools/list with no tools and a next cursor.
 	endlessPages bool
+	// http2 lets the server speak HTTP/2 to a client that offers it.
+	http2 bool
 }
 
 func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
@@ -238,7 +240,9 @@ func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
 		}
 		mcp.ServeHTTP(w, r)
 	})
-	m.srv = httptest.NewTLSServer(m.mux)
+	m.srv = httptest.NewUnstartedServer(m.mux)
+	m.srv.EnableHTTP2 = opts.http2
+	m.srv.StartTLS()
 	t.Cleanup(m.srv.Close)
 	return m
 }

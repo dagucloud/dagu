@@ -41,14 +41,17 @@ type staticServer struct {
 
 type staticRequest struct {
 	uri, authorization, apiKey string
+	protoMajor                 int
 }
 
 func newStaticServer(t *testing.T, tools ...*sdk.Tool) *staticServer {
 	t.Helper()
-	s := &staticServer{mcpServer: newMCPServer(t, serverOptions{tools: tools})}
+	// The server speaks HTTP/2 to a client that offers it, so a request
+	// over HTTP/1.1 shows that the lister offers HTTP/1.1 alone.
+	s := &staticServer{mcpServer: newMCPServer(t, serverOptions{tools: tools, http2: true})}
 	s.mux.HandleFunc(staticPath, func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.requests = append(s.requests, staticRequest{uri: r.URL.RequestURI(), authorization: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key")})
+		s.requests = append(s.requests, staticRequest{uri: r.URL.RequestURI(), authorization: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key"), protoMajor: r.ProtoMajor})
 		status := s.status
 		s.mu.Unlock()
 		if status != 0 {
@@ -86,8 +89,9 @@ func assertNoSecret(t *testing.T, text string) {
 }
 
 // The listing sends the token and headers to the resource itself, with
-// its query, and removes the values and the resource past its host from
-// the tools.
+// its query, over HTTP/1.1, and removes the values and the resource past
+// its host from the tools, also where a schema echoes a value as a JSON
+// number, boolean, or null.
 func TestStaticListerLists(t *testing.T) {
 	t.Parallel()
 	srv := newStaticServer(t, &sdk.Tool{
@@ -96,9 +100,14 @@ func TestStaticListerLists(t *testing.T) {
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"q": map[string]any{"type": "string", "default": staticKey + "&" + staticQuery},
 			"n": map[string]any{"type": "integer", "default": 987654321012},
+			"b": map[string]any{"type": "boolean", "default": false},
+			"z": map[string]any{"default": nil},
 		}},
 	})
-	lister := toolcatalog.StaticLister{Credential: srv.credential(), Base: srv.srv.Client().Transport}
+	cred := srv.credential()
+	cred.Headers["x-flag"] = "false"
+	cred.Headers["x-none"] = "null"
+	lister := toolcatalog.StaticLister{Credential: cred, Base: srv.srv.Client().Transport}
 
 	tools, err := lister.ListTools(testCtx(t), srv.conn(), srv.url(""))
 	require.NoError(t, err)
@@ -106,6 +115,8 @@ func TestStaticListerLists(t *testing.T) {
 	echo := tools[slices.IndexFunc(tools, func(tool connection.Tool) bool { return tool.Name == "echo" })]
 	assertNoSecret(t, echo.Description)
 	assertNoSecret(t, string(echo.InputSchema))
+	assert.NotContains(t, string(echo.InputSchema), "false")
+	assert.NotContains(t, string(echo.InputSchema), "null")
 	assert.Contains(t, echo.Description, "Called with [redacted]")
 
 	requests := srv.seen()
@@ -114,12 +125,13 @@ func TestStaticListerLists(t *testing.T) {
 		assert.Equal(t, staticPath+"?"+staticQuery, r.uri)
 		assert.Equal(t, "Bearer "+staticToken, r.authorization)
 		assert.Equal(t, staticKey, r.apiKey)
+		assert.Equal(t, 1, r.protoMajor)
 	}
 	assert.Empty(t, srv.authorizations(), "no request reached another path")
 }
 
-// A listing whose credential a later change replaced returns no tools, so
-// a reader saves none.
+// A credential that a later change replaced is sent nowhere, and its
+// listing returns no tools, so a reader saves none.
 func TestStaticListerReplaced(t *testing.T) {
 	t.Parallel()
 	srv := newStaticServer(t)
@@ -130,12 +142,14 @@ func TestStaticListerReplaced(t *testing.T) {
 	}
 
 	tools, err := lister.ListTools(testCtx(t), srv.conn(), srv.url(""))
-	require.ErrorIs(t, err, replaced)
+	require.ErrorContains(t, err, replaced.Error())
 	assert.Empty(t, tools)
+	assert.Empty(t, srv.seen())
 }
 
 // A 401 fails with ErrCredentialRejected, and the error holds no secret.
-// No request carries other values, since nothing refreshes them.
+// Nothing more is sent after it, so the SDK's fallback from discovery to
+// initialize sends no second request with the credential.
 func TestStaticListerRejected(t *testing.T) {
 	t.Parallel()
 	srv := newStaticServer(t)
@@ -145,9 +159,7 @@ func TestStaticListerRejected(t *testing.T) {
 	_, err := lister.ListTools(testCtx(t), srv.conn(), srv.url(""))
 	require.ErrorIs(t, err, toolcatalog.ErrCredentialRejected)
 	assertNoSecret(t, err.Error())
-	for _, r := range srv.seen() {
-		assert.Equal(t, "Bearer "+staticToken, r.authorization)
-	}
+	assert.Len(t, srv.seen(), 1)
 }
 
 // A redirect is not followed, even to the same host, so its target
@@ -188,12 +200,12 @@ func TestMCPListerStatic(t *testing.T) {
 	assert.Len(t, srv.seen(), before)
 }
 
-// staticSource hands out one stored credential.
+// staticSource lends one stored credential.
 type staticSource struct {
 	fakeSource
 	stored connection.StaticCredential
 }
 
-func (s *staticSource) StaticCredential(context.Context, *connection.Connection) (connection.StaticCredential, error) {
-	return s.stored, nil
+func (s *staticSource) WithStaticCredential(_ context.Context, _ *connection.Connection, fn func(connection.StaticCredential, func() error) error) error {
+	return fn(s.stored, func() error { return nil })
 }

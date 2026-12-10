@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,10 +19,14 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
 )
 
-// StaticSource hands out the stored values of a static mcp connection.
-// *broker.Broker is one.
+// StaticSource lends the stored values of a static mcp connection to a
+// listing. *broker.Broker is one.
 type StaticSource interface {
-	StaticCredential(ctx context.Context, conn *connection.Connection) (connection.StaticCredential, error)
+	// WithStaticCredential runs fn with conn's stored values while it holds
+	// the connection's lock, which every credential write takes, so no
+	// write runs while fn sends them. held fails once the lock may have
+	// passed to another holder.
+	WithStaticCredential(ctx context.Context, conn *connection.Connection, fn func(cred connection.StaticCredential, held func() error) error) error
 }
 
 // ErrCredentialRejected reports that the server answered 401 to a request
@@ -32,56 +37,53 @@ var _ Lister = StaticLister{}
 
 // StaticLister lists the tools of a static mcp connection with one
 // credential, whatever is stored, as a create, a rotation, or a Test does.
-// It sends the values only to the credential's resource itself, follows no
-// redirect, and removes the values and the resource past its host from
-// every tool and error before returning them.
+// It sends the values only to the credential's resource itself, over
+// HTTP/1.1, follows no redirect, sends nothing after a 401, and removes
+// the values and the resource past its host from every tool and error
+// before returning them.
 type StaticLister struct {
 	Credential connection.StaticCredential
-	// Base sends the requests, or http.DefaultTransport when nil.
+	// Base sends the requests, or http.DefaultTransport when nil. It must
+	// be an *http.Transport.
 	Base http.RoundTripper
-	// Current, when set, reports after the listing whether Credential is
-	// still the stored one. Its error fails the listing, so a reader that
-	// saves what the listing returns never saves the tools of a credential
-	// that a later change replaced.
+	// Current, when set, reports whether Credential may still be sent. It
+	// runs before each request and after the listing, and its error ends
+	// the listing, so nothing is sent with a credential that a later change
+	// replaced, and a reader saves no tools of one.
 	Current func(context.Context) error
 }
 
 // ListTools lists the tools at the credential's resource; endpoint, which
 // shows only the resource's origin, is not dialed. A 401 fails with
-// ErrCredentialRejected, and nothing retries it. A Probe of the reader
-// holds the catalog's lock while it lists and saves, so Current runs
-// under that lock too.
+// ErrCredentialRejected.
 func (l StaticLister) ListTools(ctx context.Context, _ *connection.Connection, _ string) ([]connection.Tool, error) {
-	tools, err := listStatic(ctx, l.Credential, l.Base)
-	if err == nil && l.Current != nil {
-		err = l.Current(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return tools, nil
+	return listStatic(ctx, l.Credential, l.Base, l.Current)
 }
 
-// listStatic lists with conn's stored values, which the source hands out
-// only while conn is connected.
+// listStatic lists with conn's stored values, which the source lends only
+// while conn is connected and no credential write runs.
 func (l *MCPLister) listStatic(ctx context.Context, conn *connection.Connection) ([]connection.Tool, error) {
 	static, ok := l.source.(StaticSource)
 	if !ok {
 		return nil, fmt.Errorf("connection %q: this process cannot list a static mcp connection", conn.Name)
 	}
-	cred, err := static.StaticCredential(ctx, conn)
+	var tools []connection.Tool
+	err := static.WithStaticCredential(ctx, conn, func(cred connection.StaticCredential, held func() error) error {
+		var err error
+		tools, err = listStatic(ctx, cred, l.base, func(context.Context) error { return held() })
+		return err
+	})
+	return tools, err
+}
+
+func listStatic(ctx context.Context, cred connection.StaticCredential, base http.RoundTripper, current func(context.Context) error) ([]connection.Tool, error) {
+	h1, err := http1Only(base)
 	if err != nil {
 		return nil, err
 	}
-	return listStatic(ctx, cred, l.base)
-}
-
-func listStatic(ctx context.Context, cred connection.StaticCredential, base http.RoundTripper) ([]connection.Tool, error) {
-	if base == nil {
-		base = http.DefaultTransport
-	}
+	defer h1.CloseIdleConnections()
 	redact := cred.Redactor()
-	t := &staticTransport{cred: &cred, base: base, redact: redact}
+	t := &staticTransport{cred: &cred, base: h1, redact: redact, current: current}
 	transport := &sdk.StreamableClientTransport{
 		Endpoint: cred.Resource,
 		HTTPClient: &http.Client{
@@ -98,29 +100,55 @@ func listStatic(ctx context.Context, cred connection.StaticCredential, base http
 	}
 	defer func() { _ = session.Close() }()
 	tools, err := listSession(ctx, session, func(tool *connection.Tool) { redactTool(tool, redact) })
+	if err == nil && current != nil {
+		err = current(ctx)
+	}
 	if err != nil {
 		return nil, t.explain(err)
 	}
 	return tools, nil
 }
 
+// http1Only returns a copy of base, or of http.DefaultTransport when base
+// is nil, that speaks HTTP/1.1 alone. With verbose HTTP/2 logging on, Go's
+// HTTP/2 client logs each header value and the path and query of every
+// request, which would print the credential; HTTP/1.1 logs none.
+func http1Only(base http.RoundTripper) (*http.Transport, error) {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	t, ok := base.(*http.Transport)
+	if !ok {
+		return nil, fmt.Errorf("a static mcp listing needs an *http.Transport, not %T", base)
+	}
+	t = t.Clone()
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	// A TLS config that offers h2 itself would still agree on HTTP/2.
+	if t.TLSClientConfig != nil {
+		t.TLSClientConfig = t.TLSClientConfig.Clone()
+		t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
+	return t, nil
+}
+
 // staticTransport adds a static connection's values to the requests of one
 // listing, each of which goes to the connection's resource.
 type staticTransport struct {
-	cred     *connection.StaticCredential
-	base     http.RoundTripper
-	redact   func(string) string
+	cred    *connection.StaticCredential
+	base    http.RoundTripper
+	redact  func(string) string
+	current func(context.Context) error
+	// rejected is set by a 401, after which nothing more is sent.
 	rejected atomic.Bool
 }
 
 func (t *staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// The session sends every request to its endpoint, so no other URL
-	// receives the values, whatever a server answers.
-	if req.URL.String() != t.cred.Resource {
+	if err := t.mayDispatch(req); err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()
 		}
-		return nil, errors.New("refused to send the connection's credential to a URL other than its MCP server's")
+		return nil, err
 	}
 	req = req.Clone(req.Context())
 	t.cred.SetHeaders(req.Header)
@@ -131,6 +159,22 @@ func (t *staticTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		t.rejected.Store(true)
 	}
 	return resp, err
+}
+
+// mayDispatch reports why req may not carry the values: it goes to another
+// URL than the resource, which the session never does, whatever a server
+// answers; a request of the listing already got a 401; or the credential
+// is no longer current.
+func (t *staticTransport) mayDispatch(req *http.Request) error {
+	switch {
+	case req.URL.String() != t.cred.Resource:
+		return errors.New("refused to send the connection's credential to a URL other than its MCP server's")
+	case t.rejected.Load():
+		return errors.New("the server rejected the credential, so nothing more is sent with it")
+	case t.current != nil:
+		return t.current(req.Context())
+	}
+	return nil
 }
 
 // explain returns err without the credential's secrets, as an
@@ -144,7 +188,7 @@ func (t *staticTransport) explain(err error) error {
 }
 
 // redactTool removes what redact replaces from every text of tool,
-// including each string, number, and key of its schema and annotations.
+// including each key and value of its schema and annotations.
 func redactTool(tool *connection.Tool, redact func(string) string) {
 	tool.Name = redact(tool.Name)
 	tool.Description = redact(tool.Description)
@@ -152,7 +196,7 @@ func redactTool(tool *connection.Tool, redact func(string) string) {
 	tool.Annotations = redactJSON(tool.Annotations, redact)
 }
 
-// redactJSON applies redact to each string, number, and key of raw. A value is
+// redactJSON applies redact to each key and value of raw. A value is
 // redacted decoded, so an escape in the JSON text cannot hide a secret.
 func redactJSON(raw json.RawMessage, redact func(string) string) json.RawMessage {
 	if len(raw) == 0 {
@@ -176,12 +220,11 @@ func redactValue(v any, redact func(string) string) any {
 	case string:
 		return redact(v)
 	case json.Number:
-		// A numeric value can be a credential too; one that matches turns
-		// into the redacted text.
-		if redacted := redact(v.String()); redacted != v.String() {
-			return redacted
-		}
-		return v
+		return redactLiteral(v.String(), v, redact)
+	case bool:
+		return redactLiteral(strconv.FormatBool(v), v, redact)
+	case nil:
+		return redactLiteral("null", v, redact)
 	case []any:
 		for i := range v {
 			v[i] = redactValue(v[i], redact)
@@ -196,4 +239,13 @@ func redactValue(v any, redact func(string) string) any {
 	default:
 		return v
 	}
+}
+
+// redactLiteral returns v, a number, boolean, or null whose JSON text is
+// text, or the redacted text in its place when text is a secret.
+func redactLiteral(text string, v any, redact func(string) string) any {
+	if redacted := redact(text); redacted != text {
+		return redacted
+	}
+	return v
 }
