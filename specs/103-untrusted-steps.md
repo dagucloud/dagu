@@ -11,9 +11,9 @@ on a worker, and so does the model key of a DAG of `type: agent`. For a step of 
 runs in the process of its parent, the coordinator checks that the attempt has no final status, but
 not the status of the step.
 
-Dagu has the step key `untrusted`, the configuration block `untrusted`, and the runtime path of an
+Dagu has the step key `untrusted`, the configuration block `sandbox`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
-to that user. On another system, an untrusted step runs only with `untrusted.isolation: off`.
+to that user. On another system, an untrusted step runs only with `sandbox.mode: off`.
 
 Dagu applies the [default of the key](#default-of-the-key) in a DAG with an agent node, in
 `dagu validate` and in a run. Dagu runs an `agent.run` step of the provider `claude` ([Spec
@@ -34,7 +34,7 @@ This spec defines:
 - the step key `secrets`, step scope, and how a worker resolves a registry secret for one step
 - the step key `untrusted` and its default
 - the rules for an untrusted step, and its isolation as the restricted user
-- the configuration block `untrusted`
+- the configuration block `sandbox`
 - the protections that keep an untrusted step from reaching a later trusted step through `HOME`,
   `XDG_` folders or git
 
@@ -84,7 +84,7 @@ step of a sub-DAG does not count for the parent. A DAG of `type: agent` (Spec 03
 feature.
 
 **Restricted user.** The Unix user and group that run an untrusted step. The configuration keys
-`untrusted.uid` and `untrusted.gid` set them.
+`sandbox.uid` and `sandbox.gid` set them, with `sandbox.mode: user`.
 
 **Worker user.** The user of the Dagu process that runs the step.
 
@@ -335,9 +335,9 @@ the work directory in them.
 
 ### Isolation
 
-A process whose configuration sets `untrusted.uid` and `untrusted.gid` runs every untrusted step
-with isolation. An agent worker always has isolation. A process with neither these keys nor
-`untrusted.isolation: off` fails every untrusted step. See [Without isolation](#without-isolation).
+A process whose configuration sets `sandbox.mode: user` runs every untrusted step with isolation.
+An agent worker always has isolation. A process without `sandbox.mode` fails every untrusted step.
+See [Without isolation](#without-isolation).
 
 The life of an untrusted step with isolation:
 
@@ -515,25 +515,25 @@ only the runs on that work directory, through the file of rule 3.
 
 ### The restricted user
 
-The configuration keys `untrusted.uid` and `untrusted.gid` set the restricted user. The key
-`untrusted.isolation` turns isolation off.
+The configuration block `sandbox` sets how an untrusted step runs. The key `sandbox.mode` names
+the sandbox. With `user`, the keys `sandbox.uid` and `sandbox.gid` set the restricted user.
 
 ```yaml
-untrusted:
+sandbox:
+  mode: user
   uid: 10001
   gid: 10001
 ```
 
 | Key | Type | Rule |
 | --- | --- | --- |
-| `untrusted.isolation` | `on` or `off` | Default `on`. With `on`, an untrusted step needs `untrusted.uid` and `untrusted.gid`. With `off`, it runs without isolation. `off` with `untrusted.uid` or `untrusted.gid` is an error. |
-| `untrusted.uid` | integer | Required with `untrusted.gid`. From 1 to 4294967294. Not the user ID of the process. |
-| `untrusted.gid` | integer | Required with `untrusted.uid`. From 1 to 4294967294. Not the group ID of the process. |
+| `sandbox.mode` | `user` or `off` | No default. With `user`, an untrusted step runs as the restricted user and needs `sandbox.uid` and `sandbox.gid`. With `off`, it runs without isolation. Without a mode, an untrusted step fails. |
+| `sandbox.uid` | integer | Required with `mode: user`, and set only with it. From 1 to 4294967294. Not the user ID of the process. |
+| `sandbox.gid` | integer | Required with `mode: user`, and set only with it. From 1 to 4294967294. Not the group ID of the process. |
 
-A value out of range, one key without the other, a value of the wrong type, or
-`untrusted.isolation: off` with a restricted user stops Dagu at start. The error names the key, the
-expected range and the value. The user needs no entry in `/etc/passwd`. Only untrusted steps use
-this user ID.
+A value out of range, a value of the wrong type, `mode: user` without both IDs, or an ID with
+`mode: off` or without a mode stops Dagu at start. The error names the key, the expected range and
+the value. The user needs no entry in `/etc/passwd`. Only untrusted steps use this user ID.
 
 Each process that runs untrusted steps MUST have its own restricted user. Two processes may share a
 restricted user only when each has its own PID namespace, with its own `/proc`, and neither sees the
@@ -542,42 +542,42 @@ rule. The rule [one at a time](#isolation) holds within one process only. Two pr
 a restricted user and break this rule could kill each other's untrusted step at its end, and an
 untrusted step of one could reach the work directory of the other.
 
-The block `untrusted` is read from the configuration file only. If the variable `DAGU_UNTRUSTED`
+The block `sandbox` is read from the configuration file only. If the variable `DAGU_SANDBOX`
 exists in the environment, Dagu stops at start. The error names the variable and the key, and never
 shows the value:
 
 ```text
-config: the environment variable DAGU_UNTRUSTED is not read: set the block untrusted in the configuration file
+config: the environment variable DAGU_SANDBOX is not read: set the block sandbox in the configuration file
 ```
 
 `dagu config` prints the three values.
 
 ### Without isolation
 
-Isolation fails closed. Without `untrusted.uid` and `untrusted.gid`, Dagu does not run an untrusted
-step as the worker user, because the agent controls the code of the step. The step fails before it
-starts, with the reason `isolation_required`, and the message names the keys:
+Isolation fails closed. Without `sandbox.mode`, Dagu does not run an untrusted step as the worker
+user, because the agent controls the code of the step. The step fails before it starts, with the
+reason `sandbox_required`, and the message names the keys to set:
 
 ```text
-untrusted step "verify": isolation_required: the configuration sets no untrusted.uid and no untrusted.gid, and untrusted.isolation is on: set untrusted.uid and untrusted.gid, or set untrusted.isolation to off for development
+untrusted step "verify": sandbox_required: this step needs a sandbox: run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one
 ```
 
 This failure is an error of the step, not a failure kind of an attempt. It applies to every
 untrusted step, including a step that is untrusted by default and an `agent.run` step.
 
-A process with `untrusted.isolation: off` runs an untrusted step as the worker user. The [rules in
-every process](#rules-in-every-process) still apply. At start, the process logs a warning that names
-the key `untrusted.isolation`. The step log has the line:
+With `off`, the step runs as the user that runs Dagu. Run the worker in a container with
+`mode: user` when a step has to be isolated. The [rules in every process](#rules-in-every-process)
+still apply. At start, the process logs a warning that names the key `sandbox.mode`. The step log
+has the line:
 
 ```text
-untrusted: isolation is off: the key untrusted.isolation is off
+sandbox: off (this step runs as the Dagu user)
 ```
 
-This is the mode for development on a host, and for the conformance tests that run without a
-restricted user. An agent worker does not start with `untrusted.isolation: off`:
+An agent worker does not start with `sandbox.mode: off`:
 
 ```text
---agent: key "untrusted.isolation" is "off", not "on": an agent worker always has isolation
+--agent: key "sandbox.mode" is "off", not "user": an agent worker always has isolation
 ```
 
 ### Protections for later trusted steps
@@ -637,10 +637,10 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 
 These cases stop a process at start with exit code 1:
 
-- an invalid `untrusted.uid`, `untrusted.gid` or `untrusted.isolation`, or `untrusted.isolation:
-  off` with a restricted user
-- the variable `DAGU_UNTRUSTED` in the environment
-- `untrusted.isolation: off` on an agent worker
+- an invalid `sandbox.mode`, `sandbox.uid` or `sandbox.gid`, `sandbox.mode: user` without both
+  IDs, or an ID with `sandbox.mode: off` or without a mode
+- the variable `DAGU_SANDBOX` in the environment
+- `sandbox.mode: off` on an agent worker
 
 These cases fail a step or a run:
 
@@ -649,7 +649,7 @@ These cases fail a step or a run:
 | A request for a registry secret from a step that does not list it, or after the step ends | `PermissionDenied`. The step fails. |
 | An untrusted step whose working directory is outside the work directory | The step fails. |
 | A failed action of [Isolation](#isolation), such as a change of owner | The step fails. The error names the action and the path. |
-| An untrusted step in a process with no restricted user and no `untrusted.isolation: off` | The step fails with the reason `isolation_required`. |
+| An untrusted step in a process without `sandbox.mode` | The step fails with the reason `sandbox_required`. |
 | A task of the restricted user alive 30 seconds after `SIGKILL`, or a changed or missing git entry | The step fails and the run stops. Every later step of a run with an untrusted step fails in the same process. |
 | A step of a run with an untrusted step whose work directory has the file `<work directory>.untrusted-handoff` | The step fails and the run stops, in any process. |
 
@@ -672,8 +672,8 @@ Each item has a default. The default applies until the owner decides.
 ## Conformance
 
 Black-box tests go in `conformance/spec103_untrusted_steps/`. They cover an untrusted step without
-isolation and with `untrusted.isolation: off`, the errors of the block `untrusted`, and the errors of
-`dagu validate` for the key `untrusted`.
+a sandbox and with `sandbox.mode: off`, the errors of the block `sandbox`, and the errors of `dagu
+validate` for the key `untrusted`.
 
 A test that switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag.
 It skips on other hosts. Run these tests in a root container with the no-new-privileges flag.
