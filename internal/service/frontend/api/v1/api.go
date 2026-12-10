@@ -807,7 +807,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.config.Server.StrictValidation {
 			// The limit of a skills body applies before the validator reads it.
 			r.Use(closedBodyLimitMiddleware(swagger, mountedAPIPath))
-			r.Use(a.createValidatorMiddleware(swagger))
+			r.Use(strictValidatorMiddleware(swagger, mountedAPIPath))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
 		if a.projectAPIs != nil {
@@ -1034,7 +1034,26 @@ func (a *API) loadOpenAPISpec(ctx context.Context) (*openapi3.T, error) {
 	return &swagger, nil
 }
 
-func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
+// strictValidatorMiddleware is the strict request validation of
+// server.strict_validation. It leaves the routes of closedBodyMiddleware to
+// that middleware, which checks their bodies with errors that quote no
+// value: the stock validator's error can quote one, such as a number out
+// of range where a connection's key or token is expected.
+func strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath string) func(http.Handler) http.Handler {
+	validate := createValidatorMiddleware(swagger)
+	return func(next http.Handler) http.Handler {
+		validated := validate(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, closed := closedBodyLimit(r, mountedAPIPath); closed {
+				next.ServeHTTP(w, r)
+				return
+			}
+			validated.ServeHTTP(w, r)
+		})
+	}
+}
+
+func createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
 	return oapimiddleware.OapiRequestValidatorWithOptions(
 		swagger, &oapimiddleware.Options{
 			SilenceServersWarning: true,

@@ -128,3 +128,37 @@ func TestClosedBodyMiddleware(t *testing.T) {
 	}
 	assert.Equal(t, []string{"", ""}, reached)
 }
+
+// A connection write that sends a credential with the wrong JSON type, such
+// as a number out of range where a string is expected, is refused without
+// the value in the answer: by the body check of the connection routes, and
+// by the strict request validation, which leaves those routes to it.
+func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
+	t.Parallel()
+	base, err := loadBaseOpenAPISpec()
+	require.NoError(t, err)
+	swagger := *base
+	swagger.Servers = openapi3.Servers{&openapi3.Server{URL: "/api/v1"}}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	const value = "123456789123456789"
+	number := value + "e400"
+	for name, handler := range map[string]http.Handler{
+		"ClosedBody": closedBodyMiddleware(&swagger, "/api/v1")(next),
+		"Strict":     strictValidatorMiddleware(&swagger, "/api/v1")(closedBodyMiddleware(&swagger, "/api/v1")(next)),
+	} {
+		for _, req := range []struct{ method, path, body string }{
+			{http.MethodPost, "/api/v1/connections", `{"name":"docs","grant":"static","resource":"https://docs.example.com/mcp","token":` + number + `}`},
+			{http.MethodPost, "/api/v1/connections", `{"name":"docs","grant":"static","resource":"https://docs.example.com/mcp","headers":{"x-api-key":` + number + `}}`},
+			{http.MethodPatch, "/api/v1/connections/docs", `{"token":` + number + `}`},
+			{http.MethodPost, "/api/v1/connections", `{"name":"main","provider":"model","preset":"anthropic","key":` + number + `}`},
+			{http.MethodPatch, "/api/v1/connections/main", `{"key":` + number + `}`},
+		} {
+			r := httptest.NewRequest(req.method, req.path, strings.NewReader(req.body))
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", name, req.body)
+			assert.NotContains(t, w.Body.String(), value, "%s: %s", name, req.body)
+		}
+	}
+}
