@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 	"github.com/stretchr/testify/assert"
@@ -104,35 +105,55 @@ func TestTheModelChoosesAnOptionByName(t *testing.T) {
 	})
 }
 
-// An option that acts without answering in time is pressed once: the step
-// reads what the box shows rather than pressing it again.
+// An option that acts without answering in time is pressed once. The step
+// reads what the box shows, and when the box does not show the option yet,
+// the press may still take effect, so the option is chosen no second way
+// and no other model starts the task again.
 func TestAnOptionThatMayHaveActedIsPressedOnce(t *testing.T) {
 	t.Parallel()
 
-	synctest.Test(t, func(t *testing.T) {
-		run := choiceRun(t, true)
-		pressed := 0
-		run.elements.failPattern("現金", errors.New("invoke: no answer within 5s; the application may still be handling it"))
-		run.elements.onRefuse = func(e desktop.Element, _ desktop.Pattern, _ error) {
-			pressed++
-			run.elements.mu.Lock()
-			defer run.elements.mu.Unlock()
-			for i := range run.elements.elements {
-				if run.elements.elements[i].ID == "methodBox" {
-					run.elements.elements[i].Value = e.Name
+	for _, tc := range []struct {
+		name  string
+		shows bool
+	}{
+		{"the box shows the option", true},
+		{"the box does not show it yet", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run := choiceRun(t, true)
+				run.llm = &ir.LLMConfig{Models: []ir.ModelEntry{
+					{Provider: "anthropic", Name: "first"},
+					{Provider: "openai", Name: "second"},
+				}}
+				pressed := 0
+				run.elements.failPattern("現金", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+				run.elements.onRefuse = func(e desktop.Element, _ desktop.Pattern, _ error) {
+					pressed++
+					if tc.shows {
+						run.elements.setValue("methodBox", e.Name)
+					}
 				}
-			}
-		}
-		session := &scriptedSession{turns: []*computeruse.Turn{
-			actions(computeruse.Action{CallID: "c", Kind: computeruse.KindChoose, ElementID: "e3", Text: "現金"}),
-			done("Chosen"),
-		}}
-		run.sessions = []*scriptedSession{session}
-		require.NoError(t, run.execute(`{"idle": "0", "cache": false, "do": [{"act": "支払方法を現金にする"}]}`, nil).err)
-		assert.False(t, session.observations[1].Results[0].Failed(), session.observations[1].Results[0].Error)
-		assert.Equal(t, 1, pressed)
-		assert.NotContains(t, run.backend.inputs(), "type 現金", "the option is not chosen a second way")
-	})
+				first := &scriptedSession{turns: []*computeruse.Turn{
+					actions(computeruse.Action{CallID: "c", Kind: computeruse.KindChoose, ElementID: "e3", Text: "現金"}),
+				}}
+				run.sessions = []*scriptedSession{first, {turns: []*computeruse.Turn{done("should not run")}}}
+				failed := run.execute(`{"idle": "0", "cache": false, "do": [{"act": "支払方法を現金にする"}]}`, nil)
+				require.ErrorContains(t, failed.err, "no scripted turn left", "the first model keeps the task")
+				assert.Equal(t, 1, pressed)
+				assert.Empty(t, run.backend.inputs(), "the option is not typed or stepped to as well")
+				require.Len(t, first.observations, 2)
+				result := first.observations[1].Results[0]
+				if tc.shows {
+					assert.False(t, result.Failed(), result.Error)
+					return
+				}
+				assert.Contains(t, result.Error, `option "現金" was pressed, but the application did not confirm it, so it may still take effect. Repeat that action only if the screen shows it did not happen.`)
+			})
+		})
+	}
 }
 
 // A box that does not open to its options takes the option by typing, never

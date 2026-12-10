@@ -838,9 +838,12 @@ func (r *run) replayByElement(ctx context.Context, index, position, total int, t
 				return fmt.Sprintf("%s at turn %d of %d: %s", rec.Element.describe(), position+1, total, why), nil
 			}
 			if action.Kind == computeruse.KindChoose {
-				reason, err := r.choose(ctx, index, els, found, r.substitute(action.Text))
+				reason, unsure, err := r.choose(ctx, index, els, found, r.substitute(action.Text))
 				if err != nil {
 					return "", err
+				}
+				if unsure {
+					outcome.unsure = &rec
 				}
 				if reason != "" {
 					return fmt.Sprintf("%s at turn %d of %d: %s", rec.Element.describe(), position+1, total, reason), nil

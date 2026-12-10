@@ -899,12 +899,14 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 		return result, nil
 	}
 	option := l.r.substitute(action.Text)
-	reason, err := l.r.choose(ctx, l.index, els, e, option)
+	reason, unsure, err := l.r.choose(ctx, l.index, els, e, option)
 	switch {
 	case err != nil:
 		result.Error = l.r.masker.MaskString(err.Error())
 		return result, nil
 	case reason != "":
+		// An option that may have acted touched the desktop.
+		l.touched = l.touched || unsure
 		result.Error = reason
 		return result, nil
 	}
