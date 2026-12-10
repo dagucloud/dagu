@@ -121,6 +121,19 @@ jobs:
         with:
           subject-checksums: dist/checksums.txt
 
+      # One SBOM per archive, published next to it as <archive>.spdx.json.
+      # The release is already public, so a failure here must not skip the
+      # jobs that need this one.
+      - name: Publish SBOMs
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.DAGU_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          scripts/ci/install-trivy.sh
+          PATH="${RUNNER_TEMP}/trivy:${PATH}" scripts/ci/release-sboms.sh dist
+          gh release upload "${GITHUB_REF_NAME}" dist/*.spdx.json
+
   # The packslip is this release's signed inventory: every archive's digest and
   # the executable inside it, plus the completions and the dagu skill that match
   # this version, signed with this workflow's identity rather than a key. It
