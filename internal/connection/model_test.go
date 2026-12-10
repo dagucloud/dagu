@@ -262,6 +262,9 @@ func TestAdmitOnWorker(t *testing.T) {
 		// A resolver maps these Unicode spellings to localhost.
 		{origin: "http://localhost\u3002:11434", local: true},
 		{origin: "http://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:11434", local: true},
+		// A zone does not change which host an address names.
+		{origin: "http://[::%25eth0]:11434", local: true},
+		{origin: "http://[::1%25lo]:11434", local: true},
 	}
 	for _, tt := range tests {
 		conn := &connection.Connection{Name: "local", Provider: connection.ProviderModel, Model: &connection.ModelSettings{

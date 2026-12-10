@@ -301,7 +301,9 @@ func dialsLocalHost(host string) bool {
 	if err != nil {
 		return false
 	}
-	addr = addr.Unmap()
+	// A zone does not change which host an address names, but the
+	// comparison of IsUnspecified counts it.
+	addr = addr.Unmap().WithZone("")
 	return addr.IsLoopback() || addr.IsUnspecified()
 }
 

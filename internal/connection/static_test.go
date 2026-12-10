@@ -22,15 +22,17 @@ func TestCanonicalStaticResource(t *testing.T) {
 		"https://docs.example.com:8443/mcp?key=s3cret":  "https://docs.example.com:8443/mcp?key=s3cret",
 		"https://[::1]:9000/mcp":                        "https://[::1]:9000/mcp",
 		"https://docs.example.com/t/0123456789abcdef/x": "https://docs.example.com/t/0123456789abcdef/x",
-		"https://[fe80::1%25en0]:9000/mcp":              "https://[fe80::1%25en0]:9000/mcp",
 	} {
 		got, err := connection.CanonicalStaticResource(raw)
 		require.NoError(t, err, raw)
 		assert.Equal(t, want, got, raw)
 	}
-	// The origin keeps an IPv6 zone escaped, so the record of a scoped
-	// address is valid.
-	assert.Equal(t, "https://[fe80::1%25en0]:9000", connection.ResourceOrigin("https://[fe80::1%25en0]:9000/mcp"))
+	// A zone names an interface of one machine, so no resource has one.
+	for _, raw := range []string{"https://[fe80::1%25en0]/mcp", "https://[fe80::1%25LAN0]:9000/mcp", "https://[::%25eth0]/mcp"} {
+		_, err := connection.CanonicalStaticResource(raw)
+		require.ErrorIs(t, err, connection.ErrInvalid, raw)
+		assert.ErrorContains(t, err, "an IPv6 zone is not supported", raw)
+	}
 	// Each error names the host at most, never the path or query.
 	for _, raw := range []string{
 		"http://docs.example.com/mcp-s3cret",
@@ -114,9 +116,6 @@ func TestStaticConnectionValidate(t *testing.T) {
 		}
 	}
 	require.NoError(t, valid().Validate())
-	scoped := valid()
-	scoped.Resource = "https://[fe80::1%25en0]:9000"
-	require.NoError(t, scoped.Validate())
 	for name, change := range map[string]func(*connection.Connection){
 		"App": func(c *connection.Connection) { c.App = "app" },
 		"Services": func(c *connection.Connection) {
@@ -125,6 +124,7 @@ func TestStaticConnectionValidate(t *testing.T) {
 		"BoundHosts":       func(c *connection.Connection) { c.BoundHosts = []string{"docs.example.com"} },
 		"AllowTokenExport": func(c *connection.Connection) { c.AllowTokenExport = true },
 		"ResourcePath":     func(c *connection.Connection) { c.Resource = "https://docs.example.com/mcp" },
+		"ResourceZone":     func(c *connection.Connection) { c.Resource = "https://[fe80::1%25en0]" },
 		"ResourceHTTP":     func(c *connection.Connection) { c.Resource = "http://docs.example.com" },
 		"NoResource":       func(c *connection.Connection) { c.Resource = "" },
 		"OtherProvider":    func(c *connection.Connection) { c.Provider = connection.ProviderOAuth2 },
@@ -151,6 +151,8 @@ func TestAdmitStaticConnection(t *testing.T) {
 		"https://localhost:8443", "https://127.0.0.1", "https://[::1]:9000", "https://mcp.localhost",
 		// A resolver maps these Unicode spellings to localhost.
 		"https://localhost\u3002", "https://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:8443",
+		// A zone does not change which host an address names.
+		"https://[::%25eth0]", "https://[::1%25lo]:9000",
 	} {
 		local := *conn
 		local.Resource = resource

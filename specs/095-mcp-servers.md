@@ -10,7 +10,8 @@ Implemented so far:
 - The grant `static` of an `mcp` connection
   ([Static Credentials](#static-credentials)): `resource`, `token`, and
   `headers`, no `app`, and `allow_token_export` always off, with the rules
-  on the URL, the header names, and the values. The values and the full
+  on the URL, the header names, and the values. A URL with an IPv6 zone,
+  or with a malformed percent escape in its query, is refused. The values and the full
   `resource` are kept encrypted together in the connection's token
   state; the record keeps the URL's origin.
 - `POST /connections` with `grant: static`, and `PATCH
@@ -118,7 +119,7 @@ fixed headers.
 
 | Field | Values and rules |
 | --- | --- |
-| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information and no fragment |
+| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information, no fragment, and no IPv6 zone, since a zone names an interface of one machine |
 | `token` | Optional. Sent as `authorization: Bearer <token>` |
 | `headers` | Optional. A map from a header name to a write-only value. At most 16 entries |
 

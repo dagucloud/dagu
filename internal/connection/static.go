@@ -80,14 +80,9 @@ func (c *StaticCredential) HeaderNames() []string {
 
 // ResourceOrigin returns the scheme and host of a static connection's
 // resource, all that its record, a response, or an audit entry shows of
-// it, or "" when the resource does not parse. The URL type serializes it,
-// so an IPv6 zone keeps its escaped delimiter.
+// it, or "" when the resource does not parse.
 func ResourceOrigin(resource string) string {
-	u, err := url.Parse(resource)
-	if err != nil {
-		return ""
-	}
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+	return urlOrigin(resource)
 }
 
 // CanonicalStaticResource returns the URL of a static connection's MCP
@@ -95,7 +90,8 @@ func ResourceOrigin(resource string) string {
 // scheme and host in lower case, without the default port or a path of
 // only "/". Unlike an OAuth connection's, its query may hold a secret,
 // since it is stored encrypted. It fails with ErrInvalid for a URL that is
-// not HTTPS or has user information or a fragment, naming its host only.
+// not HTTPS, has user information, a fragment, an IPv6 zone, or a malformed
+// escape in its query, naming its host at most.
 func CanonicalStaticResource(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	u, err := url.Parse(raw)
@@ -108,6 +104,10 @@ func CanonicalStaticResource(raw string) (string, error) {
 		return "", invalidf("resource of host %s must not have user information", u.Host)
 	case u.Fragment != "" || strings.Contains(raw, "#"):
 		return "", invalidf("resource of host %s must not have a fragment", u.Host)
+	case strings.Contains(u.Hostname(), "%"):
+		// A zone names an interface of one machine, which a credential
+		// stored on a server and used from workers cannot rely on.
+		return "", invalidf("resource: an IPv6 zone is not supported")
 	case !validEscapes(u.RawQuery):
 		// The query can hold a secret, so the error names none of it.
 		return "", invalidf("resource of host %s has a malformed percent escape in its query", u.Host)
@@ -195,7 +195,7 @@ func (c *Connection) validateStatic() error {
 	if err != nil {
 		return err
 	}
-	if origin := ResourceOrigin(canonical); origin != c.Resource {
+	if origin := urlOrigin(canonical); origin != c.Resource {
 		return invalidf("the resource of a %s connection is the origin of its MCP server, %s", GrantStatic, origin)
 	}
 	return nil
