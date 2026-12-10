@@ -87,18 +87,15 @@ func parseSandboxConfig(raw any, processUIDs, processGIDs []int) (SandboxConfig,
 	}
 	rawUID, hasUID := block["uid"]
 	rawGID, hasGID := block["gid"]
-	idKey := "sandbox.uid"
-	if !hasUID {
-		idKey = "sandbox.gid"
-	}
+	idKeys := sandboxIDKeys(hasUID, hasGID)
 	switch {
-	case mode == "" && (hasUID || hasGID):
-		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %q", "sandbox.mode", idKey)
+	case mode == "" && idKeys != "":
+		return SandboxConfig{}, fmt.Errorf("config: key %q is required with %s", "sandbox.mode", idKeys)
 	case mode == "":
 		return SandboxConfig{}, nil
-	case mode == SandboxModeOff && (hasUID || hasGID):
-		return SandboxConfig{}, fmt.Errorf("config: key %q is %q and the key %q is set: the mode off has no restricted user",
-			"sandbox.mode", SandboxModeOff, idKey)
+	case mode == SandboxModeOff && idKeys != "":
+		return SandboxConfig{}, fmt.Errorf("config: key %q is %q with %s: the mode off has no restricted user",
+			"sandbox.mode", SandboxModeOff, idKeys)
 	case mode == SandboxModeOff:
 		return SandboxConfig{Mode: SandboxModeOff}, nil
 	case !hasUID:
@@ -115,6 +112,20 @@ func parseSandboxConfig(raw any, processUIDs, processGIDs []int) (SandboxConfig,
 		return SandboxConfig{}, err
 	}
 	return SandboxConfig{Mode: SandboxModeUser, UID: uid, GID: gid}, nil
+}
+
+// sandboxIDKeys names the ID keys that the block sets, or returns "" when it
+// sets none.
+func sandboxIDKeys(hasUID, hasGID bool) string {
+	switch {
+	case hasUID && hasGID:
+		return `"sandbox.uid" and "sandbox.gid"`
+	case hasUID:
+		return `"sandbox.uid"`
+	case hasGID:
+		return `"sandbox.gid"`
+	}
+	return ""
 }
 
 // sandboxID checks one ID. It accepts an integer of the YAML file only: a

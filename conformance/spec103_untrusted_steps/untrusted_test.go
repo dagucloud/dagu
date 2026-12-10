@@ -102,9 +102,9 @@ func TestSandboxConfigErrorsStopTheProcess(t *testing.T) {
 		message []string
 	}{
 		{"sandbox_mode_bad_config.yaml", []string{`"sandbox.mode"`, `expected "user" or "off"`, `got "maybe"`}},
-		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off"`, `"sandbox.uid" is set`, "the mode off has no restricted user"}},
+		{"sandbox_off_with_uid_config.yaml", []string{`"sandbox.mode" is "off"`, `"sandbox.uid"`, `"sandbox.gid"`, "the mode off has no restricted user"}},
 		{"sandbox_uid_only_config.yaml", []string{`"sandbox.gid" is required when "sandbox.mode" is "user"`}},
-		{"sandbox_ids_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid"`}},
+		{"sandbox_ids_without_mode_config.yaml", []string{`"sandbox.mode" is required with "sandbox.uid" and "sandbox.gid"`}},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()

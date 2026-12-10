@@ -32,7 +32,7 @@ func withUntrusted() stepOption {
 	}
 }
 
-// untrustedPlan plans steps with the untrusted block cfg. The DAG of the run
+// untrustedPlan plans steps with the sandbox block cfg. The DAG of the run
 // context holds the steps, and workDir is both the work directory of the run
 // and the working directory of its steps.
 func untrustedPlan(t *testing.T, cfg config.SandboxConfig, workDir string, steps ...ir.Step) planHelper {

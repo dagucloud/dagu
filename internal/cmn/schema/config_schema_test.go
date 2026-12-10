@@ -202,6 +202,7 @@ func TestConfigSchemaSandbox(t *testing.T) {
 		"sandbox:\n  mode: maybe\n",
 		"sandbox:\n  mode: off\n  uid: 10001\n",
 		"sandbox:\n  mode: off\n  gid: 10001\n",
+		"sandbox:\n  mode: off\n  uid: 10001\n  gid: 10001\n",
 		"sandbox:\n  mode: user\n  uid: 10001\n  gid: 10001\n  groups: [1]\n",
 	} {
 		require.Error(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
