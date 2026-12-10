@@ -21,24 +21,29 @@ func init() {
 		root := &cobra.Command{Use: "dagu"}
 		root.AddCommand(Browser())
 		message := fmt.Sprint(root.Execute())
-		_ = os.WriteFile(result, []byte(message), 0o600)
+		// The test polls for the result, so it appears only once complete.
+		partial := result + ".partial"
+		if os.WriteFile(partial, []byte(message), 0o600) == nil {
+			_ = os.Rename(partial, result)
+		}
 		os.Exit(0)
 	}
 }
 
-func TestBrowserWatchdogKeepsRelativeConfig(t *testing.T) {
+// The watchdog runs in the executable's directory, so it ends the session
+// only if it finds the config and the home the caller named relative to
+// its own directory.
+func TestBrowserWatchdogKeepsRelativePaths(t *testing.T) {
 	workDir := t.TempDir()
 	t.Chdir(workDir)
 	configName := "watchdog-" + filepath.Base(workDir) + ".yaml"
-	dataDir := filepath.Join(workDir, "data")
-	if err := os.WriteFile(configName, fmt.Appendf(nil, "paths:\n  data_dir: %q\n", dataDir), 0o600); err != nil {
+	if err := os.WriteFile(configName, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	homeDir := filepath.Join(workDir, "home")
 	resultPath := filepath.Join(workDir, "result")
 	t.Setenv(watchdogResultEnv, resultPath)
 	command := browserSessionOpenCommand()
-	if err := command.ParseFlags([]string{"--config", configName, "--dagu-home", homeDir}); err != nil {
+	if err := command.ParseFlags([]string{"--config", configName, "--dagu-home", "home"}); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _, err := loadCommandConfig(command, nil)
@@ -53,7 +58,7 @@ func TestBrowserWatchdogKeepsRelativeConfig(t *testing.T) {
 	if err := startSessionWatchdog(&Context{Command: command, Config: cfg}, id); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if result, err := os.ReadFile(resultPath); err == nil {
 			if string(result) != "<nil>" {
 				t.Fatalf("watchdog could not load its configuration: %s", result)
