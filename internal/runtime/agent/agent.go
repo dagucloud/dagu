@@ -336,8 +336,8 @@ type Agent struct {
 	redirectRoot runtime.RedirectRoot
 	// runSecrets holds the registry secrets that a step fetches when it
 	// starts (Spec 103). statusSecrets are the values that the run resolved
-	// at its start. secretMasker covers them and the first maskedFetched
-	// values of runSecrets.
+	// or inherited at its start. secretMasker covers them and the first
+	// maskedFetched values of runSecrets.
 	runSecrets     *runctx.RunSecrets
 	statusSecrets  []string
 	maskedFetched  int
@@ -725,6 +725,9 @@ func workspaceNameFromDAG(dag *ir.DAG) string {
 
 // Run setups the runner and runs the DAG.
 func (a *Agent) Run(ctx context.Context) (runErr error) {
+	// The caller logs the error or stores it as the error of a parent step,
+	// so it is masked as the stored status is. Registered first, it runs last.
+	defer func() { runErr = a.maskRunError(runErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
@@ -816,6 +819,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
 	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
 	for label, value := range masks {
 		statusSecrets = append(statusSecrets, label+"="+value)
 	}
@@ -826,6 +830,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
 	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -1081,6 +1087,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	defer closeSubDAGRunSchedulerLog()
 
 	if replacedLogger {
+		ctx = logger.WithMasking(ctx, a.maskSecrets)
 		ctx = logger.WithValues(ctx, centralLogFields...)
 	}
 	if a.isSubDAGRun.Load() {
