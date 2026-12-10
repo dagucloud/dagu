@@ -50,11 +50,12 @@ Run each instance in its own terminal (or subshell): the `export` lines of one m
 
    The key is shown once. The role and workspace access are read on every request: the key needs permission
    to run `summarize` (operator is enough), and `CancelTask` also needs the run to belong to the same subject and permission to run the DAG.
-   Keep it in a file with mode 600 and pass it to A as `A2A_TOKEN`; never put it in a DAG, parameter or log.
+   Save it as `$R/a2a.key` with mode 600 and pass it to A as `A2A_TOKEN`; never put it in a DAG, parameter or log.
 
-4. Instance A. Go's HTTP client, which `a2a.send` uses, trusts the CA file named by `SSL_CERT_FILE` instead of
-   the system roots on Linux, so other HTTPS calls of A's runs lose the system roots; certificate verification
-   is never disabled. Check whether `HTTPS_PROXY` applies to `localhost` in your environment.
+4. Instance A. Go's HTTP client, which `a2a.send` uses, trusts the CA file named by `SSL_CERT_FILE`. On Linux
+   the system certificate directories still load; on macOS and Windows the file replaces the system roots for
+   A's process. Certificate verification is never disabled. Check whether `HTTPS_PROXY` applies to `localhost`
+   in your environment.
 
    ```sh
    mkdir -p $R/a/dags && cp delegate.yaml $R/a/dags/
@@ -108,8 +109,8 @@ task.
 - Tasks and message ID deduplication are bound to the retained run: once run retention removes the run, `GetTask`
   answers `TaskNotFoundError` and the same ID starts a new one.
   The same ID with different input is refused (`INVALID_PARAMS`).
-- Admission has a crash window: if the server dies between creating the run and recording the message ID, a
-  replay may start a second run.
+- Admission has a crash window: if the server dies after creating the run but before queueing it, the run never
+  starts, and a replay never enqueues it again (it answers the submitted task or `InternalError`).
 - `a2a.send` never retries itself. If its response is lost, the remote task may already run; resend with the same
   message ID (`retry_policy`) only against an agent that deduplicates, such as Dagu.
 
