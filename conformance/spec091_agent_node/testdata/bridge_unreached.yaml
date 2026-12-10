@@ -3,11 +3,13 @@ labels: [workspace=ops]
 steps:
   - id: review
     action: agent.run
+    stdout: review.out
+    stderr: review.err
     with:
       provider: claude
       connection: anthropic-main
       model: claude-sonnet-4-6
-      prompt: Report the bridge as failed.
+      prompt: unreached
       dags:
         - name: lookup
           params:
