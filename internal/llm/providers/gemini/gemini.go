@@ -547,7 +547,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage}
+				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
 				return
 			}
 		}
