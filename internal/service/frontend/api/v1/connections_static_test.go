@@ -111,7 +111,12 @@ func TestCreateStaticConnection(t *testing.T) {
 	_, err = f.createStatic(developer, &apigen.CreateConnectionRequest{Name: "other", Resource: new(srv.srv.URL + "/mcp")})
 	requireForbidden(t, err)
 
-	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
+	// A scoped IPv6 address keeps its zone in the stored origin.
+	scoped, err := f.createStatic(manager, &apigen.CreateConnectionRequest{Name: "scoped", Resource: new("https://[fe80::1%25en0]:9000/mcp")})
+	require.NoError(t, err)
+	assert.Equal(t, "[fe80::1%en0]:9000", valueOf(scoped.Host))
+
+	assert.Equal(t, []string{"connection_create", "connection_create"}, auditActions(f.audit))
 	assert.Contains(t, f.audit.entries[0].Details, `"host":"`+srv.host()+`"`)
 	assert.Contains(t, f.audit.entries[0].Details, `"header_names":["x-api-key"]`)
 	assertNoStaticSecret(t, mustJSON(t, []any{created, got, list}))
@@ -140,6 +145,7 @@ func TestStaticConnectionRefusals(t *testing.T) {
 		"HTTP":                  {Resource: new("http://" + srv.host() + testStaticPath), Headers: key},
 		"UserInformation":       {Resource: new("https://user:" + testStaticKey + "@" + srv.host() + "/mcp"), Headers: key},
 		"Fragment":              {Resource: new(srv.srv.URL + testStaticPath + "#frag"), Headers: key},
+		"MalformedEscape":       {Resource: new(srv.srv.URL + testStaticPath + "%4"), Headers: key},
 		"NoResource":            {Headers: key},
 		"Export":                {Resource: resource, Headers: key, AllowTokenExport: new(true)},
 		"BoundHosts":            {Resource: resource, Headers: key, BoundHosts: &[]string{"evil.example.com"}},

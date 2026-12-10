@@ -80,9 +80,14 @@ func (c *StaticCredential) HeaderNames() []string {
 
 // ResourceOrigin returns the scheme and host of a static connection's
 // resource, all that its record, a response, or an audit entry shows of
-// it, or "" when the resource does not parse.
+// it, or "" when the resource does not parse. The URL type serializes it,
+// so an IPv6 zone keeps its escaped delimiter.
 func ResourceOrigin(resource string) string {
-	return urlOrigin(resource)
+	u, err := url.Parse(resource)
+	if err != nil {
+		return ""
+	}
+	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
 }
 
 // CanonicalStaticResource returns the URL of a static connection's MCP
@@ -103,9 +108,31 @@ func CanonicalStaticResource(raw string) (string, error) {
 		return "", invalidf("resource of host %s must not have user information", u.Host)
 	case u.Fragment != "" || strings.Contains(raw, "#"):
 		return "", invalidf("resource of host %s must not have a fragment", u.Host)
+	case !validEscapes(u.RawQuery):
+		// The query can hold a secret, so the error names none of it.
+		return "", invalidf("resource of host %s has a malformed percent escape in its query", u.Host)
 	}
 	canonicalizeHTTPS(u)
 	return u.String(), nil
+}
+
+// validEscapes reports whether each "%" of s starts an escape of two hex
+// digits. url.Parse checks the escapes of a path but not of a query.
+func validEscapes(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		if i+2 >= len(s) || !isHexDigit(s[i+1]) || !isHexDigit(s[i+2]) {
+			return false
+		}
+		i += 2
+	}
+	return true
+}
+
+func isHexDigit(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // ValidateStaticValues checks the values of a static connection and
@@ -168,7 +195,7 @@ func (c *Connection) validateStatic() error {
 	if err != nil {
 		return err
 	}
-	if origin := urlOrigin(canonical); origin != c.Resource {
+	if origin := ResourceOrigin(canonical); origin != c.Resource {
 		return invalidf("the resource of a %s connection is the origin of its MCP server, %s", GrantStatic, origin)
 	}
 	return nil

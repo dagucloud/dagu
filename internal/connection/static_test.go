@@ -22,16 +22,23 @@ func TestCanonicalStaticResource(t *testing.T) {
 		"https://docs.example.com:8443/mcp?key=s3cret":  "https://docs.example.com:8443/mcp?key=s3cret",
 		"https://[::1]:9000/mcp":                        "https://[::1]:9000/mcp",
 		"https://docs.example.com/t/0123456789abcdef/x": "https://docs.example.com/t/0123456789abcdef/x",
+		"https://[fe80::1%25en0]:9000/mcp":              "https://[fe80::1%25en0]:9000/mcp",
 	} {
 		got, err := connection.CanonicalStaticResource(raw)
 		require.NoError(t, err, raw)
 		assert.Equal(t, want, got, raw)
 	}
+	// The origin keeps an IPv6 zone escaped, so the record of a scoped
+	// address is valid.
+	assert.Equal(t, "https://[fe80::1%25en0]:9000", connection.ResourceOrigin("https://[fe80::1%25en0]:9000/mcp"))
 	// Each error names the host at most, never the path or query.
 	for _, raw := range []string{
 		"http://docs.example.com/mcp-s3cret",
 		"https://user:pw@docs.example.com/mcp-s3cret",
 		"https://docs.example.com/mcp-s3cret#frag",
+		"https://docs.example.com/mcp?sig=s3cret%",
+		"https://docs.example.com/mcp?sig=s3cret%4",
+		"https://docs.example.com/mcp?sig=s3cret%zz",
 		"/mcp-s3cret",
 		"mailto:mcp-s3cret@example.com",
 	} {
@@ -107,6 +114,9 @@ func TestStaticConnectionValidate(t *testing.T) {
 		}
 	}
 	require.NoError(t, valid().Validate())
+	scoped := valid()
+	scoped.Resource = "https://[fe80::1%25en0]:9000"
+	require.NoError(t, scoped.Validate())
 	for name, change := range map[string]func(*connection.Connection){
 		"App": func(c *connection.Connection) { c.App = "app" },
 		"Services": func(c *connection.Connection) {
@@ -137,7 +147,11 @@ func TestAdmitStaticConnection(t *testing.T) {
 	}
 
 	require.NoError(t, conn.AdmitOnWorker())
-	for _, resource := range []string{"https://localhost:8443", "https://127.0.0.1", "https://[::1]:9000", "https://mcp.localhost"} {
+	for _, resource := range []string{
+		"https://localhost:8443", "https://127.0.0.1", "https://[::1]:9000", "https://mcp.localhost",
+		// A resolver maps these Unicode spellings to localhost.
+		"https://localhost\u3002", "https://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:8443",
+	} {
 		local := *conn
 		local.Resource = resource
 		assert.ErrorContains(t, local.AdmitOnWorker(), "a run on a worker cannot use it", resource)
