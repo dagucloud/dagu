@@ -1067,8 +1067,7 @@ func (a *API) strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath stri
 // text can quote one, such as a number out of range where a string is
 // expected.
 func valueFreeValidationMessage(err error) string {
-	var schemaErr *openapi3.SchemaError
-	if errors.As(err, &schemaErr) {
+	if schemaErr, ok := errors.AsType[*openapi3.SchemaError](err); ok {
 		return fmt.Sprintf("request body has an error: field %q breaks the schema rule %q",
 			"/"+strings.Join(schemaErr.JSONPointer(), "/"), schemaErr.SchemaField)
 	}
