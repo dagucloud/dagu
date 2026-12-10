@@ -4,21 +4,29 @@
 package cmd_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -29,6 +37,28 @@ func executeCommand(ctx context.Context, c *cobra.Command, args []string) error 
 	c.SilenceErrors = true
 	c.SilenceUsage = true
 	return c.Execute()
+}
+
+// executeCommandCapture runs a cobra command and returns its stdout buffer.
+func executeCommandCapture(ctx context.Context, c *cobra.Command, args []string) (string, error) {
+	var stdout bytes.Buffer
+	c.SetOut(&stdout)
+	err := executeCommand(ctx, c, args)
+	return stdout.String(), err
+}
+
+// decodeSingleJSONObject decodes raw as exactly one JSON object and rejects any
+// trailing tokens or text.
+func decodeSingleJSONObject(t *testing.T, raw string) map[string]any {
+	t.Helper()
+
+	dec := json.NewDecoder(strings.NewReader(raw))
+	var obj map[string]any
+	require.NoError(t, dec.Decode(&obj), "stdout must be valid JSON: %q", raw)
+	require.NotNil(t, obj)
+	var extra any
+	require.ErrorIs(t, dec.Decode(&extra), io.EOF, "stdout must contain exactly one JSON object: %q", raw)
+	return obj
 }
 
 // boundedWaitTimeout returns want, shortened when needed to stay inside the
@@ -548,5 +578,238 @@ steps:
 		})
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed to find sub dag-run")
+	})
+}
+
+// TestStatusJSON verifies that `dagu status --format json` selects the
+// requested run rather than latest, returns canonical run and step fields for
+// succeeded and failed runs without leaking params or log contents, omits the
+// backfill note, and rejects invalid flags cleanly.
+func TestStatusJSON(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+	dagFile := th.DAG(t, `steps:
+  - name: "build"
+    run: "echo build"
+  - name: "deploy"
+    run: "echo deploy"
+`)
+	dag, err := th.DAGRepository.GetMetadata(th.Context, dagFile.Location)
+	require.NoError(t, err)
+
+	// Write a real log file on disk to prove JSON reports paths, not log contents.
+	logDir := t.TempDir()
+	run1Stdout := filepath.Join(logDir, "run1-build.out")
+	run1Stderr := filepath.Join(logDir, "run1-build.err")
+	require.NoError(t, os.WriteFile(run1Stdout, []byte("SENSITIVE_LOG_CONTENT_SHOULD_NOT_APPEAR\n"), 0o600))
+	require.NoError(t, os.WriteFile(run1Stderr, []byte(""), 0o600))
+
+	writeRun := func(runID string, at time.Time, status ir.DAGRunStatus) {
+		t.Helper()
+		attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag, at, runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(th.Context))
+		status.Name = dag.Name
+		status.DAGRunID = runID
+		status.AttemptID = attempt.ID()
+		require.NoError(t, attempt.Write(th.Context, status))
+		require.NoError(t, attempt.Close(th.Context))
+	}
+
+	t1 := time.Now().UTC().Add(-2 * time.Minute)
+	run1ID := uuid.Must(uuid.NewV7()).String()
+	writeRun(run1ID, t1, ir.DAGRunStatus{
+		Status:     ir.Succeeded,
+		StartedAt:  t1.Format(time.RFC3339),
+		FinishedAt: t1.Add(time.Second).Format(time.RFC3339),
+		Params:     "SECRET_PARAM=top-secret-1",
+		ParamsList: []string{"SECRET_PARAM=top-secret-1"},
+		Nodes: []*ir.Node{
+			{
+				Step:   ir.Step{Name: "build"},
+				Status: ir.NodeSucceeded,
+				Stdout: run1Stdout,
+				Stderr: run1Stderr,
+			},
+			{
+				Step:   ir.Step{Name: "deploy"},
+				Status: ir.NodeSkipped,
+				Stdout: "",
+				Stderr: "",
+			},
+		},
+	})
+
+	t2 := time.Now().UTC().Add(-1 * time.Minute)
+	run2ID := uuid.Must(uuid.NewV7()).String()
+	run2BuildOut := filepath.Join(logDir, "run2-build.out")
+	run2BuildErr := filepath.Join(logDir, "run2-build.err")
+	run2DeployOut := filepath.Join(logDir, "run2-deploy.out")
+	run2DeployErr := filepath.Join(logDir, "run2-deploy.err")
+	writeRun(run2ID, t2, ir.DAGRunStatus{
+		Status:     ir.Failed,
+		StartedAt:  t2.Format(time.RFC3339),
+		FinishedAt: t2.Add(time.Second).Format(time.RFC3339),
+		Params:     "API_KEY=top-secret-2",
+		ParamsList: []string{"API_KEY=top-secret-2"},
+		Nodes: []*ir.Node{
+			{
+				Step:   ir.Step{Name: "build"},
+				Status: ir.NodeSucceeded,
+				Stdout: run2BuildOut,
+				Stderr: run2BuildErr,
+			},
+			{
+				Step:   ir.Step{Name: "deploy"},
+				Status: ir.NodeFailed,
+				Error:  "\x1b[31mexit status 1\x1b[0m",
+				Stdout: run2DeployOut,
+				Stderr: run2DeployErr,
+			},
+		},
+	})
+
+	// Record an open backfill so we can verify text mode prints the backfill
+	// note while JSON mode omits it.
+	bfStore := filebackfill.New(filebackfill.Dir(th.Config.Paths.DataDir))
+	require.NoError(t, bfStore.Create(th.Context, &backfill.Record{
+		ID:        "bf-status-json",
+		DAGName:   dag.Name,
+		DAGFile:   dagFile.Location,
+		CreatedAt: time.Now().UTC(),
+		PlannedAt: time.Now().UTC(),
+		Slots: []backfill.RecordSlot{
+			{At: t1},
+		},
+	}))
+
+	t.Run("SelectsRequestedRunNotLatest", func(t *testing.T) {
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", "--run-id=" + run1ID, dagFile.Location,
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingleJSONObject(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     dag.Name,
+			"dagRunId": run1ID,
+			"status":   "succeeded",
+			"steps": []any{
+				map[string]any{
+					"name":   "build",
+					"status": "succeeded",
+					"stdout": run1Stdout,
+					"stderr": run1Stderr,
+				},
+				map[string]any{
+					"name":   "deploy",
+					"status": "skipped",
+					"stdout": "",
+					"stderr": "",
+				},
+			},
+		}, obj)
+		assert.NotContains(t, out, "SECRET_PARAM")
+		assert.NotContains(t, out, "top-secret-1")
+		assert.NotContains(t, out, "SENSITIVE_LOG_CONTENT")
+		assert.NotContains(t, out, "Latest backfill")
+	})
+
+	t.Run("FailedRunIsSuccessfulLookup", func(t *testing.T) {
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", "--run-id=" + run2ID, dagFile.Location,
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingleJSONObject(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     dag.Name,
+			"dagRunId": run2ID,
+			"status":   "failed",
+			"steps": []any{
+				map[string]any{
+					"name":   "build",
+					"status": "succeeded",
+					"stdout": run2BuildOut,
+					"stderr": run2BuildErr,
+				},
+				map[string]any{
+					"name":   "deploy",
+					"status": "failed",
+					"error":  "exit status 1",
+					"stdout": run2DeployOut,
+					"stderr": run2DeployErr,
+				},
+			},
+		}, obj)
+		assert.NotContains(t, out, "API_KEY")
+		assert.NotContains(t, out, "top-secret-2")
+	})
+
+	t.Run("LatestOmitsBackfillNoteInJSON", func(t *testing.T) {
+		textOut, err := executeCommandCapture(th.Context, cmd.Status(), []string{dagFile.Location})
+		require.NoError(t, err)
+		assert.Contains(t, textOut, "Latest backfill bf-status-json")
+
+		jsonOut, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", dagFile.Location,
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingleJSONObject(t, jsonOut)
+		assert.Equal(t, run2ID, obj["dagRunId"])
+		assert.Equal(t, "failed", obj["status"])
+		assert.NotContains(t, jsonOut, "Latest backfill")
+	})
+
+	t.Run("InvalidFormat", func(t *testing.T) {
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "yaml", "--run-id=" + run1ID, dagFile.Location,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--format")
+		assert.Contains(t, err.Error(), "use text or json")
+		assert.Empty(t, out)
+	})
+
+	t.Run("RejectsRecursiveOutput", func(t *testing.T) {
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", "--recursive-output", "--run-id=" + run1ID, dagFile.Location,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--recursive-output")
+		assert.Contains(t, err.Error(), "--format json")
+		assert.Empty(t, out)
+	})
+
+	t.Run("MissingRun", func(t *testing.T) {
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"--format", "json", "--run-id=missing-run-id", dagFile.Location,
+		})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "missing-run-id")
+		assert.Empty(t, out)
+	})
+
+	t.Run("EmptyStepsEncodesArray", func(t *testing.T) {
+		t3 := time.Now().UTC().Add(-3 * time.Minute)
+		runEmptyID := uuid.Must(uuid.NewV7()).String()
+		writeRun(runEmptyID, t3, ir.DAGRunStatus{
+			Status: ir.Queued,
+		})
+
+		out, err := executeCommandCapture(th.Context, cmd.Status(), []string{
+			"-f", "json", "--run-id=" + runEmptyID, dagFile.Location,
+		})
+		require.NoError(t, err)
+
+		obj := decodeSingleJSONObject(t, out)
+		assert.Equal(t, map[string]any{
+			"name":     dag.Name,
+			"dagRunId": runEmptyID,
+			"status":   "queued",
+			"steps":    []any{},
+		}, obj)
 	})
 }

@@ -5,10 +5,13 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
@@ -34,9 +37,14 @@ Flags:
   --sub-run-id string (optional) Unique identifier of a sub DAG-run.
                                  Requires --run-id to be provided.
                                  Use this to check the status of nested DAG executions.
+  -f, --format string            Output format: text (default) or json.
+                                 json writes one object to stdout without the status
+                                 tree or backfill note, and cannot be combined with
+                                 --recursive-output.
 
 Example:
   dagu status --run-id=abc123 my_dag
+  dagu status --format json --run-id=abc123 my_dag
   dagu status my_dag  # Shows status of the most recent DAG-run
   dagu status --run-id=abc123 --sub-run-id=def456 my_dag  # Shows status of a sub DAG-run
 `,
@@ -48,16 +56,24 @@ Example:
 var statusFlags = []commandLineFlag{
 	dagRunIDFlagStatus,
 	subDAGRunIDFlagStatus,
+	statusFormatFlag,
 	recursiveOutputFlag,
 }
 
 func runStatus(ctx *Context, args []string) error {
+	format, err := outputFormatParam(ctx)
+	if err != nil {
+		return err
+	}
 	recursive, err := ctx.Command.Flags().GetBool(recursiveOutputFlag.name)
 	if err != nil {
 		return fmt.Errorf("failed to read %s: %w", recursiveOutputFlag.name, err)
 	}
+	if format == "json" && recursive {
+		return fmt.Errorf("--%s is not supported with --format json", recursiveOutputFlag.name)
+	}
 	if ctx.IsRemote() {
-		return remoteRunStatus(ctx, args, recursive)
+		return remoteRunStatus(ctx, args, format, recursive)
 	}
 	dagRunID, err := ctx.StringParam("run-id")
 	if err != nil {
@@ -110,6 +126,10 @@ func runStatus(ctx *Context, args []string) error {
 		}
 	}
 
+	if format == "json" {
+		return renderStatusJSON(ctx.Command.OutOrStdout(), dag, dagStatus)
+	}
+
 	var subRuns output.SubRunResolver
 	if recursive {
 		subRuns = subRunStatusResolver(ctx, dagStatus, name, dagRunID)
@@ -119,6 +139,52 @@ func runStatus(ctx *Context, args []string) error {
 		return showLatestBackfill(ctx, dag)
 	}
 	return nil
+}
+
+type statusJSON struct {
+	Name     string           `json:"name"`
+	DAGRunID string           `json:"dagRunId"`
+	Status   string           `json:"status"`
+	Steps    []statusStepJSON `json:"steps"`
+}
+
+type statusStepJSON struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+	Stdout string `json:"stdout"`
+	Stderr string `json:"stderr"`
+}
+
+// renderStatusJSON writes one explicit status object to out without exposing
+// full internal run records, parameters, environment variables, or log contents.
+func renderStatusJSON(out io.Writer, dag *ir.DAG, dagStatus *ir.DAGRunStatus) error {
+	name := dagStatus.Name
+	if name == "" && dag != nil {
+		name = dag.Name
+	}
+	steps := make([]statusStepJSON, 0, len(dagStatus.Nodes))
+	for _, node := range dagStatus.Nodes {
+		if node == nil {
+			continue
+		}
+		steps = append(steps, statusStepJSON{
+			Name:   node.Step.Name,
+			Status: node.Status.String(),
+			Error:  stringutil.StripANSI(node.Error),
+			Stdout: node.Stdout,
+			Stderr: node.Stderr,
+		})
+	}
+	payload := statusJSON{
+		Name:     name,
+		DAGRunID: dagStatus.DAGRunID,
+		Status:   dagStatus.Status.String(),
+		Steps:    steps,
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(payload)
 }
 
 // showLatestBackfill prints the DAG's backfill an operator should see, as
