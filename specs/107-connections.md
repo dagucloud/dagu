@@ -168,6 +168,9 @@ Implemented so far:
   as the Status of
   [Spec 093](093-model-connections.md#status) states.
   `GET /connection-providers` does not list it yet.
+- The grant `static` of the provider `mcp` in the API, with its
+  admission, as the Status of [Spec 095](095-mcp-servers.md#status)
+  states.
 - [MCP Read Targets](#mcp-read-targets), and `GET /connection-templates`
   with one `mcp.call` starter DAG for any connection, shown in the connect
   dialog's last step and by `dagu example`, whose shell completion names

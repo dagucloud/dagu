@@ -2,10 +2,42 @@
 
 ## Status
 
-Not implemented.
+Partly implemented, behind the `experimental_connections` switch of
+Spec 107.
 
-This spec describes planned behavior. No version of Dagu accepts a static
-credential for an `mcp` connection yet.
+Implemented so far:
+
+- The grant `static` of an `mcp` connection
+  ([Static Credentials](#static-credentials)): `resource`, `token`, and
+  `headers`, no `app`, and `allow_token_export` always off, with the rules
+  on the URL, the header names, and the values. The values and the full
+  `resource` are kept encrypted together in the connection's token
+  state; the record keeps the URL's origin.
+- `POST /connections` with `grant: static`, and `PATCH
+  /connections/{name}` with `resource`, `token`, and `headers`: a
+  rotation replaces the whole set, a blank token is no token, and a new
+  `resource` on a connection that holds values needs the values in the
+  same request. The [Errors](#errors) of the routes, with status 400.
+  Responses and Spec 107 audit entries show `host`, `tokenSet`, and the
+  header names, never a value or the URL past its host.
+- [Connection Status](#connection-status) for the reads that send the
+  values: a create, a rotation, `POST /connections/{name}/test`, and a
+  tool catalog read of `GET /connections/{name}/tools`. Each sends the
+  values only to `resource` itself and follows no redirect, and removes
+  the values and the URL past its host from the tools and errors it
+  stores or shows. A Test of a connection in `needs_reconnect` sends
+  nothing. A 401 does not set `needs_reconnect` yet: it fails the
+  listing, leaves a rotation `pending`, and changes nothing on a Test or
+  a catalog read of a `connected` connection.
+- Admission: every consumer of Spec 107 but `mcp_servers` refuses a
+  static connection, and so do the token broker and the coordinator's
+  token answers to workers. A run on a worker fails admission with a
+  loopback `resource`.
+- Try it (`POST /connections/{name}/tools/{tool}/call`) refuses a static
+  connection before any request.
+
+`mcp_servers`, the MCP gateway of RFC 026, the CLI, and the
+[User Interface](#user-interface) come later.
 
 **Open items.** These points are not decided:
 
@@ -144,6 +176,7 @@ fixed headers.
 | `pending` | `connected` | A rotation, or a Test, lists the tools |
 | `connected` | `needs_reconnect` | The server answers 401 to a request that carried the stored values |
 | `needs_reconnect` | `connected` | A rotation lists the tools |
+| `connected` or `needs_reconnect` | `pending` | A rotation's `tools/list` fails, except with a 401 to a `connected` connection. `status_reason` holds the error |
 
 - A 401 causes no refresh and no retry. It changes the status only when
   the rejected values, with their `resource`, are still the stored ones.
