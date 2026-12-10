@@ -148,6 +148,11 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithDAGRecords(src.records),
 		filedag.WithProject(src.project, src.owners),
 	}
+	specLockDir, err := dagSpecLockDir(cfg)
+	if err != nil {
+		return nil, err
+	}
+	storeOpts = append(storeOpts, filedag.WithSpecLockDir(specLockDir))
 	if src.confined {
 		storeOpts = append(storeOpts, filedag.WithConfinedSymlinks())
 	}
@@ -184,6 +189,24 @@ func dagIndexDir(stateDir string) string {
 		return ""
 	}
 	return filepath.Join(stateDir, "cache", "dag-index")
+}
+
+// dagSpecLockDir returns the directory of the locks that order the writes of
+// DAG files. Every project's DAG store uses the default project's: the
+// stores of two projects reach the same file in the library, and git_sync
+// reaches the files of another project that run in place in the default
+// project's DAG directory. Without a state directory it is "", and the
+// store's default applies.
+func dagSpecLockDir(cfg *config.Config) (string, error) {
+	paths, err := cfg.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return "", err
+	}
+	indexDir := dagIndexDir(paths.OtherStateDir)
+	if indexDir == "" {
+		return "", nil
+	}
+	return filedag.SpecLockDir(indexDir), nil
 }
 
 // v2ProjectPaths returns the directories where v2 keeps the stores of its one
