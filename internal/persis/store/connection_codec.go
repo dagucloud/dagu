@@ -32,7 +32,6 @@ type appRecord struct {
 	ClientType      connection.ClientType `json:"client_type"`
 	CallbackURI     string                `json:"callback_uri,omitempty"`
 	Agent           bool                  `json:"agent,omitempty"`
-	Tenant          string                `json:"tenant,omitempty"`
 	Endpoints       *endpointsRecord      `json:"endpoints,omitempty"`
 	DisablePKCE     bool                  `json:"pkce_disabled,omitempty"`
 	AuthParams      map[string]string     `json:"authorization_params,omitempty"`
@@ -62,7 +61,6 @@ type connectionRecord struct {
 	Grant            connection.Grant    `json:"grant"`
 	Services         []serviceRecord     `json:"services,omitempty"`
 	Scopes           []string            `json:"scopes,omitempty"`
-	Subject          string              `json:"subject,omitempty"`
 	BoundHosts       []string            `json:"bound_hosts,omitempty"`
 	Resource         string              `json:"resource,omitempty"`
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
@@ -190,7 +188,6 @@ func (c connectionCodec) appToRecord(app *connection.App) (*appRecord, error) {
 		ClientType:      app.ClientType,
 		CallbackURI:     app.CallbackURI,
 		Agent:           app.Agent,
-		Tenant:          app.Tenant,
 		DisablePKCE:     app.DisablePKCE,
 		AuthParams:      maps.Clone(app.AuthorizationParams),
 		TokenAuth:       app.TokenAuth,
@@ -223,7 +220,6 @@ func (c connectionCodec) appFromRecord(rec *appRecord) (*connection.App, error) 
 		ClientType:          rec.ClientType,
 		CallbackURI:         rec.CallbackURI,
 		Agent:               rec.Agent,
-		Tenant:              rec.Tenant,
 		DisablePKCE:         rec.DisablePKCE,
 		TokenAuth:           rec.TokenAuth,
 		AuthorizationParams: maps.Clone(rec.AuthParams),
@@ -250,7 +246,6 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		App:              conn.App,
 		Grant:            conn.Grant,
 		Scopes:           conn.Scopes,
-		Subject:          conn.Subject,
 		BoundHosts:       conn.BoundHosts,
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
@@ -280,7 +275,6 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		App:              rec.App,
 		Grant:            rec.Grant,
 		Scopes:           rec.Scopes,
-		Subject:          rec.Subject,
 		BoundHosts:       rec.BoundHosts,
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,

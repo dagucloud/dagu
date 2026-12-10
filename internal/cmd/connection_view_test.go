@@ -219,7 +219,7 @@ func TestConnectionProviders(t *testing.T) {
 				{Name: "chat", Preview: true, Apis: []string{"chat.googleapis.com"}},
 			},
 			SetupLinks: &api.ConnectionProviderSetupLinks{AdminTrust: new("https://admin.google.com/ac/owl")},
-		}, {Name: api.ConnectionProviderNameMicrosoft, Available: new(false)}},
+		}, {Name: api.ConnectionProviderNameOauth2, Available: new(false)}},
 	}})
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 
@@ -232,7 +232,7 @@ func TestConnectionProviders(t *testing.T) {
 	assert.Contains(t, printed, "gmail    yes                     gmail.googleapis.com")
 	assert.Contains(t, printed, "chat     no (developer preview)")
 	assert.Contains(t, printed, "Admin trust:  https://admin.google.com/ac/owl")
-	assert.NotContains(t, printed, "Provider microsoft")
+	assert.NotContains(t, printed, "Provider oauth2")
 }
 
 // providers names the public_url config key when the server has no

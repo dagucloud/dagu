@@ -268,7 +268,7 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.
-- `services`, `scopes`, `subject`, `bound_hosts`, and `resource` do not
+- `services`, `scopes`, `bound_hosts`, and `resource` do not
   apply.
 - `allow_token_export` is always off. No step, `secrets` entry, or route
   reads the key of a model connection. Only the steps of [Keys](#keys)
@@ -325,7 +325,7 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 
 - A shared key is an app with the provider `model`. It holds `preset`,
   `protocols`, `models_url`, and the key, encrypted as Spec 107 keeps a
-  service account key. It has no `kind`, `client_id`, `client_type`, or
+  client secret. It has no `kind`, `client_id`, `client_type`, or
   `endpoints`. Apps are server-wide, as Spec 107 states.
 - Only an admin creates, changes, rotates, shares, or deletes a shared
   key. A rotation works while connections use the key. Only a delete

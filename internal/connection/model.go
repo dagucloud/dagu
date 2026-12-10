@@ -294,8 +294,8 @@ func (c *Connection) validateModel() error {
 		return invalidf("a %s connection uses the %s or %s grant, not %s", ProviderModel, GrantAPIKey, GrantNone, c.Grant)
 	case c.App != "":
 		return invalidf("a %s connection holds its own key and has no app", ProviderModel)
-	case len(c.Services) > 0, len(c.Scopes) > 0, c.Subject != "", len(c.BoundHosts) > 0, c.Resource != "":
-		return invalidf("a %s connection has no services, scopes, subject, bound hosts, or resource", ProviderModel)
+	case len(c.Services) > 0, len(c.Scopes) > 0, len(c.BoundHosts) > 0, c.Resource != "":
+		return invalidf("a %s connection has no services, scopes, bound hosts, or resource", ProviderModel)
 	case c.AllowTokenExport:
 		return invalidf("a %s connection never exports its key", ProviderModel)
 	case c.Model == nil:

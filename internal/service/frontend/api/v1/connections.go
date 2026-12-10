@@ -757,8 +757,6 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		if app.Endpoints == nil || app.Endpoints.Device == "" {
 			return badConnectionRequest(fmt.Sprintf("OAuth app %q names no deviceUrl, which the %s grant needs", app.Name, grant))
 		}
-	case connection.GrantServiceAccount:
-		return badConnectionRequest(fmt.Sprintf("The API does not take the %s grant yet", grant))
 	case connection.GrantAPIKey, connection.GrantNone:
 		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
 	default:

@@ -122,7 +122,6 @@ func TestModelConnectionValidate(t *testing.T) {
 			c.Services = []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 		}},
 		{name: "Scopes", modify: func(c *connection.Connection) { c.Scopes = []string{"read"} }},
-		{name: "Subject", modify: func(c *connection.Connection) { c.Subject = "user@example.com" }},
 		{name: "BoundHosts", modify: func(c *connection.Connection) { c.BoundHosts = []string{"api.example.com"} }},
 		{name: "Resource", modify: func(c *connection.Connection) { c.Resource = "https://mcp.example.com/mcp" }},
 		{name: "TokenExport", modify: func(c *connection.Connection) { c.AllowTokenExport = true }},

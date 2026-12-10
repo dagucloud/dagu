@@ -26679,19 +26679,17 @@ components:
       type: string
       enum:
         - google
-        - microsoft
         - oauth2
         - mcp
         - model
 
     OAuthClientType:
       type: string
-      description: "web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key."
+      description: "web for the server callback, desktop for loopback and paste, and public for a client without a secret."
       enum:
         - web
         - desktop
         - public
-        - service_account
 
     OAuthApp:
       type: object
@@ -26732,8 +26730,6 @@ components:
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26814,7 +26810,6 @@ components:
           description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
           enum:
             - google
-            - microsoft
             - oauth2
             - mcp
         clientFile:
@@ -26830,8 +26825,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26858,8 +26851,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26939,7 +26930,6 @@ components:
             - authorization_code
             - device_code
             - client_credentials
-            - service_account
             - api_key
             - none
         preset:
