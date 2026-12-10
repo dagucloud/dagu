@@ -463,8 +463,9 @@ func (l *actLoop) run(ctx context.Context) error {
 		// or any other change that moved or covered the target between the
 		// screenshot and now, sends the model a fresh screen instead of acting
 		// on a stale one.
+		// The look that reconcile takes next guards the turn's actions.
 		if needsScreen(turn.Actions) {
-			if err := l.takeScreen(ctx); err != nil {
+			if err := l.holdDesktop(ctx); err != nil {
 				return err
 			}
 		}
@@ -995,13 +996,17 @@ func needsScreen(actions []computeruse.Action) bool {
 	})
 }
 
-// takeScreen makes an act that works in its window where it is hold the
+// errWindowChanged answers an action whose window changed while the act
+// waited for the desktop.
+var errWindowChanged = errors.New("the window changed while the step waited for the desktop, so the action was not run; look at the window as it is now")
+
+// holdDesktop makes an act that works in its window where it is hold the
 // desktop, for an action that needs the pointer, the keyboard, or the
 // window in front: it waits for the desktop and for a person using it to
 // pause, then brings the window the model saw to the front, where such
 // input lands. The act holds the desktop from then until it ends. A
 // failure ends the act; see blocked.
-func (l *actLoop) takeScreen(ctx context.Context) error {
+func (l *actLoop) holdDesktop(ctx context.Context) error {
 	if l.r.lease != nil {
 		return nil
 	}
@@ -1020,6 +1025,36 @@ func (l *actLoop) takeScreen(ctx context.Context) error {
 		// The model saw this window and no other, so its keys run only
 		// while it has the focus; see focusLeftModel.
 		l.seen.focus = *own
+	}
+	return nil
+}
+
+// takeScreen holds the desktop for an action of a turn already running;
+// see holdDesktop. The wait for the desktop and the person may be long, and
+// the window may have changed meanwhile, as when the person worked in it,
+// so the action runs only while the window still shows what the model
+// chose it on, and is answered errWindowChanged otherwise.
+func (l *actLoop) takeScreen(ctx context.Context) error {
+	if l.r.lease != nil {
+		return nil
+	}
+	own := l.r.own
+	if err := l.holdDesktop(ctx); err != nil {
+		return err
+	}
+	current, err := l.r.settle(ctx)
+	if err != nil {
+		l.blocked = err
+		return err
+	}
+	display := displayView(l.seen.full)
+	v := display
+	if own != nil {
+		v = l.r.windowView(*own, display)
+	}
+	if !v.still(l.seen.full, current) {
+		logAction(l.r.timeline, l.index, "the window changed while the step waited for the desktop")
+		return errWindowChanged
 	}
 	return nil
 }

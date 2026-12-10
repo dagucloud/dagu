@@ -578,3 +578,31 @@ func TestModelActTakesTheDesktopForInput(t *testing.T) {
 		})
 	}
 }
+
+// An action that had to wait for the desktop is not run when its window
+// changed meanwhile, as when the person worked in it: the model is told,
+// and looks at the window as it is now.
+func TestModelActionWaitingForTheDesktopMeetsAChangedWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run, form := actsIn(t, "expense")
+		form.bringsForward("saveButton")
+		run.backend.onRaise = func(w desktop.WindowID) {
+			run.elements.show(form.window, form.elements)
+			run.backend.mu.Lock()
+			defer run.backend.mu.Unlock()
+			run.backend.windowShots = map[uint64]*image.RGBA{w.Handle: stripes(800, 600, 7)}
+		}
+		session := &scriptedSession{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+			done("Stopped"),
+		}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"cache": false, "idle": "0", "do": [{"act": "Save the invoice"}]}`, nil)
+		require.NoError(t, execution.err)
+		assert.Empty(t, run.backend.inputs(), "the button was not pressed")
+		require.Len(t, session.observations, 2)
+		assert.Contains(t, session.observations[1].Results[0].Error, "the window changed while the step waited for the desktop")
+	})
+}
