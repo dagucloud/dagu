@@ -4,6 +4,7 @@
 package computer
 
 import (
+	"errors"
 	"image"
 	"slices"
 	"testing"
@@ -100,6 +101,37 @@ func TestTheModelChoosesAnOptionByName(t *testing.T) {
 		replayed := replay.execute(steps, nil)
 		require.NoError(t, replayed.err)
 		assert.Equal(t, []string{"act:" + agentstep.StatusCacheHit}, eventNames(replayed.exec.GetAgentSession()), "the choice replays with no model")
+	})
+}
+
+// An option that acts without answering in time is pressed once: the step
+// reads what the box shows rather than pressing it again.
+func TestAnOptionThatMayHaveActedIsPressedOnce(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run := choiceRun(t, true)
+		pressed := 0
+		run.elements.failPattern("現金", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+		run.elements.onRefuse = func(e desktop.Element, _ desktop.Pattern, _ error) {
+			pressed++
+			run.elements.mu.Lock()
+			defer run.elements.mu.Unlock()
+			for i := range run.elements.elements {
+				if run.elements.elements[i].ID == "methodBox" {
+					run.elements.elements[i].Value = e.Name
+				}
+			}
+		}
+		session := &scriptedSession{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "c", Kind: computeruse.KindChoose, ElementID: "e3", Text: "現金"}),
+			done("Chosen"),
+		}}
+		run.sessions = []*scriptedSession{session}
+		require.NoError(t, run.execute(`{"idle": "0", "cache": false, "do": [{"act": "支払方法を現金にする"}]}`, nil).err)
+		assert.False(t, session.observations[1].Results[0].Failed(), session.observations[1].Results[0].Error)
+		assert.Equal(t, 1, pressed)
+		assert.NotContains(t, run.backend.inputs(), "type 現金", "the option is not chosen a second way")
 	})
 }
 

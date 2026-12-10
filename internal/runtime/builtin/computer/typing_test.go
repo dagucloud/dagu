@@ -4,11 +4,13 @@
 package computer
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"testing/synctest"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -428,5 +430,26 @@ func TestAReplayOfAValueSetThroughAFieldReplacesItsText(t *testing.T) {
 			assert.Contains(t, err.Error(), "set a field's value through its element, which a replay by pixels cannot do")
 			assert.Empty(t, run.backend.inputs())
 		})
+	})
+}
+
+// A field that does not answer in time may have taken the text, so the
+// model is told to read it first and no other model starts the task again.
+func TestAFieldThatMayHaveTakenTheTextCountsAsTouched(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run, first := elementTurnRun(t, actions(computeruse.Action{CallID: "t", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"}))
+		run.llm = &ir.LLMConfig{Models: []ir.ModelEntry{
+			{Provider: "anthropic", Name: "first"},
+			{Provider: "openai", Name: "second"},
+		}}
+		run.sessions = append(run.sessions, &scriptedSession{turns: []*computeruse.Turn{done("should not run")}})
+		run.elements.failPattern("amountBox", errors.New("set value: no answer within 5s; the application may still be handling it"))
+		failed := run.execute(`{"idle": "0", "cache": false, "do": [{"act": "金額を入力する"}]}`, nil)
+		require.ErrorContains(t, failed.err, "no scripted turn left")
+		require.Len(t, first.observations, 2)
+		assert.Contains(t, first.observations[1].Results[0].Error, "The field may have taken the text; read it before typing it again.")
+		assert.Empty(t, run.backend.inputs(), "the text is not typed as keys on top")
 	})
 }

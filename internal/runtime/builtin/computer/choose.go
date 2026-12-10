@@ -105,7 +105,7 @@ func (r *run) choose(ctx context.Context, index int, els desktop.Elements, contr
 
 // chooseFromOpen opens the control and presses the option among the
 // elements its window then holds, and reports whether it pressed one, or
-// why the step refuses to. A control that does not open, or whose options
+// may have, or why the step refuses to. A control that does not open, or whose options
 // the window's elements do not hold, as a Windows combo box's list in a
 // window of its own, is closed again and left to the keyboard.
 func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control desktop.Element, option string) (bool, string, error) {
@@ -125,7 +125,9 @@ func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control 
 			if role == desktop.RoleListItem {
 				pattern = desktop.PatternSelect
 			}
-			if err := r.applyPattern(els, matches[0], pattern, ""); err == nil {
+			// An option that may have acted without saying so is not pressed
+			// again: the caller reads what the control then shows.
+			if err := r.applyPattern(els, matches[0], pattern, ""); err == nil || !desktop.Refused(err) {
 				return true, "", nil
 			}
 		}

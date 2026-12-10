@@ -135,7 +135,10 @@ func (l *actLoop) typeElement(ctx context.Context, els desktop.Elements, action 
 	if field != nil && !strings.ContainsAny(text, "\r\n\t") {
 		set, err := l.setField(ctx, els, e, *field, text)
 		if err != nil {
-			result.Error = l.r.masker.MaskString(err.Error())
+			// A field that refuses the text gives no error, so this one
+			// came once the field may have taken it.
+			l.touched = true
+			result.Error = l.r.masker.MaskString(err.Error()) + ". The field may have taken the text; read it before typing it again."
 			return nil, result
 		}
 		if set != nil {
