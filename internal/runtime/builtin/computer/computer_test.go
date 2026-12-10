@@ -987,29 +987,46 @@ func TestHealedActKnowsWhatTheReplayDid(t *testing.T) {
 func TestHealedActKnowsAnActionMayHaveRun(t *testing.T) {
 	t.Parallel()
 
-	synctest.Test(t, func(t *testing.T) {
-		const steps = `{"input": "direct", "do": [{"act": "Save the invoice"}]}`
-		run := elementRun(t)
-		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
-		require.NoError(t, run.execute(steps, nil).err)
-
-		run.elements.failPattern("saveButton", errors.New("invoke: no answer within 5s; the application may still be handling it"))
-		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
-		healed := run.execute(steps, nil)
-		require.NoError(t, healed.err)
-		require.Len(t, run.sessionOptions, 2)
-		handoff := run.sessionOptions[1].System
-		assert.NotContains(t, handoff, "already carried out")
-		assert.Contains(t, handoff, `It then sent click on button "保存", which the application did not confirm, so it may or may not have taken effect.`)
-		assert.Contains(t, handoff, "Repeat that action only if the screen shows it did not happen.")
-
+	for _, tc := range []struct {
+		name   string
+		err    error
+		unsure bool
+	}{
+		{"the application did not answer", errors.New("invoke: no answer within 5s; the application may still be handling it"), true},
 		// An element that refuses before acting leaves nothing in doubt.
-		run.elements.failPattern("saveButton", desktop.ErrRefused)
-		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
-		require.NoError(t, run.execute(steps, nil).err)
-		require.Len(t, run.sessionOptions, 3)
-		assert.NotContains(t, run.sessionOptions[2].System, "did not confirm")
-	})
+		{"the element refused", desktop.ErrRefused, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				const steps = `{"input": "direct", "do": [{"act": "Save the invoice"}]}`
+				run := elementRun(t)
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
+				require.NoError(t, run.execute(steps, nil).err)
+
+				var asked []string
+				run.elements.onRefuse = func(e desktop.Element, pattern desktop.Pattern, _ error) {
+					asked = append(asked, string(pattern)+" "+e.ID)
+				}
+				run.elements.failPattern("saveButton", tc.err)
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
+				healed := run.execute(steps, nil)
+				require.NoError(t, healed.err)
+				require.Equal(t, []string{"invoke saveButton"}, asked, "the replay asked the button once")
+				require.Len(t, run.sessionOptions, 2)
+				handoff := run.sessionOptions[1].System
+				assert.NotContains(t, handoff, "already carried out")
+				if !tc.unsure {
+					assert.NotContains(t, handoff, "did not confirm")
+					assert.NotContains(t, handoff, "Repeat that action")
+					return
+				}
+				assert.Contains(t, handoff, `It then sent click on button "保存", which the application did not confirm, so it may or may not have taken effect.`)
+				assert.Contains(t, handoff, "Repeat that action only if the screen shows it did not happen.")
+			})
+		})
+	}
 }
 
 // An element a model pressed that did not confirm may have acted, so the
