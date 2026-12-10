@@ -532,10 +532,9 @@ sandbox:
 | `sandbox.gid` | integer | Required with `mode: user`, and set only with it. From 1 to 4294967294. Not the group ID of the process. |
 
 A value out of range, a value of the wrong type, `mode: user` without both IDs, or an ID with
-`mode: off` or without a mode stops Dagu at start. An error about the range of an ID names the
-key, the expected range and the value. An error about the type of an ID names the key and the
-expected type, an integer in that range, and shows the value, or only its kind for a list or an
-object. The user needs no entry in `/etc/passwd`. Only untrusted steps use this user ID.
+`mode: off` or without a mode stops Dagu at start. An error about the range or the type of an ID
+names the key and the expected range. The user needs no entry in `/etc/passwd`. Only untrusted
+steps use this user ID.
 
 Each process that runs untrusted steps MUST have its own restricted user. Two processes may share a
 restricted user only when each has its own PID namespace, with its own `/proc`, and neither sees the
