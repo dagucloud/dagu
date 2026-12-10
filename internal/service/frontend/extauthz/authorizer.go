@@ -150,7 +150,11 @@ func (a *Authorizer) Middleware(action Action) func(http.Handler) http.Handler {
 			}
 			ctx := WithSubject(r.Context(), subject)
 			if err := a.Check(ctx, subject, action, ServerResource()); err != nil {
-				http.Error(w, "Forbidden", http.StatusForbidden)
+				status := http.StatusServiceUnavailable
+				if errors.Is(err, ErrDenied) {
+					status = http.StatusForbidden
+				}
+				http.Error(w, http.StatusText(status), status)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))

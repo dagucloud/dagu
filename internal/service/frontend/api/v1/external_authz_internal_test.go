@@ -35,9 +35,18 @@ type externalTestPDP struct {
 	mu    sync.Mutex
 	allow map[string]bool
 	asked []string
+	// down makes the PDP answer every question with 500.
+	down bool
 }
 
 func (p *externalTestPDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.mu.Lock()
+	down := p.down
+	p.mu.Unlock()
+	if down {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
 	type res struct {
 		Type       string         `json:"type"`
 		ID         string         `json:"id"`
@@ -186,6 +195,22 @@ func TestExternalAuthzStartWorkflow(t *testing.T) {
 		"bob runs.start workflow:daily-report",
 		"alice runs.start workflow:daily-report",
 	}, env.pdp.questions())
+}
+
+// A PDP that gives no decision denies the request with 503, so that an
+// outage is not mistaken for a policy denial.
+func TestExternalAuthzPDPDown(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice runs.start workflow:daily-report")
+	env.pdp.mu.Lock()
+	env.pdp.down = true
+	env.pdp.mu.Unlock()
+	var called bool
+	h := env.router("/api/v1/dags/{fileName}/start", http.MethodPost, "ExecuteDAG", okHandler(&called))
+
+	rec := serveExternal(h, http.MethodPost, "/api/v1/dags/daily-report/start", env.token(t, "alice"))
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.False(t, called)
 }
 
 func TestExternalAuthzRunResource(t *testing.T) {

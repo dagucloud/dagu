@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,10 +27,26 @@ func WithExternalAuthorizer(authz *extauthz.Authorizer) APIOption {
 	}
 }
 
-var errExternalDenied = &Error{
-	HTTPStatus: http.StatusForbidden,
-	Code:       api.ErrorCodeForbidden,
-	Message:    "Denied by the external authorization policy",
+var (
+	errExternalDenied = &Error{
+		HTTPStatus: http.StatusForbidden,
+		Code:       api.ErrorCodeForbidden,
+		Message:    "Denied by the external authorization policy",
+	}
+	errExternalUnavailable = &Error{
+		HTTPStatus: http.StatusServiceUnavailable,
+		Code:       api.ErrorCodeInternalError,
+		Message:    "The external authorization policy gave no decision; see the server log",
+	}
+)
+
+// externalCheckError returns the answer to a failed external check: 403 for
+// a policy denial, and 503 when the PDP gave no decision. Both deny.
+func externalCheckError(err error) *Error {
+	if errors.Is(err, extauthz.ErrDenied) {
+		return errExternalDenied
+	}
+	return errExternalUnavailable
 }
 
 // externalScope tells how the PDP resource is built from the request.
@@ -190,7 +207,7 @@ func (a *API) externalAuthorizationMiddleware() api.StrictMiddlewareFunc {
 			}
 			op := externalOperationFor(operationID, r.Method)
 			if err := a.externalAuthz.Check(ctx, subject, op.action, op.resource(r)); err != nil {
-				return nil, errExternalDenied
+				return nil, externalCheckError(err)
 			}
 			response, err := next(ctx, w, r, request)
 			if err != nil {
@@ -213,7 +230,7 @@ func (a *API) filterExternalDAGList(ctx context.Context, subject extauthz.Subjec
 	}
 	decisions, err := a.externalAuthz.Allowed(ctx, subject, extauthz.ActionWorkflowsRead, resources)
 	if err != nil {
-		return nil, errExternalDenied
+		return nil, externalCheckError(err)
 	}
 	kept := list.Dags[:0:0]
 	for i, dag := range list.Dags {
@@ -260,7 +277,7 @@ func (a *API) externalIdentityMiddleware(publicPaths, publicPrefixes []string) f
 
 			if node := r.URL.Query().Get("remoteNode"); node != "" && node != "local" {
 				if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(node)); err != nil {
-					WriteErrorResponse(w, errExternalDenied)
+					WriteErrorResponse(w, externalCheckError(err))
 					return
 				}
 			}
