@@ -692,8 +692,8 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantAPIKey, connection.GrantNone:
-		// A model connection has no token.
+	case connection.GrantAPIKey, connection.GrantNone, connection.GrantStatic:
+		// A model or static mcp connection has no token.
 		return false
 	}
 	return false

@@ -779,6 +779,8 @@ func connectableApp(app *connection.App, grant connection.Grant) error {
 		}
 	case connection.GrantAPIKey, connection.GrantNone:
 		return badConnectionRequest(fmt.Sprintf("The %s grant is only for a model connection, which takes provider model and no app", grant))
+	case connection.GrantStatic:
+		return badConnectionRequest(fmt.Sprintf("The %s grant is only for an mcp connection, which takes resource and no app", grant))
 	default:
 		return badConnectionRequest(fmt.Sprintf("Unknown grant %q", grant))
 	}
