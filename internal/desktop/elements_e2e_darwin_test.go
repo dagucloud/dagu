@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -46,9 +45,7 @@ func e2eElements(t *testing.T) (*darwinBackend, Elements) {
 // waits for it to be in front.
 func elementsWindow(t *testing.T, els Elements) Element {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	require.True(t, ok)
-	script := filepath.Join(filepath.Dir(file), "..", "..", "conformance", "spec074_computer", "testdata", "elements.js")
+	script := filepath.Join("..", "..", "conformance", "spec074_computer", "testdata", "elements.js")
 	return fixtureWindow(t, els, script, elementsWindowTitle)
 }
 
