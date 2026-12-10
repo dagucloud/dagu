@@ -15,38 +15,28 @@ Implemented so far:
   state; the record keeps the URL's origin.
 - `POST /connections` with `grant: static`, and `PATCH
   /connections/{name}` with `resource`, `token`, and `headers`: a
-  rotation replaces the whole set, a blank token is no token, and a new
-  `resource` on a connection that holds values needs the values in the
-  same request. The [Errors](#errors) of the routes, with status 400.
+  rotation replaces the whole set, a token of spaces alone is blank and
+  keeps the stored values, and a new `resource` on a connection that
+  holds values needs the values in the same request. The [Errors](#errors) of the routes, with status 400.
   Responses and Spec 107 audit entries show `host`, `tokenSet`, and the
   header names, never a value or the URL past its host.
-- [Connection Status](#connection-status) from a probe: a create, a
-  rotation, and `POST /connections/{name}/test` run `initialize` and one
-  `tools/list` to learn only whether they succeed. A probe sends the
-  values only to `resource` itself, over HTTP/1.1, follows no redirect,
-  sends nothing more after a 401, reads at most 4 MiB of each response,
-  and runs while no change of the credential runs. A failed probe's
-  `status_reason` is a category in Dagu's words with at most the HTTP
-  status code. A connection whose create stopped before its credential
-  was written shows as `broken`. A Test of a connection in
-  `needs_reconnect` sends nothing. A 401 does not set `needs_reconnect`
-  yet: it fails the probe, leaves a rotation `pending`, and changes
-  nothing on a Test of a `connected` connection.
-- For a static connection, this version stores and shows nothing the
-  server returns: no tool catalog, and no server message in a status,
-  an error, an audit entry, or a log line. `GET
-  /connections/{name}/tools` and Try it
-  (`POST /connections/{name}/tools/{tool}/call`) refuse the connection
-  before any request. The removal of the values and `resource` from what
-  the server returns ([Static Credentials](#static-credentials): tool
-  listings, tool results, errors, and confirmation requests) is not
-  implemented; it comes with the MCP gateway.
+- This version stores and shows a static connection and never contacts
+  its server: no code path sends the stored values anywhere. A created
+  or rotated connection is `pending`, with a fixed reason that says so,
+  and never becomes `connected`. `POST /connections/{name}/test`,
+  `GET /connections/{name}/tools`, and Try it
+  (`POST /connections/{name}/tools/{tool}/call`) refuse it before any
+  request, and no tool catalog is kept for it. A connection whose create
+  stopped before its credential was written shows as `broken`.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
 
-`mcp_servers`, the MCP gateway of RFC 026, the CLI, and the
+A probe of the server, the transitions of
+[Connection Status](#connection-status), Test, the tool catalog, the
+removal of the values from what the server returns, `mcp_servers`, the
+MCP gateway of RFC 026, the CLI, and the
 [User Interface](#user-interface) come later.
 
 **Open items.** These points are not decided:
@@ -186,7 +176,6 @@ fixed headers.
 | `pending` | `connected` | A rotation, or a Test, lists the tools |
 | `connected` | `needs_reconnect` | The server answers 401 to a request that carried the stored values |
 | `needs_reconnect` | `connected` | A rotation lists the tools |
-| `connected` or `needs_reconnect` | `pending` | A rotation's `tools/list` fails, except with a 401 to a `connected` connection. `status_reason` holds the error |
 
 - A 401 causes no refresh and no retry. It changes the status only when
   the rejected values, with their `resource`, are still the stored ones.

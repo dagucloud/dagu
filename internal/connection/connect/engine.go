@@ -29,7 +29,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -118,10 +117,6 @@ type Config struct {
 	// Tokens hands out the live access tokens that Test probes with. Test
 	// fails with ErrUnsupported without it.
 	Tokens broker.Source
-	// Transport sends the requests of the probes that a static mcp
-	// connection's create, rotation, and Test make, or http.DefaultTransport
-	// when nil.
-	Transport http.RoundTripper
 	// AnyUserConfirms lets any caller confirm any session. It is set when
 	// authentication is off.
 	AnyUserConfirms bool
@@ -165,7 +160,6 @@ type Engine struct {
 	providers       map[connection.Provider]Provider
 	enc             *crypto.Encryptor
 	tokens          broker.Source
-	transport       http.RoundTripper
 	anyUserConfirms bool
 	onStatusChange  func(context.Context, broker.StatusChange)
 	onRevoke        func(context.Context, Revocation)
@@ -286,7 +280,6 @@ func New(cfg Config) (*Engine, error) {
 		providers:       cfg.Providers,
 		enc:             cfg.Encryptor,
 		tokens:          cfg.Tokens,
-		transport:       cfg.Transport,
 		anyUserConfirms: cfg.AnyUserConfirms,
 		onStatusChange:  cfg.OnStatusChange,
 		onRevoke:        cfg.OnRevoke,

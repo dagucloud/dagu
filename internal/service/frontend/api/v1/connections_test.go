@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -493,14 +492,6 @@ type connectionsFixture struct {
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	return newConnectionsFixtureWith(t, nil, opts...)
-}
-
-// newConnectionsFixtureWith returns a fixture whose MCP listings and
-// static probes go through transport, or http.DefaultTransport when it is
-// nil.
-func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts ...apiv1.APIOption) *connectionsFixture {
-	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
@@ -517,7 +508,7 @@ func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts .
 
 	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, transport)})
+	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil)})
 	require.NoError(t, err)
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	require.NoError(t, err)
@@ -532,7 +523,6 @@ func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts .
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
-		Transport: transport,
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: f.provider,
 			connection.ProviderOAuth2: generic.New(),
@@ -653,24 +643,12 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 // fails with err once it is set.
 type failingStates struct {
 	connection.Store
-	mu  sync.Mutex
 	err error
 }
 
-// fail makes the next token state write fail with err. It is safe to call
-// from a server's handler while a request runs.
-func (s *failingStates) fail(err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.err = err
-}
-
 func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
-	s.mu.Lock()
-	err := s.err
-	s.err = nil
-	s.mu.Unlock()
-	if err != nil {
+	if err := s.err; err != nil {
+		s.err = nil
 		return nil, err
 	}
 	return s.Store.UpdateTokenState(ctx, conn, fn)

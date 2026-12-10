@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -79,28 +78,11 @@ func (c *StaticCredential) HeaderNames() []string {
 	return slices.Sorted(maps.Keys(c.Headers))
 }
 
-// Origin returns the scheme and host of c's resource, as ResourceOrigin
-// does.
-func (c *StaticCredential) Origin() string {
-	return ResourceOrigin(c.Resource)
-}
-
 // ResourceOrigin returns the scheme and host of a static connection's
 // resource, all that its record, a response, or an audit entry shows of
 // it, or "" when the resource does not parse.
 func ResourceOrigin(resource string) string {
 	return urlOrigin(resource)
-}
-
-// SetHeaders sets c's values on h: its token as a bearer token, and each
-// header.
-func (c *StaticCredential) SetHeaders(h http.Header) {
-	if c.Token != "" {
-		h.Set(headerAuthorization, "Bearer "+c.Token)
-	}
-	for name, value := range c.Headers {
-		h.Set(name, value)
-	}
 }
 
 // CanonicalStaticResource returns the URL of a static connection's MCP
