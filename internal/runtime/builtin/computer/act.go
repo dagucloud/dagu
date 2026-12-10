@@ -955,6 +955,10 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 		result.Error = l.r.masker.MaskString(err.Error())
 		return result, nil
 	}
+	if own, owned := l.r.elementOffLimits(e); owned {
+		result.Error = l.r.offLimitsMessage(own)
+		return result, nil
+	}
 	option := l.r.substitute(action.Text)
 	reason, unsure, err := l.r.choose(ctx, l.index, els, e, option)
 	switch {
