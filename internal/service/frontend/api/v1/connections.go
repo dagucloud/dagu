@@ -132,7 +132,16 @@ func (a *API) CreateConnection(ctx context.Context, request api.CreateConnection
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
 	}
+	if body.Grant != nil && *body.Grant == api.CreateConnectionRequestGrantStatic {
+		return a.createStatic(ctx, ws, body)
+	}
+	if body.Token != nil || body.Headers != nil {
+		return nil, badConnectionRequest("token and headers are taken only with the grant static")
+	}
 	if body.Provider != nil {
+		if *body.Provider == api.CreateConnectionRequestProviderMcp {
+			return nil, badConnectionRequest("provider mcp is given only with the grant static; an OAuth mcp connection is created from resource")
+		}
 		return a.createModel(ctx, ws, body)
 	}
 	if hasModelFields(body) {
@@ -351,6 +360,16 @@ func (a *API) UpdateConnection(ctx context.Context, request api.UpdateConnection
 	body := request.Body
 	if body == nil {
 		return nil, badConnectionRequest("Request body is required")
+	}
+	if conn.Grant == connection.GrantStatic {
+		resp, err := a.updateStaticConnection(ctx, conn, body)
+		if err != nil {
+			return nil, err
+		}
+		return api.UpdateConnection200JSONResponse(resp), nil
+	}
+	if body.Resource != nil || body.Token != nil || body.Headers != nil {
+		return nil, badConnectionRequest("resource, token, and headers are changed only on a static mcp connection")
 	}
 	if conn.Provider.HoldsModelKey() {
 		resp, err := a.updateModelConnection(ctx, conn, body)
@@ -683,6 +702,7 @@ func toConnectionResponse(conn *connection.Connection, state *connection.TokenSt
 		resp.Services[i] = api.ConnectionService{Name: svc.Name, Access: api.ConnectionAccess(svc.Access), MissingScopes: []string{}}
 	}
 	setModelFields(&resp, conn, state)
+	setStaticFields(&resp, conn, state)
 	if state == nil {
 		return resp
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
@@ -83,6 +84,11 @@ func (a *API) CallConnectionTool(ctx context.Context, request api.CallConnection
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
+	}
+	// Try it does not send a static credential yet, so the call is refused
+	// before any request.
+	if conn.Grant == connection.GrantStatic {
+		return nil, badConnectionRequest(fmt.Sprintf("Try it does not take connection %q yet: it holds a static credential", conn.Name))
 	}
 	body := valueOf(request.Body)
 	server := valueOf(body.Server)

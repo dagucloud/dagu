@@ -492,6 +492,13 @@ type connectionsFixture struct {
 
 func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
+	return newConnectionsFixtureWith(t, nil, opts...)
+}
+
+// newConnectionsFixtureWith returns a fixture whose MCP listings go
+// through transport, or http.DefaultTransport when it is nil.
+func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts ...apiv1.APIOption) *connectionsFixture {
+	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
 		Paths: config.PathsConfig{DataDir: dataDir, WorkspacesDir: filepath.Join(dataDir, "workspaces")},
@@ -508,7 +515,7 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 
 	tokens, err := broker.New(broker.Config{Store: store, Locks: stores.ConnectionLocks()})
 	require.NoError(t, err)
-	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, nil)})
+	catalog, err := toolcatalog.New(toolcatalog.Config{Store: store, Locks: stores.ConnectionCatalogLocks(), Lister: toolcatalog.NewMCPLister(tokens, transport)})
 	require.NoError(t, err)
 	googleProvider, err := google.New(google.Config{Catalog: catalog})
 	require.NoError(t, err)
@@ -523,6 +530,8 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
+		Catalog:   catalog,
+		Transport: transport,
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: f.provider,
 			connection.ProviderOAuth2: generic.New(),
