@@ -175,6 +175,9 @@ func (a *API) authorizeEditRetryPlan(ctx context.Context, plan *editRetryPlan) e
 	if err := a.requireEditRetryPermissions(ctx, plan); err != nil {
 		return err
 	}
+	if err := a.requireExternalRetryName(ctx, plan.sourceStatus.Name, plan.editedDAG.Name); err != nil {
+		return err
+	}
 	if err := queue.CheckRetryable(plan.sourceStatus); err != nil {
 		return retryDisabledError(err)
 	}

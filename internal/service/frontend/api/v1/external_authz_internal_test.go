@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -531,16 +532,42 @@ func TestExternalLibraryWrite(t *testing.T) {
 	env.api.projectRequests = &projectaccess.Checker{}
 	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
 	dag := &ir.DAG{Location: file}
-	as := func(sub string) context.Context {
-		return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
-	}
 
-	require.NoError(t, env.api.requireLibraryWrite(as("alice"), "report.yaml", dag))
-	require.Equal(t, errExternalDenied, env.api.requireLibraryWrite(as("bob"), "report", dag))
+	require.NoError(t, env.api.requireLibraryWrite(asSubject("alice"), "report.yaml", dag))
+	require.Equal(t, errExternalDenied, env.api.requireLibraryWrite(asSubject("bob"), "report", dag))
 	require.Equal(t, []string{
 		"alice workflows.write library_workflow:report",
 		"bob workflows.write library_workflow:report",
 	}, env.pdp.questions())
+}
+
+// asSubject returns a context carrying the verified subject called sub, as
+// the identity middleware leaves it for the handlers.
+func asSubject(sub string) context.Context {
+	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
+}
+
+// An edit retry records its run under the name its spec or dagName gives,
+// so a name other than the source run's is also checked. The test is not
+// parallel; see setupEditRetryAPI.
+func TestExternalRetryName(t *testing.T) {
+	env := newExternalTestEnv(t)
+	editAPI, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
+	editAPI.externalAuthz = env.api.externalAuthz
+	seedEditRetrySourceAttempt(t, context.Background(), editAPI.dagRunRepository, dag, "external-retry-run")
+	preview := func(spec string) error {
+		_, err := editAPI.PreviewEditRetryDAGRun(asSubject("alice"), generatedapi.PreviewEditRetryDAGRunRequestObject{
+			Name:     dag.Name,
+			DagRunId: "external-retry-run",
+			Body:     &generatedapi.PreviewEditRetryDAGRunJSONRequestBody{Spec: spec},
+		})
+		return err
+	}
+
+	require.NoError(t, preview(editRetryEditedYAML()))
+	renamed := strings.Replace(editRetryEditedYAML(), "name: "+dag.Name, "name: payroll", 1)
+	require.Equal(t, errExternalDenied, preview(renamed))
+	require.Equal(t, []string{"alice runs.retry workflow:default/payroll"}, env.pdp.questions())
 }
 
 func TestExternalAuthzDisabled(t *testing.T) {

@@ -156,14 +156,10 @@ var externalOperations = map[string][]externalCheck{
 	"EditRetryDAGRun": {
 		{extauthz.ActionRunsRetry, scopeRun},
 		{extauthz.ActionWorkflowsWrite, scopeRun},
-		{extauthz.ActionRunsRetry, scopeRunAs},
-		{extauthz.ActionWorkflowsWrite, scopeRunAs},
 	},
 	"PreviewEditRetryDAGRun": {
 		{extauthz.ActionRunsRetry, scopeRun},
 		{extauthz.ActionWorkflowsWrite, scopeRun},
-		{extauthz.ActionRunsRetry, scopeRunAs},
-		{extauthz.ActionWorkflowsWrite, scopeRunAs},
 	},
 
 	"ApproveDAGRunStep":                    {{extauthz.ActionRunsUpdate, scopeRun}},

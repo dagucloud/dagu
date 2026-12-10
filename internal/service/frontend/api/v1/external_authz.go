@@ -70,9 +70,11 @@ const (
 	// scopeRenamedWorkflow is the workflow a rename gives the file in its
 	// body.
 	scopeRenamedWorkflow
-	// scopeRunAs is the workflow whose name a start or retry gives the run
-	// in its body. The check applies only when that name differs from the
-	// workflow of the path, since the run is then recorded under it.
+	// scopeRunAs is the workflow whose name a start or reschedule gives the
+	// run in its body. The check applies only when that name differs from
+	// the workflow of the path, since the run is then recorded under it. An
+	// edit retry's handler checks the name instead, since its spec can set
+	// the name too.
 	scopeRunAs
 	// scopeValidatedWorkflow is the workflow a validation names in its body,
 	// or the project when it names none.
@@ -181,22 +183,50 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 	return projectResource(), true
 }
 
+// externalSubject returns the subject the hook verified for the request of
+// ctx. It returns false when the hook is off, and for a request that reached
+// the API through none of the hook's gates, such as a call from Dagu Cloud.
+func (a *API) externalSubject(ctx context.Context) (extauthz.Subject, bool) {
+	if a.externalAuthz == nil {
+		return extauthz.Subject{}, false
+	}
+	return extauthz.SubjectFromContext(ctx)
+}
+
 // requireExternalLibraryWrite asks the PDP whether the caller of ctx may
 // change the definition of the library workflow called name. It passes a
-// request that reached the API through none of the hook's gates, such as a
-// call from Dagu Cloud, which carries no subject, and every request when the
-// hook is off.
+// request without a subject; see externalSubject.
 func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) error {
-	if a.externalAuthz == nil {
-		return nil
-	}
-	subject, ok := extauthz.SubjectFromContext(ctx)
+	subject, ok := a.externalSubject(ctx)
 	if !ok {
 		return nil
 	}
 	resource := extauthz.LibraryWorkflowResource(fileutil.TrimYAMLFileExtension(name))
 	if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
 		return externalCheckError(err)
+	}
+	return nil
+}
+
+// requireExternalRetryName asks the PDP whether the caller of ctx, which
+// retries a run of the workflow called name with an edited spec, may also
+// retry and write the workflow called runName, under which the retry
+// records its run: the spec or dagName may name another workflow. It passes
+// when both names address the same workflow, and a request without a
+// subject; see externalSubject.
+func (a *API) requireExternalRetryName(ctx context.Context, name, runName string) error {
+	if runName == "" || fileutil.TrimYAMLFileExtension(runName) == fileutil.TrimYAMLFileExtension(name) {
+		return nil
+	}
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	resource := externalWorkflow(ctx, runName, "")
+	for _, action := range []extauthz.Action{extauthz.ActionRunsRetry, extauthz.ActionWorkflowsWrite} {
+		if err := a.externalAuthz.Check(ctx, subject, action, resource); err != nil {
+			return externalCheckError(err)
+		}
 	}
 	return nil
 }
@@ -240,14 +270,6 @@ func runAsName(request any) string {
 			name = req.Body.DagName
 		}
 	case api.RescheduleDAGRunRequestObject:
-		if req.Body != nil {
-			name = req.Body.DagName
-		}
-	case api.EditRetryDAGRunRequestObject:
-		if req.Body != nil {
-			name = req.Body.DagName
-		}
-	case api.PreviewEditRetryDAGRunRequestObject:
 		if req.Body != nil {
 			name = req.Body.DagName
 		}

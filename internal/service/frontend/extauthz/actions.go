@@ -27,6 +27,12 @@ const (
 	// workflow, or changes its settings, webhook, notifications or incident
 	// policy. Asked on a library workflow, it changes the definition that
 	// every project runs.
+	//
+	// It sets the commands the workflow runs, on its schedule too, and the
+	// name its runs are recorded under. Those commands run with Dagu's
+	// access to every workflow and run on their host, so the action does
+	// not keep its subject within one workflow: grant it only to subjects
+	// trusted with that access.
 	ActionWorkflowsWrite Action = "workflows.write"
 
 	// ActionRunsList lists the runs, run activity, artifacts and backfills
@@ -48,9 +54,10 @@ const (
 	// project, it cancels a backfill of any of its workflows.
 	ActionRunsStop Action = "runs.stop"
 	// ActionRunsRetry retries, reschedules or resumes a run. A retry that
-	// records its run under another workflow's name is asked on that
-	// workflow too, and a retry with an edited spec also needs
-	// ActionWorkflowsWrite on each workflow it is asked on.
+	// records its run under another workflow's name, given by dagName or by
+	// an edited spec, is asked on that workflow too, and a retry with an
+	// edited spec also needs ActionWorkflowsWrite on each workflow it is
+	// asked on.
 	ActionRunsRetry Action = "runs.retry"
 	// ActionRunsUpdate approves, rejects, pushes back or changes a step of a
 	// run, completes its human tasks and answers its agents.
