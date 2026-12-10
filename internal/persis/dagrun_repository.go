@@ -25,6 +25,7 @@ type DAGRunRepository struct {
 	latestStatusToday bool
 	location          *time.Location
 	now               func() time.Time
+	retentionDays     int
 	removalEnqueuer   DAGRunRemovalEnqueuer
 	ephemeral         DAGRunStore
 	slotIndex         SlotIndex
@@ -51,6 +52,7 @@ func NewDAGRunRepository(store DAGRunStore, workDirs dagrun.WorkDirStore, option
 		latestStatusToday: options.LatestStatusToday,
 		location:          location,
 		now:               now,
+		retentionDays:     options.RetentionDays,
 		removalEnqueuer:   options.RemovalEnqueuer,
 		ephemeral:         options.EphemeralStore,
 		slotIndex:         options.SlotIndex,
@@ -403,7 +405,107 @@ func (r *DAGRunRepository) RemoveOldDAGRuns(
 	return r.removeOldDAGRuns(ctx, request, options.DropSlots)
 }
 
+// HistRetentionDays returns how many days the finished runs of dag are kept:
+// its own days, or the server's when those are longer.
+func (r *DAGRunRepository) HistRetentionDays(dag *ir.DAG) int {
+	return max(dag.HistRetentionDays, r.retentionDays)
+}
+
+// SweepExpiredDAGRuns removes the finished runs past retention in every run
+// history, whether or not its DAG is among definitions. A history without a
+// definition keeps what its newest run recorded. It does nothing while the
+// server has no retention.
+func (r *DAGRunRepository) SweepExpiredDAGRuns(ctx context.Context, definitions []*ir.DAG) (DAGRunSweepResult, error) {
+	if r.retentionDays <= 0 {
+		return DAGRunSweepResult{}, nil
+	}
+	defined := make(map[string]DAGRunRetention, len(definitions))
+	for _, dag := range definitions {
+		if dag == nil || dag.Name == "" {
+			continue
+		}
+		retention := NewDAGRunRetention(dag.HistRetentionDays, dag.HistRetentionRuns, r.retentionDays)
+		if known, ok := defined[dag.Name]; ok {
+			retention = retention.Merge(known)
+		}
+		defined[dag.Name] = retention
+	}
+	return r.store.SweepExpiredDAGRuns(ctx, DAGRunSweepRequest{
+		Now:         NewUTC(r.now()),
+		ServerDays:  r.retentionDays,
+		Definitions: defined,
+		Hooks:       r.removalHooks(false),
+	})
+}
+
+// removalHooks returns what a removal by age does for each run: before the
+// run is removed, its agent sessions are queued for cleanup and its slot is
+// recorded; after, its work directory is removed.
+func (r *DAGRunRepository) removalHooks(dropSlots bool) DAGRunRemovalHooks {
+	return DAGRunRemovalHooks{
+		Prepare: func(ctx context.Context, removal DAGRunRemoval) error {
+			if r.removalEnqueuer != nil {
+				if err := r.removalEnqueuer.EnqueueDAGRunRemoval(ctx, removal.DAGRun, removalAgentSessions(removal)); err != nil {
+					return fmt.Errorf("enqueue agent session cleanup for dag-run %s: %w", removal.DAGRun.ID, err)
+				}
+			}
+			return r.recordSlotRemovalOf(ctx, removal.Status, dropSlots, true)
+		},
+		Removed: func(ctx context.Context, removal DAGRunRemoval) error {
+			workDirRef, err := normalizeWorkDirRef(dagrun.WorkDirRef{DAGRun: removal.DAGRun})
+			if err != nil {
+				return err
+			}
+			if err := r.workDirs.Remove(ctx, workDirRef); err != nil {
+				return fmt.Errorf("remove work directory for dag-run %s: %w", removal.DAGRun.ID, err)
+			}
+			return nil
+		},
+	}
+}
+
+// removalAgentSessions returns the agent sessions of a run and its sub-runs.
+func removalAgentSessions(removal DAGRunRemoval) []ir.AgentSessionResource {
+	resources := ir.MergeAgentSessionResources(removal.Status.AgentSessions, removal.Status.Nodes)
+	for _, sub := range removal.SubStatuses {
+		resources = ir.MergeAgentSessionResources(resources, sub.Nodes)
+		resources = append(resources, sub.AgentSessions...)
+		resources = ir.MergeAgentSessionResources(resources, nil)
+	}
+	return resources
+}
+
+// removeExpiredDAGRuns removes the runs of the request's DAG that are past
+// its time, and returns their IDs.
+func (r *DAGRunRepository) removeExpiredDAGRuns(ctx context.Context, request DAGRunRetentionRequest, dropSlots bool) ([]string, error) {
+	var (
+		ids   []string
+		hooks DAGRunRemovalHooks
+	)
+	if !request.DryRun {
+		hooks = r.removalHooks(dropSlots)
+	}
+	removed := hooks.Removed
+	hooks.Removed = func(ctx context.Context, removal DAGRunRemoval) error {
+		ids = append(ids, removal.DAGRun.ID)
+		if removed == nil {
+			return nil
+		}
+		return removed(ctx, removal)
+	}
+	_, err := r.store.RemoveExpiredDAGRuns(ctx, DAGRunExpiryRequest{
+		Name:      request.Name,
+		OlderThan: request.OlderThan,
+		DryRun:    request.DryRun,
+		Hooks:     hooks,
+	})
+	return ids, err
+}
+
 func (r *DAGRunRepository) removeOldDAGRuns(ctx context.Context, request DAGRunRetentionRequest, dropSlots bool) ([]string, error) {
+	if request.KeepRuns <= 0 {
+		return r.removeExpiredDAGRuns(ctx, request, dropSlots)
+	}
 	// Each run is removed on its own when something must be done for it
 	// first: its agent sessions queued for cleanup, or its slot recorded.
 	if !request.DryRun && (r.removalEnqueuer != nil || r.slotIndex != nil) {

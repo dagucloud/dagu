@@ -27,7 +27,7 @@ type runStateStore struct {
 
 func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAttemptRequest) (runstate.Attempt, error) {
 	if req.DAG != nil && req.DAG.HistRetentionRuns == 0 {
-		if _, err := s.repository.RemoveOldDAGRuns(ctx, req.DAG.Name, req.DAG.HistRetentionDays, DAGRunRetentionOptions{}); err != nil {
+		if _, err := s.repository.RemoveOldDAGRuns(ctx, req.DAG.Name, s.repository.HistRetentionDays(req.DAG), DAGRunRetentionOptions{}); err != nil {
 			logger.Error(ctx, "DAG runs data cleanup failed", tag.Error(err))
 		}
 	}

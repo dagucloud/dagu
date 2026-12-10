@@ -37,6 +37,9 @@ import (
 // outlives a holder that stopped renewing it, such as an interrupted command.
 const LockStaleThreshold = 30 * time.Second
 
+// lockRetryInterval is how often a waiter tries to take that lock.
+const lockRetryInterval = 50 * time.Millisecond
+
 // DataRoot manages the directory structure for run history data.
 // It handles the organization of run data in a hierarchical structure
 // based on year, month, and day.
@@ -66,13 +69,17 @@ func NewDataRoot(baseDir, dagName string) DataRoot {
 
 // NewDataRootWithArtifactDir creates a new DataRoot with an explicit trusted artifact root.
 func NewDataRootWithArtifactDir(baseDir, dagName, artifactDir string) DataRoot {
-	root := DataRoot{baseDir: baseDir, artifactDir: artifactDir}
-	root.prefix = existingDAGDirName(baseDir, dagName)
+	return newDataRoot(baseDir, existingDAGDirName(baseDir, dagName), artifactDir)
+}
+
+// newDataRoot opens the run history kept in the directory dirName of baseDir.
+func newDataRoot(baseDir, dirName, artifactDir string) DataRoot {
+	root := DataRoot{baseDir: baseDir, artifactDir: artifactDir, prefix: dirName}
 	root.dagRunsDir = filepath.Join(baseDir, root.prefix, "dag-runs")
 	root.globPattern = filepath.Join(root.dagRunsDir, "*", "*", "*", DAGRunDirPrefix+"*")
 	root.DirLock = dirlock.New(root.dagRunsDir, &dirlock.LockOptions{
 		StaleThreshold: LockStaleThreshold,
-		RetryInterval:  50 * time.Millisecond, // Default retry interval
+		RetryInterval:  lockRetryInterval,
 	})
 
 	return root
@@ -322,7 +329,7 @@ func (dr DataRoot) Remove() error {
 	return nil
 }
 
-// removeOldBefore removes dag-runs whose recorded time is strictly before keepTime.
+// removeOldBefore removes dag-runs created and last updated before keepTime.
 // Active (non-final) runs are never removed. If dryRun is true, it returns the run
 // IDs that would be removed without actually deleting them.
 func (dr DataRoot) removeOldBefore(ctx context.Context, keepTime persis.TimeInUTC, dryRun bool) ([]string, error) {
@@ -330,29 +337,14 @@ func (dr DataRoot) removeOldBefore(ctx context.Context, keepTime persis.TimeInUT
 		return nil, nil
 	}
 
-	dagRuns := dr.listDAGRunsInRange(ctx, persis.TimeInUTC{}, keepTime, &listDAGRunsInRangeOpts{})
-
-	var (
-		removedRunIDs []string
-		removeErrs    []error
-	)
-
-	for _, r := range dagRuns {
-		removable, err := dr.canRemoveDAGRun(ctx, r, keepTime.Time)
-		if err != nil {
-			removeErrs = append(removeErrs, err)
-			continue
-		}
-		if !removable {
-			continue
-		}
-		if err := dr.removeDAGRun(ctx, r, dryRun); err != nil {
-			removeErrs = append(removeErrs, err)
-			continue
-		}
-		removedRunIDs = append(removedRunIDs, r.dagRunID)
-	}
-	return removedRunIDs, errors.Join(removeErrs...)
+	var removedRunIDs []string
+	_, err := dr.removeExpired(ctx, keepTime.Time, dryRun, persis.DAGRunRemovalHooks{
+		Removed: func(_ context.Context, removal persis.DAGRunRemoval) error {
+			removedRunIDs = append(removedRunIDs, removal.DAGRun.ID)
+			return nil
+		},
+	})
+	return removedRunIDs, err
 }
 
 // RemoveOldByRuns removes dag-runs beyond the most recent retentionRuns.
