@@ -2069,6 +2069,11 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == executor.AgentKindAuthRequired {
 		shouldRetry = false
 	}
+	// An attempt that may have changed something it could not confirm is
+	// never retried: a new attempt could make the change twice.
+	if executor.IsUnsettled(execErr) {
+		shouldRetry = false
+	}
 	logger.Debug(ctx, "Checking retry policy",
 		tag.ExitCode(exitCode),
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),

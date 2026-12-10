@@ -149,6 +149,13 @@ element with no pattern for the action, and, on Windows, every element
 pattern. It then holds the desktop until it ends. Without the desktop an
 act maximizes no window.
 
+An element's pattern that fails once the element may have acted, as when
+the application does not answer in time, leaves the operation unsettled. A
+step that fails while an operation is unsettled says which element it was,
+and its `retry_policy` does not run it again, since a second attempt could
+do the action twice. A pattern the element refused, and one that only
+opens a control, leave nothing unsettled.
+
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation
 there until the step ends or works in another; a step that finds the

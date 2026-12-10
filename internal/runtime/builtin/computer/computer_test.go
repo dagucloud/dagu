@@ -24,6 +24,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1055,6 +1056,42 @@ func TestUnconfirmedElementActionCountsAsTouched(t *testing.T) {
 		assert.Contains(t, first.observations[1].Results[0].Error, "The action may have taken effect. Repeat that action only if the screen shows it did not happen.")
 	})
 }
+
+// A step that fails after an element's action the application did not
+// confirm says so and is marked unsettled, so it is not run again on its
+// retry policy; one whose element refused the action is not.
+func TestFailureAfterAnUnconfirmedActionIsUnsettled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		err       error
+		unsettled bool
+	}{
+		{name: "no answer", err: errors.New("invoke: no answer within 5s; the application may still be handling it"), unsettled: true},
+		{name: "refused", err: desktop.ErrRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				run.elements.failPattern("saveButton", tc.err)
+				failed := run.execute(pointerlessSave, nil)
+				require.Error(t, failed.err)
+				assert.Equal(t, tc.unsettled, executor.IsUnsettled(failed.err))
+				if tc.unsettled {
+					assert.ErrorContains(t, failed.err, `The application did not confirm the action on button "保存", which may have taken effect, so the step is not retried`)
+				}
+			})
+		})
+	}
+}
+
+// pointerlessSave is a step that saves the expense form through the 保存
+// button's own pattern, with no model to heal it.
+const pointerlessSave = `{"ai": "never", "input": "direct", "idle": "0", "do": [{"act": {"instruction": "Save the invoice",
+	"recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "saveButton"}}]}}}]}`
 
 // Under ai: never an act replays its recording without a model, and fails
 // when there is none or the screen no longer matches, without a model
