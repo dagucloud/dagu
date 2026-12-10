@@ -62,6 +62,8 @@ var (
 	WithWorkerID = runctx.WithWorkerID
 	// WithProject sets the name of the run's project.
 	WithProject = runctx.WithProject
+	// WithWikiDir sets the wiki directory of the run's project.
+	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.
 	WithTriggerType = runctx.WithTriggerType
 	// WithTriggerActor sets the attributable trigger actor.
@@ -85,6 +87,8 @@ var (
 	WithDefaultEnvVars = runctx.WithDefaultEnvVars
 	// WithEnvVars sets additional execution-scoped environment variables.
 	WithEnvVars = runctx.WithEnvVars
+	// WithWebhookPayloadFile sets the file with the request body of a webhook run.
+	WithWebhookPayloadFile = runctx.WithWebhookPayloadFile
 	// WithInheritedEnvs sets environment entries a child run inherits from the
 	// parent run scope.
 	WithInheritedEnvs = runctx.WithInheritedEnvs
@@ -118,6 +122,8 @@ var (
 	WithConnections = runctx.WithConnections
 	// WithModelGateway sets the gateway of the run's model requests.
 	WithModelGateway = runctx.WithModelGateway
+	// WithSkillsDir sets the skills directory of the run's project.
+	WithSkillsDir = runctx.WithSkillsDir
 	// WithNoReuse records that manifest hits are disabled for the run.
 	WithNoReuse = runctx.WithNoReuse
 	// WithRedirectRoot sets where the run writes step redirect files.

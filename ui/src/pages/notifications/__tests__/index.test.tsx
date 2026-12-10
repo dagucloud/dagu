@@ -15,6 +15,11 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
+import type { Project } from '@/lib/project';
 import { NotificationEventType } from '@/api/v1/schema';
 import { hasUnsavedEdits } from '@/lib/unsavedEdits';
 
@@ -200,7 +205,9 @@ function renderRulesPage(
             } as never
           }
         >
-          <NotificationRulesPage />
+          <ProjectContext.Provider value={projectContext()}>
+            <NotificationRulesPage />
+          </ProjectContext.Provider>
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -209,6 +216,20 @@ function renderRulesPage(
   return {
     changeScope: (workspaceName?: string, remoteNode = 'local') =>
       view.rerender(page(workspaceName, remoteNode)),
+  };
+}
+
+// The project state of the selected node: projects on, with payments
+// selected, when mocks.projectsEnabled is set.
+function projectContext(): ProjectContextValue {
+  return {
+    enabled: mocks.projectsEnabled,
+    projects: [{ name: 'payments', displayName: 'Payments' } as Project],
+    loaded: true,
+    error: null,
+    project: mocks.projectsEnabled ? 'payments' : '',
+    selectProject: () => undefined,
+    refresh: () => undefined,
   };
 }
 
@@ -1111,6 +1132,24 @@ describe('NotificationRulesPage', () => {
     }
   );
 
+  // A refetch that fails replaces the rules with its error, and one that
+  // succeeds brings them back.
+  it('shows a load error after the rules loaded and recovers', () => {
+    const { changeScope } = renderRulesPage();
+    const loaded = mocks.useQuery.getMockImplementation()!;
+    mocks.useQuery.mockImplementation((path: string, init: object) =>
+      path === '/notification-routes/global'
+        ? { error: { message: 'Rules are unavailable' }, isLoading: false }
+        : loaded(path, init)
+    );
+    changeScope();
+    expect(screen.getByText('Rules are unavailable')).toBeInTheDocument();
+
+    mocks.useQuery.mockImplementation(loaded);
+    changeScope();
+    expect(screen.getByRole('checkbox', { name: 'Aborted' })).toBeChecked();
+  });
+
   it('loads operational defaults for saved routes without events', () => {
     renderRulesPage([], []);
 
@@ -1182,6 +1221,24 @@ describe('NotificationRulesPage', () => {
         name: 'Add channel',
       })
     ).not.toBeInTheDocument();
+  });
+
+  // While projects are on, the selected project's rules stand in for Global
+  // ones, and no workspace layer exists.
+  it('names the selected project while projects are on', async () => {
+    mocks.projectsEnabled = true;
+    const user = userEvent.setup();
+    renderRulesPage();
+
+    expect(screen.getByLabelText('Applies to')).toHaveTextContent(
+      'Payments project'
+    );
+    expect(
+      screen.getByText('Used unless a workflow has its own rules.')
+    ).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('Project rules saved')).toBeVisible();
   });
 
   it('adds a route for an unused channel', async () => {

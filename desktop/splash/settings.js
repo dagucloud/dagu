@@ -20,7 +20,6 @@
 
   async function load() {
     const view = await invoke('read_settings');
-    element('open-at-login').checked = view.openAtLogin;
     if (!portEdited) {
       element('port').value = view.port ?? '';
     }
@@ -31,6 +30,16 @@
     element('coordinator-address').textContent =
       view.coordinatorAddress ?? 'Not running';
     element('ca-file').textContent = view.caFile ?? 'Not created yet';
+    // Only a desktop user that the app created has a browser password; the
+    // app never changes the password of an account that the user brought.
+    const user = view.username ?? 'the desktop user';
+    element('sign-in').textContent = view.browserPassword
+      ? `Browsers sign in as ${user} with the browser password.`
+      : `Browsers sign in as ${user} with the password of that user. ` +
+        'Dagu Desktop does not keep or change it.';
+    element('sign-in-section').hidden = !view.browserPassword && !view.username;
+    element('show-browser-password').hidden = !view.browserPassword;
+    element('change-browser-password').hidden = !view.browserPassword;
     element('cli-section').hidden = !view.commandLineTool;
     const clients = view.mcpClients ?? [];
     const client = element('mcp-client');
@@ -47,6 +56,7 @@
       client.value = chosen;
     }
     element('mcp-section').hidden = clients.length === 0;
+    element('notices-section').hidden = !view.notices;
     element('remove').hidden = !view.removable;
     element('remove-app').textContent = view.removeLabel;
   }
@@ -64,9 +74,6 @@
     }
   }
 
-  element('open-at-login').addEventListener('change', (event) =>
-    run('save_open_at_login', { enabled: event.target.checked }, 'Saved.'),
-  );
   element('port').addEventListener('input', () => {
     portEdited = true;
   });
@@ -115,6 +122,7 @@
     'show_browser_password',
     'change_browser_password',
     'remove_app',
+    'show_notices',
   ]) {
     element(command.replaceAll('_', '-')).addEventListener('click', () =>
       run(command),

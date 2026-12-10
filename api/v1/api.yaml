@@ -9580,7 +9580,7 @@ paths:
             type: string
         - name: surface
           in: query
-          description: "Filter by accepted credential surface (e.g., mcp, rest_api)"
+          description: "Filter by accepted credential surface (e.g., mcp, rest_api, a2a)"
           required: false
           schema:
             type: string
@@ -15450,6 +15450,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/PerPage"
       responses:
@@ -15470,6 +15471,7 @@ paths:
       parameters:
         - $ref: "#/components/parameters/ConnectionWorkspace"
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15497,6 +15499,8 @@ paths:
       operationId: "getConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection"
@@ -15512,6 +15516,8 @@ paths:
       operationId: "updateConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15533,6 +15539,8 @@ paths:
       operationId: "deleteConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Connection removed"
@@ -15542,12 +15550,13 @@ paths:
   /connection-attention:
     get:
       summary: "Count the connections that need attention"
-      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
+      description: "Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body."
       operationId: "getConnectionAttention"
       tags:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connections that need attention"
@@ -15613,6 +15622,8 @@ paths:
       operationId: "startConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: false
         content:
@@ -15636,6 +15647,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Session status"
@@ -15653,6 +15665,7 @@ paths:
         - "connections"
       parameters:
         - $ref: "#/components/parameters/ConnectionSession"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "Session cancelled"
@@ -15670,6 +15683,8 @@ paths:
       operationId: "completeConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15693,6 +15708,8 @@ paths:
       operationId: "confirmConnectionAuthorization"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15720,6 +15737,8 @@ paths:
       operationId: "fetchConnectionToken"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Connection connected"
@@ -15741,6 +15760,8 @@ paths:
       operationId: "importConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15768,6 +15789,8 @@ paths:
       operationId: "testConnection"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "One result per service"
@@ -15790,6 +15813,7 @@ paths:
       tags:
         - "connections"
       parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
         - name: server
           in: query
           description: "The service whose tools to list. Omitted, every MCP service of the connection."
@@ -15822,6 +15846,8 @@ paths:
       operationId: "callConnectionTool"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -15854,6 +15880,8 @@ paths:
       operationId: "answerConnectionToolCall"
       tags:
         - "connections"
+      parameters:
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -16058,7 +16086,7 @@ paths:
   /projects:
     get:
       summary: "List projects"
-      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists the state directories that record a project the registry lacks. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
+      description: "Lists the projects the caller has a role in, the default project first, then by name, each with the caller's role and its state. For an admin, it also lists each project's files that run in place, the state directories that record a project the registry lacks, and the warnings about the paths that projects use. On a remote node, it needs a local admin, since the node answers with its stored credential. Not found while projects are off."
       operationId: "listProjects"
       tags:
         - "projects"
@@ -16159,6 +16187,92 @@ paths:
                 $ref: "#/components/schemas/Error"
         "404":
           description: "Projects are off, or the install has no report"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}/restore:
+    post:
+      summary: "Restore the project of unattached state directories"
+      description: "Registers again the project that the unattached state directories of the name record, under the ID they record, so that its runs, settings, and grants come back. Its DAG directory is `<projects_dir>/<name>`, created when it does not exist, and its display name is its name. Admin only, and audited. Not found while projects are off."
+      operationId: "restoreUnattachedProject"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "200":
+          description: "The project as registered"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "The recorded name breaks the rules of a project name; nothing was stored"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A project has the name, the state directories of the name record different projects, the DAG directory would hold a protected path, or another create or delete of a project is running; nothing was stored. `message` names the project that has the name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/unattached/{unattachedProjectName}:
+    delete:
+      summary: "Delete unattached state directories"
+      description: "Removes the unattached state directories that record a project of the name, with the runs, logs, and settings in them, and the state that the links migration made in them lead to. A create of the name is no longer refused for them. Admin only, and audited. Not found while projects are off."
+      operationId: "deleteUnattachedStateDirs"
+      tags:
+        - "projects"
+      parameters:
+        - $ref: "#/components/parameters/UnattachedProjectName"
+        - $ref: "#/components/parameters/RemoteNode"
+      responses:
+        "204":
+          description: "The state directories were removed"
+        "403":
+          description: "Not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "No unattached state directory records a project of this name, or projects are off"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "A state directory is or holds a protected path, a registered project has the name, or another create or delete of a project is running; nothing was removed"
           content:
             application/json:
               schema:
@@ -16596,7 +16710,7 @@ components:
     ConnectionWorkspace:
       name: workspace
       in: query
-      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name."
+      description: "The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it."
       required: false
       schema:
         type: string
@@ -16620,6 +16734,14 @@ components:
       in: query
       description: "The session handle that starting the session returned."
       required: true
+      schema:
+        type: string
+
+    UnattachedProjectName:
+      name: unattachedProjectName
+      in: path
+      required: true
+      description: "Name of the project that unattached state directories record, as the list of projects gives it"
       schema:
         type: string
 
@@ -16933,6 +17055,12 @@ components:
         workspace:
           type: string
           description: "Canonical workspace for filtering"
+        projectId:
+          type: string
+          description: "ID of the project the action was in, for an action in a project"
+        project:
+          type: string
+          description: "Name of that project when the action happened"
         credentialId:
           type: string
           description: "Credential ID used for the request"
@@ -20090,7 +20218,7 @@ components:
 
     HealthResponse:
       type: object
-      description: "Response object for the health check endpoint"
+      description: "Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them"
       properties:
         status:
           type: string
@@ -20377,6 +20505,9 @@ components:
         workspace:
           type: string
           description: "Workspace the DAG belongs to, if any"
+        project:
+          type: string
+          description: "Project the DAG belongs to, while projects are on"
         via:
           type: string
           description: "The calendar the DAG names, when it uses this calendar through includes"
@@ -20705,6 +20836,7 @@ components:
         - "file"
         - "restart"
         - "backfill"
+        - "a2a"
 
     RestartPolicy:
       type: string
@@ -21362,6 +21494,9 @@ components:
           type: string
         value:
           type: string
+        link:
+          type: boolean
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."
@@ -22902,6 +23037,11 @@ components:
             - string
             - json
           description: "Output value type. JSON outputs must contain valid JSON text."
+        display:
+          type: string
+          enum:
+            - link
+          description: "Optional presentation hint for string value outputs only, not JSON or path outputs."
         path:
           type: string
           description: "Regular-file path published atomically by a build step"
@@ -25213,6 +25353,13 @@ components:
           type: string
           format: date-time
           description: "When Dagu Console stores this server's finished runs again, after its workspace reached the daily limit; absent when the last accepted report was not told of a pause"
+        lastRefusal:
+          type: string
+          description: "Why Dagu Console refused the last report this server sent, as it answered, with the HTTP status; absent before a refusal and once Dagu Console accepts a report"
+        lastRefusalAt:
+          type: string
+          format: date-time
+          description: "When Dagu Console refused the last report; absent with lastRefusal"
       required:
         - level
         - auditLevel
@@ -25442,7 +25589,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25539,7 +25686,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25595,7 +25742,7 @@ components:
           description: "Interfaces where this API key may be accepted"
           items:
             type: string
-            enum: [rest_api, mcp]
+            enum: [rest_api, mcp, a2a]
         attributionClass:
           type: string
           enum: [user_owned, service_account]
@@ -25647,6 +25794,7 @@ components:
         - doc-asset
         - file
         - calendar
+        - a2a-publishing
 
     SyncItem:
       type: object
@@ -26005,7 +26153,7 @@ components:
           type: boolean
         interval:
           type: integer
-          description: "Sync interval in seconds"
+          description: "Sync interval in seconds, from 0 to 31536000 (one year). 0 pulls on no schedule. An update with another value is refused with 400."
       required:
         - enabled
         - onStartup
@@ -26778,7 +26926,7 @@ components:
           type: string
         workspace:
           type: string
-          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name."
+          description: "global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project."
         provider:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
@@ -28465,10 +28613,15 @@ components:
           $ref: "#/components/schemas/ProjectState"
         role:
           $ref: "#/components/schemas/UserRole"
+        inPlaceFiles:
+          type: array
+          description: "The DAG files outside the project's DAG directory that run in place as the project's, as migration recorded them, whether or not each exists. A run's working directory defaults to the folder of its DAG file, so moving one into the DAG directory changes it. Listed for admins only"
+          items:
+            type: string
 
     UnattachedStateDir:
       type: object
-      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it"
+      description: "A state directory that records a project the registry lacks. A create of that name is refused until an admin restores or deletes it. Several directories may record one project; a restore or delete by the name acts on all of them"
       required:
         - path
         - name
@@ -28493,6 +28646,11 @@ components:
           description: "Listed for admins only"
           items:
             $ref: "#/components/schemas/UnattachedStateDir"
+        warnings:
+          type: array
+          description: "The warnings about the paths that projects use, which the server also logs at startup, as when paths.projects_dir and paths.dags_dir lie on different file systems. Listed for admins only"
+          items:
+            type: string
 
     MigrationReport:
       type: object
@@ -28509,7 +28667,7 @@ components:
             $ref: "#/components/schemas/MigrationReportProject"
         moves:
           type: array
-          description: "The paths of the default project's state that moved"
+          description: "The paths of v2's state that moved into projects"
           items:
             $ref: "#/components/schemas/MigrationReportMove"
         attention:

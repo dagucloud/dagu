@@ -64,6 +64,9 @@ func (s *QueueStore) enqueue(ctx context.Context, name string, priority queue.Qu
 	if name == "" {
 		return fmt.Errorf("queue store: queue name is required")
 	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return fmt.Errorf("queue store: %w", err)
+	}
 	if dagRun.Name == "" || dagRun.ID == "" {
 		return fmt.Errorf("queue store: dag-run reference is required")
 	}
@@ -95,6 +98,9 @@ func (s *QueueStore) EnsureRetryAdmission(ctx context.Context, name string, prio
 func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity, project string) (bool, error) {
 	if name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
 		return false, errors.New("queue store: incomplete retry admission identity")
+	}
+	if err := ir.ValidateQueueName(name); err != nil {
+		return false, fmt.Errorf("queue store: %w", err)
 	}
 	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
 		return false, fmt.Errorf("queue store: invalid queue priority %d", priority)
@@ -137,6 +143,54 @@ func (s *QueueStore) ensureRetryAdmission(ctx context.Context, name string, prio
 		return false, fmt.Errorf("queue store: index retry admission: %w", err)
 	}
 	return created, nil
+}
+
+// RetryAdmissionState reports whether the deterministic item for identity
+// exists and is listed in the named queue's read index.
+func (s *QueueStore) RetryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (queue.RetryAdmissionState, error) {
+	return s.retryAdmissionState(ctx, name, priority, dagRun, identity, "")
+}
+
+// retryAdmissionState is RetryAdmissionState for a run of the project with the
+// given ID. It performs read-only lookups without rebuilding or mutating
+// stored queue state.
+func (s *QueueStore) retryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity, project string) (queue.RetryAdmissionState, error) {
+	if s == nil || name == "" || dagRun.Name == "" || dagRun.ID == "" || identity.ID == "" || identity.AttemptID == "" {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	if priority != queue.QueuePriorityHigh && priority != queue.QueuePriorityLow {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	queuedAt, err := time.Parse(time.RFC3339Nano, identity.QueuedAt)
+	if err != nil {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	itemID := retryAdmissionItemID(priority, identity.ID, project, queuedAt)
+	rec, err := s.col.Get(ctx, queueRecordID(name, itemID))
+	if errors.Is(err, persis.ErrNotFound) {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	if err != nil {
+		return queue.RetryAdmissionAbsent, err
+	}
+	var existing queueItemPayload
+	if err := persis.Decode(rec, &existing); err != nil {
+		return queue.RetryAdmissionAbsent, err
+	}
+	if existing.FileName != itemID+".json" || existing.DAGRun != dagRun || existing.Project != project ||
+		!existing.QueuedAt.Equal(queuedAt) || existing.Admission == nil || *existing.Admission != identity {
+		return queue.RetryAdmissionAbsent, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx, ok, err := s.loadQueueIndexLocked(ctx, name)
+	if err != nil && !errors.Is(err, persis.ErrCorrupt) {
+		return queue.RetryAdmissionPresent, err
+	}
+	if err == nil && ok && idx.findItemOffset(itemID) >= 0 {
+		return queue.RetryAdmissionIndexed, nil
+	}
+	return queue.RetryAdmissionPresent, nil
 }
 
 // retryAdmissionItemID returns the ID of the item of a retry admission of

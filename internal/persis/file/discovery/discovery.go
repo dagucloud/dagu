@@ -31,6 +31,10 @@ const (
 	// executeBits are the permission bits that a record, unlike its folder,
 	// does not take.
 	executeBits = 0o111
+	// sharedRecordMaxAge is how long a shared record of another host stays
+	// after its process started, since no server here can check that
+	// process.
+	sharedRecordMaxAge = 24 * time.Hour
 )
 
 // Record describes a server of this version: where it listens, its process,
@@ -123,16 +127,31 @@ func (f Folder) Remove(instanceID string) error {
 }
 
 // RemoveStale removes the records that name host and a process that no
-// longer runs.
+// longer runs. The shared folder also loses the records of other hosts whose
+// process started more than a day ago, or at a time they do not tell, so
+// hosts that never return, such as pods on a shared volume, leave no record
+// behind for good.
 func (f Folder) RemoveStale(host string) error {
 	records, err := f.read()
+	cutoff := time.Now().Add(-sharedRecordMaxAge)
 	var errs []error
 	for path, r := range records {
-		if r.Host == host && !r.running() {
+		if f.stale(r, host, cutoff) {
 			errs = append(errs, removeRecord(path))
 		}
 	}
 	return errors.Join(append(errs, err)...)
+}
+
+// stale reports whether RemoveStale on host removes r, given the cutoff for
+// shared records of other hosts. A private record of another host name
+// stays: it names a process of this computer, which may still run after the
+// computer was renamed.
+func (f Folder) stale(r Record, host string, cutoff time.Time) bool {
+	if r.Host == host {
+		return !r.running()
+	}
+	return !f.private && r.StartedAt.Before(cutoff)
 }
 
 // Running returns the records of the profile profileID whose process runs.

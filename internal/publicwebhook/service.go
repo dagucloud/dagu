@@ -58,7 +58,8 @@ type Webhooks interface {
 type Runs interface {
 	// DAG loads the DAG wh starts.
 	DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error)
-	// Queued counts the runs waiting on the queue of wh's DAG.
+	// Queued counts the runs waiting on the queue of wh's DAG, or, when each
+	// run of the DAG resolves its own queue, the DAG's runs on any queue.
 	Queued(ctx context.Context, wh *auth.Webhook, dag *ir.DAG) (int, error)
 	// Enqueue queues a run of wh's DAG named runID with params. A run by
 	// that ID that already exists counts as queued. An error wrapping

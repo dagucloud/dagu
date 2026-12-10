@@ -311,7 +311,7 @@ it reads does:
 
 | Field | Type | Allowed in mode | Required rule | Meaning |
 | --- | --- | --- | --- | --- |
-| `project` | string | Target mode only. | Optional for every target except `references`, `reference`, `workbook`, `connections`, and `connection`, where it is forbidden. | Project name, matched without regard to case. Defaults to `default`. |
+| `project` | string | Target mode only. | Optional for every target except `references`, `reference`, and `workbook`, where it is forbidden. | Project name, matched without regard to case. Defaults to `default`. |
 | `library` | boolean | Target mode only. | Optional for `dags`, `dag`, `dag_spec`, `dag_search`, `runs`, `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | `true` reads the library DAGs that run in the project, and their runs there, apart from the project's own DAGs of the same names. |
 
 Rules:
@@ -328,10 +328,11 @@ Rules:
   `library`, `dag_search` searches the library through the project and marks
   each result `library`. A cursor continues only the search that made it, as
   Spec 102 "Search" states.
-- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`, and
-  `dag_search`, and the error says to name the project instead. A page of a
-  v2 workspace in the default project is read by its path, such as
-  `ops/runbook`. `connections` and `connection` keep `workspace`.
+- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`,
+  `dag_search`, `connections`, and `connection`, and the error says to name
+  the project instead. A page of a v2 workspace in the default project is
+  read by its path, such as `ops/runbook`. A project owns its connections
+  ([Spec 107](107-connections.md)).
 - A DAG target for a DAG the project lacks fails with `resource_not_found`,
   and the message names the projects the caller can see that have a DAG of
   that name.

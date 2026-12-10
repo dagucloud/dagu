@@ -355,12 +355,35 @@ func (a *API) GetSyncItemDiff(ctx context.Context, req api.GetSyncItemDiffReques
 // project's API is built again while an update may run on the old one.
 var syncConfigUpdates sync.Mutex
 
+// maxAutoSyncIntervalSeconds is the longest auto-sync interval, one year.
+// A far longer one overflows the sync's timer.
+const maxAutoSyncIntervalSeconds = 365 * 24 * 60 * 60
+
+// validateAutoSyncInterval refuses an auto-sync interval outside 0, which
+// pulls on no schedule, to one year.
+func validateAutoSyncInterval(body *api.UpdateSyncConfigJSONRequestBody) error {
+	if body == nil || body.AutoSync == nil {
+		return nil
+	}
+	if interval := body.AutoSync.Interval; interval < 0 || interval > maxAutoSyncIntervalSeconds {
+		return &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    fmt.Sprintf("autoSync.interval must be from 0 to %d seconds (one year); got %d", maxAutoSyncIntervalSeconds, interval),
+			HTTPStatus: http.StatusBadRequest,
+		}
+	}
+	return nil
+}
+
 // UpdateSyncConfig updates the Git sync configuration.
 func (a *API) UpdateSyncConfig(ctx context.Context, req api.UpdateSyncConfigRequestObject) (api.UpdateSyncConfigResponseObject, error) {
 	if err := a.requireAdmin(ctx); err != nil {
 		return nil, err
 	}
 	if err := a.requireSyncService(); err != nil {
+		return nil, err
+	}
+	if err := validateAutoSyncInterval(req.Body); err != nil {
 		return nil, err
 	}
 
@@ -819,7 +842,7 @@ func syncItemFilePath(itemID string, kind gitsync.SyncItemKind, fileExtension st
 			return itemID + fileExtension
 		}
 		return itemID + ".md"
-	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar:
+	case gitsync.SyncItemKindDAG, gitsync.SyncItemKindCalendar, gitsync.SyncItemKindA2APublishing:
 	}
 	if strings.EqualFold(fileExtension, ".yml") {
 		return itemID + ".yml"
@@ -878,6 +901,8 @@ func toAPISyncItemKind(kind gitsync.SyncItemKind) api.SyncItemKind {
 		return api.SyncItemKindDoc
 	case gitsync.SyncItemKindCalendar:
 		return api.SyncItemKindCalendar
+	case gitsync.SyncItemKindA2APublishing:
+		return api.SyncItemKindA2aPublishing
 	case gitsync.SyncItemKindDAG:
 	}
 	return api.SyncItemKindDag

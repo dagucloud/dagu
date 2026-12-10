@@ -607,12 +607,20 @@ var metadataExecutionPlacementStage = transformStage{
 	dagField("overlap_policy", buildOverlapPolicy, func(out *ir.DAG, v ir.OverlapPolicy) { out.OverlapPolicy = v }),
 }
 
+// metadataRetentionStage carries how long a DAG keeps its runs, which the
+// scheduler reads to remove the runs past retention.
+var metadataRetentionStage = transformStage{
+	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
+	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
+}
+
 var metadataTransformStages = []transformStage{
 	metadataIdentityStage,
 	metadataConstsStage,
 	metadataParamsEnvStage,
 	metadataScheduleStage,
 	metadataExecutionPlacementStage,
+	metadataRetentionStage,
 }
 
 // Full stages are only run when building the full DAG (not metadata-only).
@@ -631,8 +639,6 @@ var fullInteractionStage = transformStage{
 }
 
 var fullRetentionStage = transformStage{
-	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
-	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
 	dagField("slot_retention_days", buildSlotRetentionDays, func(out *ir.DAG, v int) { out.SlotRetentionDays = v }),
 	dagField("max_clean_up_time_sec", buildMaxCleanUpTime, func(out *ir.DAG, v time.Duration) { out.MaxCleanUpTime = v }),
 }
@@ -922,13 +928,7 @@ func BindScheduleCalendars(schedules []ir.Schedule, source *CalendarSource) {
 	}
 }
 
-func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
-		return
-	}
-
+func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Context) {
 	scope := cmnvalue.NewEnvScope(nil, true)
 	if len(s.ctx.opts.BuildEnv) > 0 {
 		scope = scope.WithEntries(s.ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
@@ -962,6 +962,17 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	if evalCtx == nil {
 		evalCtx = context.Background()
 	}
+	return resolver, evalCtx
+}
+
+func (s *dagBuildState) resolveWorkerSelector() {
+	if s.ctx.opts.Has(buildFlagNoEval) ||
+		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
+		len(s.result.WorkerSelector) == 0 {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
 	field := cmnvalue.WorkflowField("worker_selector")
 	resolved := make(map[string]string, len(s.result.WorkerSelector))
 	for k, v := range s.result.WorkerSelector {
@@ -989,6 +1000,80 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolved[key] = strings.TrimSpace(resolvedVal)
 	}
 	s.result.WorkerSelector = resolved
+}
+
+// resolveQueue sets the queue the run is admitted to. An explicit override
+// replaces the field, a literal name stays as written, and a name that reads
+// values resolves like the worker selector unless the load defers it.
+func (s *dagBuildState) resolveQueue() {
+	if override := s.ctx.opts.QueueOverride; override != "" {
+		s.setQueue(override, override)
+		return
+	}
+	raw := s.result.Queue
+	if !cmnvalue.HasAnyReference(raw) {
+		s.setQueue(raw, raw)
+		return
+	}
+	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		return
+	}
+	// A name no run can pass leaves every run's queue unresolved, so the
+	// DAG is invalid also when the load resolves no value.
+	if name, ok := s.undeclaredQueueParam(raw); ok {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, fmt.Errorf("%w: params.%s", ir.ErrQueueNameUndeclaredParam, name)))
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) {
+		return
+	}
+
+	resolver, evalCtx := s.newPlacementResolver()
+	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
+	if err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	resolved = strings.TrimSpace(resolved)
+	if resolved == "" {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, errors.New("queue resolved to an empty value")))
+		return
+	}
+	s.setQueue(raw, resolved)
+}
+
+// undeclaredQueueParam returns a param that the queue raw reads and that no
+// run of the DAG can pass.
+func (s *dagBuildState) undeclaredQueueParam(raw string) (string, bool) {
+	names := cmnvalue.ParamReferenceNames(raw)
+	if len(names) == 0 {
+		return "", false
+	}
+	// An external schema decides which params a run takes as the run starts.
+	if _, ok := extractParamsSchemaDeclaration(s.spec.Params); ok {
+		return "", false
+	}
+	plan, err := buildDAGParamPlan(s.ctx, s.spec)
+	if err != nil {
+		return "", false // The params transformer reports an invalid declaration.
+	}
+	plan.inheritedNames = inheritedParamNames(s.ctx.baseDAG, plan)
+	for _, name := range names {
+		if !plan.acceptsParam(name) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// setQueue makes name, which the queue field raw gave, the DAG's queue once
+// it is a valid queue name.
+func (s *dagBuildState) setQueue(raw, name string) {
+	if err := ir.ValidateQueueName(name); err != nil {
+		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	s.result.Queue = name
 }
 
 // collectWarnings sets the DAG's build warnings: deprecated settings,
@@ -1325,6 +1410,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateScheduleParams()
 	state.validateDates()
 	state.resolveWorkerSelector()
+	state.resolveQueue()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()

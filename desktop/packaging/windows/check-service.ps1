@@ -82,12 +82,28 @@ function Read-Settings {
   return Get-Content $Settings -Raw | ConvertFrom-Json
 }
 
+# The health of the service on its local socket, the only place where health
+# tells whether the service admits runs (Spec 110).
+function Get-SocketHealth {
+  $key = (Read-Settings).profile.id.Substring(0, 16)
+  $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::Unix, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Unspecified)
+  try {
+    $socket.ReceiveTimeout = 5000
+    $socket.Connect([Net.Sockets.UnixDomainSocketEndPoint]::new((Join-Path $Desktop "run\$key.sock")))
+    $stream = [Net.Sockets.NetworkStream]::new($socket)
+    # HTTP/1.0 makes the server close the connection after its reply.
+    $request = [Text.Encoding]::ASCII.GetBytes("GET /api/v1/health HTTP/1.0`r`nHost: localhost`r`n`r`n")
+    $stream.Write($request, 0, $request.Length)
+    $reply = [IO.StreamReader]::new($stream).ReadToEnd()
+  } finally {
+    $socket.Dispose()
+  }
+  return ($reply -split "`r`n`r`n", 2)[1] | ConvertFrom-Json
+}
+
 function Test-Admitting {
   try {
-    $port = (Read-Settings).port
-    if (-not $port) { return $false }
-    $health = Invoke-RestMethod "http://127.0.0.1:$port/api/v1/health" -TimeoutSec 5
-    return $health.admission -eq 'open'
+    return (Get-SocketHealth).admission -eq 'open'
   } catch {
     return $false
   }

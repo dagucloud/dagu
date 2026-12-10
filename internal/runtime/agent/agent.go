@@ -158,6 +158,9 @@ type Agent struct {
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
 
+	// skillsDir is the skills directory of the run's project.
+	skillsDir string
+
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
 
@@ -534,6 +537,9 @@ type Options struct {
 	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
+	// SkillsDir is the skills directory of the run's project, from which an
+	// agent.run step mounts its skills. When empty, such a step fails.
+	SkillsDir string
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -603,6 +609,7 @@ func New(
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
+		skillsDir:                opts.SkillsDir,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -971,6 +978,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
@@ -997,8 +1005,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if len(a.extraEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(a.extraEnvs...))
 	}
-	if payload.fileEnv != "" {
-		contextOpts = append(contextOpts, runtime.WithEnvVars(payload.fileEnv))
+	if payload.file != "" {
+		contextOpts = append(contextOpts, runtime.WithWebhookPayloadFile(payload.file))
 	}
 	if payload.paramsJSON != nil {
 		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))
@@ -1018,6 +1026,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
+	}
+	if a.skillsDir != "" {
+		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
 	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
@@ -1980,6 +1991,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithBackfillID(source.BackfillID),
 				ir.WithTriggerSubject(source.TriggerSubject),
 				ir.WithRetryDisabled(source.RetryDisabled),
+				ir.WithA2AContextID(source.A2AContextID),
 			)
 		}
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
@@ -2050,6 +2062,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithBackfillID(source.BackfillID),
 			ir.WithTriggerSubject(source.TriggerSubject),
 			ir.WithRetryDisabled(source.RetryDisabled),
+			ir.WithA2AContextID(source.A2AContextID),
 		)
 	}
 	opts = append(opts, a.slotStatusOptions(source)...)
@@ -3095,6 +3108,7 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
 		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),

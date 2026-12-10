@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -77,6 +78,8 @@ export const baseFrench = {
     'Seuls les administrateurs peuvent modifier ou tester les canaux de commande locale.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'Ce serveur n’exécute pas de commandes locales. Activez permissions.write_dags et permissions.run_dags pour envoyer vers ce canal.',
+  'Set the rules of the selected project.':
+    'Définir les règles du projet sélectionné.',
   'Set Global defaults and workspace overrides.':
     'Définir les valeurs par défaut globales et les surcharges par espace de travail.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -109,6 +112,8 @@ export const baseFrench = {
     'Choisir où ce serveur envoie les notifications des workflows, et à quel moment.',
   'Applies to': 'S’applique à',
   'Global defaults': 'Valeurs par défaut globales',
+  'Used unless a workflow has its own rules.':
+    'Utilisées sauf si un workflow a ses propres règles.',
   'Used unless a workspace or workflow has its own rules.':
     'Utilisées sauf si un espace de travail ou un workflow a ses propres règles.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -160,6 +165,7 @@ export const baseFrench = {
   'All changes saved': 'Toutes les modifications sont enregistrées',
   'Rules take effect after saving.':
     'Les règles s’appliquent après l’enregistrement.',
+  'Project rules saved': 'Règles du projet enregistrées',
   'Global rules saved': 'Règles globales enregistrées',
   'Workspace rules saved': 'Règles de l’espace de travail enregistrées',
   'Workspace now inherits Global rules':
@@ -494,6 +500,8 @@ export const baseFrench = {
   Connection: 'Connexion',
   'Connection disabled': 'Connexion désactivée',
   Connections: 'Connexions',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents du projet ou du workflow.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents global, d’espace de travail ou de workflow.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -514,6 +522,8 @@ export const baseFrench = {
   Create: 'Créer',
   'Create a channel before adding notification routes.':
     'Créez un canal avant d’ajouter des routes de notification.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis projet.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis espace de travail, puis Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -598,6 +608,8 @@ export const baseFrench = {
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
+  'Default route for workflows without workflow overrides.':
+    'Route par défaut des workflows sans surcharge de workflow.',
   'Default route for workflows without workspace or workflow overrides.':
     'Route par défaut des workflows sans surcharge d’espace de travail ni de workflow.',
   'Default sender': 'Expéditeur par défaut',
@@ -707,6 +719,8 @@ export const baseFrench = {
   'Edit workflow': 'Modifier le workflow',
   Edited: 'Modifié',
   'Effective Inherited Routes': 'Routes héritées effectives',
+  'Effective order is workflow, then project.':
+    'Ordre appliqué\u00a0: workflow, puis projet.',
   'Effective order is workflow, workspace, then Global.':
     'Ordre appliqué\u00a0: workflow, puis espace de travail, puis Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -853,6 +867,8 @@ export const baseFrench = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'La synchronisation Git permet de synchroniser les définitions de workflows et les pages du wiki avec un dépôt Git distant. Configurez-la dans les réglages du serveur.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    'Valeurs par défaut du projet {project} héritées par ses workflows',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1724,6 +1740,8 @@ export const baseFrench = {
     'Retirer les éléments manquants du suivi de synchronisation',
   'Remove the license from this machine and return to community mode.':
     'Retirer la licence de cette machine et repasser en mode community.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Supprimer la surcharge du workflow et hériter des règles de notification du projet\u00a0?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Supprimer la surcharge du workflow et hériter des règles de notification de l’espace de travail ou de Global\u00a0?',
   Rename: 'Renommer',
@@ -2126,6 +2144,8 @@ export const baseFrench = {
     'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'Cette surcharge du workflow remplace les règles du projet pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'Cette surcharge du workflow remplace les règles de l’espace de travail et de Global pour les prochaines exécutions. «\u00a0Envoyer un test\u00a0» vérifie l’envoi dès maintenant.',
   'This DAG uses': 'Ce DAG utilise',
@@ -2487,6 +2507,7 @@ export const baseFrench = {
   '{title} column': 'Colonne {title}',
   '{workspace} overrides layered on top of global defaults':
     'Surcharges de l’espace de travail {workspace} appliquées par-dessus les valeurs par défaut globales',
+  '{project} project': 'Projet {project}',
   '{workspace} workspace': 'Espace de travail {workspace}',
   '{workspace} override': 'Surcharge de l’espace de travail {workspace}',
   'Actions for {name}': 'Actions pour {name}',
@@ -2577,6 +2598,8 @@ export const baseFrench = {
   'Sibling Properties ({count})': 'Propriétés de même niveau ({count})',
   'Step id does not exist': 'L’ID d’étape n’existe pas',
   'Supporting files': 'Fichiers annexes',
+  'A2A publishing file': 'fichier de publication A2A',
+  'A2A publishing files': 'fichiers de publication A2A',
   synced: 'synchronisé',
   viewer: 'lecteur',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2748,6 +2771,7 @@ export const baseFrench = {
   'Retrying steps': 'Étapes en nouvelle tentative',
   'Failed steps': 'Étapes en échec',
   'Partial Success': 'Succès partiel',
+  '{project} project rules': 'Règles du projet {project}',
   'Global rules': 'Règles globales',
   '{workspace} workspace rules': 'Règles de l’espace de travail {workspace}',
   'No events': 'Aucun événement',
@@ -2995,6 +3019,8 @@ export const baseFrench = {
   'Not reporting since {time}': 'Rapports interrompus depuis le {time}',
   'Run history paused until {time}':
     'Historique des exécutions en pause jusqu’au {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console a refusé le rapport envoyé le {time} : {reason}',
   '{level}, last report {time}': '{level}, dernier rapport {time}',
   Server: 'Serveur',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
@@ -3513,5 +3539,6 @@ export const french = {
   ...connectionMessages.fr,
   ...projectMessages.fr,
   ...libraryMessages.fr,
+  ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

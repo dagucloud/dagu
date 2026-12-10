@@ -64,17 +64,22 @@ Implemented so far:
   consumer, so admission and the editor check its protocol, and the DAG
   uses the consumer `model`. An attempt whose provider is a reference
   declares nothing; its connection is found when the reference resolves.
-  In a local run and on a worker, an attempt of `claude` or `codex` runs
-  through the relay of its attempt, as its adapter in
-  [Adapters](#adapters) states, and a failure names the connection and
-  the reason of Spec 094. A step that uses a connection on `opencode` or
-  `pi`, whose adapters are not implemented yet, fails before any CLI
-  starts, naming the step and the connection, and so does a step in a
-  run without a gateway; the step uses no other credential. A DAG with
-  an attempt of `claude` or `codex` on a connection uses the consumer
-  `model.claude` or `model.codex`, so such a run goes only to a worker
-  that runs that adapter. A custom harness passes `connection` as a
-  flag.
+  In a local run and on a worker, an attempt of `claude`, `codex`,
+  `opencode`, or `pi` runs through the relay of its attempt, as its
+  adapter in [Adapters](#adapters) states, and a failure names the
+  connection and the reason of Spec 094. A step in a run without a
+  gateway fails before any CLI starts, naming the step and the
+  connection; the step uses no other credential. A DAG with an attempt
+  of a CLI on a connection uses the consumer `model.claude`,
+  `model.codex`, `model.opencode`, or `model.pi` of that CLI, so such a
+  run goes only to a worker that runs that adapter. A custom harness
+  passes `connection` as a flag.
+- The [Keys](#keys) of an `agent.run` step of the built-in `claude`: its
+  `connection` and `model`, or `llm.connection` and `llm.model`, which it
+  always takes as an untrusted step, are a declared connection with the
+  consumer `claude`, and the step runs in a local run through the relay
+  of its attempt, as the adapter of `claude` states. A `claude` step with
+  no connection fails before its CLI starts with `connection_required`.
 - The key lookup of the gateway: a request gets the stored key with the
   base URLs and auth saved with it, only while the connection is
   `connected` and each base URL is on its bound hosts. It fails with
@@ -88,10 +93,11 @@ Implemented so far:
 
 Not implemented yet: shared keys, `models_url` and the
 [Models List](#models-list), the runtime of the step keys of `agent.run`
-(Spec 091 checks them and refuses the step), the adapters of `opencode`
-and `pi`, the items 4 to 6 of the
-adapter [Contract](#contract), the rest of [Policy](#policy), the
-gateway of Spec 094 beyond `chat.completion`, `claude`, and `codex`,
+for a provider other than `claude` (Spec 091 checks them and refuses the
+step), the items 4 to 6 of the
+adapter [Contract](#contract), the rest of
+[Policy](#policy), the gateway of Spec 094 beyond `chat.completion`,
+`claude`, `codex`, `opencode`, and `pi`,
 `GET /model-choices`, the `ai` [Configuration](#configuration), and the
 [User Interface](#user-interface).
 
@@ -605,8 +611,8 @@ conformance test confirms them.
 | --- | --- | --- | --- | --- |
 | `claude` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Every other `ANTHROPIC_` variable, every `CLAUDE_CODE_USE_` variable, `CLAUDE_CODE_OAUTH_TOKEN`. A new, empty `CLAUDE_CONFIG_DIR` for each attempt, with `--setting-sources user`, so no project or local settings file loads. `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1`, so the CLI ignores the provider, endpoint, and credential variables of any settings file | `--model` | `--effort`: `low` to `max` |
 | `codex` | `-c model_provider=dagu`, and `model_providers.dagu` with the relay `base_url`, `wire_api = "responses"`, and `env_key`, a variable that holds the relay secret | Every `OPENAI_` and `CODEX_` variable, `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `CODEX_API_KEY` among them. A new, empty `CODEX_HOME` for each attempt, so no login and no user config loads; a project config cannot set the provider | `-m` | `model_reasoning_effort`: the levels the model lists |
-| `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, with the relay `baseURL` and the secret as `{env:<variable>}` | `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, the project config. A new data directory | `-m dagu/<model>` | `--variant` |
-| `pi` | A `dagu` provider in a generated `models.json`, with the relay `baseUrl`, its `api`, and the secret as `$<variable>` | Project-local files, with `--no-approve`. A new `PI_CODING_AGENT_DIR` | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh` |
+| `opencode` | A `dagu` provider in `OPENCODE_CONFIG_CONTENT`, the only one of `enabled_providers`, with the AI SDK package of the protocol, the relay `baseURL`, and the secret as `{env:<variable>}` | Every `OPENCODE_` variable but `OPENCODE_PERMISSION`, `OPENCODE_AUTH_CONTENT`, `OPENCODE_API_KEY`, `OPENCODE_CONFIG`, and `OPENCODE_CONFIG_DIR` among them. `OPENCODE_DISABLE_PROJECT_CONFIG=1`, so no project config or project `.opencode` folder loads. A new, empty folder for each attempt as `XDG_CONFIG_HOME` and `XDG_DATA_HOME`, so no login and no global config loads | `-m dagu/<model>` | `--variant`, with the model marked as one that reasons, since opencode applies a variant only to such a model |
+| `pi` | A `dagu` provider in a generated `models.json`, the only file of a new `PI_CODING_AGENT_DIR` for each attempt that the CLI can read and cannot write or replace, with the relay `baseUrl`, the `api` of the protocol, and the secret as `$<variable>`. Sessions go to another new folder of the attempt, `PI_CODING_AGENT_SESSION_DIR` | `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`, and `PI_PACKAGE_DIR`, so no login and no user settings load. Project-local files, with `--no-approve`, so no project settings, extensions, packages, or project skills load | `--provider dagu --model <model>` | `--thinking`: `low` to `xhigh`, with the model marked as one that reasons, since pi applies a level only to such a model |
 
 - The effort select offers the levels that both the CLI and the model
   accept. A level that the CLI does not accept fails validation with
@@ -629,7 +635,9 @@ conformance test confirms them.
   refuses `mcp_servers` there. Such a step fails validation with
   `option_conflict`.
 - The `opencode` adapter covers the CLI only. An `opencode` step that
-  uses a model connection runs the CLI, never the managed server.
+  uses a model connection runs the CLI, never the managed server. The
+  `.opencode` folder of the user's home, which opencode reads beside its
+  global config, still loads.
 - Another built-in harness provider, such as `copilot`, `cursor`, `gemini`, or
   `aider`, has no adapter. A step that gives it `connection` fails
   validation with `adapter_missing`.

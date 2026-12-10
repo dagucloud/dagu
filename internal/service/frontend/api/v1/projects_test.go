@@ -13,7 +13,9 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -203,6 +205,99 @@ func TestProjectsMigrationReport(t *testing.T) {
 		WithBearerToken(viewer.Key).
 		ExpectStatus(http.StatusForbidden).
 		Send(t)
+}
+
+// TestUnattachedProjects proves Spec 102 "Changed on Disk" over the API: an
+// admin restores the project that unattached state directories record,
+// under the ID they record, or deletes those directories.
+func TestUnattachedProjects(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments")
+	adminToken := getAdminToken(t, server)
+	stateDir := func(name string) string {
+		return filepath.Join(server.Config.Paths.DataDir, "projects", name)
+	}
+	for _, record := range []projectrecord.Record{
+		{ID: "an-intraday-id", Name: "intraday"},
+		{ID: "a-billing-id", Name: "billing"},
+	} {
+		require.NoError(t, projectrecord.Write(stateDir(record.Name), record))
+	}
+	list := listProjects(t, server, adminToken)
+	require.NotNil(t, list.UnattachedStateDirs)
+	assert.ElementsMatch(t, []api.UnattachedStateDir{
+		{Path: stateDir("billing"), Name: "billing"},
+		{Path: stateDir("intraday"), Name: "intraday"},
+	}, *list.UnattachedStateDirs)
+
+	viewer := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("payments-viewer", api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
+	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+		WithBearerToken(viewer.Key).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
+	server.Client().Delete("/api/v1/projects/unattached/billing").
+		WithBearerToken(viewer.Key).
+		ExpectStatus(http.StatusForbidden).
+		Send(t)
+
+	resp := server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusOK).
+		Send(t)
+	var restored api.Project
+	resp.Unmarshal(t, &restored)
+	assert.Equal(t, "intraday", restored.Name)
+	registered, err := projectregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "intraday")
+	require.NoError(t, err)
+	assert.Equal(t, "an-intraday-id", registered.ID)
+
+	server.Client().Delete("/api/v1/projects/unattached/billing").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNoContent).
+		Send(t)
+	assert.NoDirExists(t, stateDir("billing"))
+
+	list = listProjects(t, server, adminToken)
+	assert.Contains(t, projectNames(list), "intraday")
+	assert.Empty(t, *list.UnattachedStateDirs)
+	server.Client().Post("/api/v1/projects/unattached/intraday/restore", nil).
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNotFound).
+		Send(t)
+	server.Client().Delete("/api/v1/projects/unattached/billing").
+		WithBearerToken(adminToken).
+		ExpectStatus(http.StatusNotFound).
+		Send(t)
+}
+
+// TestProjectsInPlaceFilesAndWarnings proves that the list of projects
+// gives an admin, and no one else, each project's files that run in place
+// and the warnings about the paths that projects use.
+func TestProjectsInPlaceFilesAndWarnings(t *testing.T) {
+	t.Parallel()
+	inPlace := filepath.Join(t.TempDir(), "etl.yaml")
+	server := setupBuiltinAuthServerWith(t, append(projectsOn(t, func(*config.Config) {}),
+		test.WithBeforeServe(func(helper test.Helper) {
+			_, err := projectregistry.New(helper.Config.Paths.DataDir).RegisterMigrated(context.Background(),
+				project.CreateInput{Name: "legacy", MigratedFrom: "legacy", InPlaceFiles: []string{inPlace}})
+			require.NoError(t, err)
+		}))...)
+	adminToken := getAdminToken(t, server)
+
+	list := listProjects(t, server, adminToken)
+	require.Equal(t, []string{"default", "legacy"}, projectNames(list))
+	assert.Nil(t, list.Projects[0].InPlaceFiles)
+	require.NotNil(t, list.Projects[1].InPlaceFiles)
+	assert.Equal(t, []string{inPlace}, *list.Projects[1].InPlaceFiles)
+	assert.NotNil(t, list.Warnings)
+
+	viewer := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("legacy-viewer", api.ProjectGrant{Project: "legacy", Role: api.UserRoleViewer}))
+	list = listProjects(t, server, viewer.Key)
+	require.Len(t, list.Projects, 1)
+	assert.Nil(t, list.Projects[0].InPlaceFiles)
+	assert.Nil(t, list.Warnings)
 }
 
 // TestAPIKeyGrantOnDeletingProject proves that no API key gets a grant on

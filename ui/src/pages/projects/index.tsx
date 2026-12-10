@@ -4,14 +4,17 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
+  ArchiveRestore,
   FileText,
+  FolderX,
   Folders,
   MoreHorizontal,
   Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
-import { ProjectState } from '@/api/v1/schema';
+import { ProjectState, type components } from '@/api/v1/schema';
 import {
   InlineLoadError,
   LoadErrorState,
@@ -44,10 +47,26 @@ import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   CreateProjectDialog,
   DeleteProjectDialog,
+  DeleteStateDialog,
   DisplayNameDialog,
+  RestoreProjectDialog,
+  type UnattachedProject,
 } from './ProjectDialogs';
 
 const MIGRATION_REPORT_PATH = '/projects/migration-report';
+
+type UnattachedStateDir = components['schemas']['UnattachedStateDir'];
+
+/** Groups unattached state directories by the project name they record. */
+function unattachedProjects(dirs: UnattachedStateDir[]): UnattachedProject[] {
+  const byName = new Map<string, string[]>();
+  for (const dir of dirs) {
+    byName.set(dir.name, [...(byName.get(dir.name) ?? []), dir.path]);
+  }
+  return [...byName]
+    .map(([name, paths]) => ({ name, paths }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
 
 /**
  * Lists every project for admins, with the projects that need their
@@ -61,6 +80,11 @@ export default function ProjectsPage(): React.ReactElement {
   const [creating, setCreating] = React.useState(false);
   const [renaming, setRenaming] = React.useState<Project | null>(null);
   const [deleting, setDeleting] = React.useState<Project | null>(null);
+  const [restoring, setRestoring] = React.useState<UnattachedProject | null>(
+    null
+  );
+  const [deletingState, setDeletingState] =
+    React.useState<UnattachedProject | null>(null);
 
   const { setTitle } = appBar;
   React.useEffect(() => {
@@ -71,6 +95,10 @@ export default function ProjectsPage(): React.ReactElement {
     params: { query: { remoteNode } },
   });
   const projects = list.data?.projects ?? [];
+  const unattached = React.useMemo(
+    () => unattachedProjects(list.data?.unattachedStateDirs ?? []),
+    [list.data?.unattachedStateDirs]
+  );
 
   // The list here and the project selector both change with each project.
   const changed = () => {
@@ -103,6 +131,12 @@ export default function ProjectsPage(): React.ReactElement {
       </div>
 
       <MigrationReportNotice remoteNode={remoteNode} />
+      <PathWarnings warnings={list.data?.warnings ?? []} />
+      <UnattachedState
+        unattached={unattached}
+        onRestore={setRestoring}
+        onDelete={setDeletingState}
+      />
 
       {!list.data && list.error && (
         <LoadErrorState
@@ -156,6 +190,22 @@ export default function ProjectsPage(): React.ReactElement {
           changed();
         }}
       />
+      <RestoreProjectDialog
+        unattached={restoring}
+        onClose={() => setRestoring(null)}
+        onRestored={() => {
+          setRestoring(null);
+          changed();
+        }}
+      />
+      <DeleteStateDialog
+        unattached={deletingState}
+        onClose={() => setDeletingState(null)}
+        onDeleted={() => {
+          setDeletingState(null);
+          void list.mutate();
+        }}
+      />
       <DeleteProjectDialog
         project={deleting}
         onClose={() => {
@@ -200,6 +250,9 @@ function ProjectRow({
           </div>
         )}
         <StateNote state={project.state} />
+        {project.inPlaceFiles && project.inPlaceFiles.length > 0 && (
+          <InPlaceFiles files={project.inPlaceFiles} />
+        )}
       </TableCell>
       <TableCell>
         <StateBadge state={project.state} />
@@ -276,6 +329,146 @@ function StateNote({
   }
   if (!text) return null;
   return <p className="ml-5.5 mt-1 text-muted-foreground">{text}</p>;
+}
+
+/**
+ * Lists the files that run in place as a project's, folded, with what
+ * moving one changes.
+ */
+function InPlaceFiles({ files }: { files: string[] }): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <details className="ml-5.5 mt-1 text-muted-foreground">
+      <summary className="cursor-pointer select-none hover:text-foreground">
+        {ts('Files that run in place: {count}', { count: files.length })}
+      </summary>
+      <p className="mt-1">
+        {ts(
+          'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.'
+        )}
+      </p>
+      <ul className="mt-1 space-y-0.5 font-mono break-all">
+        {files.map((file) => (
+          <li key={file}>{file}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Shows the warnings about the paths that projects use. */
+function PathWarnings({
+  warnings,
+}: {
+  warnings: string[];
+}): React.ReactElement | null {
+  const { ts } = useI18n();
+  if (warnings.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="project-path-warnings"
+      className="rounded-md border border-warning/30 bg-warning/10 p-3"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <div className="min-w-0">
+          <h2
+            id="project-path-warnings"
+            className="text-sm font-medium text-foreground"
+          >
+            {ts('Path settings to check')}
+          </h2>
+          <ul className="mt-1 list-disc space-y-1 pl-4 text-sm text-muted-foreground">
+            {warnings.map((warning) => (
+              <li key={warning} className="break-words">
+                {warning}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Lists the projects that state directories record but the registry lacks,
+ * each to restore or to delete.
+ */
+function UnattachedState({
+  unattached,
+  onRestore,
+  onDelete,
+}: {
+  unattached: UnattachedProject[];
+  onRestore: (unattached: UnattachedProject) => void;
+  onDelete: (unattached: UnattachedProject) => void;
+}): React.ReactElement | null {
+  const { ts } = useI18n();
+  if (unattached.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="unattached-state"
+      className="rounded-md border border-warning/30 bg-warning/10 p-3"
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <FolderX className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+        <div className="min-w-0">
+          <h2
+            id="unattached-state"
+            className="text-sm font-medium text-foreground"
+          >
+            {ts('State of projects that are not registered')}
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            {ts(
+              'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.'
+            )}
+          </p>
+        </div>
+      </div>
+      <ul className="mt-2 divide-y divide-warning/20">
+        {unattached.map((item) => (
+          <li key={item.name} className="flex items-start gap-3 py-2 pl-6">
+            <div className="min-w-0 flex-1">
+              <div className="font-mono text-sm font-medium text-foreground">
+                {item.name}
+              </div>
+              <ul className="font-mono text-xs text-muted-foreground break-all">
+                {item.paths.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </div>
+            <div className="flex shrink-0 gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8"
+                aria-label={ts('Restore {name}', { name: item.name })}
+                onClick={() => onRestore(item)}
+              >
+                <ArchiveRestore className="h-4 w-4" />
+                {ts('Restore')}
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 text-destructive"
+                aria-label={ts('Delete the state of {name}', {
+                  name: item.name,
+                })}
+                onClick={() => onDelete(item)}
+              >
+                <Trash2 className="h-4 w-4" />
+                {ts('Delete')}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 /**

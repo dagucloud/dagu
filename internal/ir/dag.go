@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/robfig/cron/v3"
 )
@@ -866,16 +867,29 @@ func appendHolidays(dst, holidays []Holiday) []Holiday {
 	return dst
 }
 
+// HistRetention returns the retention of a DAG that declares days and runs.
+// A DAG that declares neither keeps the default: a number of runs when it is
+// a service DAG, which adds a run at each restart, and days otherwise.
+func HistRetention(days, runs int, service bool) (int, int) {
+	const (
+		defaultHistRetentionDays           = 30
+		defaultServiceDAGHistRetentionRuns = 100
+	)
+	if days != 0 || runs != 0 {
+		return days, runs
+	}
+	if service {
+		return 0, defaultServiceDAGHistRetentionRuns
+	}
+	return defaultHistRetentionDays, 0
+}
+
 // initializeDefaults sets the default values for the DAG.
 func (d *DAG) initializeDefaults() {
 	const (
-		defaultHistRetentionDays = 30
 		defaultSlotRetentionDays = 730
-		// A service DAG adds a run at each restart, so it keeps a number of
-		// runs rather than days of them.
-		defaultServiceDAGHistRetentionRuns = 100
-		defaultMaxCleanUpTime              = 5 * time.Second
-		defaultMaxActiveRuns               = 1
+		defaultMaxCleanUpTime    = 5 * time.Second
+		defaultMaxActiveRuns     = 1
 	)
 
 	if d.Type == "" {
@@ -884,13 +898,7 @@ func (d *DAG) initializeDefaults() {
 	if d.LogOutput == "" {
 		d.LogOutput = LogOutputSeparate
 	}
-	if d.HistRetentionDays == 0 && d.HistRetentionRuns == 0 {
-		if d.RestartPolicy.Enabled() {
-			d.HistRetentionRuns = defaultServiceDAGHistRetentionRuns
-		} else {
-			d.HistRetentionDays = defaultHistRetentionDays
-		}
-	}
+	d.HistRetentionDays, d.HistRetentionRuns = HistRetention(d.HistRetentionDays, d.HistRetentionRuns, d.RestartPolicy.Enabled())
 	if d.SlotRetentionDays == 0 {
 		d.SlotRetentionDays = defaultSlotRetentionDays
 	}
@@ -1016,6 +1024,13 @@ func (d *DAG) ProcGroup() string {
 		return d.Queue
 	}
 	return d.Name
+}
+
+// QueuePerRun reports whether the queue still reads values, as the queue of a
+// definition loaded without them does. Each run then resolves its own queue,
+// and ProcGroup names none of them.
+func (d *DAG) QueuePerRun() bool {
+	return cmnvalue.HasAnyReference(d.Queue)
 }
 
 // SuspendFlagName returns the filename stem used by the file-based suspend

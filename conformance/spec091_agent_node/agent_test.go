@@ -1,0 +1,220 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package spec091_agent_node holds black-box conformance tests for the
+// action agent.run of Spec 091.
+package spec091_agent_node_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+)
+
+// fakeClaude builds testdata/claude.go once for every test.
+var fakeClaude = sync.OnceValues(func() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "spec091-claude-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = fileutil.RemoveAll(dir) }()
+	path := filepath.Join(dir, "claude")
+	output, err := exec.Command("go", "build", "-o", path, "testdata/claude.go").CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("build the fake claude: %w\n%s", err, output)
+	}
+	return fileutil.ReadFile(path)
+})
+
+// project is a project with the fake claude first in the PATH of dagu, and
+// the model connection anthropic-main in workspace ops of its own home. The
+// model API of the connection is a stub that fails the test when called:
+// the fake claude never calls it.
+type project struct {
+	t    *testing.T
+	dagu *harness.Runner
+	home string
+	env  []string
+}
+
+func newProject(t *testing.T) *project {
+	t.Helper()
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("the model API got %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(stub.Close)
+
+	ctx := context.Background()
+	home := t.TempDir()
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
+	store, err := file.NewServerStores(cfg).ConnectionStore()
+	require.NoError(t, err)
+	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolAnthropicMessages: {BaseURL: stub.URL, Auth: connection.AuthXAPIKey},
+	}
+	conn, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-ant-conformance-agent-key", Endpoints: endpoints}
+		return nil
+	})
+	require.NoError(t, err)
+
+	dagu := harness.NewRunner(t)
+	data, err := fakeClaude()
+	require.NoError(t, err)
+	name := "claude"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	require.NoError(t, os.MkdirAll(dagu.ProjectPath("bin"), 0o750))
+	require.NoError(t, os.WriteFile(dagu.ProjectPath(filepath.Join("bin", name)), data, 0o755)) //nolint:gosec // the fake CLI runs
+	return &project{t: t, dagu: dagu, home: home, env: []string{
+		"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + cfg.Paths.DataDir, "DAGU_EXPERIMENTAL_CONNECTIONS=true",
+		// The skills directory is the folder skills of the DAGs directory.
+		"DAGU_DAGS_DIR=" + dagu.ProjectPath("."),
+		"PATH=" + dagu.ProjectPath("bin") + string(os.PathListSeparator) + os.Getenv("PATH"),
+	}}
+}
+
+// start runs dagu start on fixture with params. An agent.run step is
+// untrusted, and isolation off runs it without a restricted user (Spec 103).
+func (p *project) start(fixture string, params ...string) *harness.Result {
+	p.t.Helper()
+	args := []string{"start", "--config", "untrusted_off_config.yaml", fixture}
+	if len(params) > 0 {
+		args = append(append(args, "--"), params...)
+	}
+	return p.dagu.RunWithEnv(p.env, args...)
+}
+
+// attempts returns the number of runs of the fake claude.
+func (p *project) attempts() int {
+	p.t.Helper()
+	data, err := fileutil.ReadFile(p.dagu.ProjectPath("calls.txt"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	require.NoError(p.t, err)
+	return strings.Count(string(data), "\n")
+}
+
+// argv returns the arguments of attempt n of the fake claude.
+func (p *project) argv(n int) []string {
+	p.t.Helper()
+	var args []string
+	require.NoError(p.t, json.Unmarshal([]byte(p.file(fmt.Sprintf("argv.%d.json", n))), &args))
+	return args
+}
+
+// file returns the text of a file of the project.
+func (p *project) file(name string) string {
+	p.t.Helper()
+	data, err := fileutil.ReadFile(p.dagu.ProjectPath(name))
+	require.NoError(p.t, err)
+	return string(data)
+}
+
+// flagValue returns the argument after flag in args.
+func flagValue(t *testing.T, args []string, flag string) string {
+	t.Helper()
+	for i, arg := range args {
+		if arg == flag && i+1 < len(args) {
+			return args[i+1]
+		}
+	}
+	t.Fatalf("no flag %s in %q", flag, args)
+	return ""
+}
+
+// toolFlags returns the tool flags of args: from --tools up to the MCP
+// flags.
+func toolFlags(t *testing.T, args []string) []string {
+	t.Helper()
+	from, to := slices.Index(args, "--tools"), slices.Index(args, "--strict-mcp-config")
+	require.True(t, from >= 0 && to > from, "the tool flags in %q", args)
+	return args[from:to]
+}
+
+// node returns the saved node of step in the run of the DAG dag.
+func (p *project) node(dag, step string) *ir.Node {
+	p.t.Helper()
+	var found *ir.Node
+	require.NoError(p.t, filepath.WalkDir(filepath.Join(p.home, "data"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != filedagrun.JSONLStatusFile {
+			return err
+		}
+		status, err := filedagrun.ParseStatusFile(path)
+		if err != nil || status.Name != dag {
+			return err
+		}
+		for _, node := range status.Nodes {
+			if node.Step.Name == step {
+				found = node
+			}
+		}
+		return nil
+	}))
+	require.NotNil(p.t, found, "the saved node of %s in %s", step, dag)
+	return found
+}
+
+// stream returns the stream file of node, next to its stdout log.
+func (p *project) stream(node *ir.Node) string {
+	p.t.Helper()
+	data, err := fileutil.ReadFile(node.Stdout + ".stream.jsonl")
+	require.NoError(p.t, err)
+	return string(data)
+}
+
+// expectNotInFiles fails when a file of the project or of the home holds
+// text. It passes over a file that a running service removes during the
+// walk, and lock files, which Windows does not let others read.
+func (p *project) expectNotInFiles(text string) {
+	p.t.Helper()
+	require.NotEmpty(p.t, text)
+	for _, dir := range []string{p.home, p.dagu.ProjectPath(".")} {
+		require.NoError(p.t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || d.IsDir() || strings.HasSuffix(path, ".flock") {
+				return err
+			}
+			data, err := fileutil.ReadFile(path)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			require.NoError(p.t, err)
+			require.NotContains(p.t, string(data), text, path)
+			return nil
+		}))
+	}
+}

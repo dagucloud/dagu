@@ -123,6 +123,38 @@ steps:
 	}
 }
 
+// notFoundConnections finds no connection, recording the owner of each
+// check.
+type notFoundConnections struct{ missingConnections }
+
+func (c *notFoundConnections) CheckConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
+	_ = c.missingConnections.CheckConnection(ctx, owner, ref)
+	return fmt.Errorf("%w: %q", connection.ErrNotFound, ref.Name)
+}
+
+// A run in a project checks its connections in the project, whatever the
+// DAG's workspace labels, and a missing connection's error names the
+// project.
+func TestAgent_ConnectionCheckInProject(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	dag := th.DAG(t, `
+labels:
+  - workspace=sales
+  - workspace=billing
+steps:
+  - name: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+`)
+	checker := &notFoundConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
+	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
+}
+
 // Two workspace labels name no workspace, so the run is not checked against
 // the .global connections, which serve only DAGs without the label.
 func TestAgent_ConnectionCheckRejectsInvalidWorkspaceLabel(t *testing.T) {

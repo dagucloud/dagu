@@ -28,6 +28,7 @@ type Config struct {
 	AgentTools      AgentToolsConfig
 	Server          Server
 	EventStore      EventStoreConfig
+	DAGRuns         DAGRunsConfig
 	Webhooks        WebhooksConfig
 	Paths           PathsConfig
 	DAGDiscovery    DAGDiscoveryConfig
@@ -421,6 +422,7 @@ type Server struct {
 	Terminal           TerminalConfig
 	Audit              AuditConfig
 	SSE                SSEConfig
+	A2A                A2AConfig
 	IPAccess           IPAccessConfig
 	// AllowedHosts lists host names the server answers to where no
 	// credential is needed: every request with auth mode none, and
@@ -450,6 +452,12 @@ type TerminalConfig struct {
 	MaxSessions int  // Default: 5
 }
 
+// A2AConfig contains configuration for publishing workflows as A2A agents.
+type A2AConfig struct {
+	Enabled bool          // Default: false
+	MaxWait time.Duration // Default: 30s
+}
+
 // AuditConfig contains configuration for the audit logging feature.
 type AuditConfig struct {
 	Enabled       bool // Default: true
@@ -460,6 +468,17 @@ type AuditConfig struct {
 type EventStoreConfig struct {
 	Enabled       bool // Default: true
 	RetentionDays int  // Default: 1; 0 = keep forever
+}
+
+// DAGRunsConfig contains configuration for stored DAG runs.
+type DAGRunsConfig struct {
+	// RetentionDays is the least number of days a finished DAG run is kept.
+	// A DAG keeps its runs for its own hist_retention_days when that is
+	// longer, and a DAG that keeps a number of runs is not affected. When
+	// set, the scheduler removes the runs past retention of every DAG,
+	// whether or not it runs again or is still defined. 0 leaves each DAG
+	// its own retention, applied when it starts a run.
+	RetentionDays int // Default: 0
 }
 
 // WebhooksConfig contains configuration for webhook trigger endpoints.
@@ -709,21 +728,23 @@ type PathsConfig struct {
 	EventStoreDir         string
 	BaseConfig            string
 	CalendarsDir          string
-	AltDAGsDir            string
-	DAGRunsDir            string
-	DAGRunWorkDir         string
-	QueueDir              string
-	ProcDir               string
-	ServiceRegistryDir    string
-	UsersDir              string
-	APIKeysDir            string
-	WebhooksDir           string
-	ContextsDir           string
-	RemoteNodesDir        string
-	WorkspacesDir         string
-	ViewsDir              string
-	ConfigFileUsed        string
-	ConfigFilesUsed       []string
+	// A2ADir is the directory of A2A publishing files; defaults to <dags_dir>/a2a.
+	A2ADir             string
+	AltDAGsDir         string
+	DAGRunsDir         string
+	DAGRunWorkDir      string
+	QueueDir           string
+	ProcDir            string
+	ServiceRegistryDir string
+	UsersDir           string
+	APIKeysDir         string
+	WebhooksDir        string
+	ContextsDir        string
+	RemoteNodesDir     string
+	WorkspacesDir      string
+	ViewsDir           string
+	ConfigFileUsed     string
+	ConfigFilesUsed    []string
 	// DefaultConfigFile is the config.yaml in the config directory, which
 	// Load reads when no config file is given.
 	DefaultConfigFile string
@@ -1046,6 +1067,9 @@ func (c *Config) Validate() error {
 	if err := c.validateEventStore(); err != nil {
 		return err
 	}
+	if err := c.validateDAGRuns(); err != nil {
+		return err
+	}
 	if err := c.validateWebhooks(); err != nil {
 		return err
 	}
@@ -1167,6 +1191,13 @@ func (c *Config) validateEventStore() error {
 	return nil
 }
 
+func (c *Config) validateDAGRuns() error {
+	if c.DAGRuns.RetentionDays < 0 {
+		return fmt.Errorf("dag_runs.retention_days must be >= 0")
+	}
+	return nil
+}
+
 func (c *Config) validateWebhooks() error {
 	if c.Webhooks.MaxPayloadSize <= 0 {
 		return fmt.Errorf("webhooks.max_payload_size must be > 0")
@@ -1234,6 +1265,12 @@ func (c *Config) validateServer() error {
 
 	if c.Server.Terminal.MaxSessions <= 0 {
 		return fmt.Errorf("terminal.max_sessions must be > 0")
+	}
+	if c.Server.A2A.MaxWait < 0 {
+		return fmt.Errorf("a2a.max_wait must be >= 0")
+	}
+	if c.Server.A2A.Enabled && c.Server.PublicURL == "" {
+		return fmt.Errorf("a2a.enabled requires public_url")
 	}
 	if c.Server.SSE != (SSEConfig{}) {
 		if c.Server.SSE.MaxTopicsPerConnection <= 0 {

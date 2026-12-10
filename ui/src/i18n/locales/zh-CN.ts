@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -75,6 +76,7 @@ export const baseChinese = {
     '只有管理员可以更改或测试本地命令通道。',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     '此服务器不运行本地命令。启用 permissions.write_dags 和 permissions.run_dags 后才能向此通道发送通知。',
+  'Set the rules of the selected project.': '设置所选项目的规则。',
   'Set Global defaults and workspace overrides.':
     '设置全局默认规则和工作区覆盖规则。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -106,6 +108,7 @@ export const baseChinese = {
     '选择此服务器将工作流通知发送到哪里，以及何时发送。',
   'Applies to': '适用范围',
   'Global defaults': '全局默认规则',
+  'Used unless a workflow has its own rules.': '工作流未配置独立规则时使用。',
   'Used unless a workspace or workflow has its own rules.':
     '工作区或工作流未配置独立规则时使用。',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -154,6 +157,7 @@ export const baseChinese = {
     '每个通道一条规则，可为每个目标选择多个事件。',
   'All changes saved': '所有更改已保存',
   'Rules take effect after saving.': '规则将在保存后生效。',
+  'Project rules saved': '项目规则已保存',
   'Global rules saved': '全局规则已保存',
   'Workspace rules saved': '工作区规则已保存',
   'Workspace now inherits Global rules': '工作区现已继承全局规则',
@@ -471,6 +475,8 @@ export const baseChinese = {
   Connection: '连接',
   'Connection disabled': '连接已禁用',
   Connections: '连接',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    '连接只需配置一次，随后通过项目或工作流事件路由进行选择。',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     '连接只需配置一次，随后通过全局、工作区或工作流事件路由进行选择。',
   'console.dagu.sh': 'console.dagu.sh',
@@ -491,6 +497,8 @@ export const baseChinese = {
   Create: '创建',
   'Create a channel before adding notification routes.':
     '在添加通知路由之前，请先创建频道。',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是项目。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     '仅当此工作流需要不同的事件或目标时，才创建工作流覆盖。生效顺序为工作流，然后是工作区，最后是全局。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -574,6 +582,8 @@ export const baseChinese = {
   'Default Layer': '默认层',
   'Default only': '仅默认',
   'Default profile': '默认配置文件',
+  'Default route for workflows without workflow overrides.':
+    '没有工作流覆盖的工作流的默认路由。',
   'Default route for workflows without workspace or workflow overrides.':
     '没有工作区或工作流覆盖的工作流的默认路由。',
   'Default sender': '默认发件人',
@@ -672,6 +682,8 @@ export const baseChinese = {
   'Edit workflow': '编辑工作流',
   Edited: '已编辑',
   'Effective Inherited Routes': '生效的继承路由',
+  'Effective order is workflow, then project.':
+    '生效顺序为工作流，然后是项目。',
   'Effective order is workflow, workspace, then Global.':
     '生效顺序为工作流、工作区，然后是全局。',
   'Eligible steps execute and replace their materializations only after success.':
@@ -808,6 +820,8 @@ export const baseChinese = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git 同步允许您将工作流定义和 Wiki 页面与远程 Git 仓库进行同步。请在服务器设置中进行配置。',
   Global: '全局',
+  '{project} project defaults inherited by its workflows':
+    '{project} 项目的默认设置，由其工作流继承',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -1637,6 +1651,8 @@ export const baseChinese = {
   'Remove missing items from sync tracking': '从同步跟踪中移除缺失项',
   'Remove the license from this machine and return to community mode.':
     '从此机器移除许可证并返回社区模式。',
+  'Remove this workflow override and inherit the project notification rules?':
+    '移除此工作流覆盖并继承项目通知规则？',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     '移除此工作流覆盖并继承工作区或全局通知规则？',
   Rename: '重命名',
@@ -2016,6 +2032,8 @@ export const baseChinese = {
     '此工作流不在所选工作区中。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     '此工作流覆盖没有目标。在覆盖存在期间，继承的规则不会被使用。',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    '此工作流覆盖将替换未来运行的项目规则。发送测试以立即验证投递。',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     '此工作流覆盖将替换未来运行的工作区和全局规则。发送测试以立即验证投递。',
   'This DAG uses': '此 DAG 使用',
@@ -2358,6 +2376,7 @@ export const baseChinese = {
   '{title} column': '{title}列',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} 的覆盖配置叠加在全局默认值之上',
+  '{project} project': '{project} 项目',
   '{workspace} workspace': '{workspace} 工作区',
   '{workspace} override': '{workspace} 覆盖配置',
   'Actions for {name}': '{name} 的操作',
@@ -2440,6 +2459,8 @@ export const baseChinese = {
   'Sibling Properties ({count})': '同级属性（{count}）',
   'Step id does not exist': '步骤 ID 不存在',
   'Supporting files': '支持文件',
+  'A2A publishing file': 'A2A 发布文件',
+  'A2A publishing files': 'A2A 发布文件',
   synced: '已同步',
   viewer: '查看者',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2600,6 +2621,7 @@ export const baseChinese = {
   'Retrying steps': '重试中的步骤',
   'Failed steps': '失败的步骤',
   'Partial Success': '部分成功',
+  '{project} project rules': '{project} 项目规则',
   'Global rules': '全局规则',
   '{workspace} workspace rules': '{workspace} 工作区规则',
   'No events': '无事件',
@@ -2833,6 +2855,8 @@ export const baseChinese = {
   'Not reporting': '报告中断',
   'Not reporting since {time}': '自 {time} 起未收到报告',
   'Run history paused until {time}': '运行历史已暂停记录，直到 {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console 拒绝了 {time} 发送的报告：{reason}',
   '{level}, last report {time}': '{level}，最近报告 {time}',
   Server: '服务器',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
@@ -3316,5 +3340,6 @@ export const chinese = {
   ...connectionMessages['zh-CN'],
   ...projectMessages['zh-CN'],
   ...libraryMessages['zh-CN'],
+  ...gitSyncMessages['zh-CN'],
   ...baseChinese,
 } as const satisfies Record<StaticMessage, string>;

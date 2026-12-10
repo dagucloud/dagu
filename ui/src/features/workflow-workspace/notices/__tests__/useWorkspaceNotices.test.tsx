@@ -292,6 +292,25 @@ describe('useWorkspaceNotices', () => {
       expect(dock.setTab).toHaveBeenCalledWith('actions', { user: true });
     });
 
+    it('shows for a queued run whose approval resume failed and opens Actions', () => {
+      const { result } = renderNotices({
+        details: { status: Status.Queued, approvalResumePending: true },
+      });
+      const notice = find(result.current, 'approval-resume');
+      expect(notice.tone).toBe('warning');
+      expect(notice.message).toBe('Approval saved; resume failed.');
+      expect(notice.action?.label).toBe('Open actions');
+      notice.action?.run();
+      expect(dock.setTab).toHaveBeenCalledWith('actions', { user: true });
+    });
+
+    it('stays hidden for a healthy queued run with no pending approval resume', () => {
+      const { result } = renderNotices({
+        details: { status: Status.Queued, approvalResumePending: false },
+      });
+      expect(ids(result.current)).not.toContain('approval-resume');
+    });
+
     it('stays hidden when the run is not waiting', () => {
       const { result } = renderNotices({
         details: { status: Status.Running, approvalResumePending: true },

@@ -46,13 +46,15 @@ func (t reportTime) MarshalJSON() ([]byte, error) {
 // activeRun is a top-level DAG-run attempt in progress: queued, running, or
 // waiting.
 type activeRun struct {
-	Workflow    string     `json:"workflow"`
-	DAGRunID    string     `json:"dag_run_id"`
-	AttemptID   string     `json:"attempt_id"`
-	Status      string     `json:"status"`
-	TriggerType string     `json:"trigger_type"`
-	QueuedAt    reportTime `json:"queued_at"`
-	StartedAt   reportTime `json:"started_at"`
+	// Project is zero while projects are off.
+	Project     reportedProject `json:"project,omitzero"`
+	Workflow    string          `json:"workflow"`
+	DAGRunID    string          `json:"dag_run_id"`
+	AttemptID   string          `json:"attempt_id"`
+	Status      string          `json:"status"`
+	TriggerType string          `json:"trigger_type"`
+	QueuedAt    reportTime      `json:"queued_at"`
+	StartedAt   reportTime      `json:"started_at"`
 }
 
 func newActiveRun(status *ir.DAGRunStatus) activeRun {
@@ -69,7 +71,7 @@ func newActiveRun(status *ir.DAGRunStatus) activeRun {
 
 // key identifies the DAG run. A run has one attempt in progress at a time.
 func (r activeRun) key() string {
-	return r.Workflow + "\x00" + r.DAGRunID
+	return r.Project.ID + "\x00" + r.Workflow + "\x00" + r.DAGRunID
 }
 
 // since is when the run started, or was queued if it has not started.
@@ -106,15 +108,16 @@ type runChange struct {
 // encodes as a list, newest first.
 type activeSet map[string]activeRun
 
-// activeSetOf collects the reportable runs in progress among statuses.
-func activeSetOf(statuses []*ir.DAGRunStatus) activeSet {
-	set := make(activeSet, len(statuses))
+// addStatuses adds the reportable runs in progress among statuses, which
+// are runs of project.
+func (s activeSet) addStatuses(statuses []*ir.DAGRunStatus, project reportedProject) {
 	for _, status := range statuses {
 		if status.Status.IsActive() && reportable(status) {
-			set.apply(runChange{run: newActiveRun(status)})
+			run := newActiveRun(status)
+			run.Project = project
+			s.apply(runChange{run: run})
 		}
 	}
-	return set
 }
 
 // apply records c. An attempt that ended leaves the set unless a later
@@ -143,6 +146,31 @@ func (s activeSet) with(changes []runChange) activeSet {
 	return next
 }
 
+// following returns s with the runs of the projects in sources alone, each
+// naming its project as sources do, and reports whether that changed s. An
+// unknown set stays unknown.
+func (s activeSet) following(sources map[string]eventSource) (activeSet, bool) {
+	var next activeSet
+	for key, run := range s {
+		source, ok := sources[run.Project.ID]
+		if ok && run.Project == source.project {
+			continue
+		}
+		if next == nil {
+			next = maps.Clone(s)
+		}
+		delete(next, key)
+		if ok {
+			run.Project = source.project
+			next[run.key()] = run
+		}
+	}
+	if next == nil {
+		return s, false
+	}
+	return next, true
+}
+
 // list returns the runs that started or were queued most recently first.
 func (s activeSet) list() []activeRun {
 	runs := make([]activeRun, 0, len(s))
@@ -154,6 +182,7 @@ func (s activeSet) list() []activeRun {
 			cmp.Compare(b.since(), a.since()),
 			cmp.Compare(a.Workflow, b.Workflow),
 			cmp.Compare(a.DAGRunID, b.DAGRunID),
+			cmp.Compare(a.Project.ID, b.Project.ID),
 		)
 	})
 	return runs

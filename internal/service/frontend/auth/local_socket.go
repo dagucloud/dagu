@@ -41,7 +41,13 @@ type SocketUser func(ctx context.Context, pinned string) (*auth.User, string, er
 // FromLocalSocket reports whether r came on the local socket of the server
 // (Spec 110).
 func FromLocalSocket(r *http.Request) bool {
-	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	return OnLocalSocket(r.Context())
+}
+
+// OnLocalSocket reports whether ctx is the context of a request that came on
+// the local socket of the server (Spec 110).
+func OnLocalSocket(ctx context.Context) bool {
+	addr, ok := ctx.Value(http.LocalAddrContextKey).(net.Addr)
 	return ok && addr.Network() == "unix"
 }
 

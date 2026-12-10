@@ -21,10 +21,6 @@ const (
 	// codexHomeEnv names the home of Codex, which holds its config, its
 	// login, and its state.
 	codexHomeEnv = "CODEX_HOME"
-	// codexRelayKeyEnv holds the relay secret. The env_key of the provider
-	// dagu names it, so the secret never appears in the CLI's arguments. An
-	// untrusted step gets no variable that starts with DAGU_.
-	codexRelayKeyEnv = "MODEL_RELAY_API_KEY"
 	// codexConfigFlag takes a config value of Codex as key=value, where the
 	// value is TOML. It is an option_conflict for a step on a connection,
 	// so only the adapter sets it.
@@ -55,13 +51,13 @@ func useCodexConnection(cfg *providerConfig, use ir.HarnessModelConnection) {
 
 // codexRelayFlags selects the model provider dagu, which sends the
 // Responses requests of codex to the relay at baseURL with the secret of
-// codexRelayKeyEnv as its bearer key.
+// relayKeyEnv as its bearer key.
 func codexRelayFlags(flags map[string]any, baseURL string) {
 	config, _ := flags[codexConfigFlag].([]string)
 	flags[codexConfigFlag] = append(slices.Clone(config),
 		`model_provider="dagu"`,
 		fmt.Sprintf(`model_providers.dagu={name="dagu",base_url=%s,env_key=%s,wire_api="responses"}`,
-			strconv.Quote(baseURL), strconv.Quote(codexRelayKeyEnv)),
+			strconv.Quote(baseURL), strconv.Quote(relayKeyEnv)),
 	)
 }
 
@@ -76,11 +72,11 @@ func codexEnvironment(env []string, _, secret, home string) []string {
 	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		key = strings.ToUpper(key)
-		if strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "CODEX_") || key == codexRelayKeyEnv {
+		if strings.HasPrefix(key, "OPENAI_") || strings.HasPrefix(key, "CODEX_") || key == relayKeyEnv {
 			continue
 		}
 		out = append(out, entry)
 	}
 	out = loopbackNoProxy(out)
-	return append(out, codexHomeEnv+"="+home, codexRelayKeyEnv+"="+secret)
+	return append(out, codexHomeEnv+"="+home, relayKeyEnv+"="+secret)
 }

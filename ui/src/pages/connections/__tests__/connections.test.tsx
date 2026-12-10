@@ -22,6 +22,10 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import ConnectionsPage from '..';
 import ConnectionPage from '../ConnectionPage';
 
@@ -124,7 +128,15 @@ function connection(overrides: Partial<Connection> = {}): Connection {
   };
 }
 
-function renderAt(path: string) {
+function renderAt(path: string, projects?: ProjectContextValue) {
+  const routes = (
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/connections" element={<ConnectionsPage />} />
+        <Route path="/connections/:name" element={<ConnectionPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
   return render(
     <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
       <AppBarContext.Provider
@@ -136,12 +148,13 @@ function renderAt(path: string) {
           } as never
         }
       >
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/connections" element={<ConnectionsPage />} />
-            <Route path="/connections/:name" element={<ConnectionPage />} />
-          </Routes>
-        </MemoryRouter>
+        {projects ? (
+          <ProjectContext.Provider value={projects}>
+            {routes}
+          </ProjectContext.Provider>
+        ) : (
+          routes
+        )}
       </AppBarContext.Provider>
     </SWRConfig>
   );
@@ -291,6 +304,61 @@ describe('ConnectionsPage', () => {
     ).toHaveClass('text-warning');
     expect(within(await row('broken')).queryByText(/Sign-in/)).toBeNull();
     expect(within(await row('lasting')).queryByText(/Sign-in/)).toBeNull();
+  });
+});
+
+/** Projects on, with the user a manager of the selected project. */
+const PROJECTS_ON = {
+  enabled: true,
+  projects: [{ name: 'default', displayName: 'Main', role: UserRole.manager }],
+  loaded: true,
+  error: null,
+  project: 'default',
+  selectProject: vi.fn(),
+  refresh: vi.fn(),
+} as unknown as ProjectContextValue;
+
+// While projects are on, the page's project owns its connections: the
+// workspace an older link names is ignored rather than refused by the API.
+describe('Connections in a project', () => {
+  it('lists the project connections from an older link', async () => {
+    const queries: unknown[] = [];
+    mocks.routes['GET /connections'] = ({ params }) => {
+      queries.push((params as { query: unknown }).query);
+      return { connections: [connection({ workspace: 'global' })] };
+    };
+
+    renderAt('/connections?workspace=ops', PROJECTS_ON);
+
+    expect(await screen.findByRole('link', { name: 'work' })).toBeVisible();
+    expect(queries).toEqual([{ workspace: 'global', remoteNode: 'local' }]);
+    expect(screen.queryByRole('combobox', { name: 'Workspace' })).toBeNull();
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'New connection' }));
+    expect(
+      await screen.findByText('The connection belongs to project Main.')
+    ).toBeVisible();
+  });
+
+  it('opens a project connection from an older link', async () => {
+    const queries: unknown[] = [];
+    mocks.routes['GET /connections/{name}'] = ({ params }) => {
+      queries.push((params as { query: unknown }).query);
+      return connection({ workspace: 'global' });
+    };
+    mocks.routes['GET /connections/{name}/tools'] = () => ({ servers: [] });
+
+    renderAt('/connections/work?workspace=ops', PROJECTS_ON);
+
+    expect(await screen.findByText('ops@example.com')).toBeVisible();
+    expect(queries[0]).toEqual({ workspace: 'global', remoteNode: 'local' });
+    expect(screen.queryByText('Workspace')).toBeNull();
+    // The details name the project by its display name.
+    expect(screen.getByText('Project').nextElementSibling).toHaveTextContent(
+      'Main'
+    );
   });
 });
 

@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -1100,6 +1101,36 @@ func TestSyncConfigUpdateWarnings(t *testing.T) {
 	assert.Equal(t, "ops", *saved.Path)
 	require.NotNil(t, saved.Warnings)
 	assert.Equal(t, []string{warning}, *saved.Warnings)
+}
+
+// An auto-sync interval beyond a year would overflow the sync's timer once
+// saved, so the update is refused and nothing is saved.
+func TestSyncConfigIntervalBound(t *testing.T) {
+	t.Parallel()
+	svc := &configSyncService{cfg: gitsync.Config{Enabled: true, Repository: "https://github.com/acme/dags.git", Branch: "main"}}
+	a := newSyncAPIForTest(svc)
+	update := func(interval int) error {
+		_, err := a.UpdateSyncConfig(t.Context(), apigen.UpdateSyncConfigRequestObject{
+			Body: &apigen.UpdateSyncConfigJSONRequestBody{
+				AutoSync: &apigen.SyncAutoSyncConfig{Enabled: true, Interval: interval},
+			},
+		})
+		return err
+	}
+
+	for _, interval := range []int{-1, maxAutoSyncIntervalSeconds + 1, math.MaxInt} {
+		err := update(interval)
+		var apiErr *Error
+		require.ErrorAs(t, err, &apiErr, "interval %d", interval)
+		assert.Equal(t, http.StatusBadRequest, apiErr.HTTPStatus)
+		assert.Contains(t, apiErr.Message, "from 0 to 31536000 seconds")
+		assert.Zero(t, svc.cfg.AutoSync.Interval)
+	}
+
+	require.NoError(t, update(maxAutoSyncIntervalSeconds))
+	assert.Equal(t, maxAutoSyncIntervalSeconds, svc.cfg.AutoSync.Interval)
+	require.NoError(t, update(0))
+	assert.Zero(t, svc.cfg.AutoSync.Interval)
 }
 
 // git_sync's repository URL may carry a token. Responses show the URL

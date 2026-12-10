@@ -77,6 +77,48 @@ func TestProjectStoresOnKeepProjectsApart(t *testing.T) {
 	assert.NoDirExists(t, opened["weather"].Paths.DAGsDir, "creating the project makes its DAG directory, not opening its stores")
 }
 
+// Another repository of a project's DAG files, as a CLI command opens,
+// neither makes the project's DAG directory nor seeds it with example DAGs.
+// Only the default project's DAG directory gets them.
+func TestProjectStoresOnSeedNoExamples(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Core.SkipExamples = false
+	stores, err := persisfile.NewProjectStores(ctx, cfg, persisfile.NewServerStores(cfg), project.Project{Name: "weather"}, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+
+	_, err = stores.OpenDAGRepository()
+	require.NoError(t, err)
+	assert.NoDirExists(t, stores.Paths.DAGsDir)
+
+	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
+	_, err = stores.OpenDAGRepository()
+	require.NoError(t, err)
+	entries, err := os.ReadDir(stores.Paths.DAGsDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+// While projects are on, a project's own queues leave out the queues
+// config.yaml defines, which every project shares.
+func TestProjectStoresOnOwnQueues(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "shared", MaxActiveRuns: 1}}}
+	server := persisfile.NewServerStores(cfg)
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, project.Project{ID: "id-weather", Name: "weather"},
+		persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	require.NoError(t, stores.QueueStore.Enqueue(ctx, "shared", queue.QueuePriorityLow, ir.NewDAGRunRef("report", "r1")))
+	require.NoError(t, stores.QueueStore.Enqueue(ctx, sampleDAG, queue.QueuePriorityLow, ir.NewDAGRunRef(sampleDAG, "r2")))
+
+	own, err := stores.OwnQueueStore().Summaries(ctx)
+
+	require.NoError(t, err)
+	require.Len(t, own, 1)
+	assert.Equal(t, sampleDAG, own[0].Name)
+}
+
 // Every project encrypts its secrets with the server's key and keeps no key
 // of its own, so its secrets decrypt on any server with that key.
 func TestProjectStoresEncryptWithServerKey(t *testing.T) {

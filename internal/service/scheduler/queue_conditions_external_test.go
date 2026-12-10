@@ -514,7 +514,8 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 // only workers that do not run that CLI's adapter are ready, such as those
 // of an earlier release, and goes only to a worker that reports the CLI's
 // consumer (Spec 094 "Version Check"). A worker that runs the claude adapter
-// alone gets no codex run.
+// alone gets no codex run, one that runs the claude and codex adapters gets
+// no opencode run, and one that runs those three gets no pi run.
 func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 	t.Parallel()
 
@@ -523,8 +524,11 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 		spec.ConnectionConsumerModel, spec.ConnectionConsumerSecret,
 	}
 	for provider, olderConsumers := range map[string][]string{
-		"claude": older,
-		"codex":  append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
+		"claude":   older,
+		"codex":    append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
+		"opencode": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex),
+		"pi": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
+			spec.ConnectionConsumerModelOpenCode),
 	} {
 		t.Run(provider, func(t *testing.T) {
 			t.Parallel()

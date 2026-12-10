@@ -38,7 +38,7 @@ key was rejected is connected again. Its base URLs and auth forms stay.`,
 // it reads. The connection is read first, so that no key is asked for a
 // connection that cannot take one.
 func (c *connectionCLI) rotate(ctx context.Context, name string, fromStdin bool) error {
-	conn, err := c.client.connection(ctx, c.workspace, name)
+	conn, err := c.client.connection(ctx, c.owner, name)
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (c *connectionCLI) rotate(ctx context.Context, name string, fromStdin bool)
 	if err != nil {
 		return err
 	}
-	updated, err := c.client.updateConnection(ctx, c.workspace, conn.Name, api.UpdateConnectionRequest{Key: &key})
+	updated, err := c.client.updateConnection(ctx, c.owner, conn.Name, api.UpdateConnectionRequest{Key: &key})
 	if err != nil {
 		return err
 	}

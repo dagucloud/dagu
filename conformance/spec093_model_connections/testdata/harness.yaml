@@ -6,7 +6,7 @@ steps:
   - name: review
     action: harness.run
     with:
-      provider: opencode
+      provider: pi
       connection: anthropic-main
       model: claude-sonnet-4-6
       prompt: Review the change.

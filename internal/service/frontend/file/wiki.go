@@ -102,15 +102,12 @@ func (w *projectWikis) storeOf(ctx context.Context, p project.Project) (wiki.Pag
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(paths.DAGsDir, projectWikiDirName)
-	if p.MigratedFrom != "" {
-		exists, err := dirExists(dir)
-		if err != nil {
-			return nil, err
-		}
-		if !exists {
-			return &wikiView{store: w.shared, root: w.inPlaceRoot(p.MigratedFrom)}, nil
-		}
+	dir, inPlace, err := persisfile.ProjectWikiDir(w.cfg, p)
+	if err != nil {
+		return nil, err
+	}
+	if inPlace {
+		return &wikiView{store: w.shared, root: w.inPlaceRoot(p.MigratedFrom)}, nil
 	}
 	return w.ownStore(ctx, p, paths, dir)
 }

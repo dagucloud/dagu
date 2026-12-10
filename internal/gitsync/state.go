@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -47,6 +48,8 @@ const (
 	baseConfigID  = "base"
 	// calendarsDir is the repository folder of business calendar files.
 	calendarsDir = "calendars"
+	// a2aDir is the repository folder of A2A publishing files.
+	a2aDir = "a2a"
 
 	// wikiPageAssetsDirName is the reserved subtree holding page attachments.
 	wikiPageAssetsDirName = ".attachments"
@@ -66,6 +69,9 @@ const (
 	// SyncItemKindCalendar is a business calendar file. Its ID is the
 	// calendar name in the calendars folder.
 	SyncItemKindCalendar SyncItemKind = "calendar"
+	// SyncItemKindA2APublishing is an A2A publishing file. Its ID is the
+	// agent ID in the a2a folder.
+	SyncItemKindA2APublishing SyncItemKind = "a2a-publishing"
 )
 
 // SyncItemKindForID derives the item type from its normalized ID.
@@ -80,6 +86,9 @@ func SyncItemKindForID(id string) SyncItemKind {
 	if isCalendarItemID(id) {
 		return SyncItemKindCalendar
 	}
+	if isA2AItemID(id) {
+		return SyncItemKindA2APublishing
+	}
 	return SyncItemKindDAG
 }
 
@@ -88,6 +97,13 @@ func SyncItemKindForID(id string) SyncItemKind {
 func isCalendarItemID(id string) bool {
 	name, ok := strings.CutPrefix(normalizeDAGIDSeparators(id), calendarsDir+"/")
 	return ok && ir.ValidateCalendarName(name) == nil
+}
+
+// isA2AItemID reports whether an item ID names a publishing file: a valid
+// agent ID directly in the a2a folder.
+func isA2AItemID(id string) bool {
+	name, ok := strings.CutPrefix(normalizeDAGIDSeparators(id), a2aDir+"/")
+	return ok && a2apub.ValidateID(name) == nil
 }
 
 func hasWikiPrefix(id, suffix string) bool {
@@ -295,13 +311,13 @@ func normalizeTrackedItems(state *State) {
 		}
 		switch itemState.Kind {
 		case "":
-			// A record without a kind predates calendar items, so a
-			// calendars/ ID in it names a DAG.
+			// A record without a kind predates calendar and publishing items,
+			// so a calendars/ or a2a/ ID in it names a DAG.
 			itemState.Kind = SyncItemKindForID(itemID)
-			if itemState.Kind == SyncItemKindCalendar {
+			if itemState.Kind == SyncItemKindCalendar || itemState.Kind == SyncItemKindA2APublishing {
 				itemState.Kind = SyncItemKindDAG
 			}
-		case SyncItemKindDAG, SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindFile, SyncItemKindCalendar:
+		case SyncItemKindDAG, SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
 		default:
 			delete(state.Items, itemID)
 		}

@@ -5,6 +5,7 @@ package harness
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,14 +35,19 @@ const (
 	environmentKey = "sk-ant-environment-key"
 )
 
-// fakeCLI is a CLI that writes its arguments, the listing of the config
-// directory that $CONFIG_ENV names, and its environment to $OUT, then waits
-// until $OUT/exit holds its exit code.
+// fakeCLI is a CLI that writes its arguments, a copy of the file of
+// --mcp-config, the listing of the config directory that $CONFIG_ENV names,
+// and its environment to $OUT, prints $OUT/init when there is one, then
+// waits until $OUT/exit holds its exit code. It prints $OUT/stream, when
+// there is one, before it exits.
 const fakeCLI = `#!/bin/sh
 printf '%s\n' "$@" > "$OUT/args"
+prev=; for arg; do [ "$prev" = --mcp-config ] && cp "$arg" "$OUT/mcp.json"; prev=$arg; done
 eval "ls -A \"\$$CONFIG_ENV\"" > "$OUT/config"
 env > "$OUT/env.tmp" && mv "$OUT/env.tmp" "$OUT/env"
+if [ -f "$OUT/init" ]; then cat "$OUT/init"; fi
 while [ ! -f "$OUT/exit" ]; do sleep 0.05; done
+if [ -f "$OUT/stream" ]; then cat "$OUT/stream"; fi
 exit "$(cat "$OUT/exit")"
 `
 
@@ -55,6 +62,10 @@ type testCLI struct {
 var testCLIs = map[string]testCLI{
 	"claude": {protocol: connection.ProtocolAnthropicMessages, auth: connection.AuthXAPIKey, configEnv: "CLAUDE_CONFIG_DIR"},
 	"codex":  {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "CODEX_HOME"},
+	// opencode keeps its config and its login below XDG_CONFIG_HOME and
+	// XDG_DATA_HOME, which name the same folder of the attempt.
+	"opencode": {protocol: connection.ProtocolOpenAIChat, auth: connection.AuthBearer, configEnv: "XDG_DATA_HOME"},
+	"pi":       {protocol: connection.ProtocolOpenAIResponses, auth: connection.AuthBearer, configEnv: "PI_CODING_AGENT_DIR"},
 }
 
 // cliRun is a harness.run step of a fake CLI on the model connection
@@ -68,6 +79,8 @@ type cliRun struct {
 	maskMu sync.Mutex
 	masked []string
 	keys   chan string
+	// status, when set, is the status of each answer of the provider.
+	status atomic.Int32
 }
 
 // lockedBuilder is a step log that takes concurrent writes.
@@ -137,6 +150,16 @@ func newClaudeRun(t *testing.T, config map[string]any, allowedModels ...string) 
 // returns the error of the step's set-up.
 func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
 	t.Helper()
+	return setUpStep(t, name, ir.Step{
+		Name:           "review",
+		Commands:       []ir.CommandEntry{{Command: "Review."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
+	}, allowedModels, opts...)
+}
+
+// setUpStep is setUpCLI for step.
+func setUpStep(t *testing.T, name string, step ir.Step, allowedModels []string, opts ...runtime.ContextOption) (*cliRun, error) {
+	t.Helper()
 	if goruntime.GOOS == "windows" {
 		t.Skip("the fake CLI is a shell script")
 	}
@@ -148,6 +171,10 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 			key = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		}
 		run.keys <- key
+		if status := run.status.Load(); status != 0 {
+			http.Error(w, `{"type":"error","error":{"type":"authentication_error"}}`, int(status))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}]}`)
 	}))
@@ -164,11 +191,6 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 	binDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(fakeCLI), 0o755))
 
-	step := ir.Step{
-		Name:           "review",
-		Commands:       []ir.CommandEntry{{Command: "Review."}},
-		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config},
-	}
 	dag := &ir.DAG{Name: "release", WorkingDir: t.TempDir(), LLM: &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}}
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", append([]runtime.ContextOption{
 		runtime.WithEnvVars(
@@ -178,6 +200,11 @@ func setUpCLI(t *testing.T, name string, config map[string]any, allowedModels []
 			"NO_PROXY=example.org", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=",
 			"OPENAI_API_KEY="+environmentKey, "OPENAI_BASE_URL=https://proxy.example", "CODEX_API_KEY="+environmentKey,
 			"Openai_Org_Id=org", "CODEX_HOME=/home/user/.codex", "MODEL_RELAY_API_KEY=stale",
+			"OPENCODE_API_KEY="+environmentKey, `OPENCODE_AUTH_CONTENT={"anthropic":{"type":"api","key":"`+environmentKey+`"}}`,
+			"OPENCODE_CONFIG_DIR=/home/user/.opencode", "Opencode_Config_Content={}", `OPENCODE_PERMISSION={"bash":"deny"}`,
+			"XDG_CONFIG_HOME=/home/user/.config", "XDG_DATA_HOME=/home/user/.local/share",
+			"PI_CODING_AGENT_DIR=/home/user/.pi/agent", "Pi_Package_Dir=/opt/pi", "PI_OFFLINE=1",
+			"PI_CODING_AGENT_SESSION_DIR=/home/user/.pi/sessions",
 		),
 		runtime.WithModelGateway(localGateway{local: aigateway.NewLocal(gateway, "run-1", "release")}),
 		runtime.WithConnections(modelConnections{conn: conn}),
@@ -213,12 +240,23 @@ func (r *cliRun) start(t *testing.T, ctx context.Context) (map[string]string, <-
 		defer close(finished)
 		done <- r.exec.Run(ctx)
 	}()
+	// The CLI writes env when it starts. Only the deadline of the test binary
+	// bounds the wait, which a slow runner can make long; a step that ends
+	// first fails the test at once.
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
 	var data []byte
-	require.Eventually(t, func() bool {
+	for {
 		var err error
-		data, err = os.ReadFile(filepath.Join(r.out, "env"))
-		return err == nil
-	}, 10*time.Second, 20*time.Millisecond, "the CLI did not start")
+		if data, err = os.ReadFile(filepath.Join(r.out, "env")); err == nil {
+			break
+		}
+		select {
+		case <-finished:
+			require.FailNow(t, "the step ended before the CLI started", "%v", <-done)
+		case <-tick.C:
+		}
+	}
 	env := map[string]string{}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		if key, value, ok := strings.Cut(line, "="); ok {
@@ -256,13 +294,24 @@ func message(t *testing.T, env map[string]string, model string) *http.Response {
 	return resp
 }
 
-func dialFails(address string) bool {
+// relayConn opens a connection to the relay at address, which the test
+// holds while the attempt runs. A test checks that the relay closes it
+// rather than dial the released port, which another listener can take.
+func relayConn(t *testing.T, address string) net.Conn {
+	t.Helper()
 	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(address, "http://"), time.Second)
-	if err != nil {
-		return true
-	}
-	_ = conn.Close()
-	return false
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// closedByRelay reports whether the relay closed conn: a read ends with an
+// error other than a timeout.
+func closedByRelay(conn net.Conn) bool {
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_, err := conn.Read(make([]byte, 1))
+	netErr, ok := errors.AsType[net.Error](err)
+	return err != nil && (!ok || !netErr.Timeout())
 }
 
 // An attempt of claude on a model connection gets the relay of its attempt
@@ -301,9 +350,10 @@ func TestClaudeConnection(t *testing.T) {
 	assert.Contains(t, string(body), "done")
 	assert.Equal(t, connectionKey, <-run.keys, "the provider gets the connection's key")
 
+	relayed := relayConn(t, baseURL)
 	run.exit(t, "0")
 	require.NoError(t, <-done)
-	assert.True(t, dialFails(baseURL), "the relay ends with the attempt")
+	assert.True(t, closedByRelay(relayed), "the relay ends with the attempt")
 	assert.NoDirExists(t, configDir)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
 }
@@ -331,9 +381,10 @@ func TestClaudeConnectionCancel(t *testing.T) {
 	run := newClaudeRun(t, map[string]any{"provider": "claude", "connection": "anthropic-main"})
 	ctx, cancel := context.WithCancel(run.ctx)
 	env, done := run.start(t, ctx)
+	relayed := relayConn(t, env["ANTHROPIC_BASE_URL"])
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
-	assert.True(t, dialFails(env["ANTHROPIC_BASE_URL"]), "the relay ends with the step")
+	assert.True(t, closedByRelay(relayed), "the relay ends with the step")
 	assert.NoDirExists(t, env["CLAUDE_CONFIG_DIR"])
 }
 

@@ -319,7 +319,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	auditShipper := startCloudAudit(serviceCtx, stores.Secret)
 	cloudReporter = startCloudReport(serviceCtx, cloudMonitoring, cloudAccess, resourceService,
-		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper})
+		cloudreport.Audit{Level: ctx.Config.Cloud.Audit, Backlog: auditShipper}, projects)
 	waitCloudAudit = watchCloudAudit(signalCtx, webStopped, auditShipper, ctx.Config.Cloud.AuditDrainTimeout)
 	stopCloudAccess = startCloudAccess(serviceCtx, cloudAccess, server)
 
@@ -433,10 +433,11 @@ func cloudReportSettingsFile(cfg *config.Config) string {
 // Dagu Cloud go and how busy the machine is, as resources samples it. When
 // cloud.report is off, it only tells Dagu Console that the server no longer
 // reports, if it reported before. Reports carry the audit level, and what
-// waits to be sent while an audit shipper runs. It returns nil when
-// monitoring is nil.
+// waits to be sent while an audit shipper runs. While projects are on, the
+// reports cover every project in projects. It returns nil when monitoring
+// is nil.
 func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *cloudaccess.Service, resources *resource.Service,
-	audit cloudreport.Audit) *cloudreport.Reporter {
+	audit cloudreport.Audit, projects *persisfile.ProjectStoreCache) *cloudreport.Reporter {
 	if monitoring == nil {
 		return nil
 	}
@@ -449,8 +450,9 @@ func startCloudReport(ctx *Context, monitoring *cloudreport.Monitoring, access *
 		sampled = resources
 	}
 	scheduler := cloudreport.Scheduler{State: ctx.Persistence.SchedulerStateStore, Pause: ctx.Persistence.SchedulerPauseStore}
-	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx), scheduler,
-		cloudReportQueues(ctx), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
+	return cloudreport.Start(ctx, ctx.LicenseManager.CloudCredentials, ctx.Persistence.ServiceRegistry, cloudReportEvents(ctx),
+		cloudReportProjects(ctx, projects), scheduler,
+		cloudReportQueues(ctx, projects), cloudReportWorkers(ctx), monitoring, remote, sampled, audit, ctx.LicenseManager.Refresh)
 }
 
 // cloudAuditLeaseStaleThreshold outlasts the longest pause between the audit
@@ -536,25 +538,52 @@ func closedOnce() (<-chan struct{}, func()) {
 // cloudReportQueues reads the server's queues for reports: what waits and
 // runs in each, on the server and on distributed workers, and how many may
 // run at once. A queue store that cannot sum up its queues leaves them out.
-func cloudReportQueues(ctx *Context) cloudreport.Queues {
+// While projects are on, the store holds the queues config.yaml defines,
+// and each project's own queues come with the project.
+func cloudReportQueues(ctx *Context, projects *persisfile.ProjectStoreCache) cloudreport.Queues {
+	capacity := func(name string) int {
+		// A DAG's own queue runs one at a time; a global queue as
+		// configured.
+		if q := ctx.Config.FindQueueConfig(name); q != nil {
+			return q.MaxActiveRuns
+		}
+		return 1
+	}
+	if projects != nil {
+		if ctx.serverStores == nil || ctx.serverStores.QueueStore == nil {
+			return cloudreport.Queues{}
+		}
+		return cloudreport.Queues{
+			Store:    ctx.serverStores.QueueStore,
+			Leases:   ctx.Persistence.DAGRunLeaseStore,
+			Capacity: capacity,
+			Shared:   sharedQueueNames(ctx.Config),
+		}
+	}
 	store, ok := ctx.Persistence.QueueStore.(cloudreport.QueueStore)
 	if !ok {
 		return cloudreport.Queues{}
 	}
 	return cloudreport.Queues{
-		Store:  store,
-		Procs:  ctx.Persistence.ProcRepository,
-		Leases: ctx.Persistence.DAGRunLeaseStore,
-		Runs:   ctx.Persistence.DAGRunRepository,
-		Capacity: func(name string) int {
-			// A DAG's own queue runs one at a time; a global queue as
-			// configured.
-			if q := ctx.Config.FindQueueConfig(name); q != nil {
-				return q.MaxActiveRuns
-			}
-			return 1
-		},
+		Store:    store,
+		Procs:    ctx.Persistence.ProcRepository,
+		Leases:   ctx.Persistence.DAGRunLeaseStore,
+		Runs:     ctx.Persistence.DAGRunRepository,
+		Capacity: capacity,
 	}
+}
+
+// sharedQueueNames names the queues config.yaml defines, which every
+// project shares while projects are on.
+func sharedQueueNames(cfg *config.Config) []string {
+	if !cfg.Queues.Enabled {
+		return nil
+	}
+	names := make([]string, 0, len(cfg.Queues.Config))
+	for _, q := range cfg.Queues.Config {
+		names = append(names, q.Name)
+	}
+	return names
 }
 
 // cloudReportWorkers lists the distributed workers for reports from the

@@ -137,6 +137,35 @@ func TestLiveRunningCheckerIgnoresBackfillRuns(t *testing.T) {
 	}
 }
 
+// The scheduler holds the definition, whose queue still reads values, so a
+// run of the DAG in the queue the run resolved keeps the DAG busy.
+func TestLiveCheckersFindRunsInQueuesFromParams(t *testing.T) {
+	f := newQueueFixture(t).withDAG("device-dag", 1)
+	f.dag.Queue = "bench-${params.DEVICE_ID}"
+	run := writeQueuedRun(t, f, "live-run", "")
+
+	t.Run("Running", func(t *testing.T) {
+		procRepository := &mockProcRepository{}
+		procRepository.On("CountAliveByDAGName", mock.Anything, f.dag.ProcGroup(), f.dag.Name).Return(0, nil).Maybe()
+		procRepository.On("ListAllEntries", mock.Anything).Return([]proc.ProcEntry{
+			{GroupName: "bench-a", Fresh: true, Meta: proc.ProcMeta{Name: run.Name, DAGRunID: run.ID}},
+		}, nil)
+
+		busy, err := liveRunningChecker(procRepository, liveRunChecker(f.dagRunRepository))(f.ctx, f.dag)
+		require.NoError(t, err)
+		assert.True(t, busy)
+	})
+
+	t.Run("Queued", func(t *testing.T) {
+		check := liveQueuedChecker(f.queueStore, liveRunChecker(f.dagRunRepository))
+		require.NoError(t, f.queueStore.Enqueue(f.ctx, "bench-a", queuedomain.QueuePriorityLow, run))
+
+		busy, err := check(f.ctx, f.dag)
+		require.NoError(t, err)
+		assert.True(t, busy)
+	})
+}
+
 // fixedProfile resolves every DAG's default profile to one name.
 type fixedProfile string
 

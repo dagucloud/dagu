@@ -47,7 +47,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   useCanManageProfiles,
-  useCanWriteForWorkspace,
+  useCanWriteWorkspaceSettings,
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useProjectRole, useRequestProject } from '@/contexts/ProjectContext';
@@ -370,7 +370,7 @@ export default function ProfilesPage(): React.ReactNode {
   const selectedWorkspaceName = workspaceNameForSelection(
     appBarContext.workspaceSelection
   );
-  const canManageWorkspaceDefaults = useCanWriteForWorkspace(
+  const canManageWorkspaceDefaults = useCanWriteWorkspaceSettings(
     selectedWorkspaceName
   );
 

@@ -168,7 +168,7 @@ func (r *Registry) GetByID(_ context.Context, id string) (project.Project, error
 	return entries[i].Project, nil
 }
 
-// Create registers a project under a new ID.
+// Create registers a project under in.ID, or a new ID when it is empty.
 func (r *Registry) Create(ctx context.Context, in project.CreateInput) (project.Project, error) {
 	created, err := r.newEntry(in)
 	if err != nil {
@@ -177,6 +177,9 @@ func (r *Registry) Create(ctx context.Context, in project.CreateInput) (project.
 	err = r.update(ctx, func(entries []entry) ([]entry, bool, error) {
 		if i := indexByName(entries, in.Name); i >= 0 {
 			return nil, false, fmt.Errorf("%w: %q", project.ErrNameTaken, entries[i].Name)
+		}
+		if i := slices.IndexFunc(entries, func(e entry) bool { return e.ID == created.ID }); i >= 0 {
+			return nil, false, fmt.Errorf("%w: %q has ID %s", project.ErrNameTaken, entries[i].Name, created.ID)
 		}
 		return append(entries, created), true, nil
 	})
@@ -216,13 +219,13 @@ func (r *Registry) RegisterMigrated(ctx context.Context, in project.CreateInput)
 	return result, err
 }
 
-// newEntry returns the entry of a project to register from in, under a new
-// ID. It returns an error when in breaks the name rules.
+// newEntry returns the entry of a project to register from in, under in.ID
+// or a new ID. It returns an error when in breaks the name rules.
 func (r *Registry) newEntry(in project.CreateInput) (entry, error) {
 	if err := project.ValidateName(in.Name); err != nil {
 		return entry{}, err
 	}
-	id := uuid.NewString()
+	id := cmp.Or(in.ID, uuid.NewString())
 	created := project.Project{
 		ID:           id,
 		Name:         in.Name,

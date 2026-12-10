@@ -53,7 +53,8 @@ func TestLaunchRecordAndReport(t *testing.T) {
 		InstanceID string `json:"instanceId"`
 		Admission  string `json:"admission"`
 	}
-	require.Equal(t, http.StatusOK, call(t, http.MethodGet, *report.URL+"/api/v1/health", nil, &health))
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	require.Equal(t, http.StatusOK, send(t, socket, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, &health))
 	assert.Equal(t, health.InstanceID, report.InstanceID)
 	assert.Equal(t, "open", health.Admission)
 	record := filepath.Join(install.folder, runtimeFolder, p.key(t)+".launch-1.launch.json")

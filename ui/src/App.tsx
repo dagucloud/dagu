@@ -28,6 +28,7 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { PREFETCH_OPTIONS } from '@/hooks/queryUtils';
 import RunProgressStack from '@/features/dags/components/dag-execution/RunProgressStack';
 import LegacyRunRedirect from './pages/dag-runs/LegacyRunRedirect';
+import { LogTabs } from './pages/event-logs/LogTabs';
 import { AppBarContext } from './contexts/AppBarContext';
 import {
   ProjectProvider,
@@ -298,8 +299,11 @@ function GitSyncElement({
   children,
 }: {
   children: React.ReactElement;
-}): React.ReactElement {
+}): React.ReactElement | null {
+  const { enabled: projectsOn, loaded } = useProjects();
   const canAccess = useCanAccessGitSync();
+  // The role in the selected project decides once the list answers.
+  if (projectsOn && !loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
 }
@@ -1348,7 +1352,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/event-logs"
                                             element={
                                               <ManagerElement>
-                                                <EventLogsPage />
+                                                <LogTabs>
+                                                  <EventLogsPage />
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />
@@ -1356,9 +1362,11 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/audit-logs"
                                             element={
                                               <ManagerElement>
-                                                <LicensedRoute feature="audit">
-                                                  <AuditLogsPage />
-                                                </LicensedRoute>
+                                                <LogTabs>
+                                                  <LicensedRoute feature="audit">
+                                                    <AuditLogsPage />
+                                                  </LicensedRoute>
+                                                </LogTabs>
                                               </ManagerElement>
                                             }
                                           />

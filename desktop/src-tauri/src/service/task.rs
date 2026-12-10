@@ -215,6 +215,9 @@ fn install(
     if active.as_deref() != Some(version) {
         make_copy(executable, &versions, version)?;
         set_active_version(&settings, Some(version))?;
+        if let Some(previous) = &active {
+            super::handed_over(previous);
+        }
     }
     for other in other_copies(&versions, version)? {
         end_hosts(&other)?;

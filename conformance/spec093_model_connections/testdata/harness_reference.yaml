@@ -1,7 +1,7 @@
 working_dir: .
 labels: [workspace=ops]
 env:
-  - CLI: opencode
+  - CLI: pi
 llm:
   connection: anthropic-main
   model: claude-sonnet-4-6

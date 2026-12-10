@@ -123,7 +123,7 @@ func (c *connectionCLI) connect(ctx context.Context, conn *api.Connection, app *
 		// The server picks the mode.
 	}
 	begun := time.Now()
-	started, err := c.client.startAuthorization(ctx, c.workspace, conn.Name, body)
+	started, err := c.client.startAuthorization(ctx, c.owner, conn.Name, body)
 	if err != nil {
 		return c.withRegistered(opts, conn, c.notConnected(conn, err))
 	}
@@ -350,7 +350,7 @@ func (c *connectionCLI) awaitConsent(ctx context.Context, name string, start *si
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case r := <-redirects:
-			err := c.client.completeAuthorization(ctx, c.workspace, name, r.url)
+			err := c.client.completeAuthorization(ctx, c.owner, name, r.url)
 			r.done(err)
 			if err != nil && ctx.Err() == nil && !retry(err) {
 				// The server refused the redirect, or failed the session
@@ -362,7 +362,7 @@ func (c *connectionCLI) awaitConsent(ctx context.Context, name string, start *si
 			}
 		case <-ticker.C:
 		}
-		status, err := c.client.authorization(ctx, c.workspace, name, start.Session)
+		status, err := c.client.authorization(ctx, c.owner, name, start.Session)
 		switch {
 		case err == nil && status.Phase != api.ConnectionAuthorizationPhaseWaiting:
 			return status, nil
@@ -407,10 +407,15 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		if err != nil {
 			return nil, err
 		}
-		for _, dup := range derefStringSlice(status.Duplicates) {
-			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, conn.Workspace, account)
+		// The API reports a project's connection under the workspace global.
+		owner := conn.Workspace
+		if c.owner.project != "" {
+			owner = c.owner.project
 		}
-		live, err := c.client.confirmAuthorization(ctx, c.workspace, conn.Name, session)
+		for _, dup := range derefStringSlice(status.Duplicates) {
+			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, owner, account)
+		}
+		live, err := c.client.confirmAuthorization(ctx, c.owner, conn.Name, session)
 		if err != nil {
 			return nil, err
 		}
@@ -425,13 +430,13 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		// checks of its own, so its results come from a test, and its
 		// duplicates warning is not shown (Spec 107 §Confirmation).
 		in := &signedIn{conn: conn}
-		live, err := c.client.connection(ctx, c.workspace, conn.Name)
+		live, err := c.client.connection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return in, fmt.Errorf("connection %s is connected, but reading it failed: %w", conn.Name, err)
 		}
 		in.conn, in.refreshTokenExpiresAt = live, live.RefreshTokenExpiresAt
 		c.term.printf("Signed in as %s, the expected account.\n", printable(derefString(live.Account)))
-		if in.probes, err = c.client.testConnection(ctx, c.workspace, conn.Name); err != nil {
+		if in.probes, err = c.client.testConnection(ctx, c.owner, conn.Name); err != nil {
 			return in, fmt.Errorf("connection %s is connected, but its test failed: %w", conn.Name, err)
 		}
 		return in, nil
@@ -472,7 +477,7 @@ func (c *connectionCLI) toolCounts(ctx context.Context, name string, app *api.OA
 	if !app.Agent {
 		return nil
 	}
-	resp, _, err := c.client.connectionTools(ctx, c.workspace, name, "")
+	resp, _, err := c.client.connectionTools(ctx, c.owner, name, "")
 	if err != nil {
 		return nil
 	}
@@ -501,7 +506,7 @@ func (c *connectionCLI) notConnected(conn *api.Connection, err error) error {
 func (c *connectionCLI) cancelSession(name, session string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
 	defer cancel()
-	return c.client.cancelAuthorization(ctx, c.workspace, name, session)
+	return c.client.cancelAuthorization(ctx, c.owner, name, session)
 }
 
 func derefProbes(v *[]api.ConnectionProbe) []api.ConnectionProbe {

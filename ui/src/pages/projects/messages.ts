@@ -82,15 +82,32 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Read in v2’s order until the project has a base.yaml of its own.',
     'Run work directories': 'Run work directories',
-    'State of the default project that moved: {count}':
-      'State of the default project that moved: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Nothing of the default project’s state needed to move.',
+    'State that moved into projects: {count}':
+      'State that moved into projects: {count}',
+    'No state needed to move.': 'No state needed to move.',
     'moved to': 'moved to',
     'Stayed where they were:': 'Stayed where they were:',
     'Copy the items of {title}': 'Copy the items of {title}',
     'Show the first {count}': 'Show the first {count}',
     'Show all {count}': 'Show all {count}',
+    'Restore project': 'Restore project',
+    'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
+      'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.',
+    'Restoring...': 'Restoring...',
+    'Delete state directories': 'Delete state directories',
+    'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
+      'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.',
+    'Delete state': 'Delete state',
+    'Files that run in place: {count}': 'Files that run in place: {count}',
+    'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
+      'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.',
+    'Path settings to check': 'Path settings to check',
+    'State of projects that are not registered':
+      'State of projects that are not registered',
+    'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
+      'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.',
+    'Restore {name}': 'Restore {name}',
+    'Delete the state of {name}': 'Delete the state of {name}',
   },
   'zh-CN': {
     "Couldn't load the projects": '无法加载项目',
@@ -164,15 +181,31 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       '在项目拥有自己的 base.yaml 之前，按 v2 的顺序读取。',
     'Run work directories': '运行工作目录',
-    'State of the default project that moved: {count}':
-      '默认项目已移动的状态：{count}',
-    'Nothing of the default project’s state needed to move.':
-      '默认项目的状态无需移动。',
+    'State that moved into projects: {count}':
+      '已移入项目的状态：{count}',
+    'No state needed to move.': '没有需要移动的状态。',
     'moved to': '移至',
     'Stayed where they were:': '保留在原处：',
     'Copy the items of {title}': '复制“{title}”的条目',
     'Show the first {count}': '只显示前 {count} 项',
     'Show all {count}': '显示全部 {count} 项',
+    'Restore project': '恢复项目',
+    'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
+      '恢复 {name} 会以其状态目录记录的 ID 重新注册该项目，使其运行、设置和角色授权恢复。在您更改之前，其显示名称即为其名称。',
+    'Restoring...': '恢复中...',
+    'Delete state directories': '删除状态目录',
+    'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
+      '删除 {name} 的状态会移除以下目录及其中的运行、日志和设置。此操作无法撤销。',
+    'Delete state': '删除状态',
+    'Files that run in place: {count}': '原地运行的文件：{count}',
+    'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
+      '这些 DAG 文件位于项目的 DAG 目录之外，并在原处运行。未设置 working_dir 的 DAG 在其文件所在的文件夹中运行，因此将其移入 DAG 目录会改变其运行位置。',
+    'Path settings to check': '需要检查的路径设置',
+    'State of projects that are not registered': '未注册项目的状态',
+    'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
+      '这些状态目录保存着注册表中已不存在的项目的运行、日志和设置，例如注册表从较旧的备份恢复之后。在您恢复或删除它们之前，无法创建同名项目。',
+    'Restore {name}': '恢复 {name}',
+    'Delete the state of {name}': '删除 {name} 的状态',
   },
   ja: {
     "Couldn't load the projects": 'プロジェクトを読み込めませんでした',
@@ -251,15 +284,32 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'プロジェクト自身の base.yaml ができるまで、v2 の順序で読み込みます。',
     'Run work directories': '実行の作業ディレクトリ',
-    'State of the default project that moved: {count}':
-      '移動したデフォルトプロジェクトの状態: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'デフォルトプロジェクトの状態は移動する必要がありませんでした。',
+    'State that moved into projects: {count}':
+      'プロジェクトへ移動した状態: {count}',
+    'No state needed to move.': '移動する必要のある状態はありませんでした。',
     'moved to': '移動先',
     'Stayed where they were:': '元の場所に残ったもの:',
     'Copy the items of {title}': '「{title}」の項目をコピー',
     'Show the first {count}': '最初の {count} 件だけ表示',
     'Show all {count}': '{count} 件すべて表示',
+    'Restore project': 'プロジェクトを復元',
+    'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
+      '{name} を復元すると、状態ディレクトリに記録された ID で再登録され、実行、設定、ロールの付与が戻ります。表示名は、変更するまで名前と同じです。',
+    'Restoring...': '復元中...',
+    'Delete state directories': '状態ディレクトリを削除',
+    'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
+      '{name} の状態を削除すると、これらのディレクトリと、その中の実行、ログ、設定が削除されます。元に戻せません。',
+    'Delete state': '状態を削除',
+    'Files that run in place: {count}': 'その場で実行されるファイル: {count}',
+    'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
+      'これらの DAG ファイルはプロジェクトの DAG ディレクトリの外にあり、その場所で実行されます。working_dir を設定していない DAG はファイルのあるフォルダーで実行されるため、DAG ディレクトリに移すと実行場所が変わります。',
+    'Path settings to check': '確認が必要なパス設定',
+    'State of projects that are not registered':
+      '登録されていないプロジェクトの状態',
+    'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
+      'これらの状態ディレクトリには、レジストリにもう存在しないプロジェクトの実行、ログ、設定があります。レジストリを古いバックアップから戻した後などに起こります。復元または削除するまで、同じ名前のプロジェクトは作成できません。',
+    'Restore {name}': '{name} を復元',
+    'Delete the state of {name}': '{name} の状態を削除',
   },
   de: {
     "Couldn't load the projects": 'Die Projekte konnten nicht geladen werden',
@@ -341,15 +391,33 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Wird in der Reihenfolge von v2 gelesen, bis das Projekt eine eigene base.yaml hat.',
     'Run work directories': 'Arbeitsverzeichnisse der Läufe',
-    'State of the default project that moved: {count}':
-      'Verschobener Status des Standardprojekts: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Vom Status des Standardprojekts musste nichts verschoben werden.',
+    'State that moved into projects: {count}':
+      'In Projekte verschobener Status: {count}',
+    'No state needed to move.': 'Es musste kein Status verschoben werden.',
     'moved to': 'verschoben nach',
     'Stayed where they were:': 'Blieben, wo sie waren:',
     'Copy the items of {title}': 'Einträge von „{title}“ kopieren',
     'Show the first {count}': 'Nur die ersten {count} anzeigen',
     'Show all {count}': 'Alle {count} anzeigen',
+    'Restore project': 'Projekt wiederherstellen',
+    'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
+      'Beim Wiederherstellen wird {name} mit der ID, die seine Statusverzeichnisse speichern, erneut registriert, sodass seine Läufe, Einstellungen und Rollenzuweisungen zurückkehren. Sein Anzeigename ist sein Name, bis Sie ihn ändern.',
+    'Restoring...': 'Wird wiederhergestellt …',
+    'Delete state directories': 'Statusverzeichnisse löschen',
+    'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
+      'Das Löschen des Status von {name} entfernt diese Verzeichnisse mit den Läufen, Logs und Einstellungen darin. Dies kann nicht rückgängig gemacht werden.',
+    'Delete state': 'Status löschen',
+    'Files that run in place: {count}':
+      'Dateien, die an Ort und Stelle laufen: {count}',
+    'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
+      'Diese DAG-Dateien liegen außerhalb des DAG-Verzeichnisses des Projekts und laufen dort, wo sie sind. Ein DAG ohne working_dir läuft im Ordner seiner Datei; wird er in das DAG-Verzeichnis verschoben, ändert sich, wo er läuft.',
+    'Path settings to check': 'Zu prüfende Pfadeinstellungen',
+    'State of projects that are not registered':
+      'Status nicht registrierter Projekte',
+    'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
+      'Diese Statusverzeichnisse enthalten die Läufe, Logs und Einstellungen eines Projekts, das die Registry nicht mehr kennt, etwa nachdem sie aus einer älteren Sicherung wiederhergestellt wurde. Ein Projekt gleichen Namens kann erst erstellt werden, wenn Sie sie wiederherstellen oder löschen.',
+    'Restore {name}': '{name} wiederherstellen',
+    'Delete the state of {name}': 'Status von {name} löschen',
   },
   fr: {
     "Couldn't load the projects": 'Impossible de charger les projets',
@@ -431,14 +499,32 @@ export const projectMessages = defineMessages({
     'Read in v2’s order until the project has a base.yaml of its own.':
       'Lue dans l’ordre de la v2 jusqu’à ce que le projet ait son propre base.yaml.',
     'Run work directories': 'Répertoires de travail des exécutions',
-    'State of the default project that moved: {count}':
-      'État du projet par défaut déplacé\u00a0: {count}',
-    'Nothing of the default project’s state needed to move.':
-      'Rien de l’état du projet par défaut n’a eu besoin d’être déplacé.',
+    'State that moved into projects: {count}':
+      'État déplacé dans les projets\u00a0: {count}',
+    'No state needed to move.': 'Aucun état n’a eu besoin d’être déplacé.',
     'moved to': 'déplacé vers',
     'Stayed where they were:': 'Restés à leur place\u00a0:',
     'Copy the items of {title}': 'Copier les éléments de «\u00a0{title}\u00a0»',
     'Show the first {count}': 'Afficher les {count} premiers',
     'Show all {count}': 'Tout afficher ({count})',
+    'Restore project': 'Restaurer le projet',
+    'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
+      'Restaurer {name} l’enregistre à nouveau avec l’ID que ses répertoires d’état conservent, ce qui rétablit ses exécutions, ses paramètres et ses attributions de rôle. Son nom d’affichage est son nom tant que vous ne le modifiez pas.',
+    'Restoring...': 'Restauration…',
+    'Delete state directories': 'Supprimer les répertoires d’état',
+    'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
+      'Supprimer l’état de {name} retire ces répertoires, avec les exécutions, journaux et paramètres qu’ils contiennent. Cette action est irréversible.',
+    'Delete state': 'Supprimer l’état',
+    'Files that run in place: {count}':
+      'Fichiers exécutés sur place\u00a0: {count}',
+    'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
+      'Ces fichiers DAG se trouvent hors du répertoire de DAG du projet et s’exécutent là où ils sont. Un DAG sans working_dir s’exécute dans le dossier de son fichier, donc le déplacer dans le répertoire de DAG change l’endroit où il s’exécute.',
+    'Path settings to check': 'Paramètres de chemin à vérifier',
+    'State of projects that are not registered':
+      'État de projets non enregistrés',
+    'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
+      'Ces répertoires d’état contiennent les exécutions, journaux et paramètres d’un projet que le registre n’a plus, par exemple après sa restauration depuis une sauvegarde plus ancienne. Un projet du même nom ne peut être créé qu’après les avoir restaurés ou supprimés.',
+    'Restore {name}': 'Restaurer {name}',
+    'Delete the state of {name}': 'Supprimer l’état de {name}',
   },
 });

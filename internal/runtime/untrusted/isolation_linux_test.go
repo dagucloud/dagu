@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -228,6 +229,90 @@ func TestIsolatedStepTempDir(t *testing.T) {
 	assert.Equal(t, []int{testUID, testGID}, []int{uid, gid})
 	out := runAs(t, WithStep(ctx, step), workDir, `echo {} > "$DIR/settings.json" && echo write:allowed`, "DIR="+dir)
 	assert.Equal(t, "write:allowed\n", out)
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
+// An isolated step's read-only folder is outside its HOME and belongs to the
+// user of the worker. The restricted user's process reads a file that the
+// worker shares in it, and cannot write in the folder or rename it, so it
+// cannot put another folder or a link in its place.
+func TestIsolatedStepReadOnlyDir(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.ReadOnlyDir("dagu-test-")
+	require.NoError(t, err)
+	assert.NotEqual(t, step.Home(), filepath.Dir(dir))
+	info, err := os.Lstat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, fs.FileMode(0o750), info.Mode().Perm())
+	uid, gid := ownerOf(info)
+	assert.Equal(t, []int{os.Geteuid(), testGID}, []int{uid, gid})
+	file := filepath.Join(dir, "models.json")
+	require.NoError(t, os.WriteFile(file, []byte("{}\n"), 0o600))
+	require.NoError(t, step.ShareReadOnly(file))
+	out := runAs(t, WithStep(ctx, step), workDir, `cat "$DIR/models.json"
+(echo x > "$DIR/other.json") 2>/dev/null && echo write:allowed || echo write:denied
+mv "$DIR" "$DIR.moved" 2>/dev/null && echo rename:allowed || echo rename:denied`, "DIR="+dir)
+	assert.Equal(t, "{}\nwrite:denied\nrename:denied\n", out)
+
+	require.NoError(t, remove())
+	assert.NoDirExists(t, dir)
+}
+
+// A tree that the worker shares read-only in a read-only folder gives each
+// folder the mode 0750 and each file 0440, with the group of the restricted
+// user. The restricted user's process reads a file deep in the tree and cannot
+// write, add, remove, run or rename an entry. A link in the tree fails the
+// share.
+func TestIsolatedStepShareReadOnlyTree(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	workDir := testWorkDir(t)
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	dir, remove, err := step.ReadOnlyDir("dagu-test-")
+	require.NoError(t, err)
+	sub := filepath.Join(dir, ".claude", "skills", "guide")
+	require.NoError(t, os.MkdirAll(filepath.Join(sub, "scripts"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "SKILL.md"), []byte("guide\n"), 0o400))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "scripts", "run.sh"), []byte("echo hi\n"), 0o400))
+	// A file whose path in the skill has 512 bytes, the most of Spec 096, is
+	// deeper than the walks of the work directory go.
+	deep := filepath.Join(append([]string{sub, "assets"}, slices.Repeat([]string{"a"}, 252)...)...)
+	require.NoError(t, os.MkdirAll(deep, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(deep, "f"), nil, 0o400))
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	require.ErrorIs(t, step.ShareReadOnlyTree(canceled, dir), context.Canceled, "the end of the context stops the share")
+	require.NoError(t, step.ShareReadOnlyTree(ctx, dir))
+	for _, path := range []string{filepath.Join(dir, ".claude"), sub, filepath.Join(sub, "SKILL.md"), filepath.Join(sub, "scripts", "run.sh")} {
+		info, err := os.Lstat(path)
+		require.NoError(t, err)
+		want := fs.FileMode(0o440)
+		if info.IsDir() {
+			want = 0o750
+		}
+		assert.Equal(t, want, info.Mode().Perm(), path)
+		uid, gid := ownerOf(info)
+		assert.Equal(t, []int{os.Geteuid(), testGID}, []int{uid, gid}, path)
+	}
+	out := runAs(t, WithStep(ctx, step), workDir, `cat "$DIR/SKILL.md"
+(echo x >> "$DIR/SKILL.md") 2>/dev/null && echo write:allowed || echo write:denied
+(echo x > "$DIR/other.md") 2>/dev/null && echo add:allowed || echo add:denied
+rm -f "$DIR/SKILL.md" 2>/dev/null; [ -f "$DIR/SKILL.md" ] && echo remove:denied || echo remove:allowed
+"$DIR/scripts/run.sh" 2>/dev/null && echo run:allowed || echo run:denied
+mv "$DIR" "$DIR.moved" 2>/dev/null && echo rename:allowed || echo rename:denied`, "DIR="+sub)
+	assert.Equal(t, "guide\nwrite:denied\nadd:denied\nremove:denied\nrun:denied\nrename:denied\n", out)
+
+	require.NoError(t, os.Symlink("/etc/passwd", filepath.Join(sub, "link.md")))
+	require.Error(t, step.ShareReadOnlyTree(ctx, dir))
 
 	require.NoError(t, remove())
 	assert.NoDirExists(t, dir)

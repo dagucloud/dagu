@@ -19,7 +19,7 @@ const PORT: &str = "port";
 const STORE_KEYS: &str = "storeKeys";
 const COORDINATOR: &str = "coordinator";
 const ENABLED: &str = "enabled";
-const OPEN_AT_LOGIN: &str = "openAtLogin";
+const STOPPED_BY_QUIT: &str = "stoppedByQuit";
 /// The extension of the lock file beside the settings file.
 const LOCK_EXTENSION: &str = "lock";
 const PROFILE: &str = "profile";
@@ -43,9 +43,6 @@ pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) coordinator: Coordinator,
     pub(crate) profile: Option<Profile>,
-    /// Whether the app starts at login, hidden in the tray; unset means
-    /// it does. Only the app reads it.
-    pub(crate) open_at_login: Option<bool>,
     /// The desktop user, which only the app reads here.
     pub(crate) desktop_user: Option<DesktopUser>,
 }
@@ -71,6 +68,11 @@ pub(crate) struct Coordinator {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DesktopUser {
     pub(crate) user_id: String,
+    /// Whether setup created the user, whose password is then the browser
+    /// password that the app keeps. False, or absent, for an account that
+    /// the user brought, whose password the app never changes.
+    #[serde(default)]
+    pub(crate) created: bool,
 }
 
 /// What the host passes the service of the desktop profile.
@@ -172,9 +174,24 @@ pub(crate) fn set_coordinator(settings: &mut Map<String, Value>, enabled: bool) 
     }
 }
 
-/// Records whether the app starts at login.
-pub(crate) fn set_open_at_login(settings: &mut Map<String, Value>, enabled: bool) {
-    settings.insert(OPEN_AT_LOGIN.to_owned(), enabled.into());
+/// Stops the service until the next start of the app, as Quit does, unless
+/// it is stopped already, which then lasts until Start.
+pub(crate) fn stop_for_quit(settings: &mut Map<String, Value>) {
+    if settings.get(DESIRED_STATE) == Some(&serde_json::json!(DesiredState::Stopped)) {
+        return;
+    }
+    set_desired_state(settings, DesiredState::Stopped);
+    settings.insert(STOPPED_BY_QUIT.to_owned(), true.into());
+}
+
+/// Wants the service running again when Quit stopped it, and clears that
+/// record. It reports whether Quit stopped it.
+pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
+    if settings.remove(STOPPED_BY_QUIT) != Some(Value::Bool(true)) {
+        return false;
+    }
+    set_desired_state(settings, DesiredState::Running);
+    true
 }
 
 /// Records profile as the desktop profile. A binding of the desktop user
@@ -189,11 +206,16 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, profile: Value) {
 }
 
 /// Records the binding of the desktop user, from a setup or bind (Spec 110,
-/// Desktop User).
-pub(crate) fn set_desktop_user(settings: &mut Map<String, Value>, store_id: &str, user_id: &str) {
+/// Desktop User), and whether setup created the user.
+pub(crate) fn set_desktop_user(
+    settings: &mut Map<String, Value>,
+    store_id: &str,
+    user_id: &str,
+    created: bool,
+) {
     settings.insert(
         DESKTOP_USER.to_owned(),
-        serde_json::json!({"storeId": store_id, "userId": user_id}),
+        serde_json::json!({"storeId": store_id, "userId": user_id, "created": created}),
     );
 }
 
@@ -294,7 +316,6 @@ mod tests {
         update(&path, |settings| {
             set_port(settings, 9090);
             set_coordinator(settings, true);
-            set_open_at_login(settings, false);
             true
         })
         .unwrap();
@@ -302,8 +323,9 @@ mod tests {
         let settings = read(&path).unwrap();
         assert_eq!(settings.port, Some(9090));
         assert!(settings.coordinator.enabled);
-        assert_eq!(settings.open_at_login, Some(false));
         assert_eq!(settings.desktop_user.as_ref().unwrap().user_id, "user-1");
+        // A binding that does not say setup created the user counts as bound.
+        assert!(!settings.desktop_user.as_ref().unwrap().created);
         assert_eq!(settings.data_dir(), Some("/data"));
         #[cfg(unix)]
         {
@@ -311,5 +333,24 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    // Quit stops the service until the app starts again; Stop lasts.
+    #[test]
+    fn start_after_quit_undoes_only_quit() {
+        let mut settings = Map::new();
+        set_desired_state(&mut settings, DesiredState::Stopped);
+        stop_for_quit(&mut settings);
+
+        assert!(!start_after_quit(&mut settings));
+        assert_eq!(settings[DESIRED_STATE], "stopped");
+
+        set_desired_state(&mut settings, DesiredState::Running);
+        stop_for_quit(&mut settings);
+
+        assert_eq!(settings[DESIRED_STATE], "stopped");
+        assert!(start_after_quit(&mut settings));
+        assert_eq!(settings[DESIRED_STATE], "running");
+        assert!(!settings.contains_key(STOPPED_BY_QUIT));
     }
 }

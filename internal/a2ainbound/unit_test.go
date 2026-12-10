@@ -1,0 +1,170 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package a2ainbound
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/a2aproject/a2a-go/v2/a2a"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRunID(t *testing.T) {
+	alice := Subject{Type: "user", ID: "alice"}
+	id := RunID(alice, "m1")
+	// Changing the derivation orphans the runs of every earlier message.
+	assert.Equal(t, "6WXS2bEcEg9a0qVwPLuwNj", id)
+	assert.Len(t, id, 22)
+	require.NoError(t, ir.ValidateDAGRunID(id))
+	assert.Equal(t, id, RunID(alice, "m1"))
+	assert.NotEqual(t, id, RunID(alice, "m2"))
+	assert.NotEqual(t, id, RunID(Subject{Type: "user", ID: "bob"}, "m1"))
+	assert.NotEqual(t, id, RunID(Subject{Type: "service_account", ID: "alice"}, "m1"))
+	// A field boundary must not be ambiguous.
+	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "bc"}, "d"), RunID(Subject{Type: "ab", ID: "c"}, "d"))
+	assert.NotEqual(t, RunID(Subject{Type: "a", ID: "b"}, "cd"), RunID(Subject{Type: "a", ID: "bc"}, "d"))
+}
+
+func msg(parts ...*a2a.Part) *a2a.Message {
+	return &a2a.Message{ID: "m1", Role: a2a.MessageRoleUser, Parts: parts}
+}
+
+func TestParseMessage(t *testing.T) {
+	data := func(v any) *a2a.Part { return a2a.NewDataPart(v) }
+	tests := []struct {
+		name      string
+		msg       *a2a.Message
+		textParam string
+		want      string
+		wantErr   error
+	}{
+		{"data object is compact and sorted", msg(data(map[string]any{"b": 1, "a": "x"})), "", `{"a":"x","b":1}`, nil},
+		{"text maps to text_param", msg(a2a.NewTextPart("hi")), "PROMPT", `{"PROMPT":"hi"}`, nil},
+		{"text without text_param", msg(a2a.NewTextPart("hi")), "", "", a2a.ErrInvalidParams},
+		{"data array", msg(data([]any{1})), "", "", a2a.ErrInvalidParams},
+		{"data string", msg(data("x")), "", "", a2a.ErrInvalidParams},
+		{"no parts", msg(), "", "", a2a.ErrInvalidParams},
+		{"two parts", msg(data(map[string]any{}), data(map[string]any{})), "", "", a2a.ErrInvalidParams},
+		{"raw part", msg(a2a.NewRawPart([]byte("x"))), "", "", a2a.ErrInvalidParams},
+		{"url part", msg(a2a.NewFileURLPart("http://x", "text/plain")), "", "", a2a.ErrInvalidParams},
+		{"no message", nil, "", "", a2a.ErrInvalidParams},
+		{"task continuation", func() *a2a.Message { m := msg(data(map[string]any{})); m.TaskID = "t"; return m }(), "", "", a2a.ErrUnsupportedOperation},
+		{"missing messageId", func() *a2a.Message { m := msg(data(map[string]any{})); m.ID = ""; return m }(), "", "", a2a.ErrInvalidParams},
+		{"agent role", func() *a2a.Message { m := msg(data(map[string]any{})); m.Role = a2a.MessageRoleAgent; return m }(), "", "", a2a.ErrInvalidParams},
+		{"long contextId", func() *a2a.Message {
+			m := msg(data(map[string]any{}))
+			m.ContextID = strings.Repeat("c", 300)
+			return m
+		}(), "", "", a2a.ErrInvalidParams},
+		{"multibyte ids count characters", func() *a2a.Message {
+			m := msg(data(map[string]any{"a": 1}))
+			m.ID = strings.Repeat("é", 256)
+			m.ContextID = strings.Repeat("é", 256)
+			return m
+		}(), "", `{"a":1}`, nil},
+		{"too many characters", func() *a2a.Message { m := msg(data(map[string]any{})); m.ID = strings.Repeat("é", 257); return m }(), "", "", a2a.ErrInvalidParams},
+		{"referenceTaskIds ignored", func() *a2a.Message {
+			m := msg(data(map[string]any{"a": 1}))
+			m.ReferenceTasks = []a2a.TaskID{"other"}
+			return m
+		}(), "", `{"a":1}`, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseMessage(tc.msg, tc.textParam)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestTaskStateMapping(t *testing.T) {
+	tests := map[ir.Status]a2a.TaskState{
+		ir.NotStarted:         a2a.TaskStateSubmitted,
+		ir.Queued:             a2a.TaskStateSubmitted,
+		ir.Running:            a2a.TaskStateWorking,
+		ir.Waiting:            a2a.TaskStateWorking,
+		ir.Succeeded:          a2a.TaskStateCompleted,
+		ir.PartiallySucceeded: a2a.TaskStateCompleted,
+		ir.Failed:             a2a.TaskStateFailed,
+		ir.Aborted:            a2a.TaskStateCanceled,
+		ir.Rejected:           a2a.TaskStateRejected,
+	}
+	for status, want := range tests {
+		got, _ := taskState(status)
+		assert.Equal(t, want, got, status.String())
+	}
+	_, text := taskState(ir.Waiting)
+	assert.Contains(t, text, "person")
+}
+
+func outputRun(status ir.Status, value string, maxSize int) *Run {
+	stored := `{"summary":` + value + `}`
+	dag := &ir.DAG{
+		MaxOutputSize: maxSize,
+		Outputs:       map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}, "missing": {Step: "s", Output: "nope"}},
+		Steps:         []ir.Step{{ID: "s", Name: "s", Outputs: []ir.StepOutputDeclaration{{Name: "summary", Type: "string"}}}},
+	}
+	return &Run{
+		DAG: dag,
+		Status: &ir.DAGRunStatus{
+			DAGRunID: "run1", Status: status,
+			Nodes: []*ir.Node{{Step: ir.Step{ID: "s", Name: "s"}, Status: ir.NodeSucceeded, StepOutputsValue: &stored}},
+		},
+	}
+}
+
+func TestBuildTaskOutputs(t *testing.T) {
+	task := BuildTask(outputRun(ir.Succeeded, `"hello"`, 0))
+	assert.Equal(t, a2a.TaskID("run1"), task.ID)
+	assert.Equal(t, "run1", task.ContextID)
+	require.Len(t, task.Artifacts, 1)
+	body, err := json.Marshal(task.Artifacts[0])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"artifactId":"outputs","name":"outputs","parts":[{"data":{"summary":"hello"},"mediaType":"application/json"}]}`, string(body))
+	assert.Nil(t, task.History)
+}
+
+func TestBuildTaskOutputsOmitted(t *testing.T) {
+	oversized := BuildTask(outputRun(ir.Succeeded, `"`+strings.Repeat("x", 100)+`"`, 50))
+	assert.Empty(t, oversized.Artifacts)
+	require.NotNil(t, oversized.Status.Message)
+	assert.Contains(t, oversized.Status.Message.Parts[0].Text(), "max_output_size")
+
+	for _, status := range []ir.Status{ir.Failed, ir.Aborted, ir.Rejected, ir.Running, ir.Queued} {
+		task := BuildTask(outputRun(status, `"secret"`, 0))
+		assert.Empty(t, task.Artifacts, status.String())
+		if task.Status.Message != nil {
+			assert.NotContains(t, task.Status.Message.Parts[0].Text(), "secret")
+		}
+	}
+}
+
+func TestBuildTaskContextID(t *testing.T) {
+	run := outputRun(ir.Queued, `"x"`, 0)
+	run.Status.A2AContextID = "ctx-1"
+	assert.Equal(t, "ctx-1", BuildTask(run).ContextID)
+}
+
+// A result that secret masking changed is never shown in the artifact.
+func TestBuildTaskOmitsMaskedOutputs(t *testing.T) {
+	for _, masked := range []*ir.MaskedOutputs{{Published: []string{"summary"}}, {AllPublished: true}} {
+		run := outputRun(ir.Succeeded, `"hunter2"`, 0)
+		run.Status.Nodes[0].MaskedOutputs = masked
+		task := BuildTask(run)
+		assert.Equal(t, a2a.TaskStateCompleted, task.Status.State)
+		raw, err := json.Marshal(task)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "hunter2")
+		assert.Empty(t, task.Artifacts)
+	}
+}

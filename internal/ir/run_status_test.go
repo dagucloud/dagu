@@ -756,21 +756,25 @@ func TestRunOwnershipJSON(t *testing.T) {
 	status := ir.DAGRunStatus{
 		TriggerSubject: &ir.TriggerSubject{Type: "a2a-task", ID: "t1"},
 		RetryDisabled:  true,
+		A2AContextID:   "ctx-1",
 	}
 	data, err := json.Marshal(status)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), `"triggerSubject":{"type":"a2a-task","id":"t1"}`)
 	assert.Contains(t, string(data), `"retryDisabled":true`)
+	assert.Contains(t, string(data), `"a2aContextId":"ctx-1"`)
 
 	var decoded ir.DAGRunStatus
 	require.NoError(t, json.Unmarshal(data, &decoded))
 	assert.Equal(t, status.TriggerSubject, decoded.TriggerSubject)
 	assert.True(t, decoded.RetryDisabled)
+	assert.Equal(t, "ctx-1", decoded.A2AContextID)
 
 	plain, err := json.Marshal(ir.DAGRunStatus{})
 	require.NoError(t, err)
 	assert.NotContains(t, string(plain), "triggerSubject")
 	assert.NotContains(t, string(plain), "retryDisabled")
+	assert.NotContains(t, string(plain), "a2aContextId")
 
 	var old ir.DAGRunStatus
 	require.NoError(t, json.Unmarshal([]byte(`{"name":"d","status":4}`), &old))

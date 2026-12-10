@@ -178,6 +178,22 @@ describe('CalendarPage', () => {
     );
   });
 
+  // While projects are on, a DAG of any project can use the calendar, and
+  // its link opens it in its project.
+  it('links a DAG in its project', () => {
+    renderPage(
+      calendar({
+        usedBy: [{ fileName: 'payroll', name: 'payroll', project: 'finance' }],
+      })
+    );
+
+    expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
+      'href',
+      '/dags/payroll?remoteNode=local&project=finance'
+    );
+    expect(screen.getByText('· finance')).toBeInTheDocument();
+  });
+
   // A link that names the local node keeps it, although the app bar picks
   // another node.
   it('keeps the local node its link names', () => {

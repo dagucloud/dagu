@@ -2254,7 +2254,7 @@ func TestHarnessExecutorRun_UsesPATHFromRuntimeEnv(t *testing.T) {
 // A step that uses a model connection in any attempt, its own or the DAG's
 // llm.connection on an untrusted step, fails before any CLI starts, even
 // with a provider key in the environment, in a run without a model gateway
-// or on a CLI with no adapter yet (Spec 094). An option that conflicts with
+// (Spec 094). An option that conflicts with
 // the connection fails first, also on a provider that was a reference until
 // set-up. A trusted step without its own connection runs the CLI.
 func TestModelConnectionRefused(t *testing.T) {
@@ -2277,10 +2277,8 @@ func TestModelConnectionRefused(t *testing.T) {
 		}}, wantErr: noGateway},
 		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
 		{name: "Codex", config: map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
-		{
-			name: "NoAdapter", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"},
-			wantErr: `step "review": connection "anthropic-main": opencode: this version of Dagu has no adapter for the CLI yet`,
-		},
+		{name: "OpenCode", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{name: "Pi", config: map[string]any{"provider": "pi", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
 		{
 			// The provider was ${CLI} at load, where attach was a flag of an
 			// unknown CLI.

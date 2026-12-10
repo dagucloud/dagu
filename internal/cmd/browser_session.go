@@ -172,7 +172,7 @@ var (
 )
 
 func browserSessionCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "session",
 		Short: "Work a site in a browser kept open between commands",
 		Long: `A browser session keeps a browser open between commands. Each command runs
@@ -192,8 +192,6 @@ Examples:
   dagu browser session export ab2cd3ef4g --dag orders --step fetch
   dagu browser session close ab2cd3ef4g
 `,
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 	cmd.AddCommand(
 		browserSessionOpenCommand(),

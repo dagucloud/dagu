@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +43,11 @@ const (
 	// loads. Only "user", the empty config directory, is passed, so no
 	// project or local settings file sets a variable or a credential.
 	claudeSettingSourcesFlag = "setting-sources"
+	// relayKeyEnv holds the relay secret for a CLI whose config names the
+	// variable of its key, so the secret never appears in the CLI's
+	// arguments or config. An untrusted step gets no variable that starts
+	// with DAGU_.
+	relayKeyEnv = "MODEL_RELAY_API_KEY"
 )
 
 // cliAdapter is the part of an adapter that differs from one CLI to
@@ -57,6 +64,18 @@ type cliAdapter struct {
 	// and secret as its only credential, and configDir as its config
 	// directory.
 	environ func(env []string, baseURL, secret, configDir string) []string
+	// config, when set, returns the variables that hold the CLI's config
+	// for the relay at baseURL, which serves protocol, and flags, the
+	// attempt's options. The CLI's environment gets them after environ.
+	config func(protocol connection.Protocol, baseURL string, flags map[string]any) []string
+	// configFile, when set, returns the name and the content of a file of
+	// the CLI's config for the relay at baseURL, which serves protocol, and
+	// flags, the attempt's options. The file is the only one of a new folder
+	// that the CLI can read and cannot write, rename, or replace, and that
+	// configFileEnv names to the CLI. The CLI writes its data in the config
+	// directory.
+	configFile    func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
+	configFileEnv string
 }
 
 // cliAdapters are the adapters of this version, by CLI.
@@ -65,25 +84,25 @@ var cliAdapters = map[string]cliAdapter{
 	connection.ConsumerCodex: {
 		configDirPrefix: "dagu-codex-", options: useCodexConnection, relayFlags: codexRelayFlags, environ: codexEnvironment,
 	},
+	connection.ConsumerOpenCode: {
+		configDirPrefix: "dagu-opencode-", options: useOpenCodeConnection, environ: openCodeEnvironment, config: openCodeConfig,
+	},
+	connection.ConsumerPi: {
+		configDirPrefix: "dagu-pi-", options: usePiConnection, environ: piEnvironment, configFile: piModels, configFileEnv: piAgentDirEnv,
+	},
 }
 
-var (
-	// errNoModelGateway refuses a model connection in a run without the model
-	// gateway, so the CLI never falls back to its own sign-in.
-	errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
-	// errNoAdapter refuses a model connection on a CLI whose adapter this
-	// version does not implement yet.
-	errNoAdapter = errors.New("this version of Dagu has no adapter for the CLI yet, so it cannot use a model connection")
-)
+// errNoModelGateway refuses a model connection in a run without the model
+// gateway, so the CLI never falls back to its own sign-in.
+var errNoModelGateway = errors.New("this run has no model gateway, which a model connection needs")
 
 // checkModelConnections returns the model connections that the attempts of
 // step use. It fails the step before any CLI starts when an attempt has an
-// option that conflicts with its connection, runs in a container, has no
-// model or an effort its CLI does not accept, has a CLI with no adapter
-// yet, or when the run has no model gateway, so that no attempt runs with
-// the CLI's own sign-in or another credential. The step's provider has
-// resolved, so the checks of an attempt whose provider was a reference run
-// here.
+// option that conflicts with its connection, runs in a container, or has no
+// model or an effort its CLI does not accept, or when the run has no model
+// gateway, so that no attempt runs with the CLI's own sign-in or another
+// credential. The step's provider has resolved, so the checks of an attempt
+// whose provider was a reference run here.
 func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir.HarnessModelConnection, error) {
 	var defs ir.HarnessDefinitions
 	var llm *ir.LLMConfig
@@ -106,11 +125,6 @@ func checkModelConnections(ctx context.Context, step ir.Step, dag *ir.DAG) ([]ir
 		}
 		if err := spec.HarnessAttemptError(use, attempts[use.Attempt]); err != nil {
 			return nil, fmt.Errorf("step %q: %w", step.Name, err)
-		}
-	}
-	for _, use := range uses {
-		if _, ok := cliAdapters[use.Provider]; !ok {
-			return nil, fmt.Errorf("step %q: connection %q: %s: %w", step.Name, use.Name, use.Provider, errNoAdapter)
 		}
 	}
 	rCtx, ok := runtime.LookupDAGContext(ctx)
@@ -142,6 +156,9 @@ type modelConnection struct {
 	adapter   cliAdapter
 	relay     *aigateway.Relay
 	configDir string
+	// config holds the variables of the CLI's config, from the adapter's
+	// config.
+	config    []string
 	removeDir func() error
 	// stepLog takes the lines of the relay, the gateway, and the CLI's
 	// stderr, which arrive from several goroutines.
@@ -172,13 +189,29 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	if e.maskSecrets != nil {
 		e.maskSecrets(relay.Secret())
 	}
-	configDir, removeDir, err := untrusted.FromContext(ctx).TempDir(adapter.configDirPrefix)
+	untrustedStep := untrusted.FromContext(ctx)
+	configDir, removeDir, err := untrustedStep.TempDir(adapter.configDirPrefix)
 	if err != nil {
 		_ = relay.Close()
 		return nil, fmt.Errorf("connection %q: make the config directory of the CLI: %w", name, err)
 	}
+	var config []string
+	if adapter.configFile != nil {
+		fileDir, removeFileDir, err := writeConfigFile(untrustedStep, adapter, protocol, relay.URL(), cfg.flags)
+		if err != nil {
+			_ = relay.Close()
+			_ = removeDir()
+			return nil, fmt.Errorf("connection %q: write the config of the CLI: %w", name, err)
+		}
+		removeConfigDir := removeDir
+		removeDir = func() error { return errors.Join(removeConfigDir(), removeFileDir()) }
+		config = append(config, adapter.configFileEnv+"="+fileDir)
+	}
+	if adapter.config != nil {
+		config = append(config, adapter.config(protocol, relay.URL(), cfg.flags)...)
+	}
 	return &modelConnection{
-		name: name, adapter: adapter, relay: relay, configDir: configDir, removeDir: removeDir, stepLog: stepLog,
+		name: name, adapter: adapter, relay: relay, configDir: configDir, config: config, removeDir: removeDir, stepLog: stepLog,
 	}, nil
 }
 
@@ -194,9 +227,32 @@ func (c *modelConnection) flags(flags map[string]any) map[string]any {
 }
 
 // environ returns env with the relay as the CLI's only route and
-// credential, and the attempt's config directory.
+// credential, and the attempt's config directory and config.
 func (c *modelConnection) environ(env []string) []string {
-	return c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir)
+	return append(c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
+}
+
+// writeConfigFile writes the config file of adapter in a new folder of step
+// that the CLI can read and cannot write, and returns the folder with the
+// func that removes it. The restricted user of an isolated step owns the
+// config directory, and a process that an earlier attempt left can still
+// replace it, so the file never goes there.
+func writeConfigFile(step *untrusted.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
+	dir, remove, err := step.ReadOnlyDir(adapter.configDirPrefix)
+	if err != nil {
+		return "", nil, err
+	}
+	name, content := adapter.configFile(protocol, baseURL, flags)
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return dir, remove, nil
 }
 
 // claudeEnvironment returns env with the relay as the only route and

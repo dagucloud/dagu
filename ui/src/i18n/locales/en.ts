@@ -6,6 +6,7 @@ import { addWorkerMessages } from '@/features/workers/add-worker/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
+import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { projectMessages } from '@/pages/projects/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -75,6 +76,8 @@ export const baseEnglish = {
     'Only admins can change or test local command channels.',
   'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.':
     'This server does not run local commands. Enable permissions.write_dags and permissions.run_dags to deliver to this channel.',
+  'Set the rules of the selected project.':
+    'Set the rules of the selected project.',
   'Set Global defaults and workspace overrides.':
     'Set Global defaults and workspace overrides.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
@@ -106,6 +109,8 @@ export const baseEnglish = {
     'Choose where this server sends workflow updates, and when.',
   'Applies to': 'Applies to',
   'Global defaults': 'Global defaults',
+  'Used unless a workflow has its own rules.':
+    'Used unless a workflow has its own rules.',
   'Used unless a workspace or workflow has its own rules.':
     'Used unless a workspace or workflow has its own rules.',
   'Workspace rules apply unless a workflow has its own rules.':
@@ -154,6 +159,7 @@ export const baseEnglish = {
     'One rule per channel. Select multiple events for each destination.',
   'All changes saved': 'All changes saved',
   'Rules take effect after saving.': 'Rules take effect after saving.',
+  'Project rules saved': 'Project rules saved',
   'Global rules saved': 'Global rules saved',
   'Workspace rules saved': 'Workspace rules saved',
   'Workspace now inherits Global rules': 'Workspace now inherits Global rules',
@@ -478,6 +484,8 @@ export const baseEnglish = {
   Connection: 'Connection',
   'Connection disabled': 'Connection disabled',
   Connections: 'Connections',
+  'Connections are configured once, then selected by project or workflow incident routing.':
+    'Connections are configured once, then selected by project or workflow incident routing.',
   'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
     'Connections are configured once, then selected by Global, workspace, or workflow incident routing.',
   'console.dagu.sh': 'console.dagu.sh',
@@ -498,6 +506,8 @@ export const baseEnglish = {
   Create: 'Create',
   'Create a channel before adding notification routes.':
     'Create a channel before adding notification routes.',
+  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
+    'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
     'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
@@ -580,6 +590,8 @@ export const baseEnglish = {
   'Default Layer': 'Default Layer',
   'Default only': 'Default only',
   'Default profile': 'Default profile',
+  'Default route for workflows without workflow overrides.':
+    'Default route for workflows without workflow overrides.',
   'Default route for workflows without workspace or workflow overrides.':
     'Default route for workflows without workspace or workflow overrides.',
   'Default sender': 'Default sender',
@@ -685,6 +697,8 @@ export const baseEnglish = {
   'Edit workflow': 'Edit workflow',
   Edited: 'Edited',
   'Effective Inherited Routes': 'Effective Inherited Routes',
+  'Effective order is workflow, then project.':
+    'Effective order is workflow, then project.',
   'Effective order is workflow, workspace, then Global.':
     'Effective order is workflow, workspace, then Global.',
   'Eligible steps execute and replace their materializations only after success.':
@@ -824,6 +838,8 @@ export const baseEnglish = {
   'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
     'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.',
   Global: 'Global',
+  '{project} project defaults inherited by its workflows':
+    '{project} project defaults inherited by its workflows',
   'Global defaults inherited by all workflows':
     'Global defaults inherited by all workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1678,6 +1694,8 @@ export const baseEnglish = {
     'Remove missing items from sync tracking',
   'Remove the license from this machine and return to community mode.':
     'Remove the license from this machine and return to community mode.',
+  'Remove this workflow override and inherit the project notification rules?':
+    'Remove this workflow override and inherit the project notification rules?',
   'Remove this workflow override and inherit workspace or Global notification rules?':
     'Remove this workflow override and inherit workspace or Global notification rules?',
   Rename: 'Rename',
@@ -2070,6 +2088,8 @@ export const baseEnglish = {
     'This workflow is not in the selected workspace.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'This workflow override has no destinations. Inherited rules are not used while the override exists.',
+  'This workflow override replaces the project rules for future runs. Send test verifies delivery now.':
+    'This workflow override replaces the project rules for future runs. Send test verifies delivery now.',
   'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
     'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.',
   'This DAG uses': 'This DAG uses',
@@ -2421,6 +2441,7 @@ export const baseEnglish = {
   '{title} column': '{title} column',
   '{workspace} overrides layered on top of global defaults':
     '{workspace} overrides layered on top of global defaults',
+  '{project} project': '{project} project',
   '{workspace} workspace': '{workspace} workspace',
   '{workspace} override': '{workspace} override',
   'Actions for {name}': 'Actions for {name}',
@@ -2506,6 +2527,8 @@ export const baseEnglish = {
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
   'Supporting files': 'Supporting files',
+  'A2A publishing file': 'A2A publishing file',
+  'A2A publishing files': 'A2A publishing files',
   synced: 'synced',
   viewer: 'viewer',
   'This will remove {count} sync item from the remote repository, local disk, and sync state. This action cannot be undone.':
@@ -2671,6 +2694,7 @@ export const baseEnglish = {
   'Retrying steps': 'Retrying steps',
   'Failed steps': 'Failed steps',
   'Partial Success': 'Partial Success',
+  '{project} project rules': '{project} project rules',
   'Global rules': 'Global rules',
   '{workspace} workspace rules': '{workspace} workspace rules',
   'No events': 'No events',
@@ -2914,6 +2938,8 @@ export const baseEnglish = {
   'Not reporting': 'Not reporting',
   'Not reporting since {time}': 'Not reporting since {time}',
   'Run history paused until {time}': 'Run history paused until {time}',
+  'Dagu Console refused the report sent at {time}: {reason}':
+    'Dagu Console refused the report sent at {time}: {reason}',
   '{level}, last report {time}': '{level}, last report {time}',
   Server: 'Server',
   'License, Dagu Cloud connection, monitoring, and remote MCP for this server.':
@@ -3413,6 +3439,7 @@ export const english = {
   ...connectionMessages.en,
   ...projectMessages.en,
   ...libraryMessages.en,
+  ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;
 

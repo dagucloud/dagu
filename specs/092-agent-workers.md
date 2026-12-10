@@ -5,8 +5,9 @@
 Not implemented.
 
 No version of Dagu reads the keys of this spec yet. A configuration that sets
-`coordinator.worker_pools` or `coordinator.dispatchers` has no effect, and `dagu validate` rejects
-the action `agent.run`.
+`coordinator.worker_pools` or `coordinator.dispatchers` has no effect. An `agent.run` step runs
+only in a local run ([Spec 091](091-agent-node.md#status)): on a worker, it fails before its CLI
+starts.
 
 ## Scope
 

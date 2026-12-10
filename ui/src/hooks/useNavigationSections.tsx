@@ -4,6 +4,7 @@
 import {
   Activity,
   Bell,
+  Blocks,
   BookOpen,
   ClipboardList,
   FileCode2,
@@ -52,6 +53,11 @@ export type NavigationLink = {
   icon: React.ReactNode;
   /** Paths that also mark this link active; defaults to `to` and its children. */
   activePaths?: string[];
+  /**
+   * Pages reached through this link's page. The sidebar shows only this link,
+   * active on any of them; the command palette lists each.
+   */
+  subpages?: NavigationLink[];
 };
 
 export type NavigationSection<T = NavigationLink> = {
@@ -144,16 +150,21 @@ export function useNavigationSections(): {
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
         },
-        canViewEventLogs && {
-          to: '/event-logs',
-          text: t('navigation.events'),
-          icon: <ScrollText size={16} />,
-        },
-        canViewAuditLogs && {
-          to: '/audit-logs',
-          text: t('navigation.auditLogs'),
-          icon: <ClipboardList size={16} />,
-        },
+        canViewEventLogs &&
+          withSubpages(
+            {
+              to: '/event-logs',
+              text: t('navigation.events'),
+              icon: <ScrollText size={16} />,
+            },
+            [
+              canViewAuditLogs && {
+                to: '/audit-logs',
+                text: t('navigation.auditLogs'),
+                icon: <ClipboardList size={16} />,
+              },
+            ]
+          ),
         canManageNotifications && {
           to: '/notifications',
           text: t('navigation.notifications'),
@@ -175,11 +186,30 @@ export function useNavigationSections(): {
           text: t('navigation.profilesSecrets'),
           icon: <SlidersHorizontal size={16} />,
         },
-        config.connectionsEnabled === true && {
-          to: '/connections',
-          text: t('navigation.connections'),
-          icon: <Plug size={16} />,
-        },
+        withSubpages(
+          {
+            to: '/integrations',
+            text: t('navigation.integrations'),
+            icon: <Blocks size={16} />,
+          },
+          [
+            config.connectionsEnabled === true && {
+              to: '/connections',
+              text: t('navigation.connections'),
+              icon: <Plug size={16} />,
+            },
+            canManageWebhooks && {
+              to: '/webhooks',
+              text: t('navigation.webhooks'),
+              icon: <Webhook size={16} />,
+            },
+            {
+              to: '/api-docs',
+              text: t('navigation.apiReference'),
+              icon: <FileCode2 size={16} />,
+            },
+          ]
+        ),
         canWrite && {
           to: '/base-config',
           text: t('navigation.baseConfig'),
@@ -195,53 +225,48 @@ export function useNavigationSections(): {
           text: t('navigation.nodes'),
           icon: <Server size={16} />,
         },
-        canManageWebhooks && {
-          to: '/webhooks',
-          text: t('navigation.webhooks'),
-          icon: <Webhook size={16} />,
-        },
+        // While projects are on, each project can set up its own sync.
         canAccessGitSync &&
-          config.gitSyncEnabled && {
+          (config.gitSyncEnabled || projectsOn) && {
             to: '/git-sync',
             text: t('navigation.gitSync'),
             icon: <GitBranch size={16} />,
           },
-        {
-          to: '/api-docs',
-          text: t('navigation.apiReference'),
-          icon: <FileCode2 size={16} />,
-        },
-      ],
-    },
-    isAdmin && {
-      key: 'administration',
-      label: t('navigation.administration'),
-      items: [
-        projectsOn && {
-          to: '/projects',
-          text: t('navigation.projects'),
-          icon: <Folders size={16} />,
-        },
-        config.authMode === 'builtin' && {
-          to: '/users',
-          text: t('navigation.users'),
-          icon: <Users size={16} />,
-        },
-        config.authMode === 'builtin' && {
-          to: '/api-keys',
-          text: t('navigation.apiKeys'),
-          icon: <KeyRound size={16} />,
-        },
-        {
-          to: '/settings',
-          text: t('navigation.settings'),
-          icon: <Settings size={16} />,
-        },
-        config.terminalEnabled && {
-          to: '/terminal',
-          text: t('navigation.terminal'),
-          icon: <SquareTerminal size={16} />,
-        },
+        isAdmin &&
+          withSubpages(
+            {
+              to: '/administration',
+              text: t('navigation.administration'),
+              icon: <Settings size={16} />,
+            },
+            [
+              projectsOn && {
+                to: '/projects',
+                text: t('navigation.projects'),
+                icon: <Folders size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/users',
+                text: t('navigation.users'),
+                icon: <Users size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/api-keys',
+                text: t('navigation.apiKeys'),
+                icon: <KeyRound size={16} />,
+              },
+              {
+                to: '/settings',
+                text: t('navigation.settings'),
+                icon: <Settings size={16} />,
+              },
+              config.terminalEnabled && {
+                to: '/terminal',
+                text: t('navigation.terminal'),
+                icon: <SquareTerminal size={16} />,
+              },
+            ]
+          ),
       ],
     },
   ];
@@ -260,5 +285,20 @@ export function useNavigationSections(): {
         ),
       }))
       .filter((section) => section.items.length > 0),
+  };
+}
+
+/** Groups the visible pages under a link, which is active on any of them. */
+function withSubpages(
+  link: NavigationLink,
+  pages: (NavigationLink | false)[]
+): NavigationLink {
+  const subpages = pages.filter(
+    (page): page is NavigationLink => page !== false
+  );
+  return {
+    ...link,
+    activePaths: [link.to, ...subpages.map((page) => page.to)],
+    subpages,
   };
 }

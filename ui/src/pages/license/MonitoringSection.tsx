@@ -227,6 +227,23 @@ export function MonitoringSection({
                 })}
               </p>
             )}
+            {reporting && monitoring.lastRefusal && (
+              <p className="text-sm text-warning flex items-start gap-2">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                {ts(
+                  'Dagu Console refused the report sent at {time}: {reason}',
+                  {
+                    time: dayjs(monitoring.lastRefusalAt).format(
+                      'YYYY-MM-DD HH:mm'
+                    ),
+                    reason: monitoring.lastRefusal,
+                  }
+                )}
+              </p>
+            )}
             {monitoring.configured && (
               <p className="text-sm text-muted-foreground flex items-start gap-2">
                 <Info className="h-4 w-4 shrink-0 mt-0.5" />

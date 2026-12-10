@@ -1535,6 +1535,11 @@ func locateDAGInDirectories(
 				externalSymlinkDisabled = true
 				continue
 			}
+			// As discovery does, leave out a link into a skip root outside
+			// the directory, such as the publishing directory.
+			if resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(skipRoots, resolved.ResolvedPath) {
+				continue
+			}
 			return resolved, nil
 		}
 	}

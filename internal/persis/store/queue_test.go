@@ -69,6 +69,83 @@ func TestRetryAdmissionIdentity(t *testing.T) {
 	assert.Equal(t, identity, *items[0].(queue.RetryAdmissionItem).RetryAdmission())
 }
 
+func TestRetryAdmissionState(t *testing.T) {
+	col := file.NewCollection(t.TempDir())
+	s := store.NewQueueStore(col)
+	identity := queue.RetryAdmissionIdentity{ID: "resume-has", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
+	ref := queueRef("dag", "run")
+
+	state, err := s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+
+	added, err := s.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	require.True(t, added)
+
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+	// Repeated read exercises the cached queue read index path.
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	// Mismatched identity or priority must report absent.
+	other := identity
+	other.AttemptID = "attempt-2"
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, other)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityLow, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+
+	// Removing the queue index leaves the item present on disk but not indexed.
+	require.NoError(t, col.Delete(t.Context(), "main/.queue-index"))
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionPresent, state)
+
+	// Reconciling the index restores indexed state; deleting returns absent.
+	added, err = s.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.False(t, added)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	items, err := s.List(t.Context(), "main")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	_, err = s.DeleteByItemIDs(t.Context(), "main", []string{items[0].ID()})
+	require.NoError(t, err)
+	state, err = s.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state)
+}
+
+// A store that has read a queue's index must see an admission that another
+// store, as another process is, indexes afterwards.
+func TestRetryAdmissionStateSeesOtherStore(t *testing.T) {
+	col := file.NewCollection(t.TempDir())
+	reader, writer := store.NewQueueStore(col), store.NewQueueStore(col)
+	first := queue.RetryAdmissionIdentity{ID: "resume-first", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
+	second := queue.RetryAdmissionIdentity{ID: "resume-second", AttemptID: "attempt-1", QueuedAt: "2026-10-22T01:02:04.123456789Z"}
+
+	_, err := writer.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-1"), first)
+	require.NoError(t, err)
+	state, err := reader.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-1"), first)
+	require.NoError(t, err)
+	require.Equal(t, queue.RetryAdmissionIndexed, state)
+
+	_, err = writer.EnsureRetryAdmission(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-2"), second)
+	require.NoError(t, err)
+	state, err = reader.RetryAdmissionState(t.Context(), "main", queue.QueuePriorityHigh, queueRef("dag", "run-2"), second)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+}
+
 func queueRef(name, id string) ir.DAGRunRef {
 	return ir.NewDAGRunRef(name, id)
 }
@@ -560,4 +637,13 @@ func TestQueueStore_ReadsFileQueueItems(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, deleted)
 	assert.NoFileExists(t, itemPath)
+}
+
+func TestQueueStore_RejectsInvalidQueueNames(t *testing.T) {
+	t.Parallel()
+	s := newQueueStore(t)
+	require.NoError(t, s.Enqueue(t.Context(), "foo..bar", queue.QueuePriorityHigh, queueRef("foo..bar", "r0")))
+	require.ErrorIs(t, s.Enqueue(t.Context(), "..", queue.QueuePriorityHigh, queueRef("dag", "r0")), ir.ErrQueueNameInvalidChars)
+	require.ErrorIs(t, s.Enqueue(t.Context(), "../escape", queue.QueuePriorityHigh, queueRef("dag", "r1")), ir.ErrQueueNameInvalidChars)
+	require.ErrorIs(t, s.Enqueue(t.Context(), "bench-${params.VIN}", queue.QueuePriorityHigh, queueRef("dag", "r2")), ir.ErrQueueNameUnresolved)
 }

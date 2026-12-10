@@ -80,7 +80,9 @@ func runStop(ctx *Context, args []string) error {
 		if err := ctx.refuseBlocked(args[0]); err != nil {
 			return err
 		}
-		d, err := spec.Load(ctx, args[0], ctx.projectLoadOptions()...)
+		// The definition only names the DAG. A queue that reads values stays
+		// as written, so the stop looks for the DAG's runs in every queue.
+		d, err := ctx.loadDAGArg(args[0], spec.WithoutEval())
 		if err != nil {
 			return fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 		}

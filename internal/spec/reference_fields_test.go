@@ -4,12 +4,15 @@
 package spec_test
 
 import (
+	"context"
 	"testing"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
@@ -21,6 +24,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 		Shell:      "${consts.shell}",
 		ShellArgs:  []string{"${consts.shell_arg}"},
 		WorkingDir: "${consts.workdir}",
+		Queue:      "${consts.queue}",
 		Preconditions: []*ir.Condition{
 			{Condition: "${env.READY}"},
 			{Eval: "${params.root_eval}", Expected: "ready"},
@@ -183,6 +187,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 		"shell",
 		"shell_args[0]",
 		"working_dir",
+		"queue",
 		"preconditions[0].condition",
 		"preconditions[1].eval",
 		"container.exec",
@@ -360,4 +365,51 @@ func TestReferenceFieldsIncludesOnlyNumericExpected(t *testing.T) {
 	assert.NotContains(t, paths, "steps[0].preconditions[2].expected")
 	assert.Equal(t, "num:<${params.low}", paths["steps[0].preconditions[3].expected_any[0]"])
 	assert.NotContains(t, paths, "steps[0].preconditions[3].expected_any[1]")
+}
+
+func TestReportValueReferenceNoticesIncludesQueue(t *testing.T) {
+	t.Parallel()
+
+	unresolvedDAG, err := spec.LoadYAML(context.Background(), []byte(`
+queue: "bench-${consts.missing}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var collector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(unresolvedDAG, &collector)
+	notices := collector.Notices()
+	require.Len(t, notices, 1)
+	assert.Equal(t, "queue", notices[0].FieldPath)
+	assert.Equal(t, "${consts.missing}", notices[0].Token)
+
+	declaredDAG, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - DEVICE_ID
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var declaredCollector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(declaredDAG, &declaredCollector)
+	declaredNotices := declaredCollector.Notices()
+	require.Len(t, declaredNotices, 1)
+	assert.Equal(t, "queue", declaredNotices[0].FieldPath)
+	assert.Equal(t, cmnvalue.NoticeClassRuntimeOnly, declaredNotices[0].Class)
+
+	defaultedDAG, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - DEVICE_ID: unit-01
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var defaultedCollector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(defaultedDAG, &defaultedCollector)
+	assert.Empty(t, defaultedCollector.Notices())
 }

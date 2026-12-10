@@ -130,3 +130,26 @@ func TestValidateDAGName(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateQueueName(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input   string
+		wantErr error
+	}{
+		{"", nil},
+		{"default", nil},
+		{"orin-bench_VIN-01.prod:high", nil},
+		{".", ErrQueueNameInvalidChars},
+		{"..", ErrQueueNameInvalidChars},
+		{"foo..bar", nil},
+		{"../escape", ErrQueueNameInvalidChars},
+		{"foo/bar", ErrQueueNameInvalidChars},
+		{`foo\bar`, ErrQueueNameInvalidChars},
+		{"nightly batch", nil},
+		{"foo\nbar", ErrQueueNameInvalidChars},
+		{"bench-${params.VIN}", ErrQueueNameUnresolved},
+	} {
+		assert.ErrorIs(t, ValidateQueueName(tc.input), tc.wantErr, tc.input)
+	}
+}
