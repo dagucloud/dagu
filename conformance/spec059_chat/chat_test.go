@@ -120,6 +120,7 @@ func TestChatConfig(t *testing.T) {
 		{"structured_output_required_unlisted.yaml", "must be listed in properties"},
 		{"structured_output_web_search.yaml", "web search cannot be combined with output_schema"},
 		{"structured_output_respond_tool.yaml", `"respond" is reserved`},
+		{"structured_output_respond_tool_dags.yaml", `"respond" is reserved`},
 		{"tool_names_repeated.yaml", `tool name "lookup" is also the tool name of llm.tools[0]`},
 		{"tool_dags_repeated.yaml", `tool name "ops_notify" is also the tool name of llm.dags[0]`},
 	} {
