@@ -12,6 +12,8 @@ import (
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // claude is a fake Claude Code CLI for Spec 091. It never calls the model
@@ -224,7 +226,7 @@ func countAttempt() int {
 	_, err = fmt.Fprintln(file, "call")
 	check(err)
 	check(file.Close())
-	data, err := os.ReadFile("calls.txt")
+	data, err := fileutil.ReadFile("calls.txt")
 	check(err)
 	return strings.Count(string(data), "\n")
 }
@@ -233,7 +235,7 @@ func countAttempt() int {
 // the attempt ends, and returns it.
 func copyMCPConfig(n int) mcpConfig {
 	path := argValue("--mcp-config")
-	data, err := os.ReadFile(path)
+	data, err := fileutil.ReadFile(path)
 	check(err)
 	info, err := os.Stat(path)
 	check(err)
@@ -271,7 +273,7 @@ func readSkills(dir string) {
 	entries, err := os.ReadDir(root)
 	check(err)
 	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(root, entry.Name(), "SKILL.md"))
+		data, err := fileutil.ReadFile(filepath.Join(root, entry.Name(), "SKILL.md"))
 		check(err)
 		check(os.WriteFile("mounted-"+entry.Name()+".md", data, 0o600))
 	}

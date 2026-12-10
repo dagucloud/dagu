@@ -6,13 +6,14 @@ package spec091_agent_node_test
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"testing"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // The DAG tools of a step reach claude through the tool bridge. The CLI
@@ -99,7 +100,7 @@ func TestBridge(t *testing.T) {
 	p.dagu.ExpectFileContains("review.err", "bridge secret *")
 	require.NotContains(t, result.Stdout()+result.Stderr(), secret)
 	// The copy of the MCP config is a record of the fake claude.
-	require.NoError(t, os.Remove(p.dagu.ProjectPath("mcp.1.json")))
+	require.NoError(t, fileutil.Remove(p.dagu.ProjectPath("mcp.1.json")))
 	p.expectNotInFiles(secret)
 }
 
