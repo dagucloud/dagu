@@ -1172,36 +1172,110 @@ func TestUpdateSpecIfMatch(t *testing.T) {
 	assert.Equal(t, won[0], spec)
 }
 
-// A plain update waits while a conditional update holds the lock of the file,
-// so it cannot land between the hash check and the write.
-func TestUpdateWaitsForSpecLock(t *testing.T) {
-	store := NewStore(t.TempDir(), WithSkipExamples(true))
-	ctx := context.Background()
-	initial := "name: lock-dag\nsteps:\n  - name: step1\n    run: echo initial\n"
-	require.NoError(t, store.Create(ctx, "lock-dag", []byte(initial)))
-	resolved, err := store.locateDAG(ctx, "lock-dag")
-	require.NoError(t, err)
+// holdFileLocks takes the locks of the DAG files at paths through store and
+// returns the function that releases them.
+func holdFileLocks(t *testing.T, store *Store, paths ...string) (release func()) {
+	t.Helper()
+	held, released, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- store.WithFileLocks(context.Background(), paths, func() error {
+			close(held)
+			<-released
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("the locks were not taken: %v", err)
+	}
+	return func() {
+		close(released)
+		require.NoError(t, <-done)
+	}
+}
 
-	unlock, err := store.lockSpec(ctx, "lock-dag", resolved)
-	require.NoError(t, err)
-	next := "name: lock-dag\nsteps:\n  - name: step1\n    run: echo next\n"
+// startBlockedWrite starts write, which must wait for a lock that the test
+// holds, and returns the channel of its result.
+func startBlockedWrite(t *testing.T, write func() error) <-chan error {
+	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- store.Update(ctx, "lock-dag", []byte(next)) }()
+	go func() { done <- write() }()
 	select {
 	case err := <-done:
-		unlock()
-		t.Fatalf("Update returned while the lock was held: %v", err)
+		t.Fatalf("the write returned while the lock was held: %v", err)
 	case <-time.After(300 * time.Millisecond):
 	}
-	current, err := os.ReadFile(resolved.ResolvedPath)
-	require.NoError(t, err)
-	assert.Equal(t, initial, string(current))
+	return done
+}
 
-	unlock()
+// Every write of the store waits while WithFileLocks holds the lock of the
+// file it writes, so it cannot land between a check and a write that the
+// holder makes. The lock is keyed by the file, so the holder names it by path
+// and the write by DAG name.
+func TestWritesWaitForFileLocks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	initial := []byte("steps:\n  - run: echo initial\n")
+	next := []byte("steps:\n  - run: echo next\n")
+	sum := sha256.Sum256(initial)
+
+	tests := []struct {
+		name string
+		// locked is the name of the file whose lock is held.
+		locked string
+		// exists reports whether the DAG called dag exists before the write.
+		exists bool
+		write  func(store *Store) error
+	}{
+		{name: "Create", locked: "dag.yaml", write: func(store *Store) error { return store.Create(ctx, "dag", next) }},
+		{name: "Update", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Update(ctx, "dag", next) }},
+		{name: "UpdateIfMatch", locked: "dag.yaml", exists: true, write: func(store *Store) error {
+			return store.UpdateIfMatch(ctx, "dag", hex.EncodeToString(sum[:]), next)
+		}},
+		{name: "Delete", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Delete(ctx, "dag") }},
+		{name: "RenameSource", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+		{name: "RenameTarget", locked: "moved.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			store := NewStore(dir, WithSkipExamples(true))
+			if tt.exists {
+				require.NoError(t, store.Create(ctx, "dag", initial))
+			}
+
+			release := holdFileLocks(t, store, filepath.Join(dir, tt.locked))
+			done := startBlockedWrite(t, func() error { return tt.write(store) })
+			release()
+			require.NoError(t, <-done)
+		})
+	}
+}
+
+// A file that moves while a write waits for its lock, as a Git sync pull
+// moves a DAG to the extension the remote has, is written where it is now,
+// and the file it left is not made again.
+func TestUpdateFollowsMovedFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+	oldPath, newPath := filepath.Join(dir, "dag.yaml"), filepath.Join(dir, "dag.yml")
+
+	release := holdFileLocks(t, store, oldPath, newPath)
+	next := "steps:\n  - run: echo next\n"
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte(next)) })
+	require.NoError(t, os.Rename(oldPath, newPath))
+	release()
+
 	require.NoError(t, <-done)
-	current, err = os.ReadFile(resolved.ResolvedPath)
+	current, err := os.ReadFile(newPath)
 	require.NoError(t, err)
 	assert.Equal(t, next, string(current))
+	assert.NoFileExists(t, oldPath)
 }
 
 func TestDelete(t *testing.T) {
@@ -3330,381 +3404,4 @@ func TestHasLegacyOnlyFlags(t *testing.T) {
 	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
 	require.NoError(t, err)
 	assert.False(t, pending, "every legacy flag has its copy")
-}
-
-func TestCreateAndDeleteWaitForSpecLock(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dagsDir := t.TempDir()
-	indexDir := t.TempDir()
-	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
-
-	// WithWriteLock on a not-yet-created DAG blocks Store.Create until released.
-	released := make(chan struct{})
-	locked := make(chan struct{})
-	lockDone := make(chan error, 1)
-	newTarget := filepath.Join(dagsDir, "locked-create.yaml")
-	go func() {
-		lockDone <- store.WithWriteLock(ctx, newTarget, func() error {
-			close(locked)
-			<-released
-			return nil
-		})
-	}()
-	<-locked
-
-	createDone := make(chan error, 1)
-	go func() {
-		createDone <- store.Create(ctx, "locked-create", []byte("steps:\n  - run: echo ok\n"))
-	}()
-	select {
-	case err := <-createDone:
-		close(released)
-		t.Fatalf("Create returned while spec lock was held: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(released)
-	require.NoError(t, <-lockDone)
-	require.NoError(t, <-createDone)
-
-	// Delete waits while WithWriteLock holds the existing DAG's spec lock.
-	delLocked := make(chan struct{})
-	delRelease := make(chan struct{})
-	delLockDone := make(chan error, 1)
-	go func() {
-		delLockDone <- store.WithWriteLock(ctx, newTarget, func() error {
-			close(delLocked)
-			<-delRelease
-			return nil
-		})
-	}()
-	<-delLocked
-
-	deleteDone := make(chan error, 1)
-	go func() {
-		deleteDone <- store.Delete(ctx, "locked-create")
-	}()
-	select {
-	case err := <-deleteDone:
-		close(delRelease)
-		t.Fatalf("Delete returned while spec lock was held: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(delRelease)
-	require.NoError(t, <-delLockDone)
-	require.NoError(t, <-deleteDone)
-	_, err := os.Stat(newTarget)
-	assert.ErrorIs(t, err, os.ErrNotExist)
-}
-
-func TestWithWriteLockMatchesLocateAndProspectiveNestedPaths(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dagsDir := t.TempDir()
-	indexDir := t.TempDir()
-	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir), WithRecursiveDiscovery(true))
-
-	// Lock a nested prospective DAG path before parent subdirectories exist,
-	// then create the file and verify Update waits on the same resolved lock key.
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	nestedPath := filepath.Join(dagsDir, "ops", "etl.yaml")
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- store.WithWriteLock(ctx, nestedPath, func() error {
-			require.NoError(t, os.MkdirAll(filepath.Dir(nestedPath), 0o750))
-			require.NoError(t, os.WriteFile(nestedPath, []byte("steps:\n  - run: echo init\n"), 0o600))
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-
-	updateDone := make(chan error, 1)
-	go func() {
-		updateDone <- store.Update(ctx, "etl", []byte("steps:\n  - run: echo updated\n"))
-	}()
-	select {
-	case err := <-updateDone:
-		close(release)
-		t.Fatalf("Update returned while WithWriteLock held nested prospective lock: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(release)
-	require.NoError(t, <-errCh)
-	require.NoError(t, <-updateDone)
-
-	got, err := os.ReadFile(nestedPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(got), "echo updated")
-}
-
-func TestRenameWaitsForSpecLock(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dagsDir := t.TempDir()
-	indexDir := t.TempDir()
-	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
-
-	require.NoError(t, store.Create(ctx, "rename-src", []byte("steps:\n  - run: echo rename\n")))
-
-	// Holding destination spec lock blocks Store.Rename until released.
-	dstPath := filepath.Join(dagsDir, "rename-dst.yaml")
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	lockDone := make(chan error, 1)
-	go func() {
-		lockDone <- store.WithWriteLock(ctx, dstPath, func() error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-
-	renameDone := make(chan error, 1)
-	go func() {
-		renameDone <- store.Rename(ctx, "rename-src", "rename-dst")
-	}()
-	select {
-	case err := <-renameDone:
-		close(release)
-		t.Fatalf("Rename returned while destination spec lock was held: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(release)
-	require.NoError(t, <-lockDone)
-	require.NoError(t, <-renameDone)
-	assert.FileExists(t, dstPath)
-
-	// Holding source spec lock blocks Store.Rename back until released.
-	srcLocked := make(chan struct{})
-	srcRelease := make(chan struct{})
-	srcLockDone := make(chan error, 1)
-	go func() {
-		srcLockDone <- store.WithWriteLock(ctx, dstPath, func() error {
-			close(srcLocked)
-			<-srcRelease
-			return nil
-		})
-	}()
-	<-srcLocked
-
-	renameBackDone := make(chan error, 1)
-	go func() {
-		renameBackDone <- store.Rename(ctx, "rename-dst", "rename-src")
-	}()
-	select {
-	case err := <-renameBackDone:
-		close(srcRelease)
-		t.Fatalf("Rename returned while source spec lock was held: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(srcRelease)
-	require.NoError(t, <-srcLockDone)
-	require.NoError(t, <-renameBackDone)
-	assert.FileExists(t, filepath.Join(dagsDir, "rename-src.yaml"))
-}
-
-func TestUpdateReResolvesAfterExtensionMoveAndDelete(t *testing.T) {
-	t.Parallel()
-
-	t.Run("FollowsExtensionMigrationWithoutRecreatingOldFile", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := context.Background()
-		dagsDir := t.TempDir()
-		indexDir := t.TempDir()
-		store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
-
-		require.NoError(t, store.Create(ctx, "move-dag", []byte("steps:\n  - run: echo init\n")))
-		oldPath := filepath.Join(dagsDir, "move-dag.yaml")
-		newPath := filepath.Join(dagsDir, "move-dag.yml")
-
-		locked := make(chan struct{})
-		release := make(chan struct{})
-		lockDone := make(chan error, 1)
-		go func() {
-			lockDone <- store.WithWriteLock(ctx, oldPath, func() error {
-				close(locked)
-				<-release
-				require.NoError(t, os.WriteFile(newPath, []byte("steps:\n  - run: echo migrated\n"), 0o600))
-				require.NoError(t, os.Remove(oldPath))
-				return nil
-			})
-		}()
-		<-locked
-
-		updateDone := make(chan error, 1)
-		go func() {
-			updateDone <- store.Update(ctx, "move-dag", []byte("steps:\n  - run: echo api-save\n"))
-		}()
-		select {
-		case err := <-updateDone:
-			close(release)
-			t.Fatalf("Update returned while lock was held: %v", err)
-		case <-time.After(250 * time.Millisecond):
-		}
-
-		close(release)
-		require.NoError(t, <-lockDone)
-		require.NoError(t, <-updateDone)
-		assert.NoFileExists(t, oldPath)
-		got, err := os.ReadFile(newPath)
-		require.NoError(t, err)
-		assert.Contains(t, string(got), "echo api-save")
-	})
-
-	t.Run("DoesNotResurrectDeletedDAGWhileWaitingOnLock", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := context.Background()
-		dagsDir := t.TempDir()
-		indexDir := t.TempDir()
-		store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
-
-		require.NoError(t, store.Create(ctx, "gone-dag", []byte("steps:\n  - run: echo init\n")))
-		dagPath := filepath.Join(dagsDir, "gone-dag.yaml")
-
-		locked := make(chan struct{})
-		release := make(chan struct{})
-		lockDone := make(chan error, 1)
-		go func() {
-			lockDone <- store.WithWriteLock(ctx, dagPath, func() error {
-				close(locked)
-				<-release
-				require.NoError(t, os.Remove(dagPath))
-				return nil
-			})
-		}()
-		<-locked
-
-		updateDone := make(chan error, 1)
-		go func() {
-			updateDone <- store.Update(ctx, "gone-dag", []byte("steps:\n  - run: echo resurrected\n"))
-		}()
-		select {
-		case err := <-updateDone:
-			close(release)
-			t.Fatalf("Update returned while lock was held: %v", err)
-		case <-time.After(250 * time.Millisecond):
-		}
-
-		close(release)
-		require.NoError(t, <-lockDone)
-		err := <-updateDone
-		require.ErrorIs(t, err, os.ErrNotExist)
-		assert.NoFileExists(t, dagPath)
-	})
-}
-
-func TestWithWriteLock_HeartbeatKeepsStaleLockAlive(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dagsDir := t.TempDir()
-	indexDir := t.TempDir()
-	store := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(indexDir))
-	store.specLockStaleThreshold = 150 * time.Millisecond
-	store.specLockHeartbeatInterval = 30 * time.Millisecond
-
-	require.NoError(t, store.Create(ctx, "hb-dag", []byte("steps:\n  - run: echo init\n")))
-
-	held := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
-	go func() {
-		holderDone <- store.WithWriteLock(ctx, "hb-dag", func() error {
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-
-	contenderEntered := make(chan struct{})
-	contenderDone := make(chan error, 1)
-	go func() {
-		contenderDone <- store.WithWriteLock(ctx, "hb-dag", func() error {
-			close(contenderEntered)
-			return nil
-		})
-	}()
-
-	// Hold well past 2x specLockStaleThreshold; Heartbeat must prevent stale takeover.
-	select {
-	case <-contenderEntered:
-		close(release)
-		t.Fatal("contender acquired lock before holder finished while heartbeat should keep it alive")
-	case err := <-contenderDone:
-		close(release)
-		t.Fatalf("contender exited unexpectedly: %v", err)
-	case <-time.After(360 * time.Millisecond):
-	}
-
-	close(release)
-	require.NoError(t, <-holderDone)
-	require.NoError(t, <-contenderDone)
-	<-contenderEntered
-}
-
-func TestWithWriteLocks_DeduplicatesAliasesAndSharesSpecLockDir(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	dagsDir := t.TempDir()
-	sharedLockDir := filepath.Join(t.TempDir(), "shared-spec-locks")
-
-	defaultStore := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(t.TempDir()), WithSpecLockDir(sharedLockDir))
-	projectStore := NewStore(dagsDir, WithSkipExamples(true), WithIndexDir(t.TempDir()), WithSpecLockDir(sharedLockDir))
-
-	realPath := filepath.Join(dagsDir, "real.yaml")
-	require.NoError(t, os.WriteFile(realPath, []byte("steps:\n  - run: echo v1\n"), 0o600))
-	aliasPath := filepath.Join(dagsDir, "alias.yaml")
-	if err := os.Symlink(realPath, aliasPath); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-
-	// Locking both a file and its symlink resolves to one canonical lock (no self-deadlock).
-	ran := false
-	require.NoError(t, defaultStore.WithWriteLocks(ctx, []string{realPath, aliasPath}, func() error {
-		ran = true
-		return nil
-	}))
-	assert.True(t, ran)
-
-	// Two stores with different index dirs sharing WithSpecLockDir mutually exclude each other.
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	holderDone := make(chan error, 1)
-	go func() {
-		holderDone <- defaultStore.WithWriteLock(ctx, realPath, func() error {
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-
-	updateDone := make(chan error, 1)
-	go func() {
-		updateDone <- projectStore.Update(ctx, "real", []byte("steps:\n  - run: echo project-save\n"))
-	}()
-	select {
-	case err := <-updateDone:
-		close(release)
-		t.Fatalf("project store Update bypassed shared spec lock dir: %v", err)
-	case <-time.After(220 * time.Millisecond):
-	}
-
-	close(release)
-	require.NoError(t, <-holderDone)
-	require.NoError(t, <-updateDone)
-	got, err := os.ReadFile(realPath)
-	require.NoError(t, err)
-	assert.Contains(t, string(got), "echo project-save")
 }

@@ -68,48 +68,10 @@ func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
 }
 
-// WithWriteLock runs fn while holding the underlying store's per-file write
-// lock for nameOrPath when the store supports per-file spec locking.
-func (r *DAGRepository) WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error {
-	if fn == nil {
-		return nil
-	}
-	if r == nil || r.store == nil {
-		return fn()
-	}
-	locker, ok := r.store.(DAGSpecLocker)
-	if !ok {
-		return fn()
-	}
-	return locker.WithWriteLock(ctx, nameOrPath, fn)
-}
-
-// WithWriteLocks runs fn while holding the underlying store's per-file write
-// locks for all targets in sorted canonical order when supported.
-func (r *DAGRepository) WithWriteLocks(ctx context.Context, namesOrPaths []string, fn func() error) error {
-	if fn == nil {
-		return nil
-	}
-	if r == nil || r.store == nil || len(namesOrPaths) == 0 {
-		return fn()
-	}
-	if multi, ok := r.store.(DAGSpecMultiLocker); ok {
-		return multi.WithWriteLocks(ctx, namesOrPaths, fn)
-	}
-	locker, ok := r.store.(DAGSpecLocker)
-	if !ok {
-		return fn()
-	}
-	var chain func(int) error
-	chain = func(idx int) error {
-		if idx >= len(namesOrPaths) {
-			return fn()
-		}
-		return locker.WithWriteLock(ctx, namesOrPaths[idx], func() error {
-			return chain(idx + 1)
-		})
-	}
-	return chain(0)
+// WithFileLocks runs fn while holding the write lock of each DAG file at
+// paths, as DAGDefinitionStore describes.
+func (r *DAGRepository) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	return r.store.WithFileLocks(ctx, paths, fn)
 }
 
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {

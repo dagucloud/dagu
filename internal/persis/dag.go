@@ -76,6 +76,12 @@ type DAGDefinitionStore interface {
 	// process that shares the store.
 	UpdateIfMatch(ctx context.Context, id, expectedSHA256 string, source []byte) error
 	Rename(ctx context.Context, oldID, newID string) error
+	// WithFileLocks runs fn while holding the write lock of each DAG file at
+	// paths, which a file that does not exist yet has too. Every write of the
+	// store to one of the files waits until fn returns, in every process that
+	// shares the store, so fn can check a file and then write or remove it
+	// itself. fn returns soon: a lock held too long is taken over.
+	WithFileLocks(ctx context.Context, paths []string, fn func() error) error
 	GetMetadata(ctx context.Context, id string) (*ir.DAG, error)
 	// MetadataByIDs returns the metadata of each DAG that an id names, by id.
 	// An id that names no DAG, or a DAG whose metadata cannot be read, is
@@ -104,18 +110,6 @@ type DAGDefinitionStore interface {
 	// SuspendedSince reports when the suspension of a DAG began, or false
 	// when the DAG is not suspended. Suspending a suspended DAG keeps it.
 	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
-}
-
-// DAGSpecLocker runs fn while holding the per-file write lock of a DAG
-// definition named by ID or path.
-type DAGSpecLocker interface {
-	WithWriteLock(ctx context.Context, nameOrPath string, fn func() error) error
-}
-
-// DAGSpecMultiLocker runs fn while holding the sorted, deduplicated per-file
-// write locks of all DAG definitions named by ID or path.
-type DAGSpecMultiLocker interface {
-	WithWriteLocks(ctx context.Context, namesOrPaths []string, fn func() error) error
 }
 
 // DAGLoadOptions controls how a DAG specification is built.

@@ -567,7 +567,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if setup.ProjectStores != nil {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
-	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs, setup.DAGRepository)
+	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs, dr)
 	switch {
 	case syncSvc != nil && projectGitSyncs != nil:
 		// A change of git_sync's settings must not conflict with a
@@ -1143,22 +1143,23 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 // initSyncService creates and returns a Git sync service if enabled.
 // inventories are the default project's node inventories, or nil. While
 // projects are on, projects is not nil: the service leaves out what they
-// sync, and they start it.
-func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dagRepo *persis.DAGRepository) gitsync.Service {
+// sync, and they start it. The service writes DAG files under the write
+// locks of dags.
+func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
 	}
 
 	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	opts := []gitsync.ServiceOption{gitsync.WithA2ADir(cfg.Paths.A2ADir)}
+	opts := []gitsync.ServiceOption{
+		gitsync.WithA2ADir(cfg.Paths.A2ADir),
+		gitsync.WithDAGFileLocks(dags.WithFileLocks),
+	}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
 	if projects != nil {
 		opts = append(opts, gitsync.WithExcludedPaths(projects.excluded))
-	}
-	if dagRepo != nil {
-		opts = append(opts, gitsync.WithDAGWriteLock(dagRepo.WithWriteLock), gitsync.WithDAGWriteLocks(dagRepo.WithWriteLocks))
 	}
 	svc := gitsync.NewService(syncCfg, cfg.Paths.DAGsDir, cfg.Paths.WikiDir, cfg.Paths.CalendarsDir, cfg.Paths.DataDir, opts...)
 

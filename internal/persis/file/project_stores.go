@@ -128,12 +128,6 @@ func NewProjectStores(
 	paths, backend := settings.Paths, settings.backend
 	isDefault := strings.EqualFold(p.Name, project.DefaultName)
 
-	specLockDir := ""
-	if defaultPaths, defErr := ProjectStorePaths(cfg, project.DefaultName); defErr == nil && defaultPaths.OtherStateDir != "" {
-		specLockDir = filepath.Join(dagIndexDir(defaultPaths.OtherStateDir), "spec-locks")
-	} else if paths.OtherStateDir != "" {
-		specLockDir = filepath.Join(dagIndexDir(paths.OtherStateDir), "spec-locks")
-	}
 	dags := dagSource{
 		paths:     paths,
 		calendars: server.Calendars,
@@ -142,8 +136,7 @@ func NewProjectStores(
 		// Creating a project makes its DAG directory, and only the default
 		// project's gets example DAGs. A directory gone later marks the
 		// project missing, so no repository of its DAGs makes it again.
-		unseeded:    !isDefault,
-		specLockDir: specLockDir,
+		unseeded: !isDefault,
 	}
 	if cfg.ProjectsEnabled {
 		dags.project, dags.owners = p.Name, server.owners
