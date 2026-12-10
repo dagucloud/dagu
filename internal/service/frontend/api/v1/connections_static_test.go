@@ -160,6 +160,7 @@ func TestStaticConnectionRefusals(t *testing.T) {
 		"NamesDifferByCase":     {Resource: resource, Headers: &map[string]string{"X-Key": testStaticKey, "x-key": testStaticKey}},
 		"ControlCharacter":      {Resource: resource, Headers: &map[string]string{"x-key": testStaticKey + "\x00"}},
 		"TrailingNewline":       {Resource: resource, Headers: &map[string]string{"x-key": testStaticKey + "\r\n"}},
+		"TokenOnlyNewline":      {Resource: resource, Token: new("\n"), Headers: key},
 		"HTTP":                  {Resource: new("http://" + mcp.host() + testStaticPath), Headers: key},
 		"UserInformation":       {Resource: new("https://user:" + testStaticKey + "@" + mcp.host() + "/mcp"), Headers: key},
 		"Fragment":              {Resource: new(mcp.srv.URL + testStaticPath + "#frag"), Headers: key},
@@ -205,6 +206,9 @@ func TestUpdateStaticConnection(t *testing.T) {
 	assert.Equal(t, mcp.srv.URL+testStaticPath, f.storedState(t, "docs").StaticCredential.Resource)
 	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"evil.example.com"}})
 	requireStatus(t, http.StatusBadRequest, err)
+	// Only spaces make a token blank; a tab is a control character.
+	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Token: new("\t"), Headers: &map[string]string{"x-api-key": testStaticKey}})
+	requireStatus(t, http.StatusBadRequest, err)
 
 	// A blank token alone keeps the stored values, as a blank secret does.
 	kept, err := f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Token: new(" ")})
@@ -241,4 +245,29 @@ func TestUpdateStaticConnection(t *testing.T) {
 
 	assertNoStaticSecret(t, mustJSON(t, []any{rotated, tested}))
 	assertNoStaticSecret(t, mustJSON(t, f.audit.entries))
+}
+
+// A static connection whose create stopped before its credential was
+// written has no URL to send to: it is shown as broken, Test sends
+// nothing, and it can be removed.
+func TestIncompleteStaticConnection(t *testing.T) {
+	t.Parallel()
+	mcp := newStaticServer(t)
+	f := newConnectionsFixtureWith(t, mcp.srv.Client().Transport)
+	manager := opsManager()
+	_, err := f.store.Create(t.Context(), &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: mcp.srv.URL,
+	})
+	require.NoError(t, err)
+
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ConnectionStatusBroken, got.(apigen.GetConnection200JSONResponse).Status)
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	require.Error(t, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
+	assert.Zero(t, mcp.requests())
+
+	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 }

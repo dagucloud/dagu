@@ -642,6 +642,9 @@ func (a *API) connectionResponse(ctx context.Context, conn *connection.Connectio
 	if err != nil {
 		return api.Connection{}, fmt.Errorf("connection %q: failed to read token state: %w", conn.Name, err)
 	}
+	if incompleteStatic(conn, state) {
+		state = nil
+	}
 	resp := toConnectionResponse(conn, state)
 	if conn.Workspace != "" && conn.Workspace == a.connectionProject() {
 		resp.Workspace = globalConnectionWorkspace

@@ -52,7 +52,7 @@ func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.C
 	if err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
-	values := staticValues(body.Token, body.Headers)
+	values, _ := staticValues(body.Token, body.Headers)
 	if _, err := connection.ValidateStaticValues(values); err != nil {
 		return nil, badConnectionRequest(err.Error())
 	}
@@ -99,8 +99,7 @@ func (a *API) updateStaticConnection(ctx context.Context, conn *connection.Conne
 		}
 		u.Resource = resource
 	}
-	if rotates(body.Token, body.Headers) {
-		values := staticValues(body.Token, body.Headers)
+	if values, ok := staticValues(body.Token, body.Headers); ok {
 		if _, err := connection.ValidateStaticValues(values); err != nil {
 			return api.Connection{}, badConnectionRequest(err.Error())
 		}
@@ -122,25 +121,21 @@ func (a *API) updateStaticConnection(ctx context.Context, conn *connection.Conne
 	return a.connectionResponse(ctx, updated)
 }
 
-// rotates reports whether a request gives values, which replace the stored
-// set: a token that is not blank, or headers.
-func rotates(token *string, headers *map[string]string) bool {
-	return strings.TrimSpace(valueOf(token)) != "" || headers != nil
-}
-
-// staticValues returns the values that a request gives, as given, so a
-// value with a control character at either end is refused rather than
-// trimmed. A blank token is no token.
-func staticValues(token *string, headers *map[string]string) connection.StaticValues {
+// staticValues returns the values that a request gives, and whether it
+// gives any, which then replace the stored set: headers, or a token that
+// is not blank. Only a token of spaces alone is blank, as a blank secret
+// is on every PATCH; any other token is kept as given, so that a control
+// character in it is refused rather than dropped.
+func staticValues(token *string, headers *map[string]string) (connection.StaticValues, bool) {
 	var values connection.StaticValues
-	if strings.TrimSpace(valueOf(token)) != "" {
+	if strings.Trim(valueOf(token), " ") != "" {
 		values.Token = *token
 	}
 	if headers != nil {
 		values.Headers = make(map[string]string, len(*headers))
 		maps.Copy(values.Headers, *headers)
 	}
-	return values
+	return values, values.Token != "" || headers != nil
 }
 
 // staticAuditDetails returns the audit details of conn, a static mcp
@@ -165,6 +160,14 @@ func staticHost(conn *connection.Connection) string {
 		return ""
 	}
 	return u.Host
+}
+
+// incompleteStatic reports whether conn is a static mcp connection whose
+// create stopped before its credential was written, so it has no URL to
+// send to. It is shown as broken, as a create that stopped halfway is, and
+// can be removed and added again.
+func incompleteStatic(conn *connection.Connection, state *connection.TokenState) bool {
+	return conn.Grant == connection.GrantStatic && state != nil && state.StaticCredential == nil
 }
 
 // setStaticFields sets what resp shows of a static mcp connection: the

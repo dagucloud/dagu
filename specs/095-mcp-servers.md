@@ -23,9 +23,12 @@ Implemented so far:
 - [Connection Status](#connection-status) for the reads that send the
   values: a create, a rotation, `POST /connections/{name}/test`, and a
   tool catalog read of `GET /connections/{name}/tools`. Each sends the
-  values only to `resource` itself and follows no redirect, and removes
-  the values and the URL past its host from the tools and errors it
-  stores or shows. A Test of a connection in `needs_reconnect` sends
+  values only to `resource` itself, over HTTP/1.1, follows no redirect,
+  sends nothing more after a 401, and runs while no change of the
+  credential runs. It removes the values and every part of the URL past
+  its host from the tools and errors it stores or shows. A connection
+  whose create stopped before its credential was written shows as
+  `broken`. A Test of a connection in `needs_reconnect` sends
   nothing. A 401 does not set `needs_reconnect` yet: it fails the
   listing, leaves a rotation `pending`, and changes nothing on a Test or
   a catalog read of a `connected` connection.
