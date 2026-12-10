@@ -97,7 +97,9 @@ var (
 // refreshes them; a process without the connection store asks one that
 // has it. A model connection has no token: both methods fail for it with
 // connection.ErrModelConnection. Its key is handed out only by the
-// Broker's ModelKey, which is not part of Source.
+// Broker's ModelKey, which is not part of Source. Likewise a static mcp
+// connection fails with connection.ErrStaticConnection, and its values are
+// handed out only by the Broker's StaticCredential.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -239,6 +241,9 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	}
 	if conn.Provider.HoldsModelKey() {
 		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
+	}
+	if conn.Grant == connection.GrantStatic {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrStaticConnection)
 	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
