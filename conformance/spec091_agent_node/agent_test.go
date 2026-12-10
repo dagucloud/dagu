@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -153,6 +154,15 @@ func flagValue(t *testing.T, args []string, flag string) string {
 	return ""
 }
 
+// toolFlags returns the tool flags of args: from --tools up to the MCP
+// flags.
+func toolFlags(t *testing.T, args []string) []string {
+	t.Helper()
+	from, to := slices.Index(args, "--tools"), slices.Index(args, "--strict-mcp-config")
+	require.True(t, from >= 0 && to > from, "the tool flags in %q", args)
+	return args[from:to]
+}
+
 // node returns the saved node of step in the run of the DAG dag.
 func (p *project) node(dag, step string) *ir.Node {
 	p.t.Helper()
@@ -207,15 +217,4 @@ func (p *project) expectNotInFiles(text string) {
 			return nil
 		}))
 	}
-}
-
-// keyValues reads the lines key=value of a file of the project.
-func (p *project) keyValues(name string) map[string]string {
-	p.t.Helper()
-	values := map[string]string{}
-	for line := range strings.SplitSeq(strings.TrimSpace(p.file(name)), "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		values[key] = value
-	}
-	return values
 }

@@ -54,14 +54,15 @@ func play(scenario string, n int, config mcpConfig) {
 		emit(0, initLine, done)
 	case "text":
 		// Each name of tool_calls once, a line that is not JSON, and a result
-		// text that looks like JSON.
+		// text that looks like JSON, with spacing that a re-encoding would
+		// change.
 		emit(0, initLine,
 			`this line is not JSON`,
 			`{"type":"assistant","message":{"content":[`+
 				`{"type":"tool_use","name":"Read"},{"type":"tool_use","name":"Grep"},{"type":"tool_use","name":"Glob"},`+
 				`{"type":"tool_use","name":"Bash"},{"type":"tool_use","name":"mcp__dagu_gateway__docs__search"},`+
 				`{"type":"tool_use","name":"WebFetch"},{"type":"tool_use","name":"StructuredOutput"}]}}`,
-			`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"{\"verdict\":\"from the text\"}"}`)
+			`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"result":"{ \"verdict\" :  \"from the text\" }"}`)
 	case "typed":
 		emit(0, initLine,
 			`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep"}]}}`,
@@ -113,9 +114,6 @@ func play(scenario string, n int, config mcpConfig) {
 	case "bridge":
 		bridge(config.MCPServers["dagu"])
 	case "unreached":
-		server := config.MCPServers["dagu"]
-		report := fmt.Sprintf("mcp_config=%s\nurl=%s\nsecret=%s\n", argValue("--mcp-config"), server.URL, server.secret())
-		check(os.WriteFile("unreached.txt", []byte(report), 0o600))
 		fmt.Println(initNoDag)
 		waitForStop()
 	default:

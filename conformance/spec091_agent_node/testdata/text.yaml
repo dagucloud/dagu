@@ -9,6 +9,9 @@ steps:
       connection: anthropic-main
       model: claude-sonnet-4-6
       prompt: text
+      tools:
+        builtin:
+          shell: { allow: ["git diff *"], deny: ["git push *"] }
   - id: check
     depends: [review]
     untrusted: false

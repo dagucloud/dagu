@@ -5,12 +5,9 @@ package spec091_agent_node_test
 
 import (
 	"encoding/json"
-	"net/http"
 	"regexp"
-	"slices"
 	"testing"
 
-	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -33,9 +30,7 @@ func TestBridge(t *testing.T) {
 	result.ExpectExitCode(0)
 
 	argv := p.argv(1)
-	tools, mcp := slices.Index(argv, "--tools"), slices.Index(argv, "--strict-mcp-config")
-	require.Positive(t, tools, argv)
-	require.Equal(t, []string{"--tools", "Read", "--allowedTools", "Read", "mcp__dagu__lookup", "mcp__dagu__broken"}, argv[tools:mcp])
+	require.Equal(t, []string{"--tools", "Read", "--allowedTools", "Read", "mcp__dagu__lookup", "mcp__dagu__broken"}, toolFlags(t, argv))
 	var config struct {
 		MCPServers map[string]struct {
 			Type    string            `json:"type"`
@@ -106,8 +101,10 @@ func TestBridge(t *testing.T) {
 
 // A CLI that reports the server dagu as not connected in its event
 // system/init is stopped there, and the attempt fails with the kind error
-// and the reason bridge_unavailable. The MCP config and the bridge end with
-// the attempt (Spec 091 §Tool bridge).
+// and the reason bridge_unavailable. The MCP config ends with the attempt.
+// The listener is not probed here: once dagu exits, the OS can give its port
+// to another test, so TestAgentRunClaudeBridgeUnreached checks it while the
+// process runs (Spec 091 §Tool bridge).
 func TestBridgeUnavailable(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
@@ -117,28 +114,9 @@ func TestBridgeUnavailable(t *testing.T) {
 	p.dagu.ExpectTextFileContent("review.out", "")
 	p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
 
-	unreached := p.keyValues("unreached.txt")
-	require.NoFileExists(t, unreached["mcp_config"], "the MCP config ends with the attempt")
-	// The port can serve another listener by now, so the check is a failed
-	// MCP session with the secret of the attempt, not a free port.
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "check", Version: "v0"}, nil)
-	session, err := client.Connect(t.Context(), &mcpsdk.StreamableClientTransport{
-		Endpoint:             unreached["url"],
-		HTTPClient:           &http.Client{Transport: bearer(unreached["secret"])},
-		DisableStandaloneSSE: true,
-		MaxRetries:           -1,
-	}, nil)
-	if err == nil {
-		_ = session.Close()
-	}
-	require.Error(t, err, "the bridge no longer answers")
-}
-
-// bearer adds the header Authorization with its token to each request.
-type bearer string
-
-func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
-	req = req.Clone(req.Context())
-	req.Header.Set("Authorization", "Bearer "+string(b))
-	return http.DefaultTransport.RoundTrip(req)
+	// A step with DAG tools and no built-in tool allows only the tools of
+	// the bridge.
+	argv := p.argv(1)
+	require.Equal(t, []string{"--tools", "", "--allowedTools", "mcp__dagu__lookup"}, toolFlags(t, argv))
+	require.NoFileExists(t, flagValue(t, argv, "--mcp-config"), "the MCP config ends with the attempt")
 }

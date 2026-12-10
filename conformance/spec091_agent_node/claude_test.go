@@ -4,7 +4,10 @@
 package spec091_agent_node_test
 
 import (
+	"encoding/json"
+	"maps"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,23 +86,32 @@ func TestClaudeFlagsMinimal(t *testing.T) {
 	}, argv)
 }
 
-// A step with no output_schema writes the text of the result to stdout and
-// reads no JSON from it. tool_calls lists each tool_use of the stream but
-// StructuredOutput, with the names of Spec 091. The stream file next to the
-// stdout log keeps the raw stream, the line that is not JSON included
-// (Spec 091 §Typed result).
+// A step with no output_schema writes the text of the result to stdout as
+// written, reads no JSON from it, and publishes only tool_calls. tool_calls
+// lists each tool_use of the stream but StructuredOutput, with the names of
+// Spec 091. A shell entry with no other built-in tool gives its allow and
+// deny rules. The stream file next to the stdout log keeps the raw stream,
+// the line that is not JSON included (Spec 091 §Typed result, §Flags of the
+// claude provider).
 func TestClaudeTextResult(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
 	p.start("text.yaml").ExpectExitCode(0)
 
-	p.dagu.ExpectTextFileContent("review.out", `{"verdict":"from the text"}`+"\n")
+	argv := p.argv(1)
+	require.Equal(t, []string{"--tools", "Bash", "--allowedTools", "Bash(git diff *)", "--disallowedTools", "Bash(git push *)"}, toolFlags(t, argv))
+
+	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
 	p.dagu.ExpectTextFileContent("check.out", `["read","search","search","shell","docs__search","WebFetch"]`+"\n")
 	node := p.node("text", "review")
+	require.NotNil(t, node.StepOutputsValue)
+	var outputs map[string]any
+	require.NoError(t, json.Unmarshal([]byte(*node.StepOutputsValue), &outputs))
+	require.Equal(t, []string{"tool_calls"}, slices.Collect(maps.Keys(outputs)), *node.StepOutputsValue)
 	stream := p.stream(node)
 	require.Contains(t, stream, "this line is not JSON\n")
 	require.Contains(t, stream, `"subtype":"init"`)
-	require.True(t, strings.HasSuffix(stream, `"result":"{\"verdict\":\"from the text\"}"}`+"\n"), stream)
+	require.True(t, strings.HasSuffix(stream, `"result":"{ \"verdict\" :  \"from the text\" }"}`+"\n"), stream)
 }
 
 // An unusable typed result fails the attempt with the kind error and a
@@ -159,13 +171,19 @@ func TestClaudeFailureKinds(t *testing.T) {
 }
 
 // timeout_sec stops the CLI, and the attempt fails with the kind error
-// (Spec 091 §Keys and flags of claude, §Failure kinds).
+// (Spec 091 §Keys and flags of claude, §Failure kinds). The fake prints its
+// event system/init and then waits until it is stopped, so the run ends only
+// through the timeout; the limit leaves room for the start of the attempt
+// on a slow runner.
 func TestClaudeTimeout(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
 	result := p.start("timeout.yaml")
 	result.ExpectNonZeroExitCode()
 	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
+	require.Equal(t, 1, p.attempts(), "the CLI started")
+	node := p.node("timeout", "review")
+	require.Contains(t, p.stream(node), `"subtype":"init"`, "the CLI ran until the timeout")
 	p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
 }
 
@@ -228,8 +246,7 @@ func TestClaudeSkills(t *testing.T) {
 	require.Equal(t, string(original), p.file("mounted-review-guide.md"))
 
 	argv := p.argv(1)
-	require.Equal(t, "Skill", flagValue(t, argv, "--tools"))
-	require.Equal(t, "Skill", flagValue(t, argv, "--allowedTools"))
+	require.Equal(t, []string{"--tools", "Skill", "--allowedTools", "Skill"}, toolFlags(t, argv))
 	require.NoDirExists(t, flagValue(t, argv, "--add-dir"), "the agent directory ends with the attempt")
 
 	skills := p.node("skills", "review").SkillDefinitions
