@@ -37,8 +37,9 @@ const (
 	ActionRunsRead Action = "runs.read"
 	// ActionRunsStart starts, enqueues or backfills runs of one workflow,
 	// suspends or resumes its schedule, dismisses its missed schedule slots
-	// and clears the browser state its runs keep. Asked on a project, it
-	// resumes a backfill of any of its workflows.
+	// and clears the browser state its runs keep. A start that records its
+	// run under another workflow's name is asked on that workflow too.
+	// Asked on a project, it resumes a backfill of any of its workflows.
 	ActionRunsStart Action = "runs.start"
 	// ActionRunsStartSpec runs a workflow spec sent with the request. It
 	// executes any command the spec holds on the hosts that run it.
@@ -46,7 +47,10 @@ const (
 	// ActionRunsStop stops or dequeues runs of one workflow. Asked on a
 	// project, it cancels a backfill of any of its workflows.
 	ActionRunsStop Action = "runs.stop"
-	// ActionRunsRetry retries, reschedules or resumes a run.
+	// ActionRunsRetry retries, reschedules or resumes a run. A retry that
+	// records its run under another workflow's name is asked on that
+	// workflow too, and a retry with an edited spec also needs
+	// ActionWorkflowsWrite on each workflow it is asked on.
 	ActionRunsRetry Action = "runs.retry"
 	// ActionRunsUpdate approves, rejects, pushes back or changes a step of a
 	// run, completes its human tasks and answers its agents.
@@ -60,7 +64,8 @@ const (
 
 	// ActionStreamRead opens the server-sent event stream of a project. The
 	// stream carries live data of every workflow and run of the project, so
-	// this action reads all of them.
+	// this action reads all of them. It is asked again at each heartbeat of
+	// an open stream.
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every project: reading, editing
