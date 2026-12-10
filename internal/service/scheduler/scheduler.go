@@ -1239,6 +1239,7 @@ func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
 
 	logger.Info(ctx, "Started DAG run retention sweeper",
 		tag.Interval(retentionSweepInterval),
+		slog.Duration("delay", retentionSweepDelay),
 		slog.Int("retention_days", retentionDays),
 	)
 	sweepCtx, cancel := context.WithCancel(ctx)
@@ -1252,7 +1253,7 @@ func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
 		}
 	}()
 
-	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries, retentionDays).run(sweepCtx)
+	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries).run(sweepCtx)
 }
 
 func (s *Scheduler) startRetryScanner(ctx context.Context) {
