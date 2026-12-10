@@ -328,7 +328,7 @@ func sameDAGFile(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ai, err := os.Stat(a)
+	ai, err := os.Stat(a) // #nosec G703 -- callers pass DAG file paths found on disk, not request input.
 	if err != nil {
 		return false
 	}
