@@ -251,9 +251,9 @@ func (r *run) drive(ctx context.Context, index int, spec actSpec, spent int, han
 	if len(r.models) == 0 {
 		return actOutcome{}, errors.New("no model is configured")
 	}
-	// The model chooses its actions on a screenshot, so the act holds the
-	// desktop from its first look until it ends.
-	if err := r.takeDesktop(ctx, r.homeApp()); err != nil {
+	// The model chooses its actions on what its application's window
+	// shows, which the act looks at where the window is; see reachAct.
+	if err := r.reachAct(ctx); err != nil {
 		return actOutcome{}, err
 	}
 	var errs []error
@@ -303,6 +303,9 @@ type actLoop struct {
 	seen    screen
 	outcome actOutcome
 	touched bool
+	// blocked is why the act could not take the desktop for an action that
+	// needs it, which ends the act once the turn's actions end.
+	blocked error
 	// elements are the elements the act's actions landed on, in order,
 	// from which the recording's landmarks are chosen.
 	elements []recordedElement
@@ -352,12 +355,16 @@ const blindPositionError = "this turn came without a screenshot, so a position o
 // run loops between the model and the desktop until the model reports the
 // task done.
 func (l *actLoop) run(ctx context.Context) error {
-	if err := l.r.awaitPerson(ctx); err != nil {
-		return err
+	// An act that holds the desktop works in the application in front when
+	// it starts, such as one the step just launched, until its own actions
+	// land in another. One that does not leaves what is in front to the
+	// person who put it there, and waits for nobody.
+	if l.r.lease != nil {
+		if err := l.r.awaitPerson(ctx); err != nil {
+			return err
+		}
+		l.r.noteWorkApp(l.r.driver.FocusedWindow())
 	}
-	// The act works in the application in front when it starts, such as
-	// one the step just launched, until its own actions land in another.
-	l.r.noteWorkApp(l.r.driver.FocusedWindow())
 	shown, offered, err := l.lookAndOffer(ctx)
 	if err != nil {
 		return err
@@ -456,6 +463,11 @@ func (l *actLoop) run(ctx context.Context) error {
 		// or any other change that moved or covered the target between the
 		// screenshot and now, sends the model a fresh screen instead of acting
 		// on a stale one.
+		if needsScreen(turn.Actions) {
+			if err := l.takeScreen(ctx); err != nil {
+				return err
+			}
+		}
 		runActions, skipNote, err := l.reconcile(ctx, turn)
 		if err != nil {
 			return err
@@ -477,6 +489,9 @@ func (l *actLoop) run(ctx context.Context) error {
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if l.blocked != nil {
+			return l.blocked
 		}
 		// A model that finishes in the same turn as actions has not seen
 		// what they did, so it is shown the screen and asked again; one that
@@ -543,13 +558,20 @@ func (l *actLoop) run(ctx context.Context) error {
 // the step asks for it, then waits for a still screen and captures what the
 // model sees next.
 func (l *actLoop) look(ctx context.Context) (screen, error) {
-	// A window of another app the person had open came forward with nobody
-	// at the desktop, as an app that raises itself does: the step's own app
-	// comes back before the model looks.
-	if front := l.r.driver.FocusedWindow(); l.r.foreign(front) && !l.r.driver.PersonInputSince(l.r.personSince()) {
-		l.r.bringForward(ctx, l.index, l.r.homeApp(), "")
-	}
 	for {
+		// Without the desktop the act looks at the window of its application
+		// in front of that application's others now, such as one its last
+		// action opened.
+		if err := l.r.reachAct(ctx); err != nil {
+			return screen{}, err
+		}
+		held := l.r.lease != nil
+		// A window of another app the person had open came forward with
+		// nobody at the desktop, as an app that raises itself does: the
+		// step's own app comes back before the model looks.
+		if front := l.r.driver.FocusedWindow(); held && l.r.foreign(front) && !l.r.driver.PersonInputSince(l.r.personSince()) {
+			l.r.bringForward(ctx, l.index, l.r.homeApp(), "")
+		}
 		// A screen a handler clears is cleared before the model sees the
 		// screen, so the model never acts on it.
 		if _, err := l.r.clearScreens(ctx, l.index); err != nil {
@@ -561,6 +583,12 @@ func (l *actLoop) look(ctx context.Context) (screen, error) {
 		shot, err := l.r.observe(ctx, l.limit)
 		if err != nil {
 			return screen{}, err
+		}
+		// A look that took the desktop, as when the act's windows cannot be
+		// captured where they are, shows whatever is in front, so the act
+		// looks again as one that holds the desktop does.
+		if !held && l.r.lease != nil {
+			continue
 		}
 		// One that came up while the screen settled is cleared too, and
 		// the screen looked at again.
@@ -619,8 +647,9 @@ type offerEntry struct {
 func (l *actLoop) offerElements() (list []computeruse.Element, complete bool) {
 	l.choices = nil
 	// The window in front is another app's the step never operates, so
-	// none of its elements is offered.
-	if l.r.foreign(l.r.driver.FocusedWindow()) {
+	// none of its elements is offered. Without the desktop the act reads
+	// its own window, whatever is in front.
+	if l.r.lease != nil && l.r.foreign(l.r.driver.FocusedWindow()) {
 		return nil, false
 	}
 	els, err := l.r.elementsIfAvailable()
@@ -839,14 +868,22 @@ func (l *actLoop) invokeElement(ctx context.Context, els desktop.Elements, actio
 	}
 	result = computeruse.Result{CallID: action.CallID}
 	var before *bool
+	if why, refused := l.r.refusedElement(e); refused {
+		result.Error = why
+		return true, nil, result
+	}
+	// Giving a field the focus moves the keyboard focus, so the act holds
+	// the desktop for it.
+	if focus {
+		if err := l.takeScreen(ctx); err != nil {
+			result.Error = l.r.masker.MaskString(err.Error())
+			return true, nil, result
+		}
+	}
 	// The element is acted on wherever it is now, so the step makes sure
 	// that is not a window it never operates, as a pointer action does.
 	if own, owned := l.r.elementOffLimits(e); owned {
 		result.Error = l.r.offLimitsMessage(own)
-		return true, nil, result
-	}
-	if why, refused := l.r.refusedElement(e); refused {
-		result.Error = why
 		return true, nil, result
 	}
 	if focus {
@@ -859,7 +896,21 @@ func (l *actLoop) invokeElement(ctx context.Context, els desktop.Elements, actio
 		// The box's state is read right before the click, since an earlier
 		// click of this turn may have changed it since the step listed it.
 		before = l.r.checkedNow(els, e)
-		switch err := l.r.applyPattern(els, e, pattern, ""); {
+		err := l.r.applyPattern(els, e, pattern, "")
+		// An element whose pattern brings its window forward performs it
+		// once the act holds the desktop and that window is in front.
+		if errors.Is(err, desktop.ErrForeground) && l.r.lease == nil {
+			if err := l.takeScreen(ctx); err != nil {
+				result.Error = l.r.masker.MaskString(err.Error())
+				return true, nil, result
+			}
+			if own, owned := l.r.elementOffLimits(e); owned {
+				result.Error = l.r.offLimitsMessage(own)
+				return true, nil, result
+			}
+			err = l.r.applyPattern(els, e, pattern, "")
+		}
+		switch {
 		case err == nil:
 			logAction(l.r.timeline, l.index, string(pattern)+" "+describeElement(e))
 		case errors.Is(err, desktop.ErrNoPattern):
@@ -898,6 +949,11 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 		result.Error = why
 		return result, nil
 	}
+	// Choosing an option may press keys, which go to the window in front.
+	if err := l.takeScreen(ctx); err != nil {
+		result.Error = l.r.masker.MaskString(err.Error())
+		return result, nil
+	}
 	option := l.r.substitute(action.Text)
 	reason, unsure, err := l.r.choose(ctx, l.index, els, e, option)
 	switch {
@@ -912,7 +968,7 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 	}
 	l.touched = true
 	centre := elementCentre(e)
-	element := l.r.recordElement(e, &centre, l.r.driver.WindowAt(centre).App)
+	element := l.r.recordElement(e, &centre, l.r.appAt(centre))
 	rec := recordAction(computeruse.Action{Kind: computeruse.KindChoose, Text: l.r.placeholder(option)}, element)
 	return result, &rec
 }
@@ -923,11 +979,49 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 func (l *actLoop) recordInvoked(ctx context.Context, action computeruse.Action, e desktop.Element, before *bool) recordedAction {
 	centre := elementCentre(e)
 	display := computeruse.Action{Kind: computeruse.KindClick, Count: action.Count, Button: action.Button, Point: &computeruse.Point{X: centre.X, Y: centre.Y}}
-	element := l.r.recordElement(e, &centre, l.r.driver.WindowAt(centre).App)
+	element := l.r.recordElement(e, &centre, l.r.appAt(centre))
 	rec := recordAction(display, element)
 	rec.Checked = l.r.checkedAfter(ctx, display, element, before)
 	rec.Invoked = true
 	return rec
+}
+
+// needsScreen reports a turn with an action aimed at the screen or the
+// keyboard rather than at an element by its id, which only an act holding
+// the desktop sends.
+func needsScreen(actions []computeruse.Action) bool {
+	return slices.ContainsFunc(actions, func(action computeruse.Action) bool {
+		return action.ElementID == "" && !onlyObserves(action)
+	})
+}
+
+// takeScreen makes an act that works in its window where it is hold the
+// desktop, for an action that needs the pointer, the keyboard, or the
+// window in front: it waits for the desktop and for a person using it to
+// pause, then brings the window the model saw to the front, where such
+// input lands. The act holds the desktop from then until it ends. A
+// failure ends the act; see blocked.
+func (l *actLoop) takeScreen(ctx context.Context) error {
+	if l.r.lease != nil {
+		return nil
+	}
+	own := l.r.own
+	err := l.r.takeDesktop(ctx, l.r.homeApp())
+	if err == nil {
+		err = l.r.awaitPerson(ctx)
+	}
+	if err != nil {
+		l.blocked = err
+		return err
+	}
+	logAction(l.r.timeline, l.index, "taking the desktop for an action its window cannot take where it is")
+	if own != nil {
+		l.r.bringForward(ctx, l.index, own.App, own.Title)
+		// The model saw this window and no other, so its keys run only
+		// while it has the focus; see focusLeftModel.
+		l.seen.focus = *own
+	}
+	return nil
 }
 
 // reconcile waits for a person using the desktop to pause, then reports
@@ -978,9 +1072,10 @@ func (l *actLoop) returnAfterPerson(ctx context.Context) {
 // reports whether a person used it after the screenshot the model saw. The
 // window such a person left in front is theirs, so the step never maximizes
 // it. With idle off it neither waits nor reports a person, so the world check
-// alone guards the actions.
+// alone guards the actions, as it does for an act that does not hold the
+// desktop, whose actions reach its own window wherever the person works.
 func (l *actLoop) personUsed(ctx context.Context) (bool, error) {
-	if l.r.cfg.idle() <= 0 {
+	if l.r.lease == nil || l.r.cfg.idle() <= 0 {
 		return false, nil
 	}
 	if err := l.r.awaitPerson(ctx); err != nil {
@@ -1032,8 +1127,9 @@ func (l *actLoop) unchanged(ctx context.Context, turn *computeruse.Turn) (bool, 
 
 // view is where a turn's actions are compared and recorded: the application
 // window under its first pointer action, or the window with the keyboard
-// focus for a turn that only types or presses keys, or the whole display
-// where the system names no window.
+// focus for a turn that only types or presses keys, which is the act's own
+// window while it does not hold the desktop, or the whole display where the
+// system names no window.
 func (l *actLoop) view(actions []computeruse.Action) view {
 	display := displayView(l.seen.full)
 	for _, action := range actions {
@@ -1041,7 +1137,7 @@ func (l *actLoop) view(actions []computeruse.Action) view {
 			return l.r.windowView(l.r.seenAt(l.seen, at), display)
 		}
 	}
-	return l.r.windowView(l.r.driver.FocusedWindow(), display)
+	return l.r.windowView(l.r.working(), display)
 }
 
 // pointerApps is the window each of a turn's pointer actions lands in, as
@@ -1318,7 +1414,12 @@ func (l *actLoop) apply(ctx context.Context, turn *computeruse.Turn) []computeru
 				continue
 			}
 			// No pattern, or a host without elements: click the element's
-			// position on the screen instead.
+			// position on the screen instead, which takes the pointer.
+			if err := l.takeScreen(ctx); err != nil {
+				results[i] = computeruse.Result{CallID: action.CallID, Error: l.r.masker.MaskString(err.Error())}
+				failed = true
+				continue
+			}
 			point := l.seen.toModel(elementCentre(e))
 			action.Point = &point
 			action.ElementID = ""
@@ -1372,7 +1473,7 @@ func (l *actLoop) finish(ctx context.Context, turn *computeruse.Turn) error {
 		}
 		shown = l.r.shown
 	}
-	v := l.r.windowView(l.r.driver.FocusedWindow(), displayView(final))
+	v := l.r.windowView(l.r.working(), displayView(final))
 	l.outcome.recording.Final, l.outcome.recording.FinalWindow = v.fingerprint(final), v.window
 	l.outcome.recording.FinalCapture = shown.kind()
 	l.outcome.recording.Version = recordingVersion

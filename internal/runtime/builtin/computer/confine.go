@@ -69,8 +69,10 @@ func (r *run) offLimitsMessage(w desktop.WindowID) string {
 
 // lookApps names the applications whose windows a look captures: those
 // the step works in, and the one in front when the step may operate its
-// window, such as a browser a link opened. It is empty until the step
-// works in an application, when a look captures the whole screen.
+// window, such as a browser a link opened. A step that does not hold the
+// desktop leaves the one in front out, since a person put it there. It is
+// empty until the step works in an application, when a look captures the
+// whole screen.
 func (r *run) lookApps() []string {
 	if len(r.workApps) == 0 {
 		return nil
@@ -78,6 +80,9 @@ func (r *run) lookApps() []string {
 	apps := slices.Clone(r.workApps)
 	if r.workApp != "" && !hasApp(apps, r.workApp) {
 		apps = append(apps, r.workApp)
+	}
+	if r.lease == nil {
+		return apps
 	}
 	if front := r.driver.FocusedWindow(); front.Known() && front.App != "" && !r.offLimits(front) && !hasApp(apps, front.App) {
 		apps = append(apps, front.App)

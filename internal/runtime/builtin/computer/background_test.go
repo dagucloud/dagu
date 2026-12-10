@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -482,4 +483,98 @@ func TestStepLetsTheDesktopGoWhileItWaitsForAnApp(t *testing.T) {
 		r.releaseDesktop()
 		r.app.release()
 	})
+}
+
+// actsIn is a desktop where app's form is open behind a person's notes,
+// as inBackground has it, and app is the one the run's step before this
+// one worked in, so an act works in it from its first look.
+func actsIn(t *testing.T, app string) (*testRun, *fakeElements) {
+	t.Helper()
+	run, form := inBackground(t, app)
+	writeWorkApp(run.desktopLock, "run-1", app)
+	return run, form
+}
+
+// An act whose model presses an element by its id runs while a person
+// keeps using the desktop: it looks at its app's window alone, has the
+// element perform its pattern there, waits for nobody, brings no window
+// forward, and records the element under its own app, not the one in
+// front of it.
+func TestModelActRunsBesideAPerson(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run, form := actsIn(t, "expense")
+		run.backend.personKeepsUsing(1000)
+		session := &scriptedSession{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+			done("Saved"),
+		}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "100ms", "do": [{"act": "Save the invoice"}]}`, nil)
+		require.NoError(t, execution.err)
+		progress := execution.exec.GetAgentSession()
+		assert.Equal(t, []string{"act:completed"}, eventNames(progress))
+		assert.Empty(t, waitReasons(progress), "the act waits for no person and no other step")
+		assert.Equal(t, []string{"invoke saveButton"}, run.backend.inputs())
+		assert.Empty(t, run.backend.raisedWindows(), "no window is brought forward")
+		assert.Zero(t, run.elements.reads, "the window in front is never read")
+		assert.Positive(t, form.reads)
+		assert.Contains(t, lifecycleMessages(progress), "Capturing only the windows of expense")
+		recorded := lookupRecording(t, run, "Save the invoice")
+		require.Len(t, recorded.Turns, 1)
+		require.NotNil(t, recorded.Turns[0].Actions[0].Element)
+		assert.Equal(t, "expense", recorded.Turns[0].Actions[0].Element.App)
+	})
+}
+
+// An act takes the desktop for the first action its window cannot take
+// where it is: a click at a position on the screen, or an element whose
+// pattern brings its window forward. It waits for a person to pause, and
+// brings the window the model saw to the front before the action.
+func TestModelActTakesTheDesktopForInput(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		action  computeruse.Action
+		prepare func(form *fakeElements)
+		want    string
+	}{
+		{
+			name:   "a click at a position",
+			action: clickAt(30, 40),
+			want:   "left down #1",
+		},
+		{
+			name:    "a pattern that brings its window forward",
+			action:  computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"},
+			prepare: func(form *fakeElements) { form.bringsForward("saveButton") },
+			want:    "invoke saveButton",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run, form := actsIn(t, "expense")
+				if tc.prepare != nil {
+					tc.prepare(form)
+				}
+				// The window in front is read once the act holds the desktop,
+				// and shows the form then.
+				run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+				run.backend.personUses()
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(tc.action), done("Saved")}}}
+				execution := run.execute(`{"cache": false, "idle": "100ms", "do": [{"act": "Save the invoice"}]}`, nil)
+				require.NoError(t, execution.err)
+				progress := execution.exec.GetAgentSession()
+				assert.Contains(t, waitReasons(progress), waitReasonPerson, "the act makes way for the person before its input")
+				raised := run.backend.raisedWindows()
+				require.NotEmpty(t, raised)
+				assert.Equal(t, "expense", raised[0].App)
+				assert.Contains(t, strings.Join(run.backend.inputs(), "\n"), tc.want)
+			})
+		})
+	}
 }
