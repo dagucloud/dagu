@@ -21,7 +21,7 @@ type isolation struct{ home string }
 
 // isolate fails: the restricted user exists on Linux only.
 func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
-	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets untrusted.uid", req.StepName, errNeedsLinux)
+	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets sandbox.mode: user", req.StepName, errNeedsLinux)
 }
 
 func (*isolation) end(context.Context) error { return nil }

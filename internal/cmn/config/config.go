@@ -24,7 +24,7 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
-	Untrusted       UntrustedConfig
+	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
 	Server          Server
 	EventStore      EventStoreConfig

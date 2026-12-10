@@ -35,7 +35,7 @@ func TestOpenStepFileInChildRun(t *testing.T) {
 	}
 
 	parent := runtime.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
 	require.NoError(t, err)
 	childOf := func(dag *ir.DAG) context.Context {
 		ctx := untrusted.ForChildRun(untrusted.WithStep(parent, step), parentDir)
