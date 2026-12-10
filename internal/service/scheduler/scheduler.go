@@ -557,7 +557,7 @@ func newScheduler(
 		IsQueued:        isQueued,
 		GetLatestStatus: allHistory.ReadLatestStatus,
 		RecentRuns: func(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunStatus, error) {
-			return dagRunRepository.RecentStatuses(ctx, dag.Name, restartRecentRuns)
+			return dagRunRepository.RecentStatuses(ctx, dag.Name, ir.RestartRecentRuns)
 		},
 		IsStopRequested: func(ctx context.Context, dag *ir.DAG, runID string) (bool, error) {
 			return IsStopRequested(ctx, dagRunRepository, dag, runID)

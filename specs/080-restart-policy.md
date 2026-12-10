@@ -94,6 +94,8 @@ runs do not bound its history:
 - a `hist_retention_runs` in its file or in the base configuration applies
 - the `dag_runs.retention_days` of the server extends a `hist_retention_days` in its file, and
   does not apply otherwise
+- the scheduler's removal of the runs past `dag_runs.retention_days` keeps its 10 newest runs,
+  which its next run follows
 
 A service DAG left without a retention keeps its latest 100 runs, where other
 DAGs keep 30 days of runs.

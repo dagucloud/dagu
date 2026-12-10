@@ -338,7 +338,7 @@ func (dr DataRoot) removeOldBefore(ctx context.Context, keepTime persis.TimeInUT
 	}
 
 	var removedRunIDs []string
-	_, err := dr.removeExpired(ctx, keepTime.Time, dryRun, persis.DAGRunRemovalHooks{
+	_, err := dr.removeExpired(ctx, keepTime.Time, 0, dryRun, persis.DAGRunRemovalHooks{
 		Removed: func(_ context.Context, removal persis.DAGRunRemoval) error {
 			removedRunIDs = append(removedRunIDs, removal.DAGRun.ID)
 			return nil

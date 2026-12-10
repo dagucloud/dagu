@@ -424,7 +424,7 @@ func (r *DAGRunRepository) SweepExpiredDAGRuns(ctx context.Context, definitions 
 		if dag == nil || dag.Name == "" {
 			continue
 		}
-		retention := NewDAGRunRetention(dag.HistRetentionDays, dag.HistRetentionRuns, r.retentionDays)
+		retention := NewDAGRunRetention(dag, r.retentionDays)
 		if known, ok := defined[dag.Name]; ok {
 			retention = retention.Merge(known)
 		}

@@ -38,7 +38,7 @@ func (store *Store) RemoveExpiredDAGRuns(ctx context.Context, req persis.DAGRunE
 	if req.OlderThan.IsZero() {
 		return persis.DAGRunExpiryResult{}, nil
 	}
-	return store.dataRoot(req.Name).removeExpired(ctx, req.OlderThan.Time, req.DryRun, req.Hooks)
+	return store.dataRoot(req.Name).removeExpired(ctx, req.OlderThan.Time, 0, req.DryRun, req.Hooks)
 }
 
 // SweepExpiredDAGRuns implements persis.DAGRunStore.
@@ -86,7 +86,7 @@ func (store *Store) SweepExpiredDAGRuns(ctx context.Context, req persis.DAGRunSw
 			continue
 		}
 
-		removed, err := root.removeExpired(ctx, now.AddDate(0, 0, -retention.Days), false, req.Hooks)
+		removed, err := root.removeExpired(ctx, now.AddDate(0, 0, -retention.Days), retention.KeepNewest, false, req.Hooks)
 		result.Removed += removed.Removed
 		result.Skipped += removed.Skipped
 		result.Failed += removed.Failed
@@ -142,8 +142,11 @@ func (dr DataRoot) recordedRetention(ctx context.Context, serverDays int) (persi
 			if err := json.Unmarshal(data, &recorded); err != nil {
 				continue
 			}
-			days, runs := ir.HistRetention(recorded.HistRetentionDays, recorded.HistRetentionRuns, recorded.RestartPolicy.Enabled())
-			return persis.NewDAGRunRetention(days, runs, serverDays), true
+			return persis.NewDAGRunRetention(&ir.DAG{
+				HistRetentionDays: recorded.HistRetentionDays,
+				HistRetentionRuns: recorded.HistRetentionRuns,
+				RestartPolicy:     recorded.RestartPolicy,
+			}, serverDays), true
 		}
 	}
 	return persis.DAGRunRetention{}, false
@@ -191,10 +194,11 @@ func (dr DataRoot) daysBefore(ctx context.Context, cutoff time.Time) ([]string, 
 }
 
 // removeExpired removes the finished runs created and last updated before
-// cutoff, oldest first, and tells hooks of each. A run it cannot judge or
-// remove is counted and passed over; the error then reports the first cause.
-func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, dryRun bool, hooks persis.DAGRunRemovalHooks) (persis.DAGRunExpiryResult, error) {
-	e := &expiry{root: dr, cutoff: cutoff.UTC(), dryRun: dryRun, hooks: hooks, hold: removalLockHold}
+// cutoff, oldest first, except the keepNewest newest runs, and tells hooks of
+// each. A run it cannot judge or remove is counted and passed over; the error
+// then reports the first cause.
+func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, keepNewest int, dryRun bool, hooks persis.DAGRunRemovalHooks) (persis.DAGRunExpiryResult, error) {
+	e := &expiry{root: dr, cutoff: cutoff.UTC(), keepNewest: keepNewest, dryRun: dryRun, hooks: hooks, hold: removalLockHold}
 	err := e.run(ctx)
 	e.unlock(ctx)
 	if e.result.Failed > 0 {
@@ -211,10 +215,14 @@ func (dr DataRoot) removeExpired(ctx context.Context, cutoff time.Time, dryRun b
 type expiry struct {
 	root   DataRoot
 	cutoff time.Time
-	dryRun bool
-	hooks  persis.DAGRunRemovalHooks
+	// keepNewest is how many of the newest runs are kept whatever their age.
+	keepNewest int
+	dryRun     bool
+	hooks      persis.DAGRunRemovalHooks
 	// hold is how long the lock is kept before the waiters are let in.
 	hold time.Duration
+	// kept names the directories of the newest runs that are kept.
+	kept map[string]struct{}
 
 	result   persis.DAGRunExpiryResult
 	firstErr error
@@ -226,13 +234,34 @@ type expiry struct {
 
 func (e *expiry) run(ctx context.Context) error {
 	days, err := e.root.daysBefore(ctx, e.cutoff)
-	if err != nil {
+	if err != nil || len(days) == 0 {
+		return err
+	}
+	if err := e.findKept(ctx); err != nil {
 		return err
 	}
 	for _, day := range days {
 		if err := e.removeDay(ctx, day); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// findKept lists the newest runs to keep. A run created meanwhile has no
+// status older than the cutoff and is not removed either, so the newest runs
+// of the history stay in place.
+func (e *expiry) findKept(ctx context.Context) error {
+	if e.keepNewest <= 0 {
+		return nil
+	}
+	newest, err := e.root.listRecentDAGRuns(ctx, e.keepNewest)
+	if err != nil {
+		return fmt.Errorf("failed to list the newest runs: %w", err)
+	}
+	e.kept = make(map[string]struct{}, len(newest))
+	for _, run := range newest {
+		e.kept[filepath.Base(run.baseDir)] = struct{}{}
 	}
 	return nil
 }
@@ -246,6 +275,9 @@ func (e *expiry) removeDay(ctx context.Context, dayPath string) error {
 	}
 	removed := false
 	for _, name := range names {
+		if _, ok := e.kept[name]; ok {
+			continue
+		}
 		run, err := newDAGRun(filepath.Join(dayPath, name), e.root.artifactDir, e.root.paths)
 		if err != nil || !run.timestamp.Before(e.cutoff) {
 			continue

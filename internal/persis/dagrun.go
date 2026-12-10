@@ -147,22 +147,36 @@ type DAGRunRetention struct {
 	// KeepRuns marks a history that keeps a number of runs, which no
 	// removal by age touches.
 	KeepRuns bool
+	// KeepNewest is how many of the newest runs a removal by age leaves,
+	// whatever their age.
+	KeepNewest int
 }
 
-// NewDAGRunRetention returns the retention of a DAG that keeps its runs for
-// days, or keeps runs of them, on a server that keeps runs for serverDays.
-// The server's days never shorten the DAG's.
-func NewDAGRunRetention(days, runs, serverDays int) DAGRunRetention {
+// NewDAGRunRetention returns the retention of the runs of dag on a server
+// that keeps runs for serverDays. The server's days never shorten the DAG's.
+// A DAG with a restart policy keeps its ir.RestartRecentRuns newest runs: its
+// next run follows them, and they record whether an operator stopped it.
+func NewDAGRunRetention(dag *ir.DAG, serverDays int) DAGRunRetention {
+	service := dag.RestartPolicy.Enabled()
+	days, runs := ir.HistRetention(dag.HistRetentionDays, dag.HistRetentionRuns, service)
 	if runs > 0 {
 		return DAGRunRetention{KeepRuns: true}
 	}
-	return DAGRunRetention{Days: max(days, serverDays)}
+	retention := DAGRunRetention{Days: max(days, serverDays)}
+	if service {
+		retention.KeepNewest = ir.RestartRecentRuns
+	}
+	return retention
 }
 
 // Merge returns the retention of a history that two DAGs share: the longer
 // of the two, and a number of runs when either keeps one.
 func (r DAGRunRetention) Merge(other DAGRunRetention) DAGRunRetention {
-	return DAGRunRetention{Days: max(r.Days, other.Days), KeepRuns: r.KeepRuns || other.KeepRuns}
+	return DAGRunRetention{
+		Days:       max(r.Days, other.Days),
+		KeepRuns:   r.KeepRuns || other.KeepRuns,
+		KeepNewest: max(r.KeepNewest, other.KeepNewest),
+	}
 }
 
 // DAGRunRemoval is a top-level run that a removal by age found expired.

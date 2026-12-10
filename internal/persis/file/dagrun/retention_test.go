@@ -160,6 +160,32 @@ func TestSweepAppliesDefinitions(t *testing.T) {
 	require.Equal(t, []string{"dotted-1"}, f.runIDs("dotted.name"))
 }
 
+// The next run of a service DAG follows its newest runs, and an operator's
+// stop is recorded only there. A sweep that removed them would start a
+// stopped service again, so it keeps them, defined or recorded, at any age.
+func TestSweepKeepsNewestRunsOfServiceDAG(t *testing.T) {
+	t.Parallel()
+	f := newRetentionFixture(t)
+	defined := &ir.DAG{Name: "defined", RestartPolicy: ir.RestartPolicyUnlessStopped, HistRetentionDays: 7}
+	var newest []string
+	for i := range ir.RestartRecentRuns + 2 {
+		runID := fmt.Sprintf("run-%02d", i)
+		f.run(defined, runID, 100-i, ir.Aborted)
+		if i >= 2 {
+			newest = append(newest, runID)
+		}
+	}
+	recorded := &ir.DAG{Name: "recorded", RestartPolicy: ir.RestartPolicyUnlessStopped, HistRetentionDays: 7}
+	f.run(recorded, "stopped", 40, ir.Aborted)
+
+	result, err := f.repository(7).SweepExpiredDAGRuns(f.ctx, []*ir.DAG{defined})
+
+	require.NoError(t, err)
+	require.Equal(t, 2, result.Removed)
+	require.Equal(t, newest, f.runIDs("defined"))
+	require.Equal(t, []string{"stopped"}, f.runIDs("recorded"))
+}
+
 // An operator's removal is not held back by the server's retention.
 func TestRemoveOldIgnoresServerRetention(t *testing.T) {
 	t.Parallel()
@@ -206,7 +232,7 @@ func TestRemoveExpiredSkipsStatuslessRetry(t *testing.T) {
 	_, err := f.store.CreateAttempt(f.ctx, persis.DAGRunCreateAttemptRequest{DAG: dag, Timestamp: f.now, DAGRunID: "retried", Retry: true})
 	require.NoError(t, err)
 
-	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), false, persis.DAGRunRemovalHooks{})
+	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{})
 
 	require.NoError(t, err)
 	require.Zero(t, result)
@@ -230,7 +256,7 @@ func TestRemoveExpiredSkipsRootWithActiveSubRun(t *testing.T) {
 	require.NoError(t, err)
 	f.write(sub.(*Attempt), child, "sub", ir.Running, f.now.AddDate(0, 0, -40))
 
-	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), false, persis.DAGRunRemovalHooks{})
+	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{})
 
 	require.NoError(t, err)
 	require.Zero(t, result)
@@ -250,7 +276,7 @@ func TestRemoveExpiredContinuesPastUnreadableRun(t *testing.T) {
 	require.NoError(t, os.WriteFile(broken.file, []byte("{not a status\n"), 0600))
 	require.NoError(t, os.Chtimes(broken.file, updated, updated))
 
-	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), false, persis.DAGRunRemovalHooks{})
+	result, err := f.store.dataRoot(dag.Name).removeExpired(f.ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{})
 
 	require.Equal(t, 2, result.Removed)
 	require.Equal(t, 1, result.Failed+result.Skipped)
@@ -318,7 +344,7 @@ func TestRemoveExpiredStopsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
 
-	result, err := f.store.dataRoot(dag.Name).removeExpired(ctx, f.now.AddDate(0, 0, -30), false, persis.DAGRunRemovalHooks{
+	result, err := f.store.dataRoot(dag.Name).removeExpired(ctx, f.now.AddDate(0, 0, -30), 0, false, persis.DAGRunRemovalHooks{
 		Removed: func(context.Context, persis.DAGRunRemoval) error {
 			cancel()
 			return nil
