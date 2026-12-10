@@ -110,9 +110,12 @@ func listStatic(ctx context.Context, cred connection.StaticCredential, base http
 }
 
 // http1Only returns a copy of base, or of http.DefaultTransport when base
-// is nil, that speaks HTTP/1.1 alone. With verbose HTTP/2 logging on, Go's
-// HTTP/2 client logs each header value and the path and query of every
-// request, which would print the credential; HTTP/1.1 logs none.
+// is nil, that speaks HTTP/1.1 alone and closes each connection after its
+// response. With verbose HTTP/2 logging on, Go's HTTP/2 client logs each
+// header value and the path and query of every request, and its HTTP/1.1
+// client logs the bytes a server sends on an idle connection; either
+// could print an echoed credential before redaction. Without HTTP/2 and
+// without idle connections, the client logs none.
 func http1Only(base http.RoundTripper) (*http.Transport, error) {
 	if base == nil {
 		base = http.DefaultTransport
@@ -124,6 +127,7 @@ func http1Only(base http.RoundTripper) (*http.Transport, error) {
 	t = t.Clone()
 	t.Protocols = new(http.Protocols)
 	t.Protocols.SetHTTP1(true)
+	t.DisableKeepAlives = true
 	// A TLS config that offers h2 itself would still agree on HTTP/2.
 	if t.TLSClientConfig != nil {
 		t.TLSClientConfig = t.TLSClientConfig.Clone()

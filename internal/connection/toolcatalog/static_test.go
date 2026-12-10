@@ -42,6 +42,9 @@ type staticServer struct {
 type staticRequest struct {
 	uri, authorization, apiKey string
 	protoMajor                 int
+	// close is set when the client asked to close the connection after
+	// the response.
+	close bool
 }
 
 func newStaticServer(t *testing.T, tools ...*sdk.Tool) *staticServer {
@@ -51,7 +54,7 @@ func newStaticServer(t *testing.T, tools ...*sdk.Tool) *staticServer {
 	s := &staticServer{mcpServer: newMCPServer(t, serverOptions{tools: tools, http2: true})}
 	s.mux.HandleFunc(staticPath, func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.requests = append(s.requests, staticRequest{uri: r.URL.RequestURI(), authorization: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key"), protoMajor: r.ProtoMajor})
+		s.requests = append(s.requests, staticRequest{uri: r.URL.RequestURI(), authorization: r.Header.Get("Authorization"), apiKey: r.Header.Get("X-Api-Key"), protoMajor: r.ProtoMajor, close: r.Close})
 		status := s.status
 		s.mu.Unlock()
 		if status != 0 {
@@ -89,7 +92,8 @@ func assertNoSecret(t *testing.T, text string) {
 }
 
 // The listing sends the token and headers to the resource itself, with
-// its query, over HTTP/1.1, and removes the values and the resource past
+// its query, over HTTP/1.1 on a connection closed after each response, and
+// removes the values and the resource past
 // its host from the tools, also where a schema echoes a value as a JSON
 // number, boolean, or null.
 func TestStaticListerLists(t *testing.T) {
@@ -126,6 +130,7 @@ func TestStaticListerLists(t *testing.T) {
 		assert.Equal(t, "Bearer "+staticToken, r.authorization)
 		assert.Equal(t, staticKey, r.apiKey)
 		assert.Equal(t, 1, r.protoMajor)
+		assert.True(t, r.close, "no connection is left idle")
 	}
 	assert.Empty(t, srv.authorizations(), "no request reached another path")
 }
