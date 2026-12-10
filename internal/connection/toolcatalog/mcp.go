@@ -62,13 +62,8 @@ func NewMCPLister(source broker.Source, base http.RoundTripper) *MCPLister {
 // ListTools lists the tools of endpoint. A 401 to the token reports it to
 // the source once and retries with the token the source returns. A refusal
 // fails with a *RejectedError. A listing of more than 1,000 tools or pages,
-// or with a tool over 64 KiB, fails. A static mcp connection lists with
-// its stored values instead, as StaticLister does, when the source is also
-// a StaticSource, and fails otherwise.
+// or with a tool over 64 KiB, fails.
 func (l *MCPLister) ListTools(ctx context.Context, conn *connection.Connection, endpoint string) ([]connection.Tool, error) {
-	if conn.Grant == connection.GrantStatic {
-		return l.listStatic(ctx, conn)
-	}
 	bearer := mcpclient.NewBearer(l.source, conn, l.base, nil)
 	if _, err := bearer.Token(ctx); err != nil {
 		return nil, err
@@ -88,16 +83,7 @@ func (l *MCPLister) ListTools(ctx context.Context, conn *connection.Connection, 
 		return nil, bearer.Explain(err)
 	}
 	defer func() { _ = session.Close() }()
-	tools, err := listSession(ctx, session, nil)
-	if err != nil {
-		return nil, bearer.Explain(err)
-	}
-	return tools, nil
-}
 
-// listSession lists every tool of session, passing each through clean
-// when it is set.
-func listSession(ctx context.Context, session *sdk.ClientSession, clean func(*connection.Tool)) ([]connection.Tool, error) {
 	var tools []connection.Tool
 	params := &sdk.ListToolsParams{}
 	for page := 1; ; page++ {
@@ -106,13 +92,13 @@ func listSession(ctx context.Context, session *sdk.ClientSession, clean func(*co
 		}
 		res, err := session.ListTools(ctx, params)
 		if err != nil {
-			return nil, err
+			return nil, bearer.Explain(err)
 		}
 		if len(tools)+len(res.Tools) > maxTools {
 			return nil, fmt.Errorf("the server lists more than %d tools", maxTools)
 		}
 		for _, tool := range res.Tools {
-			t, err := catalogTool(tool, clean)
+			t, err := catalogTool(tool)
 			if err != nil {
 				return nil, err
 			}
@@ -125,20 +111,16 @@ func listSession(ctx context.Context, session *sdk.ClientSession, clean func(*co
 	}
 }
 
-func catalogTool(tool *sdk.Tool, clean func(*connection.Tool)) (connection.Tool, error) {
-	t := connection.Tool{Name: tool.Name, Description: tool.Description}
+func catalogTool(tool *sdk.Tool) (connection.Tool, error) {
 	schema, err := json.Marshal(tool.InputSchema)
 	if err != nil {
 		return connection.Tool{}, fmt.Errorf("tool %q: input schema: %w", tool.Name, err)
 	}
-	t.InputSchema = schema
+	t := connection.Tool{Name: tool.Name, Description: tool.Description, InputSchema: schema}
 	if tool.Annotations != nil {
 		if t.Annotations, err = json.Marshal(tool.Annotations); err != nil {
 			return connection.Tool{}, fmt.Errorf("tool %q: annotations: %w", tool.Name, err)
 		}
-	}
-	if clean != nil {
-		clean(&t)
 	}
 	if len(t.Description)+len(t.InputSchema)+len(t.Annotations) > maxToolBytes {
 		return connection.Tool{}, fmt.Errorf("tool %q is larger than %d KiB", tool.Name, maxToolBytes>>10)

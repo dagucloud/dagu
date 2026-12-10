@@ -496,8 +496,9 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 	return newConnectionsFixtureWith(t, nil, opts...)
 }
 
-// newConnectionsFixtureWith returns a fixture whose MCP listings go
-// through transport, or http.DefaultTransport when it is nil.
+// newConnectionsFixtureWith returns a fixture whose MCP listings and
+// static probes go through transport, or http.DefaultTransport when it is
+// nil.
 func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	dataDir := t.TempDir()
@@ -531,7 +532,6 @@ func newConnectionsFixtureWith(t *testing.T, transport http.RoundTripper, opts .
 		Locks:     stores.ConnectionLocks(),
 		Encryptor: enc,
 		Tokens:    f.tokens,
-		Catalog:   catalog,
 		Transport: transport,
 		Providers: map[connection.Provider]connect.Provider{
 			connection.ProviderGoogle: f.provider,

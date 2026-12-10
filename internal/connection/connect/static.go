@@ -13,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient"
 )
 
 // StaticUpdate is a change of a static mcp connection. A zero field keeps
@@ -27,13 +27,13 @@ type StaticUpdate struct {
 }
 
 // ErrStatusNotSaved reports that a static connection's credential was
-// saved, but the status that its listing earned was not. The stored status
-// is then pending, with unlistedReason, or the listing's error.
+// saved, but the status that its probe earned was not. The stored status
+// is then pending, with unprobedReason, or the probe's failure.
 var ErrStatusNotSaved = errors.New("the credential was saved, but its status was not")
 
-// unlistedReason is the status reason of a static connection whose stored
-// credential has not listed the tools yet.
-const unlistedReason = "the tools were not listed with this credential yet"
+// unprobedReason is the status reason of a static connection whose stored
+// credential no probe has tried yet.
+const unprobedReason = "the server was not probed with this credential yet"
 
 // staticState is the part of a static connection's token state that a
 // credential write replaces.
@@ -45,7 +45,7 @@ type staticState struct {
 
 // UpdateStatic applies u to conn, a static mcp connection, and returns the
 // record as stored after the change and the record it replaced. It holds
-// the connection's lock throughout, so no listing sends a value that the
+// the connection's lock throughout, so no probe sends a value that the
 // change replaces. The values and the resource are written together,
 // encrypted in the token state, by one compare-and-swap that increases the
 // generation and sets pending. That write is the commit: the record then
@@ -54,11 +54,12 @@ type staticState struct {
 // left behind its credential is repaired by the next change, even one
 // that changes nothing else, and by a Test.
 //
-// After a write, it lists the tools with the credential it wrote, as Spec
-// 095 "Connection Status" states: a listing sets connected, and a failed
-// one leaves pending with the error. A failed status write leaves pending
-// with unlistedReason and returns the record with an error that wraps
-// ErrStatusNotSaved: the credential is saved.
+// After a write, it probes the server with the credential it wrote, as
+// Spec 095 "Connection Status" states: a probe that lists the tools sets
+// connected, and a failed one leaves pending with the failure in Dagu's
+// words. Nothing the server returns is kept. A failed status write leaves
+// pending with unprobedReason and returns the record with an error that
+// wraps ErrStatusNotSaved: the credential is saved.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the values or
 // the record would be invalid, or when u changes the resource of a
@@ -103,7 +104,7 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 		return nil, nil, err
 	}
 	if w.written {
-		if _, statusErr := e.listStatic(ctx, w.updated, lock, w.cred, w.generation, w.replaced); statusErr != nil {
+		if _, statusErr := e.probeStatic(ctx, w.updated, lock, w.cred, w.generation, w.replaced); statusErr != nil {
 			return w.updated, w.previous, statusErr
 		}
 	}
@@ -148,9 +149,9 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, l
 		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
 		st.StaticCredential = &next
 		st.Generation++
-		// Until its listing succeeds, no stored status vouches for the new
+		// Until its probe succeeds, no stored status vouches for the new
 		// credential, also when a later status write fails.
-		st.Status, st.StatusReason = connection.TokenStatusPending, unlistedReason
+		st.Status, st.StatusReason = connection.TokenStatusPending, unprobedReason
 		w.generation, w.replaced = st.Generation, replaced.Status
 		return nil
 	})
@@ -239,9 +240,9 @@ func (e *Engine) restoreStatic(ctx context.Context, conn *connection.Connection,
 	return nil
 }
 
-// testStatic lists the tools of conn, a static mcp connection, with its
-// stored values, holding the connection's lock so that no change replaces
-// them meanwhile, and settles its status as a Test does: a listing sets a
+// testStatic probes the MCP server of conn, a static mcp connection, with
+// its stored values, holding the connection's lock so that no change replaces
+// them meanwhile, and settles its status as a Test does: a probe sets a
 // pending connection connected. It first repairs a record that a stopped
 // change left behind its credential. A connection in needs_reconnect
 // sends nothing, since only a rotation clears that status, and one whose
@@ -276,41 +277,48 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 	}
 	conn = current
 	probe := connection.Probe{}
-	if err := errors.Join(e.listStatic(ctx, conn, lock, *cred, state.Generation, state.Status)); err != nil {
+	if err := errors.Join(e.probeStatic(ctx, conn, lock, *cred, state.Generation, state.Status)); err != nil {
 		probe.Error = err.Error()
 	}
 	return []connection.Probe{probe}, nil
 }
 
-// listStatic lists conn's tools with cred, the credential of generation,
-// saves the catalog, and settles conn's status, while lock is held. from
-// is the status before the change or Test that lists. It returns the
-// listing's error and, apart, the error of a status write that failed,
-// which wraps ErrStatusNotSaved. Neither holds a secret.
-func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, cred connection.StaticCredential, generation int64, from connection.TokenStatus) (listErr, statusErr error) {
-	if e.catalog == nil {
-		listErr = fmt.Errorf("%w: no tool catalog", ErrUnsupported)
-	} else {
-		callCtx, cancel := e.callContext(ctx)
-		lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(context.Context) error {
-			return lock.Held()
-		}}
-		_, listErr = e.catalog.Probe(callCtx, conn, "", lister)
-		cancel()
-	}
-	if err := e.settleStatic(ctx, conn, lock, generation, listErr, from); err != nil {
+// probeStatic probes conn's MCP server with cred, the credential of
+// generation, and settles conn's status, while lock is held. from is the
+// status before the change or Test that probes. It returns the probe's
+// failure, in Dagu's words alone, and apart the error of a status write
+// that failed, which wraps ErrStatusNotSaved.
+func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, cred connection.StaticCredential, generation int64, from connection.TokenStatus) (probeErr, statusErr error) {
+	callCtx, cancel := e.callContext(ctx)
+	probeErr = probeFailure(mcpclient.ProbeStatic(callCtx, cred, e.transport, lock.Held))
+	cancel()
+	if err := e.settleStatic(ctx, conn, lock, generation, probeErr, from); err != nil {
 		statusErr = fmt.Errorf("connection %q: %w: %w", conn.Name, ErrStatusNotSaved, err)
 	}
-	return listErr, statusErr
+	return probeErr, statusErr
 }
 
-// settleStatic sets conn's status after a listing with the credential of
-// generation, while lock is held: connected after a listing, reporting a
-// change from needs_reconnect, the status from held before; and the error
-// as the reason of a pending connection after a failure. A Test that fails
+// probeFailure returns err when it is a probe's failure, whose text holds
+// only Dagu's words, and a fixed failure for any other error, so that no
+// text from the server or the transport is stored or shown.
+func probeFailure(err error) error {
+	var probe *mcpclient.ProbeError
+	if err == nil || errors.As(err, &probe) {
+		return err
+	}
+	return errStaticProbe
+}
+
+// errStaticProbe is a probe that failed before it reached the server.
+var errStaticProbe = errors.New("the server could not be probed")
+
+// settleStatic sets conn's status after a probe with the credential of
+// generation, while lock is held: connected after a probe that listed the
+// tools, reporting a change from needs_reconnect, the status from held
+// before; and the probe's failure as the reason of a pending connection. A Test that fails
 // on a connected connection leaves its status. It returns the error of a
 // status write that failed.
-func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, generation int64, listErr error, from connection.TokenStatus) error {
+func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, generation int64, probeErr error, from connection.TokenStatus) error {
 	ctx, cancel := writeContext(ctx)
 	defer cancel()
 	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
@@ -321,13 +329,13 @@ func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, 
 			return errUnchanged
 		}
 		switch {
-		case listErr == nil:
+		case probeErr == nil:
 			if st.Status == connection.TokenStatusConnected && st.StatusReason == "" {
 				return errUnchanged
 			}
 			st.Status, st.StatusReason = connection.TokenStatusConnected, ""
 		case st.Status == connection.TokenStatusPending:
-			st.StatusReason = truncate(listErr.Error(), maxReasonBytes)
+			st.StatusReason = truncate(probeErr.Error(), maxReasonBytes)
 		default:
 			return errUnchanged
 		}
@@ -338,7 +346,7 @@ func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, 
 	case err != nil:
 		logger.Warn(ctx, "Failed to record the status of a static mcp connection", tag.Name(conn.Name), tag.Error(err))
 		return err
-	case listErr == nil:
+	case probeErr == nil:
 		e.reportConnected(ctx, conn, from)
 	}
 	return nil

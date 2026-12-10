@@ -20,7 +20,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 )
 
 const staticSecretPath = "/mcp/path-secret-0123"
@@ -92,18 +91,12 @@ func (m *staticMCP) setOnRequest(fn func()) {
 
 func (m *staticMCP) resource() string { return m.srv.URL + staticSecretPath + "?sig=query-secret" }
 
-// newStaticFixture returns a fixture whose engine lists static connections
-// on mcp, and a pending static connection to it, as a create stores it
-// before its credential.
+// newStaticFixture returns a fixture whose engine probes static
+// connections on mcp, and a pending static connection to it, as a create
+// stores it before its credential.
 func newStaticFixture(t *testing.T, mcp *staticMCP) (*fixture, *connection.Connection) {
 	t.Helper()
 	f := newFixture(t)
-	catalog, err := toolcatalog.New(toolcatalog.Config{
-		Store:  f.writes,
-		Locks:  f.stores.ConnectionCatalogLocks(),
-		Lister: toolcatalog.NewMCPLister(nil, nil),
-	})
-	require.NoError(t, err)
 	enc, err := f.stores.Encryptor()
 	require.NoError(t, err)
 	cfg := connect.Config{
@@ -111,7 +104,6 @@ func newStaticFixture(t *testing.T, mcp *staticMCP) (*fixture, *connection.Conne
 		Locks:          f.locks,
 		Encryptor:      enc,
 		OnStatusChange: f.changes.add,
-		Catalog:        catalog,
 		Transport:      mcp.srv.Client().Transport,
 	}
 	connect.SetClock(&cfg, f.clock.Now)
@@ -145,8 +137,8 @@ func keyValues(value string) *connection.StaticValues {
 	return &connection.StaticValues{Headers: map[string]string{"X-Api-Key": value}}
 }
 
-// The first write lists the tools, saves them, and connects the
-// connection, recording no event.
+// The first write probes the server, which connects the connection,
+// keeps no tool catalog, and records no event.
 func TestUpdateStaticCreate(t *testing.T) {
 	t.Parallel()
 	mcp := newStaticMCP(t)
@@ -160,14 +152,13 @@ func TestUpdateStaticCreate(t *testing.T) {
 	assert.Equal(t, &connection.StaticCredential{
 		Resource: mcp.resource(), Headers: map[string]string{"x-api-key": "key-1"}, UpdatedAt: f.clock.Now(),
 	}, st.StaticCredential)
-	catalog, err := f.store.Catalog(context.Background(), conn, "mcp")
-	require.NoError(t, err)
-	assert.Len(t, catalog.Tools, 1)
+	_, err = f.store.Catalog(context.Background(), conn, "mcp")
+	require.ErrorIs(t, err, connection.ErrCatalogNotFound)
 	assert.Empty(t, f.changes.list())
 }
 
-// A first listing that fails leaves the connection pending with the
-// server's error, without its secrets.
+// A first probe that fails leaves the connection pending with the failure
+// in Dagu's words, and nothing of the server's answer.
 func TestUpdateStaticCreateFails(t *testing.T) {
 	t.Parallel()
 	mcp := newStaticMCP(t)
@@ -178,8 +169,8 @@ func TestUpdateStaticCreateFails(t *testing.T) {
 	require.NoError(t, err)
 	st := f.stateOf(t, conn)
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
-	assert.Contains(t, st.StatusReason, "rejected the connection's credential")
-	for _, secret := range []string{"tok-1", "path-secret", "query-secret"} {
+	assert.Equal(t, "the server rejected the credential (HTTP 401)", st.StatusReason)
+	for _, secret := range []string{"tok-1", "path-secret", "query-secret", "refused"} {
 		assert.NotContains(t, st.StatusReason, secret)
 	}
 	assert.Empty(t, f.changes.list())
@@ -371,7 +362,7 @@ func TestUpdateStaticStatusWriteFails(t *testing.T) {
 	st := f.stateOf(t, conn)
 	assert.Equal(t, "key-2", st.StaticCredential.Headers["x-api-key"])
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
-	assert.Equal(t, "the tools were not listed with this credential yet", st.StatusReason)
+	assert.Equal(t, "the server was not probed with this credential yet", st.StatusReason)
 }
 
 // A change that stopped after its credential write, before its record

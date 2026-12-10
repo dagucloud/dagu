@@ -98,8 +98,8 @@ var (
 // has it. A model connection has no token: both methods fail for it with
 // connection.ErrModelConnection. Its key is handed out only by the
 // Broker's ModelKey, which is not part of Source. Likewise a static mcp
-// connection fails with connection.ErrStaticConnection, and its values are
-// handed out only by the Broker's StaticCredential.
+// connection fails with connection.ErrStaticConnection; only the connect
+// engine sends its values.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty

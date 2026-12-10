@@ -174,8 +174,6 @@ func TestMCPListerUnboundHost(t *testing.T) {
 type mcpServer struct {
 	srv *httptest.Server
 	mux *http.ServeMux
-	// mcp serves MCP at any path.
-	mcp http.Handler
 
 	mu           sync.Mutex
 	auth         []string
@@ -190,8 +188,6 @@ type serverOptions struct {
 	tools []*sdk.Tool
 	// endlessPages answers each tools/list with no tools and a next cursor.
 	endlessPages bool
-	// http2 lets the server speak HTTP/2 to a client that offers it.
-	http2 bool
 }
 
 func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
@@ -226,7 +222,6 @@ func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
 		server.AddTool(tool, handler)
 	}
 	mcp := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, nil)
-	m.mcp = mcp
 
 	m.mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		authorization := r.Header.Get("Authorization")
@@ -240,9 +235,7 @@ func newMCPServer(t *testing.T, opts serverOptions) *mcpServer {
 		}
 		mcp.ServeHTTP(w, r)
 	})
-	m.srv = httptest.NewUnstartedServer(m.mux)
-	m.srv.EnableHTTP2 = opts.http2
-	m.srv.StartTLS()
+	m.srv = httptest.NewTLSServer(m.mux)
 	t.Cleanup(m.srv.Close)
 	return m
 }
