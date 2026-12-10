@@ -807,7 +807,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.config.Server.StrictValidation {
 			// The limit of a skills body applies before the validator reads it.
 			r.Use(closedBodyLimitMiddleware(swagger, mountedAPIPath))
-			r.Use(strictValidatorMiddleware(swagger, mountedAPIPath))
+			r.Use(a.strictValidatorMiddleware(swagger, mountedAPIPath))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
 		if a.projectAPIs != nil {
@@ -1035,25 +1035,51 @@ func (a *API) loadOpenAPISpec(ctx context.Context) (*openapi3.T, error) {
 }
 
 // strictValidatorMiddleware is the strict request validation of
-// server.strict_validation. It leaves the routes of closedBodyMiddleware to
-// that middleware, which checks their bodies with errors that quote no
-// value: the stock validator's error can quote one, such as a number out
-// of range where a connection's key or token is expected.
-func strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath string) func(http.Handler) http.Handler {
-	validate := createValidatorMiddleware(swagger)
+// server.strict_validation, for every route. A connection's create or
+// change, whose body can hold a credential, gets an answer that names the
+// failed field and rule but no byte of the request; every other route gets
+// the stock validator's answer.
+func (a *API) strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath string) func(http.Handler) http.Handler {
+	stock := a.createValidatorMiddleware(swagger)
+	valueFree := oapimiddleware.OapiRequestValidatorWithOptions(swagger, &oapimiddleware.Options{
+		SilenceServersWarning: true,
+		Options: openapi3filter.Options{
+			AuthenticationFunc: func(context.Context, *openapi3filter.AuthenticationInput) error { return nil },
+		},
+		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimiddleware.ErrorHandlerOpts) {
+			http.Error(w, valueFreeValidationMessage(err), opts.StatusCode)
+		},
+	})
 	return func(next http.Handler) http.Handler {
-		validated := validate(next)
+		stockNext, valueFreeNext := stock(next), valueFree(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if _, closed := closedBodyLimit(r, mountedAPIPath); closed {
-				next.ServeHTTP(w, r)
+			if relative, ok := relativeAPIPath(r, mountedAPIPath); ok && isConnectionWrite(r.Method, relative) {
+				valueFreeNext.ServeHTTP(w, r)
 				return
 			}
-			validated.ServeHTTP(w, r)
+			stockNext.ServeHTTP(w, r)
 		})
 	}
 }
 
-func createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
+// valueFreeValidationMessage describes a failed request validation by the
+// field and the schema rule it broke, never by a value: the validator's own
+// text can quote one, such as a number out of range where a string is
+// expected.
+func valueFreeValidationMessage(err error) string {
+	var schemaErr *openapi3.SchemaError
+	if errors.As(err, &schemaErr) {
+		return fmt.Sprintf("request body has an error: field %q breaks the schema rule %q",
+			"/"+strings.Join(schemaErr.JSONPointer(), "/"), schemaErr.SchemaField)
+	}
+	var reqErr *openapi3filter.RequestError
+	if errors.As(err, &reqErr) && reqErr.Parameter != nil {
+		return fmt.Sprintf("parameter %q is invalid", reqErr.Parameter.Name)
+	}
+	return "the request does not match the schema of the operation"
+}
+
+func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
 	return oapimiddleware.OapiRequestValidatorWithOptions(
 		swagger, &oapimiddleware.Options{
 			SilenceServersWarning: true,

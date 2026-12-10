@@ -131,8 +131,10 @@ func TestClosedBodyMiddleware(t *testing.T) {
 
 // A connection write that sends a credential with the wrong JSON type, such
 // as a number out of range where a string is expected, is refused without
-// the value in the answer: by the body check of the connection routes, and
-// by the strict request validation, which leaves those routes to it.
+// the value in the answer, by the body check of the connection routes and
+// by the strict request validation. The strict validation still checks
+// every other route as before, so a skills write without a Content-Type is
+// refused.
 func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
 	t.Parallel()
 	base, err := loadBaseOpenAPISpec()
@@ -140,11 +142,21 @@ func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
 	swagger := *base
 	swagger.Servers = openapi3.Servers{&openapi3.Server{URL: "/api/v1"}}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	strict := (&API{}).strictValidatorMiddleware(&swagger, "/api/v1")(next)
+	send := func(handler http.Handler, method, path, contentType, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
 	const value = "123456789123456789"
 	number := value + "e400"
 	for name, handler := range map[string]http.Handler{
 		"ClosedBody": closedBodyMiddleware(&swagger, "/api/v1")(next),
-		"Strict":     strictValidatorMiddleware(&swagger, "/api/v1")(closedBodyMiddleware(&swagger, "/api/v1")(next)),
+		"Strict":     strict,
 	} {
 		for _, req := range []struct{ method, path, body string }{
 			{http.MethodPost, "/api/v1/connections", `{"name":"docs","grant":"static","resource":"https://docs.example.com/mcp","token":` + number + `}`},
@@ -153,12 +165,14 @@ func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
 			{http.MethodPost, "/api/v1/connections", `{"name":"main","provider":"model","preset":"anthropic","key":` + number + `}`},
 			{http.MethodPatch, "/api/v1/connections/main", `{"key":` + number + `}`},
 		} {
-			r := httptest.NewRequest(req.method, req.path, strings.NewReader(req.body))
-			r.Header.Set("Content-Type", "application/json")
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
+			w := send(handler, req.method, req.path, "application/json", req.body)
 			assert.Equal(t, http.StatusBadRequest, w.Code, "%s: %s", name, req.body)
 			assert.NotContains(t, w.Body.String(), value, "%s: %s", name, req.body)
 		}
 	}
+	w := send(strict, http.MethodPatch, "/api/v1/connections/docs", "application/json", `{"token":`+number+`}`)
+	assert.Contains(t, w.Body.String(), `field "/token"`, "the answer names the field")
+
+	w = send(strict, http.MethodPut, "/api/v1/skills/demo", "", `{"content":"x"}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "a skills write without a Content-Type is refused")
 }
