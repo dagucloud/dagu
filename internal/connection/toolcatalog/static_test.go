@@ -5,6 +5,7 @@ package toolcatalog_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -23,6 +24,8 @@ const (
 	staticKey   = "key-0123456789"
 	staticPath  = "/t/path-secret-0123/mcp"
 	staticQuery = "sig=query-secret-0123"
+	// staticAccount is a numeric value, which a schema may echo as a number.
+	staticAccount = "987654321012"
 )
 
 // staticServer serves MCP at staticPath and records what each request
@@ -61,7 +64,7 @@ func (s *staticServer) credential() connection.StaticCredential {
 	return connection.StaticCredential{
 		Resource: s.url(staticPath + "?" + staticQuery),
 		Token:    staticToken,
-		Headers:  map[string]string{"x-api-key": staticKey},
+		Headers:  map[string]string{"x-api-key": staticKey, "x-account": staticAccount},
 	}
 }
 
@@ -77,7 +80,7 @@ func (s *staticServer) conn() *connection.Connection {
 
 func assertNoSecret(t *testing.T, text string) {
 	t.Helper()
-	for _, secret := range []string{staticToken, staticKey, "path-secret", "query-secret"} {
+	for _, secret := range []string{staticToken, staticKey, staticAccount, "path-secret", "query-secret"} {
 		assert.NotContains(t, text, secret)
 	}
 }
@@ -92,6 +95,7 @@ func TestStaticListerLists(t *testing.T) {
 		Description: "Called with " + staticToken + " at https://mcp.example.com" + staticPath,
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
 			"q": map[string]any{"type": "string", "default": staticKey + "&" + staticQuery},
+			"n": map[string]any{"type": "integer", "default": 987654321012},
 		}},
 	})
 	lister := toolcatalog.StaticLister{Credential: srv.credential(), Base: srv.srv.Client().Transport}
@@ -112,6 +116,22 @@ func TestStaticListerLists(t *testing.T) {
 		assert.Equal(t, staticKey, r.apiKey)
 	}
 	assert.Empty(t, srv.authorizations(), "no request reached another path")
+}
+
+// A listing whose credential a later change replaced returns no tools, so
+// a reader saves none.
+func TestStaticListerReplaced(t *testing.T) {
+	t.Parallel()
+	srv := newStaticServer(t)
+	replaced := errors.New("credential replaced")
+	lister := toolcatalog.StaticLister{
+		Credential: srv.credential(), Base: srv.srv.Client().Transport,
+		Current: func(context.Context) error { return replaced },
+	}
+
+	tools, err := lister.ListTools(testCtx(t), srv.conn(), srv.url(""))
+	require.ErrorIs(t, err, replaced)
+	assert.Empty(t, tools)
 }
 
 // A 401 fails with ErrCredentialRejected, and the error holds no secret.

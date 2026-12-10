@@ -159,6 +159,7 @@ func TestStaticConnectionRefusals(t *testing.T) {
 		"HopByHopHeader":        {Resource: resource, Headers: &map[string]string{"Transfer-Encoding": testStaticKey}},
 		"NamesDifferByCase":     {Resource: resource, Headers: &map[string]string{"X-Key": testStaticKey, "x-key": testStaticKey}},
 		"ControlCharacter":      {Resource: resource, Headers: &map[string]string{"x-key": testStaticKey + "\x00"}},
+		"TrailingNewline":       {Resource: resource, Headers: &map[string]string{"x-key": testStaticKey + "\r\n"}},
 		"HTTP":                  {Resource: new("http://" + mcp.host() + testStaticPath), Headers: key},
 		"UserInformation":       {Resource: new("https://user:" + testStaticKey + "@" + mcp.host() + "/mcp"), Headers: key},
 		"Fragment":              {Resource: new(mcp.srv.URL + testStaticPath + "#frag"), Headers: key},
@@ -204,6 +205,12 @@ func TestUpdateStaticConnection(t *testing.T) {
 	assert.Equal(t, mcp.srv.URL+testStaticPath, f.storedState(t, "docs").StaticCredential.Resource)
 	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"evil.example.com"}})
 	requireStatus(t, http.StatusBadRequest, err)
+
+	// A blank token alone keeps the stored values, as a blank secret does.
+	kept, err := f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Token: new(" ")})
+	require.NoError(t, err)
+	assert.Len(t, valueOf(kept.Headers), 1)
+	assert.Equal(t, testStaticKey, f.storedState(t, "docs").StaticCredential.Headers["x-api-key"])
 
 	rotated, err := f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Token: new(testStaticToken)})
 	require.NoError(t, err)

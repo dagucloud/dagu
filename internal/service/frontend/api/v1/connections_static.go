@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"strings"
 
@@ -127,15 +128,17 @@ func rotates(token *string, headers *map[string]string) bool {
 	return strings.TrimSpace(valueOf(token)) != "" || headers != nil
 }
 
-// staticValues returns the values that a request gives. A blank token is
-// no token.
+// staticValues returns the values that a request gives, as given, so a
+// value with a control character at either end is refused rather than
+// trimmed. A blank token is no token.
 func staticValues(token *string, headers *map[string]string) connection.StaticValues {
-	values := connection.StaticValues{Token: strings.TrimSpace(valueOf(token))}
+	var values connection.StaticValues
+	if strings.TrimSpace(valueOf(token)) != "" {
+		values.Token = *token
+	}
 	if headers != nil {
 		values.Headers = make(map[string]string, len(*headers))
-		for name, value := range *headers {
-			values.Headers[name] = strings.TrimSpace(value)
-		}
+		maps.Copy(values.Headers, *headers)
 	}
 	return values
 }

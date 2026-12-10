@@ -76,26 +76,39 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 	if err := next.Validate(); err != nil {
 		return nil, nil, err
 	}
-	cred, generation, written, updated, previous, err := e.writeStatic(ctx, conn, next.Resource, u)
+	w, err := e.writeStatic(ctx, conn, u)
 	if err != nil {
 		return nil, nil, err
 	}
-	if written {
+	if w.written {
 		// The listing outlives a caller that goes away, so the status
 		// follows the credential.
-		_ = e.listStatic(context.WithoutCancel(ctx), updated, cred, generation, true)
+		_ = e.listStatic(context.WithoutCancel(ctx), w.updated, w.cred, w.generation, true)
 	}
-	return updated, previous, nil
+	return w.updated, w.previous, nil
 }
 
-// writeStatic writes the credential that u makes of conn's stored one and
-// the record's resource, origin, under the connection's lock. It returns
-// the credential written and its generation, with written false when u
-// leaves the credential as stored.
-func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, origin string, u StaticUpdate) (cred connection.StaticCredential, generation int64, written bool, updated, previous *connection.Connection, err error) {
+// staticWrite is the outcome of writeStatic.
+type staticWrite struct {
+	// cred is the credential that the write left stored, and generation
+	// its generation when written is set.
+	cred       connection.StaticCredential
+	generation int64
+	written    bool
+	// updated and previous are the record as stored after the write and
+	// the record it replaced.
+	updated, previous *connection.Connection
+}
+
+// writeStatic writes the credential that u makes of conn's stored one,
+// then sets the record's resource to that credential's origin, under the
+// connection's lock. Its written is false when u leaves the credential as
+// stored.
+func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (staticWrite, error) {
+	var w staticWrite
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
-		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return w, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	defer lock.Unlock()
 	// Once the credential is written, the record follows it even when the
@@ -111,30 +124,33 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, o
 		if err != nil {
 			return err
 		}
+		// The record follows the credential that this write leaves stored,
+		// not the caller's copy, which a concurrent change may have moved.
+		w.cred = next
 		if u.Values == nil && st.StaticCredential != nil && next.Resource == st.StaticCredential.Resource {
 			return errUnchanged
 		}
 		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
 		st.StaticCredential = &next
 		st.Generation++
-		cred, generation = next, st.Generation
+		w.generation = st.Generation
 		return nil
 	})
-	written = err == nil
+	w.written = err == nil
 	if errors.Is(err, errUnchanged) {
 		err = nil
 	}
 	if err != nil {
-		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	updated, previous, err = e.writeStaticRecord(ctx, conn, lock, origin)
+	w.updated, w.previous, err = e.writeStaticRecord(ctx, conn, lock, connection.ResourceOrigin(w.cred.Resource))
 	if err != nil {
-		if written {
+		if w.written {
 			err = errors.Join(err, e.restoreStatic(ctx, conn, lock, replaced))
 		}
-		return cred, 0, false, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	return cred, generation, written, updated, previous, nil
+	return w, nil
 }
 
 // nextStaticCredential returns the credential that u makes of stored.
@@ -241,7 +257,17 @@ func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cr
 	}
 	callCtx, cancel := e.callContext(ctx)
 	defer cancel()
-	_, listErr := e.catalog.Probe(callCtx, conn, "", toolcatalog.StaticLister{Credential: cred, Base: e.transport})
+	lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(ctx context.Context) error {
+		st, err := e.store.TokenState(ctx, conn)
+		switch {
+		case err != nil:
+			return fmt.Errorf("connection %q: %w", conn.Name, err)
+		case st.Generation != generation:
+			return fmt.Errorf("connection %q: its credential changed during the listing", conn.Name)
+		}
+		return nil
+	}}
+	_, listErr := e.catalog.Probe(callCtx, conn, "", lister)
 	e.settleStatic(ctx, conn, generation, listErr, rotation)
 	return listErr
 }

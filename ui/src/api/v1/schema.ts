@@ -11496,7 +11496,7 @@ export interface components {
             key?: string;
             /** @description static mcp only: a new URL of the MCP server. On a connection that holds a token or headers, a new URL needs token or headers in the same request. */
             resource?: string;
-            /** @description static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. Blank is no token. Rules as on create. */
+            /** @description static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create. */
             token?: string;
             /** @description static mcp only: with token, the whole new set of values; an empty object, without token, removes every value. Rules as on create. */
             headers?: {

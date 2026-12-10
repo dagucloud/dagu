@@ -27294,7 +27294,7 @@ components:
         token:
           type: string
           writeOnly: true
-          description: "static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. Blank is no token. Rules as on create."
+          description: "static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create."
         headers:
           type: object
           writeOnly: true

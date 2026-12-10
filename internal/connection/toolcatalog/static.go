@@ -39,13 +39,27 @@ type StaticLister struct {
 	Credential connection.StaticCredential
 	// Base sends the requests, or http.DefaultTransport when nil.
 	Base http.RoundTripper
+	// Current, when set, reports after the listing whether Credential is
+	// still the stored one. Its error fails the listing, so a reader that
+	// saves what the listing returns never saves the tools of a credential
+	// that a later change replaced.
+	Current func(context.Context) error
 }
 
 // ListTools lists the tools at the credential's resource; endpoint, which
 // shows only the resource's origin, is not dialed. A 401 fails with
-// ErrCredentialRejected, and nothing retries it.
+// ErrCredentialRejected, and nothing retries it. A Probe of the reader
+// holds the catalog's lock while it lists and saves, so Current runs
+// under that lock too.
 func (l StaticLister) ListTools(ctx context.Context, _ *connection.Connection, _ string) ([]connection.Tool, error) {
-	return listStatic(ctx, l.Credential, l.Base)
+	tools, err := listStatic(ctx, l.Credential, l.Base)
+	if err == nil && l.Current != nil {
+		err = l.Current(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return tools, nil
 }
 
 // listStatic lists with conn's stored values, which the source hands out
@@ -130,7 +144,7 @@ func (t *staticTransport) explain(err error) error {
 }
 
 // redactTool removes what redact replaces from every text of tool,
-// including each string and key of its schema and annotations.
+// including each string, number, and key of its schema and annotations.
 func redactTool(tool *connection.Tool, redact func(string) string) {
 	tool.Name = redact(tool.Name)
 	tool.Description = redact(tool.Description)
@@ -138,7 +152,7 @@ func redactTool(tool *connection.Tool, redact func(string) string) {
 	tool.Annotations = redactJSON(tool.Annotations, redact)
 }
 
-// redactJSON applies redact to each string and key of raw. A value is
+// redactJSON applies redact to each string, number, and key of raw. A value is
 // redacted decoded, so an escape in the JSON text cannot hide a secret.
 func redactJSON(raw json.RawMessage, redact func(string) string) json.RawMessage {
 	if len(raw) == 0 {
@@ -161,6 +175,13 @@ func redactValue(v any, redact func(string) string) any {
 	switch v := v.(type) {
 	case string:
 		return redact(v)
+	case json.Number:
+		// A numeric value can be a credential too; one that matches turns
+		// into the redacted text.
+		if redacted := redact(v.String()); redacted != v.String() {
+			return redacted
+		}
+		return v
 	case []any:
 		for i := range v {
 			v[i] = redactValue(v[i], redact)

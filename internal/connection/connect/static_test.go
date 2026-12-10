@@ -236,6 +236,32 @@ func TestUpdateStaticRotationFails(t *testing.T) {
 	assert.Empty(t, f.changes.list())
 }
 
+// The record takes the origin of the credential that a change leaves
+// stored, so a change that read the connection before another moved it
+// does not put the earlier host back.
+func TestUpdateStaticFollowsStoredResource(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mcp := newStaticMCP(t)
+	f, stale := newStaticFixture(t, mcp)
+	_, _, err := f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: mcp.resource(), Values: keyValues("key-1")})
+	require.NoError(t, err)
+
+	// A closed port on the loopback answers at once, without any network.
+	moved := "https://[::1]:1/mcp"
+	_, _, err = f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: moved, Values: keyValues("key-2")})
+	require.NoError(t, err)
+	updated, _, err := f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Values: keyValues("key-3")})
+	require.NoError(t, err)
+
+	st := f.stateOf(t, stale)
+	assert.Equal(t, moved, st.StaticCredential.Resource)
+	assert.Equal(t, "https://[::1]:1", updated.Resource)
+	got, err := f.store.Get(ctx, stale.Key())
+	require.NoError(t, err)
+	assert.Equal(t, st.StaticCredential.Origin(), got.Resource)
+}
+
 // A record write that fails puts back the credential it followed, so the
 // values and the resource stay in step.
 func TestUpdateStaticRestoresCredential(t *testing.T) {
