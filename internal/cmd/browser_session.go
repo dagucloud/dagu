@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -302,16 +303,24 @@ func startSessionWatchdog(ctx *Context, id string) error {
 	// The watchdog reads the same configuration as this command. It runs
 	// in the executable's directory, so a path given relative to the
 	// caller's directory has to be absolute before the child starts.
-	for _, name := range []string{configFlag.name, daguHomeFlag.name} {
-		value, _ := ctx.Command.Flags().GetString(name)
+	for _, flag := range []struct {
+		name    string
+		resolve func(string) (string, error)
+	}{
+		// The config loader reads --config as written but expands
+		// --dagu-home, so each keeps the meaning it has here.
+		{configFlag.name, filepath.Abs},
+		{daguHomeFlag.name, fileutil.ResolvePath},
+	} {
+		value, _ := ctx.Command.Flags().GetString(flag.name)
 		if value == "" {
 			continue
 		}
-		resolved, err := fileutil.ResolvePath(value)
+		resolved, err := flag.resolve(value)
 		if err != nil {
-			return fmt.Errorf("resolve --%s: %w", name, err)
+			return fmt.Errorf("resolve --%s: %w", flag.name, err)
 		}
-		args = append(args, "--"+name, resolved)
+		args = append(args, "--"+flag.name, resolved)
 	}
 	return startDetached(executable, args)
 }
