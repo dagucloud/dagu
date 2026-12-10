@@ -47,7 +47,7 @@ func TestNewReadsFiles(t *testing.T) {
 	subject, err := authz.Authenticate(req)
 	require.NoError(t, err)
 	require.Equal(t, alice, subject)
-	require.NoError(t, authz.Check(context.Background(), subject, ActionEventsRead, ServerResource()))
+	require.NoError(t, authz.Check(context.Background(), subject, ActionStreamRead, ServerResource()))
 	pdp.mu.Lock()
 	require.Equal(t, []string{"Bearer pdp-token"}, pdp.auth)
 	pdp.mu.Unlock()
