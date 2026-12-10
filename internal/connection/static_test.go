@@ -179,3 +179,26 @@ func TestStaticRedactor(t *testing.T) {
 	// on its own.
 	assert.Equal(t, "mcp_search flag t", redact("mcp_search flag t"))
 }
+
+// A part is redacted whichever hex case its escapes were stored with and
+// whichever case the server echoes them in.
+func TestStaticRedactorHexCase(t *testing.T) {
+	t.Parallel()
+	lower := connection.StaticCredential{Resource: "https://docs.example.com/t/seg%2bment/mcp?tenant%2bname=1&sig=val%2bue123"}
+	upper := connection.StaticCredential{Resource: "https://docs.example.com/t/seg%2Bment/mcp?tenant%2Bname=1&sig=val%2Bue123"}
+	for name, tt := range map[string]struct {
+		cred connection.StaticCredential
+		echo string
+	}{
+		"QueryNameStoredLower": {lower, "tenant%2Bname"},
+		"QueryNameStoredUpper": {upper, "tenant%2bname"},
+		"ValueStoredLower":     {lower, "val%2Bue123"},
+		"ValueStoredUpper":     {upper, "val%2bue123"},
+		"SegmentStoredLower":   {lower, "seg%2Bment"},
+		"SegmentStoredUpper":   {upper, "seg%2bment"},
+		"PathStoredLower":      {lower, "/t/seg%2Bment/mcp"},
+		"QueryStoredUpper":     {upper, "tenant%2bname=1&sig=val%2bue123"},
+	} {
+		assert.Equal(t, "id_[redacted]_x", tt.cred.Redactor()("id_"+tt.echo+"_x"), name)
+	}
+}

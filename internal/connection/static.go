@@ -111,8 +111,7 @@ func (c *StaticCredential) SetHeaders(h http.Header) {
 // shorter segment, name, or value is not a secret on its own; it is
 // replaced only within the whole path or query. Each secret is replaced
 // wherever it occurs, also inside a longer word, in every form a server can
-// echo it: as given, as sent on the wire, decoded and escaped for a URL,
-// and escaped in JSON.
+// echo it, as secretForms lists them.
 func (c *StaticCredential) Redactor() func(string) string {
 	var secrets []string
 	add := func(s string) {
@@ -121,18 +120,8 @@ func (c *StaticCredential) Redactor() func(string) string {
 		}
 	}
 	addForms := func(s string) {
-		forms := []string{s, wireForm(s), url.QueryEscape(s), url.PathEscape(s)}
-		if decoded, err := url.QueryUnescape(s); err == nil {
-			forms = append(forms, decoded)
-		}
-		if decoded, err := url.PathUnescape(s); err == nil {
-			forms = append(forms, decoded)
-		}
-		for _, form := range forms {
+		for _, form := range secretForms(s) {
 			add(form)
-			if quoted, err := json.Marshal(form); err == nil {
-				add(string(quoted[1 : len(quoted)-1]))
-			}
 		}
 	}
 	addPart := func(part string) {
@@ -178,6 +167,70 @@ func (c *StaticCredential) Redactor() func(string) string {
 // minSecretPart is the length from which a path segment, query name, or
 // query value of a static connection's resource is a secret on its own.
 const minSecretPart = 8
+
+// secretForms returns every form in which a server can echo the secret s,
+// whatever kind of value or URL part it is and however its percent escapes
+// were written: s as given and as sent on the wire; s decoded as a path and
+// as a query component; each of those escaped as a path and as a query
+// component; s as given and each of those escapes, with upper- and with
+// lower-case hex digits; and each of these escaped in JSON. Changing only
+// the case of s's own escapes covers a whole path or query, whose
+// separators a component escape would encode. An echo that mixes the cases
+// of its escapes, or escapes a character that needs none, is not one of
+// them.
+func secretForms(s string) []string {
+	texts := []string{s}
+	if decoded, err := url.PathUnescape(s); err == nil {
+		texts = append(texts, decoded)
+	}
+	if decoded, err := url.QueryUnescape(s); err == nil {
+		texts = append(texts, decoded)
+	}
+	forms := []string{wireForm(s), hexCase(s, true), hexCase(s, false)}
+	for _, text := range texts {
+		forms = append(forms, text)
+		for _, escaped := range []string{url.PathEscape(text), url.QueryEscape(text)} {
+			forms = append(forms, hexCase(escaped, true), hexCase(escaped, false))
+		}
+	}
+	all := make([]string, 0, 2*len(forms))
+	for _, form := range forms {
+		all = append(all, form)
+		if quoted, err := json.Marshal(form); err == nil {
+			all = append(all, string(quoted[1:len(quoted)-1]))
+		}
+	}
+	return all
+}
+
+// hexCase returns s with the hex digits of each percent escape in upper
+// case, or in lower case when upper is false.
+func hexCase(s string, upper bool) string {
+	b := []byte(s)
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '%' && isHex(b[i+1]) && isHex(b[i+2]) {
+			b[i+1], b[i+2] = setCase(b[i+1], upper), setCase(b[i+2], upper)
+			i += 2
+		}
+	}
+	return string(b)
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// setCase returns the ASCII letter c in upper case, or in lower case when
+// upper is false, and any other byte as it is.
+func setCase(c byte, upper bool) byte {
+	switch {
+	case upper && 'a' <= c && c <= 'z':
+		return c - ('a' - 'A')
+	case !upper && 'A' <= c && c <= 'Z':
+		return c + ('a' - 'A')
+	}
+	return c
+}
 
 // wireForm returns value as an HTTP/1.1 header carries it, without the
 // spaces and tabs around it.
