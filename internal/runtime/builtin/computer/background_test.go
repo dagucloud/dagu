@@ -553,6 +553,16 @@ func TestModelActTakesTheDesktopForInput(t *testing.T) {
 			prepare: func(form *fakeElements) { form.bringsForward("saveButton") },
 			want:    "invoke saveButton",
 		},
+		{
+			// The field still takes its value through the element, not keys.
+			name:   "a field whose value brings its window forward",
+			action: computeruse.Action{CallID: "s", Kind: computeruse.KindType, ElementID: "e1", Text: "1200"},
+			prepare: func(form *fakeElements) {
+				form.elements[2].Name = "金額"
+				form.bringsForward("amountBox")
+			},
+			want: "set amountBox=1200",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
