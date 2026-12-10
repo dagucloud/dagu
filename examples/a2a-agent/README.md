@@ -19,6 +19,7 @@ Run each instance in its own terminal (or subshell): the `export` lines of one m
 1. Local CA and a server certificate for `localhost` (disposable, never reuse):
 
    ```sh
+   mkdir -p $R/pki
    openssl req -x509 -newkey rsa:2048 -nodes -keyout $R/pki/ca.key -out $R/pki/ca.pem -days 2 -subj "/CN=Dagu example CA"
    openssl req -newkey rsa:2048 -nodes -keyout $R/pki/b.key -out $R/pki/b.csr -subj "/CN=localhost"
    printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\n' > $R/pki/ext.cnf
@@ -79,8 +80,20 @@ The catalog (AI Catalog v0.9) lists only agents the key may run and links each A
 step, repeat index and text. Either way a retried step resends the same message ID.
 The completed task has one artifact, `outputs`, with one `application/json` data part holding the declared DAG
 outputs; `a2a.get_task` exposes it as `${TASK.artifacts[0].parts[0].data.<name>}` (a text part would be `.text`).
-The same JSON-RPC calls can be made by hand (`SendMessage`, `GetTask`, `CancelTask` on
-`/a2a/agents/summarize` with `A2A-Version: 1.0`); the acceptance record shows them.
+The same JSON-RPC calls can be made by hand against `/a2a/agents/summarize` (`$U` below, with `-H "Authorization: Bearer $(cat $R/a2a.key)"`):
+
+```sh
+U=https://localhost:18443/a2a/agents/summarize
+rpc() { curl --cacert $R/pki/ca.pem -X POST $U -H "Authorization: Bearer $(cat $R/a2a.key)" \
+  -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' -d "$1"; }
+rpc '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"replay-1","role":"ROLE_USER","parts":[{"text":"a b c","mediaType":"text/plain"}]},"configuration":{"returnImmediately":true}}}'
+rpc '{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"<task id>"}}'
+rpc '{"jsonrpc":"2.0","id":3,"method":"CancelTask","params":{"id":"<task id>"}}'
+```
+
+Sending the first request twice returns the same task and starts one run. To cancel an active task, publish a
+slow DAG the same way (its own file in `a2a/`), for example `run: sleep 120`, send it, and cancel the returned
+task.
 
 ## Limitations
 
