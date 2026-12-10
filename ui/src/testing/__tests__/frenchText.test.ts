@@ -25,8 +25,41 @@ describe('findFrenchTextProblems', () => {
         YAML: 'YAML',
         'Starts at 12:30 on {day}': 'Démarre à 12:30 le {day}',
         'Open {path}': 'Ouvrir https://dagu.sh/{path}',
+        'Clear peer.insecure: true, then restart.':
+          'Retirez peer.insecure: true, puis redémarrez.',
+        'Use deploymentMode: distributed.':
+          'Utilisez deploymentMode: distributed, puis redémarrez.',
+        'Set env.DAGU_HOST: 0.0.0.0.': 'Définissez env.DAGU_HOST: 0.0.0.0.',
       })
     ).toEqual([]);
+  });
+
+  // A code setting keeps its colon only where the English shows it; the
+  // prose around it still needs the no-break space.
+  it('checks the prose around a code setting', () => {
+    expect(
+      problems({
+        'Set mode: fast: then restart.':
+          'Définissez mode: fast: puis redémarrez.',
+        'Clear peer.insecure: true. Note: restart.':
+          'Retirez peer.insecure: true. Remarque : redémarrez.',
+        'Set worker.maxActiveRuns: 1.': 'Définissez worker.maxActiveRuns: 10.',
+      })
+    ).toEqual([
+      't08: no no-break space before ":" in "Set mode: fast: then restart."',
+      't08: no no-break space before ":" in "Set mode: fast: then restart."',
+      't08: no no-break space before ":" in "Clear peer.insecure: true. Note: restart."',
+      't08: no no-break space before ":" in "Set worker.maxActiveRuns: 1."',
+    ]);
+  });
+
+  // A long key in capitals with no colon after it must not make the match
+  // backtrack for seconds.
+  it('checks a long key in capitals quickly', () => {
+    const english = `Read envDAGU_${'MAX_ACTIVE_RUNS_'.repeat(4)}X before restarting.`;
+    const start = performance.now();
+    expect(problems({ [english]: `Lisez ${english.slice(5)}` })).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(100);
   });
 
   // A call site joins these texts to other text, so they keep the spaces at

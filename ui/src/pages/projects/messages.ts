@@ -422,7 +422,7 @@ export const projectMessages = defineMessages({
   fr: {
     "Couldn't load the projects": 'Impossible de charger les projets',
     'Each project has its own DAGs, runs, settings, and access. Pages show its display name; links and the CLI use its name.':
-      'Chaque projet a ses propres DAG, exécutions, paramètres et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
+      'Chaque projet a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage\u00a0; les liens et la CLI utilisent son nom.',
     'New project': 'Nouveau projet',
     Project: 'Projet',
     'Change display name': 'Modifier le nom d’affichage',
@@ -431,7 +431,7 @@ export const projectMessages = defineMessages({
     'Finish delete': 'Terminer la suppression',
     Deleting: 'Suppression en cours',
     'Its DAG directory is gone, so it is not scheduled. Its runs, settings, and access stay until the directory returns or you delete the project.':
-      'Son répertoire de DAG a disparu, il n’est donc pas planifié. Ses exécutions, paramètres et accès restent jusqu’au retour du répertoire ou à la suppression du projet.',
+      'Son répertoire de DAG a disparu, il n’est donc pas planifié. Ses exécutions, réglages et accès restent jusqu’au retour du répertoire ou à la suppression du projet.',
     'A delete is running, or stopped after it began removing files. Delete the project again to finish it.':
       'Une suppression est en cours, ou s’est arrêtée après avoir commencé à retirer des fichiers. Supprimez à nouveau le projet pour la terminer.',
     'Workspaces made into projects: {projects}. Groups that need your attention: {groups}.':
@@ -451,7 +451,7 @@ export const projectMessages = defineMessages({
     'A project named "{name}" exists.':
       'Un projet nommé «\u00a0{name}\u00a0» existe déjà.',
     'A project has its own DAGs, runs, settings, and access. Pages show its display name.':
-      'Un projet a ses propres DAG, exécutions, paramètres et accès. Les pages affichent son nom d’affichage.',
+      'Un projet a ses propres DAG, exécutions, réglages et accès. Les pages affichent son nom d’affichage.',
     'Display name': 'Nom d’affichage',
     'Payments Team': 'Équipe Paiements',
     'Use at most {count} characters.': 'Utilisez au plus {count} caractères.',
@@ -470,7 +470,7 @@ export const projectMessages = defineMessages({
       'Laissez-le vide pour afficher le nom à la place.',
     'Delete project': 'Supprimer le projet',
     'Deleting {project} removes its DAG directory, its runs, logs, and settings, its role grants, and each API key left with no role. It cannot be undone.':
-      'Supprimer {project} retire son répertoire de DAG, ses exécutions, journaux et paramètres, ses attributions de rôles et chaque clé d’API qui n’a plus de rôle. Cette action est irréversible.',
+      'Supprimer {project} retire son répertoire de DAG, ses exécutions, journaux et réglages, ses attributions de rôles et chaque clé d’API qui n’a plus de rôle. Cette action est irréversible.',
     'Type {name} to confirm.': 'Saisissez {name} pour confirmer.',
     'Waiting for every server, scheduler, and coordinator to let go of the project. This can take up to a minute.':
       'Attente que chaque serveur, planificateur et coordinateur libère le projet. Cela peut prendre jusqu’à une minute.',
@@ -509,21 +509,21 @@ export const projectMessages = defineMessages({
     'Show all {count}': 'Tout afficher ({count})',
     'Restore project': 'Restaurer le projet',
     'Restoring {name} registers it again with the ID that its state directories record, so its runs, settings, and role grants come back. Its display name is its name until you change it.':
-      'Restaurer {name} l’enregistre à nouveau avec l’ID que ses répertoires d’état conservent, ce qui rétablit ses exécutions, ses paramètres et ses attributions de rôle. Son nom d’affichage est son nom tant que vous ne le modifiez pas.',
+      'Restaurer {name} l’enregistre à nouveau avec l’ID que ses répertoires d’état conservent, ce qui rétablit ses exécutions, ses réglages et ses attributions de rôle. Son nom d’affichage est son nom tant que vous ne le modifiez pas.',
     'Restoring...': 'Restauration…',
     'Delete state directories': 'Supprimer les répertoires d’état',
     'Deleting the state of {name} removes these directories with the runs, logs, and settings in them. It cannot be undone.':
-      'Supprimer l’état de {name} retire ces répertoires, avec les exécutions, journaux et paramètres qu’ils contiennent. Cette action est irréversible.',
+      'Supprimer l’état de {name} retire ces répertoires, avec les exécutions, journaux et réglages qu’ils contiennent. Cette action est irréversible.',
     'Delete state': 'Supprimer l’état',
     'Files that run in place: {count}':
       'Fichiers exécutés sur place\u00a0: {count}',
     'These DAG files lie outside the project’s DAG directory and run where they are. A DAG that sets no working_dir runs in the folder of its file, so moving one into the DAG directory changes where it runs.':
       'Ces fichiers DAG se trouvent hors du répertoire de DAG du projet et s’exécutent là où ils sont. Un DAG sans working_dir s’exécute dans le dossier de son fichier, donc le déplacer dans le répertoire de DAG change l’endroit où il s’exécute.',
-    'Path settings to check': 'Paramètres de chemin à vérifier',
+    'Path settings to check': 'Réglages de chemin à vérifier',
     'State of projects that are not registered':
       'État de projets non enregistrés',
     'These state directories hold the runs, logs, and settings of a project that the registry no longer has, as after it was restored from an older backup. A project of the same name cannot be created until you restore or delete them.':
-      'Ces répertoires d’état contiennent les exécutions, journaux et paramètres d’un projet que le registre n’a plus, par exemple après sa restauration depuis une sauvegarde plus ancienne. Un projet du même nom ne peut être créé qu’après les avoir restaurés ou supprimés.',
+      'Ces répertoires d’état contiennent les exécutions, journaux et réglages d’un projet que le registre n’a plus, par exemple après sa restauration depuis une sauvegarde plus ancienne. Un projet du même nom ne peut être créé qu’après les avoir restaurés ou supprimés.',
     'Restore {name}': 'Restaurer {name}',
     'Delete the state of {name}': 'Supprimer l’état de {name}',
   },
