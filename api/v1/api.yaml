@@ -26679,7 +26679,6 @@ components:
       type: string
       enum:
         - google
-        - microsoft
         - oauth2
         - mcp
         - model
@@ -26732,8 +26731,6 @@ components:
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26814,7 +26811,6 @@ components:
           description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
           enum:
             - google
-            - microsoft
             - oauth2
             - mcp
         clientFile:
@@ -26830,8 +26826,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26858,8 +26852,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:

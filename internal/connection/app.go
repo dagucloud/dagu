@@ -26,9 +26,6 @@ type App struct {
 	// Agent records the admin's attestation that the client is set up for
 	// use by an AI-powered agent.
 	Agent bool
-	// Tenant is set only for ProviderMicrosoft: "common", "organizations",
-	// or a tenant ID.
-	Tenant string
 	// Endpoints is set only for ProviderOAuth2 and ProviderMCP.
 	Endpoints *Endpoints
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
@@ -69,10 +66,9 @@ type Endpoints struct {
 type Provider string
 
 const (
-	ProviderGoogle    Provider = "google"
-	ProviderMicrosoft Provider = "microsoft"
-	ProviderOAuth2    Provider = "oauth2"
-	ProviderMCP       Provider = "mcp"
+	ProviderGoogle Provider = "google"
+	ProviderOAuth2 Provider = "oauth2"
+	ProviderMCP    Provider = "mcp"
 	// ProviderModel is a model API. Its connections hold their own key and
 	// have no app.
 	ProviderModel Provider = "model"
@@ -166,9 +162,6 @@ func (a *App) Validate() error {
 			return invalidf("callback URI %s: %v", a.CallbackURI, err)
 		}
 	}
-	if a.Tenant != "" && a.Provider != ProviderMicrosoft {
-		return invalidf("a tenant is set only for %s", ProviderMicrosoft)
-	}
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
 	}
@@ -225,7 +218,7 @@ func (a *App) TokenURL() string {
 }
 
 func validateProvider(p Provider) error {
-	if _, ok := providerTraits[p]; !ok {
+	if !p.Known() {
 		return invalidf("unknown provider %q", p)
 	}
 	return nil

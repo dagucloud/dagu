@@ -11221,7 +11221,6 @@ export interface components {
             callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
             pkce: boolean;
@@ -11272,7 +11271,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
             pkce?: boolean;
@@ -11286,7 +11284,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
@@ -33540,7 +33537,6 @@ export enum CreateSecretRequestProviderType {
 }
 export enum ConnectionProviderName {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp",
     model = "model"
@@ -33566,7 +33562,6 @@ export enum OAuthTokenAuth {
 }
 export enum CreateOAuthAppRequestProvider {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp"
 }

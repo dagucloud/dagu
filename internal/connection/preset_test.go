@@ -122,7 +122,7 @@ func TestLookupPreset(t *testing.T) {
 	again, _ := connection.LookupPreset(connection.ProviderGoogle, "people")
 	assert.Equal(t, scope+"directory.readonly", again.ReadScopes[0])
 
-	_, ok = connection.LookupPreset(connection.ProviderMicrosoft, "gmail")
+	_, ok = connection.LookupPreset(connection.ProviderOAuth2, "gmail")
 	assert.False(t, ok)
 }
 

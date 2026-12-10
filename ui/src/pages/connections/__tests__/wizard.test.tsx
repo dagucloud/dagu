@@ -161,7 +161,6 @@ function routes(apps: OAuthApp[], redirects = [CALLBACK, ...DESKTOP_ONLY]) {
           preset('drive', ['drive.googleapis.com', 'drivemcp.googleapis.com']),
         ],
       },
-      otherProvider(ConnectionProviderName.microsoft, false),
       otherProvider(ConnectionProviderName.mcp),
       otherProvider(ConnectionProviderName.oauth2),
     ],
@@ -204,9 +203,6 @@ async function throughAgents(user: ReturnType<typeof userEvent.setup>) {
     await screen.findByRole('button', { name: 'New connection' })
   );
   const dialog = await screen.findByRole('dialog');
-  expect(
-    within(dialog).getByRole('button', { name: /Microsoft 365/ })
-  ).toBeDisabled();
   await user.click(
     within(dialog).getByRole('button', { name: /Google Workspace/ })
   );
