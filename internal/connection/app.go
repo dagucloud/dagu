@@ -15,8 +15,7 @@ type App struct {
 	Provider Provider
 	Kind     AppKind
 	ClientID string
-	// ClientSecret is empty for a public client. For a service account it
-	// is the account's private key.
+	// ClientSecret is empty for a public client.
 	ClientSecret string
 	ClientType   ClientType
 	// CallbackURI is the localhost server callback, in full, that a web
@@ -105,10 +104,9 @@ const (
 type ClientType string
 
 const (
-	ClientTypeWeb            ClientType = "web"
-	ClientTypeDesktop        ClientType = "desktop"
-	ClientTypePublic         ClientType = "public"
-	ClientTypeServiceAccount ClientType = "service_account"
+	ClientTypeWeb     ClientType = "web"
+	ClientTypeDesktop ClientType = "desktop"
+	ClientTypePublic  ClientType = "public"
 )
 
 // AppStatus says whether the provider accepts a client.
@@ -146,10 +144,6 @@ func (a *App) Validate() error {
 	case ClientTypePublic:
 		if a.ClientSecret != "" {
 			return invalidf("a public client has no secret")
-		}
-	case ClientTypeServiceAccount:
-		if a.ClientSecret == "" {
-			return invalidf("a service account needs its key")
 		}
 	default:
 		return invalidf("unknown client type %q", a.ClientType)

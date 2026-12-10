@@ -687,10 +687,6 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantServiceAccount:
-		// A service account's token comes from a signed assertion, which
-		// the broker does not make yet.
-		return false
 	case connection.GrantAPIKey, connection.GrantNone:
 		// A model connection has no token.
 		return false

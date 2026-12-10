@@ -11202,7 +11202,7 @@ export interface components {
         /** @enum {string} */
         ConnectionProviderName: ConnectionProviderName;
         /**
-         * @description web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key.
+         * @description web for the server callback, desktop for loopback and paste, and public for a client without a secret.
          * @enum {string}
          */
         OAuthClientType: OAuthClientType;
@@ -33544,8 +33544,7 @@ export enum ConnectionProviderName {
 export enum OAuthClientType {
     web = "web",
     desktop = "desktop",
-    public = "public",
-    service_account = "service_account"
+    public = "public"
 }
 export enum OAuthAppKind {
     byo = "byo",
@@ -33573,7 +33572,6 @@ export enum ConnectionGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
     client_credentials = "client_credentials",
-    service_account = "service_account",
     api_key = "api_key",
     none = "none"
 }

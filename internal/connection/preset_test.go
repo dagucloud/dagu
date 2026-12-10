@@ -36,13 +36,12 @@ func TestRequestedScopes(t *testing.T) {
 		}
 		assert.Equal(t, append([]string{"openid", "email"}, serviceScopes...), conn.RequestedScopes())
 	})
-	// A service account's account is its subject, so it asks for no
-	// identity scope that domain-wide delegation would have to allow.
-	t.Run("ServiceAccount", func(t *testing.T) {
+	// A grant that signs in no user asks for no identity scope.
+	t.Run("ClientCredentials", func(t *testing.T) {
 		t.Parallel()
 		conn := &connection.Connection{
 			Provider: connection.ProviderGoogle,
-			Grant:    connection.GrantServiceAccount,
+			Grant:    connection.GrantClientCredentials,
 			Services: services,
 			Scopes:   []string{scope + "tasks"},
 		}

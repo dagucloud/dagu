@@ -61,7 +61,6 @@ type connectionRecord struct {
 	Grant            connection.Grant    `json:"grant"`
 	Services         []serviceRecord     `json:"services,omitempty"`
 	Scopes           []string            `json:"scopes,omitempty"`
-	Subject          string              `json:"subject,omitempty"`
 	BoundHosts       []string            `json:"bound_hosts,omitempty"`
 	Resource         string              `json:"resource,omitempty"`
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
@@ -247,7 +246,6 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		App:              conn.App,
 		Grant:            conn.Grant,
 		Scopes:           conn.Scopes,
-		Subject:          conn.Subject,
 		BoundHosts:       conn.BoundHosts,
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
@@ -277,7 +275,6 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		App:              rec.App,
 		Grant:            rec.Grant,
 		Scopes:           rec.Scopes,
-		Subject:          rec.Subject,
 		BoundHosts:       rec.BoundHosts,
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,

@@ -26685,12 +26685,11 @@ components:
 
     OAuthClientType:
       type: string
-      description: "web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key."
+      description: "web for the server callback, desktop for loopback and paste, and public for a client without a secret."
       enum:
         - web
         - desktop
         - public
-        - service_account
 
     OAuthApp:
       type: object
@@ -26931,7 +26930,6 @@ components:
             - authorization_code
             - device_code
             - client_credentials
-            - service_account
             - api_key
             - none
         preset:

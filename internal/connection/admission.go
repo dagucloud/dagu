@@ -121,8 +121,7 @@ func (c *Connection) admitURL(raw string) error {
 
 // needsAgent reports whether calling service as an MCP server through c
 // needs an app with Agent set: a preset with an MCP server, of a provider
-// that needs the agent flag, on a connection that signs in a user. A
-// service account needs no agent flag.
+// that needs the agent flag, on a connection that signs in a user.
 func (c *Connection) needsAgent(service string) bool {
 	if !c.Provider.needsAgentFlag() || !c.Grant.signsInUser() {
 		return false

@@ -83,13 +83,6 @@ func TestAppValidate(t *testing.T) {
 		// be a shared key.
 		{name: "ModelProvider", modify: func(a *connection.App) { a.Provider = connection.ProviderModel }, want: connection.ErrInvalid},
 		{name: "PublicWithSecret", modify: func(a *connection.App) { a.ClientType = connection.ClientTypePublic }, want: connection.ErrInvalid},
-		{
-			name: "ServiceAccountWithoutKey",
-			modify: func(a *connection.App) {
-				a.ClientType, a.ClientSecret = connection.ClientTypeServiceAccount, ""
-			},
-			want: connection.ErrInvalid,
-		},
 		{name: "UnknownStatus", modify: func(a *connection.App) { a.Status = "" }, want: connection.ErrInvalid},
 		{name: "LocalhostCallback", modify: func(a *connection.App) { a.CallbackURI = "http://localhost:8080/dagu/oauth/callback" }},
 		{name: "LoopbackCallbackWithoutPort", modify: func(a *connection.App) { a.CallbackURI = "http://[::1]/oauth/callback" }},

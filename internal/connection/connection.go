@@ -49,9 +49,6 @@ type Connection struct {
 	Services []Service
 	// Scopes are requested beyond those of the services' presets.
 	Scopes []string
-	// Subject is the user a service account impersonates, or the mailbox a
-	// Microsoft client credentials connection sends from.
-	Subject string
 	// BoundHosts may receive the token beyond the services' presets.
 	BoundHosts []string
 	// Resource is the canonical server URL of an MCP connection.
@@ -78,7 +75,6 @@ const (
 	GrantAuthorizationCode Grant = "authorization_code"
 	GrantDeviceCode        Grant = "device_code"
 	GrantClientCredentials Grant = "client_credentials"
-	GrantServiceAccount    Grant = "service_account"
 	// GrantAPIKey is a model connection with its own key.
 	GrantAPIKey Grant = "api_key"
 	// GrantNone is a model connection of a local model, with no key.
@@ -132,16 +128,13 @@ func (c *Connection) Validate() error {
 		return invalidf("model settings are set only for %s", ProviderModel)
 	}
 	switch c.Grant {
-	case GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, GrantServiceAccount:
+	case GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials:
 	case GrantAPIKey, GrantNone:
 		if !c.Provider.HoldsModelKey() {
 			return invalidf("the %s grant is only for %s", c.Grant, ProviderModel)
 		}
 	default:
 		return invalidf("unknown grant %q", c.Grant)
-	}
-	if c.Provider == ProviderOAuth2 && c.Grant == GrantServiceAccount {
-		return invalidf("an %s connection uses the %s, %s, or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, c.Grant)
 	}
 	if err := c.validateResource(); err != nil {
 		return err
