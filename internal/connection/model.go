@@ -117,17 +117,24 @@ type ModelCredential struct {
 // ValidateKey checks a key before it is saved. A key is not empty, has no
 // control character and has at most 8192 bytes.
 func ValidateKey(key string) error {
+	return validateValue("key", key)
+}
+
+// validateValue checks a write-only value, which field names: it is not
+// empty, is UTF-8 with no control character, and has at most 8192 bytes.
+// The error never quotes the value.
+func validateValue(field, value string) error {
 	switch {
-	case key == "":
-		return invalidf("key must not be empty")
-	case len(key) > maxKeyBytes:
-		return invalidf("key has %d bytes, above the limit of %d", len(key), maxKeyBytes)
-	case !utf8.ValidString(key):
-		return invalidf("key is not valid UTF-8")
+	case value == "":
+		return invalidf("%s must not be empty", field)
+	case len(value) > maxKeyBytes:
+		return invalidf("%s has %d bytes, above the limit of %d", field, len(value), maxKeyBytes)
+	case !utf8.ValidString(value):
+		return invalidf("%s is not valid UTF-8", field)
 	}
-	for _, r := range key {
+	for _, r := range value {
 		if unicode.IsControl(r) {
-			return invalidf("key must not have a control character")
+			return invalidf("%s must not have a control character", field)
 		}
 	}
 	return nil
@@ -250,10 +257,17 @@ func (c *Connection) admitConsumers(consumers []string) error {
 }
 
 // AdmitOnWorker reports why a run on a worker may not use c: a model
-// connection with a base URL that is local to the host that dials it,
-// which for a run on a worker is the Dagu host and not the worker (Spec
-// 093 "Binding"). It checks only what Admit leaves out.
+// connection with a base URL, or a static mcp connection with an MCP
+// server, that is local to the host that dials it, which for a run on a
+// worker is the Dagu host and not the worker (Spec 093 "Binding", Spec 095
+// "Static Credentials"). It checks only what Admit leaves out.
 func (c *Connection) AdmitOnWorker() error {
+	if c.Grant == GrantStatic {
+		if u, err := url.Parse(c.Resource); err == nil && dialsLocalHost(u.Hostname()) {
+			return fmt.Errorf("connection %q: its MCP server, %s, is local to the host that dials it, so a run on a worker cannot use it", c.Name, c.Resource)
+		}
+		return nil
+	}
 	if c.Model == nil {
 		return nil
 	}

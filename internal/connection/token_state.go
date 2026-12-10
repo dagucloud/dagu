@@ -30,6 +30,8 @@ type TokenState struct {
 	ImportHash string
 	// ModelCredential is set only for a model connection.
 	ModelCredential *ModelCredential
+	// StaticCredential is set only for a static mcp connection.
+	StaticCredential *StaticCredential
 }
 
 // RefreshError tells the processes that waited on a refresh that it

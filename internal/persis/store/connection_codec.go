@@ -106,6 +106,17 @@ type tokenStateRecord struct {
 	// ModelCredentialEnc is a modelCredentialRecord, encrypted as a whole:
 	// each base URL past its origin can hold a secret, as the key does.
 	ModelCredentialEnc string `json:"model_credential_enc,omitempty"`
+	// StaticCredentialEnc is a staticCredentialRecord, encrypted as a
+	// whole: the resource past its host can hold a secret, as the values
+	// do.
+	StaticCredentialEnc string `json:"static_credential_enc,omitempty"`
+}
+
+type staticCredentialRecord struct {
+	Resource  string            `json:"resource"`
+	Token     string            `json:"token,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	UpdatedAt time.Time         `json:"updated_at,omitzero"`
 }
 
 type modelCredentialRecord struct {
@@ -304,16 +315,21 @@ func (c connectionCodec) tokenStateToRecord(state *connection.TokenState) (*toke
 	if err != nil {
 		return nil, err
 	}
+	static, err := c.staticCredentialToRecord(state.StaticCredential)
+	if err != nil {
+		return nil, err
+	}
 	rec := &tokenStateRecord{
-		ConnectionID:       state.ConnectionID,
-		tokensRecord:       tokens,
-		Status:             state.Status,
-		StatusReason:       state.StatusReason,
-		Generation:         state.Generation,
-		RefreshedAt:        state.RefreshedAt,
-		ConfirmedSession:   state.ConfirmedSession,
-		ImportHash:         state.ImportHash,
-		ModelCredentialEnc: credential,
+		ConnectionID:        state.ConnectionID,
+		tokensRecord:        tokens,
+		Status:              state.Status,
+		StatusReason:        state.StatusReason,
+		Generation:          state.Generation,
+		RefreshedAt:         state.RefreshedAt,
+		ConfirmedSession:    state.ConfirmedSession,
+		ImportHash:          state.ImportHash,
+		ModelCredentialEnc:  credential,
+		StaticCredentialEnc: static,
 	}
 	for resource, e := range state.RefreshErrors {
 		if rec.RefreshErrors == nil {
@@ -352,6 +368,10 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 	if err != nil {
 		return nil, err
 	}
+	static, err := c.staticCredentialFromRecord(rec.StaticCredentialEnc)
+	if err != nil {
+		return nil, err
+	}
 	state := &connection.TokenState{
 		ConnectionID:     rec.ConnectionID,
 		Tokens:           tokens,
@@ -362,6 +382,7 @@ func (c connectionCodec) tokenStateFromRecord(rec *tokenStateRecord) (*connectio
 		ConfirmedSession: rec.ConfirmedSession,
 		ImportHash:       rec.ImportHash,
 		ModelCredential:  credential,
+		StaticCredential: static,
 	}
 	for resource, e := range rec.RefreshErrors {
 		if state.RefreshErrors == nil {
@@ -478,6 +499,39 @@ func (c connectionCodec) modelCredentialFromRecord(encoded string) (*connection.
 		cred.Endpoints[protocol] = connection.ModelEndpoint(e)
 	}
 	return cred, nil
+}
+
+func (c connectionCodec) staticCredentialToRecord(cred *connection.StaticCredential) (string, error) {
+	if cred == nil {
+		return "", nil
+	}
+	plain, err := json.Marshal(staticCredentialRecord{
+		Resource:  cred.Resource,
+		Token:     cred.Token,
+		Headers:   cred.Headers,
+		UpdatedAt: cred.UpdatedAt,
+	})
+	if err != nil {
+		return "", fmt.Errorf("connection store: encode static credential: %w", err)
+	}
+	return c.encrypt(string(plain))
+}
+
+func (c connectionCodec) staticCredentialFromRecord(encoded string) (*connection.StaticCredential, error) {
+	plain, err := c.decrypt(encoded)
+	if err != nil || plain == "" {
+		return nil, err
+	}
+	var rec staticCredentialRecord
+	if err := json.Unmarshal([]byte(plain), &rec); err != nil {
+		return nil, fmt.Errorf("connection store: decode static credential: %w", err)
+	}
+	return &connection.StaticCredential{
+		Resource:  rec.Resource,
+		Token:     rec.Token,
+		Headers:   rec.Headers,
+		UpdatedAt: rec.UpdatedAt,
+	}, nil
 }
 
 func catalogToRecord(connectionID string, catalog *connection.Catalog) *catalogRecord {
