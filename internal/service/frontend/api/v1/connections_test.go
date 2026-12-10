@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -362,9 +363,7 @@ func TestCreateOAuthAppRefusesRemovedValues(t *testing.T) {
 	post := func(change map[string]any, status int) {
 		t.Helper()
 		body := map[string]any{"name": "Google", "provider": "google", "clientId": "client-id", "clientSecret": testClientSecret, "clientType": "web"}
-		for k, v := range change {
-			body[k] = v
-		}
+		maps.Copy(body, change)
 		server.Client().Post("/api/v1/oauth-apps", body).WithBearerToken(token).ExpectStatus(status).Send(t)
 	}
 	post(nil, http.StatusCreated)

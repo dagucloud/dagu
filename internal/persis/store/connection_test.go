@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -535,9 +536,7 @@ func TestRecordsOfRemovedValues(t *testing.T) {
 		require.NoError(t, err)
 		var stored map[string]any
 		require.NoError(t, json.Unmarshal(rec.Data, &stored))
-		for k, v := range fields {
-			stored[k] = v
-		}
+		maps.Copy(stored, fields)
 		rec.Data, err = json.Marshal(stored)
 		require.NoError(t, err)
 		require.NoError(t, col.Put(ctx, rec))
