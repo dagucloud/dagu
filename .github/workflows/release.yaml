@@ -381,38 +381,55 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     continue-on-error: true
-    timeout-minutes: 30
+    # A job that reaches its own limit cancels the whole run, so each step
+    # has a limit, and together they stay under this one. A step that reaches
+    # its limit only fails this job.
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out code
+        timeout-minutes: 5
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
       - name: Install Trivy
+        timeout-minutes: 5
         run: scripts/ci/install-trivy.sh
 
       - name: Download archives
+        timeout-minutes: 10
         run: |
           gh release download "${GITHUB_REF_NAME}" --dir dist \
             --pattern 'dagu_*.tar.gz' --pattern 'dagu_*.zip'
 
       - name: Generate SBOMs
+        timeout-minutes: 15
         run: scripts/ci/release-sboms.sh dist
 
       # An upload refuses the whole batch when one name exists, so a rerun
-      # adds only the SBOMs the release still lacks and replaces none.
+      # adds only the SBOMs the release still lacks and replaces none. An
+      # upload that failed midway leaves an empty asset under the name, which
+      # is removed first; no other asset is.
       - name: Publish SBOMs
+        timeout-minutes: 5
         run: |
           set -euo pipefail
-          published="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')"
+          assets="$(gh release view "${GITHUB_REF_NAME}" --json assets \
+            --jq '.assets[] | [.state, .name] | @tsv')"
           missing=()
           for sbom in dist/*.spdx.json; do
-            if ! grep -qxF "$(basename "$sbom")" <<<"$published"; then
-              missing+=("$sbom")
+            name="$(basename "$sbom")"
+            if grep -qxF "uploaded"$'\t'"${name}" <<<"$assets"; then
+              continue
             fi
+            if cut -f2 <<<"$assets" | grep -qxF "$name"; then
+              gh release delete-asset "${GITHUB_REF_NAME}" "$name" --yes
+            fi
+            missing+=("$sbom")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             gh release upload "${GITHUB_REF_NAME}" "${missing[@]}"
           fi
+
