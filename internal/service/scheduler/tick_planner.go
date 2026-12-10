@@ -128,6 +128,9 @@ type TickPlannerConfig struct {
 	RecoveryWindow func() time.Duration
 	// Periods records the time no scheduler ran. Nil records none.
 	Periods schedulerstate.PeriodStore
+	// BeforeFlush reports whether Init and Stop may save the state, as each
+	// is about to. Nil allows every save.
+	BeforeFlush func(ctx context.Context) bool
 }
 
 // TickPlanner is the unified scheduling decision module.
@@ -472,7 +475,9 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.mu.Lock()
 	tp.saveQueues()
 	tp.mu.Unlock()
-	tp.Flush(ctx)
+	if ctx.Err() == nil && (tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx)) {
+		tp.Flush(ctx)
+	}
 	return nil
 }
 
@@ -1604,7 +1609,9 @@ func (tp *TickPlanner) Stop(ctx context.Context) {
 		cancel()
 	}
 	tp.wg.Wait()
-	tp.Flush(ctx)
+	if tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx) {
+		tp.Flush(ctx)
+	}
 }
 
 // startFlusher runs the periodic watermark flusher. Blocks until ctx is done.
