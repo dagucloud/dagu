@@ -668,10 +668,10 @@ export const mainListItems = React.forwardRef<
               deleteWorkspace,
             } = context;
             const selectableRemoteNodes = uniqueRemoteNodes(remoteNodes ?? []);
-            if (selectableRemoteNodes.length === 0) return null;
+            if (!projectsOn && selectableRemoteNodes.length === 0) return null;
 
             return (
-              <div className="space-y-2">
+              <div className="space-y-2 empty:hidden">
                 {projectsOn ? (
                   <ProjectSelector collapsed={!isOpen} />
                 ) : (
