@@ -150,7 +150,7 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 			logAction(r.timeline, index, "pinned steps stopped: "+outcome.reason)
 			status = agentstep.StatusHealed
 			replayed, spent = outcome.ran, outcome.performed
-			handoff = replayHandoff(outcome.carried, outcome.reason)
+			handoff = replayHandoff(outcome.carried, outcome.unsure, outcome.reason)
 		}
 	}
 	if !pinned && choice != aiEveryRun {
@@ -212,7 +212,7 @@ func (r *run) act(ctx context.Context, index int, spec actSpec, timeout time.Dur
 			// what it did.
 			r.cache.Drop(key)
 			replayed, spent = entry.Turns[:replay.turns], replay.actions
-			handoff = replayHandoff(replay.carried, replay.reason)
+			handoff = replayHandoff(replay.carried, replay.unsure, replay.reason)
 		}
 	}
 
@@ -864,8 +864,14 @@ func (l *actLoop) invokeElement(ctx context.Context, els desktop.Elements, actio
 			logAction(l.r.timeline, l.index, string(pattern)+" "+describeElement(e))
 		case errors.Is(err, desktop.ErrNoPattern):
 			return false, nil, computeruse.Result{}
-		default:
+		case desktop.Refused(err):
 			result.Error = l.r.masker.MaskString(err.Error())
+			return true, nil, result
+		default:
+			// The element may have acted without saying so, so the desktop
+			// counts as touched and no other model starts the task again.
+			l.touched = true
+			result.Error = l.r.masker.MaskString(err.Error()) + ". The action may have taken effect. " + repeatOnlyIfUndone
 			return true, nil, result
 		}
 	}
@@ -893,12 +899,14 @@ func (l *actLoop) chooseElement(ctx context.Context, els desktop.Elements, actio
 		return result, nil
 	}
 	option := l.r.substitute(action.Text)
-	reason, err := l.r.choose(ctx, l.index, els, e, option)
+	reason, unsure, err := l.r.choose(ctx, l.index, els, e, option)
 	switch {
 	case err != nil:
 		result.Error = l.r.masker.MaskString(err.Error())
 		return result, nil
 	case reason != "":
+		// An option that may have acted touched the desktop.
+		l.touched = l.touched || unsure
 		result.Error = reason
 		return result, nil
 	}
@@ -1422,26 +1430,47 @@ func anyFailed(results []computeruse.Result) bool {
 
 // replayHandoff tells the model, when a replay stopped after carrying out
 // some of the task, what it already did and why it stopped, so the model
-// carries on from the screen rather than doing the task again.
-func replayHandoff(carried []recordedAction, reason string) string {
-	var done []string
-	for _, rec := range carried {
-		// Recorded positions are of another screen; the element says what
-		// an action was on.
+// carries on from the screen rather than doing the task again. unsure is
+// the action the replay stopped on when the application did not say
+// whether it ran, which the model repeats only once the screen shows it
+// did not.
+func replayHandoff(carried []recordedAction, unsure *recordedAction, reason string) string {
+	// Recorded positions are of another screen; the element says what an
+	// action was on.
+	describe := func(rec recordedAction) string {
 		action := rec.Action
 		action.Point, action.Path = nil, nil
 		step := describeAction(action)
 		if rec.Element != nil {
 			step += " on " + rec.Element.describe()
 		}
-		done = append(done, step)
+		return step
 	}
-	if len(done) == 0 {
+	var done []string
+	for _, rec := range carried {
+		done = append(done, describe(rec))
+	}
+	if len(done) == 0 && unsure == nil {
 		return ""
 	}
-	return "\nThe task was started by replaying what an earlier run did, which already carried out: " + strings.Join(done, "; ") +
-		". The replay stopped because " + reason + ". Look at the screen and do only what is still needed; if the task is already done, finish without acting."
+	note := "\nThe task was started by replaying what an earlier run did"
+	if len(done) > 0 {
+		note += ", which already carried out: " + strings.Join(done, "; ")
+	}
+	note += ". "
+	if unsure != nil {
+		note += "It then sent " + describe(*unsure) + ", which the application did not confirm, so it may or may not have taken effect. "
+	}
+	note += "The replay stopped because " + reason + ". Look at the screen and do only what is still needed; if the task is already done, finish without acting."
+	if unsure != nil {
+		note += " " + repeatOnlyIfUndone
+	}
+	return note
 }
+
+// repeatOnlyIfUndone tells a model how to treat an action the application
+// did not confirm, which a second time could do twice.
+const repeatOnlyIfUndone = "Repeat that action only if the screen shows it did not happen."
 
 // environmentNote tells the model about the desktop and the placeholders it
 // may type, and what the visible ones stand for.
