@@ -648,6 +648,9 @@ func (r *run) applyPattern(els desktop.Elements, e desktop.Element, pattern desk
 	if r.lease != nil && (err == nil || !desktop.Refused(err)) {
 		r.driver.AssumeInputSent(time.Now())
 	}
+	if err == nil || !desktop.Refused(err) {
+		r.acted = true
+	}
 	ended := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 	if err != nil && !desktop.Refused(err) && !ended && pattern != desktop.PatternExpand {
 		r.unsettled = describeElement(e)
