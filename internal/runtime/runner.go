@@ -2069,6 +2069,11 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 	if agentErr, ok := executor.AsAgentError(execErr); ok && agentErr.Kind == executor.AgentKindAuthRequired {
 		shouldRetry = false
 	}
+	// An attempt that may have changed something it could not confirm is
+	// never retried: a new attempt could make the change twice.
+	if executor.IsUnsettled(execErr) {
+		shouldRetry = false
+	}
 	logger.Debug(ctx, "Checking retry policy",
 		tag.ExitCode(exitCode),
 		slog.Any("allowed-codes", node.retryPolicy.ExitCodes),
@@ -2401,6 +2406,10 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// A repeat is another attempt, which an unsettled failure never gets.
+	if executor.IsUnsettled(execErr) {
 		return false
 	}
 

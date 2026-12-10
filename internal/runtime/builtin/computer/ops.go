@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 const (
@@ -95,6 +96,10 @@ type run struct {
 	app     *desktopLease
 	appName string
 	own     *desktop.WindowID
+	// unsettled names the element whose action the application did not
+	// confirm in the operation running now, which may have taken effect;
+	// see applyPattern.
+	unsettled string
 	// clock is the working-time bound of the operation running, paused
 	// while the step waits for a person.
 	clock *activeContext
@@ -211,6 +216,9 @@ func (r *run) execute(ctx context.Context) error {
 		// step's own window only once it chooses one.
 		r.releaseDesktop()
 		r.own = nil
+		// The operation before this one finished, so what its actions did
+		// is known.
+		r.unsettled = ""
 		op := r.cfg.Do[i]
 		r.maximize = r.cfg.maximizes(op.maximize())
 		// A screenshot shows whatever is in front, so an operation that
@@ -950,13 +958,23 @@ func (r *run) fail(ctx context.Context, index int, kind string, cause error) err
 	if index >= 0 {
 		message = fmt.Sprintf("do[%d] %s failed: %s", index, kind, message)
 	}
+	// Running the step again would repeat an action that may have taken
+	// effect, so the failure says so and is not retried.
+	unsettled := r.unsettled != ""
+	if unsettled {
+		message += fmt.Sprintf(". The application did not confirm the action on %s, which may have taken effect, so the step is not retried; check the application before running it again", r.masker.MaskString(r.unsettled))
+	}
 	r.timeline.AppendEvent(ir.AgentSessionEvent{Type: agentstep.EventLifecycle, Status: agentstep.StatusFailed, Content: message, Files: files})
 	r.exec.updateSession(func(s *ir.AgentSession) {
 		s.State = ir.AgentSessionFailed
 		s.LastError = message
 		s.Usage = r.agentUsage()
 	})
-	return errors.New("computer: " + message)
+	failure := errors.New("computer: " + message)
+	if unsettled {
+		return executor.Unsettled(failure)
+	}
+	return failure
 }
 
 // errDesktopInUse reports a person who kept using the desktop for the

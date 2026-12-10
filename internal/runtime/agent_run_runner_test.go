@@ -5,6 +5,7 @@ package runtime_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"sync/atomic"
@@ -74,6 +75,48 @@ func TestAgentRunFailureKinds(t *testing.T) {
 			result.assertNodeStatus(t, "probe", ir.NodeFailed)
 			assert.Equal(t, tc.exitCode, result.nodeByName(t, "probe").State().ExitCode)
 			assert.Equal(t, tc.calls, calls.Load())
+		})
+	}
+}
+
+// unsettledProbe fails as an executor does whose attempt may have changed
+// something it could not confirm.
+type unsettledProbe struct{ calls *atomic.Int32 }
+
+func (unsettledProbe) SetStdout(io.Writer)  {}
+func (unsettledProbe) SetStderr(io.Writer)  {}
+func (unsettledProbe) Kill(os.Signal) error { return nil }
+
+func (p unsettledProbe) Run(context.Context) error {
+	p.calls.Add(1)
+	return fmt.Errorf("probe: %w", runtimeexec.Unsettled(io.ErrUnexpectedEOF))
+}
+
+// A step whose attempt may have changed something it could not confirm
+// runs once, whatever its retry or repeat policy, since a second attempt
+// could make the change twice.
+func TestUnsettledFailureIsNotRetried(t *testing.T) {
+	t.Parallel()
+	for name, policy := range map[string]stepOption{
+		"retry":  withRetryPolicy(2, 10*time.Millisecond),
+		"repeat": withRepeatPolicy(true, 10*time.Millisecond),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			calls := &atomic.Int32{}
+			executorType := "test-unsettled-probe-" + t.Name()
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return unsettledProbe{calls: calls}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+			r := setupRunner(t)
+			plan := r.newPlan(t, newStep("probe", withExecutorType(executorType), policy,
+				func(step *ir.Step) { step.RepeatPolicy.Limit = 3 },
+			))
+			result := plan.assertRun(t, ir.Failed)
+			result.assertNodeStatus(t, "probe", ir.NodeFailed)
+			assert.Equal(t, int32(1), calls.Load())
 		})
 	}
 }
