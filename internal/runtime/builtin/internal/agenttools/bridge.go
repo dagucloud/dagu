@@ -24,6 +24,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -42,7 +43,8 @@ const (
 	// BridgePath is the path of the MCP endpoint.
 	BridgePath = "/mcp"
 
-	// defaultMaxToolCalls is the number of calls that one attempt can make.
+	// defaultMaxToolCalls is the number of calls that one attempt can make
+	// when the step sets no max_tool_calls.
 	defaultMaxToolCalls = 100
 	// bridgeSecretBytes is the size of the secret of one attempt.
 	bridgeSecretBytes = 32
@@ -69,6 +71,9 @@ type BridgeOptions struct {
 	Registry *ToolRegistry
 	// ResultMaxBytes cuts one result. Zero means no limit.
 	ResultMaxBytes int
+	// MaxToolCalls is the number of calls that the attempt can make. Zero
+	// means the default of 100.
+	MaxToolCalls int
 	// Secrets are the values that a result must not hold, such as the secrets
 	// of the run and the relay secret of the attempt. The bridge adds its own
 	// secret.
@@ -88,6 +93,7 @@ type Bridge struct {
 	secret    string
 	secretSum [sha256.Size]byte
 	masker    *masking.Masker
+	maxCalls  int
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -110,6 +116,8 @@ type Bridge struct {
 	attempted, serving int
 	// conns holds the state of each open connection.
 	conns map[net.Conn]http.ConnState
+	// subRuns records the child run of each call, in the order of the calls.
+	subRuns []ir.SubDAGRun
 
 	closed    atomic.Bool
 	closeOnce sync.Once
@@ -133,6 +141,11 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 	executor := NewToolExecutor(opts.Registry, "")
 	executor.SetResultLimit(opts.ResultMaxBytes)
 	executor.PinDefinitions()
+	executor.ConfirmRecords()
+	maxCalls := opts.MaxToolCalls
+	if maxCalls <= 0 {
+		maxCalls = defaultMaxToolCalls
+	}
 
 	b := &Bridge{
 		executor:  executor,
@@ -141,6 +154,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		secret:    secret,
 		secretSum: sha256.Sum256([]byte(secret)),
 		masker:    masking.NewValueMasker(append(append([]string(nil), opts.Secrets...), secret)),
+		maxCalls:  maxCalls,
 		served:    make(chan struct{}),
 		serving:   1,
 		conns:     make(map[net.Conn]http.ConnState),
@@ -213,6 +227,14 @@ func (b *Bridge) Secret() string { return b.secret }
 
 // ToolNames lists the tools of the bridge in the order of the catalog.
 func (b *Bridge) ToolNames() []string { return append([]string(nil), b.names...) }
+
+// SubRuns lists the child run of each call whose run exists, in the order of
+// the calls. Each names the run and its DAG, and holds no input value.
+func (b *Bridge) SubRuns() []ir.SubDAGRun {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]ir.SubDAGRun(nil), b.subRuns...)
+}
 
 // Close stops the bridge: it refuses each later request and answers 401 to
 // each open request whose response has not started, ends the open calls and
@@ -424,8 +446,8 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		return b.errorResult("the tool bridge is closed"), nil
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
-	case place > defaultMaxToolCalls:
-		return b.errorResult(fmt.Sprintf("tool call refused: the attempt reached the limit of %d tool calls", defaultMaxToolCalls)), nil
+	case place > b.maxCalls:
+		return b.errorResult(fmt.Sprintf("tool call refused: the attempt reached the limit of %d tool calls", b.maxCalls)), nil
 	}
 	if _, ok := b.known[name]; !ok {
 		return b.errorResult(fmt.Sprintf("tool %q not found", name)), nil
@@ -447,6 +469,11 @@ func (b *Bridge) handleCall(ctx context.Context, req *mcpsdk.CallToolRequest) (*
 		Function: llmpkg.ToolCallFunction{Name: name},
 	}})
 	call := results[0]
+	if call.Started {
+		b.mu.Lock()
+		b.subRuns = append(b.subRuns, ir.SubDAGRun{DAGRunID: call.SubRun.DAGRunID, DAGName: call.SubRun.DAGName})
+		b.mu.Unlock()
+	}
 	text := call.Result.Content
 	switch {
 	case call.Result.Error != "":

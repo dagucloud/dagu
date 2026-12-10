@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -33,7 +35,21 @@ type claudeEvent struct {
 	// StructuredOutput is the typed result of a step with output_schema,
 	// as the CLI wrote it.
 	StructuredOutput json.RawMessage `json:"structured_output"`
+
+	// MCPServers are the MCP servers of the event system/init, each with the
+	// status of the connection of the CLI.
+	MCPServers []claudeMCPStatus `json:"mcp_servers"`
 }
+
+// claudeMCPStatus is a server of the event system/init.
+type claudeMCPStatus struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// mcpConnectedStatus is the status that the event system/init gives a server
+// that the CLI reached.
+const mcpConnectedStatus = "connected"
 
 // claudeStream collects what Dagu needs from the lines that the CLI wrote.
 // It implements io.Writer.
@@ -47,6 +63,10 @@ type claudeStream struct {
 	lastAssistantError string
 	// result is the last message of the type result.
 	result *claudeEvent
+	// initSeen is set by the first event system/init, and bridgeConnected
+	// when that event gives the server of the tool bridge the status
+	// connected.
+	initSeen, bridgeConnected bool
 }
 
 // maxStreamLine is the longest line of the stream that Dagu reads. A longer
@@ -93,18 +113,15 @@ func (s *claudeStream) Flush() {
 }
 
 func (s *claudeStream) readLine(line []byte) {
-	line = bytes.TrimSpace(line)
-	if len(line) == 0 || line[0] != '{' {
-		return
-	}
-	// A field of an unexpected type stays at its zero value and the other
-	// fields are read, so a later result message always replaces an earlier
-	// one.
-	var event claudeEvent
-	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+	event, ok := parseEvent(line)
+	if !ok {
 		return
 	}
 	switch event.Type {
+	case "system":
+		if event.isInit() && !s.initSeen {
+			s.initSeen, s.bridgeConnected = true, event.bridgeConnected()
+		}
 	case "assistant":
 		s.lastAssistantError = event.Error
 		if s.lastAssistantError == "" {
@@ -112,8 +129,33 @@ func (s *claudeStream) readLine(line []byte) {
 		}
 		s.readToolUses(event.Message.Content)
 	case "result":
-		s.result = &event
+		s.result = event
 	}
+}
+
+// parseEvent reads one line of the stream. It reports false for a line that
+// is not a JSON object. A field of an unexpected type stays at its zero
+// value and the other fields are read, so a later result message always
+// replaces an earlier one.
+func parseEvent(line []byte) (*claudeEvent, bool) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' {
+		return nil, false
+	}
+	var event claudeEvent
+	if err := json.Unmarshal(line, &event); err != nil && !errors.As(err, new(*json.UnmarshalTypeError)) {
+		return nil, false
+	}
+	return &event, true
+}
+
+// isInit reports whether the event is system/init.
+func (e *claudeEvent) isInit() bool { return e.Type == "system" && e.Subtype == "init" }
+
+// bridgeConnected reports whether the event gives the server of the tool
+// bridge the status connected.
+func (e *claudeEvent) bridgeConnected() bool {
+	return slices.Contains(e.MCPServers, claudeMCPStatus{Name: agenttools.BridgeServerName, Status: mcpConnectedStatus})
 }
 
 // structuredOutputTool is the tool of the CLI that carries the typed result.

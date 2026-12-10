@@ -60,12 +60,12 @@ Implemented:
   [Spec 091](091-agent-node.md#flags-of-the-claude-provider).
 - The runtime of the key `dags` on a step of the provider `claude`: the
   effective catalog of its entries, served by the tool bridge of
-  [Spec 091](091-agent-node.md#tool-bridge).
+  [Spec 091](091-agent-node.md#tool-bridge), and its [Record](#record):
+  the tools of the bridge with the source `dag:<name>`.
 
 Not implemented yet: the store of the versions of a skill; the key
-`tool_for`; the inline entry of
-`mcp_servers`; and the [Record](#record) of an `agent.run` step. Each change
-that implements a part of this spec updates this status.
+`tool_for`; and the inline entry of `mcp_servers`. Each change that
+implements a part of this spec updates this status.
 
 ## Scope
 

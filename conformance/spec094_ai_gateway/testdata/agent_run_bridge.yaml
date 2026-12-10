@@ -9,6 +9,7 @@ steps:
       connection: anthropic-main
       model: claude-sonnet-4-6
       prompt: Review the change.
+      max_tool_calls: 1
       dags:
         - name: lookup
           params:

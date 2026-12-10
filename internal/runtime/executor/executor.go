@@ -161,6 +161,9 @@ type RunParams struct {
 	// TargetWorkerID names the worker the child run runs on: the worker node
 	// it is bound to.
 	TargetWorkerID string
+	// ConfirmRecord asks the runner to confirm the record of the child run,
+	// as SubWorkflowRequest.ConfirmRecord states.
+	ConfirmRecord bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.

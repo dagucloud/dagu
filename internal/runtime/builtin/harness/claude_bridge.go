@@ -4,10 +4,16 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -29,8 +35,9 @@ const bridgeToolPrefix = "mcp__" + agenttools.BridgeServerName + "__"
 
 // bridgeCatalog builds the effective catalog of the DAG tools of the step. It
 // returns nil when the step has no DAG tool. An error fails the step before
-// its CLI starts.
-func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegistry, error) {
+// its CLI starts, also when a tool or DAG name holds one of secrets: the
+// record and the arguments of the CLI hold these names.
+func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*agenttools.ToolRegistry, error) {
 	cli := a.step.AgentRun.CLI
 	if cli == nil || len(cli.Tools) == 0 {
 		return nil, nil
@@ -38,6 +45,15 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegis
 	registry, err := agenttools.BuildAgentToolRegistry(ctx, cli.Tools)
 	if err != nil {
 		return nil, fmt.Errorf("agent.run: %w", err)
+	}
+	for i, entry := range cli.Tools {
+		names := []string{entry.Name, entry.DAG, entry.ToolName()}
+		if dag, ok := registry.GetDAGByToolName(entry.ToolName()); ok {
+			names = append(names, dag.Name)
+		}
+		if slices.ContainsFunc(names, func(name string) bool { return holdsSecret(name, secrets) }) {
+			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
+		}
 	}
 	for _, tool := range registry.ToLLMTools() {
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
@@ -47,6 +63,21 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context) (*agenttools.ToolRegis
 		}
 	}
 	return registry, nil
+}
+
+// toolDefinitions returns the record of the effective catalog of registry,
+// with secrets masked in the descriptions. It returns nil when registry is
+// nil.
+func toolDefinitions(registry *agenttools.ToolRegistry, secrets []string) []ir.ToolDefinition {
+	if registry == nil {
+		return nil
+	}
+	tools := registry.ToolDefinitions()
+	masker := masking.NewValueMasker(secrets)
+	for i := range tools {
+		tools[i].Description = masker.MaskString(tools[i].Description)
+	}
+	return tools
 }
 
 // startBridge starts the tool bridge of the attempt for registry, whose secret
@@ -59,6 +90,7 @@ func (a *agentHarness) startBridge(ctx context.Context, registry *agenttools.Too
 	bridge, err := agenttools.StartBridge(ctx, agenttools.BridgeOptions{
 		Registry:       registry,
 		ResultMaxBytes: agenttools.ToolResultMaxBytes(ctx, nil),
+		MaxToolCalls:   a.step.AgentRun.MaxToolCalls,
 		Secrets:        secrets,
 		DAGRunID:       runtime.GetDAGContext(ctx).DAGRunID,
 		Step:           a.step.Name,
@@ -106,4 +138,57 @@ func bridgeAllowRules(bridge *agenttools.Bridge) []string {
 		rules = append(rules, bridgeToolPrefix+name)
 	}
 	return rules
+}
+
+const (
+	// maxInitWatchBytes bounds the part of the stream that bridgeUnreached
+	// reads for the event system/init, which the CLI writes first.
+	maxInitWatchBytes = 1 << 20
+	// initWatchInterval is the wait of bridgeUnreached for more output.
+	initWatchInterval = 50 * time.Millisecond
+)
+
+// bridgeUnreached follows the file at path, the stdout of the running CLI,
+// from its start, and reports whether the first event system/init does not
+// give the server of the tool bridge the status connected. It returns false
+// once exited is closed, or after maxInitWatchBytes with no such event, and
+// keeps nothing but the line that it reads. It reads through a handle of its
+// own, so it never moves the file position that the CLI writes at.
+func bridgeUnreached(path string, exited <-chan struct{}) bool {
+	spool, err := os.Open(path) //nolint:gosec // path is the stdout spool that the attempt created.
+	if err != nil {
+		return false
+	}
+	defer func() { _ = spool.Close() }()
+	tick := time.NewTicker(initWatchInterval)
+	defer tick.Stop()
+	buf := make([]byte, 32<<10)
+	var line []byte
+	var offset int64
+	for offset < maxInitWatchBytes {
+		n, err := spool.ReadAt(buf[:min(int64(len(buf)), maxInitWatchBytes-offset)], offset)
+		offset += int64(n)
+		for chunk := buf[:n]; len(chunk) > 0; {
+			end := bytes.IndexByte(chunk, '\n')
+			if end < 0 {
+				line = append(line, chunk...)
+				break
+			}
+			line = append(line, chunk[:end]...)
+			chunk = chunk[end+1:]
+			if event, ok := parseEvent(line); ok && event.isInit() {
+				return !event.bridgeConnected()
+			}
+			line = line[:0]
+		}
+		if n > 0 && err == nil {
+			continue
+		}
+		select {
+		case <-exited:
+			return false
+		case <-tick.C:
+		}
+	}
+	return false
 }
