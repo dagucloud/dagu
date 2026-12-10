@@ -92,10 +92,9 @@ func secretMasker(ctx context.Context) *masking.Masker {
 	return masking.NewMasker(masking.SourcedEnvVars{Secrets: envs})
 }
 
-// routeConfigSchema names the only with keys router.route accepts. It is closed
-// so a misspelled key is rejected the same way as other action configs. Value
-// and route shapes are checked by the step builder; this schema only closes
-// the key set, which is what the suggestion of a nearby key needs.
+// routeConfigSchema closes the router config so an unknown key fails
+// validation. router.route moves value and routes onto the step first; they
+// are listed so a misspelled key suggests the intended one.
 var routeConfigSchema = &jsonschema.Schema{
 	Type:                 "object",
 	AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
