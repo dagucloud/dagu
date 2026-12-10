@@ -14,6 +14,7 @@ archive="${dir}/trivy.tar.gz"
 mkdir -p "$dir"
 curl --fail --silent --show-error --location \
   --retry 5 --retry-all-errors \
+  --connect-timeout 30 --max-time 300 \
   --output "$archive" \
   "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
 echo "${TRIVY_SHA256}  ${archive}" | sha256sum --check -

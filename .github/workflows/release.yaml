@@ -121,19 +121,6 @@ jobs:
         with:
           subject-checksums: dist/checksums.txt
 
-      # One SBOM per archive, published next to it as <archive>.spdx.json.
-      # The release is already public, so a failure here must not skip the
-      # jobs that need this one.
-      - name: Publish SBOMs
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.DAGU_GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          scripts/ci/install-trivy.sh
-          PATH="${RUNNER_TEMP}/trivy:${PATH}" scripts/ci/release-sboms.sh dist
-          gh release upload "${GITHUB_REF_NAME}" dist/*.spdx.json
-
   # The packslip is this release's signed inventory: every archive's digest and
   # the executable inside it, plus the completions and the dagu skill that match
   # this version, signed with this workflow's identity rather than a key. It
@@ -384,3 +371,48 @@ jobs:
     uses: ./.github/workflows/desktop-release.yaml
     with:
       tag: ${{ github.ref_name }}
+
+  # Publishes an SPDX SBOM next to each archive as <archive>.spdx.json. It
+  # reads the archives the release already carries and no job needs it, so it
+  # can neither change them nor hold up or fail the release.
+  sbom:
+    name: Publish SBOMs
+    needs: goreleaser
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Install Trivy
+        run: scripts/ci/install-trivy.sh
+
+      - name: Download archives
+        run: |
+          gh release download "${GITHUB_REF_NAME}" --dir dist \
+            --pattern 'dagu_*.tar.gz' --pattern 'dagu_*.zip'
+
+      - name: Generate SBOMs
+        run: scripts/ci/release-sboms.sh dist
+
+      # An upload refuses the whole batch when one name exists, so a rerun
+      # adds only the SBOMs the release still lacks and replaces none.
+      - name: Publish SBOMs
+        run: |
+          set -euo pipefail
+          published="$(gh release view "${GITHUB_REF_NAME}" --json assets --jq '.assets[].name')"
+          missing=()
+          for sbom in dist/*.spdx.json; do
+            if ! grep -qxF "$(basename "$sbom")" <<<"$published"; then
+              missing+=("$sbom")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            gh release upload "${GITHUB_REF_NAME}" "${missing[@]}"
+          fi
