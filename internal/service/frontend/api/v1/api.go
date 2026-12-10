@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net/http"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +72,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers/gorillamux"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
@@ -807,7 +810,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if a.config.Server.StrictValidation {
 			// The limit of a skills body applies before the validator reads it.
 			r.Use(closedBodyLimitMiddleware(swagger, mountedAPIPath))
-			r.Use(a.strictValidatorMiddleware(swagger, mountedAPIPath))
+			r.Use(a.strictValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
 		if a.projectAPIs != nil {
@@ -1034,12 +1037,27 @@ func (a *API) loadOpenAPISpec(ctx context.Context) (*openapi3.T, error) {
 	return &swagger, nil
 }
 
+// credentialWriteOperations are the operations whose body can hold a
+// connection's credential. The loaded document spells an operation ID
+// with its first letter in upper case, so they are compared without case.
+var credentialWriteOperations = []string{"createConnection", "updateConnection"}
+
+func isCredentialWrite(op *openapi3.Operation) bool {
+	return slices.ContainsFunc(credentialWriteOperations, func(id string) bool { return strings.EqualFold(id, op.OperationID) })
+}
+
 // strictValidatorMiddleware is the strict request validation of
-// server.strict_validation, for every route. A connection's create or
-// change, whose body can hold a credential, gets an answer that names the
-// failed field and rule but no byte of the request; every other route gets
-// the stock validator's answer.
-func (a *API) strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath string) func(http.Handler) http.Handler {
+// server.strict_validation, for every route. The OpenAPI router picks the
+// operation, as the validator does. For an operation whose body can hold a
+// credential, a refusal holds no substring of the request body or of a
+// path parameter: it names a field declared in the schema and the schema
+// keyword it broke. Every other operation gets the stock validator's
+// answer.
+func (a *API) strictValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {
+	router, err := gorillamux.NewRouter(swagger)
+	if err != nil {
+		panic(err)
+	}
 	stock := a.createValidatorMiddleware(swagger)
 	valueFree := oapimiddleware.OapiRequestValidatorWithOptions(swagger, &oapimiddleware.Options{
 		SilenceServersWarning: true,
@@ -1047,13 +1065,17 @@ func (a *API) strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath stri
 			AuthenticationFunc: func(context.Context, *openapi3filter.AuthenticationInput) error { return nil },
 		},
 		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, _ *http.Request, opts oapimiddleware.ErrorHandlerOpts) {
-			http.Error(w, valueFreeValidationMessage(err), opts.StatusCode)
+			var op *openapi3.Operation
+			if opts.MatchedRoute != nil {
+				op = opts.MatchedRoute.Route.Operation
+			}
+			http.Error(w, valueFreeValidationMessage(err, op), opts.StatusCode)
 		},
 	})
 	return func(next http.Handler) http.Handler {
 		stockNext, valueFreeNext := stock(next), valueFree(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if relative, ok := relativeAPIPath(r, mountedAPIPath); ok && isConnectionWrite(r.Method, relative) {
+			if route, _, err := router.FindRoute(r); err == nil && isCredentialWrite(route.Operation) {
 				valueFreeNext.ServeHTTP(w, r)
 				return
 			}
@@ -1062,20 +1084,63 @@ func (a *API) strictValidatorMiddleware(swagger *openapi3.T, mountedAPIPath stri
 	}
 }
 
-// valueFreeValidationMessage describes a failed request validation by the
-// field and the schema rule it broke, never by a value: the validator's own
-// text can quote one, such as a number out of range where a string is
-// expected.
-func valueFreeValidationMessage(err error) string {
+// valueFreeValidationMessage describes a failed validation of a request to
+// op by a field that op's request schema declares and the schema keyword
+// it broke. The validator's own text can quote a value, and its JSON
+// pointer can name a key that the caller chose, so neither is used.
+func valueFreeValidationMessage(err error, op *openapi3.Operation) string {
 	if schemaErr, ok := errors.AsType[*openapi3.SchemaError](err); ok {
-		return fmt.Sprintf("request body has an error: field %q breaks the schema rule %q",
-			"/"+strings.Join(schemaErr.JSONPointer(), "/"), schemaErr.SchemaField)
+		field := declaredField(requestSchema(op), schemaErr.JSONPointer())
+		rule := schemaErr.SchemaField
+		if !schemaKeyword.MatchString(rule) {
+			rule = "schema"
+		}
+		// The validator reports a property that the schema does not allow
+		// under either keyword, and its text names the property.
+		if rule == "additionalProperties" || rule == "properties" {
+			return fmt.Sprintf("request body has an error: an unknown field was sent in %q", field)
+		}
+		return fmt.Sprintf("request body has an error: field %q breaks the schema rule %q", field, rule)
 	}
-	var reqErr *openapi3filter.RequestError
-	if errors.As(err, &reqErr) && reqErr.Parameter != nil {
+	if reqErr, ok := errors.AsType[*openapi3filter.RequestError](err); ok && reqErr.Parameter != nil {
 		return fmt.Sprintf("parameter %q is invalid", reqErr.Parameter.Name)
 	}
 	return "the request does not match the schema of the operation"
+}
+
+// schemaKeyword is the form of a JSON Schema keyword.
+var schemaKeyword = regexp.MustCompile(`^[A-Za-z]+$`)
+
+// requestSchema returns the JSON request body schema of op, or nil.
+func requestSchema(op *openapi3.Operation) *openapi3.Schema {
+	if op == nil || op.RequestBody == nil || op.RequestBody.Value == nil {
+		return nil
+	}
+	media := op.RequestBody.Value.Content.Get("application/json")
+	if media == nil || media.Schema == nil {
+		return nil
+	}
+	return media.Schema.Value
+}
+
+// declaredField returns the longest prefix of pointer whose segments are
+// properties that schema declares, as a JSON pointer. It stops at the first
+// segment that is not, such as a key of a map or an index of an array,
+// which the caller chose, so the result names the field that holds it.
+func declaredField(schema *openapi3.Schema, pointer []string) string {
+	var declared []string
+	for _, segment := range pointer {
+		if schema == nil {
+			break
+		}
+		prop, ok := schema.Properties[segment]
+		if !ok || prop == nil {
+			break
+		}
+		declared = append(declared, segment)
+		schema = prop.Value
+	}
+	return "/" + strings.Join(declared, "/")
 }
 
 func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) http.Handler {

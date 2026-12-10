@@ -140,10 +140,11 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 	default:
 		return 0, false
 	}
-	relative, ok := relativeAPIPath(r, mountedAPIPath)
+	relative, ok := strings.CutPrefix(r.URL.Path, strings.TrimSuffix(mountedAPIPath, "/"))
 	if !ok {
 		return 0, false
 	}
+	relative = strings.TrimPrefix(relative, "/")
 	if relative == "skills" || relative == "skills-download" || strings.HasPrefix(relative, "skills/") {
 		return maxSkillsRequestBodyBytes, true
 	}
@@ -151,13 +152,6 @@ func closedBodyLimit(r *http.Request, mountedAPIPath string) (int64, bool) {
 		return maxConnectionRequestBodyBytes, true
 	}
 	return 0, false
-}
-
-// relativeAPIPath returns the path of r under mountedAPIPath, without a
-// leading slash, and false for a path outside it.
-func relativeAPIPath(r *http.Request, mountedAPIPath string) (string, bool) {
-	relative, ok := strings.CutPrefix(r.URL.Path, strings.TrimSuffix(mountedAPIPath, "/"))
-	return strings.TrimPrefix(relative, "/"), ok
 }
 
 // isConnectionWrite reports whether a request of method to relative creates
