@@ -1,5 +1,5 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LicenseBanner } from '@/components/LicenseBanner';
@@ -34,6 +34,13 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     gitSyncEnabled: false,
     updateAvailable: false,
     latestVersion: '',
+    upgradeCommand: '',
+    installMethod: 'binary',
+    restartRequired: false,
+    restartCommand: '',
+    restartStopsRuns: false,
+    restartCanKeepRuns: false,
+    webUpgradeAvailable: false,
     permissions: {
       writeDags: true,
       runDags: true,

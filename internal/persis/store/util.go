@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -92,7 +93,9 @@ func (h recordHelper) delete(ctx context.Context, id string, notFound error, kin
 
 func (h recordHelper) listTolerant(ctx context.Context, prefix, kind string) ([]*persis.Record, error) {
 	recs, err := listAllStrictWithReadError(ctx, h.col, persis.ListQuery{Prefix: prefix}, func(id string, err error) (bool, error) {
-		logger.Warn(ctx, h.name+": failed to load "+kind, slog.String("record", id), tag.Error(err))
+		if err := h.tolerate(ctx, kind, id, err); err != nil {
+			return false, err
+		}
 		return true, nil
 	})
 	if err != nil {
@@ -100,6 +103,17 @@ func (h recordHelper) listTolerant(ctx context.Context, prefix, kind string) ([]
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].ID < recs[j].ID })
 	return recs, nil
+}
+
+// tolerate logs err, the failure to load the record id of kind, and returns
+// nil, so a list leaves the record out. Under persis.WithStrictReads it
+// returns err instead.
+func (h recordHelper) tolerate(ctx context.Context, kind, id string, err error) error {
+	if persis.StrictReads(ctx) {
+		return fmt.Errorf("%s: load %s %q: %w", h.name, kind, id, err)
+	}
+	logger.Warn(ctx, h.name+": failed to load "+kind, slog.String("record", id), tag.Error(err))
+	return nil
 }
 
 // listAll drains all pages from col matching q, ignoring the Cursor field of q.
@@ -126,15 +140,37 @@ func listAllStrict(ctx context.Context, col persis.Collection, q persis.ListQuer
 	return listAllStrictWithReadError(ctx, col, q, nil)
 }
 
+// listAllStrictExcept drains records like listAllStrict, leaving out those
+// whose record ID skip reports. A collection that lists record IDs reads
+// none of them, so a skipped record costs no read and cannot fail the
+// listing.
+func listAllStrictExcept(ctx context.Context, col persis.Collection, q persis.ListQuery, skip func(id string) bool) ([]*persis.Record, error) {
+	return listStrict(ctx, col, q, skip, nil)
+}
+
 func listAllStrictWithReadError(
 	ctx context.Context,
 	col persis.Collection,
 	q persis.ListQuery,
 	onReadError recordReadErrorHandler,
 ) ([]*persis.Record, error) {
+	return listStrict(ctx, col, q, nil, onReadError)
+}
+
+func listStrict(
+	ctx context.Context,
+	col persis.Collection,
+	q persis.ListQuery,
+	skip func(id string) bool,
+	onReadError recordReadErrorHandler,
+) ([]*persis.Record, error) {
 	idCol, ok := col.(recordIDsCollection)
 	if !ok {
-		return listAll(ctx, col, q)
+		recs, err := listAll(ctx, col, q)
+		if err != nil || skip == nil {
+			return recs, err
+		}
+		return slices.DeleteFunc(recs, func(rec *persis.Record) bool { return skip(rec.ID) }), nil
 	}
 
 	ids, err := idCol.RecordIDs(ctx, q.Prefix)
@@ -144,6 +180,9 @@ func listAllStrictWithReadError(
 
 	recs := make([]*persis.Record, 0, len(ids))
 	for _, id := range ids {
+		if skip != nil && skip(id) {
+			continue
+		}
 		rec, err := col.Get(ctx, id)
 		if err != nil {
 			if errors.Is(err, persis.ErrNotFound) {

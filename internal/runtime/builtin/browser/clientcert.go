@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
 	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -81,34 +81,17 @@ func loadClientCertificates(ctx context.Context, step []cmnconfig.BrowserClientC
 	return entries, warnings, nil
 }
 
-// loadTrustedCAs loads the host's trusted authorities. Warnings report
-// hosts whose sites Chrome never routes through the certificate proxy.
-func loadTrustedCAs(ctx context.Context) ([]certproxy.TrustedCA, []string, error) {
+// loadTrustedCAs loads the host's trusted authorities.
+func loadTrustedCAs(ctx context.Context) ([]certproxy.TrustedCA, error) {
 	var entries []certproxy.TrustedCA
-	var warnings []string
 	for i, authority := range cmnconfig.GetConfig(ctx).Browser.TrustedCAs {
 		entry, err := certproxy.LoadTrustedCA(fmt.Sprintf("browser.trusted_cas[%d]", i), authority)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		entries = append(entries, entry)
-		for _, host := range authority.Hosts {
-			if bypassesCertificateProxy(host) {
-				warnings = append(warnings, fmt.Sprintf("%s: Chrome bypasses certificate routing for %s; this authority can verify an HTTPS proxy there, but a website must use a non-loopback, non-link-local hostname or address", entry.Label, host))
-			}
-		}
 	}
-	return entries, warnings, nil
-}
-
-// Chrome's implicit bypass applies to PAC routing, even for named hosts.
-func bypassesCertificateProxy(host string) bool {
-	host = hostpattern.Canonical(host)
-	if host == "localhost" || host == "loopback" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	address, err := netip.ParseAddr(host)
-	return err == nil && (address.Unmap().IsLoopback() || address.IsLinkLocalUnicast())
+	return entries, nil
 }
 
 // guardsCertificates reports whether a browser presenting certificates
@@ -147,6 +130,15 @@ func recordCertProxy(record *browserhost.Record, proxy *certproxy.Handle) {
 	record.CertProxyURL, record.CertProxyPID, record.CertProxyStartedAt = proxy.URL, proxy.PID, proxy.StartedAt
 }
 
+// recordWriteGate stores in record where the write gate runs, if the
+// browser has one.
+func recordWriteGate(record *browserhost.Record, gate *writegate.Handle) {
+	if gate == nil {
+		return
+	}
+	record.WriteGateURL, record.WriteGatePID, record.WriteGateStartedAt = gate.URL, gate.PID, gate.StartedAt
+}
+
 // recordedHandle locates the browser record describes.
 func recordedHandle(record browserhost.Record) browserHandle {
 	handle := browserHandle{
@@ -158,6 +150,9 @@ func recordedHandle(record browserhost.Record) browserHandle {
 	}
 	if record.CertProxyURL != "" {
 		handle.CertProxy = &certproxy.Handle{URL: record.CertProxyURL, PID: record.CertProxyPID, StartedAt: record.CertProxyStartedAt}
+	}
+	if record.WriteGateURL != "" {
+		handle.WriteGate = &writegate.Handle{URL: record.WriteGateURL, PID: record.WriteGatePID, StartedAt: record.WriteGateStartedAt}
 	}
 	return handle
 }

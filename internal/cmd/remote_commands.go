@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/output"
 )
 
 func toCoreDAG(name string) *ir.DAG {
@@ -188,7 +190,7 @@ func mapAPIStepInputs(inputs *[]api.StepInputDeclaration) []ir.StepInputDeclarat
 }
 
 func validateRemoteStartLikeFlags(ctx *Context) error {
-	disallowed := []string{"parent", "root", "worker-id", "attempt-id", "schedule-time", "profile", "trigger-actor"}
+	disallowed := []string{"parent", "root", "worker-id", "attempt-id", "schedule-time", "profile", "trigger-actor", recursiveOutputFlag.name}
 	for _, flag := range disallowed {
 		if ctx.Command.Flags().Changed(flag) {
 			return fmt.Errorf("--%s is only supported in the local context", flag)
@@ -245,14 +247,22 @@ func remoteRunStart(ctx *Context, args []string) error {
 		if len(args) != 1 || ctx.Command.Flags().Changed("params") || ctx.Command.ArgsLenAtDash() != -1 || stdinParamsRequested(ctx) {
 			return fmt.Errorf("parameters cannot be provided when using --from-run-id")
 		}
+		if ctx.Command.Flags().Changed(flagNode) {
+			return errNodeWithFromRunID
+		}
+		scheduledAt, err := ctx.StringParam(scheduledAtFlag.name)
+		if err != nil {
+			return err
+		}
 		dag, err := remoteResolveDAG(ctx, args[0])
 		if err != nil {
 			return err
 		}
 		nameOverride, _ := ctx.StringParam("name")
 		resp, err := ctx.Remote.rescheduleDAGRun(ctx, dag.Dag.Name, fromRunID, api.RescheduleDAGRunJSONBody{
-			DagName:  stringPtrOrNil(nameOverride),
-			DagRunId: nil,
+			DagName:      stringPtrOrNil(nameOverride),
+			DagRunId:     nil,
+			ScheduleTime: stringPtrOrNil(scheduledAt),
 		})
 		if err != nil {
 			return err
@@ -291,6 +301,10 @@ func remoteRunStart(ctx *Context, args []string) error {
 	if len(selection.steps) > 0 {
 		steps = &selection.steps
 	}
+	var outputsFromRuns *map[string]string
+	if len(selection.outputFrom) > 0 {
+		outputsFromRuns = &selection.outputFrom
+	}
 	var outputs *map[string]map[string]string
 	if len(selection.outputs) > 0 {
 		outputs = &selection.outputs
@@ -299,7 +313,15 @@ func remoteRunStart(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := ctx.Remote.startDAG(ctx, dag.FileName, api.ExecuteDAGJSONBody{
+	targetNodes, err := remoteTargetNodes(ctx)
+	if err != nil {
+		return err
+	}
+	scheduledAt, err := ctx.StringParam("scheduled-at")
+	if err != nil {
+		return err
+	}
+	body := api.ExecuteDAGJSONBody{
 		DagName:          stringPtrOrNil(nameOverride),
 		DagRunId:         stringPtrOrNil(runID),
 		Params:           stringPtrOrNil(params),
@@ -307,14 +329,65 @@ func remoteRunStart(ctx *Context, args []string) error {
 		NoReuse:          &noReuse,
 		Steps:            steps,
 		OutputsFromRunId: stringPtrOrNil(selection.outputsFrom),
+		OutputsFromRuns:  outputsFromRuns,
 		Outputs:          outputs,
+		ReuseFrom:        stringPtrOrNil(selection.reuseFrom),
 		WorkerSelector:   workerSelector,
-	})
+		TargetNodes:      targetNodes,
+		ScheduleTime:     stringPtrOrNil(scheduledAt),
+	}
+	resp, err := ctx.Remote.startDAG(ctx, dag.FileName, body)
+	if refused, ok := errors.AsType[*remoteError](err); ok && len(refused.Refused) > 0 {
+		resp, err = retryRefusedStart(ctx, dag.FileName, body, refused, selection.allowChanged)
+	}
 	if err != nil {
 		return err
 	}
+	printRemoteWarnings(ctx, resp.Warnings)
 	fmt.Println(resp.DagRunId)
 	return nil
+}
+
+// retryRefusedStart answers a start that the server refused for its carried
+// steps. With consent, a refusal of changed steps only is sent again with
+// those steps allowed; otherwise a refusal that names a changed step says how
+// to reuse it anyway. The refused start created nothing, so sending it again
+// is safe.
+func retryRefusedStart(ctx *Context, fileName string, body api.ExecuteDAGJSONBody, refused *remoteError, allowChanged bool) (*api.ExecuteDAG200JSONResponse, error) {
+	changed := make([]string, 0, len(refused.Refused))
+	for _, step := range refused.Refused {
+		if step.Status == api.CarriedStepCheckStatusChanged {
+			changed = append(changed, step.Step)
+		}
+	}
+	if len(changed) == 0 {
+		return nil, refused
+	}
+	if !allowChanged || len(changed) < len(refused.Refused) {
+		return nil, fmt.Errorf("%w; pass --allow-changed to reuse the changed steps anyway", refused)
+	}
+	body.AllowChangedSteps = &changed
+	resp, err := ctx.Remote.startDAG(ctx, fileName, body)
+	if err != nil {
+		return nil, err
+	}
+	for _, step := range refused.Refused {
+		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "reusing step %s from run %s although %s\n", step.Step, step.RunId, refusalReason(step))
+	}
+	return resp, nil
+}
+
+// refusalReason is the reason part of the message of a refused step, which
+// reads "step X cannot be reused from run Y: <reason>".
+func refusalReason(step api.CarriedStepCheck) string {
+	message := ""
+	if step.Message != nil {
+		message = *step.Message
+	}
+	if _, reason, ok := strings.Cut(message, fmt.Sprintf(" cannot be reused from run %s: ", step.RunId)); ok {
+		return reason
+	}
+	return message
 }
 
 func remoteRunEnqueue(ctx *Context, args []string) error {
@@ -349,6 +422,14 @@ func remoteRunEnqueue(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	targetNodes, err := remoteTargetNodes(ctx)
+	if err != nil {
+		return err
+	}
+	scheduledAt, err := ctx.StringParam("scheduled-at")
+	if err != nil {
+		return err
+	}
 	resp, err := ctx.Remote.enqueueDAG(ctx, dag.FileName, api.EnqueueDAGDAGRunJSONBody{
 		DagName:        stringPtrOrNil(nameOverride),
 		DagRunId:       stringPtrOrNil(runID),
@@ -357,15 +438,28 @@ func remoteRunEnqueue(ctx *Context, args []string) error {
 		Labels:         labels,
 		NoReuse:        &noReuse,
 		WorkerSelector: workerSelector,
+		TargetNodes:    targetNodes,
+		ScheduleTime:   stringPtrOrNil(scheduledAt),
 	})
 	if err != nil {
 		return err
 	}
+	printRemoteWarnings(ctx, resp.Warnings)
 	fmt.Println(resp.DagRunId)
 	return nil
 }
 
-func remoteRunStatus(ctx *Context, args []string) error {
+// printRemoteWarnings prints the warnings a server returned to stderr.
+func printRemoteWarnings(ctx *Context, warnings *[]string) {
+	if warnings == nil {
+		return
+	}
+	for _, warning := range *warnings {
+		_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "Warning: %s\n", warning)
+	}
+}
+
+func remoteRunStatus(ctx *Context, args []string, recursive bool) error {
 	subRunID, _ := ctx.StringParam("sub-run-id")
 	if subRunID != "" {
 		return fmt.Errorf("--sub-run-id is not supported for remote contexts")
@@ -387,7 +481,11 @@ func remoteRunStatus(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	displayTreeStatus(coreDAG, status)
+	var subRuns output.SubRunResolver
+	if recursive {
+		subRuns = subRunStatusResolver(ctx, status, dag.Dag.Name, runID)
+	}
+	displayTreeStatus(coreDAG, status, subRuns)
 	return nil
 }
 
@@ -489,9 +587,19 @@ func remoteRunRetry(ctx *Context, args []string) error {
 }
 
 func remoteRunRestart(ctx *Context, args []string) error {
+	if ctx.Command.Flags().Changed(scheduleTimeFlag.name) {
+		return fmt.Errorf("--%s is only supported in the local context", scheduleTimeFlag.name)
+	}
+	scheduledAt, err := ctx.StringParam(scheduledAtFlag.name)
+	if err != nil {
+		return err
+	}
 	dag, err := remoteResolveDAG(ctx, args[0])
 	if err != nil {
 		return err
+	}
+	if dag.Dag.RestartPolicy != nil {
+		return errRestartServiceDAG(dag.Dag.Name, ir.RestartPolicy(*dag.Dag.RestartPolicy))
 	}
 	runID, _ := ctx.StringParam("run-id")
 	if runID == "" {
@@ -506,13 +614,30 @@ func remoteRunRestart(ctx *Context, args []string) error {
 	if ir.Status(detail.Status) != ir.Running {
 		return fmt.Errorf("DAG %s is not running, current status: %s", dag.Dag.Name, ir.Status(detail.Status))
 	}
+	// Check the replacement before stopping the run, so a slot the server
+	// rejects leaves the run going. The replacement then names the resolved
+	// instant, so a value such as latest keeps the meaning it was checked
+	// with.
+	dryRun := true
+	plan, err := ctx.Remote.rescheduleDAGRun(ctx, dag.Dag.Name, detail.DagRunId, api.RescheduleDAGRunJSONBody{
+		ScheduleTime: stringPtrOrNil(scheduledAt),
+		DryRun:       &dryRun,
+	})
+	if err != nil {
+		return err
+	}
+	body := api.RescheduleDAGRunJSONBody{ScheduleTime: stringPtrOrNil(scheduledAt)}
+	if scheduledAt != "" && plan.ScheduleTime != nil {
+		resolved := plan.ScheduleTime.UTC().Format(time.RFC3339)
+		body.ScheduleTime = &resolved
+	}
 	if err := ctx.Remote.stopDAGRun(ctx, dag.Dag.Name, detail.DagRunId); err != nil {
 		return err
 	}
 	if err := waitForRemoteStop(ctx, dag.Dag.Name, detail.DagRunId); err != nil {
 		return err
 	}
-	resp, err := ctx.Remote.rescheduleDAGRun(ctx, dag.Dag.Name, detail.DagRunId, api.RescheduleDAGRunJSONBody{})
+	resp, err := ctx.Remote.rescheduleDAGRun(ctx, dag.Dag.Name, detail.DagRunId, body)
 	if err != nil {
 		return err
 	}

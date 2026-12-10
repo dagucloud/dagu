@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
@@ -156,6 +157,51 @@ func TestMailAccountsErrors(t *testing.T) {
 			account: "{imap: {host: h, tls: true}, password: p}",
 			wantErr: `mail account "ops@example.com": unknown field "imap.tls"`,
 		},
+		{
+			name:    "ConnectionAndPassword",
+			account: "{imap: {host: h}, connection: ops-mail, password: p}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionAndOAuth",
+			account: "{imap: {host: h}, connection: ops-mail, oauth: {provider: microsoft_refresh, client_id: c, refresh_token: r}}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionAndEmptyPassword",
+			account: "{imap: {host: h}, connection: ops-mail, password: ''}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "EmptyConnection",
+			account: "{imap: {host: h}, connection: '', password: p}",
+			wantErr: `mail account "ops@example.com": connection cannot be combined with password or oauth`,
+		},
+		{
+			name:    "ConnectionReference",
+			account: "{imap: {host: h}, connection: '${CONN}'}",
+			wantErr: `mail account "ops@example.com": connection "${CONN}" must be a literal name, not a reference`,
+		},
+		{
+			name:    "ConnectionSkipsTLSVerify",
+			account: "{imap: {host: h}, smtp: {host: s, skip_tls_verify: true}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionHostlessSMTPSkipsTLSVerify",
+			account: "{imap: {host: h}, smtp: {skip_tls_verify: true}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.skip_tls_verify cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionHostlessSMTPPinsCertificate",
+			account: "{imap: {host: h}, smtp: {tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": smtp.tls_cert_sha256 cannot be combined with connection`,
+		},
+		{
+			name:    "ConnectionPinsCertificate",
+			account: "{imap: {host: h, tls_cert_sha256: '" + strings.Repeat("ab", 32) + "'}, connection: ops-mail}",
+			wantErr: `mail account "ops@example.com": imap.tls_cert_sha256 cannot be combined with connection`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -185,6 +231,36 @@ steps:
 	require.NoError(t, err)
 	assert.Equal(t, &ir.MailServer{Host: "imap.example.com", Port: "993", Security: "${IMAP_SECURITY}"},
 		dag.MailAccounts["ops@example.com"].IMAP)
+}
+
+// The pin is stored in lowercase hex; colons and upper case are accepted.
+func TestMailAccountsTLSCertSHA256(t *testing.T) {
+	t.Parallel()
+
+	const pin = "3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a3f2a"
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com, tls_cert_sha256: "`+strings.ToUpper(pin)+`"}
+    smtp: {host: smtp.example.com, tls_cert_sha256: "`+strings.TrimSuffix(strings.Repeat("3F:2A:", 16), ":")+`"}
+    password: p
+steps:
+  - run: "true"
+`))
+	require.NoError(t, err)
+	account := dag.MailAccounts["ops@example.com"]
+	assert.Equal(t, pin, account.IMAP.TLSCertSHA256)
+	assert.Equal(t, pin, account.SMTP.TLSCertSHA256)
+
+	_, err = spec.LoadYAML(context.Background(), []byte(`
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com, tls_cert_sha256: abc123}
+    password: p
+steps:
+  - run: "true"
+`))
+	require.ErrorContains(t, err, "imap.tls_cert_sha256 must be a SHA-256 fingerprint of 64 hex characters")
 }
 
 func TestMailAccountsKeyErrors(t *testing.T) {

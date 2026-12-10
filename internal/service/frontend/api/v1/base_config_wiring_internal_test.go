@@ -41,6 +41,33 @@ func TestRestoreSnapshotSMTP(t *testing.T) {
 	assert.Equal(t, dag.YamlData, restored.YamlData)
 }
 
+// A retry in a project made from a v2 workspace, which has no base.yaml of
+// its own, keeps the mail settings of v2's base configs, the workspace's
+// over paths.base_config.
+func TestRestoreMigratedProjectSMTP(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	global := filepath.Join(dir, "base.yaml")
+	require.NoError(t, os.WriteFile(global, []byte("smtp:\n  host: global.example\n  port: \"2525\"\n"), 0600))
+	accounts := workspace.BaseConfigPath(filepath.Join(dir, "dags"), "accounts")
+	require.NoError(t, os.MkdirAll(filepath.Dir(accounts), 0750))
+	require.NoError(t, os.WriteFile(accounts, []byte("smtp:\n  host: accounts.example\n"), 0600))
+	ownBase := filepath.Join(dir, "projects", "billing", "base.yaml")
+	a := &API{config: &config.Config{Paths: config.PathsConfig{BaseConfig: ownBase}}}
+	WithBaseConfigFallback(global, accounts)(a)
+	dag := &ir.DAG{
+		Name: "invoice", YamlData: []byte("steps:\n  - run: echo original\n"),
+		BaseConfigData: []byte("smtp:\n  host: old.example\n"),
+	}
+
+	restored, _, err := a.restoreDAGRunSnapshot(context.Background(), dag, &ir.DAGRunStatus{})
+	require.NoError(t, err)
+	require.NotNil(t, restored.SMTP)
+	assert.Equal(t, "accounts.example", restored.SMTP.Host)
+	assert.Equal(t, "2525", restored.SMTP.Port)
+}
+
 func TestRestoreLegacyChildSMTP(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -151,4 +178,35 @@ func TestGetWorkspaceBaseConfigUsesProvider(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "max_active_runs: 2\n", response.(generated.GetWorkspaceBaseConfig200JSONResponse).Spec)
+}
+
+// The llm block of a base config can list skills, which the validation reads
+// from the skills directory of the DAGs directory.
+func TestBaseConfigValidationFindsTheSkills(t *testing.T) {
+	t.Parallel()
+
+	dagsDir := t.TempDir()
+	folder := filepath.Join(dagsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"), []byte("---\nname: tone\ndescription: Voice\n---\nBe kind.\n"), 0o600))
+	validate := func(spec string) []string {
+		a := &API{
+			config:          &config.Config{Paths: config.PathsConfig{DAGsDir: dagsDir}},
+			baseConfigStore: stubBaseConfigStore{},
+			baseConfigProvider: func(string) (dagsettings.BaseConfigStore, error) {
+				return stubBaseConfigStore{spec: spec}, nil
+			},
+			workspaceStore: workspaceStoreStub{item: &workspace.Workspace{Name: "operations"}},
+		}
+		response, err := a.GetWorkspaceBaseConfig(context.Background(), generated.GetWorkspaceBaseConfigRequestObject{
+			WorkspaceName: "operations",
+		})
+		require.NoError(t, err)
+		return response.(generated.GetWorkspaceBaseConfig200JSONResponse).Errors
+	}
+
+	assert.Empty(t, validate("llm:\n  provider: local\n  model: m\n  skills: [tone]\n"))
+	errs := validate("llm:\n  provider: local\n  model: m\n  skills: [nothing]\n")
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], `skill "nothing" does not exist`)
 }

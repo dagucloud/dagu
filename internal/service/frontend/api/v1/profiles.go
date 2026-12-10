@@ -65,14 +65,14 @@ func (a *API) requireRuntimeProfileManage(ctx context.Context, item *profilepkg.
 	if item.Protected {
 		return a.requireAdmin(ctx)
 	}
-	return a.requireManagerOrAbove(ctx)
+	return a.requireManagerInScope(ctx)
 }
 
 func (a *API) requireRuntimeProfileUpdate(ctx context.Context, item *profilepkg.Profile, protectedRequested bool) error {
 	if item.Protected || protectedRequested {
 		return a.requireAdmin(ctx)
 	}
-	return a.requireManagerOrAbove(ctx)
+	return a.requireManagerInScope(ctx)
 }
 
 func (a *API) requireRuntimeProfileView(ctx context.Context, item *profilepkg.Profile) error {
@@ -86,7 +86,7 @@ func (a *API) ListRuntimeProfiles(ctx context.Context, _ api.ListRuntimeProfiles
 	if a.profileStore == nil {
 		return nil, profileStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return nil, err
 	}
 
@@ -112,7 +112,7 @@ func (a *API) CreateRuntimeProfile(ctx context.Context, request api.CreateRuntim
 	if a.profileStore == nil {
 		return nil, profileStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -156,7 +156,7 @@ func (a *API) GetGlobalRuntimeProfileDefaults(
 	ctx context.Context,
 	_ api.GetGlobalRuntimeProfileDefaultsRequestObject,
 ) (api.GetGlobalRuntimeProfileDefaultsResponseObject, error) {
-	if err := a.requireAdmin(ctx); err != nil {
+	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
@@ -173,7 +173,7 @@ func (a *API) UpdateGlobalRuntimeProfileDefaults(
 	ctx context.Context,
 	request api.UpdateGlobalRuntimeProfileDefaultsRequestObject,
 ) (api.UpdateGlobalRuntimeProfileDefaultsResponseObject, error) {
-	if err := a.requireAdmin(ctx); err != nil {
+	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
@@ -191,7 +191,7 @@ func (a *API) SetGlobalRuntimeProfileDefaultVariable(
 	ctx context.Context,
 	request api.SetGlobalRuntimeProfileDefaultVariableRequestObject,
 ) (api.SetGlobalRuntimeProfileDefaultVariableResponseObject, error) {
-	if err := a.requireAdmin(ctx); err != nil {
+	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
@@ -209,7 +209,7 @@ func (a *API) SetGlobalRuntimeProfileDefaultSecret(
 	ctx context.Context,
 	request api.SetGlobalRuntimeProfileDefaultSecretRequestObject,
 ) (api.SetGlobalRuntimeProfileDefaultSecretResponseObject, error) {
-	if err := a.requireAdmin(ctx); err != nil {
+	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
@@ -227,7 +227,7 @@ func (a *API) DeleteGlobalRuntimeProfileDefaultEntry(
 	ctx context.Context,
 	request api.DeleteGlobalRuntimeProfileDefaultEntryRequestObject,
 ) (api.DeleteGlobalRuntimeProfileDefaultEntryResponseObject, error) {
-	if err := a.requireAdmin(ctx); err != nil {
+	if err := a.requireProfileDefaultsRole(ctx); err != nil {
 		return nil, err
 	}
 	ref := profilepkg.GlobalInheritedRef()
@@ -808,7 +808,7 @@ func (a *API) getRuntimeProfileForView(ctx context.Context, name string) (*profi
 	if a.profileStore == nil {
 		return nil, profileStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return nil, err
 	}
 	trimmed := strings.TrimSpace(name)
@@ -857,14 +857,20 @@ func (a *API) ensureRunnableRuntimeProfileAvailable(ctx context.Context, name st
 }
 
 func (a *API) ensureRunnableRuntimeProfileAccess(ctx context.Context, name string, requireProtectedAccess bool) (string, error) {
+	return a.ensureRunnableProfileIn(ctx, a.profileStore, name, requireProtectedAccess)
+}
+
+// ensureRunnableProfileIn is ensureRunnableRuntimeProfileAccess for a
+// project's profiles.
+func (a *API) ensureRunnableProfileIn(ctx context.Context, profiles profilepkg.Store, name string, requireProtectedAccess bool) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return "", nil
 	}
-	if a.profileStore == nil {
+	if profiles == nil {
 		return "", profileStoreUnavailable()
 	}
-	item, err := profilepkg.NewManager(a.profileStore, a.secretStore).EnsureRunnable(ctx, trimmed)
+	item, err := profilepkg.NewManager(profiles, nil).EnsureRunnable(ctx, trimmed)
 	if errors.Is(err, profilepkg.ErrInvalidName) {
 		return "", &Error{
 			HTTPStatus: http.StatusBadRequest,

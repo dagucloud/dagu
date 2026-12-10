@@ -11,6 +11,7 @@ import (
 )
 
 func TestReadReferenceTargets(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -58,6 +59,7 @@ func TestReadReferenceTargets(t *testing.T) {
 }
 
 func TestReadReferenceCollectionTarget(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 
@@ -67,6 +69,7 @@ func TestReadReferenceCollectionTarget(t *testing.T) {
 }
 
 func TestReadReferenceURIMode(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 

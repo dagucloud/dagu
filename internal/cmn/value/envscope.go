@@ -6,11 +6,15 @@ package value
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // internalSecretPrefix must match secrets.PresolvedEnvPrefix.
@@ -46,6 +50,9 @@ type EnvEntry struct {
 	Value  string
 	Source EnvSource
 	Origin string // stepID for outputs, filepath for dotenv (optional metadata)
+	// Masked marks an output variable restored with a secret masked. A read
+	// of it is recorded (see TrackMaskedReads).
+	Masked bool
 }
 
 // EnvScope is an isolated, immutable environment scope for DAG loading/execution.
@@ -53,33 +60,59 @@ type EnvEntry struct {
 type EnvScope struct {
 	mu      sync.RWMutex
 	entries map[string]EnvEntry
-	parent  *EnvScope
+	// masked holds secret values that are not environment variables, keyed
+	// by label. Only AllSecrets returns them.
+	masked map[string]string
+	parent *EnvScope
+	// holdsMaskedOutput is set when this scope or a parent holds an entry
+	// marked Masked.
+	holdsMaskedOutput bool
+}
+
+func (e *EnvScope) hasMaskedOutput() bool {
+	return e != nil && e.holdsMaskedOutput
 }
 
 // NewEnvScope creates a new EnvScope, optionally inheriting from parent.
 // If includeOS is true, it includes os.Environ() as the base layer.
 func NewEnvScope(parent *EnvScope, includeOS bool) *EnvScope {
 	e := &EnvScope{
-		entries: make(map[string]EnvEntry),
-		parent:  parent,
+		entries:           make(map[string]EnvEntry),
+		parent:            parent,
+		holdsMaskedOutput: parent.hasMaskedOutput(),
 	}
 	if includeOS {
 		for _, env := range os.Environ() {
-			if k, v, ok := strings.Cut(env, "="); ok {
-				// Skip internal transport vars for pre-resolved secrets.
-				// These are only consumed by the env secret resolver via
-				// direct os.LookupEnv; they must not appear in step environments.
-				// Must match secrets.PresolvedEnvPrefix (duplicated to avoid
-				// circular import: eval <- secrets).
-				normalizedKey := strings.ToUpper(k)
-				if strings.HasPrefix(normalizedKey, internalSecretPrefix) || strings.HasPrefix(normalizedKey, internalTransportPrefix) || normalizedKey == internalBuildEnvFileKey {
-					continue
-				}
+			if k, v, ok := strings.Cut(env, "="); ok && !hiddenFromWorkflows(k) {
 				e.entries[k] = EnvEntry{Key: k, Value: v, Source: EnvSourceOS}
 			}
 		}
 	}
 	return e
+}
+
+// hiddenFromWorkflows reports whether a process environment variable stays
+// out of everything a workflow sees or expands. The internal transport
+// variables for pre-resolved secrets are consumed only by the env secret
+// resolver, through a direct os.LookupEnv; Dagu's own credentials are for the
+// processes Dagu starts for itself.
+func hiddenFromWorkflows(key string) bool {
+	// Must match secrets.PresolvedEnvPrefix (duplicated to avoid circular
+	// import: eval <- secrets).
+	normalizedKey := strings.ToUpper(key)
+	return strings.HasPrefix(normalizedKey, internalSecretPrefix) ||
+		strings.HasPrefix(normalizedKey, internalTransportPrefix) ||
+		normalizedKey == internalBuildEnvFileKey ||
+		config.IsCredentialEnv(key)
+}
+
+// lookupProcessEnv looks name up in the process environment as a workflow
+// sees it: the expansion fallback when no scope applies.
+func lookupProcessEnv(name string) (string, bool) {
+	if hiddenFromWorkflows(name) {
+		return "", false
+	}
+	return os.LookupEnv(name)
 }
 
 // WithEntry returns a new EnvScope with the given entry added.
@@ -92,8 +125,9 @@ func (e *EnvScope) WithEntry(key, value string, source EnvSource) *EnvScope {
 // The original scope is not modified (immutable).
 func (e *EnvScope) WithEntryOrigin(key, value string, source EnvSource, origin string) *EnvScope {
 	newScope := &EnvScope{
-		entries: make(map[string]EnvEntry, 1),
-		parent:  e,
+		entries:           make(map[string]EnvEntry, 1),
+		parent:            e,
+		holdsMaskedOutput: e.hasMaskedOutput(),
 	}
 	newScope.entries[key] = EnvEntry{Key: key, Value: value, Source: source, Origin: origin}
 	return newScope
@@ -106,17 +140,21 @@ func (e *EnvScope) WithEntries(entries map[string]string, source EnvSource) *Env
 }
 
 // WithStepOutputs returns a new EnvScope with step output variables added.
-// The stepID is recorded as the origin for debugging.
-func (e *EnvScope) WithStepOutputs(outputs map[string]string, stepID string) *EnvScope {
+// The stepID is recorded as the origin. The variables named in masked were
+// restored with a secret masked.
+func (e *EnvScope) WithStepOutputs(outputs map[string]string, stepID string, masked ...string) *EnvScope {
 	if len(outputs) == 0 {
 		return e
 	}
 	newScope := &EnvScope{
-		entries: make(map[string]EnvEntry, len(outputs)),
-		parent:  e,
+		entries:           make(map[string]EnvEntry, len(outputs)),
+		parent:            e,
+		holdsMaskedOutput: e.hasMaskedOutput(),
 	}
 	for k, v := range outputs {
-		newScope.entries[k] = EnvEntry{Key: k, Value: v, Source: EnvSourceOutput, Origin: stepID}
+		entry := EnvEntry{Key: k, Value: v, Source: EnvSourceOutput, Origin: stepID, Masked: slices.Contains(masked, k)}
+		newScope.entries[k] = entry
+		newScope.holdsMaskedOutput = newScope.holdsMaskedOutput || entry.Masked
 	}
 	return newScope
 }
@@ -219,12 +257,33 @@ func (e *EnvScope) ToSliceWithoutOriginOrSources(origin string, sources ...EnvSo
 	return result
 }
 
+// Without returns a scope with one layer: the effective entries of this scope
+// except the entries that drop reports. The decision applies to the entry that
+// wins the scope chain, so a dropped name is absent, and no value that it
+// shadows takes its place. Each kept entry keeps its source and origin, and
+// the values added with WithMaskedSecrets stay.
+func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
+	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
+	if e == nil {
+		return result
+	}
+	for key, entry := range e.collectAllEntries() {
+		if drop(entry) {
+			continue
+		}
+		result.entries[key] = entry
+		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
+	}
+	e.collectMasked(result.masked)
+	return result
+}
+
 // WithEntriesOrigin returns a new scope with source and origin metadata.
 func (e *EnvScope) WithEntriesOrigin(entries map[string]string, source EnvSource, origin string) *EnvScope {
 	if len(entries) == 0 {
 		return e
 	}
-	newScope := &EnvScope{entries: make(map[string]EnvEntry, len(entries)), parent: e}
+	newScope := &EnvScope{entries: make(map[string]EnvEntry, len(entries)), parent: e, holdsMaskedOutput: e.hasMaskedOutput()}
 	for key, value := range entries {
 		newScope.entries[key] = EnvEntry{Key: key, Value: value, Source: source, Origin: origin}
 	}
@@ -237,9 +296,10 @@ func (e *EnvScope) WithEnvEntries(entries []EnvEntry) *EnvScope {
 	if len(entries) == 0 {
 		return e
 	}
-	newScope := &EnvScope{entries: make(map[string]EnvEntry, len(entries)), parent: e}
+	newScope := &EnvScope{entries: make(map[string]EnvEntry, len(entries)), parent: e, holdsMaskedOutput: e.hasMaskedOutput()}
 	for _, entry := range entries {
 		newScope.entries[entry.Key] = entry
+		newScope.holdsMaskedOutput = newScope.holdsMaskedOutput || entry.Masked
 	}
 	return newScope
 }
@@ -309,6 +369,16 @@ func (e *EnvScope) Expand(s string) string {
 	return expandWithLookup(s, e.Get, true)
 }
 
+// ExpandPath expands ${VAR} and $VAR in the filesystem path s using this
+// scope. A backslash in s is path text, never an escape marker. Variables not
+// found in the scope are preserved in their original form.
+func (e *EnvScope) ExpandPath(s string) string {
+	if e == nil {
+		return s
+	}
+	return expandWithLookup(s, e.Get, false)
+}
+
 // Debug returns a string representation for debugging
 func (e *EnvScope) Debug() string {
 	if e == nil {
@@ -354,10 +424,38 @@ func (e *EnvScope) AllBySource(source EnvSource) map[string]string {
 	return e.collectAll(func(entry EnvEntry) bool { return entry.Source == source })
 }
 
-// AllSecrets returns all entries with EnvSourceSecret.
-// This is a convenience method for output masking.
+// WithMaskedSecrets returns a new EnvScope whose AllSecrets also returns
+// values, keyed by label. The values are masked as secrets are, but they are
+// not environment variables: lookups, expansion, and exported environments
+// never see them. Labels must not collide with variable names.
+func (e *EnvScope) WithMaskedSecrets(values map[string]string) *EnvScope {
+	if len(values) == 0 {
+		return e
+	}
+	return &EnvScope{
+		entries:           make(map[string]EnvEntry),
+		masked:            maps.Clone(values),
+		parent:            e,
+		holdsMaskedOutput: e.hasMaskedOutput(),
+	}
+}
+
+// AllSecrets returns all entries with EnvSourceSecret and every value added
+// with WithMaskedSecrets. It is meant for output masking.
 func (e *EnvScope) AllSecrets() map[string]string {
-	return e.AllBySource(EnvSourceSecret)
+	secrets := e.AllBySource(EnvSourceSecret)
+	e.collectMasked(secrets)
+	return secrets
+}
+
+func (e *EnvScope) collectMasked(result map[string]string) {
+	if e == nil {
+		return
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	e.parent.collectMasked(result)
+	maps.Copy(result, e.masked)
 }
 
 // AllUserEnvs returns all entries excluding OS environment.

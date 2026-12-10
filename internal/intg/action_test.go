@@ -15,6 +15,8 @@ import (
 )
 
 func TestDaguActionRunsSourceBundleDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	actionDir := t.TempDir()
@@ -71,6 +73,8 @@ steps:
 }
 
 func TestDaguActionPublishesCallerOutputs(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	actionDir := t.TempDir()

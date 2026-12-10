@@ -4,6 +4,9 @@
 package distr_test
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
@@ -16,6 +19,8 @@ import (
 )
 
 func TestExecution_QueuedDispatch_ConsumesBulkItems(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const (
 		queueName = "bulk-q"
 	)
@@ -96,6 +101,8 @@ func queuedDispatchBulkTimeout() time.Duration {
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenWorkerRegistersLater(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-late-worker-test
@@ -121,6 +128,8 @@ steps:
 }
 
 func TestExecution_QueuedDispatch_RecoversWhenMatchingWorkerRegistersLater(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 type: graph
 name: worker-selector-recovery-test
@@ -145,6 +154,62 @@ steps:
 	status := f.waitForStatus(ir.Succeeded, 20*time.Second)
 	require.Equal(t, "matching-worker", status.WorkerID)
 	requireQueueEventuallyEmpty(t, f)
+}
+
+// A queued run dispatched while its only worker is busy keeps waiting for that
+// worker past the dispatch reservation TTL. The scheduler has already dequeued
+// it, so dropping its pending task would leave it queued with nothing left to
+// run it.
+func TestExecution_QueuedDispatch_WaitsForBusyWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	const queueName = "busy-worker-q"
+	releaseFile := filepath.Join(t.TempDir(), "busy-worker.release")
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("ok"), 0o600)
+	})
+
+	f := newTestFixture(t, fmt.Sprintf(`
+type: graph
+name: busy-worker-test
+queue: %s
+worker_selector:
+  test: "true"
+steps:
+  - name: wait
+    run: |
+%s
+`, queueName, indentYAMLBlock(waitForReleaseFileScript(releaseFile), 6)),
+		withWorkerMaxActiveRuns(1),
+		withStaleThresholds(testStaleHeartbeatThreshold, testStaleLeaseThreshold),
+		withDispatchReservationTTL(testDispatchReservationTTL),
+		withZombieDetectionInterval(testZombieDetectorInterval),
+		withConfigMutator(func(c *config.Config) {
+			c.Queues.Config = []config.QueueConfig{{Name: queueName, MaxActiveRuns: 2}}
+		}),
+	)
+	defer f.cleanup()
+
+	require.NoError(t, f.enqueue())
+	require.NoError(t, f.enqueue())
+	requireQueuedItemCountEventually(t, f, 2, 5*time.Second)
+	f.startScheduler(30 * time.Second)
+
+	oneRunningOneQueued := func() bool {
+		counts, _, err := dagRunStatusCounts(f)
+		if err != nil {
+			return false
+		}
+		count, err := queuedItemCount(f)
+		return err == nil && count == 0 && counts[ir.Running] == 1 && counts[ir.Queued] == 1
+	}
+	require.Eventually(t, oneRunningOneQueued, distrTestTimeout(15*time.Second), 100*time.Millisecond,
+		"both runs should leave the queue, one running and one waiting for the worker")
+	require.Never(t, func() bool { return !oneRunningOneQueued() }, 3*testDispatchReservationTTL, 200*time.Millisecond,
+		"the waiting run should stay queued past the reservation TTL")
+
+	require.NoError(t, os.WriteFile(releaseFile, []byte("ok"), 0o600))
+	requireAllQueuedRunsConsumed(t, f, 2, distrTestTimeout(30*time.Second))
 }
 
 func requireQueuedRunStillPending(t *testing.T, f *testFixture, duration time.Duration) {
@@ -205,41 +270,41 @@ func requireAllQueuedRunsConsumed(t *testing.T, f *testFixture, expectedRuns int
 	t.Helper()
 
 	deadline := time.Now().Add(timeout)
-	lastSummary := "no status collected"
-	for time.Now().Before(deadline) {
-		counts, total, err := dagRunStatusCounts(f)
-		if err != nil {
-			lastSummary = err.Error()
-			time.Sleep(time.Second)
-			continue
-		}
-		queueCount, err := queuedItemCount(f)
-		if err != nil {
-			lastSummary = err.Error()
-			time.Sleep(time.Second)
-			continue
-		}
-
-		lastSummary = formatStatusSummary(counts, total, queueCount)
-
-		if total == expectedRuns &&
-			queueCount == 0 &&
-			counts[ir.Succeeded] == expectedRuns &&
-			counts[ir.Queued] == 0 &&
-			counts[ir.Running] == 0 &&
-			counts[ir.NotStarted] == 0 &&
-			counts[ir.Failed] == 0 &&
-			counts[ir.Aborted] == 0 &&
-			counts[ir.Waiting] == 0 &&
-			counts[ir.Rejected] == 0 &&
-			counts[ir.PartiallySucceeded] == 0 {
+	for {
+		summary, consumed := queuedRunsConsumed(f, expectedRuns)
+		if consumed {
 			return
 		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("expected %d queued runs to be fully consumed; last state: %s", expectedRuns, summary)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
 
-		time.Sleep(time.Second)
+// queuedRunsConsumed reports whether all expectedRuns runs succeeded and left
+// the queue, with a summary of what it found.
+func queuedRunsConsumed(f *testFixture, expectedRuns int) (string, bool) {
+	counts, total, err := dagRunStatusCounts(f)
+	if err != nil {
+		return err.Error(), false
+	}
+	queueCount, err := queuedItemCount(f)
+	if err != nil {
+		return err.Error(), false
 	}
 
-	t.Fatalf("expected %d queued runs to be fully consumed; last state: %s", expectedRuns, lastSummary)
+	return formatStatusSummary(counts, total, queueCount), total == expectedRuns &&
+		queueCount == 0 &&
+		counts[ir.Succeeded] == expectedRuns &&
+		counts[ir.Queued] == 0 &&
+		counts[ir.Running] == 0 &&
+		counts[ir.NotStarted] == 0 &&
+		counts[ir.Failed] == 0 &&
+		counts[ir.Aborted] == 0 &&
+		counts[ir.Waiting] == 0 &&
+		counts[ir.Rejected] == 0 &&
+		counts[ir.PartiallySucceeded] == 0
 }
 
 func dagRunStatusCounts(f *testFixture) (map[ir.Status]int, int, error) {

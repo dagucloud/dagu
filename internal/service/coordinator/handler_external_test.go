@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	coord "github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -251,6 +252,83 @@ func TestHandlerPollDistributedWakeDoesNotBlockManyPollers(t *testing.T) {
 	}
 }
 
+// While admission is closed, a poller claims no task, however often a
+// dispatch wakes it, and waits as when none is pending.
+func TestHandlerPollHandsOutNoTaskWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	store := &pollingDispatchStore{}
+	store.SetClaimed(&dispatch.ClaimedDispatchTask{
+		Task: &dispatch.DispatchTask{
+			DAGRunID:   "run-held",
+			Target:     "dag-held",
+			Definition: "name: dag-held\nsteps:\n  - name: step\n    run: echo held",
+		},
+		ClaimToken: "claim-held",
+	})
+	handler := coord.NewHandler(coord.HandlerConfig{DispatchTaskStore: store})
+	coord.SetDispatchPollWaitForTest(t, handler, time.Millisecond, 2*time.Millisecond)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	handler.SetAdmission(gate)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	coord.NotifyDispatchAvailableForTest(handler)
+	resp, err := handler.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-held",
+		PollerId: "poller-held",
+	})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, resp)
+	assert.Zero(t, store.ClaimCalls())
+}
+
+// Admission that closes while a poller claims a task takes the task back
+// before the worker sees it.
+func TestHandlerPollReleasesClaimWhenAdmissionCloses(t *testing.T) {
+	t.Parallel()
+
+	gate := new(intake.Gate)
+	store := &admissionClosingStore{gate: gate, claimReleaseStore: &claimReleaseStore{
+		claimed: &dispatch.ClaimedDispatchTask{
+			Task: &dispatch.DispatchTask{
+				DAGRunID:   "run-late",
+				Target:     "dag-late",
+				Definition: "name: dag-late\nsteps:\n  - name: step\n    run: echo late",
+			},
+			ClaimToken: "claim-late",
+		},
+	}}
+	handler := coord.NewHandler(coord.HandlerConfig{DispatchTaskStore: store})
+	coord.SetDispatchPollWaitForTest(t, handler, time.Millisecond, 2*time.Millisecond)
+	handler.SetAdmission(gate)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	resp, err := handler.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-late",
+		PollerId: "poller-late",
+	})
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Nil(t, resp)
+	assert.Equal(t, "claim-late", store.releasedToken)
+}
+
+// admissionClosingStore closes gate while it claims a task, as when the
+// service stops during the claim.
+type admissionClosingStore struct {
+	*claimReleaseStore
+	gate *intake.Gate
+}
+
+func (s *admissionClosingStore) ClaimNext(ctx context.Context, claim dispatch.DispatchTaskClaim) (*dispatch.ClaimedDispatchTask, error) {
+	s.gate.Close("Dagu is stopping and admits no new runs")
+	return s.claimReleaseStore.ClaimNext(ctx, claim)
+}
+
 type claimReleaseStore struct {
 	claimed       *dispatch.ClaimedDispatchTask
 	releasedToken string
@@ -279,11 +357,15 @@ func (s *claimReleaseStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (s *claimReleaseStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *claimReleaseStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, string, time.Duration) (int, error) {
+func (s *claimReleaseStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -291,8 +373,28 @@ func (s *claimReleaseStore) HasOutstandingAttempt(context.Context, string, time.
 	return false, nil
 }
 
+func (s *claimReleaseStore) HasOutstandingAttemptUncached(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (*claimReleaseStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *claimReleaseStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *claimReleaseStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *claimReleaseStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *claimReleaseStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *claimReleaseStore) DeletePending(context.Context, string) error {
@@ -325,11 +427,15 @@ func (s *pollingDispatchStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (s *pollingDispatchStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *pollingDispatchStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, string, time.Duration) (int, error) {
+func (s *pollingDispatchStore) CountOutstandingByQueue(context.Context, dispatch.ProjectScope, string, time.Duration) (int, error) {
 	return 0, nil
 }
 
@@ -337,8 +443,28 @@ func (s *pollingDispatchStore) HasOutstandingAttempt(context.Context, string, ti
 	return false, nil
 }
 
+func (s *pollingDispatchStore) HasOutstandingAttemptUncached(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (*pollingDispatchStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *pollingDispatchStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *pollingDispatchStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *pollingDispatchStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *pollingDispatchStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *pollingDispatchStore) DeletePending(context.Context, string) error {

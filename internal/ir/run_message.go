@@ -23,6 +23,16 @@ type LLMMessage struct {
 	ToolCallID string              `json:"tool_call_id,omitempty"`
 	ToolCalls  []ToolCall          `json:"tool_calls,omitempty"`
 	Metadata   *LLMMessageMetadata `json:"metadata,omitempty"`
+	// Images are sent with a user message ahead of its text, for the one
+	// request that carries them; they are never kept with a run.
+	Images []LLMImage `json:"-"`
+}
+
+// LLMImage is an encoded image attached to a message.
+type LLMImage struct {
+	// MediaType is the image's IANA media type, such as image/png.
+	MediaType string
+	Data      []byte
 }
 
 // LLMMessageMetadata contains metadata about an LLM API call.
@@ -40,6 +50,10 @@ type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description,omitempty"`
 	Parameters  map[string]any `json:"parameters,omitempty"`
+	// Source tells where a tool of the catalog of a chat step comes from:
+	// dag:<name> for a DAG tool, or skills for load_skill. It is empty for a
+	// tool outside that catalog, such as respond, and for an older run.
+	Source string `json:"source,omitempty"`
 }
 
 // DeduplicateSystemMessages keeps only the first system message.

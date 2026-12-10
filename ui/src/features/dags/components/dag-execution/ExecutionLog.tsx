@@ -17,12 +17,14 @@ import { Download, FileArchive } from 'lucide-react';
 import { components, Status } from '../../../../api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ReloadButton } from '@/components/ui/reload-button';
+import { RefreshButton } from '@/components/ui/refresh-button';
+import { Spinner } from '@/components/ui/spinner';
 import { Switch } from '@/components/ui/switch';
-import { downloadFromUrl, downloadFromForm } from '@/lib/download';
+import { downloadFile } from '@/lib/download';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUserPreferences } from '../../../../contexts/UserPreference';
 import { useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -36,7 +38,14 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
 import { LogChunks } from './LogChunks';
-import { LogViewModeSwitch } from './LogViewModeSwitch';
+import {
+  awayKeys,
+  distanceFromLiveEnd,
+  lineAt,
+  LogOrderToggle,
+  useLogOrder,
+} from './LogOrderToggle';
+import { LogViewModeSwitch, type LogViewMode } from './LogViewModeSwitch';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 
 // Largest tail size streamed over SSE; larger page sizes fall back to REST
@@ -68,19 +77,40 @@ type Props = {
   dagRunId: string;
   /** Full DAG-run details (optional) - used to determine if this is a sub DAG-run */
   dagRun?: components['schemas']['DAGRunDetails'];
+  /**
+   * Lines that ran before the run, such as the logs of the steps that it
+   * reused. They scroll with the lines of the log: before them when the
+   * oldest line is at the top, after them when the newest line is.
+   */
+  cachedLines?:
+    | React.ReactNode
+    | ((mode: 'activity' | 'raw') => React.ReactNode);
+  /** Offers the Page View switch (default true). Without it only the tail shows. */
+  pageView?: boolean;
+  /** Controls of the host at the end of the toolbar, such as a link to the log page. */
+  toolbarExtra?: React.ReactNode;
 };
 
 /**
  * ExecutionLog displays the log output for a DAG run
  * Fetches log data from the API and refreshes every 30 seconds
  */
-function ExecutionLog({ name, dagRunId, dagRun }: Props) {
+function ExecutionLog({
+  name,
+  dagRunId,
+  dagRun,
+  cachedLines,
+  pageView = true,
+  toolbarExtra,
+}: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const config = useConfig();
   const { showToast } = useSimpleToast();
   const { preferences, updatePreference } = useUserPreferences();
-  const [viewMode, setViewMode] = useState<'tail' | 'head' | 'page'>('tail');
+  const [viewMode, setViewMode] = useState<LogViewMode>('tail');
+  const { newestFirst, toggle: toggleOrder } = useLogOrder();
   const [pageSize, setPageSize] = useState(1000);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageInput, setPageInput] = useState<number | ''>(1);
@@ -159,7 +189,6 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
 
   // Build query params based on view mode
   const tail = viewMode === 'tail' ? pageSize : undefined;
-  const head = viewMode === 'head' ? pageSize : undefined;
   const offset =
     viewMode === 'page' ? (currentPage - 1) * pageSize + 1 : undefined;
   const limit = viewMode === 'page' ? pageSize : undefined;
@@ -183,7 +212,6 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
         query: {
           remoteNode,
           tail,
-          head,
           offset,
           limit,
         },
@@ -205,7 +233,6 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
         query: {
           remoteNode,
           tail,
-          head,
           offset,
           limit,
         },
@@ -227,11 +254,14 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
   const sseLogData: LogWithPagination | null =
     useSSE && sseResult.data ? { ...sseResult.data.schedulerLog } : null;
 
-  const scrollToBottom = useCallback(() => {
-    if (logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
+  // The live end of the log: the bottom when the oldest line is at the top,
+  // the top when the newest line is.
+  const scrollToLiveEnd = useCallback(() => {
+    const container = logContainerRef.current;
+    if (container) {
+      container.scrollTop = newestFirst ? 0 : container.scrollHeight;
     }
-  }, []);
+  }, [newestFirst]);
 
   const latestData = (sseLogData || data || cachedData) as
     | LogWithPagination
@@ -264,7 +294,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
   const keepsReaderPlace = !isLiveMode && readerAwayRange === range;
   useLayoutEffect(() => {
     if (following && viewMode === 'tail' && !keepsReaderPlace) {
-      scrollToBottom();
+      scrollToLiveEnd();
     }
   }, [
     latestData?.content,
@@ -272,7 +302,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
     following,
     keepsReaderPlace,
     viewMode,
-    scrollToBottom,
+    scrollToLiveEnd,
   ]);
 
   // Handle data loading and navigation state
@@ -323,7 +353,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
     setPageInput(currentPage);
   }, [currentPage]);
 
-  function handleViewModeChange(mode: 'tail' | 'head' | 'page'): void {
+  function handleViewModeChange(mode: LogViewMode): void {
     if (mode === viewMode) return;
     setViewMode(mode);
     setCurrentPage(1);
@@ -377,19 +407,17 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
 
     const url = new URL(endpoint, window.location.origin);
     url.searchParams.set('remoteNode', remoteNode);
+    if (project) url.searchParams.set('project', project);
 
     try {
-      await downloadFromUrl(
-        url.toString(),
-        `${name}-${dagRunId}-scheduler.log`
-      );
+      await downloadFile(url.toString(), `${name}-${dagRunId}-scheduler.log`);
     } catch (err) {
       console.error('Download failed:', err);
     }
-  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode]);
+  }, [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, project, remoteNode]);
 
   const handleDownloadStepLogs = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
+    async (event: React.MouseEvent<HTMLButtonElement>) => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
@@ -398,10 +426,18 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
           : `${config.apiURL}/dag-runs/${name}/${dagRunId}/steps/log/download`;
         const url = new URL(endpoint, window.location.origin);
         url.searchParams.set('remoteNode', remoteNode);
-        downloadFromForm(url.toString());
-        showToast('Download requested. Check your browser downloads.', {
-          variant: 'info',
-        });
+        if (project) url.searchParams.set('project', project);
+        const outcome = await downloadFile(
+          url.toString(),
+          `${name}-${dagRunId}-steps.zip`,
+          'form'
+        );
+        // A browser saves out of sight; Dagu Desktop asked for the file.
+        if (outcome === 'started') {
+          showToast('Download requested. Check your browser downloads.', {
+            variant: 'info',
+          });
+        }
       } catch (err) {
         showToast(
           err instanceof Error ? err.message : 'Could not request download',
@@ -411,7 +447,16 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
         button.disabled = false;
       }
     },
-    [config.apiURL, name, dagRunId, dagRun, isSubDAGRun, remoteNode, showToast]
+    [
+      config.apiURL,
+      name,
+      dagRunId,
+      dagRun,
+      isSubDAGRun,
+      project,
+      remoteNode,
+      showToast,
+    ]
   );
 
   // Show loading indicator only on initial load
@@ -462,6 +507,8 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
   const totalPages = calculateTotalPages(effectiveTotalLines, pageSize);
   const showNavigation = effectiveTotalLines > lines.length || hasMore;
   const activityLines = lines.map(parseSchedulerLogLine);
+  const shownCachedLines =
+    typeof cachedLines === 'function' ? cachedLines(displayMode) : cachedLines;
 
   function handlePageJump(): void {
     if (pageInput === '' || !Number.isFinite(pageInput)) {
@@ -476,8 +523,6 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
     switch (viewMode) {
       case 'tail':
         return Math.max(1, effectiveTotalLines - lines.length + 1) + index;
-      case 'head':
-        return index + 1;
       case 'page':
         return (currentPage - 1) * pageSize + index + 1;
     }
@@ -486,14 +531,17 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
   return (
     <div className="w-full h-full flex flex-col">
       {/* Controls for log navigation */}
-      <div className="mb-2 flex flex-col gap-2 rounded bg-muted p-3">
-        <div className="flex flex-wrap items-center gap-2">
+      <div
+        data-testid="execution-log-toolbar"
+        className="@container/logbar mb-1 flex shrink-0 flex-col gap-1 rounded bg-muted px-2 py-1"
+      >
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <ToggleGroup aria-label={ts('Log display')} className="p-0.5">
             <ToggleButton
               value="activity"
               groupValue={displayMode}
               onClick={() => setDisplayMode('activity')}
-              className="h-7 px-2.5"
+              className="h-6 px-2"
             >
               {ts('Activity')}
             </ToggleButton>
@@ -501,19 +549,23 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
               value="raw"
               groupValue={displayMode}
               onClick={() => setDisplayMode('raw')}
-              className="h-7 px-2.5"
+              className="h-6 px-2"
             >
               {ts('Raw')}
             </ToggleButton>
           </ToggleGroup>
 
+          <LogOrderToggle newestFirst={newestFirst} onToggle={toggleOrder} />
+
           {showNavigation && (
             <>
-              <LogViewModeSwitch
-                value={viewMode}
-                onChange={handleViewModeChange}
-                disabled={isNavigating}
-              />
+              {pageView && (
+                <LogViewModeSwitch
+                  value={viewMode}
+                  onChange={handleViewModeChange}
+                  disabled={isNavigating}
+                />
+              )}
 
               <LogPageSizeSelect
                 pageSize={pageSize}
@@ -523,6 +575,15 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
                   setCurrentPage(1);
                 }}
               />
+
+              <span className="whitespace-nowrap text-xs text-muted-foreground">
+                <I18nText
+                  text="Showing {visible} of {total} lines"
+                  values={{ visible: lines.length, total: effectiveTotalLines }}
+                />{' '}
+                {isEstimate ? <I18nText text={'(estimated)'} /> : ''}{' '}
+                {hasMore ? <I18nText text={'(more available)'} /> : ''}
+              </span>
             </>
           )}
 
@@ -543,21 +604,21 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
 
             {/* Reload button */}
             <I18nProps>
-              <ReloadButton
-                onReload={async () => {
+              <RefreshButton
+                onRefresh={async () => {
                   if (mutate) {
                     await mutate();
                   }
                 }}
                 isLoading={isNavigating || isLoading}
-                title="Reload logs"
+                description="Reload logs"
               />
             </I18nProps>
 
             {/* Download button */}
             <I18nProps>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="outline"
                 onClick={handleDownload}
                 disabled={isNavigating}
@@ -570,7 +631,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
             {/* Download step log archive */}
             <I18nProps>
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="outline"
                 onClick={handleDownloadStepLogs}
                 disabled={isNavigating}
@@ -579,11 +640,12 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
                 <FileArchive className="h-4 w-4" />
               </Button>
             </I18nProps>
+            {toolbarExtra}
 
             {/* Live mode toggle - only visible when DAG is running */}
             {isRunning && (
               <Button
-                size="sm"
+                size="xs"
                 variant={isLiveMode ? 'primary' : 'default'}
                 onClick={() => setIsLiveMode(!isLiveMode)}
               >
@@ -600,7 +662,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
                     <I18nText text={'New output available'} />
                   </span>
                 )}
-                <Button size="sm" onClick={resumeFollowing}>
+                <Button size="xs" onClick={resumeFollowing}>
                   <I18nText text="Back to live" />
                 </Button>
               </>
@@ -608,23 +670,14 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
           </div>
         </div>
 
-        <div className="text-xs text-muted-foreground flex items-center">
-          {showNavigation ? (
-            <I18nText
-              text="Showing {visible} of {total} lines"
-              values={{ visible: lines.length, total: effectiveTotalLines }}
-            />
-          ) : (
-            <I18nText
-              text={
-                effectiveTotalLines === 1 ? '{count} line' : '{count} lines'
-              }
-              values={{ count: effectiveTotalLines }}
-            />
-          )}{' '}
-          {isEstimate ? <I18nText text={'(estimated)'} /> : ''}{' '}
-          {hasMore ? <I18nText text={'(more available)'} /> : ''}
-        </div>
+        {/* The count is for screen readers: a view that shows all the lines
+            has no visible count, and a partial view says so in the row. */}
+        <span className="sr-only">
+          <I18nText
+            text={effectiveTotalLines === 1 ? '{count} line' : '{count} lines'}
+            values={{ count: effectiveTotalLines }}
+          />
+        </span>
 
         {/* Page navigation controls */}
         {showNavigation && viewMode === 'page' && totalLines > 0 && (
@@ -685,7 +738,8 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
           </div>
         )}
 
-        {showNavigation && (
+        {/* A jump opens a page: a tail-only log has none. */}
+        {showNavigation && pageView && (
           <div className="flex items-center gap-2 mt-2">
             <span className="text-xs text-muted-foreground">
               <I18nText text={'Jump to line:'} />
@@ -737,46 +791,50 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
         aria-label={ts('Run log')}
         tabIndex={0}
         onWheel={(event) => {
-          if (event.deltaY < 0) {
+          // Reading away from the live end pauses the follow.
+          if (newestFirst ? event.deltaY > 0 : event.deltaY < 0) {
             pauseFollowing();
           }
         }}
         onPointerDown={pauseFollowing}
         onTouchStart={pauseFollowing}
         onKeyDown={(event) => {
-          if (['ArrowUp', 'PageUp', 'Home'].includes(event.key)) {
+          if (awayKeys(newestFirst).includes(event.key)) {
             pauseFollowing();
           }
         }}
         onScroll={(event) => {
-          const element = event.currentTarget;
           if (
-            element.scrollHeight - element.clientHeight - element.scrollTop >
+            distanceFromLiveEnd(event.currentTarget, newestFirst) >
             TAIL_THRESHOLD_PX
           ) {
             pauseFollowing();
           }
         }}
-        className={`relative flex-1 overflow-auto rounded-lg ${displayMode === 'raw' ? `bg-muted pb-4 pr-4 pt-4 ${preferences.logWrap ? '' : 'overflow-x-auto'}` : 'border border-border bg-card'}`}
+        className={`relative min-h-0 flex-1 overflow-auto rounded-lg ${displayMode === 'raw' ? `bg-muted pb-4 pr-4 pt-4 ${preferences.logWrap ? '' : 'overflow-x-auto'}` : 'border border-border bg-card'}`}
       >
         {isNavigating && (
           <div className="absolute inset-0 bg-black/20 flex items-center justify-center z-10 pointer-events-none">
             <div className="bg-card rounded-lg p-2">
-              <div className="h-5 w-5 animate-spin rounded-full border-3 border-primary border-t-transparent"></div>
+              <Spinner className="size-5 text-primary" />
             </div>
           </div>
         )}
+        {!newestFirst && shownCachedLines}
         {displayMode === 'activity' ? (
           <div>
             <LogChunks
               count={activityLines.length}
-              renderLine={(index) => (
-                <ActivityLine
-                  key={index}
-                  line={activityLines[index]!}
-                  lineNumber={getLineNumber(index)}
-                />
-              )}
+              renderLine={(row) => {
+                const index = lineAt(row, activityLines.length, newestFirst);
+                return (
+                  <ActivityLine
+                    key={getLineNumber(index)}
+                    line={activityLines[index]!}
+                    lineNumber={getLineNumber(index)}
+                  />
+                );
+              }}
             />
           </div>
         ) : (
@@ -785,10 +843,11 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
           >
             <LogChunks
               count={lines.length}
-              renderLine={(index) => {
+              renderLine={(row) => {
+                const index = lineAt(row, lines.length, newestFirst);
                 const line = lines[index];
                 return (
-                  <div key={index} className="flex pr-2 py-0.5">
+                  <div key={row} className="flex pr-2 py-0.5">
                     <span
                       className="text-muted-foreground mr-4 select-none w-14 text-right flex-shrink-0 self-start sticky left-0 bg-muted pl-4 pr-2 z-10"
                       data-line-number={getLineNumber(index)}
@@ -806,6 +865,7 @@ function ExecutionLog({ name, dagRunId, dagRun }: Props) {
             />
           </pre>
         )}
+        {newestFirst && shownCachedLines}
       </div>
     </div>
   );

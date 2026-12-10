@@ -7,10 +7,12 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
+import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { useQuery } from '@/hooks/api';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { WorkspaceKind } from '@/lib/workspace';
 import { CommandPaletteProvider } from '../CommandPaletteProvider';
+import { loadLazy } from '@/test/loadLazy';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
 
@@ -21,7 +23,14 @@ vi.mock('@/hooks/useNavigationSections', () => ({
       {
         key: 'monitor',
         label: 'Monitor',
-        items: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+        items: [
+          {
+            to: '/event-logs',
+            text: 'Events',
+            icon: null,
+            subpages: [{ to: '/audit-logs', text: 'Audit Logs', icon: null }],
+          },
+        ],
       },
     ],
   }),
@@ -63,7 +72,8 @@ function renderPalette() {
 
 async function openPalette() {
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
-  return screen.findByRole('combobox', { name: 'Command palette' });
+  await loadLazy(() => import('../CommandPaletteDialog'));
+  return screen.getByRole('combobox', { name: 'Command palette' });
 }
 
 beforeEach(() => {
@@ -95,8 +105,12 @@ describe('CommandPalette', () => {
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
       '/dags/etl-daily.yaml'
     );
+    expect(screen.getByRole('status', { name: 'location' }).textContent).toBe(
+      buildDAGPageURL({ fileName: 'etl-daily.yaml', remoteNode: 'local' })
+    );
   });
 
+  // A page that the sidebar leaves to its hub page is still listed.
   it('filters pages and offers a content search for the query', async () => {
     renderPalette();
 

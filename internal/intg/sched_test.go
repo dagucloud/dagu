@@ -57,7 +57,7 @@ steps:
 	var dispatchCount atomic.Int32
 	var dispatchMu sync.Mutex
 	var dispatchTimes []time.Time
-	schedulerInstance.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, trigger ir.TriggerType, scheduled time.Time) error {
+	schedulerInstance.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, trigger ir.TriggerType, scheduled time.Time, _ string) error {
 		dag := entry.DAG
 		if dag != nil && dag.Name == "cron-test" && trigger == ir.TriggerTypeScheduler {
 			dispatchMu.Lock()
@@ -101,6 +101,10 @@ steps:
 }
 
 func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
@@ -150,7 +154,15 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	require.NoError(t, attempt.Write(th.Context, status))
 	require.NoError(t, attempt.Close(th.Context))
 
-	sc, err := th.NewSchedulerInstance(t)
+	// The planner applies a schedule edit from its own event queue, after
+	// the entry reader has it, and one write can send the edit more than
+	// once. The marker DAG written after the edit shows when the planner has
+	// applied all of it.
+	const markerName = "issue-2042-edit-applied"
+	events := newMarkedEntryReader(th.Context, th.EntryReader, markerName)
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) {
+		deps.EntryReader = events
+	})
 	require.NoError(t, err)
 
 	var (
@@ -159,7 +171,7 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 		lastDispatchTime time.Time
 		lastDispatchType ir.TriggerType
 	)
-	sc.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, trigger ir.TriggerType, scheduleTime time.Time) error {
+	sc.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, trigger ir.TriggerType, scheduleTime time.Time, _ string) error {
 		dag := entry.DAG
 		if dag != nil && dag.Name == dagName {
 			dispatchCount.Add(1)
@@ -171,10 +183,16 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 		return nil
 	})
 
-	clockBase := time.Date(2026, 4, 27, 10, 4, 30, 0, time.UTC)
-	clockStart := time.Now()
+	// The scheduler clock holds a second before the new slot while the test
+	// edits the schedule and resumes the DAG, and runs from the slot once
+	// released. A held clock makes the scheduler check again every second.
+	var releasedAt atomic.Int64 // Unix nanoseconds; zero while the clock holds
 	sc.SetClock(func() time.Time {
-		return clockBase.Add(time.Since(clockStart))
+		released := releasedAt.Load()
+		if released == 0 {
+			return newSlot.Add(-time.Second)
+		}
+		return newSlot.Add(time.Since(time.Unix(0, released)))
 	})
 
 	ctx, cancel := context.WithCancel(th.Context)
@@ -187,36 +205,79 @@ func TestScheduleEditWhileSuspendedDoesNotSuppressNewSlot(t *testing.T) {
 	writeSpec("5 10 * * *")
 
 	probe.RequireLoadedSchedule(dagName, "5 10 * * *", 5*time.Second)
+	// An edit the planner has not applied when the slot comes misses it, so
+	// the clock is released only once the planner has every event of it.
+	require.NoError(t, fileutil.WriteFileAtomic(filepath.Join(dagsDir, markerName+".yaml"),
+		[]byte("steps:\n  - name: step\n    command: echo \"marker\"\n"), 0o644))
+	probe.RequireEventually("expected the planner to apply the edited schedule", 5*time.Second, events.markerTaken)
 
 	require.NoError(t, th.DAGRepository.SetSuspended(th.Context, dag.FileName(), false))
+	releasedAt.Store(time.Now().UnixNano())
 
+	// The probe sees the edit in the entry reader, and the planner applies it
+	// a moment later. When the planner applies it after the clock passed the
+	// new slot, the slot is a missed one and the queue runs it as a catch-up
+	// instead of the dispatch function. Either way the slot runs once.
+	catchUps := func() []*ir.DAGRunStatus {
+		statuses, err := th.DAGRunRepository.ListStatuses(th.Context, persis.DAGRunListOptions{ExactName: dagName, AllHistory: true})
+		require.NoError(t, err)
+		var runs []*ir.DAGRunStatus
+		for _, st := range statuses {
+			if at, err := stringutil.ParseTime(st.ScheduleTime); err == nil && at.Equal(newSlot) {
+				runs = append(runs, st)
+			}
+		}
+		return runs
+	}
 	probe.RequireEventually("expected edited schedule to dispatch", 35*time.Second, func() bool {
-		return dispatchCount.Load() > 0
+		return dispatchCount.Load() > 0 || len(catchUps()) > 0
 	})
-	require.Equal(t, int32(1), dispatchCount.Load(), "edited schedules should dispatch exactly once")
-	lastDispatchMu.Lock()
-	require.Equal(t, ir.TriggerTypeScheduler, lastDispatchType)
-	require.Equal(t, newSlot, lastDispatchTime)
-	lastDispatchMu.Unlock()
+	if runs := catchUps(); len(runs) > 0 {
+		require.Zero(t, dispatchCount.Load(), "the slot is dispatched once")
+		require.Len(t, runs, 1, "the slot is dispatched once")
+		require.Equal(t, ir.TriggerTypeCatchUp, runs[0].TriggerType)
+	} else {
+		require.Equal(t, int32(1), dispatchCount.Load(), "edited schedules should dispatch exactly once")
+		lastDispatchMu.Lock()
+		require.Equal(t, ir.TriggerTypeScheduler, lastDispatchType)
+		require.Equal(t, newSlot, lastDispatchTime)
+		lastDispatchMu.Unlock()
+	}
 
 	probe.Stop(context.Background(), cancel, 5*time.Second)
 }
 
 // observedPauseStore records the scheduler clock at each pause check, so a test
-// can prove the planner evaluated a DAG at a given scheduled slot.
+// can prove the planner evaluated a DAG at a given scheduled slot. When set,
+// onCheck receives the clock of each check.
 type observedPauseStore struct {
 	schedulerstate.PauseStore
-	now func() time.Time
+	now     func() time.Time
+	onCheck func(time.Time)
 
 	mu        sync.Mutex
 	lastCheck time.Time
 }
 
 func (s *observedPauseStore) IsPaused(ctx context.Context) (bool, error) {
-	s.mu.Lock()
-	s.lastCheck = s.now()
-	s.mu.Unlock()
+	s.observe()
 	return s.PauseStore.IsPaused(ctx)
+}
+
+// Get is how the planner's guards read the pause, to tell a wake hold apart.
+func (s *observedPauseStore) Get(ctx context.Context) (schedulerstate.Pause, error) {
+	s.observe()
+	return s.PauseStore.Get(ctx)
+}
+
+func (s *observedPauseStore) observe() {
+	now := s.now()
+	s.mu.Lock()
+	s.lastCheck = now
+	s.mu.Unlock()
+	if s.onCheck != nil {
+		s.onCheck(now)
+	}
 }
 
 func (s *observedPauseStore) checkedAtOrAfter(t time.Time) bool {
@@ -228,6 +289,10 @@ func (s *observedPauseStore) checkedAtOrAfter(t time.Time) bool {
 // A pause is written by the API process and must be observed by the running
 // scheduler without a restart, and reversed the same way.
 func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	require.NoError(t, os.MkdirAll(dagsDir, 0o755))
@@ -243,13 +308,28 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	th := test.SetupScheduler(t, test.WithDAGsDir(dagsDir))
 	require.NoError(t, th.PauseStore.Set(th.Context, true, "admin", "maintenance"))
 
-	// Start shortly before a slot so the paused slot and the slot after the
-	// resume both fit inside the test budget.
-	clockBase := time.Date(2026, 4, 27, 10, 0, 50, 0, time.UTC)
-	clockStart := time.Now()
-	schedulerNow := func() time.Time { return clockBase.Add(time.Since(clockStart)) }
+	// The scheduler clock holds a second before the paused slot until the DAG
+	// is registered, and runs from the slot once released. Nothing is due
+	// between the paused slot and the next one, so once the pause is checked
+	// at the paused slot, the clock skips to a few seconds before the next
+	// slot. The skip comes within the paused tick, before that tick sets the
+	// timer for the next slot.
+	pausedSlot := time.Date(2026, 4, 27, 10, 1, 0, 0, time.UTC)
+	resumeAt := pausedSlot.Add(time.Minute - 3*time.Second)
+	var releasedAt, skipped atomic.Int64 // releasedAt is in Unix nanoseconds; zero while held
+	schedulerNow := func() time.Time {
+		released := releasedAt.Load()
+		if released == 0 {
+			return pausedSlot.Add(-time.Second)
+		}
+		return pausedSlot.Add(time.Since(time.Unix(0, released)) + time.Duration(skipped.Load()))
+	}
 
-	observed := &observedPauseStore{PauseStore: th.PauseStore, now: schedulerNow}
+	observed := &observedPauseStore{PauseStore: th.PauseStore, now: schedulerNow, onCheck: func(now time.Time) {
+		if gap := resumeAt.Add(-3 * time.Second).Sub(now); !now.Before(pausedSlot) && gap > 0 {
+			skipped.CompareAndSwap(0, int64(gap))
+		}
+	}}
 	th.PauseStore = observed
 
 	sc, err := th.NewSchedulerInstance(t)
@@ -257,7 +337,7 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	sc.SetClock(schedulerNow)
 
 	var dispatchCount atomic.Int32
-	sc.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, _ ir.TriggerType, _ time.Time) error {
+	sc.SetDispatchFunc(func(_ context.Context, entry scheduler.DAGEntry, _ string, _ ir.TriggerType, _ time.Time, _ string) error {
 		if entry.DAG != nil && entry.DAG.Name == dagName {
 			dispatchCount.Add(1)
 		}
@@ -270,18 +350,15 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	h := intgharness.New(t, th.Helper)
 	probe := h.StartScheduler(ctx, sc, th.EntryReader)
 	probe.RequireRunningWithSchedule(dagName, "* * * * *", 30*time.Second)
+	releasedAt.Store(time.Now().UnixNano())
 
-	// Derive the slot from when registration actually finished, not from the
-	// clock base. On a slow runner registration can outlast the first slot, and
-	// a slot fixed in advance would then have passed before the DAG was
-	// schedulable at all, making the assertion below vacuous.
-	pausedSlot := schedulerNow().Truncate(time.Minute).Add(time.Minute)
-
-	// Wait for that slot to elapse, plus enough grace for the tick to run. This
-	// gate is independent of the pause mechanism on purpose: a pause that stops
-	// working then shows up as a dispatch rather than as a missing signal.
+	// Wait until the resume time, which leaves the paused tick three seconds
+	// to run after the skip. The gate does not depend on the pause mechanism:
+	// a pause that is never checked does not skip the clock, so the gate waits
+	// in real time and the paused slot shows up as a dispatch rather than as a
+	// missing signal.
 	probe.RequireEventually("expected a scheduled slot to elapse while paused", 90*time.Second, func() bool {
-		return schedulerNow().After(pausedSlot.Add(3 * time.Second))
+		return !schedulerNow().Before(resumeAt)
 	})
 	require.Zero(t, dispatchCount.Load(), "paused scheduler must not dispatch scheduled runs")
 	require.True(t, observed.checkedAtOrAfter(pausedSlot),
@@ -294,4 +371,55 @@ func TestSchedulerPauseSuppressesDispatchUntilResumed(t *testing.T) {
 	})
 
 	probe.Stop(context.Background(), cancel, 5*time.Second)
+}
+
+// markedEntryReader hands the scheduler's planner the events of an entry
+// reader and reports when the planner has taken an event of the DAG named
+// marker. The planner applies each event before it takes the next, so by
+// then it has applied every event sent before the marker's.
+type markedEntryReader struct {
+	scheduler.EntryReader
+	marker string
+	ctx    context.Context
+	events chan scheduler.DAGChangeEvent
+	taken  atomic.Bool
+}
+
+func newMarkedEntryReader(ctx context.Context, reader scheduler.EntryReader, marker string) *markedEntryReader {
+	return &markedEntryReader{EntryReader: reader, marker: marker, ctx: ctx}
+}
+
+// Events forwards the reader's events one at a time, so each send ends only
+// when the planner takes the event. The scheduler calls it once.
+func (r *markedEntryReader) Events() <-chan scheduler.DAGChangeEvent {
+	r.events = make(chan scheduler.DAGChangeEvent)
+	source := r.EntryReader.Events()
+	go func() {
+		defer close(r.events)
+		for {
+			var event scheduler.DAGChangeEvent
+			select {
+			case received, ok := <-source:
+				if !ok {
+					return
+				}
+				event = received
+			case <-r.ctx.Done():
+				return
+			}
+			select {
+			case r.events <- event:
+			case <-r.ctx.Done():
+				return
+			}
+			if event.DAG != nil && event.DAG.Name == r.marker {
+				r.taken.Store(true)
+			}
+		}
+	}()
+	return r.events
+}
+
+func (r *markedEntryReader) markerTaken() bool {
+	return r.taken.Load()
 }

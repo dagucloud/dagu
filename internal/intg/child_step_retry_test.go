@@ -19,8 +19,11 @@ import (
 // Retrying a parallel parent must not bypass preconditions on its children's
 // automatic step retries, even after a child closes its own precondition.
 func TestParentRetryKeepsChildPreconditions(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, bypass := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bypass_%t", bypass), func(t *testing.T) {
+			parallelUnlessWindows(t)
 			th := test.Setup(t)
 			dir := t.TempDir()
 			gate := filepath.Join(dir, "closed")
@@ -89,6 +92,8 @@ steps:
 // inside one child DAG run of a parallel step re-executes that child run and
 // reuses its siblings.
 func TestChildStepRetryReExecutesTargetedChildRun(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t)
 	marker := test.ShellPath(filepath.Join(t.TempDir(), "retry-marker"))
 

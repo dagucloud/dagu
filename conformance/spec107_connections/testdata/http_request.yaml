@@ -1,0 +1,12 @@
+working_dir: .
+labels: [workspace=ops]
+env:
+  - API_URL: ${API_URL}
+steps:
+  - id: items
+    action: http.request
+    with:
+      connection: work-api
+      method: GET
+      url: ${API_URL}
+    stdout: items.out

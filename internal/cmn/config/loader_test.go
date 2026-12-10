@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,35 @@ func testLoadWithError(t *testing.T, opts ...ConfigLoaderOption) error {
 	opts = append([]ConfigLoaderOption{WithAppHomeDir(t.TempDir())}, opts...)
 	_, err := NewConfigLoader(viper.New(), opts...).Load()
 	return err
+}
+
+func TestLoad_DAGRunsRetention(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "")
+		cfg := testLoad(t)
+		assert.Zero(t, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+dag_runs:
+  retention_days: 30
+`)
+		assert.Equal(t, 30, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "14")
+		cfg := testLoad(t)
+		assert.Equal(t, 14, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Negative", func(t *testing.T) {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("dag_runs:\n  retention_days: -1\n"), 0600))
+		err := testLoadWithError(t, WithConfigFile(configFile))
+		require.ErrorContains(t, err, "dag_runs.retention_days must be >= 0")
+	})
 }
 
 func TestLoad_DAGDiscovery(t *testing.T) {
@@ -57,6 +87,24 @@ dag_discovery:
 		cfg := testLoad(t)
 		assert.True(t, cfg.DAGDiscovery.Recursive)
 		assert.True(t, cfg.DAGDiscovery.Symlinks)
+	})
+
+	t.Run("SkipDirectories", func(t *testing.T) {
+		t.Run("YAML", func(t *testing.T) {
+			cfg := loadFromYAML(t, `
+dag_discovery:
+  recursive: true
+  skip_directories:
+    - jobs
+    - builds
+`)
+			assert.Equal(t, []string{"jobs", "builds"}, cfg.DAGDiscovery.SkipDirs)
+		})
+		t.Run("Environment", func(t *testing.T) {
+			t.Setenv("DAGU_DAG_DISCOVERY_SKIP_DIRECTORIES", "./jobs, builds/")
+			cfg := testLoad(t)
+			assert.Equal(t, []string{"jobs", "builds"}, cfg.DAGDiscovery.SkipDirs)
+		})
 	})
 }
 
@@ -145,6 +193,7 @@ func TestLoad_Env(t *testing.T) {
 		"DAGU_KEY_FILE":  filepath.Join(testPaths, "key.pem"),
 
 		"DAGU_DAGS_DIR":             filepath.Join(testPaths, "dags"),
+		"DAGU_PROJECTS_DIR":         filepath.Join(testPaths, "projects"),
 		"DAGU_WIKI_DIR":             filepath.Join(testPaths, "wiki"),
 		"DAGU_EXECUTABLE":           filepath.Join(testPaths, "bin", "dagu"),
 		"DAGU_LOG_DIR":              filepath.Join(testPaths, "logs"),
@@ -154,6 +203,7 @@ func TestLoad_Env(t *testing.T) {
 		"DAGU_SUSPEND_FLAGS_DIR":    filepath.Join(testPaths, "suspend"),
 		"DAGU_ADMIN_LOG_DIR":        filepath.Join(testPaths, "admin"),
 		"DAGU_BASE_CONFIG":          filepath.Join(testPaths, "base.yaml"),
+		"DAGU_CALENDARS_DIR":        filepath.Join(testPaths, "calendars"),
 		"DAGU_DAG_RUNS_DIR":         filepath.Join(testPaths, "runs"),
 		"DAGU_PROC_DIR":             filepath.Join(testPaths, "proc"),
 		"DAGU_QUEUE_DIR":            filepath.Join(testPaths, "queue"),
@@ -175,8 +225,13 @@ func TestLoad_Env(t *testing.T) {
 		"DAGU_WORKER_MAX_ACTIVE_RUNS": "200",
 		"DAGU_WORKER_HEALTH_PORT":     "50102",
 
+		"DAGU_PEER_CA_CERT_FILE": filepath.Join(testPaths, "peer-ca.crt"),
+		"DAGU_PEER_CA_KEY_FILE":  filepath.Join(testPaths, "peer-ca.key"),
+
 		"DAGU_SCHEDULER_PORT":                      "9999",
 		"DAGU_SCHEDULER_ZOMBIE_DETECTION_INTERVAL": "90s",
+		"DAGU_SCHEDULER_WAKE_HOLD":                 "4m",
+		"DAGU_SCHEDULER_BACKFILL_MAX_SLOTS":        "500",
 
 		"DAGU_AUTH_OIDC_CLIENT_ID":     "test-client-id",
 		"DAGU_AUTH_OIDC_CLIENT_SECRET": "test-secret",
@@ -215,6 +270,7 @@ func TestLoad_Env(t *testing.T) {
 	require.NotEmpty(t, cfg.Paths.ConfigFileUsed)
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
+	cfg.Paths.DefaultConfigFile = ""
 
 	expected := &Config{
 		Core: Core{
@@ -227,10 +283,22 @@ func TestLoad_Env(t *testing.T) {
 			SkipExamples:           false,
 			EnvPassthrough:         []string{},
 			EnvPassthroughPrefixes: []string{},
-			Peer:                   Peer{Insecure: true}, // Default is true
-			BaseEnv:                cfg.Core.BaseEnv,     // Dynamic, copy from actual
+			LoginShellPath:         LoginShellPathAuto,
+			Peer: Peer{
+				Insecure:        true, // Default is true
+				InsecureUnset:   true,
+				TokenFile:       filepath.Join(testPaths, "data", "coordinator", "peer-token"),
+				CACertFile:      filepath.Join(testPaths, "peer-ca.crt"),
+				CAKeyFile:       filepath.Join(testPaths, "peer-ca.key"),
+				GeneratedCAFile: filepath.Join(testPaths, "data", "coordinator", "peer-ca.pem"),
+				PublishedCAFile: filepath.Join(testPaths, "data", "coordinator", "peer-ca.crt"),
+				FallbackFile:    filepath.Join(testPaths, "data", "coordinator", "peer-h2c.json"),
+			},
+			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:         "test.example.com",
 			Port:         9876,
@@ -285,6 +353,7 @@ func TestLoad_Env(t *testing.T) {
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -295,6 +364,7 @@ func TestLoad_Env(t *testing.T) {
 		},
 		Paths: PathsConfig{
 			DAGsDir:            filepath.Join(testPaths, "dags"),
+			ProjectsDir:        filepath.Join(testPaths, "projects"),
 			WikiDir:            filepath.Join(testPaths, "wiki"),
 			AltDAGsDir:         filepath.Join(testPaths, "alt-dags"),
 			Executable:         filepath.Join(testPaths, "bin", "dagu"),
@@ -307,6 +377,8 @@ func TestLoad_Env(t *testing.T) {
 			AdminLogsDir:       filepath.Join(testPaths, "admin"),
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         filepath.Join(testPaths, "base.yaml"),
+			CalendarsDir:       filepath.Join(testPaths, "calendars"),
+			A2ADir:             filepath.Join(testPaths, "dags", "a2a"),
 			DAGRunsDir:         filepath.Join(testPaths, "runs"),
 			DAGRunWorkDir:      filepath.Join(testPaths, "data", "dag-run-work"),
 			ProcDir:            filepath.Join(testPaths, "proc"),
@@ -319,6 +391,14 @@ func TestLoad_Env(t *testing.T) {
 			RemoteNodesDir:     filepath.Join(testPaths, "data", "remote-nodes"), // Derived from DataDir
 			WorkspacesDir:      filepath.Join(testPaths, "data", "workspaces"),   // Derived from DataDir
 			ViewsDir:           filepath.Join(testPaths, "data", "views"),        // Derived from DataDir
+			Explicit: ExplicitPaths{
+				LogDir:          true,
+				ArtifactDir:     true,
+				DAGRunsDir:      true,
+				QueueDir:        true,
+				SuspendFlagsDir: true,
+				ProcDir:         true,
+			},
 		},
 		Secrets: SecretsConfig{
 			Vault: VaultSecretsConfig{
@@ -372,12 +452,16 @@ func TestLoad_Env(t *testing.T) {
 			LockRetryInterval:       5 * time.Second,
 			ZombieDetectionInterval: 90 * time.Second,
 			RetryFailureWindow:      24 * time.Hour,
+			FailoverRecoveryWindow:  2 * time.Minute,
 			FailureThreshold:        3,
+			WakeHold:                4 * time.Minute,
+			BackfillMaxSlots:        500,
 		},
 		Monitoring: MonitoringConfig{
 			Retention: 24 * time.Hour,
 			Interval:  5 * time.Second,
 		},
+		Cloud: CloudConfig{AuditDrainTimeout: 25 * time.Second},
 		Tunnel: TunnelConfig{
 			Enabled:       true,
 			AllowTerminal: true,
@@ -398,7 +482,8 @@ func TestLoad_Env(t *testing.T) {
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			filepath.Join(testPaths, "suspend"), filepath.Join(testPaths, "data"))},
-		Cache: CacheModeNormal,
+		Cache:   CacheModeNormal,
+		Sources: cfg.Sources, // TestLoadSources covers it
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -510,6 +595,7 @@ func TestLoad_WithAppHomeDir(t *testing.T) {
 	cfg := testLoad(t, WithAppHomeDir(tempDir))
 
 	assert.Equal(t, filepath.Join(tempDir, "dags"), cfg.Paths.DAGsDir)
+	assert.Equal(t, filepath.Join(tempDir, "projects"), cfg.Paths.ProjectsDir)
 	assert.Equal(t, filepath.Join(tempDir, "data"), cfg.Paths.DataDir)
 	assert.Equal(t, filepath.Join(tempDir, "logs"), cfg.Paths.LogDir)
 	assert.Equal(t, filepath.Join(tempDir, "data", "artifacts"), cfg.Paths.ArtifactDir)
@@ -683,6 +769,14 @@ cloud:
 		require.True(t, report.Reports())
 	})
 
+	t.Run("Errors", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REPORT", "errors")
+		report := testLoad(t).Cloud.Report
+		require.Equal(t, ReportErrors, report)
+		require.True(t, report.Reports())
+		require.True(t, report.ReportsRuns(), "the errors level reports runs too")
+	})
+
 	t.Run("Env", func(t *testing.T) {
 		t.Setenv("DAGU_CLOUD_REPORT", "Health")
 		require.Equal(t, ReportHealth, testLoad(t).Cloud.Report)
@@ -699,6 +793,143 @@ cloud:
 			err := loadWithErrorFromYAML(t, "cloud:\n  report: "+value+"\n")
 			require.ErrorContains(t, err, "invalid cloud.report", value)
 		}
+	})
+}
+
+func TestLoad_CloudAudit(t *testing.T) {
+	t.Run("DefaultSendsNothing", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT", "")
+		audit := testLoad(t).Cloud.Audit
+		require.Equal(t, AuditLevel(""), audit)
+		require.False(t, audit.Sends())
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT", "")
+		cfg := loadFromYAML(t, `
+cloud:
+  audit: changes
+`)
+		require.Equal(t, AuditChanges, cfg.Cloud.Audit)
+		require.True(t, cfg.Cloud.Audit.Sends())
+	})
+
+	t.Run("Env", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT", " All ")
+		require.Equal(t, AuditAll, testLoad(t).Cloud.Audit)
+	})
+
+	t.Run("Off", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT", "off")
+		require.False(t, testLoad(t).Cloud.Audit.Sends())
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT", "")
+		for _, value := range []string{"true", "runs"} {
+			err := loadWithErrorFromYAML(t, "cloud:\n  audit: "+value+"\n")
+			require.ErrorContains(t, err, "invalid cloud.audit", value)
+		}
+	})
+}
+
+func TestLoad_CloudAuditDrainTimeout(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT_DRAIN_TIMEOUT", "")
+		assert.Equal(t, 25*time.Second, testLoad(t).Cloud.AuditDrainTimeout)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT_DRAIN_TIMEOUT", "")
+		cfg := loadFromYAML(t, "cloud:\n  audit_drain_timeout: 8s\n")
+		assert.Equal(t, 8*time.Second, cfg.Cloud.AuditDrainTimeout)
+	})
+
+	t.Run("Env", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT_DRAIN_TIMEOUT", "0")
+		assert.Zero(t, testLoad(t).Cloud.AuditDrainTimeout)
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_AUDIT_DRAIN_TIMEOUT", "")
+		for _, value := range []string{"soon", "-1s", "2s"} {
+			cfg := loadFromYAML(t, "cloud:\n  audit_drain_timeout: "+value+"\n")
+			assert.Equal(t, 25*time.Second, cfg.Cloud.AuditDrainTimeout, value)
+			assert.Contains(t, strings.Join(cfg.Warnings, "\n"), "Invalid cloud.audit_drain_timeout value: "+value)
+		}
+	})
+}
+
+func TestLoad_CloudRemoteAccess(t *testing.T) {
+	t.Run("DefaultIsChosenInTheUI", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REMOTE_ACCESS", "")
+		t.Setenv("DAGU_CLOUD_REMOTE_APPROVALS", "")
+		cloud := testLoad(t).Cloud
+		require.Equal(t, RemoteAccessLevel(""), cloud.RemoteAccess)
+		require.Nil(t, cloud.RemoteApprovals)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REMOTE_ACCESS", "")
+		t.Setenv("DAGU_CLOUD_REMOTE_APPROVALS", "")
+		cfg := loadFromYAML(t, `
+cloud:
+  remote_access: Operator
+  remote_approvals: false
+`)
+		require.Equal(t, RemoteAccessOperator, cfg.Cloud.RemoteAccess)
+		require.Equal(t, new(false), cfg.Cloud.RemoteApprovals)
+	})
+
+	t.Run("Env", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REMOTE_ACCESS", "developer")
+		t.Setenv("DAGU_CLOUD_REMOTE_APPROVALS", "true")
+		cloud := testLoad(t).Cloud
+		require.Equal(t, RemoteAccessDeveloper, cloud.RemoteAccess)
+		require.Equal(t, new(true), cloud.RemoteApprovals)
+	})
+
+	t.Run("Invalid", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REMOTE_ACCESS", "")
+		for _, value := range []string{"admin", "manager", "true"} {
+			err := loadWithErrorFromYAML(t, "cloud:\n  remote_access: "+value+"\n")
+			require.ErrorContains(t, err, "invalid cloud.remote_access", value)
+		}
+	})
+
+	// A typo in the environment must not lock approvals off.
+	t.Run("InvalidApprovals", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_REMOTE_ACCESS", "")
+		t.Setenv("DAGU_CLOUD_REMOTE_APPROVALS", "yes please")
+		err := loadWithErrorFromYAML(t, "cloud:\n  report: off\n")
+		require.ErrorContains(t, err, "cloud.remote_approvals")
+	})
+}
+
+// A pasted run key often carries spaces or a line end, which are not part
+// of it.
+func TestLoad_CloudRunKey(t *testing.T) {
+	t.Run("YAML", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_RUN_KEY", "")
+		cfg := loadFromYAML(t, "cloud:\n  run_key: \"  drk_from_yaml \"\n")
+		require.Equal(t, "drk_from_yaml", cfg.Cloud.RunKey)
+	})
+
+	t.Run("Env", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_RUN_KEY", " drk_from_env\n")
+		require.Equal(t, "drk_from_env", testLoad(t).Cloud.RunKey)
+	})
+
+	// dagu start, exec, retry, and restart load as an agent, which reports
+	// with the key, at the report level, to the configured Console.
+	t.Run("Agent", func(t *testing.T) {
+		t.Setenv("DAGU_CLOUD_RUN_KEY", "drk_for_agent")
+		t.Setenv("DAGU_CLOUD_REPORT", "runs")
+		t.Setenv("DAGU_LICENSE_CLOUD_URL", "https://console.example.com")
+		cfg := testLoad(t, WithService(ServiceAgent))
+		require.Equal(t, "drk_for_agent", cfg.Cloud.RunKey)
+		require.Equal(t, ReportRuns, cfg.Cloud.Report)
+		require.Equal(t, "https://console.example.com", cfg.License.CloudURL)
 	})
 }
 
@@ -723,6 +954,87 @@ func TestLoad_BrowserSandbox(t *testing.T) {
 func TestLoad_BrowserSandboxFromEnv(t *testing.T) {
 	t.Setenv("DAGU_BROWSER_SANDBOX", "false")
 	require.True(t, testLoad(t).Browser.NoSandbox)
+}
+
+// Open browsers are unlimited unless the config file or the environment sets
+// browser.max_open.
+func TestLoad_BrowserMaxOpen(t *testing.T) {
+	require.Zero(t, testLoad(t).Browser.MaxOpen, "no limit by default")
+
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("browser:\n  max_open: 4\n"), 0o600))
+	require.Equal(t, 4, testLoad(t, WithConfigFile(configFile)).Browser.MaxOpen)
+
+	t.Setenv("DAGU_BROWSER_MAX_OPEN", "2")
+	require.Equal(t, 2, testLoad(t).Browser.MaxOpen)
+
+	t.Setenv("DAGU_BROWSER_MAX_OPEN", "-1")
+	require.ErrorContains(t, testLoadWithError(t), "browser.max_open must not be negative")
+}
+
+// Browsers count toward browser.max_open in the user's cache directory,
+// which instances with data directories of their own share, unless the
+// config file or the environment names another directory.
+func TestLoad_BrowserSlotsDir(t *testing.T) {
+	shared := userBrowserSlotsDir(t)
+	first, second := testLoad(t), testLoad(t)
+	require.NotEqual(t, first.Paths.DataDir, second.Paths.DataDir)
+	require.Equal(t, shared, first.Browser.SlotsDir)
+	require.Equal(t, shared, second.Browser.SlotsDir)
+
+	dir := t.TempDir()
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("browser:\n  slots_dir: '"+dir+"'\n"), 0o600))
+	require.Equal(t, dir, testLoad(t, WithConfigFile(configFile)).Browser.SlotsDir)
+
+	t.Setenv("DAGU_BROWSER_SLOTS_DIR", dir)
+	require.Equal(t, dir, testLoad(t).Browser.SlotsDir)
+}
+
+// userBrowserSlotsDir is where browsers count toward browser.max_open by
+// default: in the user's cache directory.
+func userBrowserSlotsDir(t *testing.T) string {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	require.NoError(t, err)
+	return filepath.Join(cache, "dagu", "browser-slots")
+}
+
+// The write gate floor and policy come from the config file or the
+// environment.
+func TestLoad_BrowserWriteGate(t *testing.T) {
+	cfg := testLoad(t)
+	require.Empty(t, cfg.Browser.WriteGate, "no gate by default")
+	require.Empty(t, cfg.Browser.WritePolicy)
+
+	dir := t.TempDir()
+	configFile := filepath.Join(dir, "config.yaml")
+	policy := filepath.Join(dir, "policy.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("browser:\n  write_gate: rehearse\n  write_policy: "+policy+"\n"), 0o600))
+	cfg = testLoad(t, WithConfigFile(configFile))
+	require.Equal(t, "rehearse", cfg.Browser.WriteGate)
+	require.Equal(t, policy, cfg.Browser.WritePolicy)
+
+	t.Setenv("DAGU_BROWSER_WRITE_GATE", "off")
+	require.Equal(t, "off", testLoad(t, WithConfigFile(configFile)).Browser.WriteGate)
+
+	t.Setenv("DAGU_BROWSER_WRITE_GATE", "loose")
+	require.ErrorContains(t, testLoadWithError(t), `browser.write_gate must be one of off, record, ask, rehearse, got "loose"`)
+}
+
+func TestLoad_LoginShellPath(t *testing.T) {
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "")
+	require.Equal(t, LoginShellPathAuto, testLoad(t).Core.LoginShellPath)
+
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("login_shell_path: never\n"), 0o600))
+	require.Equal(t, LoginShellPathNever, testLoad(t, WithConfigFile(configFile)).Core.LoginShellPath)
+
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "always")
+	require.Equal(t, LoginShellPathAlways, testLoad(t, WithConfigFile(configFile)).Core.LoginShellPath)
+
+	t.Setenv("DAGU_LOGIN_SHELL_PATH", "sometimes")
+	require.ErrorContains(t, testLoadWithError(t), `login_shell_path must be one of auto, always, never, got "sometimes"`)
 }
 
 func TestLoad_BrowserClientCertificates(t *testing.T) {
@@ -831,12 +1143,14 @@ default_shell: "/bin/bash"
 skip_examples: true
 paths:
   dags_dir: "/var/dagu/dags"
+  projects_dir: "/var/dagu/projects"
   log_dir: "/var/dagu/logs"
   data_dir: "/var/dagu/data"
   tools_dir: "/var/dagu/tools"
   suspend_flags_dir: "/var/dagu/suspend"
   admin_logs_dir: "/var/dagu/adminlogs"
   base_config: "/var/dagu/base.yaml"
+  calendars_dir: "/var/dagu/calendars"
   executable: "/usr/local/bin/dagu"
 ui:
   navbar_title: "Test Dagu"
@@ -905,6 +1219,8 @@ scheduler:
   lock_stale_threshold: 50s
   lock_retry_interval: 10s
   zombie_detection_interval: 60s
+  failover_recovery_window: 0s
+  wake_hold: 3m
 `)
 
 	utcLoc, _ := time.LoadLocation("UTC")
@@ -920,16 +1236,23 @@ scheduler:
 			SkipExamples:           true,
 			EnvPassthrough:         []string{},
 			EnvPassthroughPrefixes: []string{},
+			LoginShellPath:         LoginShellPathAuto,
 			Peer: Peer{
-				CertFile:      "/path/to/peer-cert.pem",
-				KeyFile:       "/path/to/peer-key.pem",
-				ClientCaFile:  "/path/to/peer-ca.pem",
-				SkipTLSVerify: false,
-				Insecure:      false,
+				CertFile:        "/path/to/peer-cert.pem",
+				KeyFile:         "/path/to/peer-key.pem",
+				ClientCaFile:    "/path/to/peer-ca.pem",
+				SkipTLSVerify:   false,
+				Insecure:        false,
+				TokenFile:       filepath.Join(resolvedTestPath(t, "/var/dagu/data"), "coordinator", "peer-token"),
+				GeneratedCAFile: filepath.Join(resolvedTestPath(t, "/var/dagu/data"), "coordinator", "peer-ca.pem"),
+				PublishedCAFile: filepath.Join(resolvedTestPath(t, "/var/dagu/data"), "coordinator", "peer-ca.crt"),
+				FallbackFile:    filepath.Join(resolvedTestPath(t, "/var/dagu/data"), "coordinator", "peer-h2c.json"),
 			},
 			BaseEnv: cfg.Core.BaseEnv, // Dynamic, copy from actual
 		},
-		OpenCode: OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
+		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		AgentTools: defaultAgentTools(t),
 		Server: Server{
 			Host:              "0.0.0.0",
 			Port:              9090,
@@ -1007,6 +1330,7 @@ scheduler:
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -1017,6 +1341,7 @@ scheduler:
 		},
 		Paths: PathsConfig{
 			DAGsDir:            resolvedTestPath(t, "/var/dagu/dags"),
+			ProjectsDir:        resolvedTestPath(t, "/var/dagu/projects"),
 			LogDir:             resolvedTestPath(t, "/var/dagu/logs"),
 			WikiDir:            resolvedTestPath(t, "/var/dagu/dags/wiki"),
 			DataDir:            resolvedTestPath(t, "/var/dagu/data"),
@@ -1027,6 +1352,8 @@ scheduler:
 			AdminLogsDir:       resolvedTestPath(t, "/var/dagu/adminlogs"),
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         resolvedTestPath(t, "/var/dagu/base.yaml"),
+			CalendarsDir:       resolvedTestPath(t, "/var/dagu/calendars"),
+			A2ADir:             resolvedTestPath(t, "/var/dagu/dags/a2a"),
 			Executable:         resolvedTestPath(t, "/usr/local/bin/dagu"),
 			DAGRunsDir:         resolvedTestPath(t, "/var/dagu/data/dag-runs"),
 			DAGRunWorkDir:      resolvedTestPath(t, "/var/dagu/data/dag-run-work"),
@@ -1040,6 +1367,7 @@ scheduler:
 			RemoteNodesDir:     resolvedTestPath(t, "/var/dagu/data/remote-nodes"),
 			WorkspacesDir:      resolvedTestPath(t, "/var/dagu/data/workspaces"),
 			ViewsDir:           resolvedTestPath(t, "/var/dagu/data/views"),
+			Explicit:           ExplicitPaths{LogDir: true, SuspendFlagsDir: true},
 		},
 		UI: UI{
 			LogEncodingCharset:    "iso-8859-1",
@@ -1092,16 +1420,20 @@ scheduler:
 			ZombieDetectionInterval: 60 * time.Second,
 			RetryFailureWindow:      24 * time.Hour,
 			FailureThreshold:        3,
+			WakeHold:                3 * time.Minute,
+			BackfillMaxSlots:        10000,
 		},
 		Monitoring: MonitoringConfig{
 			Retention: 24 * time.Hour,
 			Interval:  5 * time.Second,
 		},
+		Cloud:           CloudConfig{AuditDrainTimeout: 25 * time.Second},
 		DefaultExecMode: ExecutionModeLocal,
 		Warnings: []string{fmt.Sprintf(
 			"paths.suspend_flags_dir %q is outside paths.data_dir %q; suspension state may diverge across Dagu processes",
 			resolvedTestPath(t, "/var/dagu/suspend"), resolvedTestPath(t, "/var/dagu/data"))},
-		Cache: CacheModeNormal,
+		Cache:   CacheModeNormal,
+		Sources: cfg.Sources, // TestLoadSources covers it
 	}
 
 	assert.Equal(t, expected, cfg)
@@ -1144,6 +1476,43 @@ worker:
 			"cpu-arch":      "amd64",
 		}, cfg.Worker.Labels)
 	})
+
+	t.Run("KeyOnlyLabelsAreKept", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+worker:
+  labels: "gpu, region=us-east-1"
+`)
+		assert.Equal(t, map[string]string{"gpu": "", "region": "us-east-1"}, cfg.Worker.Labels)
+
+		cfg = loadFromYAML(t, `
+worker:
+  labels:
+    gpu:
+    ssd: ""
+`)
+		assert.Equal(t, map[string]string{"gpu": "", "ssd": ""}, cfg.Worker.Labels)
+	})
+
+	t.Run("LabelsFromList", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+worker:
+  labels:
+    - gpu=true
+    - zone=us-east
+    - ssd
+`)
+		assert.Equal(t, map[string]string{"gpu": "true", "zone": "us-east", "ssd": ""}, cfg.Worker.Labels)
+	})
+
+	t.Run("ScalarValuesAreKeptAsText", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+worker:
+  labels:
+    gpu: true
+    cores: 64
+`)
+		assert.Equal(t, map[string]string{"gpu": "true", "cores": "64"}, cfg.Worker.Labels)
+	})
 }
 
 func TestLoad_EdgeCases_DerivedPaths(t *testing.T) {
@@ -1179,6 +1548,76 @@ paths:
 		})
 
 		assert.Equal(t, resolvedTestPath(t, "/env/dag-run-work"), cfg.Paths.DAGRunWorkDir)
+	})
+}
+
+func TestLoad_ProjectsSwitch(t *testing.T) {
+	t.Run("OffByDefault", func(t *testing.T) {
+		assert.False(t, loadFromYAML(t, "# empty").ProjectsEnabled)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "experimental_projects: true\n").ProjectsEnabled)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_PROJECTS": "true"})
+		assert.True(t, cfg.ProjectsEnabled)
+	})
+}
+
+func TestLoad_ConnectionsSwitch(t *testing.T) {
+	t.Run("OffByDefault", func(t *testing.T) {
+		assert.False(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "experimental_connections: true\n").ConnectionsEnabled)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "true"})
+		assert.True(t, cfg.ConnectionsEnabled)
+	})
+}
+
+// A path counts as explicit when config.yaml or the environment sets it,
+// even when Viper also holds a default for it.
+func TestLoad_ExplicitPaths(t *testing.T) {
+	t.Run("Defaults", func(t *testing.T) {
+		assert.Equal(t, ExplicitPaths{}, loadFromYAML(t, "# empty").Paths.Explicit)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+paths:
+  artifact_dir: "/custom/artifacts"
+  dag_runs_dir: "/custom/dag-runs"
+  dag_run_work_dir: "/custom/dag-run-work"
+  queue_dir: "/custom/queue"
+  proc_dir: "/custom/proc"
+`)
+		assert.Equal(t, ExplicitPaths{
+			ArtifactDir:   true,
+			DAGRunsDir:    true,
+			DAGRunWorkDir: true,
+			QueueDir:      true,
+			ProcDir:       true,
+		}, cfg.Paths.Explicit)
+	})
+
+	t.Run("LegacyKeys", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+log_dir: "/legacy/logs"
+artifact_dir: "/legacy/artifacts"
+suspend_flags_dir: "/legacy/suspend"
+`)
+		assert.Equal(t, ExplicitPaths{LogDir: true, ArtifactDir: true, SuspendFlagsDir: true}, cfg.Paths.Explicit)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_LOG_DIR": "/env/logs"})
+		assert.Equal(t, ExplicitPaths{LogDir: true}, cfg.Paths.Explicit)
 	})
 }
 
@@ -1548,10 +1987,10 @@ func TestLoad_LegacyEnv(t *testing.T) {
 
 func TestLoad_LoadLegacyFields(t *testing.T) {
 	t.Parallel()
-	loader := &ConfigLoader{}
 
 	t.Run("AllFieldsSet", func(t *testing.T) {
 		t.Parallel()
+		loader := NewConfigLoader(viper.New())
 		tempDir := t.TempDir()
 		testPaths := filepath.Join(tempDir, "test")
 
@@ -1596,6 +2035,7 @@ func TestLoad_LoadLegacyFields(t *testing.T) {
 
 	t.Run("DAGsPrecedence", func(t *testing.T) {
 		t.Parallel()
+		loader := NewConfigLoader(viper.New())
 		tempDir := t.TempDir()
 
 		def := Definition{
@@ -1627,6 +2067,14 @@ func loadWithEnv(t *testing.T, yamlContent string, env map[string]string) *Confi
 	return loadFromYAML(t, yamlContent)
 }
 
+// defaultAgentTools returns the block agent_tools of a file that has none.
+func defaultAgentTools(t *testing.T) AgentToolsConfig {
+	t.Helper()
+	cfg, err := parseAgentToolsConfig(nil)
+	require.NoError(t, err)
+	return cfg
+}
+
 func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	t.Helper()
 
@@ -1637,6 +2085,7 @@ func loadFromYAML(t *testing.T, yamlContent string) *Config {
 	cfg := testLoad(t, WithConfigFile(configFile))
 	cfg.Paths.ConfigFileUsed = ""
 	cfg.Paths.ConfigFilesUsed = nil
+	cfg.Paths.DefaultConfigFile = ""
 	return cfg
 }
 
@@ -1762,6 +2211,49 @@ func TestLoad_OIDCWorkspaceAccessDefaultsToAll(t *testing.T) {
 	require.False(t, cfg.Server.Auth.OIDC.RoleMapping.WorkspaceAccessPolicyActive())
 }
 
+func TestLoad_WorkspaceAccessKeys(t *testing.T) {
+	t.Run("None", func(t *testing.T) {
+		cfg := loadFromYAML(t, "# minimal config")
+
+		require.Empty(t, cfg.WorkspaceAccessKeys)
+	})
+
+	t.Run("FromYAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+auth:
+  mode: builtin
+  oidc:
+    role_mapping:
+      default_workspace_access: all
+  proxy:
+    role_mapping:
+      workspace_mappings:
+        sre-team:
+          - workspace: payments
+            role: viewer
+      default_workspace_access: none
+`)
+
+		require.Equal(t, []string{
+			"auth.oidc.role_mapping.default_workspace_access",
+			"auth.proxy.role_mapping.workspace_mappings",
+			"auth.proxy.role_mapping.default_workspace_access",
+		}, cfg.WorkspaceAccessKeys)
+	})
+
+	t.Run("FromEnvironment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# minimal config", map[string]string{
+			"DAGU_AUTH_OIDC_WORKSPACE_MAPPINGS":       `{"sre-team":[{"workspace":"payments","role":"viewer"}]}`,
+			"DAGU_AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS": "none",
+		})
+
+		require.Equal(t, []string{
+			"auth.oidc.role_mapping.workspace_mappings",
+			"auth.oidc.role_mapping.default_workspace_access",
+		}, cfg.WorkspaceAccessKeys)
+	})
+}
+
 func TestLoad_OIDCWorkspaceMappingCamelCaseKeyHints(t *testing.T) {
 	tests := []struct {
 		legacy string
@@ -1798,6 +2290,14 @@ func TestLoad_ConfigFileUsed(t *testing.T) {
 	cfg := testLoad(t, WithConfigFile(configFile))
 
 	assert.Equal(t, configFile, cfg.Paths.ConfigFileUsed)
+}
+
+func TestLoad_DefaultConfigFile(t *testing.T) {
+	home := t.TempDir()
+	cfg := testLoad(t, WithAppHomeDir(home))
+
+	assert.Empty(t, cfg.Paths.ConfigFileUsed)
+	assert.Equal(t, filepath.Join(home, "config.yaml"), cfg.Paths.DefaultConfigFile)
 }
 
 func TestLoad_ConfigFileUsed_RelativePath(t *testing.T) {
@@ -2222,6 +2722,281 @@ auth:
 	})
 }
 
+func writeSecretFile(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "secret")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func TestLoad_SecretFiles(t *testing.T) {
+	tests := []struct {
+		name string
+		yaml string
+		got  func(*Config) string
+	}{
+		{
+			name: "BasicPassword",
+			yaml: "auth:\n  mode: basic\n  basic:\n    username: admin\n    password_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.Auth.Basic.Password },
+		},
+		{
+			name: "OIDCClientSecret",
+			yaml: "auth:\n  mode: none\n  oidc:\n    client_secret_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.Auth.OIDC.ClientSecret },
+		},
+		{
+			name: "BuiltinTokenSecret",
+			yaml: "auth:\n  mode: builtin\n  builtin:\n    token:\n      secret_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.Auth.Builtin.Token.Secret },
+		},
+		{
+			name: "InitialAdminPassword",
+			yaml: "auth:\n  mode: builtin\n  builtin:\n    initial_admin:\n      username: admin\n      password_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.Auth.Builtin.InitialAdmin.Password },
+		},
+		{
+			name: "RemoteNodeBasicAuthPassword",
+			yaml: "remote_nodes:\n  - name: other\n    api_base_url: https://other.example.com/api/v1\n    auth_type: basic\n    basic_auth_username: admin\n    basic_auth_password_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.RemoteNodes[0].BasicAuthPassword },
+		},
+		{
+			name: "RemoteNodeAuthToken",
+			yaml: "remote_nodes:\n  - name: other\n    api_base_url: https://other.example.com/api/v1\n    auth_type: token\n    auth_token_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Server.RemoteNodes[0].AuthToken },
+		},
+		{
+			name: "GitSyncToken",
+			yaml: "git_sync:\n  enabled: true\n  repository: https://github.com/example/dags.git\n  auth:\n    token_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.GitSync.Auth.Token },
+		},
+		{
+			name: "GitSyncSSHPassphrase",
+			yaml: "git_sync:\n  enabled: true\n  repository: git@github.com:example/dags.git\n  auth:\n    type: ssh\n    ssh_key_path: /keys/id_ed25519\n    ssh_passphrase_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.GitSync.Auth.SSHPassphrase },
+		},
+		{
+			name: "VaultToken",
+			yaml: "secrets:\n  vault:\n    address: https://vault.example.com\n    token_file: %s\n",
+			got:  func(cfg *Config) string { return cfg.Secrets.Vault.Token },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeSecretFile(t, "s3cr3t-from-file\n")
+			cfg := loadFromYAML(t, fmt.Sprintf(tt.yaml, path))
+			assert.Equal(t, "s3cr3t-from-file", tt.got(cfg))
+		})
+	}
+}
+
+func TestLoad_SecretFileFromEnv(t *testing.T) {
+	path := writeSecretFile(t, "env-file-secret\r\n")
+	cfg := loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_AUTH_MODE":              "builtin",
+		"DAGU_AUTH_TOKEN_SECRET_FILE": path,
+	})
+	assert.Equal(t, "env-file-secret", cfg.Server.Auth.Builtin.Token.Secret)
+}
+
+func TestLoad_SecretFileWithEmptyEnv(t *testing.T) {
+	path := writeSecretFile(t, "env-file-secret\n")
+	cfg := loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_AUTH_MODE":              "builtin",
+		"DAGU_AUTH_TOKEN_SECRET":      "",
+		"DAGU_AUTH_TOKEN_SECRET_FILE": path,
+	})
+	assert.Equal(t, "env-file-secret", cfg.Server.Auth.Builtin.Token.Secret)
+}
+
+// An empty inline secret counts as unset, so a template that renders every
+// key, such as the Helm chart, can still name the file.
+func TestLoad_SecretFileWithEmptyInline(t *testing.T) {
+	t.Run("FileFromEnv", func(t *testing.T) {
+		path := writeSecretFile(t, "from-file\n")
+		cfg := loadWithEnv(t, "auth:\n  mode: builtin\n  builtin:\n    token:\n      secret: \"\"\n      ttl: \"24h\"\n", map[string]string{
+			"DAGU_AUTH_TOKEN_SECRET_FILE": path,
+		})
+		assert.Equal(t, "from-file", cfg.Server.Auth.Builtin.Token.Secret)
+	})
+
+	t.Run("RemoteNode", func(t *testing.T) {
+		path := writeSecretFile(t, "from-file\n")
+		cfg := loadFromYAML(t, fmt.Sprintf("remote_nodes:\n  - name: other\n    api_base_url: https://other.example.com/api/v1\n    auth_type: token\n    auth_token: \"\"\n    auth_token_file: %s\n", path))
+		assert.Equal(t, "from-file", cfg.Server.RemoteNodes[0].AuthToken)
+	})
+}
+
+func TestLoad_SecretFileErrors(t *testing.T) {
+	t.Run("BothSet", func(t *testing.T) {
+		path := writeSecretFile(t, "from-file")
+		err := loadWithErrorFromYAML(t, fmt.Sprintf(`
+auth:
+  mode: builtin
+  builtin:
+    token:
+      secret: inline-secret
+      secret_file: %s
+`, path))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "set either auth.builtin.token.secret or auth.builtin.token.secret_file, not both")
+	})
+
+	t.Run("BothSetWithTheFileFromEnv", func(t *testing.T) {
+		path := writeSecretFile(t, "from-file")
+		t.Setenv("DAGU_AUTH_TOKEN_SECRET_FILE", path)
+		err := loadWithErrorFromYAML(t, `
+auth:
+  mode: builtin
+  builtin:
+    token:
+      secret: inline-secret
+`)
+		require.Error(t, err)
+		// The file is named by the variable, so the message names the variable.
+		assert.Contains(t, err.Error(), "set either auth.builtin.token.secret or DAGU_AUTH_TOKEN_SECRET_FILE, not both")
+	})
+
+	t.Run("BothSetFromEnv", func(t *testing.T) {
+		path := writeSecretFile(t, "from-file")
+		t.Setenv("DAGU_GITSYNC_AUTH_TOKEN", "inline-token")
+		err := loadWithErrorFromYAML(t, fmt.Sprintf(`
+git_sync:
+  enabled: true
+  repository: https://github.com/example/dags.git
+  auth:
+    token_file: %s
+`, path))
+		require.Error(t, err)
+		// The inline value is in the environment, so the message names it.
+		assert.Contains(t, err.Error(), "set either DAGU_GITSYNC_AUTH_TOKEN or git_sync.auth.token_file, not both")
+	})
+
+	t.Run("MissingFile", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing")
+		err := loadWithErrorFromYAML(t, fmt.Sprintf(`
+remote_nodes:
+  - name: other
+    api_base_url: https://other.example.com/api/v1
+    auth_type: token
+    auth_token_file: %s
+`, path))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "read remote_nodes[0].auth_token_file:")
+		assert.Contains(t, err.Error(), path)
+	})
+
+	t.Run("BlankFile", func(t *testing.T) {
+		path := writeSecretFile(t, " \t\n")
+		err := loadWithErrorFromYAML(t, fmt.Sprintf(`
+secrets:
+  vault:
+    token_file: %s
+`, path))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "secrets.vault.token_file "+path+" is empty")
+	})
+
+	t.Run("EmptyFile", func(t *testing.T) {
+		path := writeSecretFile(t, "\n")
+		err := loadWithErrorFromYAML(t, fmt.Sprintf(`
+secrets:
+  vault:
+    token_file: %s
+`, path))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "secrets.vault.token_file "+path+" is empty")
+	})
+}
+
+// loadServerRemoteNodes copies the fields one by one, so a field added to
+// RemoteNodeDef and RemoteNode but not to the copy would be dropped without a
+// compile error. Each field of the definition, except the _file keys that
+// loadSecretFiles consumes, must arrive in the runtime node.
+func TestLoadServerRemoteNodesCopiesEveryField(t *testing.T) {
+	var def RemoteNodeDef
+	defValue := reflect.ValueOf(&def).Elem()
+	for i := range defValue.NumField() {
+		//nolint:exhaustive // The default fails the test for any kind it cannot fill.
+		switch field := defValue.Field(i); field.Kind() {
+		case reflect.String:
+			field.SetString("value-" + defValue.Type().Field(i).Name)
+		case reflect.Bool:
+			field.SetBool(true)
+		case reflect.Int:
+			field.SetInt(7)
+		default:
+			t.Fatalf("RemoteNodeDef.%s has the kind %s: teach this test to fill it", defValue.Type().Field(i).Name, field.Kind())
+		}
+	}
+
+	var cfg Config
+	(&ConfigLoader{}).loadServerRemoteNodes(&cfg, Definition{RemoteNodes: []RemoteNodeDef{def}})
+	require.Len(t, cfg.Server.RemoteNodes, 1)
+
+	node := reflect.ValueOf(cfg.Server.RemoteNodes[0])
+	for i := range defValue.NumField() {
+		name := defValue.Type().Field(i).Name
+		// The two _file fields that loadSecretFiles consumes. A path that the
+		// runtime node should carry, such as a future CA file, must arrive.
+		if name == "BasicAuthPasswordFile" || name == "AuthTokenFile" {
+			continue
+		}
+		got := node.FieldByName(name)
+		require.True(t, got.IsValid(), "RemoteNode has no field %s", name)
+		assert.Equal(t, defValue.Field(i).Interface(), got.Interface(), "RemoteNode.%s", name)
+	}
+}
+
+func TestLoad_SecretFileSkippedForOtherServices(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+auth:
+  mode: basic
+  basic:
+    username: admin
+    password_file: /nonexistent/password
+`), 0o600))
+
+	_ = testLoad(t, WithConfigFile(configFile), WithService(ServiceWorker))
+	err := testLoadWithError(t, WithConfigFile(configFile), WithService(ServiceServer))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read auth.basic.password_file:")
+}
+
+// A worker sees the same queue settings as other services, so a dag.enqueue
+// step on it fails with the worker restriction, not with disabled queues.
+func TestLoad_WorkerQueueConfig(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		cfg := testLoad(t, WithService(ServiceWorker))
+		assert.True(t, cfg.Queues.Enabled)
+	})
+
+	for _, enabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(fmt.Sprintf(`
+queues:
+  enabled: %t
+  config:
+    - name: batch
+      max_concurrency: 2
+`, enabled)), 0o600))
+
+			cfg := testLoad(t, WithConfigFile(configFile), WithService(ServiceWorker))
+			assert.Equal(t, enabled, cfg.Queues.Enabled)
+			assert.Equal(t, []QueueConfig{{Name: "batch", MaxActiveRuns: 2}}, cfg.Queues.Config)
+			if enabled {
+				require.NotNil(t, cfg.FindQueueConfig("batch"))
+				assert.Equal(t, 2, cfg.QueueLimit("batch"))
+			} else {
+				assert.Nil(t, cfg.FindQueueConfig("batch"))
+			}
+		})
+	}
+}
+
 func TestLoad_MetricsAccess(t *testing.T) {
 	t.Run("MetricsAccessPublic", func(t *testing.T) {
 		cfg := loadFromYAML(t, `
@@ -2342,6 +3117,51 @@ ip_access:
 
 		assert.Equal(t, []string{"203.0.113.10", "2001:db8::/32"}, cfg.Server.IPAccess.AllowedIPs)
 		assert.Equal(t, []string{"127.0.0.1", "::1"}, cfg.Server.IPAccess.TrustedProxies)
+	})
+}
+
+func TestLoad_AllowedHosts(t *testing.T) {
+	t.Run("YAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+allowed_hosts:
+  - dagu.lan
+  - .corp.example
+`)
+
+		assert.Equal(t, []string{"dagu.lan", ".corp.example"}, cfg.Server.AllowedHosts)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_ALLOWED_HOSTS": "dagu.lan, .corp.example",
+		})
+
+		assert.Equal(t, []string{"dagu.lan", ".corp.example"}, cfg.Server.AllowedHosts)
+	})
+
+	// A wildcard accepts every name even beside specific entries.
+	t.Run("WildcardWarning", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+auth:
+  mode: builtin
+allowed_hosts:
+  - dagu.lan
+  - "*"
+`)
+		require.Len(t, cfg.Warnings, 1)
+		assert.Contains(t, cfg.Warnings[0], "first-admin setup through DNS rebinding")
+	})
+
+	t.Run("WildcardWithoutAuthWarning", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+auth:
+  mode: none
+allowed_hosts:
+  - "*"
+`)
+		require.Len(t, cfg.Warnings, 1)
+		assert.Contains(t, cfg.Warnings[0], `auth.mode "none"`)
+		assert.Contains(t, cfg.Warnings[0], "execute workflows without authentication")
 	})
 }
 
@@ -2591,6 +3411,28 @@ terminal:
 	})
 }
 
+func TestLoad_LocalSocket(t *testing.T) {
+	assert.False(t, loadFromYAML(t, "# empty").Server.LocalSocket)
+	assert.True(t, loadFromYAML(t, `
+server:
+  local_socket: true
+`).Server.LocalSocket)
+	assert.True(t, loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_SERVER_LOCAL_SOCKET": "true",
+	}).Server.LocalSocket)
+}
+
+func TestLoad_LocalSocketUser(t *testing.T) {
+	assert.Empty(t, loadFromYAML(t, "# empty").Server.LocalSocketUser)
+	assert.Equal(t, "alice", loadFromYAML(t, `
+server:
+  local_socket_user: alice
+`).Server.LocalSocketUser)
+	assert.Equal(t, "bob", loadWithEnv(t, "# empty", map[string]string{
+		"DAGU_SERVER_LOCAL_SOCKET_USER": "bob",
+	}).Server.LocalSocketUser)
+}
+
 func TestLoad_CheckUpdates(t *testing.T) {
 	t.Run("CheckUpdatesDefault", func(t *testing.T) {
 		cfg := loadFromYAML(t, "# empty")
@@ -2625,6 +3467,25 @@ check_updates: true
 			"DAGU_CHECK_UPDATES": "false",
 		})
 		assert.False(t, cfg.Server.CheckUpdates)
+	})
+}
+
+func TestLoad_AllowWebUpgrade(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		cfg := loadFromYAML(t, "# empty")
+		assert.False(t, cfg.Server.AllowWebUpgrade)
+	})
+
+	t.Run("Enabled", func(t *testing.T) {
+		cfg := loadFromYAML(t, "allow_web_upgrade: true\n")
+		assert.True(t, cfg.Server.AllowWebUpgrade)
+	})
+
+	t.Run("EnabledFromEnv", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_ALLOW_WEB_UPGRADE": "true",
+		})
+		assert.True(t, cfg.Server.AllowWebUpgrade)
 	})
 }
 
@@ -2705,6 +3566,33 @@ coordinator:
 		})
 		assert.False(t, cfg.Coordinator.Enabled)
 	})
+}
+
+// A run command loads no coordinator section, yet reads whether this host
+// has a coordinator.
+func TestConfigLoaderCoordinatorEnabled(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		yaml string
+		env  string
+		want bool
+	}{
+		{name: "default", yaml: "# empty", want: true},
+		{name: "disabled", yaml: "coordinator:\n  enabled: false\n", want: false},
+		{name: "disabled from env", yaml: "# empty", env: "false", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("DAGU_COORDINATOR_ENABLED", tc.env)
+			}
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.yaml), 0600))
+			loader := NewConfigLoader(viper.New(), WithAppHomeDir(t.TempDir()), WithConfigFile(configFile), WithService(ServiceAgent))
+			_, err := loader.Load()
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, loader.CoordinatorEnabled())
+		})
+	}
 }
 
 func TestLoad_TunnelConfig(t *testing.T) {
@@ -2863,6 +3751,30 @@ func TestLoad_SignalHandling(t *testing.T) {
 	t.Run("DefaultDisabled", func(t *testing.T) {
 		cfg := testLoad(t)
 		assert.False(t, cfg.SignalHandling.EnablePropagation)
+		assert.Zero(t, cfg.SignalHandling.DrainTimeout)
+	})
+
+	t.Run("DrainTimeoutYAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+signal_handling:
+  drain_timeout: 5m
+`)
+		assert.Equal(t, 5*time.Minute, cfg.SignalHandling.DrainTimeout)
+	})
+
+	t.Run("DrainTimeoutEnvironment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_SIGNAL_DRAIN_TIMEOUT": "90s",
+		})
+		assert.Equal(t, 90*time.Second, cfg.SignalHandling.DrainTimeout)
+	})
+
+	t.Run("DrainTimeoutInvalid", func(t *testing.T) {
+		for _, value := range []string{"soon", "-1m"} {
+			cfg := loadFromYAML(t, "signal_handling:\n  drain_timeout: "+value+"\n")
+			assert.Zero(t, cfg.SignalHandling.DrainTimeout, value)
+			assert.Contains(t, cfg.Warnings, "Invalid signal_handling.drain_timeout value: "+value)
+		}
 	})
 
 	t.Run("YAML", func(t *testing.T) {
@@ -2932,4 +3844,27 @@ signalHandling:
 		cfg := testLoad(t, WithAppHomeDir(homeDir))
 		assert.False(t, cfg.SignalHandling.EnablePropagation)
 	})
+}
+
+// TestLoadAdminConfigFile shows that Config names the legacy admin.yaml that
+// Load merged, and none when a config file is given, which merges none.
+func TestLoadAdminConfigFile(t *testing.T) {
+	homeDir := t.TempDir()
+	adminFile := filepath.Join(homeDir, "admin.yaml")
+	configFile := filepath.Join(homeDir, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("debug: true\n"), 0600))
+
+	assert.Empty(t, testLoad(t, WithAppHomeDir(homeDir)).Paths.AdminConfigFile)
+
+	require.NoError(t, os.WriteFile(adminFile, []byte("debug: true\n"), 0600))
+	assert.Equal(t, adminFile, testLoad(t, WithAppHomeDir(homeDir)).Paths.AdminConfigFile)
+	assert.Empty(t, testLoad(t, WithAppHomeDir(homeDir), WithConfigFile(configFile)).Paths.AdminConfigFile)
+}
+
+// A []string, as a caller other than the YAML loader passes, parses like a
+// YAML list.
+func TestParseWorkerLabelsStringSlice(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, map[string]string{"gpu": "", "zone": "a"}, ParseWorkerLabels([]string{" gpu ", "zone=b", "", "zone=a"}))
 }

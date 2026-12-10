@@ -4,27 +4,25 @@ on:
   push:
     branches:
       - main
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
-      - "v[0-9]+.[0-9]+.[0-9]+-*"
     paths:
       - "api/**"
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
+      - "llms.txt"
+      - "skills/**"
       - "Makefile"
       - "proto/**"
       - "scripts/ci/**"
       - "scripts/e2e/**"
-      - "scripts/installer.cmd"
-      - "scripts/installer.iss"
-      - "scripts/installer.ps1"
       - "ui/**"
       - ".github/actions/setup-go-cache/**"
       - ".github/workflows/ci.yaml"
+      - ".github/opencode/**"
   pull_request:
     # Keep this workflow directly rerunnable from PR-only maintenance commits.
     types:
@@ -32,46 +30,74 @@ on:
       - reopened # new commits are pushed to the branch that the PR is based on
       - synchronize # new commits are pushed to the branch that the PR is based on
       - ready_for_review # PR is ready for review
+      - converted_to_draft # cancels the run in progress
+      - labeled # full-ci runs the heavy jobs; windows-ci the Windows tests
     paths:
       - "api/**"
       - "*.go"
       - "**/*.go"
       - "cmd/**"
+      - "conformance/**"
       - "go.mod"
       - "go.sum"
       - "internal/**"
+      - "llms.txt"
+      - "skills/**"
       - "Makefile"
       - "proto/**"
       - "scripts/ci/**"
       - "scripts/e2e/**"
-      - "scripts/installer.cmd"
-      - "scripts/installer.iss"
-      - "scripts/installer.ps1"
       - "ui/**"
       - ".github/actions/setup-go-cache/**"
       - ".github/workflows/ci.yaml"
+      - ".github/opencode/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  # A new commit to a pull request cancels the run of the commit it
+  # replaces. Runs for a branch share one group and always finish: one runs
+  # at a time, and a newer commit replaces the run still waiting, so a burst
+  # of merges to main tests only the latest commit.
+  # A run started by any label but full-ci or windows-ci skips every job,
+  # and its own group keeps it from cancelling the run in progress.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && github.event.label.name != 'windows-ci' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  GO_VERSION: "1.27.2"
+  GO_VERSION: "1.27.4"
   NODE_VERSION: "20"
+  # CI never reads the symbol table or debug info of the binaries it builds,
+  # and leaving them out makes each link several times faster.
+  GO_LDFLAGS: -s -w
 
 jobs:
   changes:
     name: Detect changes
     runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.draft != true &&
+      (github.event.action != 'labeled' || github.event.label.name == 'full-ci' ||
+      github.event.label.name == 'windows-ci')
     outputs:
       go: ${{ steps.filter.outputs.go }}
+      windows: ${{ steps.filter.outputs.windows }}
+      windows_specific: ${{ steps.filter.outputs.windows_specific }}
+      windows_packages: ${{ steps.filter.outputs.windows_packages }}
       e2e: ${{ steps.filter.outputs.e2e }}
-      windows_installer: ${{ steps.filter.outputs.windows_installer }}
+      # The heavy checks run on main and on a pull request with the full-ci
+      # label.
+      heavy: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     steps:
+      # The diff compares two commits, so the job fetches only those: a pull
+      # request's merge commit with its base parent, or a push's tip and the
+      # commit before it.
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - name: Detect changed paths
         id: filter
@@ -79,93 +105,156 @@ jobs:
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "go=true" >> "${GITHUB_OUTPUT}"
+            echo "windows=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
-            echo "windows_installer=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           base_sha=""
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            base_sha="${{ github.event.pull_request.base.sha }}"
+            # The PR merge commit's first parent is the base branch it was
+            # merged into. pull_request.base.sha can predate that tip, which
+            # would count base branch commits as PR changes.
+            base_sha="$(git rev-parse "${GITHUB_SHA}^1")"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
             base_sha="${{ github.event.before }}"
           fi
 
           if [[ -z "${base_sha}" || "${base_sha}" == "0000000000000000000000000000000000000000" ]]; then
             echo "go=true" >> "${GITHUB_OUTPUT}"
+            echo "windows=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
-            echo "windows_installer=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
+          # A push of several commits starts further back than the checkout.
+          if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${base_sha}" || true
+          fi
           if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             echo "Base commit ${base_sha} is not available locally; running CI conservatively."
             echo "go=true" >> "${GITHUB_OUTPUT}"
+            echo "windows=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
             echo "e2e=true" >> "${GITHUB_OUTPUT}"
-            echo "windows_installer=true" >> "${GITHUB_OUTPUT}"
+            echo "windows_packages=./..." >> "${GITHUB_OUTPUT}"
             exit 0
           fi
 
           changed_files="$(git diff --name-only "${base_sha}" "${GITHUB_SHA}")"
           printf '%s\n' "${changed_files}"
 
+          # The Go packages the change touches: a file's directory, or the
+          # directory above testdata for a fixture.
+          changed_dirs="$(awk '
+            /\/testdata\// { sub(/\/testdata\/.*/, ""); print; next }
+            /\.go$/ { if (!sub(/\/[^\/]*$/, "")) $0 = "."; print }
+          ' <<< "${changed_files}" | sort -u)"
+
           go_changed=false
+          windows_changed=false
+          windows_specific=false
           e2e_changed=false
-          windows_installer_changed=false
           while IFS= read -r file; do
             case "${file}" in
-              *.go|go.mod|go.sum|Makefile|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
+              *.go|go.mod|go.sum|Makefile|llms.txt|skills/*|scripts/ci/*|.github/opencode/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
+                go_changed=true
+                ;;
+              # Tests read the fixtures and embedded files beside the code.
+              cmd/*|internal/*|conformance/*)
                 go_changed=true
                 ;;
             esac
 
+            # The Windows jobs test Go code and the conformance suite, not docs
+            # or skills.
             case "${file}" in
-              ui/*)
+              *.go|go.mod|go.sum|conformance/*|scripts/ci/*|.github/actions/setup-go-cache/*|.github/workflows/ci.yaml)
+                windows_changed=true
+                ;;
+            esac
+
+            # Go code that builds only for Windows, by file name or build
+            # constraint, runs the Windows tests on a pull request without a label.
+            case "${file}" in
+              *_windows.go|*_windows_*.go)
+                windows_specific=true
+                ;;
+              *.go)
+                if [[ -f "${file}" ]] && grep -qE '^//go:build( |.*[^!])windows' "${file}"; then
+                  windows_specific=true
+                fi
+                ;;
+            esac
+
+            case "${file}" in
+              ui/*|.github/workflows/ci.yaml)
                 e2e_changed=true
                 ;;
             esac
 
-            case "${file}" in
-              scripts/installer.cmd|scripts/installer.iss|scripts/installer.ps1|.github/workflows/ci.yaml)
-                windows_installer_changed=true
-                ;;
-            esac
           done <<< "${changed_files}"
 
           echo "go=${go_changed}" >> "${GITHUB_OUTPUT}"
+          echo "windows=${windows_changed}" >> "${GITHUB_OUTPUT}"
+          echo "windows_specific=${windows_specific}" >> "${GITHUB_OUTPUT}"
           echo "e2e=${e2e_changed}" >> "${GITHUB_OUTPUT}"
-          echo "windows_installer=${windows_installer_changed}" >> "${GITHUB_OUTPUT}"
 
-  # Lint Go code
+          # A pull request tests on Windows only the changed packages that
+          # have files for some systems alone: a file named for Windows or
+          # Linux, or one whose build constraint names a system.
+          windows_packages=""
+          while IFS= read -r dir; do
+            [[ -n "${dir}" && -d "${dir}" ]] || continue
+            if compgen -G "${dir}/*_windows.go" > /dev/null ||
+              compgen -G "${dir}/*_linux.go" > /dev/null ||
+              grep -qE '^//go:build .*(windows|linux|unix)' "${dir}"/*.go 2> /dev/null; then
+              windows_packages+="./${dir} "
+            fi
+          done <<< "${changed_dirs}"
+          echo "windows_packages=${windows_packages% }" >> "${GITHUB_OUTPUT}"
+
+  # Lint Go code, and run the tests that build without the race detector or
+  # for another architecture or JSON backend.
   golint:
-    name: Go Linter (${{ matrix.goos }})
+    name: Lint and compatibility
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # Files behind //go:build windows or darwin are invisible to a linter
-        # running at the host GOOS, so each is linted in a job of its own.
-        goos: [linux, windows, darwin]
+    # A cold Go cache compiles every package for three systems and the
+    # compatibility builds, which can take longer than 20 minutes.
+    timeout-minutes: 30
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
+      # These builds are none that the race builds of the test cache hold, so
+      # the job keeps a cache of its own.
       - name: Set up Go
+        id: go
         uses: ./.github/actions/setup-go-cache
         with:
           go-version: ${{ env.GO_VERSION }}
+          cache-name: go-lint
+
+      # The linter's results live in the Go cache directory, so they are saved
+      # with it for each commit to main and trimmed of what this run left
+      # unused.
+      - name: Keep linter results in the Go cache
+        shell: bash
+        run: echo "GOLANGCI_LINT_CACHE=$(go env GOCACHE)/golangci-lint" >> "${GITHUB_ENV}"
 
       - name: Check formatting (go fmt)
-        if: matrix.goos == 'linux'
         run: |
           go fmt ./...
           # Fail if formatting changed any files
           git diff --exit-code || (echo "Go files are not formatted. Please run 'make fmt'" && exit 1)
 
       - name: Check modernize (go fix)
-        if: matrix.goos == 'linux'
         run: |
           diff=$(go fix -embedlit=false -diff ./... 2>&1) || true
           if [ -n "$diff" ]; then
@@ -173,6 +262,11 @@ jobs:
             echo "$diff"
             exit 1
           fi
+
+      - name: Check llms.txt is current
+        run: |
+          make llms
+          git diff --exit-code -- llms.txt || (echo "llms.txt is stale. Please run 'make llms'" && exit 1)
 
       # The linter is built from this module's requirements, as make lint
       # does, so it reads the export data of this module's Go; a release
@@ -183,128 +277,25 @@ jobs:
 
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@82606bf257cbaff209d206a39f5134f0cfbfd2ee # v9.2.1
-        env:
-          GOOS: ${{ matrix.goos }}
         with:
           install-mode: none
+          skip-cache: true
           args: --timeout=10m
 
-  test-ubuntu:
-    name: Test on ubuntu-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: unit, shard: 1, shards: 3 }
-          - { suite: unit, shard: 2, shards: 3 }
-          - { suite: unit, shard: 3, shards: 3 }
-          - { suite: intg, shard: 1, shards: 3 }
-          - { suite: intg, shard: 2, shards: 3 }
-          - { suite: intg, shard: 3, shards: 3 }
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Set up Go
-        id: go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Login to Docker Hub
-        if: ${{ matrix.suite == 'intg' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]')) }}
-        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Pre-pull integration test images
-        if: ${{ matrix.suite == 'intg' }}
-        shell: bash
+      # Files behind //go:build windows or darwin are invisible to a linter
+      # running for Linux, so the few packages that have such files are
+      # linted again for each of those systems.
+      - name: Run golangci-lint for Windows and macOS
         run: |
-          images=(
-            "alpine:3"
-            "busybox:latest"
-            "redis:7-alpine"
-            "bitnamilegacy/minio:2025.7.23-debian-12-r5"
-          )
-
-          for image in "${images[@]}"; do
-            for attempt in 1 2 3 4; do
-              if docker pull "${image}"; then
-                break
-              fi
-              if [[ "${attempt}" -eq 4 ]]; then
-                echo "failed to pull ${image}" >&2
-                exit 1
-              fi
-              sleep "$((attempt * 5))"
-            done
-          done
-
-      - name: Plan test shard
-        shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
-
-      - name: Build
-        run: |
-          make bin
-
-      - name: Test
-        shell: bash
-        run: |
-          go install gotest.tools/gotestsum
           status=0
-          group=0
-          while IFS=$'\t' read -r -u 3 packages run; do
-            group=$((group + 1))
-            args=(-v -race -count=1 -coverpkg=./... -covermode=atomic -coverprofile="coverage-${group}.out")
-            if [[ -n "${run}" ]]; then
-              args+=(-run "${run}")
-            fi
-            # shellcheck disable=SC2086 # packages is a space-separated list.
-            gotestsum --format=standard-quiet -- "${args[@]}" ${packages} || status=1
-          done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
-          { echo "mode: atomic"; tail -q -n +2 coverage-*.out; } > coverage.out
+          for goos in windows darwin; do
+            packages="$(scripts/ci/goos-packages.sh "${goos}")"
+            [[ -n "${packages}" ]] || continue
+            echo "Linting $(wc -l <<< "${packages}") packages for ${goos}"
+            # shellcheck disable=SC2086 # packages is a newline-separated list.
+            GOOS="${goos}" golangci-lint run --timeout=10m ${packages} || status=1
+          done
           exit "${status}"
-
-      # One shard saves the cache that every Go job restores; it compiles the
-      # binary and nearly every package with the race detector and coverage.
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@fb8b3582c8e4def4969c97caa2f19720cb33a72f # v7.0.0
-        with:
-          files: ./coverage.out
-          flags: ubuntu-${{ matrix.suite }}
-          name: ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-  # Checks that need a different toolchain setup than the test shards.
-  test-compat:
-    name: Test compatibility
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Set up Go
-        uses: ./.github/actions/setup-go-cache
-        with:
-          go-version: ${{ env.GO_VERSION }}
 
       - name: Install tested OpenCode release
         run: |
@@ -320,6 +311,12 @@ jobs:
           DAGU_TEST_OPENCODE_VERSION: 1.18.11
         run: go test ./internal/opencodehost -run '^TestRealOpenCodeCapabilities$' -count=1
 
+      - name: Test managed OpenCode v2 execution
+        env:
+          DAGU_TEST_OPENCODE_V2_EXECUTABLE: ${{ github.workspace }}/.github/opencode/node_modules/@opencode/cli-linux-x64-baseline/bin/opencode
+          DAGU_TEST_OPENCODE_V2_VERSION: 2.1.4
+        run: go test ./internal/runtime/builtin/harness -run '^TestRealV2Run$' -count=1
+
       - name: Test with the legacy JSON backend
         env:
           GOEXPERIMENT: nojsonv2
@@ -331,24 +328,147 @@ jobs:
           CGO_ENABLED: '0'
         run: go test ./internal/runtime/builtin/jq
 
-  e2e:
-    name: E2E (${{ matrix.shard }}/${{ matrix.shard_total }})
+      # The isolation tests of untrusted steps need the user ID 0 and
+      # no-new-privileges; DAGU_TEST_REQUIRE_ISOLATION=1 makes them fail, not
+      # skip, without these.
+      - name: Test untrusted step isolation as root
+        run: |
+          go test -c -o /tmp/untrusted.test ./internal/runtime/untrusted
+          chmod 0755 /tmp/untrusted.test
+          cd internal/runtime/untrusted
+          sudo env DAGU_TEST_REQUIRE_ISOLATION=1 setpriv --no-new-privs /tmp/untrusted.test -test.count=1 -test.v
+
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
+
+  # The tests run in one job: each further job would restore the Go caches
+  # and link the test binaries again.
+  test-ubuntu:
+    name: Test on ubuntu-latest
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Login to Docker Hub
+        if: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]') }}
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # The pulls run while Go is set up and the binary builds.
+      - name: Start pulling integration test images
+        run: scripts/ci/pull-test-images.sh start
+
+      - name: Set up Go
+        id: go
+        uses: ./.github/actions/setup-go-cache
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Plan tests
+        shell: bash
+        run: |
+          scripts/ci/go-test-suite.sh go 1 1 > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 > "${RUNNER_TEMP}/conformance-plan.tsv"
+
+      # The binary and the conformance suite build without cgo, as releases
+      # do. Their cache entries then do not depend on the runner's C
+      # compiler, so the E2E job on another runner image reuses them. The
+      # binary carries the test hooks the conformance suite needs.
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          make bin LDFLAGS="${GO_LDFLAGS}" GO_BUILD_TAGS=dagu_desktop_test
+
+      - name: Wait for integration test images
+        run: scripts/ci/pull-test-images.sh wait
+
+      # The ubuntu-26.04 image does not apply the inotify limits it writes
+      # to /etc/sysctl.conf, so the kernel default of 128 instances per user
+      # stays: https://github.com/actions/runner-images/issues/15108. Every
+      # test binary on the runner shares that budget, and each server a test
+      # starts takes several instances; past it, watchers fall back to slow
+      # polling and tests that wait for a file event fail.
+      - name: Restore the image's inotify limits
+        run: sudo sysctl -w fs.inotify.max_user_instances=1280 fs.inotify.max_user_watches=655360
+
+      # A race-built program sleeps a second as it exits, so that other
+      # goroutines can report a race; each test binary and each helper
+      # process the tests start would pay it.
+      - name: Test
+        shell: bash
+        env:
+          GORACE: atexit_sleep_ms=0
+          TIMING_DIR: .local/go-test-timing
+        run: |
+          go install gotest.tools/gotestsum
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            gotestsum --format=standard-quiet -- -v -race -count=1 -ldflags="${GO_LDFLAGS}"
+
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: cat .local/go-test-timing/*.json | gotestsum tool slowest --num 40
+
+      # The conformance suite drives the dagu binary built above, which has
+      # no race detector, so the detector would only slow the harness. It is
+      # one of the heavy checks.
+      - name: Conformance
+        if: ${{ !cancelled() && needs.changes.outputs.heavy == 'true' }}
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
+        run: |
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg -- -v -count=1 -parallel=4 -ldflags=-w
+
+      # The saved cache also serves the jobs that test other packages, so
+      # the job compiles, without linking, every test package and the
+      # conformance suite.
+      - name: Compile every test package
+        if: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          go list -export -race -test ./... > /dev/null
+          CGO_ENABLED=0 go list -export -test ./conformance/... > /dev/null
+
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
+
+  e2e:
+    name: E2E
+    needs: changes
+    # A pull request runs this job only with the full-ci label.
+    if: needs.changes.outputs.e2e == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    # Playwright does not support Chromium on the ubuntu-26.04 image yet.
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            shard_total: 3
-          - shard: 2
-            shard_total: 3
-          - shard: 3
-            shard_total: 3
     concurrency:
-      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}-shard-${{ matrix.shard }}
+      group: ci-e2e-${{ github.event.pull_request.number || github.ref }}
       cancel-in-progress: true
     steps:
       - name: Check out code
@@ -375,284 +495,53 @@ jobs:
         working-directory: ui
         run: pnpm install --frozen-lockfile
 
+      # The runner image has Chromium's libraries. Installing nothing through
+      # apt keeps the job independent of the Ubuntu package mirrors.
       - name: Install Playwright Chromium
         working-directory: ui
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
 
+      # The binary builds without cgo, as in the Linux test jobs, whose cache
+      # holds it.
       - name: Run browser E2E tests
         env:
+          CGO_ENABLED: "0"
           CI: "true"
           DAGU_LICENSE_PRIVKEY_B64: ${{ secrets.DAGU_LICENSE_PRIVKEY_B64 }}
+          # Each Playwright worker runs its tests on a Dagu stack of its own.
+          DAGU_E2E_WORKERS: "3"
           PLAYWRIGHT_FULLY_PARALLEL: "true"
-          PLAYWRIGHT_TEST_ARGS: --shard=${{ matrix.shard }}/${{ matrix.shard_total }}
         run: |
-          make test-e2e-build
+          make test-e2e-build LDFLAGS="${GO_LDFLAGS}"
           make test-e2e-run
 
-  test-windows-installer:
-    name: Test Windows installer
-    needs: changes
-    if: needs.changes.outputs.windows_installer == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - name: Check out code
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - name: Test PowerShell installer
-        shell: powershell
-        run: |
-          $installerPath = (Resolve-Path "scripts/installer.ps1").Path
-          $source = [IO.File]::ReadAllText(
-            $installerPath,
-            [Text.Encoding]::UTF8
-          )
-          $installerRepository = "${{ github.event.pull_request.head.repo.full_name }}"
-          $installerRef = "${{ github.event.pull_request.head.sha }}"
-          if (-not $installerRepository) {
-            $installerRepository = $env:GITHUB_REPOSITORY
-            $installerRef = $env:GITHUB_SHA
-          }
-          $installerUrl = "https://raw.githubusercontent.com/$installerRepository/$installerRef/scripts/installer.ps1"
-          $originalLocalAppData = $env:LOCALAPPDATA
-          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP "dagu-expression-home"
-          $installDir = Join-Path $env:LOCALAPPDATA "Programs\dagu"
-          $daguExe = Join-Path $installDir "dagu.exe"
-
-          try {
-            if (-not [Console]::IsInputRedirected) {
-              throw "The test requires a non-interactive PowerShell host."
-            }
-            $script:Service = "caller-script-service"
-            $script:DaguHome = "caller-script-home"
-            & {
-              $Service = "caller-local-service"
-              irm $installerUrl | iex
-              if ($Service -ne "caller-local-service") {
-                throw "The installer changed the caller Service variable."
-              }
-            }
-            if ($script:Service -ne "caller-script-service") {
-              throw "The installer changed the caller script Service variable."
-            }
-            if ($script:DaguHome -ne "caller-script-home") {
-              throw "The installer changed the caller script DaguHome variable."
-            }
-
-            if (-not (Test-Path $daguExe)) {
-              throw "The expression-based installer did not install dagu.exe."
-            }
-            & $daguExe version
-            if ($LASTEXITCODE -ne 0) {
-              throw "The installed Dagu binary failed its version check."
-            }
-          }
-          finally {
-            & ([scriptblock]::Create($source)) -NoPrompt -Uninstall -InstallDir $installDir
-            $env:LOCALAPPDATA = $originalLocalAppData
-          }
-          if (Test-Path $daguExe) {
-            throw "The expression-based installer did not clean up dagu.exe."
-          }
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -DryRun -Uninstall -Version latest
-          if ($LASTEXITCODE -eq 0) {
-            throw "The installer accepted install-only flags during uninstall."
-          }
-
-          & ([scriptblock]::Create($source)) `
-            -NoPrompt -DryRun -Service no -OpenBrowser no `
-            -InstallDir "$env:RUNNER_TEMP\dagu-user-install"
-
-          & ([scriptblock]::Create($source)) `
-            -NoPrompt -DryRun -Service yes -OpenBrowser no `
-            -InstallDir "$env:RUNNER_TEMP\dagu-service-install"
-
-          & ([scriptblock]::Create($source)) `
-            -NoPrompt -DryRun -Uninstall `
-            -InstallDir "$env:RUNNER_TEMP\dagu-uninstall"
-
-          $serviceOnlyDir = "$env:RUNNER_TEMP\dagu-service-only"
-          New-Item -ItemType Directory -Force -Path $serviceOnlyDir | Out-Null
-          Set-Content -Path "$serviceOnlyDir\dagu.exe" -Value "stub"
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -DryRun -ServiceOnly -Service no -InstallDir $serviceOnlyDir
-          if ($LASTEXITCODE -eq 0) {
-            throw "-ServiceOnly was accepted without -Service yes."
-          }
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -DryRun -ServiceOnly -Service yes -Version latest -InstallDir $serviceOnlyDir
-          if ($LASTEXITCODE -eq 0) {
-            throw "-ServiceOnly was accepted together with -Version."
-          }
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -DryRun -ServiceOnly -Service yes `
-            -InstallDir "$env:RUNNER_TEMP\dagu-service-only-missing"
-          if ($LASTEXITCODE -eq 0) {
-            throw "-ServiceOnly was accepted without an installed Dagu binary."
-          }
-
-          & ([scriptblock]::Create($source)) `
-            -NoPrompt -DryRun -ServiceOnly -Service yes -OpenBrowser no `
-            -InstallDir $serviceOnlyDir
-
-      - name: Set up Go
-        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-
-      - name: Build Inno Setup installer
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -trimpath -o dist\dagu-windows-amd64.exe .\cmd
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            Write-Host "Inno Setup 6 is not preinstalled on this image; installing it."
-            choco install innosetup --no-progress --yes
-          }
-          & $iscc `
-            /DAppVersion=0.0.0 `
-            /DBinaryPath=dist\dagu-windows-amd64.exe `
-            scripts\installer.iss
-          if ($LASTEXITCODE -ne 0) {
-            throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
-          }
-
-      # Mirrors how the Inno Setup installer drives the script: the binary is
-      # already in place and only the Windows service should be configured.
-      - name: Test installer service-only mode
-        shell: powershell
-        run: |
-          $installerPath = (Resolve-Path "scripts/installer.ps1").Path
-          $installDir = "$env:RUNNER_TEMP\dagu-service-live"
-          New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-          Copy-Item dist\dagu-windows-amd64.exe "$installDir\dagu.exe"
-          $binaryHash = (Get-FileHash "$installDir\dagu.exe").Hash
-          $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -ServiceOnly -Service yes -ServiceScope system `
-            -Port 18080 -OpenBrowser no -InstallDir $installDir
-          if ($LASTEXITCODE -ne 0) {
-            throw "Service-only install failed with exit code $LASTEXITCODE."
-          }
-
-          if ((Get-FileHash "$installDir\dagu.exe").Hash -ne $binaryHash) {
-            throw "Service-only install replaced the existing Dagu binary."
-          }
-          if ([Environment]::GetEnvironmentVariable("Path", "Machine") -ne $machinePath) {
-            throw "Service-only install modified the machine PATH."
-          }
-          $service = Get-Service -Name Dagu -ErrorAction SilentlyContinue
-          if (-not $service -or $service.Status -ne "Running") {
-            throw "The Dagu service is not running after a service-only install."
-          }
-          Invoke-WebRequest -Uri "http://127.0.0.1:18080/api/v1/health" -UseBasicParsing | Out-Null
-
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-            -NoPrompt -Uninstall -ServiceOnly -InstallDir $installDir
-          if ($LASTEXITCODE -ne 0) {
-            throw "Service-only uninstall failed with exit code $LASTEXITCODE."
-          }
-          if (Get-Service -Name Dagu -ErrorAction SilentlyContinue) {
-            throw "The Dagu service survived a service-only uninstall."
-          }
-          if (-not (Test-Path "$installDir\dagu.exe")) {
-            throw "Service-only uninstall removed the Dagu binary."
-          }
-
-          # A busy port must be reported before any service is registered, so a
-          # failed setup cannot leave one behind restarting a process that dies.
-          $blocker = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 18081)
-          $blocker.Start()
-          try {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installerPath `
-              -NoPrompt -ServiceOnly -Service yes -ServiceScope system `
-              -Port 18081 -OpenBrowser no -InstallDir $installDir
-            if ($LASTEXITCODE -eq 0) {
-              throw "Service-only install ignored a busy web server port."
-            }
-            if (Get-Service -Name Dagu -ErrorAction SilentlyContinue) {
-              throw "A rejected port left the Dagu service registered."
-            }
-          }
-          finally {
-            $blocker.Stop()
-          }
-          # A rejected install is the expected outcome above. The step would
-          # otherwise exit with the code that rejection left behind.
-          $global:LASTEXITCODE = 0
-
-      # Exercises the [Code] section of installer.iss, which compilation alone
-      # never runs: the machine PATH must be added on install and restored on
-      # uninstall. The service task is left off; it is covered by the step above.
-      - name: Test Inno Setup installer
-        shell: powershell
-        run: |
-          $installDir = "$env:ProgramFiles\Dagu"
-          $before = [Environment]::GetEnvironmentVariable("Path", "Machine")
-
-          Start-Process -Wait -FilePath "dist\dagu-0.0.0-setup.exe" -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=path"
-          )
-          if (-not (Test-Path "$installDir\dagu.exe")) {
-            throw "The installer did not place dagu.exe in $installDir."
-          }
-          if (([Environment]::GetEnvironmentVariable("Path", "Machine") -split ';') -notcontains $installDir) {
-            throw "The installer did not add $installDir to the machine PATH."
-          }
-
-          Start-Process -Wait -FilePath "$installDir\unins000.exe" -ArgumentList @(
-            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-          )
-          # The uninstaller restarts itself from a temporary copy, so the wait above returns early.
-          $deadline = (Get-Date).AddSeconds(60)
-          while ((Test-Path $installDir) -and ((Get-Date) -lt $deadline)) {
-            Start-Sleep -Seconds 1
-          }
-          if (Test-Path $installDir) {
-            throw "The uninstaller did not remove $installDir."
-          }
-          if ([Environment]::GetEnvironmentVariable("Path", "Machine") -ne $before) {
-            throw "The uninstaller did not restore the machine PATH."
-          }
-
-      - name: Test CMD installer
-        shell: cmd
-        env:
-          _DAGU_INSTALLER_PS1_PATH: ${{ github.workspace }}\scripts\installer.ps1
-        run: |
-          scripts\installer.cmd -NoPrompt -Service no -OpenBrowser no -InstallDir "%RUNNER_TEMP%\dagu-cmd-install"
-          if errorlevel 1 exit /b 1
-          "%RUNNER_TEMP%\dagu-cmd-install\dagu.exe" version
-          if errorlevel 1 exit /b 1
-          scripts\installer.cmd -NoPrompt -Uninstall -InstallDir "%RUNNER_TEMP%\dagu-cmd-install"
-          if errorlevel 1 exit /b 1
-          if exist "%RUNNER_TEMP%\dagu-cmd-install\dagu.exe" exit /b 1
-
   test-windows:
-    name: Test on windows-latest (${{ matrix.suite }} ${{ matrix.shard }}/${{ matrix.shards }})
+    name: Test on windows-latest
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    # Main tests every package, and so does a pull request with the
+    # windows-ci label. Another pull request that changes Go code built only
+    # for Windows, or that has the full-ci label, tests only the changed
+    # packages with files for some systems alone, the code most likely to
+    # break on Windows, and skips the job when it changes none.
+    if: >-
+      needs.changes.outputs.windows == 'true' && (
+      github.event_name != 'pull_request' ||
+      contains(github.event.pull_request.labels.*.name, 'windows-ci') ||
+      (needs.changes.outputs.windows_packages != '' && (
+      needs.changes.outputs.windows_specific == 'true' ||
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))))
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { suite: unit, shard: 1, shards: 3 }
-          - { suite: unit, shard: 2, shards: 3 }
-          - { suite: unit, shard: 3, shards: 3 }
-          - { suite: intg, shard: 1, shards: 4 }
-          - { suite: intg, shard: 2, shards: 4 }
-          - { suite: intg, shard: 3, shards: 4 }
-          - { suite: intg, shard: 4, shards: 4 }
     steps:
+      # Defender scans each file the job writes and each program it starts,
+      # which slows the cache restore, the builds, and the processes that the
+      # tests start. The runner is discarded after the job.
+      - name: Turn off real-time scanning
+        shell: pwsh
+        run: |
+          Set-MpPreference -DisableRealtimeMonitoring $true
+          (Get-MpComputerStatus).RealTimeProtectionEnabled
+
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
 
@@ -662,33 +551,145 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: Plan test shard
+      - name: Plan tests
         shell: bash
-        run: scripts/ci/go-test-suite.sh "${{ matrix.suite }}" "${{ matrix.shard }}" "${{ matrix.shards }}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+        env:
+          ALL_PACKAGES: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'windows-ci') }}
+          WINDOWS_PACKAGES: ${{ needs.changes.outputs.windows_packages }}
+        run: |
+          packages=(./...)
+          if [[ "${ALL_PACKAGES}" != "true" ]]; then
+            read -ra packages <<< "${WINDOWS_PACKAGES}"
+          fi
+          scripts/ci/go-test-suite.sh go 1 1 "${packages[@]}" > "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/go-test-suite.sh conformance 1 1 "${packages[@]}" > "${RUNNER_TEMP}/conformance-plan.tsv"
+          printf '%s\n' "${packages[@]}" > "${RUNNER_TEMP}/test-packages.txt"
 
       - name: Build (Windows)
         shell: bash
         run: |
           mkdir -p ./.local/bin
-          go build -o ./.local/bin/dagu.exe ./cmd
+          go build -tags dagu_desktop_test -ldflags="${GO_LDFLAGS}" -o ./.local/bin/dagu.exe ./cmd
 
-      - name: Test (Windows)
+      # The tests close browsers and other processes on deadlines, which they
+      # miss while the compiler holds every CPU, so the packages compile,
+      # without linking, before any test runs. On main this also fills the
+      # cache that the job saves.
+      - name: Compile the test packages
         shell: bash
         run: |
+          mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
+          go list -export -test "${packages[@]}" > /dev/null
+
+      # A runner process (provjobd.exe) opens each program that starts and
+      # can keep a test binary open for several seconds after it exits,
+      # longer than go waits to delete its build directory. go would then
+      # fail after every test passed. gotestkeepwork runs go test with
+      # -work, so go keeps its build directories, and drops the WORK= event
+      # that gotestsum would list as an error. It is a Go program because a
+      # shell script would pass the long -run patterns through bash, which
+      # cuts them short on Windows. The step deletes what it can once the
+      # tests end; the runner is discarded after the job. GOTMPDIR is left
+      # unset: go would also hand it to the tests as their temporary
+      # directory.
+      - name: Test (Windows)
+        shell: bash
+        env:
+          # Report port use right away: ports held in TIME_WAIT free up about
+          # two minutes after a failure, before a later step runs.
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+          TIMING_DIR: .local/go-test-timing
+        # The Windows tests are bound by CPU, so two tests at a time in each
+        # package take about as long as four, and the processes the tests
+        # start wait less for a CPU.
+        run: |
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           status=0
-          while IFS=$'\t' read -r -u 3 packages run; do
-            args=(-timeout=20m -count=1)
-            if [[ -n "${run}" ]]; then
-              args+=(-run "${run}")
-            fi
-            # shellcheck disable=SC2086 # packages is a space-separated list.
-            go test "${args[@]}" ${packages} || status=1
-          done 3< "${RUNNER_TEMP}/go-test-plan.tsv"
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
+            gotestsum --format=standard-quiet --raw-command -- \
+            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}" || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
 
+      - name: Report the slowest tests
+        if: ${{ !cancelled() }}
+        shell: bash
+        # A pull request's Windows packages may hold no Go tests outside the
+        # conformance suite.
+        run: |
+          shopt -s nullglob
+          timings=(.local/go-test-timing/*.json)
+          [[ ${#timings[@]} -eq 0 ]] || cat "${timings[@]}" | gotestsum tool slowest --num 40
+
+      # Conformance fixtures spawn Windows PowerShell (powershell.exe) under a
+      # bounded command-substitution timeout. The first spawn on a fresh runner
+      # pays a JIT/antivirus penalty that can exceed the timeout, so pay it here
+      # instead of inside a test.
+      - name: Warm up Windows PowerShell
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
+        shell: powershell
+        run: Write-Output warmup
+
+      # Windows runs two conformance packages at a time, as more of them at
+      # once starve the slow process starts there.
+      - name: Conformance (Windows)
+        if: ${{ !cancelled() && (needs.changes.outputs.heavy == 'true' || contains(github.event.pull_request.labels.*.name, 'windows-ci')) }}
+        shell: bash
+        env:
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
+          ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
+        run: |
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
+          # As in the test step, go keeps its build directories.
+          status=0
+          scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
+            gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
+            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
+          rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
+          exit "${status}"
+
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'unit' && matrix.shard == 1 }}
+        if: ${{ github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
           key: ${{ steps.go.outputs.cache-key }}
+
+  # Each commit on main saves its Go caches under keys of its own, and a
+  # restore takes the newest, so the older ones only fill the 10 GB the
+  # repository may keep, and GitHub then evicts caches still in use, such as
+  # the Windows one. This job keeps the newest Go cache of each kind and
+  # deletes the rest. It checks out no code, since its token may delete caches.
+  prune-go-caches:
+    name: Prune Go caches
+    needs: [golint, test-ubuntu, test-windows]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest Go cache of each kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A key ends in the hash of go.sum and the commit; the rest names
+          # the kind, such as go-test-Windows.
+          seen=" "
+          gh cache list --ref refs/heads/main --key go- --sort created_at --order desc \
+            --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' |
+            while read -r id key; do
+              kind="${key%-*-*}"
+              if [[ "${seen}" == *" ${kind} "* ]]; then
+                gh cache delete "${id}"
+                echo "Deleted ${key}"
+              else
+                seen+="${kind} "
+              fi
+            done

@@ -19,6 +19,8 @@ import (
 )
 
 func TestLatestStatusesReturnsNewestRunPerDAG(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -47,6 +49,7 @@ func TestLatestStatusesReturnsNewestRunPerDAG(t *testing.T) {
 	require.Equal(t, []string{"broken/boom/failed"}, latest(persis.DAGRunLatestStatusesQuery{
 		WorkspaceFilter: &workspace.WorkspaceFilter{Enabled: true, Workspaces: []string{"ops"}},
 	}))
+	require.Equal(t, []string{"recovered/fixed/succeeded"}, latest(persis.DAGRunLatestStatusesQuery{ExcludeDAGNames: []string{"broken"}}))
 
 	// A lost pointer is rebuilt from the run directories.
 	require.NoError(t, os.Remove(filepath.Join(baseDir, "recovered", "dag-runs", ".dagrun.latest")))
@@ -56,6 +59,8 @@ func TestLatestStatusesReturnsNewestRunPerDAG(t *testing.T) {
 // A pointer update can lose a lock race, leaving the pointer on an older run.
 // A run created after the cutoff must still be found.
 func TestLatestStatusesFindsRunsAPointerMissed(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})

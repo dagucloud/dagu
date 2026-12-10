@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test, type APIRequestContext } from '@playwright/test';
+import type { APIRequestContext } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import { execFile as execFileCallback } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -12,7 +13,7 @@ import {
   getWorkers,
   loadStack,
   loginViaAPI,
-  loginViaUI,
+  signInAsAdmin,
   waitForQueueCounts,
   waitForWorkerSet,
 } from './helpers/e2e';
@@ -54,7 +55,7 @@ test('exercises the web UI against the real distributed worker stack', async ({
   };
 
   try {
-    await loginViaUI(page, stack.auth.adminUsername, stack.auth.adminPassword);
+    await signInAsAdmin(page);
     const token = await loginViaAPI(
       request,
       stack.auth.adminUsername,

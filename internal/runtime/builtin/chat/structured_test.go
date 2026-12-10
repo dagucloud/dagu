@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,8 +45,8 @@ func TestValidateStep(t *testing.T) {
 		llm     *ir.LLMConfig
 		wantErr string
 	}{
-		{name: "NoSchema", llm: &ir.LLMConfig{Tools: []string{"respond"}}},
-		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{Tools: []string{"lookup"}}},
+		{name: "NoSchema", llm: &ir.LLMConfig{ToolEntries: listedTools("respond")}},
+		{name: "Valid", schema: classifySchema(), llm: &ir.LLMConfig{ToolEntries: listedTools("lookup")}},
 		{
 			name:    "MissingType",
 			schema:  withSchema(func(s map[string]any) { delete(s, "type") }),
@@ -75,8 +76,37 @@ func TestValidateStep(t *testing.T) {
 		{
 			name:    "RespondTool",
 			schema:  classifySchema(),
-			llm:     &ir.LLMConfig{Tools: []string{"lookup", "respond"}},
-			wantErr: "reserved",
+			llm:     &ir.LLMConfig{ToolEntries: listedTools("lookup", "respond")},
+			wantErr: "field 'llm.tools[1]': the tool name \"respond\" is reserved",
+		},
+		{
+			name:   "RespondDAGEntry",
+			schema: classifySchema(),
+			llm: &ir.LLMConfig{ToolEntries: []ir.ToolEntry{
+				{Kind: ir.ToolEntryDAG, Name: "lookup", DAG: "lookup"},
+				{Kind: ir.ToolEntryDAG, Name: "respond", DAG: "respond"},
+			}},
+			wantErr: "field 'llm.dags[1]': the tool name \"respond\" is reserved",
+		},
+		{
+			name: "LoadSkillTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+			},
+			wantErr: "reserved for the tool that loads a skill",
+		},
+		{
+			name: "ReadSkillFileTool",
+			llm: &ir.LLMConfig{
+				ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "read_skill_file", DAG: "read_skill_file"}},
+				Skills:      []ir.SkillEntry{{Name: "tone", Description: "d", Body: "b"}},
+			},
+			wantErr: "field 'llm.dags[0]': the tool name \"read_skill_file\" is reserved for the tool that reads a file of a skill",
+		},
+		{
+			name: "LoadSkillToolWithoutSkill",
+			llm:  &ir.LLMConfig{ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "load_skill", DAG: "load_skill"}}},
 		},
 	}
 	for _, tt := range tests {
@@ -115,7 +145,7 @@ func TestNewChatExecutorRejectsRespondToolDAG(t *testing.T) {
 	rCtx.DAG.LocalDAGs = map[string]*ir.DAG{"answer-tool": {Name: "respond"}}
 
 	step := ir.Step{
-		LLM: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Tools: []string{"answer-tool"}},
+		LLM: &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", ToolEntries: listedTools("answer-tool")},
 	}
 	_, err := newChatExecutor(ctx, step)
 	require.NoError(t, err, "the name is free without output_schema")
@@ -124,6 +154,16 @@ func TestNewChatExecutorRejectsRespondToolDAG(t *testing.T) {
 	_, err = newChatExecutor(ctx, step)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reserved")
+}
+
+// listedTools returns the entries that the loader builds for the list form of
+// tools.
+func listedTools(names ...string) []ir.ToolEntry {
+	entries := make([]ir.ToolEntry, len(names))
+	for i, name := range names {
+		entries[i] = ir.ToolEntry{Kind: ir.ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true}
+	}
+	return entries
 }
 
 // scriptedProvider answers chat requests with scripted responses in order and
@@ -347,11 +387,8 @@ func TestStructuredOutputFallback(t *testing.T) {
 }
 
 // toolRegistry offers one tool that the tests never run.
-func toolRegistry() *ToolRegistry {
-	return &ToolRegistry{
-		tools:    map[string]*toolInfo{"lookup": {Name: "lookup", Description: "Look up a note"}},
-		dagNames: map[string]string{"lookup": "lookup"},
-	}
+func toolRegistry() *agenttools.ToolRegistry {
+	return agenttools.NewRegistryOfNames(map[string]string{"lookup": "Look up a note"})
 }
 
 // Tools are offered next to respond. A turn that calls respond ends the

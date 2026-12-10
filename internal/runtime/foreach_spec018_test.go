@@ -22,11 +22,14 @@ import (
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/foreach"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestForeachRuntimeRunsBodyAndPublishesAggregate(t *testing.T) {
+	t.Parallel()
+
 	probeType, state := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -71,6 +74,8 @@ func TestForeachRuntimeRunsBodyAndPublishesAggregate(t *testing.T) {
 }
 
 func TestForeachCollectStepJSON(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 	parent := foreachRuntimeStep(probeType, []any{
@@ -94,6 +99,8 @@ func TestForeachCollectStepJSON(t *testing.T) {
 
 // Top-level item fields are resolved in the key, body, and collect phases.
 func TestForeachRuntimeTopLevelFieldResolution(t *testing.T) {
+	t.Parallel()
+
 	items := []any{
 		map[string]any{"slug": "one", "url": "https://example.com/one", "_row": 2, "請求番号": "INV-001"},
 		map[string]any{"slug": "two", "url": "https://example.com/two", "_row": 3, "請求番号": "INV-002"},
@@ -154,6 +161,24 @@ func TestForeachRuntimeTopLevelFieldResolution(t *testing.T) {
 			wantOutput: []string{"INV-001", "INV-002"},
 		},
 		{
+			name:       "japanese plain",
+			key:        "${foreach.episode.請求番号}",
+			body:       "${foreach.episode.請求番号}",
+			collect:    "body-ok",
+			wantKeys:   []string{"INV-001", "INV-002"},
+			wantValues: []string{"INV-001", "INV-002"},
+			wantOutput: []string{"body-ok", "body-ok"},
+		},
+		{
+			name:       "japanese plain in collect",
+			key:        "${foreach.episode.slug}",
+			body:       "${foreach.episode.url}",
+			collect:    "${foreach.episode.請求番号}",
+			wantKeys:   []string{"one", "two"},
+			wantValues: []string{"https://example.com/one", "https://example.com/two"},
+			wantOutput: []string{"INV-001", "INV-002"},
+		},
+		{
 			name:       "japanese bracket",
 			key:        `${foreach.episode["請求番号"]}`,
 			body:       `${foreach.episode["請求番号"]}`,
@@ -175,6 +200,7 @@ func TestForeachRuntimeTopLevelFieldResolution(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			probeType, state := registerForeachProbeExecutor(t)
 			r := setupRunner(t)
 			parent := foreachRuntimeStep(probeType, items, 2)
@@ -201,6 +227,8 @@ func TestForeachRuntimeTopLevelFieldResolution(t *testing.T) {
 }
 
 func TestForeachRuntimeWorkingDirResolvesItemField(t *testing.T) {
+	t.Parallel()
+
 	probeType, state := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 	firstDir := t.TempDir()
@@ -221,8 +249,11 @@ func TestForeachRuntimeWorkingDirResolvesItemField(t *testing.T) {
 }
 
 func TestForeachMissingCollect(t *testing.T) {
+	t.Parallel()
+
 	for _, ref := range []string{`${foreach.episode.missing}`, `${foreach.episode."missing"}`, `${foreach.episode["missing"]}`} {
 		t.Run(ref, func(t *testing.T) {
+			t.Parallel()
 			probeType, _ := registerForeachProbeExecutor(t)
 			r := setupRunner(t)
 			parent := foreachRuntimeStep(probeType, []any{
@@ -237,6 +268,8 @@ func TestForeachMissingCollect(t *testing.T) {
 }
 
 func TestForeachUnbracedBody(t *testing.T) {
+	t.Parallel()
+
 	probeType, state := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 	parent := foreachRuntimeStep(probeType, []any{
@@ -250,8 +283,11 @@ func TestForeachUnbracedBody(t *testing.T) {
 }
 
 func TestForeachQuotedRetry(t *testing.T) {
+	t.Parallel()
+
 	for _, ref := range []string{`${foreach.episode.limit}`, `${foreach.episode."limit"}`, `${foreach.episode["limit"]}`} {
 		t.Run(ref, func(t *testing.T) {
+			t.Parallel()
 			probeType, _ := registerForeachProbeExecutor(t)
 			r := setupRunner(t)
 			parent := foreachRuntimeStep(probeType, []any{
@@ -265,6 +301,8 @@ func TestForeachQuotedRetry(t *testing.T) {
 }
 
 func TestForeachRuntimeBodyEnvFieldKeepsStructuredItemScope(t *testing.T) {
+	t.Parallel()
+
 	probeType, state := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -288,6 +326,8 @@ func TestForeachRuntimeBodyEnvFieldKeepsStructuredItemScope(t *testing.T) {
 // A loop some item bodies failed is partially succeeded: the steps after it
 // run, and the aggregate names the failed items.
 func TestForeachRuntimePartialFailureIsPartiallySucceeded(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -320,6 +360,8 @@ func TestForeachRuntimePartialFailureIsPartiallySucceeded(t *testing.T) {
 
 // A loop every item body failed is failed, and the steps after it do not run.
 func TestForeachRuntimeAllItemsFailedIsFailed(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -345,6 +387,8 @@ func TestForeachRuntimeAllItemsFailedIsFailed(t *testing.T) {
 }
 
 func TestForeachRuntimeHonorsMaxConcurrent(t *testing.T) {
+	t.Parallel()
+
 	probeType, state := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -363,6 +407,8 @@ func TestForeachRuntimeHonorsMaxConcurrent(t *testing.T) {
 // Concurrent items keep body logs in foreach/<step>/<index>/ instead of one
 // shared directory, and each item records its body run beside those logs.
 func TestForeachRuntimeItemLogsStaySeparate(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -384,6 +430,8 @@ func TestForeachRuntimeItemLogsStaySeparate(t *testing.T) {
 // log file names, so the item bodies can be inspected without the run
 // status carrying them.
 func TestForeachRuntimeRecordsItems(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 
@@ -418,6 +466,8 @@ func TestForeachRuntimeRecordsItems(t *testing.T) {
 // A running item's record follows its body while the item is still going,
 // so it can be inspected before the step finishes.
 func TestForeachRuntimeRecordsRunningItem(t *testing.T) {
+	t.Parallel()
+
 	probeType, _ := registerForeachProbeExecutor(t)
 	r := setupRunner(t)
 	release := filepath.Join(t.TempDir(), "release")
@@ -517,16 +567,23 @@ func registerForeachProbeExecutor(t *testing.T) (string, *foreachProbeState) {
 	t.Helper()
 
 	state := &foreachProbeState{activeChanged: make(chan struct{})}
-	executorType := "foreach_probe_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	executorType := "foreach_probe_" + uuid.Must(uuid.NewV7()).String()
 	executor.RegisterExecutor(executorType, func(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		workingDir := ""
 		if _, ok := step.ExecutorConfig.Config["record_working_dir"]; ok {
 			workingDir = runtimepkg.GetEnv(ctx).WorkingDir
 		}
+		var childEnv []string
+		if _, ok := step.ExecutorConfig.Config["record_child_env"]; ok {
+			for _, entry := range runtimepkg.GetDAGContext(ctx).InheritedEnvs() {
+				childEnv = append(childEnv, entry.Key)
+			}
+		}
 		return &foreachProbeExecutor{
 			state:      state,
 			cfg:        step.ExecutorConfig.Config,
 			workingDir: workingDir,
+			childEnv:   childEnv,
 		}, nil
 	}, nil, registry.ExecutorCapabilities{})
 	t.Cleanup(func() {
@@ -548,6 +605,8 @@ type foreachProbeRecord struct {
 	Value      string
 	Key        string
 	WorkingDir string
+	// ChildEnv names the values a child run started by the step inherits.
+	ChildEnv []string
 }
 
 func (s *foreachProbeState) start() {
@@ -608,6 +667,7 @@ type foreachProbeExecutor struct {
 	state      *foreachProbeState
 	cfg        map[string]any
 	workingDir string
+	childEnv   []string
 	stdout     io.Writer
 	stderr     io.Writer
 	output     map[string]any
@@ -632,6 +692,7 @@ func (e *foreachProbeExecutor) Run(ctx context.Context) error {
 			Value:      stringConfigValue(e.cfg["value"]),
 			Key:        stringConfigValue(e.cfg["key"]),
 			WorkingDir: e.workingDir,
+			ChildEnv:   e.childEnv,
 		})
 	}()
 
@@ -695,4 +756,53 @@ func (e *foreachProbeExecutor) GetOutputs() map[string]any {
 func stringConfigValue(value any) string {
 	v, _ := value.(string)
 	return v
+}
+
+// Body steps must see the foreach step's own env and the output variables of
+// its predecessors, not just the DAG-level scope.
+func TestForeachRuntimeBodyInheritsParentEnvAndPredecessorOutputs(t *testing.T) {
+	t.Parallel()
+
+	probeType, state := registerForeachProbeExecutor(t)
+	r := setupRunner(t)
+
+	parent := foreachRuntimeStep(probeType, []any{
+		map[string]any{"slug": "one", "url": "one"},
+	}, 1)
+	parent.Depends = []string{"plan"}
+	parent.Env = []string{"REGION=eu"}
+	// The step name is a value Dagu sets per step, so it stays the body step's.
+	parent.Foreach.Steps[0].ExecutorConfig.Config["value"] = `${GREETING}|${env.REGION}|${env.DAG_RUN_STEP_NAME}`
+
+	plan := newStep("plan", withCommand("echo hello"), withOutput("GREETING"))
+
+	r.newPlan(t, plan, parent).assertRun(t, ir.Succeeded)
+	assert.ElementsMatch(t, []foreachProbeRecord{
+		{Value: "hello|eu|write", Key: "one"},
+	}, state.records())
+}
+
+// The values a body step reads from the foreach step belong to that step. A
+// child run started from the body must not inherit them.
+func TestForeachRuntimeBodyKeepsChildRunEnv(t *testing.T) {
+	t.Parallel()
+
+	probeType, state := registerForeachProbeExecutor(t)
+	r := setupRunner(t)
+
+	parent := foreachRuntimeStep(probeType, []any{
+		map[string]any{"slug": "one", "url": "one"},
+	}, 1)
+	parent.Depends = []string{"plan"}
+	parent.Env = []string{"REGION=eu"}
+	parent.Foreach.Steps[0].ExecutorConfig.Config["record_child_env"] = true
+
+	plan := newStep("plan", withCommand("echo hello"), withOutput("GREETING"))
+
+	r.newPlan(t, plan, parent).assertRun(t, ir.Succeeded)
+	records := state.records()
+	require.Len(t, records, 1)
+	assert.Contains(t, records[0].ChildEnv, "DAG_RUN_ID")
+	assert.NotContains(t, records[0].ChildEnv, "REGION")
+	assert.NotContains(t, records[0].ChildEnv, "GREETING")
 }

@@ -36,7 +36,34 @@ func toSchedule(s ir.Schedule) api.Schedule {
 		schedule.At = &at
 	}
 	schedule.Profile = toRuntimeProfileName(s.Profile)
+	if s.HasCalendar() {
+		schedule.Calendar = ptrOf(s.Calendar)
+	}
+	if len(s.BusinessDays) > 0 {
+		schedule.BusinessDays = ptrOf(append([]int(nil), s.BusinessDays...))
+	}
+	if len(s.Params) > 0 {
+		var overrides map[string]json.RawMessage
+		if err := json.Unmarshal(s.Params, &overrides); err == nil && len(overrides) > 0 {
+			schedule.ParamOverrideCount = ptrOf(len(overrides))
+			schedule.ParamOverrides = ptrOf(paramOverrideTexts(overrides))
+		}
+	}
 	return schedule
+}
+
+// paramOverrideTexts returns each override as text: a string as is, and any
+// other value as its JSON.
+func paramOverrideTexts(overrides map[string]json.RawMessage) map[string]string {
+	texts := make(map[string]string, len(overrides))
+	for name, raw := range overrides {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			text = string(raw)
+		}
+		texts[name] = text
+	}
+	return texts
 }
 
 func workspaceResponseNameFromLabels(labels ir.Labels) *string {
@@ -68,7 +95,28 @@ func toDAG(dag *ir.DAG) api.DAG {
 		Labels:        ptrOf(dag.Labels.Strings()),
 		Tags:          ptrOf(dag.Labels.Strings()),
 		Schedule:      ptrOf(schedules),
+
+		RestartPolicy:  toRestartPolicy(dag),
+		RestartWaitSec: toRestartWaitSec(dag),
 	}
+}
+
+// toRestartPolicy returns the restart policy of a service DAG, and nil for any
+// other DAG so the field is omitted from the response.
+func toRestartPolicy(dag *ir.DAG) *api.RestartPolicy {
+	if !dag.RestartPolicy.Enabled() {
+		return nil
+	}
+	return ptrOf(api.RestartPolicy(dag.RestartPolicy))
+}
+
+// toRestartWaitSec returns the wait between two runs of a service DAG, and nil
+// for any other DAG.
+func toRestartWaitSec(dag *ir.DAG) *int {
+	if !dag.RestartPolicy.Enabled() {
+		return nil
+	}
+	return ptrOf(int(dag.RestartWait.Seconds()))
 }
 
 func toDAGResources(resources *ir.Resources) *api.DAGResources {
@@ -367,19 +415,58 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 		AutoRetryLimit:     autoRetryLimit,
 		Conditions:         toDAGRunConditions(s.Status, s.Conditions),
 		ScheduleTime:       ptrOf(s.ScheduleTime),
+		IntervalStart:      ptrOf(s.IntervalStart),
+		NextScheduledAt:    ptrOf(s.NextScheduledAt),
+		ScheduleTimezone:   ptrOf(s.ScheduleTimezone),
 		StartedAt:          s.StartedAt,
 		FinishedAt:         s.FinishedAt,
 		ArtifactsAvailable: artifactsAvailable,
 		NoReuse:            ptrOf(s.NoReuse),
+		Ephemeral:          ephemeralFlag(s),
 		Status:             api.Status(s.Status),
 		StatusLabel:        api.StatusLabel(s.Status.String()),
 		WorkerId:           ptrOf(s.WorkerID),
 		Process:            toDAGRunProcess(s),
 		TriggerType:        toTriggerType(s.TriggerType),
 		TriggerActor:       ptrOf(s.TriggerActor),
+		BackfillId:         ptrOf(s.BackfillID),
+		RetryDisabled:      retryDisabledPtr(s),
 		Labels:             &s.Labels,
 		Tags:               &s.Labels,
 	}
+}
+
+// ephemeralFlag reports the ephemeral flag of a run, absent for a normal run.
+func ephemeralFlag(s ir.DAGRunStatus) *bool {
+	if !s.Ephemeral {
+		return nil
+	}
+	return ptrOf(true)
+}
+
+// toReusedInputs converts the provenance of the carried outputs of a run.
+func toReusedInputs(inputs []ir.ReusedInput) *[]api.ReusedInput {
+	if len(inputs) == 0 {
+		return nil
+	}
+	out := make([]api.ReusedInput, 0, len(inputs))
+	for _, input := range inputs {
+		item := api.ReusedInput{Step: input.Step, RunId: input.RunID, Via: api.ReusedInputVia(input.Via)}
+		if input.CapturedAt != "" {
+			item.CapturedAt = ptrOf(input.CapturedAt)
+		}
+		if input.StartedAt != "" {
+			item.StartedAt = ptrOf(input.StartedAt)
+		}
+		if input.FinishedAt != "" {
+			item.FinishedAt = ptrOf(input.FinishedAt)
+		}
+		if len(input.Changes) > 0 {
+			item.Changes = ptrOf(stepChangeKinds(input.Changes))
+		}
+		out = append(out, item)
+	}
+	return &out
 }
 
 func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse {
@@ -400,16 +487,23 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 	return resp
 }
 
-// ToDAGRunDetails converts a DAGRunStatus to its API representation.
+// ToDAGRunDetails converts a DAGRunStatus to its API representation, with
+// the counts of the node runs of each step with nodes.
 // This function is exported for use by the SSE package.
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
+	return toDAGRunDetails(s, toNodeWithRuns)
+}
+
+// toDAGRunDetails converts a DAGRunStatus to its API representation, with
+// its steps and handlers converted by convertNode.
+func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api.DAGRunDetails {
 	preconditions := make([]api.Condition, len(s.Preconditions))
 	for i, p := range s.Preconditions {
 		preconditions[i] = toPreconditionResult(p)
 	}
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
-		nodes[i] = toNode(n)
+		nodes[i] = convertNode(n)
 	}
 
 	var autoRetryLimit *int
@@ -438,9 +532,15 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 		RootDAGRunId:           s.Root.ID,
 		ParentDAGRunName:       ptrOf(s.Parent.Name),
 		ParentDAGRunId:         ptrOf(s.Parent.ID),
+		BoundNode:              ptrOf(s.BoundNode),
+		TargetNodes:            ptrOf(s.TargetNodes),
 		ArtifactsAvailable:     artifactsAvailable,
 		NoReuse:                ptrOf(s.NoReuse),
+		Ephemeral:              ephemeralFlag(s),
+		ReusedInputs:           toReusedInputs(s.ReusedInputs),
 		Log:                    s.Log,
+		Dates:                  toAPIRunDates(s.Dates),
+		DefaultSlot:            boolOrNil(s.DefaultSlot),
 		Name:                   s.Name,
 		Params:                 ptrOf(s.Params),
 		DagRunId:               s.DAGRunID,
@@ -452,6 +552,9 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 		AutoRetryLimit:         autoRetryLimit,
 		Conditions:             toDAGRunConditions(s.Status, s.Conditions),
 		ScheduleTime:           ptrOf(s.ScheduleTime),
+		IntervalStart:          ptrOf(s.IntervalStart),
+		NextScheduledAt:        ptrOf(s.NextScheduledAt),
+		ScheduleTimezone:       ptrOf(s.ScheduleTimezone),
 		StartedAt:              s.StartedAt,
 		FinishedAt:             s.FinishedAt,
 		Status:                 api.Status(s.Status),
@@ -460,19 +563,66 @@ func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 		Process:                toDAGRunProcess(s),
 		HumanTaskResumePending: humanTaskResumePending,
 		ApprovalResumePending:  approvalPending,
+		AttemptId:              ptrOf(s.AttemptID),
 		TriggerType:            toTriggerType(s.TriggerType),
 		TriggerActor:           ptrOf(s.TriggerActor),
+		BackfillId:             ptrOf(s.BackfillID),
+		RetryDisabled:          retryDisabledPtr(s),
 		Preconditions:          ptrOf(preconditions),
 		Nodes:                  nodes,
-		OnInit:                 ptrOf(toNode(s.OnInit)),
-		OnSuccess:              ptrOf(toNode(s.OnSuccess)),
-		OnFailure:              ptrOf(toNode(s.OnFailure)),
-		OnAbort:                ptrOf(toNode(s.OnAbort)),
-		OnExit:                 ptrOf(toNode(s.OnExit)),
-		OnWait:                 ptrOf(toNode(s.OnWait)),
+		OnInit:                 ptrOf(convertNode(s.OnInit)),
+		OnSuccess:              ptrOf(convertNode(s.OnSuccess)),
+		OnFailure:              ptrOf(convertNode(s.OnFailure)),
+		OnAbort:                ptrOf(convertNode(s.OnAbort)),
+		OnExit:                 ptrOf(convertNode(s.OnExit)),
+		OnWait:                 ptrOf(convertNode(s.OnWait)),
 		Labels:                 &s.Labels,
 		Tags:                   &s.Labels,
+		ModelUsage:             toRunModelUsage(s),
 	}
+}
+
+// toRunModelUsage maps what a run used on models. A run recorded by an
+// engine that records usage always has it, empty when the run used no
+// model; one recorded before has it only when its steps report some.
+func toRunModelUsage(s ir.DAGRunStatus) *api.RunModelUsage {
+	usage := s.ModelUsageTotal()
+	if len(usage) == 0 {
+		if !s.ModelUsageRecorded {
+			return nil
+		}
+		return &api.RunModelUsage{}
+	}
+	return &api.RunModelUsage{Models: ptrOf(toModelUsage(usage))}
+}
+
+// toStepModelUsage maps what a step used on models, its own calls and what
+// the tools it ran reported, or nil when there is nothing to show.
+func toStepModelUsage(usage *ir.StepModelUsage) *api.StepModelUsage {
+	total := usage.Total()
+	if len(total) == 0 && (usage == nil || usage.NotReported == "") {
+		return nil
+	}
+	return &api.StepModelUsage{Models: ptrOf(toModelUsage(total)), NotReported: ptrOf(usage.NotReported)}
+}
+
+func toModelUsage(usage []ir.ModelUsage) []api.ModelUsage {
+	result := make([]api.ModelUsage, len(usage))
+	for i, u := range usage {
+		result[i] = api.ModelUsage{
+			Provider:          u.Provider,
+			Model:             u.Model,
+			Calls:             u.Calls,
+			InputTokens:       ptrOf(u.InputTokens),
+			CachedInputTokens: ptrOf(u.CachedInputTokens),
+			CacheWriteTokens:  ptrOf(u.CacheWriteTokens),
+			OutputTokens:      ptrOf(u.OutputTokens),
+			ReasoningTokens:   ptrOf(u.ReasoningTokens),
+			Cost:              ptrOf(u.Cost),
+			CostReportedCalls: ptrOf(u.CostReportedCalls),
+		}
+	}
+	return result
 }
 
 func hasArtifactEntries(archiveDir string) bool {
@@ -496,6 +646,14 @@ func hasArtifactEntries(archiveDir string) bool {
 		}
 	}
 	return false
+}
+
+// continuousFlag gives the API value of Node.continuous: set only when true.
+func continuousFlag(continuous bool) *bool {
+	if !continuous {
+		return nil
+	}
+	return ptrOf(true)
 }
 
 func toNode(node *ir.Node) api.Node {
@@ -523,6 +681,7 @@ func toNode(node *ir.Node) api.Node {
 		Error:                  ptrOf(node.Error),
 		SubRuns:                ptrOf(toSubDAGRuns(node.SubRuns)),
 		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.SubRunsRepeated)),
+		Continuous:             continuousFlag(isContinuousNode(node)),
 		HumanTaskCompletedBy:   ptrOf(node.HumanTaskCompletedBy),
 		HumanTaskCompletedById: ptrOf(node.HumanTaskCompletedByID),
 		ApprovedAt:             ptrOf(node.ApprovedAt),
@@ -540,6 +699,15 @@ func toNode(node *ir.Node) api.Node {
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
+	result.ModelUsage = toStepModelUsage(node.ModelUsage)
+	if conn := node.Connection; conn != nil {
+		result.Connection = &api.NodeConnection{
+			Name:    conn.Name,
+			Account: ptrOf(conn.Account),
+			Failure: ptrOf(api.NodeConnectionFailure(conn.Failure)),
+		}
+	}
+	result.ConnectionCause = ptrOf(node.ConnectionCause)
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),
@@ -733,14 +901,26 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		}
 	}
 
+	var dateNames *[]string
+	if len(dag.Dates) > 0 {
+		names := make([]string, len(dag.Dates))
+		for i, spec := range dag.Dates {
+			names[i] = spec.Name
+		}
+		dateNames = &names
+	}
+
 	return &api.DAGDetails{
 		Type:              agentDAGType(dag.Type),
 		Tasks:             declaredAgentTasks(dag),
 		Artifacts:         artifacts,
+		DateNames:         dateNames,
 		Name:              dag.Name,
 		Description:       ptrOf(dag.Description),
 		DefaultParams:     ptrOf(dag.DefaultParams),
 		Delay:             ptrOf(int(dag.Delay.Seconds())),
+		RestartPolicy:     toRestartPolicy(dag),
+		RestartWaitSec:    toRestartWaitSec(dag),
 		Env:               ptrOf(dag.Env),
 		Group:             ptrOf(dag.Group),
 		HandlerOn:         ptrOf(handlerOn),
@@ -749,6 +929,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		LogDir:            ptrOf(dag.LogDir),
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),
+		NodeRequired:      ptrOf(dag.NodeRequired),
 		Params:            ptrOf(dag.Params),
 		ParamDefs:         paramDefs,
 		ParamSchema:       paramSchema,
@@ -765,11 +946,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 
 // agentDAGType exposes the DAG execution type, which the UI uses to decide
 // whether agent-specific views apply.
-func agentDAGType(dagType string) *api.DAGDetailsType {
+func agentDAGType(dagType string) *api.DAGType {
 	if dagType == "" {
 		return nil
 	}
-	return ptrOf(api.DAGDetailsType(dagType))
+	return ptrOf(api.DAGType(dagType))
 }
 
 // declaredAgentTasks lists the goals an agent DAG declares, before any
@@ -882,6 +1063,12 @@ func toParamDefs(defs []ir.ParamDef) []api.ParamDef {
 			if ok {
 				paramDef.Default = &value
 			}
+		}
+		if def.Eval != "" {
+			paramDef.Computed = ptrOf(true)
+		}
+		if def.Title != "" {
+			paramDef.Title = ptrOf(def.Title)
 		}
 		if def.Description != "" {
 			paramDef.Description = ptrOf(def.Description)
@@ -1043,6 +1230,24 @@ func toToolDefinitions(defs []ir.ToolDefinition) *[]api.ToolDefinition {
 			Name:        def.Name,
 			Description: ptrOf(def.Description),
 			Parameters:  ptrOf(def.Parameters),
+			Source:      ptrOf(def.Source),
+		}
+	}
+
+	return &result
+}
+
+func toSkillDefinitions(defs []ir.SkillDefinition) *[]api.SkillDefinition {
+	if len(defs) == 0 {
+		return nil
+	}
+
+	result := make([]api.SkillDefinition, len(defs))
+	for i, def := range defs {
+		result[i] = api.SkillDefinition{
+			Name:        def.Name,
+			Description: ptrOf(def.Description),
+			Hash:        ptrIfNotEmpty(def.Hash),
 		}
 	}
 
@@ -1065,7 +1270,28 @@ func authoredOutputDeclarations(declarations []ir.StepOutputDeclaration) []api.S
 		if declaration.Path != "" {
 			output.Path = &declaration.Path
 		}
+		if declaration.Display != "" {
+			display := api.StepOutputDeclarationDisplay(declaration.Display)
+			output.Display = &display
+		}
 		outputs = append(outputs, output)
 	}
 	return outputs
+}
+
+// boolOrNil returns a pointer to b, or nil when b is false, so a false flag
+// is left out of a response.
+func boolOrNil(b bool) *bool {
+	if !b {
+		return nil
+	}
+	return &b
+}
+
+// retryDisabledPtr reports the flag only when set, so other runs serialize as before.
+func retryDisabledPtr(s ir.DAGRunStatus) *bool {
+	if !s.RetryDisabled {
+		return nil
+	}
+	return ptrOf(true)
 }

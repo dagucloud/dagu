@@ -19,6 +19,8 @@ import (
 
 // TestSFTPExecutorIntegration tests SFTP executor with a real SSH server in Docker
 func TestSFTPExecutorIntegration(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}

@@ -7,13 +7,65 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 import { I18nText } from '@/i18n/I18nText';
 
-const Dialog = DialogPrimitive.Root;
+/** The element that had the focus when the dialog opened. */
+const OpenerContext = React.createContext<React.RefObject<HTMLElement | null>>({
+  current: null,
+});
+
+/**
+ * A dialog that a button opens by state has no DialogTrigger: it gives the
+ * focus back to the element that had it when it opened. The render that opens
+ * the dialog still sees that element: a field that autofocuses takes the focus
+ * at the commit.
+ */
+function Dialog({ open, ...props }: DialogPrimitive.DialogProps) {
+  const opener = React.useRef<HTMLElement | null>(null);
+  const wasOpen = React.useRef(false);
+  if (open && !wasOpen.current) {
+    const active = document.activeElement;
+    opener.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+  }
+  wasOpen.current = !!open;
+  return (
+    <OpenerContext.Provider value={opener}>
+      <DialogPrimitive.Root open={open} {...props} />
+    </OpenerContext.Provider>
+  );
+}
 
 const DialogTrigger = DialogPrimitive.Trigger;
 
 const DialogPortal = DialogPrimitive.Portal;
 
 const DialogClose = DialogPrimitive.Close;
+
+/**
+ * The layer of a dialog. 'default' is z-50. 'raised' is z-[80], the Z.dialog
+ * layer of the workspace, above the node view (z-[60]) and the menus.
+ */
+type DialogLayer = 'default' | 'raised';
+
+const RAISED_LAYER = 'z-[80]';
+
+const DialogLayerContext = React.createContext<DialogLayer>('default');
+
+/** Every dialog below this provider takes the layer, unless it sets its own. */
+const DialogLayerProvider = DialogLayerContext.Provider;
+
+/**
+ * The z-index class for a popup (select, menu, tooltip) that renders in a
+ * portal. Inside a raised dialog or workspace it must sit above the dialog
+ * overlay; elsewhere it keeps its own layer.
+ */
+function useRaisedLayerClass(): string | undefined {
+  return useIsRaisedLayer() ? RAISED_LAYER : undefined;
+}
+
+/** True below a raised layer provider, for drawers that sit under dialogs. */
+function useIsRaisedLayer(): boolean {
+  return React.useContext(DialogLayerContext) === 'raised';
+}
 
 const DialogOverlay = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Overlay>,
@@ -35,34 +87,61 @@ const DialogContent = React.forwardRef<
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & {
     hideCloseButton?: boolean;
     fullscreen?: boolean;
+    /** Defaults to the layer of the nearest DialogLayerProvider. */
+    layer?: DialogLayer;
   }
 >(
   (
-    { className, children, hideCloseButton, fullscreen = false, ...props },
+    {
+      className,
+      children,
+      hideCloseButton,
+      fullscreen = false,
+      layer,
+      ...props
+    },
     ref
-  ) => (
-    <DialogPortal>
-      <DialogOverlay />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          fullscreen
-            ? 'fixed inset-0 z-50 grid h-[100dvh] max-h-[100dvh] w-screen max-w-none gap-0 overflow-hidden border border-border bg-background p-0 shadow-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
-            : 'fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-card p-6 shadow-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-xl',
-          className
-        )}
-        {...props}
-      >
-        {children}
-        {!hideCloseButton && (
-          <DialogPrimitive.Close className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
-            <X className="h-4 w-4" />
-            <span className="sr-only"><I18nText text={"Close"} /></span>
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  )
+  ) => {
+    const inherited = React.useContext(DialogLayerContext);
+    const raised = (layer ?? inherited) === 'raised';
+    const opener = React.useContext(OpenerContext);
+    const { onCloseAutoFocus } = props;
+    return (
+      <DialogPortal>
+        <DialogOverlay className={raised ? RAISED_LAYER : undefined} />
+        <DialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            fullscreen
+              ? 'fixed inset-0 z-50 grid h-[100dvh] max-h-[100dvh] w-screen max-w-none gap-0 overflow-hidden border border-border bg-background p-0 shadow-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
+              : 'fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border border-border bg-card p-6 shadow-lg duration-150 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 sm:rounded-xl',
+            raised && RAISED_LAYER,
+            className
+          )}
+          {...props}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            const target = opener.current;
+            if (event.defaultPrevented || !target?.isConnected) return;
+            event.preventDefault();
+            target.focus();
+          }}
+        >
+          <DialogLayerContext.Provider value={raised ? 'raised' : 'default'}>
+            {children}
+          </DialogLayerContext.Provider>
+          {!hideCloseButton && (
+            <DialogPrimitive.Close className="absolute right-3 top-3 rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none">
+              <X className="h-4 w-4" />
+              <span className="sr-only">
+                <I18nText text={'Close'} />
+              </span>
+            </DialogPrimitive.Close>
+          )}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    );
+  }
 );
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
@@ -118,6 +197,7 @@ const DialogDescription = React.forwardRef<
 ));
 DialogDescription.displayName = DialogPrimitive.Description.displayName;
 
+export type { DialogLayer };
 export {
   Dialog,
   DialogClose,
@@ -125,8 +205,11 @@ export {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogLayerProvider,
   DialogOverlay,
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  useIsRaisedLayer,
+  useRaisedLayerClass,
 };

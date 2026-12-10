@@ -18,6 +18,17 @@ func SetDispatchIndexReconcileIntervalForTest(t testing.TB, interval time.Durati
 	})
 }
 
+// SetDispatchClaimSettleTimeForTest overrides the time a claim is given to
+// delete the pending record it took.
+func SetDispatchClaimSettleTimeForTest(t testing.TB, settle time.Duration) {
+	t.Helper()
+	previous := dispatchClaimSettleTime
+	dispatchClaimSettleTime = settle
+	t.Cleanup(func() {
+		dispatchClaimSettleTime = previous
+	})
+}
+
 // MarkDispatchIndexReconcileDueForTest ages the store index so the next
 // reconciliation check is due.
 func MarkDispatchIndexReconcileDueForTest(t testing.TB, s *DispatchTaskStore) {
@@ -51,4 +62,24 @@ func DispatchNoMatchCacheSizeForTest(s *DispatchTaskStore) int {
 		return 0
 	}
 	return len(s.index.noMatch)
+}
+
+// ExpireInventoryCacheForTest ages the nodes s keeps in memory to the limit
+// after which a read loads them again.
+func ExpireInventoryCacheForTest(t testing.TB, s *InventoryStore) {
+	t.Helper()
+	if s == nil || s.cache == nil {
+		t.Fatal("inventory store keeps no nodes in memory")
+		return
+	}
+	s.cache.mu.Lock()
+	defer s.cache.mu.Unlock()
+	if s.cache.snap == nil {
+		t.Fatal("inventory store holds no nodes in memory")
+		return
+	}
+	// A copy, since a reader may hold the current snapshot.
+	aged := *s.cache.snap
+	aged.loadedAt = aged.loadedAt.Add(-maxInventorySnapshotAge)
+	s.cache.snap = &aged
 }

@@ -4,10 +4,37 @@
 package ir
 
 import (
+	"errors"
+	"fmt"
 	"maps"
+	"net/url"
+	"path"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// NormalizeHarnessPromptFilePath validates a portable literal file path. Prompt
+// sources may not escape the authored DAG directory or use dependency globs.
+func NormalizeHarnessPromptFilePath(raw string) (string, error) {
+	if raw == "" || raw != strings.TrimSpace(raw) || path.IsAbs(raw) ||
+		strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\\:$*?[]\x00\r\n\t") {
+		return "", errors.New("must be a literal relative file path")
+	}
+	for part := range strings.SplitSeq(raw, "/") {
+		if strings.TrimRight(part, " ") == ".." || strings.EqualFold(strings.TrimRight(part, ". "), ".git") {
+			return "", errors.New("parent traversal and .git paths are not allowed")
+		}
+	}
+	clean := path.Clean(raw)
+	if clean == "." {
+		return "", errors.New("must name a file")
+	}
+	if clean != strings.TrimSpace(clean) || strings.HasPrefix(clean, "~") {
+		return "", errors.New("must be a literal relative file path")
+	}
+	return clean, nil
+}
 
 type HarnessPromptMode string
 
@@ -31,15 +58,95 @@ const (
 	HarnessFlagStyleSingleDash HarnessFlagStyle = "single_dash"
 )
 
-// HarnessDefinition describes how to invoke a named harness CLI.
+// HarnessProtocol selects CLI invocation or an ACP connection.
+type HarnessProtocol string
+
+const (
+	HarnessProtocolCLI HarnessProtocol = "cli"
+	HarnessProtocolACP HarnessProtocol = "acp"
+)
+
+// HarnessTransport selects the wire transport for an ACP connection.
+type HarnessTransport string
+
+const (
+	HarnessTransportStdio     HarnessTransport = "stdio"
+	HarnessTransportWebSocket HarnessTransport = "websocket"
+	HarnessTransportHTTP      HarnessTransport = "http"
+)
+
+// HarnessInheritedOptionsKey is the executor metadata key listing the DAG-level
+// harness options merged into a step whose provider is chosen by a variable.
+// Options the resolved provider cannot accept are dropped at run time.
+const HarnessInheritedOptionsKey = "harness_inherited_options"
+
+// HarnessDefinition describes how to invoke a CLI or connect to an ACP agent.
 type HarnessDefinition struct {
-	Binary         string                `json:"binary,omitempty"`
-	PrefixArgs     []string              `json:"prefixArgs,omitempty"`
-	PromptMode     HarnessPromptMode     `json:"promptMode,omitempty"`
-	PromptFlag     string                `json:"promptFlag,omitempty"`
-	PromptPosition HarnessPromptPosition `json:"promptPosition,omitempty"`
-	FlagStyle      HarnessFlagStyle      `json:"flagStyle,omitempty"`
-	OptionFlags    map[string]string     `json:"optionFlags,omitempty"`
+	Protocol          HarnessProtocol       `json:"protocol,omitempty"`
+	Transport         HarnessTransport      `json:"transport,omitempty"`
+	URL               string                `json:"url,omitempty"`
+	CAFile            string                `json:"caFile,omitempty"`
+	BearerSubprotocol bool                  `json:"bearerSubprotocol,omitempty"`
+	Headers           map[string]string     `json:"headers,omitempty"`
+	Cwd               string                `json:"cwd,omitempty"`
+	Binary            string                `json:"binary,omitempty"`
+	PrefixArgs        []string              `json:"prefixArgs,omitempty"`
+	PromptMode        HarnessPromptMode     `json:"promptMode,omitempty"`
+	PromptFlag        string                `json:"promptFlag,omitempty"`
+	PromptPosition    HarnessPromptPosition `json:"promptPosition,omitempty"`
+	FlagStyle         HarnessFlagStyle      `json:"flagStyle,omitempty"`
+	OptionFlags       map[string]string     `json:"optionFlags,omitempty"`
+}
+
+// IsRemote reports whether the definition connects to an ACP agent over the network.
+func (d *HarnessDefinition) IsRemote() bool {
+	return d.Transport == HarnessTransportWebSocket || d.Transport == HarnessTransportHTTP
+}
+
+// ValidateConnection checks the mutually exclusive local and remote launch settings.
+// URL and cwd values with variable references are checked again after runtime
+// variable resolution.
+func (d *HarnessDefinition) ValidateConnection() error {
+	if d.Transport != "" && d.Transport != HarnessTransportStdio && d.Transport != HarnessTransportWebSocket && d.Transport != HarnessTransportHTTP {
+		return errors.New("transport must be stdio, websocket, or http")
+	}
+	if d.Transport != "" && d.Protocol != HarnessProtocolACP {
+		return errors.New("transport requires protocol: acp")
+	}
+	if d.BearerSubprotocol && d.Transport != HarnessTransportWebSocket {
+		return errors.New("bearer_subprotocol requires transport: websocket")
+	}
+	if !d.IsRemote() {
+		if d.URL != "" || len(d.Headers) != 0 || d.Cwd != "" || d.CAFile != "" {
+			return errors.New("url, headers, cwd, and ca_file require a remote transport")
+		}
+		if d.Binary == "" {
+			return errors.New("binary is required")
+		}
+		return nil
+	}
+	if d.Binary != "" || len(d.PrefixArgs) != 0 || len(d.OptionFlags) != 0 {
+		return errors.New("remote transport does not support binary, prefix_args, or option_flags")
+	}
+	if d.URL == "" || d.Cwd == "" {
+		return errors.New("remote transport requires url and cwd")
+	}
+	if !strings.Contains(d.URL, "$") {
+		u, err := url.Parse(d.URL)
+		validScheme := err == nil && ((d.Transport == HarnessTransportWebSocket && (u.Scheme == "ws" || u.Scheme == "wss")) || (d.Transport == HarnessTransportHTTP && (u.Scheme == "http" || u.Scheme == "https")))
+		if !validScheme || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return errors.New("url must match the transport (ws/wss or http/https), without user info or a fragment")
+		}
+	}
+	// The path belongs to the agent host, which may use a different OS.
+	driveAbsolute := len(d.Cwd) >= 3 &&
+		((d.Cwd[0] >= 'A' && d.Cwd[0] <= 'Z') || (d.Cwd[0] >= 'a' && d.Cwd[0] <= 'z')) &&
+		d.Cwd[1] == ':' && (d.Cwd[2] == '/' || d.Cwd[2] == '\\')
+	absolute := path.IsAbs(d.Cwd) || driveAbsolute || strings.HasPrefix(d.Cwd, `\\`)
+	if !strings.Contains(d.Cwd, "$") && !absolute {
+		return errors.New("cwd must be an absolute path on the remote agent host")
+	}
+	return nil
 }
 
 // HarnessDefinitions contains named reusable harness definitions.
@@ -79,6 +186,140 @@ func IsEffectiveBuiltinCLIHarnessProvider(name string, defs HarnessDefinitions) 
 		return false
 	}
 	return IsBuiltinCLIHarnessProvider(name)
+}
+
+// HarnessConnectionKey is the key of a harness attempt that names a model
+// connection. A provider with an adapter reserves it; a custom harness
+// passes it to its CLI as a flag (Spec 093 "Keys").
+const HarnessConnectionKey = "connection"
+
+// harnessAdapterProviders lists the built-in CLI providers that have an
+// adapter for a model connection (Spec 093 "CLIs").
+var harnessAdapterProviders = []string{"claude", "codex", "opencode", "pi"}
+
+// HasHarnessAdapter reports whether provider resolves under defs to a
+// built-in CLI that has an adapter for a model connection.
+func HasHarnessAdapter(provider string, defs HarnessDefinitions) bool {
+	return slices.Contains(harnessAdapterProviders, provider) && IsEffectiveBuiltinCLIHarnessProvider(provider, defs)
+}
+
+// HarnessModelConnection is the model connection that one attempt of a
+// harness.run step uses.
+type HarnessModelConnection struct {
+	// Attempt is 0 for the step's own provider and i+1 for its fallback[i].
+	Attempt int
+	// Provider is the CLI of the attempt, which consumes the connection. It
+	// is empty while the provider is a reference.
+	Provider string
+	// Name is the connection's name.
+	Name string
+	// Model is the attempt's model, or llm.model of the DAG when the attempt
+	// has no model key and llm.connection names the same connection. It is
+	// empty when neither applies or the attempt's model is not a string.
+	Model string
+	// Inherited reports that the connection is llm.connection of the DAG.
+	Inherited bool
+}
+
+// HarnessModelConnections returns the model connections that step uses when
+// it is a harness.run step, an agent.run step included, one for each attempt
+// that uses one (Spec 093 "Keys"). An attempt whose provider has an adapter,
+// or is a reference, uses its own connection, or on an untrusted step, which
+// never uses the CLI's own sign-in, the connection of dagLLM, the DAG-level
+// llm block. A custom harness and a built-in CLI with no adapter use none.
+func HarnessModelConnections(step Step, defs HarnessDefinitions, dagLLM *LLMConfig) []HarnessModelConnection {
+	if step.ExecutorConfig.Type != "harness" {
+		return nil
+	}
+	var uses []HarnessModelConnection
+	for i, attempt := range HarnessAttempts(step.ExecutorConfig.Config) {
+		provider, _ := attempt["provider"].(string)
+		provider = strings.TrimSpace(provider)
+		reference := strings.Contains(provider, "${")
+		if !reference && !HasHarnessAdapter(provider, defs) {
+			continue
+		}
+		use := HarnessModelConnection{Attempt: i}
+		if !reference {
+			use.Provider = provider
+		}
+		raw, own := attempt[HarnessConnectionKey]
+		switch {
+		case own:
+			// A value of another type is a load error; it still counts here,
+			// so that no attempt runs beside it.
+			if raw != nil {
+				use.Name = fmt.Sprint(raw)
+			}
+		case step.Untrusted && dagLLM != nil && dagLLM.Connection != "":
+			use.Name, use.Inherited = dagLLM.Connection, true
+		default:
+			continue
+		}
+		rawModel, ownModel := attempt["model"]
+		use.Model, _ = rawModel.(string)
+		if !ownModel && dagLLM != nil && dagLLM.Connection == use.Name && len(dagLLM.Models) == 0 {
+			use.Model = dagLLM.Model
+		}
+		uses = append(uses, use)
+	}
+	return uses
+}
+
+// harnessConflictOptions lists, for each CLI with an adapter, the options
+// that change the CLI's provider, base URL, credential, or server, which a
+// model connection decides (Spec 093 "Keys"). The settings files that
+// setting-sources loads can set each of them.
+var harnessConflictOptions = map[string][]string{
+	"claude":   {"settings", "setting-sources"},
+	"codex":    {"config", "profile", "oss", "local-provider", "remote", "remote-auth-token-env"},
+	"opencode": {"attach", "managed"},
+	"pi":       {"api-key", "approve", "extension"},
+}
+
+// HarnessConflictingOptions returns the sorted keys of attempt, an attempt
+// of provider on a model connection, that conflict with the connection. A
+// key names the option that the CLI reads from its flag, up to an "=" that
+// the flag would carry. An option set to false changes nothing.
+func HarnessConflictingOptions(provider string, attempt map[string]any) []string {
+	var keys []string
+	for key, value := range attempt {
+		name, _, _ := strings.Cut(key, "=")
+		option := strings.ReplaceAll(name, "_", "-")
+		if slices.Contains(harnessConflictOptions[provider], option) && value != false {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// HarnessOptionConflict is the option_conflict error of the option key of
+// an attempt that uses use.
+func HarnessOptionConflict(use HarnessModelConnection, key string) error {
+	return fmt.Errorf("option_conflict: option %q changes the provider, base URL, credential, or server of %s, which connection %q decides", key, use.Provider, use.Name)
+}
+
+// HarnessContainerConflict is the option_conflict error of a step that runs
+// in a container and uses use, which no adapter supports there yet.
+func HarnessContainerConflict(use HarnessModelConnection) error {
+	return fmt.Errorf("option_conflict: a harness.run step that runs in a container cannot use model connection %q yet", use.Name)
+}
+
+// HarnessAttempts returns the provider attempts of a harness step config: the
+// config itself, then each entry of its fallback.
+func HarnessAttempts(config map[string]any) []map[string]any {
+	attempts := []map[string]any{config}
+	switch fallback := config["fallback"].(type) {
+	case []map[string]any:
+		attempts = append(attempts, fallback...)
+	case []any:
+		for _, item := range fallback {
+			attempt, _ := item.(map[string]any)
+			attempts = append(attempts, attempt)
+		}
+	}
+	return attempts
 }
 
 // BuiltinCLIHarnessProviderNames returns the built-in CLI harness provider names.
@@ -128,7 +369,7 @@ func canonicalBuiltinHarnessFlagKey(key string) string {
 
 func isBuiltinHarnessReservedKey(key string) bool {
 	switch key {
-	case "provider", "fallback":
+	case "provider", "fallback", "acp_permission":
 		return true
 	default:
 		return false
@@ -144,13 +385,15 @@ func preferBuiltinHarnessKeyVariant(candidate, current string) bool {
 	return false
 }
 
-func cloneHarnessDefinition(def *HarnessDefinition) *HarnessDefinition {
+// CloneHarnessDefinition copies a definition without sharing mutable slices or maps.
+func CloneHarnessDefinition(def *HarnessDefinition) *HarnessDefinition {
 	if def == nil {
 		return nil
 	}
 	cloned := *def
 	cloned.PrefixArgs = append([]string(nil), def.PrefixArgs...)
 	cloned.OptionFlags = maps.Clone(def.OptionFlags)
+	cloned.Headers = maps.Clone(def.Headers)
 	return &cloned
 }
 
@@ -160,7 +403,7 @@ func cloneHarnessDefinitions(defs HarnessDefinitions) HarnessDefinitions {
 	}
 	cloned := make(HarnessDefinitions, len(defs))
 	for name, def := range defs {
-		cloned[name] = cloneHarnessDefinition(def)
+		cloned[name] = CloneHarnessDefinition(def)
 	}
 	return cloned
 }

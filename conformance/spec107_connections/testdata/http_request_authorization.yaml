@@ -1,0 +1,10 @@
+labels: [workspace=ops]
+steps:
+  - id: items
+    action: http.request
+    with:
+      connection: work-api
+      method: GET
+      url: https://api.example.com/v1/items
+      headers:
+        Authorization: Bearer conformance-header

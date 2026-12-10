@@ -1,5 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import {
+  Navigate,
+  useNavigate,
+  useLocation,
+  useSearchParams,
+} from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { Button } from '@/components/ui/button';
@@ -7,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthLayout } from '@/components/AuthLayout';
 import { setAuthSession } from '@/lib/authSession';
+import { requestedPath } from '@/lib/requestedPath';
 import {
   AlertCircle,
   LogIn,
@@ -35,7 +41,7 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [welcomeMessage, setWelcomeMessage] = useState<string | null>(null);
 
-  const from = (location.state as { from?: Location })?.from?.pathname || '/';
+  const from = requestedPath(location.state);
 
   // Handle external authentication callbacks: token from the hash fragment,
   // error/welcome from query parameters.
@@ -98,6 +104,11 @@ export default function LoginPage() {
   };
 
   const externalLoginEnabled = config.oidcEnabled || config.proxyEnabled;
+
+  // Only built-in authentication has a sign-in page.
+  if (config.authMode !== 'builtin') {
+    return <Navigate to="/" replace />;
+  }
 
   return (
     <AuthLayout subtitle={t('auth.signInToAccount')}>

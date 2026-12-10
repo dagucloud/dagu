@@ -46,14 +46,14 @@ Tool input is a JSON object. Fields outside this table fail with
 | Field | Type | Allowed in mode | Required rule | Meaning |
 | --- | --- | --- | --- | --- |
 | `target` | string | Target mode only. | Required for target mode. | Case-sensitive read target literal. |
-| `name` | string | Target mode only. | Required for `dag`, `dag_spec`, `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; optional for `reference`; forbidden for the remaining targets. | DAG name or reference topic name. |
+| `name` | string | Target mode only. | Required for `dag`, `dag_spec`, `run`, `run_logs`, `step_log`, `foreach_items`, `foreach_item`, `node`, and `connection`; optional for `reference`; forbidden for the remaining targets. | DAG name, node name, connection name, or reference topic name. |
 | `dagRunId` | string | Target mode only. | Required for `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | DAG-run identifier. |
-| `subRunId` | string | Target mode only. | Optional for `run`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Child DAG-run identifier addressed under the root run selected by `name` and `dagRunId`. |
+| `subRunId` | string | Target mode only. | Optional for `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Child DAG-run identifier addressed under the root run selected by `name` and `dagRunId`. |
 | `stepName` | string | Target mode only. | Required for `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | Step name inside the DAG-run. |
 | `item` | string | Target mode only. | Required for `foreach_item`; optional for `step_log`, where it requires `bodyStepName`; forbidden for all other targets. | Foreach item path: the item index, or for an item of a nested foreach the `foreachParent` a body step reports followed by `.` and the index. |
 | `bodyStepName` | string | Target mode only. | Optional for `step_log`, where it requires `item`; forbidden for all other targets. | Body step name or ID inside the foreach item. |
-| `query` | string | Target mode only. | Optional only for `dags`, `wiki`, `runs`, `run_logs`, `step_log`, and `foreach_items`; forbidden for all other targets. | URL query string without a leading `?`. |
-| `workspace` | string | Target mode only. | Required for `wiki_page`, where `all` is not allowed; optional for `wiki`, `wiki_search`, and `dag_search`, defaulting to `all`; forbidden for all other targets. | Workspace selector. |
+| `query` | string | Target mode only. | Optional only for `dags`, `wiki`, `runs`, `run_logs`, `step_log`, `foreach_items`, `nodes`, and `connections`; forbidden for all other targets. | URL query string without a leading `?`. |
+| `workspace` | string | Target mode only. | Required for `wiki_page`, where `all` is not allowed; optional for `wiki`, `wiki_search`, and `dag_search`, defaulting to `all`; optional for `connections` and `connection`, defaulting to `global`, the connections of DAGs without a workspace label; forbidden for all other targets. | Workspace selector. For `connections` and `connection`, `global` or a workspace name. |
 | `path` | string | Target mode only. | Required for `wiki_page` and `workbook`; forbidden for all other targets. | Wiki page path without the `.md` extension, or for `workbook` a file path on the server. |
 | `password` | string | Target mode only. | Optional for `workbook`; forbidden for all other targets. | Password of a protected workbook, kept exactly as supplied. It is not recorded in the audit log. |
 | `search` | string | Target mode only. | Required for `wiki_search` and `dag_search`; forbidden for all other targets. | Search text. |
@@ -104,6 +104,8 @@ Rules:
   - `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` resolves to
     `step_log`.
   - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` resolves to `run`.
+  - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` resolves to
+    `run_logs` with `subRunId`.
   - `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs`
     resolves to `step_log`.
   - `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` resolves to
@@ -132,10 +134,15 @@ Rules:
 | `workbook` | `path`. | `password`. | Omitted. | Workbook model. The output also carries `path` as supplied. |
 | `runs` | None. | `query`. | Omitted in target mode; `dagu://runs` plus query in URI mode. | Run collection model. |
 | `run` | `name`, `dagRunId`. | `subRunId`. | `dagu://runs/{name}/{dagRunId}` or its `/sub/{subRunId}` child URI. | Run detail model. |
-| `run_logs` | `name`, `dagRunId`. | `query`. | `dagu://runs/{name}/{dagRunId}/logs`, with the supplied query appended when present. | Run-log model. |
+| `run_logs` | `name`, `dagRunId`. | `subRunId`, `query`. | `dagu://runs/{name}/{dagRunId}/logs`, or its `/sub/{subRunId}/logs` child URI, with the supplied query appended when present. | Run-log model; a child run's has its scheduler log and no step logs. |
 | `step_log` | `name`, `dagRunId`, `stepName`. | `subRunId`, `query`, `item` with `bodyStepName`. | The root or child step-log URI, or the foreach step-log URI when `item` is supplied, with the supplied query appended when present. | Step-log model. |
 | `foreach_items` | `name`, `dagRunId`, `stepName`. | `subRunId`, `query`. | The root or child foreach-items URI, with the supplied query appended when present. | Foreach items model. |
 | `foreach_item` | `name`, `dagRunId`, `stepName`, `item`. | `subRunId`. | The root or child foreach-item URI. | Foreach item model. |
+| `nodes` | None. | `query`. | Omitted. | Node collection model. |
+| `node` | `name`. | None. | Omitted. | Node model. |
+| `inventories` | None. | None. | Omitted. | Inventory collection model. |
+| `connections` | None. | `workspace`, `query`. | Omitted. | Connection collection model. |
+| `connection` | `name`. | `workspace`. | Omitted. | Connection model. |
 
 Minimum `data` models:
 
@@ -147,16 +154,23 @@ Minimum `data` models:
 | DAG detail | `data.name` is the DAG name string. `data.specUri` is the canonical `dagu://dags/{name}/spec` URI. `data.suspended` is a boolean. When the DAG has run at least once, `data.latestRun` is an object with `dagRunId` string, `status` number, and `statusLabel` string. |
 | DAG spec | `data.name` is the DAG name string. `data.mimeType` is `application/yaml`. `data.spec` is the YAML document string. `data.errors` is an array of strings. |
 | Run collection | `data.items` is an array. Each item has `name` string, `dagRunId` string, `uri` string, `status` number, and `statusLabel` string. `uri` is the canonical `dagu://runs/{name}/{dagRunId}` URI. An item carries `startedAt` and `finishedAt` strings once those timestamps are recorded. When another page is available, `data.nextCursor` is an opaque cursor string. |
-| Run detail | `data.name` is the resolved DAG name string. `data.dagRunId` is the resolved DAG-run ID string. `data.uri` is the canonical root or child run URI. Root runs include the canonical `data.logsUri`. `data.status` is a number. `data.statusLabel` is a string. The run carries `startedAt` and `finishedAt` strings once those timestamps are recorded. `data.steps` is an array with one entry per step in execution order; each entry has `name` string, `status` number, `statusLabel` string, and a root- or child-addressed `logUri` string, and a failed step carries its `error` string when one was recorded. A `foreach` step carries `foreachUri`, the canonical foreach-items URI for that step. A step waiting on an open human task carries `humanTask` with its resolved `prompt` string and, when the task declares a form, its normalized `form` object. A step waiting on an approval gate carries `approval` with the gate's `prompt` string, `input` array, and `required` array, each present when the gate declares it. `data.humanTaskResumePending` is `true` when accepted human-task input is durable but the run still needs its retry queued. |
+| Run detail | `data.name` is the resolved DAG name string. `data.dagRunId` is the resolved DAG-run ID string. `data.uri` is the canonical root or child run URI. Root runs include the canonical `data.logsUri`. `data.attemptId` is the string identifier of the run's current attempt once one is recorded; each retry of the run, including a resume after manual action, records a new attempt. `data.status` is a number. `data.statusLabel` is a string. `data.error` is the run's own error string when one was recorded, such as the reason a run failed before any step started. The run carries `startedAt` and `finishedAt` strings once those timestamps are recorded. `data.steps` is an array with one entry per step in execution order; each entry has `name` string, `status` number, `statusLabel` string, and a root- or child-addressed `logUri` string, and a failed step carries its `error` string when one was recorded. A `foreach` step carries `foreachUri`, the canonical foreach-items URI for that step. A step waiting on an open human task carries `humanTask` with its resolved `prompt` string and, when the task declares a form, its normalized `form` object. A step waiting on an approval gate carries `approval` with the gate's `prompt` string, `input` array, and `required` array, each present when the gate declares it. `data.humanTaskResumePending` is `true` when accepted human-task input is durable but the run still needs its retry queued. A finished run with collected outputs carries `data.outputs`, an object of output name to string value read from the same source as `GET /dag-runs/{name}/{dagRunId}/outputs`, for root and child runs alike; a run without outputs, or one whose status is `not_started`, `queued`, `running` or `waiting`, has no `outputs` field. `data.outputs` holds at most 50 values, none longer than 4 KiB, and at most 32 KiB of names and values in total. A value that does not fit is left out whole, never cut, and `data.outputsOmitted` is the number of values left out. When no value fits, there is no `outputs` field and `data.outputsOmitted` counts every value. When the outputs cannot be read, or were recorded by an attempt other than `data.attemptId`, the run details are still returned with `data.outputsError` text instead of `data.outputs`; that text does not include the underlying read error. |
 | Run logs | `data.schedulerLog` is an object with `content` string, `lineCount` number, `totalLines` number, and `hasMore` boolean. `data.stepLogs` is an array. Each step-log item has `stepName` string, `status` number, `statusLabel` string, `hasStdout` boolean, and `hasStderr` boolean. |
 | Step log | `data.stdoutContent` and `data.stderrContent` are strings holding the selected log lines; a stream excluded by the `stream` parameter is empty. `data.lineCount`, `data.totalLines`, and `data.hasMore` describe the returned stream, following stdout unless only stderr was requested. |
 | Foreach items | `data.total` is the number of items the step expanded to. `data.counts` is an object with `notStarted`, `running`, `succeeded`, `failed`, and `aborted` numbers. `data.items` is one page of items sorted failed first, then running, then the rest in index order; each has `item` string, `index` number, `key` string, `status` number, and `statusLabel` string, and carries `error`, `startedAt`, and `finishedAt` strings once recorded. |
-| Foreach item | `data.item`, `data.key`, `data.statusLabel` are strings, `data.index` and `data.status` numbers, and `data.error` a string when the body run failed. `data.steps` is an array in execution order; each entry has `name` string, `status` number, `statusLabel` string, `hasStdout` and `hasStderr` booleans, carries `error`, `startedAt`, and `finishedAt` strings once recorded, and for a body step that is itself a foreach carries `foreachParent`, the `parent` query value that lists its items. |
+| Foreach item | `data.item`, `data.key`, `data.statusLabel` are strings, `data.index` and `data.status` numbers, and `data.error` a string when the body run failed. `data.steps` is an array in execution order; each entry has `name` string, `status` number, `statusLabel` string, `hasStdout` and `hasStderr` booleans, carries `error`, `startedAt`, and `finishedAt` strings once recorded, and for a body step that is itself a foreach carries `foreachParent`, the `parent` query value that lists its items. A body step that kept an agent session, such as the operations of a browser step, carries it as `agentSession`, with the run's secrets masked, and a body step that called models carries `modelUsage`; both have the shape the run's own steps have in the HTTP API. |
 | DAG search | `data.results` is an array. Each result has `name` string, `uri` string set to the canonical `dagu://dags/{name}/spec` URI, `matches` array of line-level snippets, and `hasMoreMatches` boolean. `data.hasMore` is a boolean, and `data.nextCursor` is an opaque cursor string when another page is available. |
 | Workbook | `data.path` is the resolved file path string and `data.date_system` is a string, `1900` or `1904`. `data.sheets` is an array with one entry per sheet, each with `name` string, `hidden` boolean `true` for a hidden or very hidden sheet, `used_range` string, `range` string, `header_row` number (0 for an empty sheet), `headers` array of strings, `types` object mapping header to `string`, `number`, `integer`, `boolean`, `date`, or `datetime`, `row_count` number, `hidden_rows` number of data rows hidden by a filter or by hand when there are any, `columns` array profiling each column in header order, `profile_truncated` boolean `true` when the table holds more data rows than the profile reads, `tables` array of `{name, range}`, and, for a sheet with a header row, `sample` array of up to five typed rows keyed by header, each carrying `_row`. Each `columns` entry has `name` string, `type` string, and `filled`, `blank`, and `distinct` numbers, and may carry `values` array of strings, `min` and `max`, `odd` number, and `odd_cells` array of `{cell, text}`; Spec 077 defines the profile. `data.named_ranges` is an array of `{name, refers_to, scope}` and `data.warnings` an array of strings. The path is any workbook the server process can read, the same trust as DAG authoring, and the audit record carries it as `workbook_path`. A path that is not `.xlsx` or `.xlsm` is `invalid_tool_input` on `path`, a missing file is `resource_not_found`, and a file another program holds or that is not a workbook is `resource_unavailable`. A protected workbook needs `password`; a missing or wrong password is `invalid_tool_input` on `password`, with `<name>: workbook password is missing or incorrect`, and a workbook whose encryption is not supported is `resource_unavailable`. The password is not recorded in the audit log. |
+| Node collection | `data.items` is an array of node models in name order, one page of the nodes the query selects. `data.pagination` is an object describing the returned page. |
+| Node | The node as `GET /nodes/{name}` returns it ([Spec 088](088-node-inventory.md)): `data.name`, `data.kind`, and `data.host` strings, `data.labels` array of strings, and `data.disabled` boolean. An inventory node, of kind `ssh`, has its inventory's defaults applied, and also has `data.timeout` string, `data.port` number, `data.inventory` object with `id` and `name` strings, and `data.auth` object. `data.auth` holds only key paths and secret names, as `keyPath`, `keySecret`, `passwordSecret`, and `passphraseSecret` strings, never a secret value. A worker node, of kind `worker`, also has `data.online` boolean and `data.lastSeenAt` string. `node` matches `name` without case. |
+| Inventory collection | `data.items` is an array in name order. Each item has `id` and `name` strings, `nodeCount` and `version` numbers, and `createdAt` and `updatedAt` strings, and carries `description` when the inventory has one. |
+| Connection collection | Experimental: `connections` and `connection` exist only while `experimental_connections` is on ([Spec 107](107-connections.md)); otherwise both are `unsupported_read_target` and the input schema does not list them. `data.items` is an array of connection models in name order, without `tools` or `toolsOmitted`: one page of the connections of one workspace, as `GET /connections` lists them, with the same roles ([Spec 107](107-connections.md)). `data.pagination` is an object describing the returned page. Only the page's connections have their status read. |
+| Connection | `data.name`, `data.workspace`, `data.provider`, and `data.status` strings, `data.services` array of objects with `name` and `access` strings and `missingScopes` array of strings, `data.boundHosts` array of strings, and `data.account`, `data.resource`, and `data.statusReason` strings when known. A step's `with.url` beside `with.connection` must be on the hosts of the services, `boundHosts`, or `resource`. For `developer` or above in the connection's workspace, `data.tools` is an array with one object per MCP service: `server` string, `tools` array of tools with `name` string and `inputSchema` object, `listedAt` string, and `error` string when no catalog was saved. The tools come from the saved catalog, whatever its age; the read lists no server. For other roles, `data.toolsOmitted` is a string and `data.tools` is absent. No field holds a token, client secret, or key. |
 | Wiki collection | `data.pagination` is an object describing the returned page. Tree mode returns `data.tree`, and flat mode returns `data.items`; entries carry `id` strings and canonical `dagu://wiki/{workspace}/{path}` URIs for pages. |
 | Wiki page | `data.id` is the page path string. `data.content` is the Markdown string. `data.mimeType` is `text/markdown`. `data.uri` is the canonical `dagu://wiki/{workspace}/{path}` URI. |
 | Wiki search | `data.results` is an array. Each result has `id` string, `uri` string, `matches` array of snippets, and `hasMoreMatches` boolean. `data.hasMore` is a boolean, and `data.nextCursor` is an opaque cursor string when another page is available. |
+
+Every `startedAt` and `finishedAt` value in these models is an RFC 3339 string with millisecond precision, for example `2026-10-27T08:02:02.158Z`. A run that an older version stored can have second precision, with no fraction.
 
 Implementations may add fields inside `data`. Conformance tests must not require
 absence of additional fields.
@@ -166,7 +180,8 @@ absence of additional fields.
 Rules:
 
 - The `query` field is allowed only in target mode for `dags`, `wiki`,
-  `runs`, `run_logs`, `step_log`, and `foreach_items`.
+  `runs`, `run_logs`, `step_log`, `foreach_items`, `nodes`, and
+  `connections`.
 - The `query` field must not start with `?`.
 - The same parameter names are allowed in URI-mode collection and log URIs.
 - Query parameter order is not normative.
@@ -209,6 +224,13 @@ outside the table below fail with `invalid_tool_input` in target mode and
 | `foreach_items` | `status` | One of `not_started`, `running`, `succeeded`, `failed`, or `aborted`. |
 | `foreach_items` | `page` | Integer greater than or equal to `1`. |
 | `foreach_items` | `perPage` | Integer from `1` through `500`. |
+| `nodes` | `labels` | Non-empty node selector, as a step's `nodes` field takes it ([Spec 088](088-node-inventory.md)). |
+| `nodes` | `inventory` | Non-empty inventory ID, or inventory name compared without case. |
+| `nodes` | `name` | Non-empty string. Keeps the nodes whose name contains it, compared without case. |
+| `nodes` | `page` | Integer greater than or equal to `1`. |
+| `nodes` | `perPage` | Integer from `1` through `200`. |
+| `connections` | `page` | Integer greater than or equal to `1`. |
+| `connections` | `perPage` | Integer from `1` through `200`. Without `page` and `perPage`, the first page of 50. |
 
 For `step_log`, at most one of `tail`, `head`, and `offset` may be supplied.
 `limit` may be combined only with `offset`; `limit` alone reads from the
@@ -272,6 +294,7 @@ such as `title` and `description`, may be present.
 | `dagu://runs/{name}/{dagRunId}/logs` | `dag_run_logs` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | `dag_run_step_log` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `sub_dag_run` | `application/json` |
+| `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` | `sub_dag_run_logs` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs` | `sub_dag_run_step_log` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `dag_run_foreach_items` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `dag_run_foreach_item` | `application/json` |
@@ -279,6 +302,51 @@ such as `title` and `description`, may be present.
 | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `sub_dag_run_foreach_items`, `sub_dag_run_foreach_item`, `sub_dag_run_foreach_step_log` | `application/json` |
 | `dagu://wiki` and `dagu://wiki/{workspace}` | `wiki` | `application/json` |
 | `dagu://wiki/{workspace}/{path}` | `wiki_page` | `text/markdown` |
+
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), the
+input takes two more fields, and the tool reads each target as the API path
+it reads does:
+
+| Field | Type | Allowed in mode | Required rule | Meaning |
+| --- | --- | --- | --- | --- |
+| `project` | string | Target mode only. | Optional for every target except `references`, `reference`, and `workbook`, where it is forbidden. | Project name, matched without regard to case. Defaults to `default`. |
+| `library` | boolean | Target mode only. | Optional for `dags`, `dag`, `dag_spec`, `dag_search`, `runs`, `run`, `run_logs`, `step_log`, `foreach_items`, and `foreach_item`; forbidden for all other targets. | `true` reads the library DAGs that run in the project, and their runs there, apart from the project's own DAGs of the same names. |
+
+Rules:
+
+- A target reads the project `project` names, or the default project. A
+  project the caller cannot see fails with `resource_not_found`, as one that
+  does not exist; a project whose stores are not open fails with
+  `resource_unavailable`. The caller's role in the project decides access.
+- `dags` lists the project's DAGs, or the library's with `library`, as
+  `GET /dags` does; it does not mix library DAGs into a project's list.
+- `dag_search` and `wiki_search` without `project` search every project the
+  caller can see, a few at a time, in project name order, and each result
+  carries `project`. With `project`, they search that project alone. With
+  `library`, `dag_search` searches the library through the project and marks
+  each result `library`. A cursor continues only the search that made it, as
+  Spec 102 "Search" states.
+- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`,
+  `dag_search`, `connections`, and `connection`, and the error says to name
+  the project instead. A page of a v2 workspace in the default project is
+  read by its path, such as `ops/runbook`. A project owns its connections
+  ([Spec 107](107-connections.md)).
+- A DAG target for a DAG the project lacks fails with `resource_not_found`,
+  and the message names the projects the caller can see that have a DAG of
+  that name.
+- In URI mode, DAG and run URIs take the `project` and `library` query
+  parameters, and Wiki URIs are `dagu://wiki/{project}` and
+  `dagu://wiki/{project}/{path}`, as Spec 020 "Projects" states. `project`
+  and `library` beside `uri` fail as target-mode fields.
+- Every DAG and run URI in the output, `uri` and the resource link included,
+  carries `project` and `library` as the read named them, and a search
+  result of every project carries its own project. The output echoes
+  `project` and `library` when the input names them.
+
+While `experimental_projects` is off, `project` and `library` are unknown
+fields and fail with `invalid_tool_input`.
 
 ## Errors
 
@@ -328,7 +396,8 @@ Common conditions map to codes as follows:
 | The `query` field is supplied in URI mode, supplied for a target that does not allow it, starts with `?`, contains malformed URL query encoding, or contains unsupported parameters. | `invalid_tool_input` |
 | `uri` is malformed, uses the wrong scheme, has an unsupported path shape, or contains malformed query parameters. | `invalid_resource_uri` |
 | `uri` identifies a resource family that this tool cannot read. | `unsupported_resource` |
-| The named DAG, DAG run, log stream, or reference topic does not exist. | `resource_not_found` |
+| For `nodes`, `labels` is not a valid selector or `inventory` names no inventory. The error names `query`. | `invalid_tool_input` |
+| The named DAG, DAG run, log stream, node, connection, or reference topic does not exist. | `resource_not_found` |
 | The resource exists but cannot currently be read. | `resource_unavailable` |
 | The server fails unexpectedly while handling the read. | `internal_error` |
 

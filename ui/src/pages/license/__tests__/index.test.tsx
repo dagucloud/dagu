@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import LicensePage from '@/pages/license';
@@ -19,12 +19,15 @@ import {
 import { useClient } from '@/hooks/api';
 import { LicenseProvider } from '@/components/LicenseProvider';
 import { SWRConfig } from 'swr';
-import { Link, MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter, useNavigate } from 'react-router-dom';
 import {
+  LicenseAuditLevel,
   LicenseMonitoringLevel,
+  LicenseRemoteAccessLevel,
   LicenseStatusResponseConnectedVia,
 } from '@/api/v1/schema';
 import type { LicenseMonitoring } from '@/hooks/useLicenseMonitoring';
+import type { LicenseRemoteAccess } from '@/hooks/useLicenseRemoteAccess';
 import dayjs from '@/lib/dayjs';
 
 vi.mock('@/hooks/api', async () => {
@@ -71,6 +74,13 @@ function makeConfig(licenseOverrides: Partial<LicenseStatus> = {}): Config {
     gitSyncEnabled: false,
     updateAvailable: false,
     latestVersion: '',
+    upgradeCommand: '',
+    installMethod: 'binary',
+    restartRequired: false,
+    restartCommand: '',
+    restartStopsRuns: false,
+    restartCanKeepRuns: false,
+    webUpgradeAvailable: false,
     permissions: {
       writeDags: true,
       runDags: true,
@@ -165,6 +175,7 @@ const freeOnline: Partial<LicenseStatus> = {
 
 const unchosen: LicenseMonitoring = {
   level: LicenseMonitoringLevel.off,
+  auditLevel: LicenseAuditLevel.off,
   configured: false,
   chosen: false,
   noticeDismissed: false,
@@ -183,10 +194,6 @@ function row(label: string) {
 async function openKeyForm(name = 'Use a different license key') {
   await userEvent.click(screen.getByRole('button', { name }));
   return screen.getByLabelText('License key');
-}
-
-function monitoringCard() {
-  return screen.getByRole('region', { name: 'Monitoring' });
 }
 
 function findMonitoringCard() {
@@ -271,7 +278,8 @@ describe('LicensePage', () => {
     const status: LicenseStatus = {
       valid: true,
       plan: 'enterprise',
-      expiry: '2027-01-01T00:00:00Z',
+      // A year out, well past the expiry warning, whenever the test runs.
+      expiry: new Date(Date.now() + 365 * 86_400_000).toISOString(),
       features: ['audit', 'rbac'],
       gracePeriod: false,
       graceEndsAt: '',
@@ -515,6 +523,39 @@ describe('LicensePage', () => {
     });
   });
 
+  // A trial started in Dagu Console shows as soon as the person comes back,
+  // to the tab or the window: the page checks in once on return, and not on
+  // later returns.
+  it('checks in on coming back from Dagu Console', async () => {
+    const trial = makeConfig({ ...online, plan: 'trial' }).license;
+    const post = vi.fn().mockResolvedValue({ data: trial });
+    useClientMock.mockReturnValue({
+      POST: post,
+      GET: vi.fn().mockReturnValue(new Promise(() => {})),
+    } as never);
+    renderPage({
+      ...freeOnline,
+      consoleUrl: 'https://console.dagu.sh/servers',
+    });
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(post).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole('link', { name: 'Start free trial' })
+    );
+    // Back from Console in another window.
+    window.dispatchEvent(new Event('focus'));
+    expect(post).toHaveBeenCalledTimes(1);
+    document.dispatchEvent(new Event('visibilitychange'));
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/license/refresh', {
+      params: { query: { remoteNode: 'local' } },
+    });
+    expect(await screen.findByText('Trial plan')).toBeVisible();
+  });
+
   it('says why a check-in failed', async () => {
     useClientMock.mockReturnValue({
       POST: vi.fn().mockResolvedValue({ error: { message: '' } }),
@@ -623,9 +664,35 @@ describe('LicensePage', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
+      vi.useRealTimers();
     });
 
+    // The page polls a pending request every 2 s, and polls the monitoring
+    // status every 3 s until the first report shows. A test that waits for
+    // a poll moves a clock that otherwise runs with real time.
+    function startMovableClock() {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+    }
+
+    async function passTime(ms: number) {
+      await act(() => vi.advanceTimersByTimeAsync(ms));
+    }
+
+    function offer() {
+      return screen.getByRole('region', { name: 'Connect to Dagu Cloud' });
+    }
+
+    // The trial is chosen by default, and the button's label follows it.
+    function connectButton() {
+      return within(offer()).getByRole('button', {
+        name: 'Connect and start trial',
+      });
+    }
+
+    const withTrial = pending.connectUrl + '&trial=1';
+
     it('opens the approval page and installs the license once approved', async () => {
+      startMovableClock();
       const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
       vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
       let approved = false;
@@ -645,38 +712,123 @@ describe('LicensePage', () => {
       useClientMock.mockReturnValue({ POST: post, GET: get } as never);
       renderPage(community());
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
+        body: { report: 'errors' },
       });
       expect(window.open).toHaveBeenCalledWith('about:blank', '_blank');
       expect(tab.opener).toBeNull();
-      expect(tab.location.href).toBe(pending.connectUrl);
+      expect(tab.location.href).toBe(withTrial);
       expect(await screen.findByText('ABCD1234')).toBeVisible();
       expect(
         screen.getByRole('link', { name: 'Open Dagu Console' })
-      ).toHaveAttribute('href', pending.connectUrl);
+      ).toHaveAttribute('href', withTrial);
 
       approved = true;
-      expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
-      ).toBeVisible();
+      await passTime(2000);
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Team plan');
       expect(row('Status')).toHaveTextContent('Active');
     });
 
+    // Remote access needs a plan or a trial, so choosing MCP clients chooses
+    // the trial too. Developer is offered first, and the request carries the
+    // level chosen.
+    it('connects with remote access for MCP clients', async () => {
+      vi.spyOn(window, 'open').mockReturnValue(null);
+      const get = vi.fn((path: string) =>
+        Promise.resolve({
+          data:
+            path === '/license/connect'
+              ? pending
+              : path === '/license/remote-access'
+                ? ({
+                    level: LicenseRemoteAccessLevel.off,
+                    levelConfigured: false,
+                    approvals: false,
+                    approvalsConfigured: false,
+                    connected: false,
+                  } satisfies LicenseRemoteAccess)
+                : community(),
+        })
+      );
+      const post = vi.fn().mockResolvedValue({ data: pending });
+      useClientMock.mockReturnValue({ POST: post, GET: get } as never);
+      renderPage(community());
+
+      await userEvent.click(
+        within(offer()).getByRole('checkbox', {
+          name: 'Remote MCP through Dagu Cloud',
+        })
+      );
+      expect(
+        within(offer()).getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      ).toBeChecked();
+      expect(
+        within(offer()).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
+      ).toBeChecked();
+      await userEvent.click(
+        within(offer()).getByRole('radio', { name: 'Operator: also run DAGs' })
+      );
+      await userEvent.click(
+        within(offer()).getByRole('button', { name: 'Connect and start trial' })
+      );
+
+      expect(post).toHaveBeenCalledWith('/license/connect', {
+        params: { query: { remoteNode: 'local' } },
+        body: { report: 'errors', remoteAccess: 'operator' },
+      });
+    });
+
+    // A level that configuration sets is shown, not offered.
+    it('shows remote access that configuration sets', async () => {
+      const get = vi.fn((path: string) =>
+        Promise.resolve({
+          data:
+            path === '/license/remote-access'
+              ? ({
+                  level: LicenseRemoteAccessLevel.viewer,
+                  levelConfigured: true,
+                  approvals: false,
+                  approvalsConfigured: false,
+                  connected: false,
+                } satisfies LicenseRemoteAccess)
+              : community(),
+        })
+      );
+      useClientMock.mockReturnValue({ GET: get } as never);
+      renderPage(community());
+
+      expect(
+        await within(offer()).findByText(
+          'cloud.remote_access in the server configuration sets this. Change it there and restart Dagu.'
+        )
+      ).toBeVisible();
+      expect(
+        within(offer()).queryByRole('checkbox', {
+          name: 'Remote MCP through Dagu Cloud',
+        })
+      ).not.toBeInTheDocument();
+      expect(
+        within(offer()).getByRole('checkbox', { name: 'Start free trial' })
+      ).toBeDisabled();
+    });
+
     // After approval, the server checks in with Dagu Console and can report.
+    // A level chosen when connecting is saved unless configuration sets one.
     function approveAndConnect(
-      monitoring: LicenseMonitoring,
+      initial: LicenseMonitoring,
       connected: Partial<LicenseStatus> = { plan: 'team', ...online }
     ) {
       vi.spyOn(window, 'open').mockReturnValue(null);
       let approved = false;
+      let monitoring = initial;
       const get = vi.fn((path: string) =>
         Promise.resolve({
           data:
@@ -691,13 +843,22 @@ describe('LicensePage', () => {
                   : community(),
         })
       );
-      const post = vi.fn((path: string) =>
-        Promise.resolve({
-          data:
-            path === '/license/connect'
-              ? pending
-              : { ...monitoring, noticeDismissed: true },
-        })
+      const post = vi.fn(
+        (
+          path: string,
+          init?: { body?: { report?: LicenseMonitoringLevel } }
+        ) => {
+          if (path !== '/license/connect') {
+            return Promise.resolve({
+              data: { ...monitoring, noticeDismissed: true },
+            });
+          }
+          const report = init?.body?.report;
+          if (report && !monitoring.configured) {
+            monitoring = { ...monitoring, level: report, chosen: true };
+          }
+          return Promise.resolve({ data: pending });
+        }
       );
       const put = vi.fn(
         (_path: string, init: { body: { level: LicenseMonitoringLevel } }) =>
@@ -714,59 +875,155 @@ describe('LicensePage', () => {
       return {
         post,
         put,
-        approve: async () => {
-          await userEvent.click(
-            screen.getByRole('button', { name: 'Connect to Dagu Console' })
-          );
+        // The server's first report reaches Dagu Console.
+        report: () => {
+          monitoring = {
+            ...monitoring,
+            lastReportAt: new Date().toISOString(),
+            lastReport: '{"protocol":2}',
+          };
+        },
+        approve: async (button = connectButton) => {
+          await userEvent.click(button());
           await screen.findByText('ABCD1234');
           approved = true;
         },
       };
     }
 
-    it('offers failure emails right after connecting', async () => {
-      const { put, approve } = approveAndConnect(unchosen);
-      await approve();
-
-      const dialog = await screen.findByRole(
-        'dialog',
-        { name: 'Monitor this server from Dagu Console' },
-        { timeout: 5000 }
-      );
-      await userEvent.click(
-        within(dialog).getByRole('button', { name: 'Turn on' })
-      );
-
-      expect(put).toHaveBeenCalledWith('/license/monitoring', {
-        params: { query: { remoteNode: 'local' } },
-        body: { level: 'runs' },
-      });
-      await waitFor(() =>
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      );
-      expect(monitoringCard()).toHaveTextContent('Health and run status');
-    });
-
-    it('connects a free server and offers failure emails', async () => {
+    it('connects a free server reporting at the level chosen', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect(unchosen, freeOnline);
       await approve();
+      await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to acme.', undefined, {
-          timeout: 5000,
-        })
-      ).toBeVisible();
-      const dialog = await screen.findByRole('dialog', {
-        name: 'Monitor this server from Dagu Console',
-      });
-      await userEvent.click(
-        within(dialog).getByRole('button', { name: 'Not now' })
-      );
-      await waitFor(() =>
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      );
+      expect(await screen.findByText('Connected to acme.')).toBeVisible();
       expect(row('Plan')).toHaveTextContent('Free plan');
       expect(row('Status')).toHaveTextContent('Monitoring only');
+      expect(
+        await within(await findMonitoringCard()).findByText(
+          'Health, run status, and error messages'
+        )
+      ).toBeVisible();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // The first report shows within seconds of connecting, not at the next
+    // regular refresh half a minute later.
+    it('shows the first report soon after connecting', async () => {
+      startMovableClock();
+      const { approve, report } = approveAndConnect(unchosen);
+      await approve();
+      await passTime(2000);
+      const card = await screen.findByRole('region', { name: 'Monitoring' });
+      report();
+      await passTime(3000);
+
+      expect(
+        await within(card).findByRole('button', { name: 'View last report' })
+      ).toBeVisible();
+    });
+
+    // The trial starts in the same approval: the approval page offers it
+    // first unless the trial is declined here.
+    it('asks the approval page for the trial by default', async () => {
+      const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+      useClientMock.mockReturnValue({
+        POST: vi.fn().mockResolvedValue({ data: pending }),
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community());
+
+      expect(
+        within(offer()).getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      ).toBeChecked();
+      await userEvent.click(connectButton());
+
+      expect(tab.location.href).toBe(withTrial);
+      expect(
+        await screen.findByRole('link', { name: 'Open Dagu Console' })
+      ).toHaveAttribute('href', withTrial);
+    });
+
+    it('connects without the trial when it is declined', async () => {
+      const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
+      vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+      useClientMock.mockReturnValue({
+        POST: vi.fn().mockResolvedValue({ data: pending }),
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community());
+
+      await userEvent.click(
+        within(offer()).getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      );
+      await userEvent.click(
+        within(offer()).getByRole('button', { name: 'Connect for free' })
+      );
+
+      expect(tab.location.href).toBe(pending.connectUrl);
+    });
+
+    // Dagu Cloud refuses remote MCP without a plan or a trial, so remote MCP
+    // overrides a declined trial until it is unchosen.
+    it('keeps the trial while remote MCP is chosen', async () => {
+      useClientMock.mockReturnValue({
+        POST: vi.fn(),
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community());
+      const trial = within(offer()).getByRole('checkbox', {
+        name: 'Start free trial',
+      });
+      const mcp = within(offer()).getByRole('checkbox', {
+        name: 'Remote MCP through Dagu Cloud',
+      });
+
+      await userEvent.click(trial);
+      await userEvent.click(mcp);
+      expect(trial).toBeChecked();
+      expect(trial).toBeDisabled();
+      expect(trial).toHaveAccessibleDescription(/^Required for remote MCP\./);
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect and start trial' })
+      ).toBeVisible();
+
+      await userEvent.click(mcp);
+      expect(trial).not.toBeChecked();
+      expect(trial).toBeEnabled();
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect for free' })
+      ).toBeVisible();
+    });
+
+    // A link asking for remote access before the server connects lands on
+    // this offer with MCP clients and the trial they need chosen.
+    it('chooses MCP clients and the trial from a link to #remote-access', () => {
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+      useClientMock.mockReturnValue({
+        GET: vi.fn().mockReturnValue(new Promise(() => {})),
+      } as never);
+      renderPage(community(), { path: '/license#remote-access' });
+
+      expect(scroll.mock.contexts).toContain(offer());
+      expect(
+        within(offer()).getByRole('checkbox', {
+          name: 'Remote MCP through Dagu Cloud',
+        })
+      ).toBeChecked();
+      expect(
+        within(offer()).getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      ).toBeChecked();
+      expect(
+        within(offer()).getByRole('button', { name: 'Connect and start trial' })
+      ).toBeVisible();
     });
 
     it('starts the same request from the free monitoring offer', async () => {
@@ -778,56 +1035,105 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
-      const offer = screen.getByRole('region', {
-        name: 'Monitor this server for free',
-      });
-      expect(offer).toHaveTextContent(
-        'Free for one server: reports every 5 minutes and keeps 7 days of run history. Paid features stay off.'
+      expect(
+        within(offer()).getByText('Dagu sends no telemetry.')
+      ).toBeVisible();
+      expect(offer()).toHaveTextContent(
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
-      await userEvent.click(
-        within(offer).getByRole('button', { name: 'Connect for free' })
-      );
+      expect(
+        within(offer()).getByRole('radio', {
+          name: 'Health, run status, and error messages',
+        })
+      ).toBeChecked();
+      await userEvent.click(connectButton());
 
       expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
+        body: { report: 'errors' },
       });
       expect(await screen.findByText('ABCD1234')).toBeVisible();
       expect(
-        screen.queryByRole('region', { name: 'Monitor this server for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
 
-    it('stops asking once the offer after connecting is declined', async () => {
+    it('reports the level chosen in the offer without asking again', async () => {
+      startMovableClock();
       const { post, approve } = approveAndConnect(unchosen);
-      await approve();
-
-      const dialog = await screen.findByRole(
-        'dialog',
-        { name: 'Monitor this server from Dagu Console' },
-        { timeout: 5000 }
-      );
       await userEvent.click(
-        within(dialog).getByRole('button', { name: 'Not now' })
+        within(offer()).getByRole('radio', { name: 'Health only' })
       );
+      await approve(() => connectButton());
 
-      expect(post).toHaveBeenCalledWith('/license/monitoring/dismiss-notice', {
+      expect(post).toHaveBeenCalledWith('/license/connect', {
+        params: { query: { remoteNode: 'local' } },
+        body: { report: 'health' },
+      });
+      await passTime(2000);
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
+      expect(
+        await within(await findMonitoringCard()).findByText('Health only')
+      ).toBeVisible();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('keeps the level chosen before when the server connects again', async () => {
+      const { post, approve } = approveAndConnect({
+        ...unchosen,
+        level: LicenseMonitoringLevel.errors,
+        chosen: true,
+      });
+      // The level chosen before is selected once the server's choice loads.
+      await waitFor(() =>
+        expect(
+          within(offer()).getByRole('radio', {
+            name: 'Health, run status, and error messages',
+          })
+        ).toBeChecked()
+      );
+      await approve(() => connectButton());
+
+      expect(post).toHaveBeenCalledWith('/license/connect', {
+        params: { query: { remoteNode: 'local' } },
+        body: { report: 'errors' },
+      });
+    });
+
+    it('shows a level set in the configuration in the offer', async () => {
+      const { post, approve } = approveAndConnect({
+        ...unchosen,
+        level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
+        configured: true,
+      });
+
+      expect(
+        await within(offer()).findByText(
+          'cloud.report in the server configuration sets this. Change it there and restart Dagu.'
+        )
+      ).toBeVisible();
+      expect(within(offer()).getByText('Health only')).toBeVisible();
+      expect(within(offer()).queryByRole('radio')).not.toBeInTheDocument();
+      await approve(() => connectButton());
+
+      expect(post).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
       });
     });
 
     it('does not ask after connecting when the configuration sets reporting', async () => {
+      startMovableClock();
       const { approve } = approveAndConnect({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
         configured: true,
       });
       await approve();
+      await passTime(2000);
 
-      expect(
-        await screen.findByText('Connected to Dagu Console.', undefined, {
-          timeout: 5000,
-        })
-      ).toBeVisible();
+      expect(await screen.findByText('Connected to Dagu Cloud.')).toBeVisible();
       expect(await screen.findByText('Set in configuration')).toBeVisible();
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
@@ -840,9 +1146,7 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
 
       expect(
         await screen.findByText(
@@ -851,7 +1155,7 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(
         screen.getByRole('link', { name: 'Open Dagu Console' })
-      ).toHaveAttribute('href', pending.connectUrl);
+      ).toHaveAttribute('href', withTrial);
     });
 
     it('shows why a request could not start and closes the blank tab', async () => {
@@ -865,9 +1169,7 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
 
       expect(await screen.findByRole('alert')).toHaveTextContent(
         'this server already has an active license'
@@ -888,13 +1190,11 @@ describe('LicensePage', () => {
       } as never);
       renderPage(community());
 
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
       const callout = await screen.findByRole('alert');
-      expect(callout).toHaveTextContent('Could not connect to Dagu Console');
+      expect(callout).toHaveTextContent('Could not connect to Dagu Cloud');
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
 
       await userEvent.click(
@@ -906,11 +1206,12 @@ describe('LicensePage', () => {
       expect(within(request).getByText('ABCD1234')).toBeVisible();
       expect(post).toHaveBeenCalledTimes(2);
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
 
     it('shows the countdown and why a request expired', async () => {
+      startMovableClock();
       vi.spyOn(window, 'open').mockReturnValue(null);
       let expired = false;
       const get = vi.fn((path: string) =>
@@ -928,20 +1229,17 @@ describe('LicensePage', () => {
         GET: get,
       } as never);
       renderPage(community());
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
       const request = await screen.findByRole('region', {
         name: 'Waiting for approval',
       });
       expect(within(request).getByText(/^Expires in \d+:\d{2}$/)).toBeVisible();
 
       expired = true;
-      const callout = await screen.findByRole('alert', undefined, {
-        timeout: 5000,
-      });
+      await passTime(2000);
+      const callout = await screen.findByRole('alert');
       expect(callout).toHaveTextContent(
-        'Could not connect to Dagu Console' + 'The request expired.'
+        'Could not connect to Dagu Cloud' + 'The request expired.'
       );
       expect(
         within(callout).getByRole('button', { name: 'Try again' })
@@ -958,9 +1256,7 @@ describe('LicensePage', () => {
       await userEvent.type(await openKeyForm('Use a license key'), 'key');
       await userEvent.click(screen.getByRole('button', { name: 'Activate' }));
 
-      expect(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      ).toBeDisabled();
+      expect(connectButton()).toBeDisabled();
       expect(
         screen.getByRole('button', { name: 'Activating...' })
       ).toBeDisabled();
@@ -975,9 +1271,7 @@ describe('LicensePage', () => {
         DELETE: del,
       } as never);
       renderPage(community());
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
       await screen.findByText('ABCD1234');
 
       await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -985,9 +1279,9 @@ describe('LicensePage', () => {
       expect(del).toHaveBeenCalledWith('/license/connect', {
         params: { query: { remoteNode: 'local' } },
       });
-      expect(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      ).toBeVisible();
+      // The offer returns once the cancel's response arrives, after the
+      // click resolves.
+      await waitFor(() => expect(connectButton()).toBeVisible());
     });
 
     it('keeps waiting when the cancel does not reach the server', async () => {
@@ -998,9 +1292,7 @@ describe('LicensePage', () => {
         DELETE: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')),
       } as never);
       renderPage(community());
-      await userEvent.click(
-        screen.getByRole('button', { name: 'Connect to Dagu Console' })
-      );
+      await userEvent.click(connectButton());
       await screen.findByText('ABCD1234');
 
       await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -1010,7 +1302,7 @@ describe('LicensePage', () => {
       );
       expect(screen.getByText('ABCD1234')).toBeVisible();
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
 
@@ -1021,7 +1313,7 @@ describe('LicensePage', () => {
         screen.getByText(/license is set by DAGU_LICENSE or DAGU_LICENSE_KEY/)
       ).toBeVisible();
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
     });
   });
@@ -1057,6 +1349,7 @@ describe('LicensePage', () => {
     it('shows what the server reports and the last report', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
@@ -1070,6 +1363,13 @@ describe('LicensePage', () => {
       ).toBeVisible();
       expect(within(card).getByText('Last report')).toBeVisible();
       expect(within(card).getByText(/ago/)).toBeVisible();
+      // A paid plan alerts channels too, which Dagu Console sets.
+      expect(
+        within(card).getByText('Email, Slack, Teams, PagerDuty, and webhooks')
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', { name: 'Manage alerts' })
+      ).toHaveAttribute('href', 'https://console.dagu.sh/notifications');
       expect(
         within(card).getByRole('button', { name: 'Change' })
       ).toBeVisible();
@@ -1082,6 +1382,31 @@ describe('LicensePage', () => {
       );
       const dialog = await screen.findByRole('dialog', { name: 'Last report' });
       expect(dialog).toHaveTextContent('"heartbeat_secret": "[redacted]"');
+    });
+
+    // The audit card shows what cloud.audit sends, what leaves the server,
+    // and where Dagu Console keeps it.
+    it('shows which audit entries go to Dagu Console', async () => {
+      serveMonitoring({ ...unchosen, auditLevel: LicenseAuditLevel.changes });
+
+      const card = await screen.findByRole('region', { name: 'Audit logs' });
+      expect(
+        await within(card).findByText('Every entry but successful reads')
+      ).toBeVisible();
+      expect(card).toHaveTextContent('the user ID and name; the IP address');
+      expect(card).toHaveTextContent('in the United States');
+      expect(card).toHaveTextContent(
+        'cloud.audit in the server configuration sets this.'
+      );
+    });
+
+    it('shows an unknown audit level from an older remote node', async () => {
+      const older: Partial<LicenseMonitoring> = { ...unchosen };
+      delete older.auditLevel;
+      serveMonitoring(older as LicenseMonitoring);
+
+      const card = await screen.findByRole('region', { name: 'Audit logs' });
+      expect(await within(card).findByText('Unknown')).toBeVisible();
     });
 
     it('turns reporting on with the chosen level', async () => {
@@ -1098,23 +1423,33 @@ describe('LicensePage', () => {
       });
       const health = within(dialog).getByRole('radio', { name: 'Health only' });
       const runs = within(dialog).getByRole('radio', {
-        name: 'Health and run status (recommended)',
+        name: 'Health and run status',
       });
-      expect(runs).toBeChecked();
-      expect(health).toHaveAccessibleDescription(
-        'Sends the Dagu version, OS, architecture, process start time, and service counts: schedulers holding the scheduler lock, and registered coordinators.'
-      );
-      expect(runs).toHaveAccessibleDescription(
-        'Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times. No parameters, logs, or outputs.'
-      );
+      const errors = within(dialog).getByRole('radio', {
+        name: 'Health, run status, and error messages',
+      });
+      expect(errors).toBeChecked();
+
+      // The field list covers the selected level and the levels below it.
+      await userEvent.click(within(dialog).getByText('What is sent?'));
+      const sections = () =>
+        within(dialog)
+          .getAllByRole('term')
+          .map((term) => term.textContent);
+      expect(sections()).toEqual([
+        'Health',
+        'Run status',
+        'Error messages',
+        'Never sent',
+      ]);
+      expect(
+        within(dialog).getByText('Dagu version, OS, uptime, and service status')
+      ).toBeVisible();
+      await userEvent.click(runs);
+      expect(sections()).toEqual(['Health', 'Run status', 'Never sent']);
+
       expect(dialog).toHaveTextContent(
-        'Never sent: logs, outputs, parameters, environment, step commands, DAG YAML, the values of workflow secrets, and error message text.'
-      );
-      expect(dialog).toHaveTextContent(
-        'the protocol version, license ID, server ID, and heartbeat secret'
-      );
-      expect(dialog).toHaveTextContent(
-        'Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off'
+        'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values'
       );
 
       await userEvent.click(health);
@@ -1155,6 +1490,7 @@ describe('LicensePage', () => {
       serveMonitoring({
         ...unchosen,
         level: LicenseMonitoringLevel.health,
+        auditLevel: LicenseAuditLevel.off,
         configured: true,
       });
       const card = await findMonitoringCard();
@@ -1226,6 +1562,7 @@ describe('LicensePage', () => {
     it('says when the server stopped reporting', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
@@ -1243,6 +1580,7 @@ describe('LicensePage', () => {
     it('shows when the last report arrived while reports arrive', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
@@ -1258,6 +1596,7 @@ describe('LicensePage', () => {
       const until = new Date(Date.now() + 3 * 60 * 60_000);
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
@@ -1276,6 +1615,7 @@ describe('LicensePage', () => {
     it('does not mention a pause that has ended', async () => {
       serveMonitoring({
         level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
         configured: false,
         chosen: true,
         noticeDismissed: false,
@@ -1292,6 +1632,26 @@ describe('LicensePage', () => {
       ).not.toBeInTheDocument();
     });
 
+    it('says why Dagu Console refused the last report', async () => {
+      const at = new Date();
+      serveMonitoring({
+        level: LicenseMonitoringLevel.runs,
+        auditLevel: LicenseAuditLevel.off,
+        configured: false,
+        chosen: true,
+        noticeDismissed: false,
+        lastRefusal: 'unsupported report protocol 3 (HTTP 400)',
+        lastRefusalAt: at.toISOString(),
+      });
+      const card = await findMonitoringCard();
+
+      expect(
+        await within(card).findByText(
+          `Dagu Console refused the report sent at ${dayjs(at).format('YYYY-MM-DD HH:mm')}: unsupported report protocol 3 (HTTP 400)`
+        )
+      ).toBeVisible();
+    });
+
     it('is not offered for a license that does not check in', () => {
       const get = vi.fn().mockReturnValue(new Promise(() => {}));
       useClientMock.mockReturnValue({ GET: get, POST: vi.fn() } as never);
@@ -1304,6 +1664,347 @@ describe('LicensePage', () => {
         '/license/monitoring',
         expect.anything()
       );
+    });
+  });
+
+  describe('remote access', () => {
+    const remoteOff: LicenseRemoteAccess = {
+      level: LicenseRemoteAccessLevel.off,
+      levelConfigured: false,
+      approvals: false,
+      approvalsConfigured: false,
+      connected: false,
+    };
+
+    // Serves an online license with audit logs, the given remote access,
+    // which PUT changes the way the server does, and the given audit entries,
+    // and renders the page at path.
+    function serveRemoteAccess(
+      initial: LicenseRemoteAccess,
+      {
+        entries = [],
+        license = online,
+        path,
+      }: {
+        entries?: never[];
+        license?: Partial<LicenseStatus>;
+        path?: string;
+      } = {}
+    ) {
+      let access = initial;
+      const get = vi.fn((path: string) =>
+        Promise.resolve({
+          data:
+            path === '/license/remote-access'
+              ? access
+              : path === '/license/monitoring'
+                ? unchosen
+                : path === '/audit'
+                  ? { entries, total: entries.length }
+                  : makeConfig(license).license,
+        })
+      );
+      const put = vi.fn(
+        (
+          _path: string,
+          init: {
+            body: { level?: LicenseRemoteAccessLevel; approvals?: boolean };
+          }
+        ) => {
+          access = { ...access, ...init.body };
+          return Promise.resolve({ data: access });
+        }
+      );
+      const post = vi.fn().mockResolvedValue({ data: undefined });
+      useClientMock.mockReturnValue({
+        GET: get,
+        POST: post,
+        PUT: put,
+      } as never);
+      renderPage(license, { path });
+      return { get, put, post };
+    }
+
+    function findRemoteAccessCard() {
+      return screen.findByRole('region', { name: 'Remote MCP' });
+    }
+
+    it('turns remote access on with the chosen role', async () => {
+      const { put } = serveRemoteAccess(remoteOff);
+      const card = await findRemoteAccessCard();
+      await within(card).findByText('Off: MCP calls are refused');
+      expect(within(card).queryByText('Connection')).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(card).getByRole('button', { name: 'Turn on' })
+      );
+      const dialog = await screen.findByRole('dialog', {
+        name: 'Choose the remote MCP role',
+      });
+      expect(
+        within(dialog).getByRole('radio', {
+          name: 'Developer: also edit DAGs and run any command',
+        })
+      ).toBeChecked();
+      await userEvent.click(
+        within(dialog).getByRole('radio', { name: 'Operator: also run DAGs' })
+      );
+      await userEvent.click(
+        within(dialog).getByRole('button', { name: 'Turn on' })
+      );
+
+      expect(put).toHaveBeenCalledWith('/license/remote-access', {
+        params: { query: { remoteNode: 'local' } },
+        body: { level: 'operator' },
+      });
+      expect(
+        await within(card).findByText('Operator: also run DAGs')
+      ).toBeVisible();
+      expect(within(card).getByText('Connecting…')).toBeVisible();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('lets human tasks be turned on and shows the connection', async () => {
+      const { put } = serveRemoteAccess({
+        ...remoteOff,
+        level: LicenseRemoteAccessLevel.operator,
+        connected: true,
+      });
+      const card = await findRemoteAccessCard();
+      expect(await within(card).findByText('Connected')).toBeVisible();
+
+      const approvals = within(card).getByRole('switch', {
+        name: 'Human tasks',
+      });
+      expect(approvals).not.toBeChecked();
+      await userEvent.click(approvals);
+      expect(put).toHaveBeenCalledWith('/license/remote-access', {
+        params: { query: { remoteNode: 'local' } },
+        body: { approvals: true },
+      });
+      await waitFor(() => expect(approvals).toBeChecked());
+    });
+
+    it('shows how to connect an AI app through the console', async () => {
+      serveRemoteAccess(
+        { ...remoteOff, level: LicenseRemoteAccessLevel.viewer },
+        {
+          license: {
+            ...online,
+            consoleUrl: 'https://console.example.com/servers?server=srv-123',
+          },
+        }
+      );
+      const card = await findRemoteAccessCard();
+      expect(
+        await within(card).findByText('https://console.example.com/mcp')
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('button', { name: 'Copy MCP URL' })
+      ).toBeVisible();
+      expect(card).toHaveTextContent(
+        'In Claude, open Customize, then Connectors.'
+      );
+      expect(
+        within(card).getByRole('link', { name: 'chatgpt.com/plugins' })
+      ).toHaveAttribute('href', 'https://chatgpt.com/plugins');
+      expect(
+        within(card).getByText(
+          'claude mcp add --transport http --scope user dagu https://console.example.com/mcp'
+        )
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('button', { name: 'Copy command' })
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', {
+          name: 'Other clients and connections in Dagu Cloud',
+        })
+      ).toHaveAttribute('href', 'https://console.example.com/mcp-access');
+    });
+
+    // The last call that reached the server shows that a client connected.
+    it('names the last call from Dagu Cloud', async () => {
+      serveRemoteAccess({
+        ...remoteOff,
+        level: LicenseRemoteAccessLevel.operator,
+        connected: true,
+        lastCall: {
+          at: new Date(Date.now() - 2 * 60_000).toISOString(),
+          client: 'Claude',
+          user: 'ana@example.com',
+        },
+      });
+      const card = await findRemoteAccessCard();
+      const lastCall = (await within(card).findByText('Last call'))
+        .nextElementSibling as HTMLElement;
+      expect(lastCall).toHaveTextContent('Claude ·');
+      expect(lastCall).toHaveTextContent('ana@example.com ·');
+      expect(lastCall).toHaveTextContent('2 minutes ago');
+    });
+
+    it('says when no call reached the server yet', async () => {
+      serveRemoteAccess({
+        ...remoteOff,
+        level: LicenseRemoteAccessLevel.operator,
+        connected: true,
+      });
+      const card = await findRemoteAccessCard();
+      expect(await within(card).findByText('No calls yet')).toBeVisible();
+    });
+
+    // MCP clients stop working when the trial ends, so the date shows with
+    // a way to keep them.
+    it('says until when the trial includes remote access', async () => {
+      const expiry = '2099-11-25T12:00:00Z';
+      serveRemoteAccess(
+        { ...remoteOff, level: LicenseRemoteAccessLevel.developer },
+        {
+          license: {
+            ...online,
+            plan: 'trial',
+            expiry,
+          },
+        }
+      );
+      const card = await findRemoteAccessCard();
+      expect(
+        await within(card).findByText(
+          // The date shows in the viewer's timezone.
+          `Included in your trial until ${dayjs(expiry).format('YYYY-MM-DD')}. Choose a plan to keep MCP clients working.`,
+          { exact: false }
+        )
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', { name: 'View plans' })
+      ).toHaveAttribute('href', expect.stringContaining('dagu.sh/pricing'));
+    });
+
+    it('offers remote access as part of a trial', async () => {
+      serveRemoteAccess(remoteOff, { license: { ...online, plan: 'trial' } });
+      const card = await findRemoteAccessCard();
+      expect(
+        await within(card).findByText(
+          'Use this server from Claude, ChatGPT, and other MCP clients'
+        )
+      ).toBeVisible();
+      expect(card).toHaveTextContent('Included in your trial.');
+      expect(
+        within(card).getByRole('button', { name: 'Turn on' })
+      ).toBeVisible();
+    });
+
+    // Dagu Cloud refuses calls under the free plan, so the trial comes
+    // first, and the plan is read again on coming back from it.
+    it('offers the trial first on the free plan', async () => {
+      const { post } = serveRemoteAccess(remoteOff, {
+        license: {
+          ...freeOnline,
+          consoleUrl: 'https://console.dagu.sh/servers',
+        },
+      });
+      const card = await findRemoteAccessCard();
+      const trial = await within(card).findByRole('link', {
+        name: 'Start free trial',
+      });
+      expect(trial).toHaveAttribute('href', 'https://console.dagu.sh/servers');
+      expect(card).toHaveTextContent('Needs a paid plan or a trial.');
+      expect(
+        within(card).getByRole('button', { name: 'Turn on' })
+      ).toBeVisible();
+
+      await userEvent.click(trial);
+      window.dispatchEvent(new Event('focus'));
+      expect(post).toHaveBeenCalledWith('/license/refresh', {
+        params: { query: { remoteNode: 'local' } },
+      });
+    });
+
+    it('warns that Dagu Cloud refuses calls on the free plan', async () => {
+      serveRemoteAccess(
+        { ...remoteOff, level: LicenseRemoteAccessLevel.viewer },
+        { license: freeOnline }
+      );
+      const card = await findRemoteAccessCard();
+      expect(
+        await within(card).findByText('MCP calls need a paid plan or a trial')
+      ).toBeVisible();
+      expect(
+        within(card).getByRole('link', { name: 'Start free trial' })
+      ).toBeVisible();
+    });
+
+    it('says why Dagu Cloud refused the connection', async () => {
+      serveRemoteAccess({
+        ...remoteOff,
+        level: LicenseRemoteAccessLevel.viewer,
+        error: 'Access from Dagu Cloud needs a plan or a trial.',
+      });
+      const card = await findRemoteAccessCard();
+      expect(
+        await within(card).findByText(
+          'Access from Dagu Cloud needs a plan or a trial.'
+        )
+      ).toBeVisible();
+    });
+
+    it('lists the calls agents made lately', async () => {
+      serveRemoteAccess(
+        { ...remoteOff, level: LicenseRemoteAccessLevel.operator },
+        {
+          entries: [
+            {
+              id: '2',
+              timestamp: new Date().toISOString(),
+              category: 'mcp',
+              action: 'mcp.tool_call.denied',
+              mcpTool: 'dagu_change',
+              username: 'ana@example.com',
+              details: '{"mcp_action":"upsert_dag","resource_id":"etl"}',
+            },
+            {
+              id: '1',
+              timestamp: new Date().toISOString(),
+              category: 'mcp',
+              action: 'mcp.tool_call.started',
+              mcpTool: 'dagu_execute',
+              username: 'ana@example.com',
+            },
+          ] as never,
+        }
+      );
+      const card = await findRemoteAccessCard();
+      const activity = await within(card).findByText(
+        'dagu_change upsert_dag etl'
+      );
+      expect(activity.closest('li')).toHaveTextContent('Denied');
+      expect(within(card).getAllByRole('listitem')).toHaveLength(1);
+    });
+
+    it('leaves configured settings read-only', async () => {
+      serveRemoteAccess({
+        ...remoteOff,
+        level: LicenseRemoteAccessLevel.viewer,
+        levelConfigured: true,
+        approvalsConfigured: true,
+        connected: true,
+      });
+      const card = await findRemoteAccessCard();
+      await within(card).findByText('Viewer: read DAGs, runs, and logs');
+      expect(within(card).queryByRole('button', { name: 'Change' })).toBeNull();
+      expect(within(card).queryByRole('switch')).toBeNull();
+      expect(card).toHaveTextContent(
+        'cloud.remote_access and cloud.remote_approvals in the server configuration set these.'
+      );
+    });
+
+    it('scrolls to remote access from a link to #remote-access', async () => {
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+      serveRemoteAccess(remoteOff, { path: '/license#remote-access' });
+
+      const card = await findRemoteAccessCard();
+      expect(scroll.mock.contexts).toContain(card);
+      scroll.mockRestore();
     });
   });
 
@@ -1322,10 +2023,16 @@ describe('LicensePage', () => {
     const pending = new Promise<{ data: LicenseStatus }>((done) => {
       resolve = done;
     });
-    const get = vi
-      .fn()
-      .mockResolvedValueOnce({ data: community })
-      .mockReturnValue(pending);
+    // The first status read answers at once; the one after activating
+    // waits. Other reads never answer.
+    const get = vi.fn((path: string) => {
+      if (path !== '/license/status') return new Promise(() => {});
+      return statusReads() === 1
+        ? Promise.resolve({ data: community })
+        : pending;
+    });
+    const statusReads = () =>
+      get.mock.calls.filter(([path]) => path === '/license/status').length;
     useClientMock.mockReturnValue({
       POST: vi.fn().mockResolvedValue({
         data: { plan: 'team', features: status.features },
@@ -1333,10 +2040,10 @@ describe('LicensePage', () => {
       GET: get,
     } as never);
     renderPage(community);
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(statusReads()).toBe(1));
     await userEvent.type(await openKeyForm('Use a license key'), 'key');
     await userEvent.click(screen.getByRole('button', { name: 'Activate' }));
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(statusReads()).toBe(2));
     expect(screen.getByText('Community', { exact: true })).toBeVisible();
     await act(async () => {
       resolve({ data: status });
@@ -1361,7 +2068,7 @@ describe('LicensePage', () => {
         .map((title) => title.closest<HTMLElement>('[role]')!);
     }
 
-    it('offers a community server a connection and a trial', () => {
+    it('offers a community server one way to connect, with the trial', () => {
       renderPage({
         valid: false,
         community: true,
@@ -1371,12 +2078,17 @@ describe('LicensePage', () => {
         source: '',
       });
 
+      expect(screen.getAllByRole('button', { name: /^Connect / })).toHaveLength(
+        1
+      );
       expect(
-        screen.getAllByRole('button', { name: 'Connect to Dagu Console' })
-      ).toHaveLength(1);
+        screen.getByRole('checkbox', {
+          name: 'Start free trial',
+        })
+      ).toBeChecked();
       expect(
-        screen.getByRole('link', { name: 'Start free trial' })
-      ).toHaveAttribute('href', expect.stringContaining('content=plan-page'));
+        screen.queryByRole('link', { name: 'Start free trial' })
+      ).not.toBeInTheDocument();
       expect(
         screen.queryByRole('link', { name: 'Manage in Dagu Console' })
       ).not.toBeInTheDocument();
@@ -1404,7 +2116,7 @@ describe('LicensePage', () => {
         'https://console.dagu.sh/servers?server=srv-123'
       );
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
       expect(callouts()).toHaveLength(0);
       expect(row('Status')).toHaveTextContent('Active');
@@ -1423,15 +2135,14 @@ describe('LicensePage', () => {
         'href',
         'https://console.dagu.sh/servers?server=srv-123'
       );
-      expect(screen.getByRole('link', { name: 'View plans' })).toHaveAttribute(
+      expect(
+        screen.getByRole('link', { name: 'Start free trial' })
+      ).toHaveAttribute(
         'href',
-        expect.stringContaining('dagu.sh/pricing')
+        'https://console.dagu.sh/servers?server=srv-123'
       );
       expect(
-        screen.queryByRole('button', { name: 'Connect to Dagu Console' })
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByRole('region', { name: 'Monitor this server for free' })
+        screen.queryByRole('region', { name: 'Connect to Dagu Cloud' })
       ).not.toBeInTheDocument();
       expect(row('Plan')).toHaveTextContent('Free plan');
       expect(row('Status')).toHaveTextContent('Monitoring only');
@@ -1651,5 +2362,54 @@ describe('LicensePage', () => {
 
       expect(screen.getByLabelText('License key')).toHaveFocus();
     });
+  });
+
+  // The monitoring offers link to #monitoring.
+  it('scrolls to free monitoring from a link to #monitoring', () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+
+    renderPage(
+      { valid: false, community: true, plan: '', features: [] },
+      { path: '/license#monitoring' }
+    );
+
+    expect(scroll.mock.contexts).toContain(
+      screen.getByRole('region', { name: 'Connect to Dagu Cloud' })
+    );
+    scroll.mockRestore();
+  });
+
+  // Other sections share the Settings page, so going back through history
+  // to #monitoring returns to an entry this page already scrolled for.
+  it('scrolls to #monitoring again when history returns to it', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    function History() {
+      const navigate = useNavigate();
+      return (
+        <>
+          <Link to="/settings#remote-nodes">Remote nodes</Link>
+          <button type="button" onClick={() => navigate(-1)}>
+            Back
+          </button>
+        </>
+      );
+    }
+    renderPage(
+      { valid: false, community: true, plan: '', features: [] },
+      { path: '/settings#monitoring', children: <History /> }
+    );
+    const offerScrolls = () =>
+      scroll.mock.contexts.filter(
+        (element) =>
+          element ===
+          screen.getByRole('region', { name: 'Connect to Dagu Cloud' })
+      ).length;
+    expect(offerScrolls()).toBe(1);
+
+    await userEvent.click(screen.getByRole('link', { name: 'Remote nodes' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+
+    expect(offerScrolls()).toBe(2);
+    scroll.mockRestore();
   });
 });

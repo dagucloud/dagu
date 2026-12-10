@@ -342,7 +342,7 @@ func TestUserPatchPreservesUnspecifiedAuthorization(t *testing.T) {
 	u.TrustedProxyUser = "patch-identity"
 	require.NoError(t, s.Create(ctx, u))
 
-	_, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}})
+	_, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, nil)
 	require.NoError(t, err)
 	username := "proxy-renamed"
 	patched, err := s.Patch(ctx, u.ID, auth.UserPatch{Username: &username})
@@ -354,6 +354,60 @@ func TestUserPatchPreservesUnspecifiedAuthorization(t *testing.T) {
 	assert.Equal(t, "edge-a", patched.TrustedProxySource)
 	assert.Equal(t, "patch-identity", patched.TrustedProxyUser)
 	assert.Equal(t, u.PasswordHash, patched.PasswordHash)
+}
+
+// Project grants stay when other authorization fields change.
+func TestUserKeepsProjectGrants(t *testing.T) {
+	ctx := context.Background()
+	s := newUserStore(t)
+	u := newUser("granted")
+	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
+	u.ProjectGrants = grants
+	require.NoError(t, s.Create(ctx, u))
+
+	role := auth.RoleOperator
+	_, err := s.Patch(ctx, u.ID, auth.UserPatch{Role: &role})
+	require.NoError(t, err)
+	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, grants, result.User.ProjectGrants)
+
+	got, err := s.GetByID(ctx, u.ID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleViewer, got.Role)
+	assert.Equal(t, grants, got.ProjectGrants)
+}
+
+func TestUserSyncAuthorizationSetsProjectGrants(t *testing.T) {
+	ctx := context.Background()
+	s := newUserStore(t)
+	u := newUser("mapped")
+	u.Role = auth.RoleViewer
+	before := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
+	u.ProjectGrants = before
+	require.NoError(t, s.Create(ctx, u))
+
+	mapped := []auth.ProjectGrant{
+		{ProjectID: "project-b", Role: auth.RoleViewer},
+		{ProjectID: "project-a", Role: auth.RoleOperator},
+	}
+	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &mapped)
+	require.NoError(t, err)
+	assert.True(t, result.Changed)
+	assert.Equal(t, before, result.PreviousProjectGrants)
+	assert.Equal(t, mapped, result.User.ProjectGrants)
+
+	reordered := []auth.ProjectGrant{mapped[1], mapped[0]}
+	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &reordered)
+	require.NoError(t, err)
+	assert.False(t, result.Changed, "grants in another order are the same grants")
+
+	result, err = s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, &[]auth.ProjectGrant{})
+	require.NoError(t, err)
+	assert.True(t, result.Changed)
+	got, err := s.GetByID(ctx, u.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.ProjectGrants)
 }
 
 func TestUserSyncAuthorizationPreservesAdministrativeFields(t *testing.T) {
@@ -370,7 +424,7 @@ func TestUserSyncAuthorizationPreservesAdministrativeFields(t *testing.T) {
 	require.NoError(t, s.Update(ctx, u))
 	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleOperator, &auth.WorkspaceAccess{
 		Grants: []auth.WorkspaceGrant{{Workspace: "payments", Role: auth.RoleDeveloper}},
-	})
+	}, nil)
 	require.NoError(t, err)
 	assert.True(t, result.Changed)
 	assert.Equal(t, auth.RoleViewer, result.PreviousRole)
@@ -395,7 +449,7 @@ func TestUserSyncAuthorizationPreservesWorkspaceAccessWhenUnmanaged(t *testing.T
 	}
 	require.NoError(t, s.Create(ctx, u))
 
-	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil)
+	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, nil, nil)
 	require.NoError(t, err)
 	assert.False(t, result.Changed)
 	updated := result.User
@@ -411,7 +465,7 @@ func TestUserSyncAuthorizationRejectsDisabledUser(t *testing.T) {
 	u.IsDisabled = true
 	require.NoError(t, s.Create(ctx, u))
 
-	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, auth.AllWorkspaceAccess())
+	result, err := s.SyncAuthorization(ctx, u.ID, auth.RoleViewer, auth.AllWorkspaceAccess(), nil)
 	assert.Nil(t, result.User)
 	assert.ErrorIs(t, err, auth.ErrUserDisabled)
 
@@ -561,10 +615,130 @@ func TestUserIndexRebuildRejectsDuplicateTrustedProxyIdentity(t *testing.T) {
 	assert.ErrorIs(t, err, auth.ErrTrustedProxyIdentityAlreadyExists)
 }
 
+// Removing either of two records that share a username must keep the other
+// one reachable by that username. Login starts on id-b, the later record.
+func TestUserDuplicateCleanupKeepsLogin(t *testing.T) {
+	deleteUser := func(id string) func(t *testing.T, s *store.UserStore) {
+		return func(t *testing.T, s *store.UserStore) {
+			require.NoError(t, s.Delete(context.Background(), id))
+		}
+	}
+	renameUser := func(id string) func(t *testing.T, s *store.UserStore) {
+		return func(t *testing.T, s *store.UserStore) {
+			username := "admin-old"
+			_, err := s.Patch(context.Background(), id, auth.UserPatch{Username: &username})
+			require.NoError(t, err)
+		}
+	}
+	tests := []struct {
+		name   string
+		remove func(t *testing.T, s *store.UserStore)
+		want   string
+	}{
+		{"DeleteOther", deleteUser("id-a"), "id-b"},
+		{"RenameOther", renameUser("id-a"), "id-b"},
+		{"DeleteLogin", deleteUser("id-b"), "id-a"},
+		{"RenameLogin", renameUser("id-b"), "id-a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			col := testutil.NewMemoryBackend().Collection("users")
+			putDuplicateAdmins(t, col)
+
+			s, err := store.NewUserStore(col)
+			require.NoError(t, err)
+			tt.remove(t, s)
+
+			got, err := s.GetByUsername(ctx, "admin")
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.ID)
+		})
+	}
+}
+
+// A delete that cannot find the remaining duplicate must fail before writing,
+// so the record and its login stay in place.
+func TestUserDuplicateDeleteFailsBeforeWrite(t *testing.T) {
+	ctx := context.Background()
+	col := &failingUserCollection{Collection: testutil.NewMemoryBackend().Collection("users")}
+	putDuplicateAdmins(t, col)
+	s, err := store.NewUserStore(col)
+	require.NoError(t, err)
+
+	col.listErr = errors.New("list failed")
+	assert.Error(t, s.Delete(ctx, "id-b"))
+	col.listErr = nil
+
+	got, err := s.GetByUsername(ctx, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, "id-b", got.ID)
+}
+
+// Two stores on one collection stand in for two server processes sharing a
+// users directory; each builds its index before the other writes.
+func TestUserCreateSeesOtherStore(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("users")
+	s1, err := store.NewUserStore(col)
+	require.NoError(t, err)
+	s2, err := store.NewUserStore(col)
+	require.NoError(t, err)
+
+	require.NoError(t, s1.Create(ctx, newUser("alice")))
+
+	dup := newUser("alice")
+	dup.ID = "id-alice-2"
+	assert.ErrorIs(t, s2.Create(ctx, dup), auth.ErrUserAlreadyExists)
+}
+
+func TestUserCountSeesOtherStore(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("users")
+	s1, err := store.NewUserStore(col)
+	require.NoError(t, err)
+	s2, err := store.NewUserStore(col)
+	require.NoError(t, err)
+
+	require.NoError(t, s1.Create(ctx, newUser("admin")))
+
+	n, err := s2.Count(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	got, err := s2.GetByUsername(ctx, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, "id-admin", got.ID)
+}
+
+// putDuplicateAdmins stores two "admin" records; login uses id-b, the later one.
+func putDuplicateAdmins(t *testing.T, col persis.Collection) {
+	t.Helper()
+	older := newUser("admin")
+	older.ID = "id-a"
+	older.CreatedAt = time.Now().UTC().Add(-2 * time.Hour)
+	putUserRecord(t, col, older)
+	newer := newUser("admin")
+	newer.ID = "id-b"
+	newer.CreatedAt = time.Now().UTC().Add(-time.Hour)
+	putUserRecord(t, col, newer)
+}
+
+// putUserRecord writes u straight to col, bypassing the store's uniqueness
+// checks, to reproduce records left by another process.
+func putUserRecord(t *testing.T, col persis.Collection, u *auth.User) {
+	t.Helper()
+	data, err := persis.Encode(u.ToStorage())
+	require.NoError(t, err)
+	require.NoError(t, col.Put(context.Background(), &persis.Record{
+		ID: u.ID, Data: data, CreatedAt: u.CreatedAt, UpdatedAt: u.CreatedAt,
+	}))
+}
+
 type failingUserCollection struct {
 	persis.Collection
 	putErr    error
 	deleteErr error
+	listErr   error
 }
 
 func (c *failingUserCollection) Put(ctx context.Context, record *persis.Record) error {
@@ -579,6 +753,13 @@ func (c *failingUserCollection) Delete(ctx context.Context, id string) error {
 		return c.deleteErr
 	}
 	return c.Collection.Delete(ctx, id)
+}
+
+func (c *failingUserCollection) List(ctx context.Context, q persis.ListQuery) (*persis.Page, error) {
+	if c.listErr != nil {
+		return nil, c.listErr
+	}
+	return c.Collection.List(ctx, q)
 }
 
 func TestUserTrustedProxyIndexChangesOnlyAfterPersistence(t *testing.T) {

@@ -10,18 +10,43 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 var errNodeExecutionAborted = errors.New("node execution aborted before start")
+
+// liveModelUsageInterval is how often, at most, a step that reports no
+// progress of its own has its model usage written while it runs. Tests
+// shorten it.
+var liveModelUsageInterval = 5 * time.Second
+
+// ExecutorOverride supplies executors that run in place of step actions.
+type ExecutorOverride interface {
+	// Executor returns the executor that runs in place of the step's action
+	// for one execution, or false when the step runs its own action. It
+	// answers the same way for every execution of a step, since a step's
+	// state, such as its child runs, assumes one kind of action. The
+	// step's fields are resolved as they are for its own action. On a step
+	// that starts child runs, such as dag.run, parallel, or a step with
+	// nodes, the executor replaces every child run, so none starts or is
+	// recorded.
+	Executor(ctx context.Context, step ir.Step) (executor.Executor, bool)
+}
 
 // StepExecutor owns a single step execution attempt.
 //
 // The scheduler-facing Runner decides when a node should run. StepExecutor owns
 // the executor-specific protocol for setting up one run, passing executor
 // context, collecting executor side channels, and capturing outputs.
-type StepExecutor struct{}
+type StepExecutor struct {
+	// override supplies executors in place of step actions. Nil builds each
+	// step's own.
+	override ExecutorOverride
+}
 
 // NewStepExecutor creates a StepExecutor.
 func NewStepExecutor() *StepExecutor {
@@ -44,17 +69,60 @@ func (e *StepExecutor) ExecuteWithProgress(ctx context.Context, node *Node, onSe
 	return e.execute(ctx, node, setup, onProgress)
 }
 
-func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) error {
+func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func(), onProgress func()) (retErr error) {
+	// Every return hands the runner, its logs, and the CLI the error with
+	// the step's connection tokens masked, as the step records it.
+	defer func() { retErr = node.outputs.maskError(retErr) }()
 	attemptStarted := time.Now()
 	node.SetStatusDetails(nil)
+	node.SetConnectionCause(nil)
 	ctx, cancel, stepTimeout := node.setupContextWithTimeout(ctx)
 	defer cancel()
+
+	// Every model call the step makes adds to its meter, which goes on from
+	// what the step's earlier attempts used. The executor is created with
+	// this context, since some keep the context they are made with.
+	meter := modelusage.NewMeter(node.ModelUsage())
+	ctx = modelusage.WithMeter(ctx, meter)
+	defer func() { node.SetModelUsage(meter.Snapshot()) }()
+	ctx, connectionRecord := watchConnection(ctx, node.Step())
+	defer func() { node.SetConnection(connectionRecord()) }()
 
 	if err := preRunAbortErr(ctx, node); err != nil {
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
 	}
 
-	ctx, cmd, err := node.setupExecutor(ctx)
+	leaveGate, err := enterStepGate(ctx, node)
+	if err != nil {
+		if ctx.Err() != nil {
+			// A timeout or a stop ends the wait as it ends an attempt that
+			// has not started.
+			return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
+		}
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
+	}
+	defer leaveGate()
+	if guardedStepFiles(ctx) && !node.Step().IsUntrusted() {
+		ctx = untrusted.WithGitSafetyContext(ctx)
+		var removeHome func()
+		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
+			node.SetError(err)
+			node.SetExitCode(1)
+			return err
+		}
+		defer removeHome()
+	}
+
+	ctx, untrustedStep, err := beginUntrustedStep(ctx, node)
+	if err != nil {
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
+	}
+	// Registered before End, so that End copies the output of an untrusted
+	// step into the file before the file is removed.
 	defer func() {
 		if cleanupErr := node.cleanupStepOutputFile(); cleanupErr != nil {
 			logger.Warn(ctx, "Failed to remove step output file",
@@ -62,8 +130,31 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(cleanupErr))
 		}
 	}()
+	untrustedEnded := false
+	if untrustedStep != nil {
+		// End runs once; this call covers an early return and a panic.
+		defer func() {
+			if untrustedEnded {
+				return
+			}
+			if endErr := untrustedStep.End(ctx); endErr != nil {
+				retErr = errors.Join(retErr, endErr)
+				node.SetError(retErr)
+			}
+		}()
+	}
+
+	ctx, cmd, err := node.setupExecutor(ctx, e.override)
+	if errors.Is(err, errStepNotListed) {
+		node.SetStatus(ir.NodeSkipped)
+		node.SetSkippedByNodeList(true)
+		GetDAGContext(ctx).NodeList.MarkSkipped()
+		logger.Info(ctx, "Step skipped: the run's node list names none of its nodes", tag.Step(node.Name()))
+		return nil
+	}
 	if err != nil {
-		err = wrapStepSetupError(err)
+		// Setup can fail on starred text, which the masked read explains.
+		err = preferMaskedRead(ctx, node, wrapStepSetupError(err))
 		node.SetError(err)
 		return err
 	}
@@ -75,6 +166,11 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 				tag.Error(closeErr))
 		}
 	}()
+	if err := maskedReadError(ctx, node); err != nil {
+		node.SetError(err)
+		return err
+	}
+	cmnvalue.RejectMaskedReads(ctx)
 
 	// Notify after executor setup so SubRuns (set for subDAG steps) are
 	// persisted to storage before the executor starts running.
@@ -92,10 +188,25 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	if progressAware, ok := cmd.(executor.ProgressCallbackAware); ok {
 		progressAware.SetProgressCallback(func() {
 			e.captureLiveExecutorSideChannels(cmd, node)
+			node.SetModelUsage(meter.Snapshot())
 			if onProgress != nil {
 				onProgress()
 			}
 		})
+	} else if onProgress != nil {
+		// An executor that reports no progress of its own, such as a chat
+		// step, has its model usage reported while it runs.
+		flusher := meter.StartFlusher(liveModelUsageInterval, func(usage *ir.StepModelUsage) {
+			node.SetModelUsage(usage)
+			onProgress()
+		})
+		defer flusher.Stop()
+	}
+
+	if err := checkUntrustedExecutor(ctx, node, cmd); err != nil {
+		node.SetError(err)
+		node.SetExitCode(1)
+		return err
 	}
 
 	flusher := node.startOutputFlusher()
@@ -104,18 +215,55 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	}()
 
 	exitCode, err := node.runCommand(ctx, cmd, stepTimeout)
+	if untrustedStep != nil {
+		// The end of an untrusted step comes before Dagu reads its outputs.
+		untrustedEnded = true
+		if endErr := untrustedStep.End(ctx); endErr != nil {
+			err = errors.Join(err, endErr)
+			if exitCode == 0 {
+				exitCode = 1
+			}
+		}
+	}
 	node.SetError(err)
 	node.SetExitCode(exitCode)
 
-	declaredOutputsValue, hasDeclaredOutputs, captureErr := e.captureExecutorSideChannels(ctx, cmd, node)
-	if captureErr != nil {
-		if err == nil {
-			node.SetError(captureErr)
+	e.captureExecutorSideChannels(cmd, node)
+	if outputErr := captureStepOutputs(ctx, cmd, node, err == nil); outputErr != nil {
+		// The attempt fails, so it publishes nothing, including the outputs
+		// its action published before it failed.
+		node.clearOutputsValue()
+		node.clearStepOutputsValue()
+		if errors.Is(err, untrusted.ErrRunAborted) {
+			// The run still stops.
+			return errors.Join(err, outputErr)
 		}
-		return captureErr
+		return outputErr
 	}
 
-	if err == nil {
+	statusErr := node.determineNodeStatus(cmd)
+	if execErr := node.Error(); execErr != nil {
+		return execErr
+	}
+	return statusErr
+}
+
+// captureStepOutputs publishes the step's named outputs once its executor has
+// returned, and returns the error that fails the attempt while doing so.
+// executorSucceeded reports that the executor returned no error.
+func captureStepOutputs(ctx context.Context, cmd executor.Executor, node *Node, executorSucceeded bool) error {
+	declaredOutputsValue, hasDeclaredOutputs, err := captureExecutorOutputs(ctx, cmd, node)
+	if err != nil {
+		if executorSucceeded {
+			node.SetError(err)
+		}
+		return err
+	}
+
+	// An executor that publishes every named output of its step replaces the
+	// output file and the step's output fields as their source.
+	publisher, publishesOutputs := cmd.(executor.NamedOutputsPublisher)
+	if executorSucceeded && !publishesOutputs {
 		if err := node.captureDeclaredStepOutputs(ctx); err != nil {
 			node.SetError(err)
 			return err
@@ -125,15 +273,21 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		}
 	}
 
-	if err := node.captureOutput(ctx); err != nil {
+	// An output field is resolved after the run and can read a masked value.
+	if publishesOutputs {
+		err = node.capturePublishedOutputs(ctx, publisher.NamedOutputs())
+	} else {
+		err = node.captureOutput(ctx)
+	}
+	if err != nil {
+		return preferMaskedRead(ctx, node, err)
+	}
+	// An executor can resolve a field while it runs.
+	if err := maskedReadError(ctx, node); err != nil {
+		node.SetError(err)
 		return err
 	}
-
-	statusErr := node.determineNodeStatus(cmd)
-	if execErr := node.Error(); execErr != nil {
-		return execErr
-	}
-	return statusErr
+	return nil
 }
 
 func preRunAbortErr(ctx context.Context, node *Node) error {
@@ -179,9 +333,27 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 	if agentHandler, ok := cmd.(executor.AgentSessionHandler); ok {
 		agentHandler.SetAgentSession(node.GetAgentSession())
 	}
+	if aware, ok := cmd.(executor.SecretMaskerAware); ok {
+		aware.SetSecretMasker(node.outputs.addSecrets)
+	}
+	if aware, ok := cmd.(executor.StdoutLogAware); ok {
+		aware.SetStdoutLog(node.GetStdout())
+	}
 
+	aware, readsCheck := cmd.(executor.RepeatCheckAware)
+	node.readsRepeatCheck.Store(readsCheck)
+	if readsCheck {
+		if check, ok := node.repeatCheckResult(); ok {
+			aware.SetRepeatCheck(check)
+		}
+	}
+
+	// Executors turn feedback into the request they send, in place of or on top
+	// of the step's own prompt. Only a step that ran has work for it to revise; a
+	// step first running after a push-back keeps its prompt, and can still read
+	// the feedback from its environment.
 	state := node.State()
-	if state.ApprovalIteration <= 0 {
+	if state.ApprovalIteration <= 0 || state.PushBackPreviousStdout == "" {
 		return
 	}
 
@@ -202,11 +374,7 @@ func (e *StepExecutor) captureLiveExecutorSideChannels(cmd executor.Executor, no
 	}
 }
 
-func (e *StepExecutor) captureExecutorSideChannels(
-	ctx context.Context,
-	cmd executor.Executor,
-	node *Node,
-) (string, bool, error) {
+func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *Node) {
 	if statusDetailsProvider, ok := cmd.(executor.StatusDetailsProvider); ok {
 		node.SetStatusDetails(statusDetailsProvider.GetStatusDetails())
 	}
@@ -232,11 +400,23 @@ func (e *StepExecutor) captureExecutorSideChannels(
 		node.SetSubRuns(runtimeSubRuns)
 	}
 
+	if causeProvider, ok := cmd.(executor.ConnectionCauseProvider); ok {
+		node.SetConnectionCause(causeProvider.ConnectionCause())
+	}
+
 	if toolDefProvider, ok := cmd.(executor.ToolDefinitionProvider); ok {
 		toolDefs := toolDefProvider.GetToolDefinitions()
 		node.SetToolDefinitions(toolDefs)
 	}
+	if skillProvider, ok := cmd.(executor.SkillDefinitionProvider); ok {
+		node.SetSkillDefinitions(skillProvider.GetSkillDefinitions())
+	}
+}
 
+// captureExecutorOutputs publishes the outputs the executor reports. It
+// returns their payload and whether the executor declares them as the step's
+// named outputs, which replace those of the output file.
+func captureExecutorOutputs(ctx context.Context, cmd executor.Executor, node *Node) (string, bool, error) {
 	// An executor publishes through either channel, never both: this branch
 	// returns before the OutputsProvider branch below can run.
 	if valueProvider, ok := cmd.(executor.OutputsValueProvider); ok {
@@ -266,8 +446,10 @@ func (e *StepExecutor) captureExecutorSideChannels(
 			hasDeclaredOutputs = declared.PublishesDeclaredOutputs()
 		}
 		// An executor that published nothing declares nothing, so the step
-		// output channels stay empty rather than holding a null payload.
-		if len(outputs) == 0 {
+		// output channels stay empty rather than holding a null payload. A
+		// failed attempt publishes nothing, even outputs a failed executor
+		// reports, such as those of a failed child run.
+		if len(outputs) == 0 || node.Error() != nil {
 			node.clearOutputsValue()
 			return "", false, nil
 		}

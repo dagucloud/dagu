@@ -3,7 +3,10 @@
 
 package ir
 
-import "fmt"
+import (
+	"encoding/json"
+	"fmt"
+)
 
 // LLMRole represents the role of a message sender in a session.
 type LLMRole string
@@ -78,6 +81,9 @@ type ThinkingConfig struct {
 type ModelEntry struct {
 	// Provider is the LLM provider for this model.
 	Provider string `json:"provider"`
+	// Connection is the model connection that serves this model. A chat
+	// step uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Name is the model name (e.g., gpt-4o, claude-sonnet-4-6).
 	Name string `json:"name"`
 	// Temperature overrides the shared temperature for this model.
@@ -90,6 +96,8 @@ type ModelEntry struct {
 	BaseURL string `json:"baseURL,omitempty"`
 	// APIKeyName overrides the API key environment variable for this model.
 	APIKeyName string `json:"apiKeyName,omitempty"`
+	// ProviderOrder overrides the shared providerOrder for this model.
+	ProviderOrder []string `json:"providerOrder,omitempty"`
 }
 
 // LLMConfig contains the configuration for LLM-based executors.
@@ -100,6 +108,9 @@ type LLMConfig struct {
 	// Model is the model to use (e.g., gpt-4o, claude-sonnet-4-6).
 	// Used for single model config (backward compatible).
 	Model string `json:"model,omitempty"`
+	// Connection is the model connection that serves Model. A chat step
+	// uses it in place of Provider, BaseURL, and APIKeyName.
+	Connection string `json:"connection,omitempty"`
 	// Models is an array of models for fallback support.
 	// First model is primary, rest are tried in order if primary fails.
 	// When set, Provider/Model fields are ignored.
@@ -117,6 +128,9 @@ type LLMConfig struct {
 	// APIKeyName is the name of the environment variable containing the API key.
 	// If not specified, the default environment variable for the provider is used.
 	APIKeyName string `json:"apiKeyName,omitempty"`
+	// ProviderOrder names the upstream providers OpenRouter tries first, in
+	// order. Only the openrouter provider accepts it.
+	ProviderOrder []string `json:"providerOrder,omitempty"`
 	// Stream enables or disables streaming output.
 	// Default is true.
 	Stream *bool `json:"stream,omitempty"`
@@ -124,10 +138,17 @@ type LLMConfig struct {
 	// Provider-specific: Anthropic uses budget_tokens, OpenAI uses reasoning.effort,
 	// Gemini uses thinkingLevel/thinkingBudget, OpenRouter normalizes across providers.
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
-	// Tools is a list of DAG names to use as callable tools.
-	// Tool names, descriptions, and parameters are auto-discovered from DAG definitions.
-	// Example: ["search-tool", "analyzer-tool"]
-	Tools []string `json:"tools,omitempty"`
+	// ToolEntries lists the tool entries in the order written.
+	ToolEntries []ToolEntry `json:"toolEntries,omitempty"`
+	// Skills lists the skills offered to the model, each with its body.
+	Skills []SkillEntry `json:"skills,omitempty"`
+	// MaxTools limits the number of tools of the effective catalog. Nil
+	// means the limit of the configuration of the process.
+	MaxTools *int `json:"maxTools,omitempty"`
+	// ToolResultMaxBytes limits one tool result sent to the model. Zero
+	// disables the limit. Nil means the limit of the configuration of the
+	// process.
+	ToolResultMaxBytes *int `json:"toolResultMaxBytes,omitempty"`
 	// MaxToolIterations limits the number of tool calling rounds.
 	// Default is 10 if not specified.
 	MaxToolIterations *int `json:"maxToolIterations,omitempty"`
@@ -142,7 +163,16 @@ type LLMConfig struct {
 	ObservationKeepRecent *int `json:"observationKeepRecent,omitempty"`
 	// WebSearch configures provider-native web search.
 	WebSearch *WebSearchConfig `json:"webSearch,omitempty"`
+	// Files names the files the model reads with the prompt.
+	Files []string `json:"files,omitempty"`
+	// MaxFileChars bounds the text of all the Files together, in
+	// characters. Default is DefaultMaxFileChars.
+	MaxFileChars *int `json:"maxFileChars,omitempty"`
 }
+
+// DefaultMaxFileChars bounds the text of a chat step's files when the step
+// sets no max_file_chars.
+const DefaultMaxFileChars = 1_000_000
 
 // PromptMessage represents an authored message used to initialize an LLM session.
 type PromptMessage struct {
@@ -182,9 +212,45 @@ func (c *LLMConfig) GetMaxToolIterations() int {
 	return *c.MaxToolIterations
 }
 
+// GetMaxFileChars returns how many characters of text the step's files may
+// hold together. Default is DefaultMaxFileChars.
+func (c *LLMConfig) GetMaxFileChars() int {
+	if c.MaxFileChars == nil {
+		return DefaultMaxFileChars
+	}
+	return *c.MaxFileChars
+}
+
+// UnmarshalJSON reads the tool DAGs of a dag.json written before tool
+// entries, a list of names in the field tools, as entries of the list form.
+func (c *LLMConfig) UnmarshalJSON(data []byte) error {
+	type alias LLMConfig
+	aux := struct {
+		*alias
+		DeprecatedTools []string `json:"tools,omitempty"`
+	}{
+		alias: (*alias)(c),
+	}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if len(c.ToolEntries) > 0 {
+		return nil
+	}
+	for _, name := range aux.DeprecatedTools {
+		c.ToolEntries = append(c.ToolEntries, ToolEntry{Kind: ToolEntryDAG, Name: name, DAG: name, NameFromDAG: true})
+	}
+	return nil
+}
+
 // HasTools returns true if tools are configured.
 func (c *LLMConfig) HasTools() bool {
-	return len(c.Tools) > 0
+	return len(c.ToolEntries) > 0
+}
+
+// HasSkills returns true if skills are configured.
+func (c *LLMConfig) HasSkills() bool {
+	return len(c.Skills) > 0
 }
 
 // GetModels returns the ordered list of models to try.
@@ -195,8 +261,9 @@ func (c *LLMConfig) GetModels() []ModelEntry {
 	}
 	// Backward compatibility: single model from Provider/Model fields
 	return []ModelEntry{{
-		Provider: c.Provider,
-		Name:     c.Model,
+		Provider:   c.Provider,
+		Name:       c.Model,
+		Connection: c.Connection,
 	}}
 }
 

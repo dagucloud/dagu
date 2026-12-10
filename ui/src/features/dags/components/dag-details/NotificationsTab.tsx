@@ -12,7 +12,7 @@ import {
   Save,
   Settings,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import { Button } from '@/components/ui/button';
@@ -23,7 +23,9 @@ import {
   NotificationEventType,
   NotificationProviderType,
 } from '../../../../api/v1/schema';
+import { useCanChangeNotificationChannels } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import {
   DAGLocalTargetsSection,
@@ -47,6 +49,7 @@ import {
   testEventForTarget,
 } from './notifications/notificationDrafts';
 import { useNotificationSettings } from './notifications/useNotificationSettings';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -54,6 +57,8 @@ import { I18nProps } from '@/i18n/I18nProps';
 type NotificationsTabProps = {
   fileName: string;
   workspaceName?: string;
+  /** Called with the unsaved-changes state when it changes, and once on mount. */
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 type DAGNotificationHeaderProps = {
@@ -85,21 +90,26 @@ function DAGNotificationHeader({
   onResetDAG,
   onSave,
 }: DAGNotificationHeaderProps) {
+  const canChangeChannels = useCanChangeNotificationChannels();
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+      <div className="flex flex-col gap-3 @3xl:flex-row @3xl:items-start @3xl:justify-between">
         <div className="min-w-0 max-w-2xl space-y-1">
           <h2 className="text-lg font-semibold text-foreground">
-            <I18nText text={"Workflow notifications"} />
+            <I18nText text={'Workflow notifications'} />
           </h2>
           <p className="text-sm text-muted-foreground">
-            <I18nText text={"This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations."} />
+            <I18nText
+              text={
+                'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.'
+              }
+            />
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 lg:justify-end">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 @3xl:shrink-0 @3xl:justify-end">
           <Button variant="outline" size="sm" onClick={onRefresh}>
             <RefreshCw className="h-4 w-4" />
-            <I18nText text={"Refresh"} />
+            <I18nText text={'Refresh'} />
           </Button>
           {!loadFailed && (
             <>
@@ -118,7 +128,7 @@ function DAGNotificationHeader({
                 ) : (
                   <FlaskConical className="h-4 w-4" />
                 )}
-                <I18nText text={"Send test"} />
+                <I18nText text={'Send test'} />
               </Button>
               {isDAGConfigured ? (
                 <>
@@ -133,7 +143,7 @@ function DAGNotificationHeader({
                     ) : (
                       <RotateCcw className="h-4 w-4" />
                     )}
-                    <I18nText text={"Reset to inherit"} />
+                    <I18nText text={'Reset to inherit'} />
                   </Button>
                   <Button
                     size="sm"
@@ -145,13 +155,13 @@ function DAGNotificationHeader({
                     ) : (
                       <Save className="h-4 w-4" />
                     )}
-                    <I18nText text={"Save changes"} />
+                    <I18nText text={'Save changes'} />
                   </Button>
                 </>
               ) : (
                 <Button size="sm" onClick={onConfigureDAG}>
                   <Settings className="h-4 w-4" />
-                  <I18nText text={"Configure workflow override"} />
+                  <I18nText text={'Configure workflow override'} />
                 </Button>
               )}
             </>
@@ -162,35 +172,44 @@ function DAGNotificationHeader({
       <div className="flex items-center gap-1 border-b border-border">
         <span className="inline-flex h-10 items-center gap-2 border-b-2 border-primary px-3 text-sm font-medium text-foreground">
           <Bell className="h-4 w-4 text-primary" />
-          <I18nText text={"This workflow"} />
+          <I18nText text={'This workflow'} />
         </span>
         <Link
           to="/notification-rules"
           className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
         >
           <RouteIcon className="h-4 w-4" />
-          <I18nText text={"Rules"} />
+          <I18nText text={'Rules'} />
         </Link>
-        <Link
-          to="/notification-channels"
-          className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
-        >
-          <Mail className="h-4 w-4" />
-          <I18nText text={"Channels"} />
-        </Link>
+        {canChangeChannels && (
+          <Link
+            to="/notification-channels"
+            className="inline-flex h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground"
+          >
+            <Mail className="h-4 w-4" />
+            <I18nText text={'Channels'} />
+          </Link>
+        )}
       </div>
     </div>
   );
 }
 
-function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
+function NotificationsTab({
+  fileName,
+  workspaceName,
+  onDirtyChange,
+}: NotificationsTabProps) {
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
-  const query = useMemo(
-    () => `?remoteNode=${encodeURIComponent(remoteNode)}`,
-    [remoteNode]
-  );
+  const canChangeChannels = useCanChangeNotificationChannels();
+  const project = useRequestProject();
+  const query = useMemo(() => {
+    const params = new URLSearchParams({ remoteNode });
+    if (project) params.set('project', project);
+    return `?${params.toString()}`;
+  }, [project, remoteNode]);
   const {
     draft,
     setDraft,
@@ -215,12 +234,21 @@ function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
   const [isSaving, setIsSaving] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(() => {
+    onDirtyChangeRef.current?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges]);
+  // While projects are on, the project's rules stand in for Global ones.
+  const projectLabel = useProjectLabel();
   const localizedRouteSourceLabel =
-    effectiveRouteSourceLabel === 'Global rules'
-      ? ts('Global rules')
-      : ts('{workspace} workspace rules', {
+    effectiveRouteSourceLabel !== 'Global rules'
+      ? ts('{workspace} workspace rules', {
           workspace: workspaceName ?? '',
-        });
+        })
+      : projectLabel
+        ? ts('{project} project rules', { project: projectLabel })
+        : ts('Global rules');
   const [testingTargetId, setTestingTargetId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [resetVisible, setResetVisible] = useState(false);
@@ -486,7 +514,7 @@ function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
 
   if (loadFailed) {
     return (
-      <div className="space-y-4">
+      <div className="@container space-y-4">
         {header}
         <Card>
           <CardContent className="py-4 text-sm text-destructive">
@@ -498,14 +526,14 @@ function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
   }
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       {header}
 
       {isLoading && (
         <Card>
           <CardContent className="flex items-center gap-2 py-3 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin" />
-            <I18nText text={"Refreshing notifications..."} />
+            <I18nText text={'Refreshing notifications...'} />
           </CardContent>
         </Card>
       )}
@@ -534,7 +562,9 @@ function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
           draft={draft}
           channels={channels}
           testingTargetId={testingTargetId}
-          manageChannelsHref="/notification-channels"
+          manageChannelsHref={
+            canChangeChannels ? '/notification-channels' : undefined
+          }
           onAdd={addSubscription}
           onUpdate={updateSubscription}
           onDelete={setDeleteSubscriptionIndex}
@@ -559,39 +589,53 @@ function NotificationsTab({ fileName, workspaceName }: NotificationsTabProps) {
         />
       )}
 
-      <I18nProps><ConfirmDialog
-        title="Reset workflow override"
-        buttonText="Reset"
-        visible={resetVisible}
-        dismissModal={() => setResetVisible(false)}
-        onSubmit={resetDAGSettings}
-      >
-        <I18nText text={"Remove this workflow override and inherit workspace or Global notification rules?"} />
-      </ConfirmDialog></I18nProps>
+      <I18nProps>
+        <ConfirmDialog
+          title="Reset workflow override"
+          buttonText="Reset"
+          visible={resetVisible}
+          dismissModal={() => setResetVisible(false)}
+          onSubmit={resetDAGSettings}
+        >
+          <I18nText
+            text={
+              projectLabel
+                ? 'Remove this workflow override and inherit the project notification rules?'
+                : 'Remove this workflow override and inherit workspace or Global notification rules?'
+            }
+          />
+        </ConfirmDialog>
+      </I18nProps>
 
-      <I18nProps><ConfirmDialog
-        title="Delete destination"
-        buttonText="Delete"
-        visible={deleteTargetIndex !== null}
-        dismissModal={() => setDeleteTargetIndex(null)}
-        onSubmit={removeTarget}
-      >
-        <I18nText text={"Delete"} />{' '}
-        {deleteTargetIndex !== null && draft.targets[deleteTargetIndex]
-          ? deliveryLabel(draft.targets[deleteTargetIndex])
-          : <I18nText text={"target"} />}
-        ?
-      </ConfirmDialog></I18nProps>
+      <I18nProps>
+        <ConfirmDialog
+          title="Delete destination"
+          buttonText="Delete"
+          visible={deleteTargetIndex !== null}
+          dismissModal={() => setDeleteTargetIndex(null)}
+          onSubmit={removeTarget}
+        >
+          <I18nText text={'Delete'} />{' '}
+          {deleteTargetIndex !== null && draft.targets[deleteTargetIndex] ? (
+            deliveryLabel(draft.targets[deleteTargetIndex])
+          ) : (
+            <I18nText text={'target'} />
+          )}
+          ?
+        </ConfirmDialog>
+      </I18nProps>
 
-      <I18nProps><ConfirmDialog
-        title="Delete subscription"
-        buttonText="Delete"
-        visible={deleteSubscriptionIndex !== null}
-        dismissModal={() => setDeleteSubscriptionIndex(null)}
-        onSubmit={removeSubscription}
-      >
-        <I18nText text={"Delete this subscription?"} />
-      </ConfirmDialog></I18nProps>
+      <I18nProps>
+        <ConfirmDialog
+          title="Delete subscription"
+          buttonText="Delete"
+          visible={deleteSubscriptionIndex !== null}
+          dismissModal={() => setDeleteSubscriptionIndex(null)}
+          onSubmit={removeSubscription}
+        >
+          <I18nText text={'Delete this subscription?'} />
+        </ConfirmDialog>
+      </I18nProps>
     </div>
   );
 }

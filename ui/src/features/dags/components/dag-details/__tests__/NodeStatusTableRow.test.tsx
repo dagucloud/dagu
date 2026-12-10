@@ -1,8 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -79,7 +85,7 @@ const stepLogPath = '/dag-runs/{name}/{dagRunId}/steps/{stepName}/log';
 
 const NOW = '2026-07-22T01:05:00Z';
 const FIVE_MINUTES_AGO = '2026-07-22T01:00:00Z';
-const ABSOLUTE_FORMAT = 'YYYY-MM-DD HH:mm:ss Z';
+const ABSOLUTE_FORMAT = 'YYYY-MM-DD HH:mm:ss';
 
 const timedNode = {
   step: { name: 'build' },
@@ -201,9 +207,31 @@ describe('NodeStatusTableRow', () => {
     for (const link of links) {
       expect(link).toHaveAttribute(
         'href',
-        '/dag-runs/producer/run-2?remoteNode=worker-a'
+        '/dags/producer?remoteNode=worker-a&run=run-2'
       );
     }
+  });
+
+  // A sub-run opens on the workflow page of its root run. The file of the
+  // root run names that page, as the DAG name can differ from it.
+  it('opens a sub-run on the file of its root run', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const node = {
+      ...timedNode,
+      step: { name: 'build', call: 'child' },
+      subRuns: [{ dagRunId: 'child-1' }],
+    } as components['schemas']['Node'];
+    renderRow(node, 'desktop', {
+      dagRun: { ...dagRun, sourceFileName: 'example-v2' },
+    });
+
+    fireEvent.click(screen.getByText(/View Sub DAG Run:/), { metaKey: true });
+
+    expect(open).toHaveBeenCalledWith(
+      '/dags/example-v2?remoteNode=local&run=run-1&dagRunName=example&subRun=child-1',
+      '_blank'
+    );
+    open.mockRestore();
   });
 
   it('shows log step messages in the status table without opening step logs', () => {
@@ -322,6 +350,41 @@ describe('NodeStatusTableRow', () => {
     }
   );
 
+  it.each(['desktop', 'mobile'] as const)(
+    'shows how often a step was retried in the %s view',
+    (view) => {
+      renderRow({ ...timedNode, retryCount: 2 }, view);
+
+      expect(screen.getByText('Retried 2×')).toBeVisible();
+    }
+  );
+
+  // `dagu start --name` stores the run under a name that no file has: the
+  // log link opens the file of the run and names the run in it.
+  it('links the log of a run started under another name to its file', () => {
+    renderRow({ ...timedNode, stdout: '/logs/build.out' }, 'desktop', {
+      name: 'nightly-eu',
+      dagRun: { ...dagRun, name: 'nightly-eu', sourceFileName: 'nightly' },
+    });
+
+    const href = screen
+      .getByTitle('View stdout log (Cmd/Ctrl+Click for new tab)')
+      .getAttribute('href');
+    const url = new URL(String(href), 'http://localhost');
+    expect(url.pathname).toBe('/dags/nightly/log');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      dagRunId: 'run-1',
+      dagRunName: 'nightly-eu',
+      step: 'build',
+    });
+  });
+
+  it('shows no retry count for a step that ran once', () => {
+    renderRow(timedNode, 'desktop');
+
+    expect(screen.queryByText(/Retried/)).not.toBeInTheDocument();
+  });
+
   it.each([
     [
       'Completed by:',
@@ -347,15 +410,15 @@ describe('NodeStatusTableRow', () => {
     'polls the expanded log of a %s step only while it runs',
     (_, status, interval) => {
       // Running status text animates and reads the reduced-motion preference.
-      Object.defineProperty(window, 'matchMedia', {
-        writable: true,
-        value: vi.fn().mockImplementation((query: string) => ({
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn().mockImplementation((query: string) => ({
           matches: false,
           media: query,
           addEventListener: vi.fn(),
           removeEventListener: vi.fn(),
-        })),
-      });
+        }))
+      );
       mockedUseQuery.mockClear();
       const node = {
         ...timedNode,
@@ -788,8 +851,9 @@ describe('NodeStatusTableRow', () => {
         }
       );
     });
-    expect(await screen.findByText('Step retry started')).toBeVisible();
-    expect(refresh).toHaveBeenCalled();
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    // A success shows no notification in the middle of the screen.
+    expect(screen.queryByText('Step retry started')).toBeNull();
   });
 
   it('retries the selected step and downstream steps when requested', async () => {
@@ -862,8 +926,9 @@ describe('NodeStatusTableRow', () => {
         }
       );
     });
-    expect(await screen.findByText('Step retry started')).toBeVisible();
-    expect(refresh).toHaveBeenCalled();
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    // A success shows no notification in the middle of the screen.
+    expect(screen.queryByText('Step retry started')).toBeNull();
   });
 
   it('sends bypassPreconditions when the checkbox is checked', async () => {
@@ -936,8 +1001,9 @@ describe('NodeStatusTableRow', () => {
         }
       );
     });
-    expect(await screen.findByText('Step retry started')).toBeVisible();
-    expect(refresh).toHaveBeenCalled();
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    // A success shows no notification in the middle of the screen.
+    expect(screen.queryByText('Step retry started')).toBeNull();
   });
 
   it('resets the bypass preconditions checkbox each time the dialog opens', async () => {
@@ -1069,6 +1135,9 @@ describe('NodeStatusTableRow', () => {
       expect(
         screen.getByRole('menuitem', { name: 'Retry step' })
       ).toHaveAttribute('data-disabled');
+      expect(
+        screen.getByText('Retry unavailable while the root DAG run is running.')
+      ).toBeVisible();
     }
   );
 

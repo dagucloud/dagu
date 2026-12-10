@@ -6,6 +6,7 @@ import { DaguInfoBlock } from '@/components/wiki-live/DaguInfoBlock';
 import { DaguRunBlock } from '@/components/wiki-live/DaguRunBlock';
 import { useWikiLive } from '@/components/wiki-live/context';
 import { MermaidBlock } from '@/components/ui/mermaid-block';
+import { downloadBlob } from '@/lib/download';
 import { cn } from '@/lib/utils';
 import { slugifyHeading } from '@/lib/text-utils';
 import { useWikiPageAttachmentUrl } from '@/hooks/useWikiPageAttachmentUrl';
@@ -186,28 +187,27 @@ type WikiPageAttachmentLinkProps = {
   children: ReactNode;
 };
 
-// Anchor for a non-image attachment: fetches the blob on demand and triggers
-// a browser download, since the attachment: scheme is not navigable.
+// Anchor for a non-image attachment: fetches the blob on demand and saves
+// it as a download, since the attachment: scheme is not navigable.
 function WikiPageAttachmentLink({
   name,
   linkContext,
   children,
 }: WikiPageAttachmentLinkProps) {
   const [requested, setRequested] = useState(false);
-  const { url, error } = useWikiPageAttachmentUrl(
+  const { blob, error } = useWikiPageAttachmentUrl(
     requested ? linkContext.wikiPagePath : null,
     linkContext.workspace,
     requested ? name : null
   );
 
   useEffect(() => {
-    if (!requested || !url) return;
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = name;
-    anchor.click();
+    if (!requested || !blob) return;
+    downloadBlob(blob, name).catch((err) => {
+      console.error('Attachment download failed:', err);
+    });
     setRequested(false);
-  }, [requested, url, name]);
+  }, [requested, blob, name]);
 
   return (
     <a

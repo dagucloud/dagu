@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SSEConnectionState } from '../SSEManager';
 import { endpointToTopic, SSEManager } from '../SSEManager';
 import { setAuthSession } from '../../lib/authSession';
+import { startDesktopSession } from '../../lib/desktopSession';
 
 class MockEventSource {
   static instances: MockEventSource[] = [];
@@ -73,6 +74,10 @@ describe('endpointToTopic', () => {
       ['/events/dags/example.yaml', 'dag:example.yaml'],
       ['/events/dags/example.yaml/dag-runs', 'daghistory:example.yaml'],
       [
+        '/events/dags/example.yaml/dag-runs?includeBackfill=true',
+        'daghistory:example.yaml?includeBackfill=true',
+      ],
+      [
         '/events/dag-runs?page=2&status=running',
         'dagruns:page=2&status=running',
       ],
@@ -81,6 +86,7 @@ describe('endpointToTopic', () => {
         '/events/dag-run-activity?workspace=ops&hours=24',
         'dagrunactivity:hours=24&workspace=ops',
       ],
+      ['/events/dag-run-changes', 'dagrunchanges:all'],
       [
         '/events/dag-runs/mydag/run-1/sub-dag-runs/sub-1',
         'subdagrun:mydag/run-1/sub-1',
@@ -95,6 +101,8 @@ describe('endpointToTopic', () => {
       ],
       ['/events/queues?status=active&page=3', 'queues:page=3&status=active'],
       ['/events/queues/default/items', 'queueitems:default'],
+      ['/events/backfills/bf123456', 'backfill:bf123456'],
+      ['/events/service-dags?workspace=ops', 'servicedags:workspace=ops'],
       ['/events/wiki-tree?prefix=docs', 'wikitree:prefix=docs'],
       [
         '/events/wiki/docs/deploy?workspace=ops',
@@ -145,6 +153,52 @@ describe('SSEManager', () => {
     ]);
 
     unsubscribe();
+  });
+
+  // A stream reads the topics of one project: every subscriber of a project
+  // shares its stream, another project opens its own, and a stream closes
+  // once unused.
+  it('opens one stream per project', () => {
+    const manager = new SSEManager();
+    const callbacks = {
+      onData: () => undefined,
+      onStateChange: () => undefined,
+    };
+    const leaveOps = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+    const leaveInfra = manager.subscribe(
+      '/events/dags',
+      'local',
+      '/api/v1',
+      callbacks,
+      'infra'
+    );
+    const leaveOpsRun = manager.subscribe(
+      '/events/dag-runs/etl/r1',
+      'local',
+      '/api/v1',
+      callbacks,
+      'ops'
+    );
+
+    expect(
+      MockEventSource.instances.map((source) =>
+        new URL(source.url).searchParams.get('project')
+      )
+    ).toEqual(['ops', 'infra']);
+
+    leaveOps();
+    leaveOpsRun();
+    // The grace period of an unused stream.
+    vi.advanceTimersByTime(2000);
+    expect(MockEventSource.instances[0]!.close).toHaveBeenCalled();
+    expect(MockEventSource.instances[1]!.close).not.toHaveBeenCalled();
+    leaveInfra();
   });
 
   it('keeps a fresh topic pending until the server acknowledges the subscription', async () => {
@@ -275,6 +329,161 @@ describe('SSEManager', () => {
     unsubscribeSecondary();
     unsubscribePrimary();
   });
+
+  // A server that rejects a topic change as invalid rejects it again: the
+  // topic falls back to polling and is not asked for again.
+  it('stops asking for a topic change that the server rejects', async () => {
+    const manager = new SSEManager();
+    const secondaryStates: SSEConnectionState[] = [];
+    const unsubscribePrimary = manager.subscribeTopic(
+      'dag:test.yaml',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+    MockEventSource.instances[0]!.emit('control', {
+      sessionID: 'session-1',
+      subscribed: ['dag:test.yaml'],
+    });
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ code: 'invalid_topic', message: 'bad topic' }),
+    } as Response);
+
+    const unsubscribeSecondary = manager.subscribeTopic(
+      'queueitems:default',
+      'local',
+      '/api/v1',
+      {
+        onData: () => undefined,
+        onStateChange: (state) => secondaryStates.push(snapshotState(state)),
+      }
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(lastState(secondaryStates)).toMatchObject({
+      isConnected: false,
+      isConnecting: false,
+    });
+
+    unsubscribeSecondary();
+    unsubscribePrimary();
+  });
+
+  // A rejected change that also removes topics asks for the removals again on
+  // their own, so that the server stops sending topics nothing reads.
+  it('asks again to remove the topics of a rejected change', async () => {
+    const manager = new SSEManager();
+    const unsubscribePrimary = manager.subscribeTopic(
+      'dag:test.yaml',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+    const unsubscribeRemoved = manager.subscribeTopic(
+      'queueitems:default',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+    MockEventSource.instances[0]!.emit('control', {
+      sessionID: 'session-1',
+      subscribed: ['dag:test.yaml', 'queueitems:default'],
+    });
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ code: 'invalid_topic', message: 'bad topic' }),
+      } as Response)
+      .mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ subscribed: ['dag:test.yaml'], errors: [] }),
+      } as Response);
+
+    unsubscribeRemoved();
+    const unsubscribeAdded = manager.subscribeTopic(
+      'queues:',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    const bodies = vi
+      .mocked(fetch)
+      .mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies).toMatchObject([
+      { add: ['queues:'], remove: ['queueitems:default'] },
+      { add: [], remove: ['queueitems:default'] },
+    ]);
+
+    unsubscribeAdded();
+    unsubscribePrimary();
+  });
+
+  // A server that fails a topic change can take it later: it is asked again
+  // after a wait that grows with each failure, not at once. A timeout or a
+  // rate limit, though client errors, can pass later too.
+  it.each([503, 408, 429])(
+    'asks again for a topic change that failed with %i after a wait',
+    async (status) => {
+      const manager = new SSEManager();
+      const secondaryStates: SSEConnectionState[] = [];
+      const unsubscribePrimary = manager.subscribeTopic(
+        'dag:test.yaml',
+        'local',
+        '/api/v1',
+        { onData: () => undefined, onStateChange: () => undefined }
+      );
+      MockEventSource.instances[0]!.emit('control', {
+        sessionID: 'session-1',
+        subscribed: ['dag:test.yaml'],
+      });
+      vi.mocked(fetch)
+        .mockResolvedValueOnce({
+          ok: false,
+          status,
+          json: async () => ({ message: 'unavailable' }),
+        } as Response)
+        .mockResolvedValue({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            subscribed: ['dag:test.yaml', 'queueitems:default'],
+            errors: [],
+          }),
+        } as Response);
+
+      const unsubscribeSecondary = manager.subscribeTopic(
+        'queueitems:default',
+        'local',
+        '/api/v1',
+        {
+          onData: () => undefined,
+          onStateChange: (state) => secondaryStates.push(snapshotState(state)),
+        }
+      );
+      await vi.advanceTimersByTimeAsync(200);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(lastState(secondaryStates)).toMatchObject({
+        isConnected: true,
+        isConnecting: false,
+      });
+
+      unsubscribeSecondary();
+      unsubscribePrimary();
+    }
+  );
 
   it('ignores stale 404 mutation responses after a reconnect', async () => {
     const manager = new SSEManager();
@@ -714,6 +923,37 @@ describe('SSEManager', () => {
 
     expect(MockEventSource.instances).toHaveLength(1);
     expect(lastEventSource()?.url).toContain('token=fresh-token');
+
+    unsubscribe();
+  });
+
+  it('opens a desktop session stream through the bridge without a token', async () => {
+    vi.stubGlobal('getConfig', () => ({ authMode: 'builtin' }));
+    const bridgeHeaders: Array<Record<string, string>> = [];
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: (url: string, headers: Record<string, string>) => {
+        bridgeHeaders.push(headers);
+        return new MockEventSource(url);
+      },
+      openWebSocket: vi.fn(),
+    });
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('{}', { headers: { 'Dagu-Desktop-Generation': 'g1' } })
+    );
+    await startDesktopSession('/api/v1');
+
+    const manager = new SSEManager();
+    const unsubscribe = manager.subscribeTopic(
+      'dag:test.yaml',
+      'local',
+      '/api/v1',
+      { onData: () => undefined, onStateChange: () => undefined }
+    );
+
+    expect(bridgeHeaders).toEqual([{ 'Dagu-Desktop-Generation': 'g1' }]);
+    const streamURL = new URL(lastEventSource()!.url);
+    expect(streamURL.searchParams.has('token')).toBe(false);
+    expect(streamURL.searchParams.getAll('topic')).toEqual(['dag:test.yaml']);
 
     unsubscribe();
   });

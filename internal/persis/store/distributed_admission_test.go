@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -117,6 +118,33 @@ func TestDispatchAdmissionStore_ReserveAdmissionCountsLegacyPendingClaimAndLease
 	assert.Equal(t, dispatch.DispatchAdmissionRejectedNoCapacity, result.decision.Reason)
 }
 
+// A legacy pending task keeps its queue slot past the reservation TTL, since
+// it still waits for a worker to start it.
+func TestDispatchAdmissionStore_ReserveAdmissionCountsLongPendingLegacyTask(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	s := store.NewDispatchTaskStore(
+		backend.Collection("dispatch_tasks"),
+		store.WithDispatchAdmissionLiveness(
+			store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")),
+			store.NewActiveDistributedRunStore(backend.Collection("active_runs")),
+		),
+		store.WithDispatchReservationTTL(25*time.Millisecond),
+	)
+	require.NoError(t, s.Enqueue(ctx, dispatchAdmissionTask("queue-a", "legacy-pending-attempt", "legacy-pending")))
+	time.Sleep(50 * time.Millisecond)
+
+	req := dispatchAdmissionRequest("queue-a", "attempt-key-new", "attempt-new", 1)
+	req.StaleThreshold = 25 * time.Millisecond
+	result := reserveAdmission(ctx, s, req)
+
+	require.NoError(t, result.err)
+	require.False(t, result.decision.Reserved)
+	assert.Equal(t, dispatch.DispatchAdmissionRejectedNoCapacity, result.decision.Reason)
+}
+
 func TestDispatchAdmissionStore_BindAdmissionIsIdempotentForSameToken(t *testing.T) {
 	t.Parallel()
 
@@ -212,7 +240,7 @@ func TestDispatchAdmissionStore_BindAndClaimConcurrently(t *testing.T) {
 	require.NotNil(t, claimed)
 	assert.Equal(t, req.AttemptKey, claimed.Task.AttemptKey)
 
-	outstanding, err := s.CountOutstandingByQueue(ctx, req.QueueName, time.Minute)
+	outstanding, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, req.QueueName, time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, 1, outstanding)
 
@@ -392,4 +420,231 @@ func countRejectReason(results []admissionReserveResult, reason dispatch.Dispatc
 		}
 	}
 	return count
+}
+
+// beforeClaimsList runs hook once, before the first listing of the claims.
+type beforeClaimsList struct {
+	persis.Collection
+	hook func()
+}
+
+func (c *beforeClaimsList) List(ctx context.Context, q persis.ListQuery) (*persis.Page, error) {
+	if q.Prefix == "claims/" && c.hook != nil {
+		hook := c.hook
+		c.hook = nil
+		hook()
+	}
+	return c.Collection.List(ctx, q)
+}
+
+// afterActiveRunGet runs hook once, after the first lookup of an active run,
+// the last check a cleanup makes before it drops a reservation.
+type afterActiveRunGet struct {
+	dispatch.ActiveDistributedRunStore
+	hook func()
+}
+
+func (a *afterActiveRunGet) Get(ctx context.Context, attemptKey string) (*dispatch.ActiveDistributedRun, error) {
+	run, err := a.ActiveDistributedRunStore.Get(ctx, attemptKey)
+	if a.hook != nil {
+		hook := a.hook
+		a.hook = nil
+		hook()
+	}
+	return run, err
+}
+
+// newHookedAdmissionStore returns a store on a collection that runs a hook
+// before it lists the claims, and an active-run store that runs one after a
+// lookup.
+func newHookedAdmissionStore(t *testing.T) (*store.DispatchTaskStore, *beforeClaimsList, *afterActiveRunGet) {
+	t.Helper()
+	backend := testutil.NewMemoryBackend()
+	col := &beforeClaimsList{Collection: backend.Collection("dispatch_tasks")}
+	active := &afterActiveRunGet{ActiveDistributedRunStore: store.NewActiveDistributedRunStore(backend.Collection("active_runs"))}
+	s := store.NewDispatchTaskStore(col,
+		store.WithDispatchAdmissionLiveness(store.NewDAGRunLeaseStore(backend.Collection("dag_run_leases")), active),
+	)
+	return s, col, active
+}
+
+// staleRequest is a request whose cleanup finds reservations older than 25ms
+// stale.
+func staleRequest(attemptKey, attemptID string) dispatch.DispatchAdmissionRequest {
+	req := dispatchAdmissionRequest("queue-a", attemptKey, attemptID, 1)
+	req.StaleThreshold = 25 * time.Millisecond
+	return req
+}
+
+// reserveStale reserves the one slot of queue-a and waits until the
+// reservation is stale.
+func reserveStale(t *testing.T, s *store.DispatchTaskStore, req dispatch.DispatchAdmissionRequest) admissionReserveResult {
+	t.Helper()
+	result := reserveAdmission(context.Background(), s, req)
+	require.NoError(t, result.err)
+	require.True(t, result.decision.Reserved)
+	time.Sleep(50 * time.Millisecond)
+	return result
+}
+
+// A claimed task that returns to the queue while a cleanup reads the claims
+// keeps its reservation: the cleanup misses it among the claims, as it is
+// gone there, but finds it queued again, so the queue stays full.
+func TestDispatchAdmissionStore_CleanupKeepsTaskRequeuedDuringRead(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, col, _ := newHookedAdmissionStore(t)
+	req := staleRequest("attempt-key-a", "attempt-a")
+	result := reserveStale(t, s, req)
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: result.decision.ReservationToken,
+		Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+	}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a", ClaimTimeout: time.Minute})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	time.Sleep(50 * time.Millisecond)
+
+	col.hook = func() { require.NoError(t, s.ReleaseClaim(ctx, claimed.ClaimToken)) }
+	next := reserveAdmission(ctx, s, staleRequest("attempt-key-b", "attempt-b"))
+	require.NoError(t, next.err)
+	assert.False(t, next.decision.Reserved, "the requeued task lost its slot")
+}
+
+// A cleanup that finds a reservation stale drops its slot only while the
+// slot is still that reservation's: another dispatch that took the freed
+// slot meanwhile, through another cleanup, keeps it.
+func TestDispatchAdmissionStore_CleanupKeepsSlotTakenMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, col, _ := newHookedAdmissionStore(t)
+	reserveStale(t, s, staleRequest("attempt-key-stale", "attempt-stale"))
+
+	var taken admissionReserveResult
+	col.hook = func() { taken = reserveAdmission(ctx, s, staleRequest("attempt-key-next", "attempt-next")) }
+	last := reserveAdmission(ctx, s, staleRequest("attempt-key-last", "attempt-last"))
+	require.NoError(t, taken.err)
+	require.True(t, taken.decision.Reserved)
+	require.NoError(t, last.err)
+	assert.False(t, last.decision.Reserved, "the slot taken meanwhile was erased")
+}
+
+// A retry that reserves the same attempt again, while a cleanup weighs the
+// attempt's stale reservation, keeps its reservation and binds.
+func TestDispatchAdmissionStore_CleanupKeepsRetriedAttempt(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, col, _ := newHookedAdmissionStore(t)
+	req := staleRequest("attempt-key-a", "attempt-a")
+	reserveStale(t, s, req)
+
+	var retry admissionReserveResult
+	col.hook = func() { retry = reserveAdmission(ctx, s, req) }
+	_ = reserveAdmission(ctx, s, staleRequest("attempt-key-b", "attempt-b"))
+	require.NoError(t, retry.err)
+	require.True(t, retry.decision.Reserved)
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: retry.decision.ReservationToken,
+		Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+	}))
+}
+
+// A reservation that its dispatch binds after a cleanup's last check finds
+// no task keeps its slot: the cleanup drops the attempt only as it read it.
+func TestDispatchAdmissionStore_CleanupKeepsReservationBoundMeanwhile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s, _, active := newHookedAdmissionStore(t)
+	req := staleRequest("attempt-key-a", "attempt-a")
+	result := reserveStale(t, s, req)
+
+	// The store's own threshold is longer than the request's, so the bind
+	// takes the reservation the cleanup finds stale.
+	active.hook = func() {
+		require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+			ReservationToken: result.decision.ReservationToken,
+			Task:             dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID),
+		}))
+	}
+	next := reserveAdmission(ctx, s, staleRequest("attempt-key-b", "attempt-b"))
+	require.NoError(t, next.err)
+	assert.False(t, next.decision.Reserved, "the bound reservation lost its slot")
+}
+
+// Another project's tasks and leases do not fill a queue of the same name.
+func TestDispatchAdmissionStore_ReserveKeepsProjectsApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := newDispatchAdmissionTestStores(t)
+	weather := dispatch.ProjectScope{ID: "weather"}
+	task := dispatchAdmissionTask("queue-a", "weather-pending", "weather-pending")
+	task.Project = weather
+	require.NoError(t, stores.first.Enqueue(ctx, task))
+	now := time.Now().UTC().UnixMilli()
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: "weather-lease", DAGRun: ir.NewDAGRunRef("dag-a", "run-weather"), AttemptID: "weather-lease",
+		QueueName: "queue-a", WorkerID: "worker-a", ClaimedAt: now, LastHeartbeatAt: now, Project: weather,
+	}))
+
+	result := reserveAdmission(ctx, stores.first, dispatchAdmissionRequest("queue-a", "attempt-key-a", "attempt-a", 1))
+	require.NoError(t, result.err)
+	assert.True(t, result.decision.Reserved)
+}
+
+// Two projects' queues of the same name each have their own capacity: the
+// tasks, leases, and reservations of one project's queue leave the other's
+// free, and a reservation binds only a task of its own project.
+func TestDispatchAdmissionStore_KeepsProjectQueuesApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := newDispatchAdmissionTestStores(t)
+	s := stores.first
+	weather := dispatch.ProjectScope{ID: "weather"}
+	require.NoError(t, s.Enqueue(ctx, dispatchAdmissionTask("queue-a", "default-pending", "default-pending")))
+	require.NoError(t, stores.leaseStore.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey:      "default-lease",
+		DAGRun:          ir.NewDAGRunRef("dag-a", "run-default-lease"),
+		Root:            ir.NewDAGRunRef("dag-a", "run-default-lease"),
+		AttemptID:       "default-lease",
+		QueueName:       "queue-a",
+		WorkerID:        "worker-a",
+		LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+	}))
+	full := reserveAdmission(ctx, s, dispatchAdmissionRequest("queue-a", "default-new", "default-new", 2))
+	require.NoError(t, full.err)
+	require.False(t, full.decision.Reserved, "the default project's queue is full")
+
+	req := dispatchAdmissionRequest("queue-a", "weather-a", "weather-a", 1)
+	req.Project = weather
+	first := reserveAdmission(ctx, s, req)
+	require.NoError(t, first.err)
+	require.True(t, first.decision.Reserved, "weather's queue of the same name is empty")
+
+	second := dispatchAdmissionRequest("queue-a", "weather-b", "weather-b", 1)
+	second.Project = weather
+	result := reserveAdmission(ctx, s, second)
+	require.NoError(t, result.err)
+	assert.False(t, result.decision.Reserved, "weather's queue holds its one slot")
+
+	task := dispatchAdmissionTask("queue-a", req.AttemptKey, req.AttemptID)
+	require.ErrorIs(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: first.decision.ReservationToken, Task: task,
+	}), dispatch.ErrDispatchAdmissionConflict, "a default-project task binds weather's reservation")
+	task.Project = weather
+	require.NoError(t, s.BindAdmission(ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: first.decision.ReservationToken, Task: task,
+	}))
+
+	count, err := s.CountOutstandingByQueue(ctx, weather, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
 }

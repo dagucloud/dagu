@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -22,6 +23,8 @@ import (
 )
 
 func TestDataRoot(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NewDataRoot", func(t *testing.T) {
 		t.Parallel()
 
@@ -103,6 +106,9 @@ func TestDataRootRuns(t *testing.T) {
 
 		oldRun := dr.CreateTestDAGRun(t, "same-day-duplicate-id", persis.NewUTC(time.Date(2021, 1, 2, 1, 0, 0, 0, time.UTC)))
 		newRun := dr.CreateTestDAGRun(t, "same-day-duplicate-id", persis.NewUTC(time.Date(2021, 1, 2, 2, 0, 0, 0, time.UTC)))
+		// Created last but older than newRun, so the newest run is neither the
+		// first nor the last one created in the day directory.
+		_ = dr.CreateTestDAGRun(t, "same-day-duplicate-id", persis.NewUTC(time.Date(2021, 1, 2, 1, 30, 0, 0, time.UTC)))
 
 		actual, err := dr.FindByDAGRunID(ctx, "same-day-duplicate-id")
 		require.NoError(t, err)
@@ -154,7 +160,8 @@ func TestDataRootRuns(t *testing.T) {
 		_ = root.CreateTestDAGRun(t, "test-id2", ts2)
 		_ = root.CreateTestDAGRun(t, "test-id3", ts3)
 
-		runs := root.Latest(context.Background(), 2)
+		runs, err := root.Latest(context.Background(), 2)
+		require.NoError(t, err)
 		require.Len(t, runs, 2)
 
 		assert.Equal(t, "test-id3", runs[0].dagRunID, "Latest should return the most recent runs")
@@ -173,7 +180,7 @@ func TestDataRootRuns(t *testing.T) {
 		latest := root.CreateTestDAGRun(t, "test-id3", ts3)
 
 		_, err := root.LatestAfter(context.Background(), ts4)
-		require.ErrorIs(t, err, dagrun.ErrNoStatusData, "LatestAfter should return ErrNoStatusData when no runs are found")
+		require.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound, "LatestAfter should return ErrDAGRunIDNotFound when no runs are found")
 
 		run, err := root.LatestAfter(context.Background(), ts3)
 		require.NoError(t, err)
@@ -208,6 +215,8 @@ func TestDataRootRuns(t *testing.T) {
 }
 
 func TestDataRootRetentionCleanup(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveAllBeforeCurrentTime", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 
@@ -615,6 +624,8 @@ func TestDataRootUtils(t *testing.T) {
 }
 
 func TestInTimeRange(t *testing.T) {
+	t.Parallel()
+
 	base := time.Date(2024, 1, 15, 12, 0, 0, 0, time.UTC)
 	start := time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC)
 	end := time.Date(2024, 1, 15, 14, 0, 0, 0, time.UTC)
@@ -639,6 +650,8 @@ func TestInTimeRange(t *testing.T) {
 }
 
 func TestSummaryFromIndexEntry(t *testing.T) {
+	t.Parallel()
+
 	entry := dagrunindex.Entry{
 		DagRunDir:        "dag-run_20240115_120000Z_test",
 		DagRunID:         "test-id",
@@ -678,6 +691,8 @@ func TestSummaryFromIndexEntry(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_IndexPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create 12 runs on the same day with actual status files to trigger index.
@@ -701,6 +716,8 @@ func TestListDAGRunsInRange_IndexPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	// Create fewer than MinRunsForIndex (10) runs to stay on fallback path.
@@ -719,6 +736,8 @@ func TestListDAGRunsInRange_FallbackPath(t *testing.T) {
 }
 
 func TestListDAGRunsInRange_StartAfterEnd(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 
 	start := persis.NewUTC(time.Date(2024, 6, 16, 0, 0, 0, 0, time.UTC))
@@ -759,5 +778,43 @@ func (drt *DataRootTest) CreateTestDAGRun(t *testing.T, dagRunID string, ts pers
 		DataRootTest: *drt,
 		DAGRun:       run,
 		TB:           t,
+	}
+}
+
+// A run lock that a stopped process left is taken over once it is more than
+// 30 seconds old, as Spec 089 §Retrying a step with nodes states, and not
+// before.
+func TestDataRootLockStaleAge(t *testing.T) {
+	t.Parallel()
+
+	const specStaleAge = 30 * time.Second
+	tests := []struct {
+		name     string
+		age      time.Duration
+		takeOver bool
+	}{
+		{name: "Fresh", age: 0},
+		{name: "UnderStaleAge", age: specStaleAge - time.Second},
+		{name: "OverStaleAge", age: specStaleAge + time.Second, takeOver: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := NewDataRoot(t.TempDir(), "stopped")
+			lockPath := filepath.Join(root.dagRunsDir, dirlock.LockDirectoryName)
+			require.NoError(t, os.MkdirAll(lockPath, 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(lockPath, "owner.stopped"), []byte("stopped"), 0o600))
+			lockedAt := time.Now().Add(-tt.age)
+			require.NoError(t, os.Chtimes(lockPath, lockedAt, lockedAt))
+
+			err := root.TryLock()
+			if !tt.takeOver {
+				require.ErrorIs(t, err, dirlock.ErrLockConflict)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, root.Unlock())
+		})
 	}
 }

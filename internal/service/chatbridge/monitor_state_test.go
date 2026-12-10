@@ -43,19 +43,36 @@ func (failingBootstrapStateStore) Quarantine(context.Context) (string, error) {
 	return "", nil
 }
 
+// saveFailureStateStore reports each failed Save on failed, without blocking.
+type saveFailureStateStore struct {
+	StateStore
+	failed chan<- error
+}
+
+func (s saveFailureStateStore) Save(ctx context.Context, data []byte) error {
+	err := s.StateStore.Save(ctx, data)
+	if err != nil {
+		select {
+		case s.failed <- err:
+		default:
+		}
+	}
+	return err
+}
+
 type blockingHeadStore struct {
 	*stubNotificationStore
 	started chan struct{}
 	release chan struct{}
 }
 
-func (s *blockingHeadStore) DAGRunHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
+func (s *blockingHeadStore) NotificationHeadCursor(ctx context.Context) (eventstore.DAGRunCursor, error) {
 	close(s.started)
 	select {
 	case <-ctx.Done():
 		return eventstore.DAGRunCursor{}, ctx.Err()
 	case <-s.release:
-		return s.stubNotificationStore.DAGRunHeadCursor(ctx)
+		return s.stubNotificationStore.NotificationHeadCursor(ctx)
 	}
 }
 
@@ -88,20 +105,17 @@ func newFileBackedMonitor(
 	)
 }
 
-func notificationMonitorEventuallyTimeout(base time.Duration) time.Duration {
-	if runtime.GOOS == "windows" {
-		return base * 3
-	}
-	return base
-}
-
-func requireNotificationMonitorShutdown(t *testing.T, name string, done <-chan struct{}) {
+// waitUntil polls cond until it holds. The wait has no deadline of its own:
+// a file-backed monitor reaches cond only after state saves, renames, and
+// lock file updates, whose time depends on the disk. A cond that never holds
+// fails at the test binary's -timeout, which prints every goroutine's stack.
+func waitUntil(t *testing.T, cond func() bool) {
 	t.Helper()
 
-	select {
-	case <-done:
-	case <-time.After(notificationMonitorEventuallyTimeout(2 * time.Second)):
-		t.Fatalf("timed out waiting for %s shutdown", name)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for !cond() {
+		<-ticker.C
 	}
 }
 
@@ -150,12 +164,12 @@ func TestNotificationMonitor_BootstrapsFromCurrentHeadAndOnlyDeliversFutureEvent
 	monitor := newFileBackedMonitor(service, filepath.Join(t.TempDir(), "state.json"), transport, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		monitor.stateMu.Lock()
 		bootstrapped := monitor.state.Bootstrapped
 		monitor.stateMu.Unlock()
 		return monitor.ownsNotificationLock() && monitor.notificationSessionActive() && bootstrapped
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	newStatus := &ir.DAGRunStatus{
 		Name:       "briefing",
@@ -173,22 +187,231 @@ func TestNotificationMonitor_BootstrapsFromCurrentHeadAndOnlyDeliversFutureEvent
 		map[string]any{eventstore.DAGFileNameDataKey: "briefing-file"},
 	)))
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
+		return monitor.IsDelivered("dest-1", newStatus)
+	})
+	assert.False(t, monitor.IsDelivered("dest-1", oldStatus))
+	mu.Lock()
+	events := slices.Clone(delivered)
+	mu.Unlock()
+	require.Len(t, events, 1)
+	require.NotNil(t, events[0].Status)
+	assert.Equal(t, "run-new", events[0].Status.DAGRunID)
+	assert.Equal(t, "briefing-file", events[0].DAGFile)
+	assert.Equal(t, []string{"workspace=ops", "team=platform"}, events[0].Status.Labels)
+}
+
+// A connection event reaches each destination once, keyed by its event
+// ID, and a later restored event follows it.
+func TestNotificationMonitor_DeliversConnectionEvents(t *testing.T) {
+	t.Parallel()
+
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	service := eventstore.New(store)
+
+	var (
+		mu        sync.Mutex
+		delivered = map[string][]NotificationEvent{}
+	)
+	transport := &fakeNotificationTransport{
+		destinations: []string{"dest-1", "dest-2"},
+		flushFn: func(_ context.Context, destination string, batch NotificationBatch, _ bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			delivered[destination] = append(delivered[destination], batch.Events...)
+			return true
+		},
+	}
+	deliveredTo := func(destination string) []NotificationEvent {
 		mu.Lock()
 		defer mu.Unlock()
-		return len(delivered) == 1
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
-	mu.Lock()
-	deliveredEvent := cloneNotificationEvent(delivered[0])
-	mu.Unlock()
-	require.NotNil(t, deliveredEvent.Status)
-	assert.Equal(t, "run-new", deliveredEvent.Status.DAGRunID)
-	assert.Equal(t, "briefing-file", deliveredEvent.DAGFile)
-	assert.Equal(t, []string{"workspace=ops", "team=platform"}, deliveredEvent.Status.Labels)
+		return slices.Clone(delivered[destination])
+	}
 
-	require.Eventually(t, func() bool {
-		return !monitor.IsDelivered("dest-1", oldStatus) && monitor.IsDelivered("dest-1", newStatus)
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	monitor := newFileBackedMonitor(service, filepath.Join(t.TempDir(), "state.json"), transport,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), newTestNotificationMonitorConfig())
+	stopMonitor := testutil.StartContextRunner(t, monitor)
+	defer stopMonitor()
+	waitUntil(t, func() bool {
+		monitor.stateMu.Lock()
+		defer monitor.stateMu.Unlock()
+		return monitor.state.Bootstrapped
+	})
+
+	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
+	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work-google"}}
+	broken := eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, eventstore.ConnectionChange{
+		Connections: conn,
+		Status:      "needs_reconnect",
+		Reason:      "invalid_grant",
+	}, time.Now())
+	require.NoError(t, service.Emit(context.Background(), broken))
+	waitUntil(t, func() bool {
+		return len(deliveredTo("dest-1")) >= 1 && len(deliveredTo("dest-2")) >= 1
+	})
+
+	restored := eventstore.NewConnectionEvent(source, eventstore.TypeConnectionRestored, eventstore.ConnectionChange{
+		Connections: conn,
+		Status:      "connected",
+	}, time.Now())
+	require.NoError(t, service.Emit(context.Background(), restored))
+	waitUntil(t, func() bool {
+		return len(deliveredTo("dest-1")) >= 2 && len(deliveredTo("dest-2")) >= 2
+	})
+
+	for _, destination := range transport.destinations {
+		events := deliveredTo(destination)
+		require.Len(t, events, 2, destination)
+		assert.Equal(t, broken.ID, events[0].Key)
+		assert.Equal(t, eventstore.TypeConnectionNeedsAttention, events[0].Type)
+		require.NotNil(t, events[0].Connection)
+		assert.Equal(t, conn, events[0].Connection.Connections)
+		assert.Equal(t, "invalid_grant", events[0].Connection.Reason)
+		assert.Equal(t, restored.ID, events[1].Key)
+		assert.Equal(t, eventstore.TypeConnectionRestored, events[1].Type)
+	}
+}
+
+// A restored event replaces an undelivered needs_attention event of the
+// same connection, so a channel whose delivery failed never ends on the
+// old status after the retry.
+func TestNotificationMonitor_ConnectionEventReplacesUndelivered(t *testing.T) {
+	t.Parallel()
+
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	service := eventstore.New(store)
+
+	var (
+		mu        sync.Mutex
+		failing   = true
+		attempted []eventstore.EventType
+		delivered []eventstore.EventType
+	)
+	transport := &fakeNotificationTransport{
+		destinations: []string{"dest-1"},
+		flushFn: func(_ context.Context, _ string, batch NotificationBatch, _ bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, event := range batch.Events {
+				attempted = append(attempted, event.Type)
+			}
+			if failing {
+				return false
+			}
+			for _, event := range batch.Events {
+				delivered = append(delivered, event.Type)
+			}
+			return true
+		},
+	}
+	attemptedType := func(eventType eventstore.EventType) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(attempted, eventType)
+	}
+
+	monitor := newFileBackedMonitor(service, filepath.Join(t.TempDir(), "state.json"), transport,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), newTestNotificationMonitorConfig())
+	stopMonitor := testutil.StartContextRunner(t, monitor)
+	defer stopMonitor()
+	waitUntil(t, func() bool {
+		monitor.stateMu.Lock()
+		defer monitor.stateMu.Unlock()
+		return monitor.state.Bootstrapped
+	})
+
+	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
+	conn := []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}
+	require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
+		eventstore.TypeConnectionNeedsAttention,
+		eventstore.ConnectionChange{Connections: conn, Status: "needs_reconnect"}, time.Now())))
+	waitUntil(t, func() bool { return attemptedType(eventstore.TypeConnectionNeedsAttention) })
+
+	require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
+		eventstore.TypeConnectionRestored,
+		eventstore.ConnectionChange{Connections: conn, Status: "connected"}, time.Now())))
+	waitUntil(t, func() bool { return attemptedType(eventstore.TypeConnectionRestored) })
+
+	mu.Lock()
+	failing = false
+	mu.Unlock()
+	waitUntil(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(delivered) > 0
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []eventstore.EventType{eventstore.TypeConnectionRestored}, delivered)
+}
+
+// The notification connection and a connection of DAGs without a workspace
+// label that shares its name are two connections, so neither's pending
+// event replaces the other's.
+func TestNotificationMonitor_NotificationConnectionKeptApart(t *testing.T) {
+	t.Parallel()
+
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	service := eventstore.New(store)
+
+	var (
+		mu        sync.Mutex
+		failing   = true
+		attempted int
+		delivered []eventstore.ConnectionName
+	)
+	transport := &fakeNotificationTransport{
+		destinations: []string{"dest-1"},
+		flushFn: func(_ context.Context, _ string, batch NotificationBatch, _ bool) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			attempted += len(batch.Events)
+			if failing {
+				return false
+			}
+			for _, event := range batch.Events {
+				delivered = append(delivered, event.Connection.Connections...)
+			}
+			return true
+		},
+	}
+	monitor := newFileBackedMonitor(service, filepath.Join(t.TempDir(), "state.json"), transport,
+		slog.New(slog.NewTextHandler(io.Discard, nil)), newTestNotificationMonitorConfig())
+	stopMonitor := testutil.StartContextRunner(t, monitor)
+	defer stopMonitor()
+	waitUntil(t, func() bool {
+		monitor.stateMu.Lock()
+		defer monitor.stateMu.Unlock()
+		return monitor.state.Bootstrapped
+	})
+
+	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
+	conns := []eventstore.ConnectionName{{Name: "notifications", Notification: true}, {Name: "notifications"}}
+	for _, conn := range conns {
+		require.NoError(t, service.Emit(context.Background(), eventstore.NewConnectionEvent(source,
+			eventstore.TypeConnectionNeedsAttention,
+			eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{conn}, Status: "needs_reconnect"}, time.Now())))
+	}
+	waitUntil(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return attempted >= len(conns)
+	})
+
+	mu.Lock()
+	failing = false
+	mu.Unlock()
+	waitUntil(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(delivered) == len(conns)
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	assert.ElementsMatch(t, conns, delivered)
 }
 
 func TestNotificationMonitor_CompetingBootstrapPreservesStartupEvent(t *testing.T) {
@@ -236,12 +459,7 @@ func TestNotificationMonitor_CompetingBootstrapPreservesStartupEvent(t *testing.
 	stopLaterMonitor := testutil.StartContextRunner(t, laterMonitor)
 	defer stopLaterMonitor()
 
-	select {
-	case runID := <-delivered:
-		assert.Equal(t, status.DAGRunID, runID)
-	case <-time.After(notificationMonitorEventuallyTimeout(time.Second)):
-		t.Fatal("timed out waiting for startup event delivery")
-	}
+	assert.Equal(t, status.DAGRunID, <-delivered)
 }
 
 func TestNotificationMonitor_ConcurrentBootstrapCapturesHeadOnce(t *testing.T) {
@@ -257,14 +475,12 @@ func TestNotificationMonitor_ConcurrentBootstrapCapturesHeadOnce(t *testing.T) {
 		newFileBackedMonitor(service, stateFile, transport, logger, newTestNotificationMonitorConfig()),
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), notificationMonitorEventuallyTimeout(time.Second))
-	defer cancel()
 	start := make(chan struct{})
 	errs := make(chan error, len(monitors))
 	for _, monitor := range monitors {
 		go func() {
 			<-start
-			errs <- monitor.Bootstrap(ctx)
+			errs <- monitor.Bootstrap(context.Background())
 		}()
 	}
 	close(start)
@@ -423,12 +639,12 @@ func TestNotificationMonitor_RestartRequeuesPersistedPending(t *testing.T) {
 	secondMonitor := newFileBackedMonitor(nil, stateFile, secondTransport, logger, cfg)
 	stopMonitor := testutil.StartContextRunner(t, secondMonitor)
 	defer stopMonitor()
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		mu.Lock()
 		called := calls
 		mu.Unlock()
 		return called >= 1 && secondMonitor.IsDelivered("dest-1", status)
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -458,11 +674,11 @@ func TestNotificationMonitor_BoundsFailedDeliveryBacklog(t *testing.T) {
 	monitor := newFileBackedMonitor(nil, stateFile, transport, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg)
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		return monitor.state.Bootstrapped
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	base := time.Now().UTC()
 	events := make([]NotificationEvent, 0, 3)
@@ -479,11 +695,11 @@ func TestNotificationMonitor_BoundsFailedDeliveryBacklog(t *testing.T) {
 		events = append(events, event)
 	}
 	require.True(t, monitor.enqueueEvents(context.Background(), nil, events))
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return calls > 0
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	result := newNotificationStateStore(filemonitor.NewStateStore(stateFile)).Load(context.Background())
 	require.NoError(t, result.Warning)
@@ -600,11 +816,11 @@ func TestNotificationMonitor_StateLockAllowsSingleWriterAndTakeover(t *testing.T
 	defer func() {
 		cancel1()
 		cancel2()
-		requireNotificationMonitorShutdown(t, "monitor-1", done1)
-		requireNotificationMonitorShutdown(t, "monitor-2", done2)
+		<-done1
+		<-done2
 	}()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		switch {
 		case monitor1.ownsNotificationLock():
 			monitor1.stateMu.Lock()
@@ -619,7 +835,7 @@ func TestNotificationMonitor_StateLockAllowsSingleWriterAndTakeover(t *testing.T
 		default:
 			return false
 		}
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	firstStatus := &ir.DAGRunStatus{
 		Name:       "briefing",
@@ -637,43 +853,41 @@ func TestNotificationMonitor_StateLockAllowsSingleWriterAndTakeover(t *testing.T
 	)))
 
 	var firstOwner string
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		total := len(deliveries["monitor-1"]) + len(deliveries["monitor-2"])
-		if total != 1 {
-			return false
-		}
 		switch {
-		case len(deliveries["monitor-1"]) == 1:
+		case len(deliveries["monitor-1"]) > 0:
 			firstOwner = "monitor-1"
-		case len(deliveries["monitor-2"]) == 1:
+		case len(deliveries["monitor-2"]) > 0:
 			firstOwner = "monitor-2"
-		default:
-			return false
 		}
-		return true
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+		return firstOwner != ""
+	})
+	mu.Lock()
+	total := len(deliveries["monitor-1"]) + len(deliveries["monitor-2"])
+	mu.Unlock()
+	require.Equal(t, 1, total, "only the lock owner delivers")
 
 	switch firstOwner {
 	case "monitor-1":
 		cancel1()
-		requireNotificationMonitorShutdown(t, "monitor-1", done1)
-		require.Eventually(t, func() bool {
+		<-done1
+		waitUntil(t, func() bool {
 			monitor2.stateMu.Lock()
 			bootstrapped := monitor2.state.Bootstrapped
 			monitor2.stateMu.Unlock()
 			return monitor2.ownsNotificationLock() && monitor2.notificationSessionActive() && bootstrapped
-		}, notificationMonitorEventuallyTimeout(2*time.Second), 10*time.Millisecond)
+		})
 	case "monitor-2":
 		cancel2()
-		requireNotificationMonitorShutdown(t, "monitor-2", done2)
-		require.Eventually(t, func() bool {
+		<-done2
+		waitUntil(t, func() bool {
 			monitor1.stateMu.Lock()
 			bootstrapped := monitor1.state.Bootstrapped
 			monitor1.stateMu.Unlock()
 			return monitor1.ownsNotificationLock() && monitor1.notificationSessionActive() && bootstrapped
-		}, notificationMonitorEventuallyTimeout(2*time.Second), 10*time.Millisecond)
+		})
 	default:
 		t.Fatalf("first owner not determined: %q", firstOwner)
 	}
@@ -693,7 +907,7 @@ func TestNotificationMonitor_StateLockAllowsSingleWriterAndTakeover(t *testing.T
 		nil,
 	)))
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		switch firstOwner {
@@ -704,7 +918,7 @@ func TestNotificationMonitor_StateLockAllowsSingleWriterAndTakeover(t *testing.T
 		default:
 			return false
 		}
-	}, notificationMonitorEventuallyTimeout(2*time.Second), 10*time.Millisecond)
+	})
 }
 
 func TestNotificationMonitor_CorruptStateIsQuarantinedAndOnlyFutureEventsAreDelivered(t *testing.T) {
@@ -755,18 +969,18 @@ func TestNotificationMonitor_CorruptStateIsQuarantinedAndOnlyFutureEventsAreDeli
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		matches, globErr := filepath.Glob(stateFile + ".corrupt.*")
 		if globErr != nil {
 			return false
 		}
 		return len(matches) == 1
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
-	require.Eventually(t, func() bool {
+	})
+	waitUntil(t, func() bool {
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		return monitor.state.Bootstrapped
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	newStatus := &ir.DAGRunStatus{
 		Name:       "briefing",
@@ -783,16 +997,13 @@ func TestNotificationMonitor_CorruptStateIsQuarantinedAndOnlyFutureEventsAreDeli
 		nil,
 	)))
 
-	require.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(delivered) == 1 && delivered[0] == "run-new"
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
-
-	assert.False(t, monitor.IsDelivered("dest-1", oldStatus))
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		return monitor.IsDelivered("dest-1", newStatus)
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
+	assert.False(t, monitor.IsDelivered("dest-1", oldStatus))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"run-new"}, delivered)
 }
 
 func TestNotificationStateStore_LoadUnsupportedVersionQuarantinesState(t *testing.T) {
@@ -845,14 +1056,19 @@ func TestNotificationMonitor_SaveFailureDoesNotLoseUnreadEvents(t *testing.T) {
 	}
 
 	monitor := newFileBackedMonitor(service, stateFile, transport, slog.New(slog.NewTextHandler(io.Discard, nil)), newTestNotificationMonitorConfig())
+	saveFailed := make(chan error, 1)
+	monitor.stateStore = newNotificationStateStore(saveFailureStateStore{
+		StateStore: filemonitor.NewStateStore(stateFile),
+		failed:     saveFailed,
+	})
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		return monitor.state.Bootstrapped
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	require.NoError(t, os.Chmod(stateDir, 0o500))
 	defer func() {
@@ -874,26 +1090,28 @@ func TestNotificationMonitor_SaveFailureDoesNotLoseUnreadEvents(t *testing.T) {
 		nil,
 	)))
 
-	require.Never(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(delivered) > 0
-	}, 150*time.Millisecond, 10*time.Millisecond)
+	// The only state change after bootstrap is the commit of the read event,
+	// so this failure is that commit. The event is queued only once its commit
+	// is saved.
+	require.Error(t, <-saveFailed)
+	mu.Lock()
+	assert.Empty(t, delivered)
+	mu.Unlock()
 
 	require.NoError(t, os.Chmod(stateDir, 0o700))
 
-	require.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(delivered) == 1 && delivered[0] == "run-save-retry"
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	waitUntil(t, func() bool {
+		return monitor.IsDelivered("dest-1", status)
+	})
 
 	require.Never(t, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return len(delivered) > 1
 	}, 150*time.Millisecond, 10*time.Millisecond)
-	assert.True(t, monitor.IsDelivered("dest-1", status))
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"run-save-retry"}, delivered)
 }
 
 func TestNotificationMonitor_NotifyCompletionSaveFailureDoesNotMutateLiveState(t *testing.T) {
@@ -1033,13 +1251,13 @@ func TestNotificationMonitor_RemovedDestinationsArePurgedOnStartup(t *testing.T)
 	stopMonitor := testutil.StartContextRunner(t, monitor)
 	defer stopMonitor()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		monitor.stateMu.Lock()
 		defer monitor.stateMu.Unlock()
 		_, removedExists := monitor.state.Destinations["removed-dest"]
 		_, keepExists := monitor.state.Destinations["keep-dest"]
 		return !removedExists && keepExists
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
 	result := newNotificationStateStore(filemonitor.NewStateStore(stateFile)).Load(context.Background())
 	require.NoError(t, result.Warning)
@@ -1089,22 +1307,26 @@ func TestNotificationMonitor_LockTheftSelfFencesActiveOwner(t *testing.T) {
 	}()
 	defer func() {
 		cancel()
-		requireNotificationMonitorShutdown(t, "monitor", done)
+		<-done
 	}()
 
-	require.Eventually(t, func() bool {
+	waitUntil(t, func() bool {
 		return monitor.ownsNotificationLock() && monitor.notificationSessionActive()
-	}, notificationMonitorEventuallyTimeout(time.Second), 10*time.Millisecond)
+	})
 
-	// Simulate theft by replacing the whole lock directory with another
-	// owner's, independent of the lock's internal file layout.
+	// Simulate theft by giving every file in the lock directory another
+	// owner's token, independent of the lock's internal file layout. The
+	// directory must stay: the monitor retakes a lock as soon as it is gone.
 	lockPath := filepath.Join(filepath.Clean(stateFile)+".lock", ".dagu_lock")
-	require.NoError(t, os.RemoveAll(lockPath))
-	require.NoError(t, os.Mkdir(lockPath, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(lockPath, "owner"), []byte("replacement-owner"), 0o600))
-	require.Eventually(t, func() bool {
+	entries, err := os.ReadDir(lockPath)
+	require.NoError(t, err)
+	require.NotEmpty(t, entries)
+	for _, entry := range entries {
+		require.NoError(t, os.WriteFile(filepath.Join(lockPath, entry.Name()), []byte("replacement-owner"), 0o600))
+	}
+	waitUntil(t, func() bool {
 		return !monitor.ownsNotificationLock() && !monitor.notificationSessionActive()
-	}, notificationMonitorEventuallyTimeout(2*time.Second), 10*time.Millisecond)
+	})
 
 	status := &ir.DAGRunStatus{
 		Name:       "briefing",

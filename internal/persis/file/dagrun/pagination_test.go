@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -89,11 +90,10 @@ func (s *oracleSeed) update(t *testing.T, name, id string, status ir.Status) {
 }
 
 // expected lists the seeded runs matching query in list order.
-func (s *oracleSeed) expected(query persis.DAGRunStatusQuery) []string {
-	labelFilters := make([]ir.LabelFilter, 0, len(query.Labels))
-	for _, label := range query.Labels {
-		labelFilters = append(labelFilters, ir.ParseLabelFilter(label))
-	}
+func (s *oracleSeed) expected(t *testing.T, query persis.DAGRunStatusQuery) []string {
+	t.Helper()
+	labelFilters, err := ir.ParseLabelFilters(query.Labels)
+	require.NoError(t, err)
 	var matched []seededRun
 	for _, run := range s.runs {
 		labels := ir.NewLabels(run.labels)
@@ -105,7 +105,8 @@ func (s *oracleSeed) expected(query persis.DAGRunStatusQuery) []string {
 			query.ExactName != "" && run.name != query.ExactName,
 			!strings.Contains(run.id, query.DAGRunID),
 			!query.From.IsZero() && run.created.Before(query.From.Time),
-			!query.To.IsZero() && !run.created.Before(query.To.Time):
+			!query.To.IsZero() && !run.created.Before(query.To.Time),
+			slices.Contains(query.ExcludeDAGNames, run.name):
 			continue
 		}
 		matched = append(matched, run)
@@ -114,7 +115,7 @@ func (s *oracleSeed) expected(query persis.DAGRunStatusQuery) []string {
 		return cmp.Or(
 			right.created.Compare(left.created),
 			cmp.Compare(left.name, right.name),
-			cmp.Compare(left.id, right.id),
+			cmp.Compare(right.id, left.id),
 		)
 	})
 	keys := make([]string, 0, len(matched))
@@ -211,17 +212,20 @@ func seedOracleRuns(t *testing.T) *oracleSeed {
 // Lists read lazily, whole, or switching midway must all return the runs a
 // whole-day read returns, in the same order, across every page.
 func TestQueryStatusesMatchesOracle(t *testing.T) {
+	t.Parallel()
+
 	seed := seedOracleRuns(t)
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 
 	filters := map[string]persis.DAGRunStatusQuery{
-		"None":      {},
-		"Statuses":  {Statuses: []ir.Status{ir.Failed, ir.Running}},
-		"Labels":    {Labels: []string{"team=a"}},
-		"Name":      {Name: "ALP"},
-		"ExactName": {ExactName: "beta"},
-		"DAGRunID":  {DAGRunID: "-1-"},
-		"Workspace": {WorkspaceFilter: &workspace.WorkspaceFilter{Enabled: true, Workspaces: []string{"ops"}}},
+		"None":        {},
+		"Statuses":    {Statuses: []ir.Status{ir.Failed, ir.Running}},
+		"Labels":      {Labels: []string{"team=a"}},
+		"Name":        {Name: "ALP"},
+		"ExactName":   {ExactName: "beta"},
+		"DAGRunID":    {DAGRunID: "-1-"},
+		"ExcludeDAGs": {ExcludeDAGNames: []string{"gamma"}},
+		"Workspace":   {WorkspaceFilter: &workspace.WorkspaceFilter{Enabled: true, Workspaces: []string{"ops"}}},
 		"Range": {
 			From: persis.NewUTC(base.Add(24*time.Hour + 30*time.Minute)),
 			To:   persis.NewUTC(base.Add(48*time.Hour + 2*time.Hour + time.Second)),
@@ -238,28 +242,86 @@ func TestQueryStatusesMatchesOracle(t *testing.T) {
 		"SelectiveHit": {minDayRuns: 1, resolveShare: 1},
 	}
 
+	wants := make(map[string][]string, len(filters))
 	for filterName, filter := range filters {
-		want := seed.expected(filter)
-		require.NotEmpty(t, want, filterName)
-		for tuningName, tuning := range tunings {
-			for _, limit := range []int{0, 3, 100} {
-				t.Run(fmt.Sprintf("%s/%s/Limit%d", filterName, tuningName, limit), func(t *testing.T) {
-					seed.th.Backend.listTuning = tuning
-					query := filter
-					query.Limit = limit
-					require.Equal(t, want, listAll(t, seed.th.Backend, query))
-				})
+		wants[filterName] = seed.expected(t, filter)
+		require.NotEmpty(t, wants[filterName], filterName)
+	}
+	// Each tuning reads through a store of its own, so the tunings run in
+	// parallel over the same runs, as processes that list them at once do.
+	for tuningName, tuning := range tunings {
+		t.Run(tuningName, func(t *testing.T) {
+			t.Parallel()
+			store := NewStore(seed.th.TmpDir, WithArtifactDir(filepath.Join(seed.th.TmpDir, "artifacts")))
+			store.listTuning = tuning
+			for filterName, filter := range filters {
+				for _, limit := range []int{0, 3, 100} {
+					t.Run(fmt.Sprintf("%s/Limit%d", filterName, limit), func(t *testing.T) {
+						query := filter
+						query.Limit = limit
+						require.Equal(t, wants[filterName], listAll(t, store, query))
+					})
+				}
 			}
-		}
+		})
 	}
 }
 
-// A lazy read lists finished runs from the day's index, so a page of them
-// reads no status from disk, including runs created in the same second.
-func TestQueryStatusesLazyReadUsesIndex(t *testing.T) {
-	th := setupTestRepository(t)
+// A list that leaves DAGs out skips their directories, including one whose
+// name the directory spells differently, without reading anything there.
+func TestQueryStatusesSkipsExcludedDAGs(t *testing.T) {
+	t.Parallel()
+
+	seed := &oracleSeed{th: setupTestRepository(t)}
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	dag := &ir.DAG{Name: "indexed"}
+	for i := range 2 {
+		for _, name := range []string{"my.svc", "plain"} {
+			seed.write(t, seededRun{
+				name:    name,
+				id:      fmt.Sprintf("%s-%d", strings.ReplaceAll(name, ".", "-"), i),
+				created: base.Add(time.Duration(i) * time.Minute),
+				status:  ir.Succeeded,
+			}, false)
+		}
+	}
+	// Listing this directory fails, so a list that reads it fails. Windows
+	// reads a file in place of the directory as missing, so there the list
+	// that reads it succeeds too.
+	broken := filepath.Join(seed.th.Backend.baseDir, dagDirName("broken"))
+	require.NoError(t, os.MkdirAll(broken, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(broken, "dag-runs"), nil, 0o600))
+
+	query := persis.DAGRunStatusQuery{ExcludeDAGNames: []string{"my.svc", "broken"}}
+	require.Equal(t, seed.expected(t, query), listAll(t, seed.th.Backend, query))
+	if runtime.GOOS != "windows" {
+		_, err := seed.th.Backend.QueryStatuses(t.Context(), persis.DAGRunStatusQuery{})
+		require.Error(t, err)
+	}
+
+	t.Run("CursorOutlivesNameChanges", func(t *testing.T) {
+		query := persis.DAGRunStatusQuery{ExcludeDAGNames: []string{"my.svc", "broken"}, Limit: 1}
+		page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+		require.NoError(t, err)
+		require.NotEmpty(t, page.NextCursor)
+
+		query.Cursor = page.NextCursor
+		query.ExcludeDAGNames = []string{"my.svc", "broken", "other"}
+		next, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+		require.NoError(t, err)
+		require.Len(t, next.Items, 1)
+		require.Equal(t, "plain-0", next.Items[0].DAGRunID)
+
+		// The cursor still names its filter: without exclusion it is refused.
+		_, err = seed.th.Backend.QueryStatuses(t.Context(), persis.DAGRunStatusQuery{Limit: 1, Cursor: page.NextCursor})
+		require.Error(t, err)
+	})
+}
+
+// seedIndexedDay writes 40 finished runs of dag in one day, two created in
+// each minute, and lists them once, which writes the index of the day.
+func seedIndexedDay(t *testing.T, th RepositoryTest, dag *ir.DAG) {
+	t.Helper()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 40 {
 		attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
 			DAG:       dag,
@@ -275,17 +337,89 @@ func TestQueryStatusesLazyReadUsesIndex(t *testing.T) {
 		require.NoError(t, attempt.Write(th.Context, status))
 		require.NoError(t, attempt.Close(th.Context))
 	}
-	// Reading the day whole writes its index.
 	listAll(t, th.Backend, persis.DAGRunStatusQuery{})
+}
 
-	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
-	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
-	store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
-	page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Items, 10)
-	require.Equal(t, "run-38", page.Items[0].DAGRunID)
-	require.Zero(t, cache.Size())
+// Queries over a day of finished runs whose index is written read from disk
+// only what they must. The subtests share the runs, each through a store and
+// a status cache of its own.
+func TestQueryStatusesOverIndexedDay(t *testing.T) {
+	t.Parallel()
+
+	th := setupTestRepository(t)
+	seedIndexedDay(t, th, &ir.DAG{Name: "indexed", Steps: []ir.Step{{Name: "s"}}})
+	newStore := func(t *testing.T) (*Store, *fileutil.Cache[*ir.DAGRunStatus]) {
+		t.Helper()
+		cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
+		return NewStore(th.TmpDir, WithHistoryFileCache(cache)), cache
+	}
+
+	// A lazy read lists finished runs from the day's index, so a page of
+	// them reads no status from disk, including runs created in the same
+	// second.
+	t.Run("LazyReadUsesIndex", func(t *testing.T) {
+		store, cache := newStore(t)
+		store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 10)
+		require.Equal(t, "run-39", page.Items[0].DAGRunID)
+		require.Zero(t, cache.Size())
+	})
+
+	// A page of whole statuses reads from disk only the statuses that it
+	// lists. The index of the day orders and filters the other runs, and
+	// tells whether a next page exists.
+	t.Run("FullStatusReadsThePage", func(t *testing.T) {
+		store, cache := newStore(t)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
+			Limit: 10, FullStatus: true, Statuses: []ir.Status{ir.Succeeded},
+		})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 10)
+		require.NotEmpty(t, page.NextCursor)
+		require.Equal(t, "run-39", page.Items[0].DAGRunID)
+		for _, item := range page.Items {
+			require.Len(t, item.Nodes, 1, item.DAGRunID)
+		}
+		require.Equal(t, 10, cache.Size())
+	})
+
+	// A query that skips the status cache keeps none of the statuses that it
+	// reads in the cache: neither the whole statuses of a page nor the runs
+	// that no index covers. It runs last, as it adds those runs.
+	t.Run("SkipStatusCache", func(t *testing.T) {
+		unindexed := &ir.DAG{Name: "unindexed", Steps: []ir.Step{{Name: "s"}}}
+		for i := range 2 {
+			attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+				DAG:       unindexed,
+				Timestamp: time.Date(2026, 3, 1, 0, i, 0, 0, time.UTC),
+				DAGRunID:  fmt.Sprintf("small-%d", i),
+			})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(th.Context))
+			status := ir.InitialStatus(unindexed)
+			status.DAGRunID = fmt.Sprintf("small-%d", i)
+			status.AttemptID = attempt.ID()
+			status.Status = ir.Succeeded
+			require.NoError(t, attempt.Write(th.Context, status))
+			require.NoError(t, attempt.Close(th.Context))
+		}
+
+		store, cache := newStore(t)
+		for _, name := range []string{"indexed", "unindexed"} {
+			page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
+				ExactName: name, Limit: 10, FullStatus: true, SkipStatusCache: true,
+				Statuses: []ir.Status{ir.Succeeded},
+			})
+			require.NoError(t, err)
+			require.NotEmpty(t, page.Items, name)
+			for _, item := range page.Items {
+				require.Len(t, item.Nodes, 1, item.DAGRunID)
+			}
+		}
+		require.Zero(t, cache.Size())
+	})
 }
 
 type fakeDirEntry struct {
@@ -304,6 +438,8 @@ func (e fakeDirEntry) Type() fs.FileMode {
 func (e fakeDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
 
 func TestNextRunGroup(t *testing.T) {
+	t.Parallel()
+
 	entries := []os.DirEntry{
 		fakeDirEntry{name: ".dagrun.index"},
 		fakeDirEntry{name: "dag-run_20260301_000000Z_a", dir: true},
@@ -334,4 +470,51 @@ func TestNextRunGroup(t *testing.T) {
 		{"dag-run_20260301_000000Z_a"},
 		{},
 	}, groups)
+}
+
+// An invalid label filter fails even when no DAG directory is read: with no
+// runs at all, and with every DAG excluded.
+func TestQueryStatusesRejectsInvalidLabelFilter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NoRuns", func(t *testing.T) {
+		t.Parallel()
+		th := setupTestRepository(t)
+
+		_, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Labels: []string{"env==prod"}})
+		require.ErrorIs(t, err, ir.ErrInvalidLabelFilter)
+	})
+
+	t.Run("AllExcluded", func(t *testing.T) {
+		t.Parallel()
+		th := setupTestRepository(t)
+		dag := th.DAG("excluded-dag")
+		th.CreateAttemptWithDAG(t, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "run-1", ir.Succeeded, dag.DAG)
+
+		_, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{
+			Labels:          []string{"env==prod"},
+			ExcludeDAGNames: []string{"excluded-dag"},
+		})
+		require.ErrorIs(t, err, ir.ErrInvalidLabelFilter)
+	})
+}
+
+// A store under a path with glob metacharacters still lists its runs.
+func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "data[1]")
+	store := NewStore(dir)
+	repo := persis.NewDAGRunRepository(store, NewWorkDirStore(filepath.Join(dir, ".work"), dir),
+		persis.DAGRunRepositoryOptions{Location: time.Local})
+	ctx := t.Context()
+	dag := &ir.DAG{Name: "approval"}
+	attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", Status: ir.Waiting}))
+	require.NoError(t, attempt.Close(ctx))
+
+	page, err := store.QueryStatuses(ctx, persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Waiting}, Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 1)
 }

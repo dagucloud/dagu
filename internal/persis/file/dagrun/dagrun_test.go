@@ -22,6 +22,8 @@ import (
 )
 
 func TestDAGRun(t *testing.T) {
+	t.Parallel()
+
 	t.Run("Basic", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-id-1", persis.NewUTC(time.Now()))
@@ -41,6 +43,24 @@ func TestDAGRun(t *testing.T) {
 		require.NoError(t, err)
 
 		require.Equal(t, ir.Failed.String(), dagRunStatus.Status.String())
+	})
+
+	// Run and attempt IDs can come from remote callers, such as a worker
+	// reporting to the coordinator, and become directory names.
+	t.Run("RejectsIDsThatLeaveTheRunDirectory", func(t *testing.T) {
+		root := setupTestDataRoot(t)
+		ts := persis.NewUTC(time.Now())
+		// Both IDs climb out of the dated run layout to <dagRunsDir>/escaped.
+		escaped := filepath.Join(root.dagRunsDir, "escaped")
+
+		_, err := root.CreateDAGRun(ts, "x/../../../../escaped")
+		require.Error(t, err)
+		require.NoDirExists(t, escaped)
+
+		run := root.CreateTestDAGRun(t, "test-id-1", ts)
+		_, err = run.CreateAttempt(run.Context, ts, nil, "a/../../../../../escaped")
+		require.Error(t, err)
+		require.NoDirExists(t, escaped)
 	})
 }
 
@@ -74,6 +94,8 @@ func (dr DAGRunTest) WriteStatus(t *testing.T, ts persis.TimeInUTC, s ir.Status)
 }
 
 func TestAttemptByDir(t *testing.T) {
+	t.Parallel()
+
 	root := setupTestDataRoot(t)
 	run := root.CreateTestDAGRun(t, "attempt-test", persis.NewUTC(time.Now()))
 
@@ -99,6 +121,8 @@ func TestAttemptByDir(t *testing.T) {
 }
 
 func TestListSubDAGRuns(t *testing.T) {
+	t.Parallel()
+
 	t.Run("NoSubDAGRuns", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-dag-run", persis.NewUTC(time.Now()))
@@ -181,6 +205,8 @@ func TestListSubDAGRuns(t *testing.T) {
 }
 
 func TestListLogFiles(t *testing.T) {
+	t.Parallel()
+
 	t.Run("WithLogFiles", func(t *testing.T) {
 		root := setupTestDataRoot(t)
 		run := root.CreateTestDAGRun(t, "test-dag-run", persis.NewUTC(time.Now()))
@@ -276,12 +302,16 @@ func TestListLogFiles(t *testing.T) {
 }
 
 func TestUniquePaths(t *testing.T) {
+	t.Parallel()
+
 	paths := uniquePaths([]string{"", "first", "second", "first", "second"})
 
 	assert.Equal(t, map[string]struct{}{"first": {}, "second": {}}, paths)
 }
 
 func TestRemoveLogFiles(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveMainDAGRunLogFiles", func(t *testing.T) {
 		tmpDir := t.TempDir()
 
@@ -417,6 +447,58 @@ func TestRemoveLogFiles(t *testing.T) {
 		}
 	})
 
+	// A run seeded from another run, such as a selected-steps run, names the
+	// logs of the source run for its skipped steps. Those logs stay with the
+	// source run. The logs of an earlier attempt of the same run go.
+	t.Run("KeepsLogsOfAnotherRun", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		path := func(dir, name string) string { return filepath.Join(tmpDir, dir, name) }
+		source := []string{path("source", "producer.out"), path("source", "producer.err")}
+		own := []string{
+			path("first", "scheduler.log"), path("first", "consumer.out"),
+			path("second", "scheduler.log"),
+		}
+		for _, logFile := range append(append([]string{}, source...), own...) {
+			require.NoError(t, os.MkdirAll(filepath.Dir(logFile), 0750))
+			require.NoError(t, os.WriteFile(logFile, []byte("test log content"), 0600))
+		}
+
+		root := setupTestDataRoot(t)
+		run := root.CreateTestDAGRun(t, "test-dag-run", persis.NewUTC(time.Now()))
+		dag := &ir.DAG{Name: "test-dag"}
+		producer := &ir.Node{
+			Step: ir.Step{Name: "producer"}, Status: ir.NodeSkipped, SkippedByRetry: true,
+			Stdout: source[0], Stderr: source[1],
+		}
+		write := func(ts time.Time, log string, consumer *ir.Node) {
+			status := ir.InitialStatus(dag)
+			status.DAGRunID = "test-dag-run"
+			status.Status = ir.Succeeded
+			status.Log = log
+			status.Nodes = []*ir.Node{producer, consumer}
+			att, err := run.CreateAttempt(run.Context, persis.NewUTC(ts), nil, "")
+			require.NoError(t, err)
+			require.NoError(t, att.Open(run.Context))
+			require.NoError(t, att.Write(run.Context, status))
+			require.NoError(t, att.Close(run.Context))
+		}
+		now := time.Now()
+		write(now, own[0], &ir.Node{Step: ir.Step{Name: "consumer"}, Stdout: own[1]})
+		// The retry carries the consumer of the first attempt.
+		write(now.Add(time.Second), own[2], &ir.Node{
+			Step: ir.Step{Name: "consumer"}, Status: ir.NodeSkipped, SkippedByRetry: true, Stdout: own[1],
+		})
+
+		require.NoError(t, run.removeLogFiles(run.Context))
+
+		for _, logFile := range source {
+			assert.FileExists(t, logFile)
+		}
+		for _, logFile := range own {
+			assert.NoFileExists(t, logFile)
+		}
+	})
+
 	t.Run("Idempotent", func(t *testing.T) {
 		dagRunLogDir := filepath.Join(t.TempDir(), "dag-run")
 		attemptLogDir := filepath.Join(dagRunLogDir, "attempt")
@@ -495,6 +577,8 @@ func TestRemoveLogFiles(t *testing.T) {
 }
 
 func TestDAGRunRemove(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RemoveDAGRunWithLogFiles", func(t *testing.T) {
 		dagRunLogDir := filepath.Join(t.TempDir(), "dag-run")
 		attemptLogDir := filepath.Join(dagRunLogDir, "run-attempt")
@@ -561,22 +645,30 @@ func TestDAGRunRemove(t *testing.T) {
 		assert.NoDirExists(t, dagRunLogDir)
 	})
 
-	// Body steps of a foreach step log under the attempt's foreach/ directory
-	// without appearing in the run status, so removal must drop that tree by
-	// its location rather than by recorded paths.
-	t.Run("RemovesForeachBodyLogs", func(t *testing.T) {
+	// Body steps of a foreach step log under the attempt's foreach/ directory,
+	// a step with nodes records its node runs under node-runs/, and a
+	// repeating step keeps its failed check's output under repeat-check/,
+	// without appearing in the run status, so removal must drop those trees by
+	// their location rather than by recorded paths.
+	t.Run("RemovesForeachBodyLogsAndNodeRuns", func(t *testing.T) {
 		dagRunLogDir := filepath.Join(t.TempDir(), "dag-run")
 		attemptLogDir := filepath.Join(dagRunLogDir, "run-attempt")
 		foreachLogDir := filepath.Join(attemptLogDir, logpath.ForeachLogDirName)
 		itemDir := filepath.Join(foreachLogDir, "each", "0")
 		nestedLogDir := filepath.Join(itemDir, logpath.ForeachLogDirName, "inner", "1")
 		require.NoError(t, os.MkdirAll(nestedLogDir, 0750))
+		nodeRunsDir := logpath.NodeRunsDir(attemptLogDir, "each")
+		require.NoError(t, os.MkdirAll(nodeRunsDir, 0750))
+		repeatCheckDir := filepath.Join(attemptLogDir, logpath.RepeatCheckDirName)
+		require.NoError(t, os.MkdirAll(repeatCheckDir, 0750))
 
 		stepLog := filepath.Join(attemptLogDir, "each.out")
 		bodyLogs := []string{
 			filepath.Join(itemDir, "body.out"),
 			filepath.Join(itemDir, logpath.ForeachItemStatusFile),
 			filepath.Join(nestedLogDir, "inner.out"),
+			filepath.Join(nodeRunsDir, logpath.NodeRunsFile),
+			filepath.Join(repeatCheckDir, "each.check"),
 		}
 		for _, logFile := range append([]string{stepLog}, bodyLogs...) {
 			require.NoError(t, os.WriteFile(logFile, []byte("log"), 0600))
@@ -605,6 +697,8 @@ func TestDAGRunRemove(t *testing.T) {
 			assert.NoFileExists(t, logFile)
 		}
 		assert.NoDirExists(t, foreachLogDir)
+		assert.NoDirExists(t, nodeRunsDir)
+		assert.NoDirExists(t, repeatCheckDir)
 		assert.NoDirExists(t, attemptLogDir)
 		assert.NoDirExists(t, dagRunLogDir)
 	})
@@ -742,6 +836,8 @@ func TestDAGRunRemove(t *testing.T) {
 }
 
 func TestDAGRun_listAttemptDirs(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := setupTestDataRoot(t)
 

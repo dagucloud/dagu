@@ -79,8 +79,10 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 
 	schemaOrder := topLevelSchemaOrder(root)
 	schemaProperties := map[string]*jsonschema.Schema{}
+	var schemaPatterns []string
 	if root != nil {
 		maps.Copy(schemaProperties, root.Properties)
+		schemaPatterns = slices.Collect(maps.Keys(root.PatternProperties))
 	}
 
 	typedDefaults := explicitInlineSchemaDefaults(root)
@@ -96,6 +98,7 @@ func buildInlineSchemaParamPlan(input any, skipValidation bool) (*dagParamPlan, 
 		schema:           resolved,
 		schemaOrder:      schemaOrder,
 		schemaProperties: schemaProperties,
+		schemaPatterns:   schemaPatterns,
 		schemaClosed:     schemaDisallowsAdditionalProperties(root),
 		entries:          entriesFromTypedMap(typedDefaults, schemaOrder),
 	}
@@ -128,6 +131,7 @@ func parseInlineSchema(input any, validate bool) (*jsonschema.Schema, *jsonschem
 		return nil, nil, fmt.Errorf("failed to parse inline param schema: %w", err)
 	}
 	if !validate {
+		keepExactEnums(&schema, raw)
 		return &schema, nil, nil
 	}
 
@@ -135,6 +139,7 @@ func parseInlineSchema(input any, validate bool) (*jsonschema.Schema, *jsonschem
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve inline param schema: %w", err)
 	}
+	keepExactEnums(resolved.Schema(), raw)
 	return resolved.Schema(), resolved, nil
 }
 
@@ -151,8 +156,8 @@ func explicitInlineSchemaDefaults(root *jsonschema.Schema) map[string]any {
 		if _, ok := schemaScalarType(property); !ok {
 			continue
 		}
-		var value any
-		if err := json.Unmarshal(property.Default, &value); err != nil {
+		value, ok := decodeDefault(property)
+		if !ok {
 			continue
 		}
 		defaults[name] = value
@@ -172,7 +177,7 @@ func resolveInlineSchemaEntriesNoValidation(plan *dagParamPlan, rawParams string
 	if err != nil {
 		return nil, err
 	}
-	overridePairs, internalPairs := splitInternalRuntimeOverridePairs(overridePairs, declaredRuntimeParamNamesForPlan(plan))
+	overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredRuntimeParamNamesForPlan(plan), plan.inheritedNames)
 
 	values := make(map[string]any, len(plan.entries)+len(overridePairs))
 	for _, entry := range plan.entries {
@@ -200,7 +205,7 @@ func resolveInlineSchemaEntriesNoValidation(plan *dagParamPlan, rawParams string
 		values[pair.Name] = pair.Value
 	}
 
-	return appendInternalRuntimeEntries(entriesFromTypedMap(values, plan.schemaOrder), internalPairs), nil
+	return appendPassThroughEntries(entriesFromTypedMap(values, plan.schemaOrder), passThroughPairs), nil
 }
 
 func schemaDisallowsAdditionalProperties(root *jsonschema.Schema) bool {

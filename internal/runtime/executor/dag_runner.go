@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 )
 
@@ -61,6 +62,9 @@ type SubDAGExecutor struct {
 	// externalStepRetry shifts step retry waiting out of the child process and
 	// back to the parent executor.
 	externalStepRetry bool
+
+	// nodeStep names the parent's command step the child runs alone.
+	nodeStep string
 }
 
 // WorkspaceSeed contains workspace contents shared across a DAG-run hierarchy.
@@ -125,6 +129,22 @@ func NewSubDAGExecutorForDAG(ctx context.Context, dag *ir.DAG) (*SubDAGExecutor,
 	}
 	rCtx := runctx.GetContext(ctx)
 	return newSubDAGExecutor(ctx, rCtx, dag, ""), nil
+}
+
+// NewNodeStepExecutor creates a SubDAGExecutor whose child runs the current
+// DAG's command step stepName alone, bound to one node (RFC 013).
+func NewNodeStepExecutor(ctx context.Context, stepName string) (*SubDAGExecutor, error) {
+	rCtx := runctx.GetContext(ctx)
+	if rCtx.DAG == nil {
+		return nil, fmt.Errorf("step %q runs on nodes, but its DAG is not set", stepName)
+	}
+	dag, err := rCtx.DAG.NodeStepChild(stepName)
+	if err != nil {
+		return nil, err
+	}
+	executor := newSubDAGExecutor(ctx, rCtx, dag, "")
+	executor.nodeStep = stepName
+	return executor, nil
 }
 
 func newSubDAGExecutor(ctx context.Context, rCtx runctx.Context, dag *ir.DAG, tempFile string) *SubDAGExecutor {
@@ -215,7 +235,7 @@ func (e *SubDAGExecutor) Execute(ctx context.Context, runParams RunParams, workD
 	if err := e.cancellationErr(ctx); err != nil {
 		return nil, err
 	}
-	return e.subWorkflowRunner.Run(runCtx, req)
+	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Run(runCtx, req))
 }
 
 // Reuse returns the persisted result of a child run without executing it.
@@ -238,7 +258,7 @@ func (e *SubDAGExecutor) Reuse(ctx context.Context, runParams RunParams, workDir
 	if err := e.cancellationErr(ctx); err != nil {
 		return nil, err
 	}
-	return e.subWorkflowRunner.Run(runCtx, req)
+	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Run(runCtx, req))
 }
 
 // Retry executes a parent-managed step retry for a previously started sub DAG.
@@ -266,12 +286,25 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 	// Only an explicit child retry path carries the parent's bypass scope.
 	// Automatic retries of a newly started child have no retry path.
 	bypassPreconditions := runctx.GetContext(ctx).BypassPreconditions && path.Step != ""
-	return e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
+	return reportSubRunUsage(ctx)(e.subWorkflowRunner.Retry(runCtx, SubWorkflowRetryRequest{
 		SubWorkflowRequest:  req,
 		StepName:            stepName,
 		IncludeDownstream:   runctx.GetContext(ctx).IncludeDownstream,
 		BypassPreconditions: bypassPreconditions,
-	})
+	}))
+}
+
+// reportSubRunUsage passes a child run's result through, after keeping what
+// the child used on models as the step's. The child's entry replaces the one
+// before, since a retried or reused child's total already covers its earlier
+// attempts.
+func reportSubRunUsage(ctx context.Context) func(*ir.RunStatus, error) (*ir.RunStatus, error) {
+	return func(result *ir.RunStatus, err error) (*ir.RunStatus, error) {
+		if result != nil {
+			modelusage.FromContext(ctx).SetReported(modelusage.SubRunSource(result.DAGRunID), result.ModelUsage)
+		}
+		return result, err
+	}
 }
 
 func validateSubWorkflowRequest(req SubWorkflowRequest) error {
@@ -280,6 +313,9 @@ func validateSubWorkflowRequest(req SubWorkflowRequest) error {
 	}
 	if req.RootDAGRun.Zero() {
 		return errRootDAGRunNotSet
+	}
+	if len(req.TargetNodes) > 0 && len(req.WorkerSelector) > 0 {
+		return fmt.Errorf("DAG %q: %w", req.DAG.Name, ir.ErrNodeListOnWorkers)
 	}
 	return nil
 }
@@ -304,6 +340,13 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		WorkerSelector:    cloneWorkerSelector(e.effectiveWorkerSelector()),
 		ExternalStepRetry: e.externalStepRetry,
 		PassedEnv:         runParams.PassedEnv,
+		ScheduleTime:      rCtx.ScheduleTime,
+		ScheduleWindow:    rCtx.ScheduleWindow,
+		Node:              runParams.Node,
+		TargetWorkerID:    runParams.TargetWorkerID,
+		NodeStep:          e.nodeStep,
+		TargetNodes:       rCtx.TargetNodes,
+		ConfirmRecord:     runParams.ConfirmRecord,
 	}
 	if e.workspaceSeed != nil {
 		req.Workspace = &SubWorkflowWorkspace{

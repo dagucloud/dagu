@@ -6,7 +6,9 @@ package agentloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -35,13 +37,16 @@ var unsafeToolNameChars = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 type Catalog struct {
 	tools      []llmpkg.Tool
 	stepByTool map[string]string
+	// inputs holds, for each tool that runs a child DAG, the argument names it
+	// accepts: the inputs it offers and the params its step pins.
+	inputs map[string]map[string]struct{}
 }
 
 // NewCatalog builds the tool catalog from an agent DAG's declared steps. A
 // step that runs a child DAG advertises that DAG's parameters, so the agent
 // can pass arguments through.
 func NewCatalog(ctx context.Context, dag *ir.DAG) (*Catalog, error) {
-	c := &Catalog{stepByTool: make(map[string]string)}
+	c := &Catalog{stepByTool: make(map[string]string), inputs: make(map[string]map[string]struct{})}
 
 	used := map[string]struct{}{SetTaskStatusTool: {}, AskUserTool: {}}
 	for _, step := range dag.Steps {
@@ -63,6 +68,9 @@ func NewCatalog(ctx context.Context, dag *ir.DAG) (*Catalog, error) {
 		params, err := stepParameters(child, step)
 		if err != nil {
 			return nil, err
+		}
+		if step.SubDAG != nil {
+			c.inputs[name] = acceptedArgs(params, step)
 		}
 
 		c.tools = append(c.tools, llmpkg.Tool{
@@ -145,6 +153,34 @@ func (c *Catalog) Tools() []llmpkg.Tool {
 func (c *Catalog) StepFor(tool string) (string, bool) {
 	step, ok := c.stepByTool[tool]
 	return step, ok
+}
+
+// undeclaredArg returns the first argument, in name order, that a tool running
+// a child DAG does not accept.
+func (c *Catalog) undeclaredArg(tool string, args map[string]any) (string, bool) {
+	accepted, ok := c.inputs[tool]
+	if !ok {
+		return "", false
+	}
+	for _, name := range slices.Sorted(maps.Keys(args)) {
+		if _, ok := accepted[name]; !ok {
+			return name, true
+		}
+	}
+	return "", false
+}
+
+// acceptedArgs lists the inputs of a tool's schema and the params its step pins.
+func acceptedArgs(schema map[string]any, step ir.Step) map[string]struct{} {
+	accepted := PinnedParams(step)
+	if accepted == nil {
+		accepted = make(map[string]struct{})
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name := range properties {
+		accepted[name] = struct{}{}
+	}
+	return accepted
 }
 
 // ToolNames lists every advertised tool name.

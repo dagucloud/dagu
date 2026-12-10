@@ -5,6 +5,12 @@ import { Button } from '@/components/ui/button';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
 import WorkersSummary from '../../features/dashboard/components/WorkersSummary';
+import WorkerInvites, {
+  inviteBaseline,
+} from '../../features/workers/components/WorkerInvites';
+import { WorkerActionsHost } from '../../features/workers/components/WorkerRemoval';
+import { useWorkersList } from '../../features/workers/hooks/useWorkersList';
+import H2CCallers from '../../features/system-status/components/H2CCallers';
 import PathsCard from '../../features/system-status/components/PathsCard';
 import ResourceChart from '../../features/system-status/components/ResourceChart';
 import SchedulerPauseControl from '../../features/system-status/components/SchedulerPauseControl';
@@ -39,6 +45,8 @@ function SystemStatus() {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [autoRefresh, setAutoRefresh] = React.useState(true);
   const [lastUpdateTime, setLastUpdateTime] = React.useState<Date>(new Date());
+  // Each manual refresh reads the invites list again.
+  const [refreshes, setRefreshes] = React.useState(0);
 
   React.useEffect(() => {
     appBarContext.setTitle('System Status');
@@ -99,22 +107,9 @@ function SystemStatus() {
     }
   );
 
-  const {
-    data: workersData,
-    error: workersError,
-    mutate: mutateWorkers,
-  } = useQuery(
-    '/workers',
-    {
-      params: {
-        query: {
-          remoteNode: appBarContext.selectedRemoteNode || 'local',
-        },
-      },
-    },
-    {
-      refreshInterval: autoRefresh ? 1000 : 0,
-    }
+  const workersList = useWorkersList(
+    appBarContext.selectedRemoteNode || 'local',
+    autoRefresh
   );
 
   const {
@@ -137,12 +132,13 @@ function SystemStatus() {
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
+    setRefreshes((count) => count + 1);
     try {
       await Promise.all([
         mutateResource(),
         mutateScheduler(),
         mutateCoordinator(),
-        mutateWorkers(),
+        workersList.mutate(),
         mutateTunnel(),
       ]);
       setLastUpdateTime(new Date());
@@ -241,6 +237,9 @@ function SystemStatus() {
                 port: c.port,
                 status: c.status,
                 startedAt: c.startedAt,
+                detail: c.h2cCallers?.length ? (
+                  <H2CCallers callers={c.h2cCallers} />
+                ) : undefined,
               })) || []
             }
             icon={<Server className="h-4 w-4" />}
@@ -266,14 +265,22 @@ function SystemStatus() {
         className="card-obsidian flex max-h-[60vh] flex-col overflow-hidden"
         style={{ minHeight: '200px' }}
       >
-        <WorkersSummary
-          workers={workersData?.workers || []}
-          isLoading={!workersData && !workersError}
-          errors={
-            workersError ? [errorText(workersError)!] : workersData?.errors
-          }
-        />
+        <WorkerActionsHost
+          workers={workersList.workers || []}
+          available={workersList.available}
+        >
+          <WorkersSummary
+            workers={workersList.workers || []}
+            isLoading={workersList.isLoading}
+            errors={workersList.errors}
+          />
+        </WorkerActionsHost>
       </div>
+      <WorkerInvites
+        workers={inviteBaseline(workersList)}
+        live={autoRefresh}
+        refreshes={refreshes}
+      />
 
       {/* Resource Usage */}
       <h2 className="text-xl font-semibold mt-8 mb-4">

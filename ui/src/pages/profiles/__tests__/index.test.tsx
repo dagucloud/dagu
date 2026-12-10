@@ -2,12 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RuntimeProfileEntryKind, RuntimeProfileStatus } from '@/api/v1/schema';
+import {
+  ProjectState,
+  RuntimeProfileEntryKind,
+  RuntimeProfileStatus,
+  UserRole,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ProjectContext } from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
 import ProfilesPage from '..';
 
@@ -16,7 +22,7 @@ const mutateMock = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
-  useCanWriteForWorkspace: () => false,
+  useCanWriteWorkspaceSettings: () => false,
   useIsAdmin: () => false,
 }));
 
@@ -47,6 +53,44 @@ function renderPage(initialEntry = '/profiles') {
       >
         <ProfilesPage />
       </AppBarContext.Provider>
+    </MemoryRouter>
+  );
+}
+
+// A developer of a project that is not the default one, with no server role.
+function renderInProject() {
+  render(
+    <MemoryRouter initialEntries={['/profiles']}>
+      <ProjectContext.Provider
+        value={{
+          enabled: true,
+          projects: [
+            {
+              name: 'payments',
+              displayName: 'Payments',
+              createdAt: '2026-01-01T00:00:00Z',
+              state: ProjectState.active,
+              role: UserRole.developer,
+            },
+          ],
+          loaded: true,
+          error: null,
+          project: 'payments',
+          selectProject: () => undefined,
+          refresh: () => undefined,
+        }}
+      >
+        <AppBarContext.Provider
+          value={
+            {
+              setTitle: vi.fn(),
+              selectedRemoteNode: 'local',
+            } as never
+          }
+        >
+          <ProfilesPage />
+        </AppBarContext.Provider>
+      </ProjectContext.Provider>
     </MemoryRouter>
   );
 }
@@ -140,6 +184,17 @@ describe('ProfilesPage', () => {
     expect(
       screen.getByRole('heading', { name: 'Profiles', level: 2 })
     ).toBeVisible();
+  });
+
+  // The server lets a project developer change the defaults of the project.
+  it('reads the defaults of a project for its developer', () => {
+    renderInProject();
+
+    const calls = (useQuery as unknown as { mock: { calls: unknown[][] } }).mock
+      .calls;
+    const global = calls.filter(([path]) => path === '/profiles/_global');
+    expect(global.length).toBeGreaterThan(0);
+    expect(global.every(([, init]) => init != null)).toBe(true);
   });
 
   it('disables protected profile mutations for non-admin managers', async () => {

@@ -19,6 +19,17 @@ import (
 
 const latestAttemptFileName = ".dagrun.latest"
 
+// latestAttemptLockDirName is the directory, in a DAG's dag-runs directory,
+// of the lock that orders the writes of the latest attempt pointer. It is
+// apart from the DAG's run lock, which a new attempt waits for: a process
+// that stops while it writes the pointer leaves its lock held until the
+// lock is stale, which then only skips pointer writes.
+const latestAttemptLockDirName = ".dagrun.latest.lock"
+
+// writeLatestAttemptPointer writes the pointer file; tests replace it to hold
+// a write in progress.
+var writeLatestAttemptPointer = fileutil.WriteFileAtomic
+
 var (
 	errLatestAttemptPointerInvalid = errors.New("latest attempt pointer invalid")
 	// errLatestAttemptBeforeCutoff reports a valid pointer to a run created
@@ -45,7 +56,7 @@ func updateLatestAttemptPointer(ctx context.Context, statusFile string) error {
 		return nil
 	}
 
-	lock := dirlock.New(candidate.dagRunsDir, nil)
+	lock := dirlock.New(filepath.Join(candidate.dagRunsDir, latestAttemptLockDirName), nil)
 	if err := lock.TryLock(); err != nil {
 		if errors.Is(err, dirlock.ErrLockConflict) {
 			return nil
@@ -80,7 +91,7 @@ func updateLatestAttemptPointer(ctx context.Context, statusFile string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := fileutil.WriteFileAtomic(latestAttemptPointerPath(candidate.dagRunsDir), data, 0600); err != nil {
+	if err := writeLatestAttemptPointer(latestAttemptPointerPath(candidate.dagRunsDir), data, 0600); err != nil {
 		return err
 	}
 	if unlockErr := lock.Unlock(); unlockErr != nil {
@@ -99,14 +110,14 @@ func (dr DataRoot) latestAttemptFromPointer(ctx context.Context, cache *fileutil
 	if err != nil {
 		return nil, err
 	}
-	run, err := newDAGRun(info.runDir, dr.artifactDir)
+	run, err := newDAGRun(info.runDir, dr.artifactDir, dr.paths)
 	if err != nil {
 		return nil, err
 	}
 	if !cutoff.IsZero() && run.timestamp.Before(cutoff.Time) {
 		return nil, errLatestAttemptBeforeCutoff
 	}
-	attempt, err := NewAttempt(info.statusFile, cache, WithArtifactRoot(dr.artifactDir))
+	attempt, err := NewAttempt(info.statusFile, cache, run.attemptOptions()...)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ package persis
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -15,6 +16,12 @@ import (
 type DAGRepository struct {
 	store   DAGDefinitionStore
 	options DAGRepositoryOptions
+}
+
+// Calendars returns the source of the calendar files that schedules name,
+// or nil when the repository has none.
+func (r *DAGRepository) Calendars() *spec.CalendarSource {
+	return r.options.Calendars
 }
 
 // NewDAGRepository creates a repository backed by the given definition store.
@@ -27,8 +34,17 @@ func (r *DAGRepository) loadOptions(opts ...spec.LoadOption) []spec.LoadOption {
 	if r.options.BaseConfigPath != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(r.options.BaseConfigPath))
 	}
+	if len(r.options.BaseConfigFallback) > 0 {
+		loadOpts = append(loadOpts, spec.WithBaseConfigFallback(r.options.BaseConfigFallback...))
+	}
 	if r.options.WorkspaceBaseConfigDir != "" {
 		loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(r.options.WorkspaceBaseConfigDir))
+	}
+	if r.options.DAGsDir != "" {
+		loadOpts = append(loadOpts, spec.WithDAGsDir(r.options.DAGsDir))
+	}
+	if r.options.Calendars != nil {
+		loadOpts = append(loadOpts, spec.WithCalendars(r.options.Calendars))
 	}
 	return append(loadOpts, opts...)
 }
@@ -52,8 +68,31 @@ func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
 }
 
+// WithFileLocks runs fn while holding the write lock of each DAG file at
+// paths, as DAGDefinitionStore describes.
+func (r *DAGRepository) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	return r.store.WithFileLocks(ctx, paths, fn)
+}
+
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
 	return r.store.GetMetadata(ctx, id)
+}
+
+// MetadataByIDs returns the metadata of each DAG that an id names, by id. An
+// id that names no DAG, or a DAG whose metadata cannot be read, is left out.
+func (r *DAGRepository) MetadataByIDs(ctx context.Context, ids []string) (map[string]*ir.DAG, error) {
+	return r.store.MetadataByIDs(ctx, ids)
+}
+
+// ServiceDAGNames returns the names of the DAGs that set a restart policy.
+func (r *DAGRepository) ServiceDAGNames(ctx context.Context) ([]string, error) {
+	return r.store.ServiceDAGNames(ctx)
+}
+
+// SavedServiceDAGNames returns the names of the DAGs that set a restart
+// policy without building a listing, or false when none is saved.
+func (r *DAGRepository) SavedServiceDAGNames() ([]string, bool) {
+	return r.store.SavedServiceDAGNames()
 }
 
 func (r *DAGRepository) GetDetails(ctx context.Context, id string, opts DAGLoadOptions) (*ir.DAG, error) {
@@ -93,6 +132,24 @@ func (r *DAGRepository) LoadSpec(ctx context.Context, source []byte, name string
 }
 
 func (r *DAGRepository) UpdateSpec(ctx context.Context, id string, source []byte) error {
+	if err := r.validateSpec(ctx, id, source); err != nil {
+		return err
+	}
+	return r.store.Update(ctx, id, source)
+}
+
+// UpdateSpecIfMatch is UpdateSpec for a source that was read with the SHA-256
+// expectedSHA256. When the source changed since, it writes nothing and
+// returns an error that wraps ErrConflict.
+func (r *DAGRepository) UpdateSpecIfMatch(ctx context.Context, id, expectedSHA256 string, source []byte) error {
+	if err := r.validateSpec(ctx, id, source); err != nil {
+		return err
+	}
+	return r.store.UpdateIfMatch(ctx, id, expectedSHA256, source)
+}
+
+// validateSpec loads source as the DAG id and validates it.
+func (r *DAGRepository) validateSpec(ctx context.Context, id string, source []byte) error {
 	definition, err := r.store.Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to locate DAG %s: %w", id, err)
@@ -110,10 +167,7 @@ func (r *DAGRepository) UpdateSpec(ctx context.Context, id string, source []byte
 	if err != nil {
 		return err
 	}
-	if err := dag.Validate(); err != nil {
-		return err
-	}
-	return r.store.Update(ctx, id, source)
+	return dag.Validate()
 }
 
 func (r *DAGRepository) SetSuspended(ctx context.Context, id string, suspended bool) error {
@@ -122,6 +176,12 @@ func (r *DAGRepository) SetSuspended(ctx context.Context, id string, suspended b
 
 func (r *DAGRepository) IsSuspended(ctx context.Context, id string) (bool, error) {
 	return r.store.IsSuspended(ctx, id)
+}
+
+// SuspendedSince reports when the suspension of a DAG began, or false when
+// the DAG is not suspended.
+func (r *DAGRepository) SuspendedSince(ctx context.Context, id string) (time.Time, bool, error) {
+	return r.store.SuspendedSince(ctx, id)
 }
 
 // MigrateSuspensionState makes legacy suspension state available in primary storage

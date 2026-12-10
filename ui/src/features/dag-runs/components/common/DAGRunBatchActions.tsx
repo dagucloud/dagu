@@ -81,6 +81,21 @@ function DAGRunBatchActions({
   const [useCurrentDagFile, setUseCurrentDagFile] = React.useState(false);
   const [rescheduleSourceLoading, setRescheduleSourceLoading] =
     React.useState(false);
+  const clearSelectionRef = React.useRef<HTMLButtonElement>(null);
+  // True after "Select all loaded" is activated while it holds focus. The
+  // button unmounts once every loaded run is selected, which would drop
+  // keyboard focus to the document.
+  const refocusAfterSelectAllRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!refocusAfterSelectAllRef.current) {
+      return;
+    }
+    refocusAfterSelectAllRef.current = false;
+    if (document.activeElement === document.body) {
+      clearSelectionRef.current?.focus();
+    }
+  });
 
   const summaryText =
     selectedCount === 0
@@ -213,7 +228,7 @@ function DAGRunBatchActions({
     <>
       <div
         className={cn(
-          'mb-3 flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 transition-colors',
+          'mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1 transition-colors',
           selectedCount > 0
             ? 'border-primary/40 bg-primary/5'
             : 'border-transparent'
@@ -229,22 +244,29 @@ function DAGRunBatchActions({
         >
           {summaryText}
         </div>
-        {/* Bulk actions appear only once there is something to act on. */}
+        {/* Select all stays until every loaded run is selected; bulk actions
+            appear only once there is something to act on. */}
         <div className="flex flex-wrap items-center gap-2">
-          {selectedCount === 0 ? (
+          {selectedCount < loadedCount && (
             <Button
               variant="ghost"
-              size="sm"
-              onClick={onSelectAllLoaded}
-              disabled={loadedCount === 0 || isRunning}
+              size="xs"
+              onClick={(event) => {
+                refocusAfterSelectAllRef.current =
+                  document.activeElement === event.currentTarget;
+                onSelectAllLoaded();
+              }}
+              disabled={isRunning}
             >
               <I18nText text={'Select all loaded'} />
             </Button>
-          ) : (
+          )}
+          {selectedCount > 0 && (
             <>
               <Button
+                ref={clearSelectionRef}
                 variant="ghost"
-                size="sm"
+                size="xs"
                 onClick={onClearSelection}
                 disabled={isRunning}
               >
@@ -252,7 +274,7 @@ function DAGRunBatchActions({
               </Button>
               <Button
                 variant="outline"
-                size="sm"
+                size="xs"
                 onClick={() => openBatchDialog('retry')}
                 disabled={isRunning}
               >
@@ -260,7 +282,7 @@ function DAGRunBatchActions({
               </Button>
               <Button
                 variant="outline"
-                size="sm"
+                size="xs"
                 onClick={() => openBatchDialog('reschedule')}
                 disabled={isRunning}
               >
@@ -268,7 +290,7 @@ function DAGRunBatchActions({
               </Button>
               <Button
                 variant="destructive"
-                size="sm"
+                size="xs"
                 onClick={() => openBatchDialog('delete')}
                 disabled={isRunning}
               >

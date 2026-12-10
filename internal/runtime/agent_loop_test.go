@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -27,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate/memstore"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
@@ -63,6 +65,7 @@ type fakeModel struct {
 	failureFromRequest     int
 	promptTokens           int
 	system                 string
+	authorization          string
 	toolResults            []string
 	toolResultIDs          []string
 }
@@ -88,8 +91,20 @@ func (m *fakeModel) observationIDs() []string {
 	return append([]string(nil), m.toolResultIDs...)
 }
 
-// captureSystem records the system message so tests can assert on the prompt.
+// lastAuthorization returns the Authorization header of the most recent
+// request, which carries the model key.
+func (m *fakeModel) lastAuthorization() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.authorization
+}
+
+// captureSystem records the system message, the tool results and the
+// Authorization header of a request.
 func (m *fakeModel) captureSystem(r *http.Request) {
+	m.mu.Lock()
+	m.authorization = r.Header.Get("Authorization")
+	m.mu.Unlock()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return
@@ -253,6 +268,11 @@ type agentHelper struct {
 	dag    *ir.DAG
 	plan   *runtime.Plan
 	model  *fakeModel
+	// secrets are the NAME=value secrets of the run.
+	secrets []string
+	// runSecrets returns, for each process of the run, the registry secrets
+	// that a step fetches when it starts, as on a worker.
+	runSecrets func() *runctx.RunSecrets
 	// runErr is what Run returned, which determines the process exit code.
 	runErr error
 }
@@ -314,7 +334,8 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 
 	ch.dag.WorkingDir = t.TempDir()
 	logPath := path.Join(ch.cfg.LogDir, fmt.Sprintf("%s_%s.log", ch.dag.Name, ch.cfg.DAGRunID))
-	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath)
+	ctx := runtime.NewContext(ch.Context, ch.dag, ch.cfg.DAGRunID, logPath,
+		runtime.WithSecrets(ch.secrets), runtime.WithRunSecrets(ch.processRunSecrets()))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -324,6 +345,15 @@ func (ch *agentHelper) run(t *testing.T) ir.Status {
 	<-drained
 
 	return ch.runner.Status(context.Background(), ch.plan)
+}
+
+// processRunSecrets returns the registry secrets that a step of a new process
+// of the run fetches, or nil when the run resolves every secret at its start.
+func (ch *agentHelper) processRunSecrets() *runctx.RunSecrets {
+	if ch.runSecrets == nil {
+		return nil
+	}
+	return ch.runSecrets()
 }
 
 func (ch *agentHelper) node(t *testing.T, name string) *runtime.Node {
@@ -1255,7 +1285,8 @@ func resumeAgentWith(
 	runner := runtime.New(cfg)
 
 	logPath := path.Join(cfg.LogDir, fmt.Sprintf("%s_resume.log", dag.Name))
-	ctx := runtime.NewContext(prev.Context, dag, cfg.DAGRunID, logPath)
+	ctx := runtime.NewContext(prev.Context, dag, cfg.DAGRunID, logPath,
+		runtime.WithSecrets(prev.secrets), runtime.WithRunSecrets(prev.processRunSecrets()))
 
 	progressCh := make(chan runtime.ProgressUpdate)
 	drained := drainProgress(progressCh)
@@ -1496,6 +1527,166 @@ func TestAgentLoop_ResolvesPromptVariables(t *testing.T) {
 	system := ch.model.lastSystemPrompt()
 	assert.Contains(t, system, "The operator's instruction is shipped.")
 	assert.NotContains(t, system, "${params.GOAL}")
+}
+
+const agentStepSecretsDAG = `
+type: agent
+secrets:
+  - name: MODEL_KEY
+    provider: env
+    key: AGENT_TEST_MODEL_KEY
+  - name: DEPLOY_TOKEN
+    ref: prod/deploy
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+  api_key_name: MODEL_KEY
+steps:
+  - name: deploy
+    secrets: [DEPLOY_TOKEN]
+    run: %s
+    output: RESULT
+tasks:
+  - name: deployed
+    description: done when deploy ran
+`
+
+// Spec 032, "Secrets": in a DAG with step scope, an action gets the secrets
+// of its list and not the model key, the model call gets the key, and a
+// question that the model writes resolves no secret. The value of a secret
+// that the action prints is masked in what the model receives and in the
+// transcript, also when the action fetches it when it starts, as on a worker,
+// where a process that resumes the run does not know the value.
+func TestAgentLoop_StepSecrets(t *testing.T) {
+	t.Parallel()
+
+	for _, worker := range []bool{false, true} {
+		t.Run(fmt.Sprintf("worker=%t", worker), func(t *testing.T) {
+			t.Parallel()
+
+			run := test.ForOS(
+				`if [ "$DEPLOY_TOKEN" = deploy-secret ]; then echo deploy-ok; fi; echo "$DEPLOY_TOKEN"; printenv MODEL_KEY || echo no-model-key`,
+				`if ($env:DEPLOY_TOKEN -eq 'deploy-secret') { 'deploy-ok' }; $env:DEPLOY_TOKEN; if ($null -eq $env:MODEL_KEY) { 'no-model-key' }`)
+			ch := setupAgent(t, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)),
+				turn{tool: "deploy"},
+				turn{tool: agentloop.AskUserTool, args: map[string]any{"question": "Is ${DEPLOY_TOKEN} right?"}},
+			)
+			ch.secrets = []string{"MODEL_KEY=model-secret", "DEPLOY_TOKEN=deploy-secret"}
+			if worker {
+				ch.secrets = ch.secrets[:1]
+				ch.runSecrets = func() *runctx.RunSecrets {
+					return runctx.NewRunSecrets(
+						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+				}
+			}
+
+			require.Equal(t, ir.Waiting, ch.run(t))
+			assert.Equal(t, "Bearer model-secret", ch.model.lastAuthorization())
+
+			observations := ch.model.observations()
+			require.Len(t, observations, 1)
+			assert.Contains(t, observations[0], "deploy-ok")
+			assert.Contains(t, observations[0], "no-model-key")
+			assert.NotContains(t, observations[0], "deploy-secret")
+
+			agent := ch.node(t, ir.AgentStepName)
+			assert.NotContains(t, transcript(agent.GetChatMessages()), "deploy-secret")
+			events := agentloop.EventsFromState(agent.State().AgentState)
+			last := events[len(events)-1]
+			assert.Equal(t, agentloop.EventAskUser, last.Kind)
+			assert.NotContains(t, last.Reason, "deploy-secret")
+
+			restored := roundTripNodes(t, ch, func(node *ir.Node) {
+				if node.Step.Name == ir.AskUserStepName {
+					node.Status = ir.NodeSucceeded
+					node.HumanTaskInput = json.RawMessage(`{"answer":"yes"}`)
+				}
+			})
+			resumed := resumeAgentWith(t, ch, fmt.Sprintf(agentStepSecretsDAG, test.ShellQuote(run)), restored,
+				turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+					"task": "deployed", "status": "completed", "reason": "deploy ran"}},
+			)
+			require.Equal(t, ir.Succeeded, resumed.status)
+			resumedObservations := resumed.model.observations()
+			require.Len(t, resumedObservations, 2)
+			assert.NotContains(t, resumedObservations[0], "deploy-secret",
+				"the process that resumes the run sends the masked transcript")
+		})
+	}
+}
+
+// agentRunSecretDAG publishes a secret resolved when the run starts. The
+// placeholder is llm.observation_max_bytes.
+const agentRunSecretDAG = `
+type: agent
+secrets:
+  - name: API_TOKEN
+    provider: env
+    key: AGENT_TEST_API_TOKEN
+llm:
+  provider: local
+  model: test-model
+  base_url: __DAGU_TEST_MODEL_URL__
+  observation_max_bytes: %d
+steps:
+  - name: fetch
+    action: outputs.write
+    with:
+      values:
+        TOKEN: ${API_TOKEN}
+tasks:
+  - name: fetched
+    description: done when fetch ran
+`
+
+const agentRunSecretValue = "run-secret-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN"
+
+// runAgentRunSecret runs agentRunSecretDAG with the given observation limit
+// and returns the agent node.
+func runAgentRunSecret(t *testing.T, maxBytes int) (*agentHelper, *runtime.Node) {
+	t.Helper()
+	ch := setupAgent(t, fmt.Sprintf(agentRunSecretDAG, maxBytes),
+		turn{tool: "fetch"},
+		turn{tool: agentloop.SetTaskStatusTool, args: map[string]any{
+			"task": "fetched", "status": "completed", "reason": "fetch ran"}},
+	)
+	ch.secrets = []string{"API_TOKEN=" + agentRunSecretValue}
+	require.Equal(t, ir.Succeeded, ch.run(t))
+	return ch, ch.node(t, ir.AgentStepName)
+}
+
+// The transcript is persisted and shown, so a secret resolved when the run
+// starts is masked before it enters it, not only when the model is called.
+func TestAgentLoop_MasksRunSecretInTranscript(t *testing.T) {
+	t.Parallel()
+
+	_, agent := runAgentRunSecret(t, 0)
+	text := transcript(agent.GetChatMessages())
+	assert.Contains(t, text, "*******")
+	assert.NotContains(t, text, agentRunSecretValue)
+}
+
+// The observation limit falls inside the secret. A cut before masking would
+// leave a part of the value that the masker no longer matches.
+func TestAgentLoop_MasksRunSecretBeforeLimit(t *testing.T) {
+	t.Parallel()
+
+	// "status: succeeded\noutputs: {"TOKEN":"" is 37 bytes and the marker 24,
+	// so a limit of 81 cuts the raw text after the first 20 bytes of the
+	// secret.
+	ch, _ := runAgentRunSecret(t, 81)
+	observations := ch.model.observations()
+	require.Len(t, observations, 1)
+	assert.Contains(t, observations[0], "*******")
+	assert.NotContains(t, observations[0], agentRunSecretValue[:10])
+}
+
+// fixedStepSecret gives its value to each step that fetches a secret.
+type fixedStepSecret string
+
+func (v fixedStepSecret) ResolveStepReference(context.Context, string, secretref.Ref) (string, error) {
+	return string(v), nil
 }
 
 // TestAgentLoop_AsksTheUserAndResumesWithTheAnswer covers a question the
@@ -1794,4 +1985,71 @@ func TestChildRunSummaryTruncatesOutputOnRuneBoundary(t *testing.T) {
 	summary := runtime.ChildRunSummary(ctx, "child-run", false)
 	require.Contains(t, summary, "outputs:")
 	assert.True(t, utf8.ValidString(summary))
+}
+
+// TestAgentArgsReachTheChildAsSent follows tool arguments down the path of a
+// child run: MergeParams, the evaluation of the step's child params in the
+// parent run, then the param parser of the child. Each value must arrive as
+// the model sent it, without adding a param, changing the pinned TARGET, or
+// expanding a variable or secret of the parent run.
+func TestAgentArgsReachTheChildAsSent(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	parent, err := spec.LoadYAML(th.Context, []byte(
+		"env:\n  - API_TOKEN: s3cret\nsteps:\n  - name: a\n    run: echo hi\n"))
+	require.NoError(t, err)
+	ctx := runtime.NewContext(th.Context, parent, "run-id", path.Join(t.TempDir(), "run.log"),
+		runtime.WithSecrets([]string{"DB_PASSWORD=hunter2"}))
+	child := []byte("params:\n  - QUERY: \"\"\n  - TEXT: \"\"\n  - TARGET: staging\n" +
+		"steps:\n  - name: a\n    run: echo hi\n")
+	injected := " TARGET=evil "
+
+	tests := []struct {
+		name  string
+		query any
+		want  string
+	}{
+		{name: "TrailingBackslash", query: `x\`, want: `x\`},
+		{name: "Quote", query: `x" TARGET="evil`, want: `x" TARGET="evil`},
+		{name: "EscapedQuote", query: `x\" TARGET=\"evil`, want: `x\" TARGET=\"evil`},
+		{name: "Newline", query: "x\nTARGET=evil", want: "x\nTARGET=evil"},
+		{name: "EqualsAndSpaces", query: "a=b c d=e", want: "a=b c d=e"},
+		{name: "ParentVariables", query: "${API_TOKEN} $API_TOKEN ${DB_PASSWORD}",
+			want: "${API_TOKEN} $API_TOKEN ${DB_PASSWORD}"},
+		{name: "EscapedDollar", query: `\$API_TOKEN \\$API_TOKEN`, want: `\$API_TOKEN \\$API_TOKEN`},
+		{name: "CommandText", query: "$(id) `id`", want: "$(id) `id`"},
+		{name: "NonASCII", query: "日本語 é", want: "日本語 é"},
+		{name: "Empty", query: "", want: ""},
+		{name: "List", query: []any{`x\`, "$API_TOKEN"}, want: `["x\\","$API_TOKEN"]`},
+		{name: "Object", query: map[string]any{"k": `v\`}, want: `{"k":"v\\"}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw := agentloop.MergeParams(`TARGET="prod"`,
+				map[string]any{"QUERY": tt.query, "TEXT": injected},
+				map[string]struct{}{"TARGET": {}})
+			params, err := runtime.ResolveString(ctx, raw, cmnvalue.SubDAGParamsField("sub_dag.params"))
+			require.NoError(t, err)
+			dag, err := spec.LoadYAML(th.Context, child, spec.WithParams(params))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"QUERY=" + tt.want, "TEXT=" + injected, "TARGET=prod"}, dag.Params)
+		})
+	}
+}
+
+// The run's deadline that cuts a DAG precondition short aborts an agent
+// DAG and is its error.
+func TestAgentLoop_PreconditionInterruptedByRunDeadline(t *testing.T) {
+	t.Parallel()
+
+	yaml := strings.Replace(agentDAG, "steps:",
+		"preconditions:\n  - condition: \""+test.Sleep(30*time.Second)+"\"\nsteps:", 1)
+	ch := setupAgent(t, yaml)
+	ctx, cancel := context.WithTimeout(ch.Context, 200*time.Millisecond)
+	defer cancel()
+	ch.Context = ctx
+
+	require.Equal(t, ir.Aborted, ch.run(t))
+	require.ErrorIs(t, ch.runErr, context.DeadlineExceeded)
 }

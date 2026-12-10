@@ -3,11 +3,6 @@
 
 package spec
 
-import (
-	"fmt"
-	"strings"
-)
-
 var legacyToSnakeCaseKey = map[string]string{
 	"workingDir":            "working_dir",
 	"skipIfSuccessful":      "skip_if_successful",
@@ -27,6 +22,7 @@ var legacyToSnakeCaseKey = map[string]string{
 	"restartWaitSec":        "restart_wait_sec",
 	"histRetentionDays":     "hist_retention_days",
 	"histRetentionRuns":     "hist_retention_runs",
+	"slotRetentionDays":     "slot_retention_days",
 	"maxActiveRuns":         "max_active_runs",
 	"maxActiveSteps":        "max_active_steps",
 	"maxCleanUpTimeSec":     "max_clean_up_time_sec",
@@ -77,59 +73,13 @@ var legacyToSnakeCaseKey = map[string]string{
 	"maxContextTokens":      "max_context_tokens",
 	"observationMaxBytes":   "observation_max_bytes",
 	"observationKeepRecent": "observation_keep_recent",
+	"maxFileChars":          "max_file_chars",
 }
 
 // removedKeyHint maps keys that were renamed or removed (not just re-cased) to
-// a complete replacement hint.
+// the sentence that names their replacement.
 var removedKeyHint = map[string]string{
-	"precondition": `"precondition" is no longer supported; use "preconditions"`,
-	"dir":          `"dir" is no longer supported; use "working_dir"`,
-	"executor":     `"executor" has been removed; use "action" and pass executor options under "with"`,
-}
-
-// withLegacyKeyHint appends replacement hints to decoder errors that report
-// unknown keys, covering both camelCase-to-snake_case renames and removed keys.
-func withLegacyKeyHint(err error) error {
-	if err == nil {
-		return nil
-	}
-
-	msg := err.Error()
-	const marker = "has invalid keys:"
-	_, after, ok := strings.Cut(msg, marker)
-	if !ok {
-		return err
-	}
-
-	raw := strings.TrimSpace(after)
-	if raw == "" {
-		return err
-	}
-
-	keys := strings.Split(raw, ",")
-	snakeCasePairs := make([]string, 0, len(keys))
-	clauses := make([]string, 0, len(keys))
-	for _, key := range keys {
-		k := strings.TrimSpace(strings.Trim(key, `"'`))
-		if k == "" {
-			continue
-		}
-		if hint, ok := removedKeyHint[k]; ok {
-			clauses = append(clauses, hint)
-			continue
-		}
-		if snake, ok := legacyToSnakeCaseKey[k]; ok {
-			snakeCasePairs = append(snakeCasePairs, fmt.Sprintf("%s -> %s", k, snake))
-		}
-	}
-
-	if len(snakeCasePairs) > 0 {
-		clauses = append([]string{
-			fmt.Sprintf("use snake_case keys (%s)", strings.Join(snakeCasePairs, ", ")),
-		}, clauses...)
-	}
-	if len(clauses) == 0 {
-		return err
-	}
-	return fmt.Errorf("%w; %s", err, strings.Join(clauses, "; "))
+	"precondition": `It is no longer supported; use "preconditions".`,
+	"dir":          `It is no longer supported; use "working_dir".`,
+	"executor":     `It has been removed; use "action" and pass executor options under "with".`,
 }

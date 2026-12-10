@@ -1,0 +1,109 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package untrusted
+
+import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"strings"
+	"testing"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// An untrusted step inside another untrusted step cannot get isolation: the
+// parent step holds the restricted user.
+func TestNestedUntrustedStep(t *testing.T) {
+	t.Parallel()
+
+	ctx := WithStep(context.Background(), &Step{name: "code"})
+	_, err := Begin(ctx, Request{StepName: "verify", Config: config.UntrustedConfig{Enabled: true}})
+	assert.EqualError(t, err, `untrusted step "verify" cannot run inside the untrusted step "code"`)
+
+	step, err := Begin(ctx, Request{StepName: "verify", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	assert.NoError(t, err)
+	assert.False(t, step.Isolated())
+}
+
+// Without a restricted user, an untrusted step fails before it starts, unless
+// the configuration turns the isolation off (Spec 103, "Without isolation").
+func TestBeginWithoutRestrictedUser(t *testing.T) {
+	t.Parallel()
+
+	_, err := Begin(context.Background(), Request{StepName: "verify", Log: io.Discard})
+	require.ErrorIs(t, err, ErrIsolationRequired)
+	for _, part := range []string{`untrusted step "verify"`, reasonIsolationRequired, "untrusted.uid", "untrusted.gid", "untrusted.isolation"} {
+		assert.Contains(t, err.Error(), part)
+	}
+
+	var log strings.Builder
+	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.UntrustedConfig{IsolationOff: true}, Log: &log})
+	require.NoError(t, err)
+	assert.False(t, step.Isolated())
+	assert.Equal(t, IsolationOffLine+"\n", log.String())
+}
+
+// A restricted user with the ID 0, or with the IDs of the worker user, fails
+// the step before Dagu stops any process of that user (Spec 103, "The
+// restricted user").
+func TestBeginWithRestrictedUserFails(t *testing.T) {
+	t.Parallel()
+
+	configs := []config.UntrustedConfig{
+		{Enabled: true},
+		{Enabled: true, UID: 64011},
+	}
+	// Windows has no user ID: Geteuid returns -1 there.
+	if euid := os.Geteuid(); euid >= 0 {
+		configs = append(configs, config.UntrustedConfig{Enabled: true, UID: uint32(euid), GID: 64011}) //nolint:gosec // A user ID fits in uint32.
+	}
+	for _, cfg := range configs {
+		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
+		assert.Nil(t, step)
+		assert.ErrorContains(t, err, `untrusted step "verify": untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user`)
+	}
+}
+
+// A trusted step and a step without isolation get an empty private folder
+// in the system temp folder, which the remove func removes with all it
+// holds.
+func TestTempDir(t *testing.T) {
+	t.Parallel()
+
+	for name, step := range map[string]*Step{"Trusted": nil, "IsolationOff": {name: "verify"}} {
+		dir, remove, err := step.TempDir("dagu-test-")
+		require.NoError(t, err, name)
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err, name)
+		assert.Empty(t, entries, name)
+		if goruntime.GOOS != "windows" {
+			info, err := os.Stat(dir)
+			require.NoError(t, err, name)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), name)
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600), name)
+		// A process of the step can leave a folder that its owner cannot write.
+		locked := filepath.Join(dir, "locked")
+		require.NoError(t, os.Mkdir(locked, 0o700), name)
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "history.jsonl"), []byte("{}"), 0o600), name)
+		require.NoError(t, os.Chmod(locked, 0o500), name)
+		require.NoError(t, remove(), name)
+		assert.NoDirExists(t, dir, name)
+	}
+}
+
+// filterEnv drops the variables of Dagu, but DAGU_OUTPUT_FILE, and never
+// returns nil.
+func TestFilterEnv(t *testing.T) {
+	t.Parallel()
+
+	got := filterEnv([]string{"PATH=/bin", "DAGU_HOME=/root/.dagu", "dagu_lower=x", "DAGU_OUTPUT_FILE=/out", "DAG_RUN_ID=1", "DAGUX=kept"})
+	assert.Equal(t, []string{"PATH=/bin", "DAGU_OUTPUT_FILE=/out", "DAG_RUN_ID=1", "DAGUX=kept"}, got)
+	assert.NotNil(t, filterEnv(nil))
+}

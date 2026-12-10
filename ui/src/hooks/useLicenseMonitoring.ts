@@ -1,16 +1,24 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback } from 'react';
-import type { components, LicenseMonitoringLevel } from '@/api/v1/schema';
+import { useCallback, useRef } from 'react';
+import { type components, LicenseMonitoringLevel } from '@/api/v1/schema';
 import { useI18n } from '@/i18n/I18nProvider';
 import { useClient, useQuery } from './api';
 
 export type LicenseMonitoring = components['schemas']['LicenseMonitoring'];
 
 /**
+ * How often a server set to report is read while its first report has not
+ * shown, as right after it connects, and for how long.
+ */
+const FIRST_REPORT_REFRESH_MS = 3_000;
+const FIRST_REPORT_WAIT_MS = 2 * 60_000;
+
+/**
  * Reads what a server reports to Dagu Console and lets an administrator
- * change it. Nothing is requested while `enabled` is false.
+ * change it. Nothing is requested while `enabled` is false. A refreshing
+ * read refreshes sooner until the first report shows.
  */
 export function useLicenseMonitoring(
   remoteNode: string,
@@ -18,10 +26,28 @@ export function useLicenseMonitoring(
 ) {
   const client = useClient();
   const { ts } = useI18n();
+  // When the server began to wait for its first report to show.
+  const awaitingSince = useRef<number | null>(null);
   const { data, error, mutate } = useQuery(
     '/license/monitoring',
     enabled ? { params: { query: { remoteNode } } } : null,
-    { refreshInterval }
+    {
+      refreshInterval: (latest?: LicenseMonitoring) => {
+        const awaiting =
+          refreshInterval > 0 &&
+          latest !== undefined &&
+          latest.level !== LicenseMonitoringLevel.off &&
+          !latest.lastReportAt;
+        if (!awaiting) {
+          awaitingSince.current = null;
+          return refreshInterval;
+        }
+        awaitingSince.current ??= Date.now();
+        return Date.now() - awaitingSince.current < FIRST_REPORT_WAIT_MS
+          ? FIRST_REPORT_REFRESH_MS
+          : refreshInterval;
+      },
+    }
   );
 
   const setLevel = useCallback(

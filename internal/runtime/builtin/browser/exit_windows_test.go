@@ -6,16 +6,21 @@
 package browser
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"os"
 	"os/exec"
-	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 )
 
@@ -79,6 +84,58 @@ func TestCloseBrowserLeavesReusedProcessIDAlone(t *testing.T) {
 	assert.True(t, procutil.IsAlive(helperPID), "its child keeps running")
 }
 
+// A session's browser that exited long before the session closes may have
+// passed its ID to another program. A child that program started looks like
+// a helper the browser left, as the helper of the ended browser here does,
+// so closing the session leaves it alone.
+func TestExitSessionBrowserLeavesChildrenOfExitedBrowser(t *testing.T) {
+	t.Parallel()
+
+	browser, childPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	require.NoError(t, browser.Process.Kill())
+	_ = browser.Wait()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	cdpURL := "http://" + listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	err = exitSessionBrowser(context.Background(), browserhost.Record{
+		CDPURL:           cdpURL,
+		BrowserPID:       browser.Process.Pid,
+		BrowserStartedAt: startedAt,
+	})
+	require.NoError(t, err)
+	assert.True(t, procutil.IsAlive(childPID), "the child keeps running")
+}
+
+// The browser runtime ends a launched browser with taskkill, whose exit
+// status reports the processes it could not end. Once the browser and its
+// helpers have exited, closing drops that status, the browser having gone as
+// asked, and reports only what else went wrong.
+func TestCloseBrowserDropsExitStatusOfExitedTree(t *testing.T) {
+	t.Parallel()
+
+	browser, helperPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	exitStatus := exec.Command("cmd", "/c", "exit 255").Run()
+	require.ErrorAs(t, exitStatus, new(*exec.ExitError))
+	profileErr := errors.New("remove profile: access is denied")
+
+	err := closeBrowser(context.Background(), browser.Process.Pid, startedAt, func(context.Context) error {
+		if err := browser.Process.Kill(); err != nil {
+			return err
+		}
+		_ = browser.Wait()
+		return errors.Join(exitStatus, profileErr)
+	})
+	require.ErrorIs(t, err, profileErr)
+	assert.False(t, errors.As(err, new(*exec.ExitError)), "the exit status is dropped: %v", err)
+	assert.False(t, procutil.IsAlive(helperPID), "the helper is ended")
+}
+
 // While the runtime is still closing, a tree that has exited does not end
 // the close on Windows: the runtime ends helpers the tree did not record.
 func TestCloseBrowserWaitsForRuntimeOnWindows(t *testing.T) {
@@ -114,8 +171,8 @@ func TestCloseBrowserWaitsForRuntimeOnWindows(t *testing.T) {
 }
 
 // A browser still running after the runtime returned, as after a reattached
-// close that only asks the browser to close, is left to finish on its own.
-// Its helpers are ended once the browser has gone.
+// close that only asks the browser to close, is given time to finish on its
+// own. Its helpers are ended once the browser has gone.
 func TestCloseBrowserLeavesRunningBrowserToExit(t *testing.T) {
 	t.Parallel()
 
@@ -138,6 +195,9 @@ func TestCloseBrowserLeavesRunningBrowserToExit(t *testing.T) {
 
 	require.NoError(t, browser.Process.Kill())
 	_ = browser.Wait()
+	// The helper's grace starts when the browser goes, not when closing began.
+	time.Sleep(helperExitGrace / 2)
+	require.True(t, procutil.IsAlive(helperPID), "the helper gets its grace")
 	select {
 	case err := <-closed:
 		assert.NoError(t, err)
@@ -147,18 +207,83 @@ func TestCloseBrowserLeavesRunningBrowserToExit(t *testing.T) {
 	assert.False(t, procutil.IsAlive(helperPID), "the helper is ended")
 }
 
-// profileHolders reports the processes whose command line names dir, and
-// every Chrome process, since Chrome helpers do not all name the profile.
-func profileHolders(dir string) string {
-	escaped := strings.ReplaceAll(dir, "'", "''")
-	script := fmt.Sprintf(`$all = Get-CimInstance Win32_Process
-"processes naming the profile:"
-$all | Where-Object { $_.CommandLine -like '*%s*' } | ForEach-Object { "  $($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }
-"chrome processes:"
-$all | Where-Object { $_.Name -eq 'chrome.exe' } | ForEach-Object { "  $($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate) $($_.CommandLine.Substring(0, [Math]::Min(160, $_.CommandLine.Length)))" }`, escaped)
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
-	if err != nil {
-		return fmt.Sprintf("list processes: %v\n%s", err, out)
-	}
-	return string(out)
+// A browser asked to close that is still running once its time to exit has
+// passed is ended with its helpers, so closing a browser always ends it.
+func TestCloseBrowserEndsBrowserThatDoesNotExit(t *testing.T) {
+	t.Parallel()
+
+	browser, helperPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	tree := recordBrowserProcessTree(browser.Process.Pid, startedAt)
+	require.NotNil(t, tree)
+	t.Cleanup(tree.release)
+	tree.browserExit = helperExitGrace + time.Second
+
+	require.NoError(t, tree.awaitExit(context.Background()))
+	assert.False(t, procutil.IsAlive(browser.Process.Pid), "the browser is ended")
+	assert.False(t, procutil.IsAlive(helperPID), "the helper is ended")
+}
+
+// A close with less time left than the browser's time to exit ends the
+// browser early enough for its helpers to follow before the time runs out.
+func TestCloseBrowserEndsBrowserWithinItsContext(t *testing.T) {
+	t.Parallel()
+
+	browser, helperPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	tree := recordBrowserProcessTree(browser.Process.Pid, startedAt)
+	require.NotNil(t, tree)
+	t.Cleanup(tree.release)
+	ctx, cancel := context.WithTimeout(context.Background(), helperExitGrace+exitSettle+3*time.Second)
+	defer cancel()
+
+	require.NoError(t, tree.awaitExit(ctx))
+	assert.False(t, procutil.IsAlive(browser.Process.Pid), "the browser is ended")
+	assert.False(t, procutil.IsAlive(helperPID), "the helper is ended")
+}
+
+// A process still running when closing gives up is named with its program
+// and helper type, so the error tells which one outlived the browser.
+func TestBrowserProcessTreeNamesRunningProcesses(t *testing.T) {
+	t.Parallel()
+
+	browser, helperPID := startSleeperTree(t)
+	startedAt, ok := procutil.StartTime(browser.Process.Pid)
+	require.True(t, ok)
+	tree := recordBrowserProcessTree(browser.Process.Pid, startedAt)
+	require.NotNil(t, tree)
+	t.Cleanup(tree.release)
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	program := filepath.Base(executable)
+
+	described := tree.describeRunning()
+	assert.Contains(t, described, fmt.Sprintf("%d (%s)", browser.Process.Pid, program))
+	assert.Contains(t, described, fmt.Sprintf("%d (%s sleeper)", helperPID, program))
+}
+
+// startSleeperTree starts a process that stands in for a browser and a child
+// of it that stands in for a helper, and returns the child's process ID.
+func startSleeperTree(t *testing.T) (*exec.Cmd, int) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSleeperHelper$")
+	cmd.Env = append(os.Environ(), sleeperHelperEnv+"=tree")
+	stdout, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	var helperPID int
+	_, err = fmt.Fscanf(bufio.NewReader(stdout), "SLEEPER %d\n", &helperPID)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if helper, err := os.FindProcess(helperPID); err == nil {
+			_ = helper.Kill()
+		}
+	})
+	return cmd, helperPID
 }

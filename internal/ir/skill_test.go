@@ -1,0 +1,60 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package ir
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+// The skills of a run are those of the llm block, of every step, of a step in
+// a foreach, of the handlers and of the local DAGs, each name once.
+func TestSkillEntries(t *testing.T) {
+	t.Parallel()
+
+	skills := func(names ...string) *LLMConfig {
+		cfg := &LLMConfig{}
+		for _, name := range names {
+			cfg.Skills = append(cfg.Skills, SkillEntry{Name: name, Body: name + " body"})
+		}
+		return cfg
+	}
+	local := &DAG{Steps: []Step{{LLM: skills("local")}}}
+	dag := &DAG{
+		LLM: skills("dag"),
+		Steps: []Step{
+			{LLM: skills("tone", "step")},
+			{Foreach: &ForeachConfig{Steps: []Step{{LLM: skills("foreach", "tone")}}}},
+		},
+		HandlerOn: HandlerOn{Failure: &Step{LLM: skills("handler")}},
+		LocalDAGs: map[string]*DAG{"helper": local},
+	}
+	other := &DAG{Steps: []Step{{LLM: skills("other")}}}
+
+	var names []string
+	for _, entry := range SkillEntries(dag, other) {
+		names = append(names, entry.Name)
+		assert.Equal(t, entry.Name+" body", entry.Body)
+	}
+	assert.Equal(t, []string{"dag", "foreach", "handler", "local", "other", "step", "tone"}, names)
+	assert.Nil(t, SkillEntries(&DAG{Steps: []Step{{}}}, nil))
+}
+
+// The skills of an agent.run step travel with the run as those of a chat step.
+func TestSkillEntriesOfAnAgentStep(t *testing.T) {
+	t.Parallel()
+
+	agent := &AgentRun{CLI: &AgentCLIConfig{Skills: []SkillEntry{{Name: "review"}, {Name: "tone"}}}}
+	dag := &DAG{Steps: []Step{
+		{AgentRun: agent},
+		{LLM: &LLMConfig{Skills: []SkillEntry{{Name: "tone"}}}},
+	}}
+
+	var names []string
+	for _, entry := range SkillEntries(dag) {
+		names = append(names, entry.Name)
+	}
+	assert.Equal(t, []string{"review", "tone"}, names)
+}

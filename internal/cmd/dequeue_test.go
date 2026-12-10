@@ -17,6 +17,8 @@ import (
 )
 
 func TestDequeueCommand(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `steps:
@@ -39,6 +41,8 @@ func TestDequeueCommand(t *testing.T) {
 }
 
 func TestDequeueCommand_PreservesState(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 	ctx := context.Background()
 
@@ -105,6 +109,8 @@ func TestDequeueCommand_PreservesState(t *testing.T) {
 }
 
 func TestDequeueCommand_DefaultsToFirstItem(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `steps:
@@ -132,6 +138,8 @@ func TestDequeueCommand_DefaultsToFirstItem(t *testing.T) {
 }
 
 func TestDequeueCommand_TargetedDequeuesUseActualQueue(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `queue: actual-queue
@@ -157,6 +165,8 @@ steps:
 }
 
 func TestDequeueCommand_DefaultsToFirstItemSkipsStaleHead(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `queue: shared-queue
@@ -168,7 +178,7 @@ steps:
 	require.NoError(t, th.QueueStore.Enqueue(
 		th.Context,
 		dag.ProcGroup(),
-		queue.QueuePriorityLow,
+		queue.QueuePriorityHigh,
 		ir.NewDAGRunRef(dag.Name, "stale-run"),
 	))
 
@@ -192,6 +202,8 @@ steps:
 }
 
 func TestDequeueCommand_TargetedDequeueFallsBackToRequestedQueueForOrphanedItem(t *testing.T) {
+	t.Parallel()
+
 	th := test.SetupCommand(t)
 
 	dag := th.DAG(t, `queue: fallback-queue

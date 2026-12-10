@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	iengine "github.com/dagucloud/dagu/v2/internal/engine"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -114,6 +115,8 @@ type WorkerOptions struct {
 	// MaxActiveRuns limits concurrent DAG runs. A default is used when zero or negative.
 	MaxActiveRuns int
 	// Labels are advertised to coordinators and matched by worker selectors.
+	// Keys and values are lowercased under the DAG label rules, and Worker.Start
+	// fails on a label that breaks them.
 	Labels map[string]string
 	// Coordinators overrides DistributedOptions.Coordinators when non-empty.
 	// If empty, the worker falls back to the engine-level DistributedOptions.
@@ -462,6 +465,10 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 				SecretStore:          file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
 				ProfileStore:         file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
 				MaterializationStore: filematerialization.New(filepath.Join(cfg.Paths.DataDir, "materializations")),
+				OpenConnectionStore: func() (connection.Store, error) {
+					return file.NewServerStores(cfg).ConnectionStore()
+				},
+				ConnectionLocks: file.NewServerStores(cfg).ConnectionLocks(),
 			}
 		},
 	}, nil

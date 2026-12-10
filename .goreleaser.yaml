@@ -11,6 +11,15 @@ builds:
     binary: dagu
     env:
       - CGO_ENABLED=0
+    # Signs each Windows binary in place before it is archived and checksummed,
+    # and does nothing unless the release workflow configured Artifact Signing.
+    # Then writes the third-party notices of the binary beside it, with the
+    # web UI part that the release workflow wrote.
+    hooks:
+      post:
+        - cmd: bash scripts/ci/sign-windows.sh "{{ .Path }}"
+          output: true
+        - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
     goos:
       - linux
       - darwin
@@ -33,6 +42,27 @@ builds:
       - goos: windows
         goarch: arm
         goarm: "7"
+      # Built by dagu-linux below.
+      - goos: linux
+        goarch: amd64
+      - goos: linux
+        goarch: arm64
+
+  # The Linux targets that the .deb and .rpm packages also carry. nfpms
+  # selects binaries only by build, so these are built apart from the rest.
+  - id: dagu-linux
+    dir: ./cmd
+    binary: dagu
+    env:
+      - CGO_ENABLED=0
+    hooks:
+      post:
+        - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
+    goos:
+      - linux
+    goarch:
+      - "amd64"
+      - "arm64"
 
 release:
   mode: keep-existing
@@ -51,6 +81,114 @@ changelog:
       - "^docs:"
       - "^test:"
 
+archives:
+  # The default tar.gz archive for every platform. The PowerShell installer,
+  # the Inno Setup job, the npm packages, and the packslip attestation all
+  # download these, so their names must not change. Each archive carries the
+  # third-party notices of its binary.
+  - id: default
+    files:
+      - LICENSE*
+      - README*
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        strip_parent: true
+
+  # Scoop can only install from zip archives, so Windows builds are also
+  # packaged as zip. Non-Windows targets are skipped with the "none" format
+  # so this entry adds nothing for them.
+  - id: windows-zip
+    formats:
+      - none
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE*
+      - README*
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        strip_parent: true
+
+# The server package: the binary with its third-party notices, a system unit
+# that runs it as the dagu account, and an install-owner marker that tells
+# `dagu upgrade` to defer to apt or dnf. The marker sits next to the binary,
+# so the binary lives in /usr/lib/dagu and /usr/bin/dagu links to it.
+nfpms:
+  - id: dagu
+    package_name: dagu
+    ids:
+      - dagu-linux
+    formats:
+      - deb
+      - rpm
+    vendor: Dagu
+    homepage: "https://github.com/dagucloud/dagu"
+    maintainer: "Dagu <company@descarty.com>"
+    description: "A compact, portable, and language-agnostic workflow engine"
+    license: "GPL-3.0-or-later"
+    section: admin
+    bindir: /usr/lib/dagu
+    contents:
+      # An rpm removes only the directories that it lists.
+      - dst: /usr/lib/dagu
+        type: dir
+      - dst: /etc/dagu
+        type: dir
+      - src: /usr/lib/dagu/dagu
+        dst: /usr/bin/dagu
+        type: symlink
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        dst: /usr/lib/dagu/THIRD-PARTY-NOTICES.txt
+        file_info:
+          mode: 0644
+      - src: scripts/packaging/linux/deb/install-owner
+        dst: /usr/lib/dagu/install-owner
+        packager: deb
+      - src: scripts/packaging/linux/rpm/install-owner
+        dst: /usr/lib/dagu/install-owner
+        packager: rpm
+      - src: scripts/packaging/linux/dagu.service
+        dst: /usr/lib/systemd/system/dagu.service
+        file_info:
+          mode: 0644
+      - src: scripts/packaging/linux/dagu.env
+        dst: /etc/dagu/dagu.env
+        type: config|noreplace
+        file_info:
+          mode: 0600
+      # preinstall creates the account before the files are unpacked.
+      - dst: /var/lib/dagu
+        type: dir
+        file_info:
+          mode: 0750
+          owner: dagu
+          group: dagu
+    scripts:
+      preinstall: scripts/packaging/linux/preinstall.sh
+    # preinstall runs groupadd and useradd before anything is unpacked.
+    deb:
+      predepends:
+        - passwd
+    # dnf installs only signed packages from the package repository. The
+    # release workflow provides the key; without it the .rpm is unsigned.
+    rpm:
+      signature:
+        key_file: '{{ envOrDefault "RPM_SIGNING_KEY_FILE" "" }}'
+    overrides:
+      deb:
+        scripts:
+          postinstall: scripts/packaging/linux/deb/postinst.sh
+          preremove: scripts/packaging/linux/deb/prerm.sh
+          postremove: scripts/packaging/linux/deb/postrm.sh
+      rpm:
+        # rpm installs a requirement before the package that needs it.
+        dependencies:
+          - shadow-utils
+        scripts:
+          postinstall: scripts/packaging/linux/rpm/post.sh
+          preremove: scripts/packaging/linux/rpm/preun.sh
+          postremove: scripts/packaging/linux/rpm/postun.sh
+
 brews:
   - skip_upload: auto
     repository:
@@ -60,10 +198,20 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    install: |
+      bin.install "dagu"
+      prefix.install "THIRD-PARTY-NOTICES.txt"
+    caveats: |
+      Start Dagu as a background service:
+        brew services start dagu
+      Or run it in a terminal:
+        dagu start-all
+      Then open http://localhost:8080 and create the admin account.
     custom_block: |
       service do
         run [opt_bin/"dagu", "start-all"]
         keep_alive true
+        environment_variables PATH: std_service_path_env
         error_log_path var/"log/dagu.log"
         log_path var/"log/dagu.log"
         working_dir var
@@ -78,11 +226,35 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    install: |
+      bin.install "dagu"
+      prefix.install "THIRD-PARTY-NOTICES.txt"
+    caveats: |
+      Start Dagu as a background service:
+        brew services start dagu
+      Or run it in a terminal:
+        dagu start-all
+      Then open http://localhost:8080 and create the admin account.
     custom_block: |
       service do
         run [opt_bin/"dagu", "start-all"]
         keep_alive true
+        environment_variables PATH: std_service_path_env
         error_log_path var/"log/dagu.log"
         log_path var/"log/dagu.log"
         working_dir var
       end
+
+scoops:
+  - ids:
+      - windows-zip
+    skip_upload: auto
+    repository:
+      owner: dagucloud
+      name: scoop-bucket
+    directory: bucket
+    homepage: "https://github.com/dagucloud/dagu"
+    description: "A compact, portable, and language-agnostic workflow engine"
+    license: "GPL-3.0"
+    post_install:
+      - 'Write-Host "Run ''dagu start-all'' and open http://localhost:8080 to create the admin account."'

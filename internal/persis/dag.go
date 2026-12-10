@@ -6,10 +6,14 @@ package persis
 import (
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/textsearch"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -18,7 +22,24 @@ var (
 	ErrDAGAlreadyExists = errors.New("DAG already exists")
 	ErrDAGNotFound      = errors.New("DAG is not found")
 	ErrDAGReadOnly      = errors.New("DAG definition is read-only")
+	// ErrDAGBlocked reports a DAG file that exists but does not load until
+	// its owner settles it, as one whose workspace label migration could
+	// not place in a project. An error that matches it also matches
+	// ErrDAGNotFound.
+	ErrDAGBlocked = errors.New("DAG file is blocked from loading")
+	// ErrDAGNameReserved reports a DAG name whose file would be a workflow
+	// test file, which is never a DAG.
+	ErrDAGNameReserved = errors.New("the .test suffix is reserved for workflow test files")
 )
+
+// ValidateNewDAGName returns an error that wraps ErrDAGNameReserved when a
+// DAG created or renamed under name would be stored as a workflow test file.
+func ValidateNewDAGName(name string) error {
+	if spec.IsTestFile(fileutil.EnsureYAMLExtension(filepath.Base(name))) {
+		return fmt.Errorf("DAG name %s: %w", name, ErrDAGNameReserved)
+	}
+	return nil
+}
 
 // DAGDefinition is a stored DAG specification.
 type DAGDefinition struct {
@@ -43,21 +64,52 @@ type DAGCatalog struct {
 
 // DAGDefinitionStore persists definitions and exposes their listing projection.
 type DAGDefinitionStore interface {
+	// Create and Rename return an error that wraps ErrDAGNameReserved for an
+	// id that would name a workflow test file.
 	Create(ctx context.Context, id string, source []byte) error
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (DAGDefinition, error)
 	Update(ctx context.Context, id string, source []byte) error
+	// UpdateIfMatch is Update for a source that is still the one with the
+	// SHA-256 expectedSHA256, in hex. Otherwise it writes nothing and returns an
+	// error that wraps ErrConflict. The check and the write are atomic for every
+	// process that shares the store.
+	UpdateIfMatch(ctx context.Context, id, expectedSHA256 string, source []byte) error
 	Rename(ctx context.Context, oldID, newID string) error
+	// WithFileLocks runs fn while holding the write lock of each DAG file at
+	// paths, which a file that does not exist yet has too. Every write of the
+	// store to one of the files waits until fn returns, in every process that
+	// shares the store, so fn can check a file and then write or remove it
+	// itself. fn returns soon: a lock held too long is taken over.
+	WithFileLocks(ctx context.Context, paths []string, fn func() error) error
 	GetMetadata(ctx context.Context, id string) (*ir.DAG, error)
+	// MetadataByIDs returns the metadata of each DAG that an id names, by id.
+	// An id that names no DAG, or a DAG whose metadata cannot be read, is
+	// left out.
+	MetadataByIDs(ctx context.Context, ids []string) (map[string]*ir.DAG, error)
 	Catalog(ctx context.Context) (DAGCatalog, error)
 	// CatalogIncludingSearchPaths is like Catalog but also includes DAG
 	// definitions found under the store's additional search paths (for example
 	// alt_dags_dir). Stores without additional search paths may return the same
 	// result as Catalog.
 	CatalogIncludingSearchPaths(ctx context.Context) (DAGCatalog, error)
+	// ServiceDAGNames returns the names of the DAGs that set a restart policy.
+	// It may read a listing saved earlier, so a definition changed outside the
+	// store can count only after the next Catalog.
+	ServiceDAGNames(ctx context.Context) ([]string, error)
+	// SavedServiceDAGNames is ServiceDAGNames that never builds a listing: it
+	// reports false when no saved listing can be read.
+	SavedServiceDAGNames() ([]string, bool)
+	// SavedServiceDAGs is SavedServiceDAGNames with the listing item of each
+	// DAG instead of its name, leaving out the DAGs the caller of ctx may
+	// not read, as Catalog does.
+	SavedServiceDAGs(ctx context.Context) ([]DAGListItem, bool)
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
+	// SuspendedSince reports when the suspension of a DAG began, or false
+	// when the DAG is not suspended. Suspending a suspended DAG keeps it.
+	SuspendedSince(ctx context.Context, id string) (time.Time, bool, error)
 }
 
 // DAGLoadOptions controls how a DAG specification is built.
@@ -68,16 +120,29 @@ type DAGLoadOptions struct {
 
 // DAGRepositoryOptions configures DAG specification loading.
 type DAGRepositoryOptions struct {
-	BaseConfigPath         string
+	BaseConfigPath string
+	// BaseConfigFallback is the base config while BaseConfigPath does not
+	// exist; see spec.WithBaseConfigFallback.
+	BaseConfigFallback     []string
 	WorkspaceBaseConfigDir string
+	// DAGsDir lets a definition that has no file find the skills directory.
+	DAGsDir string
+	// Calendars loads the calendar files that schedules name.
+	Calendars *spec.CalendarSource
 }
 
 // DAGListOptions contains parameters for paginated DAG listing.
 type DAGListOptions struct {
-	Paginator         *pagination.Paginator
-	Name              string
-	Labels            []string
-	ActiveOnly        bool
+	Paginator  *pagination.Paginator
+	Name       string
+	Labels     []string
+	ActiveOnly bool
+	// OnlyServiceDAGs keeps the DAGs that set a restart policy.
+	OnlyServiceDAGs bool
+	// Saved, with OnlyServiceDAGs, takes the DAGs from the listing that the
+	// store saved last, when it has one, and reads no DAG file. It can miss a
+	// definition changed outside the store since that listing.
+	Saved             bool
 	Sort              string
 	Order             string
 	Time              *time.Time

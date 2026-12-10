@@ -51,7 +51,7 @@ func (r *Runner) runAgentActionBatch(
 		execution := &executions[i]
 		actionCtx, setupErr := r.setupVariables(ctx, plan, execution.node)
 		if setupErr != nil {
-			execution.node.MarkError(setupErr)
+			execution.node.MarkError(preferMaskedRead(actionCtx, execution.node, setupErr))
 			r.report(ctx, progressCh, execution.node)
 			continue
 		}
@@ -92,7 +92,7 @@ func (r *Runner) runAgentActionBatch(
 
 	for i := range executions {
 		execution := &executions[i]
-		recordActionEvent(state, execution.decision.ToolCallID,
+		recordActionEvent(ctx, state, execution.decision.ToolCallID,
 			execution.decision.Step, execution.attempt, execution.node)
 		if execution.node.State().Status == ir.NodeWaiting {
 			suspended = true

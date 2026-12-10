@@ -1,0 +1,275 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package agent_test
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/dagucloud/dagu/v2/internal/test/oauth2test"
+)
+
+// missingConnections fails the check of every connection, recording what
+// each check was asked.
+type missingConnections struct {
+	mu     sync.Mutex
+	checks []string
+}
+
+func (c *missingConnections) CheckConnection(_ context.Context, workspace string, ref ir.ConnectionRef) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", workspace, ref.Name, ref.Servers))
+	return fmt.Errorf("connection %q not found", ref.Name)
+}
+
+func (c *missingConnections) Connections(string) runtime.Connections { return nil }
+
+// Every declared connection is checked in the run's workspace, and a failed
+// check fails the run before its first step, naming each connection.
+func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+labels:
+  - workspace=ops
+steps:
+  - name: local
+    run: echo started
+  - name: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+  - name: send
+    action: mcp.call
+    with: {connection: ops-mail, tool: send}
+`)
+	checker := &missingConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	err := dagAgent.Run(dagAgent.Context)
+	require.ErrorContains(t, err, `connection "work-google" not found`)
+	require.ErrorContains(t, err, `connection "ops-mail" not found`)
+	require.Equal(t, ir.Failed, dagAgent.Status(th.Context).Status)
+
+	// The stored status names the connections, so the run page shows them.
+	stored, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Contains(t, stored.Error, `connection "work-google" not found`)
+	require.Contains(t, stored.Error, `connection "ops-mail" not found`)
+
+	require.Equal(t, []string{"ops/work-google[gmail]", "ops/ops-mail[]"}, checker.checks)
+	for _, node := range dagAgent.Status(th.Context).Nodes {
+		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+	}
+}
+
+// A mail account's connection is checked when a step uses the account, so
+// the run's other steps run, and the step that uses it fails, naming it
+// and the reason.
+func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		labels  string
+		checker agent.ConnectionChecker
+		wantErr string
+	}{
+		{name: "SwitchOff", labels: "[workspace=ops]", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
+		{name: "NoWorkspace", labels: "[workspace=ops, workspace=sales]", checker: &missingConnections{}, wantErr: "the DAG's workspace labels name no single valid workspace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.Setup(t)
+			dag := th.DAG(t, `
+labels: `+tt.labels+`
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: ops-mail
+steps:
+  - name: local
+    run: echo started
+  - name: unread
+    depends: [local]
+    action: mail.search
+    with: {mailbox: ops@example.com}
+`)
+			dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: tt.checker}))
+			dagAgent.RunError(t)
+
+			nodes := dagAgent.Status(th.Context).Nodes
+			require.Len(t, nodes, 2)
+			require.Equal(t, ir.NodeSucceeded, nodes[0].Status)
+			require.Equal(t, ir.NodeFailed, nodes[1].Status)
+			require.Contains(t, nodes[1].Error, `connection "ops-mail": `+tt.wantErr)
+		})
+	}
+}
+
+// notFoundConnections finds no connection, recording the owner of each
+// check.
+type notFoundConnections struct{ missingConnections }
+
+func (c *notFoundConnections) CheckConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
+	_ = c.missingConnections.CheckConnection(ctx, owner, ref)
+	return fmt.Errorf("%w: %q", connection.ErrNotFound, ref.Name)
+}
+
+// A run in a project checks its connections in the project, whatever the
+// DAG's workspace labels, and a missing connection's error names the
+// project.
+func TestAgent_ConnectionCheckInProject(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerProject("ops"))
+	dag := th.DAG(t, `
+labels:
+  - workspace=sales
+  - workspace=billing
+steps:
+  - name: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+`)
+	checker := &notFoundConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	dagAgent.RunCheckErr(t, `connection not found: "work-google" in project "ops"`)
+	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
+}
+
+// Two workspace labels name no workspace, so the run is not checked against
+// the .global connections, which serve only DAGs without the label.
+func TestAgent_ConnectionCheckRejectsInvalidWorkspaceLabel(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, `
+labels:
+  - workspace=ops
+  - workspace=sales
+steps:
+  - name: unread
+    action: mcp.call
+    with: {connection: work-google, server: gmail, tool: search_threads}
+`)
+	checker := &missingConnections{}
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	dagAgent.RunCheckErr(t, `connection "work-google": the DAG's workspace labels name no single valid workspace`)
+	require.Empty(t, checker.checks)
+}
+
+// A run's steps get the connections of the DAG's workspace, and the run
+// keeps each token it receives, so a later change of the stored token does
+// not reach it.
+func TestStoreConnections(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "Example", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Token: "https://auth.example.com/token"},
+	})
+	require.NoError(t, err)
+	stored, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	setToken := func(token string) {
+		_, err := store.UpdateTokenState(ctx, stored, func(st *connection.TokenState) error {
+			st.Status = connection.TokenStatusConnected
+			st.Account = "ops@example.com"
+			st.AccessTokens = map[string]connection.AccessToken{"": {Token: token, ExpiresAt: time.Now().Add(time.Hour)}}
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	setToken("at-1")
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	conns := checker.Connections("ops")
+	conn, err := conns.Connection(ctx, "work")
+	require.NoError(t, err)
+	require.Equal(t, stored.ID, conn.ID)
+
+	for range 2 {
+		token, _, err := conns.Token(ctx, conn, "", broker.StepMinTTL)
+		require.NoError(t, err)
+		require.Equal(t, "at-1", token)
+		setToken("at-2")
+	}
+	account, err := conns.Account(ctx, conn)
+	require.NoError(t, err)
+	require.Equal(t, "ops@example.com", account)
+
+	_, err = checker.Connections("sales").Connection(ctx, "work")
+	require.ErrorIs(t, err, connection.ErrNotFound)
+}
+
+// An http.request step that names an mcp connection fails with the
+// refusal, and gets no token for masking before it runs: the stored token
+// expired, so getting one would call the token endpoint.
+func TestRefusedConnectionGetsNoToken(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	provider := oauth2test.New(t, oauth2test.Options{ClientID: "client"})
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "Tracker", Provider: connection.ProviderMCP, Kind: connection.AppKindBYO,
+		ClientID: "client", ClientType: connection.ClientTypeWeb,
+		Endpoints: &connection.Endpoints{Authorize: provider.AuthorizeURL(), Token: provider.TokenURL()},
+	})
+	require.NoError(t, err)
+	stored, err := store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
+		App: app.ID, Grant: connection.GrantAuthorizationCode,
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, stored, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.RefreshToken = "rt-1"
+		st.AccessTokens = map[string]connection.AccessToken{"": {Token: "at-1", ExpiresAt: time.Now().Add(-time.Minute)}}
+		return nil
+	})
+	require.NoError(t, err)
+
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil)
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "refused"}, "run-1", "dag.log", runtime.WithConnections(checker.Connections("ops")))
+	node := runtime.NewNode(ir.Step{
+		Name: "get",
+		ExecutorConfig: ir.ExecutorConfig{Type: "http", Config: map[string]any{
+			"connection": "work", "method": "GET", "url": "https://mcp.example.com/items",
+		}},
+	}, runtime.NodeState{})
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "run-1"))
+	err = runtime.NewStepExecutor().Execute(ctx, node)
+	require.NoError(t, node.Teardown())
+
+	require.ErrorContains(t, err, `connection "work": with.connection cannot use an mcp connection`)
+	require.Zero(t, provider.TokenCalls())
+}

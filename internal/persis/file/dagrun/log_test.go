@@ -14,6 +14,8 @@ import (
 )
 
 func TestOpenLog(t *testing.T) {
+	t.Parallel()
+
 	store := NewStore(t.TempDir())
 	path := filepath.Join(t.TempDir(), "step.log")
 	content := []byte{0xff, 0, 'a', '\r', '\n'}
@@ -38,6 +40,8 @@ func TestOpenLog(t *testing.T) {
 }
 
 func TestOpenLogCanceled(t *testing.T) {
+	t.Parallel()
+
 	store := NewStore(t.TempDir())
 	path := filepath.Join(t.TempDir(), "step.log")
 	require.NoError(t, os.WriteFile(path, []byte("output"), 0o600))
@@ -53,6 +57,8 @@ func TestOpenLogCanceled(t *testing.T) {
 }
 
 func TestOpenLogTruncated(t *testing.T) {
+	t.Parallel()
+
 	store := NewStore(t.TempDir())
 	path := filepath.Join(t.TempDir(), "step.log")
 	require.NoError(t, os.WriteFile(path, []byte("original"), 0o600))

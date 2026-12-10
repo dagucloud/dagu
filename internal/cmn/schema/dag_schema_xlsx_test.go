@@ -52,6 +52,7 @@ steps:
       mode: replace
       style: table
       types: {Amount: number}
+      formats: {Amount: "#,##0"}
       atomic: true
       dry_run: false
       wait_for_unlock: 5m
@@ -62,6 +63,7 @@ steps:
       path: report.xlsx
       input: rows.csv
       format: csv
+      formats: {Amount: "#,##0"}
   - id: mark
     action: xlsx.update_rows
     with:
@@ -132,6 +134,10 @@ steps:
 	require.Contains(t, source, literalSchema)
 	require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, strings.Replace(source, literalSchema, "schema: ${params.SCHEMA}", 1))),
 		"a schema still held in a value reference is accepted; the run resolves it")
+	for _, empty := range []string{"encoding: null", "encoding: \"\""} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, strings.Replace(source, "encoding: shift_jis", empty, 1))),
+			"an empty encoding is the same as none")
+	}
 	for _, tc := range []struct{ name, from, to string }{
 		{"unknown field", "trim: true", "strip: true"},
 		{"missing path", "path: orders.xlsx\n      sheet: Orders", "sheet: Orders"},
@@ -145,6 +151,8 @@ steps:
 		{"header zero", "header: [1, 2]", "header: 0"},
 		{"bad mode", "mode: replace", "mode: upsert"},
 		{"bad style", "style: table", "style: fancy"},
+		{"empty column format", "formats: {Amount: \"#,##0\"}", "formats: {Amount: \"\"}"},
+		{"blank column format", "formats: {Amount: \"#,##0\"}", "formats: {Amount: \"  \"}"},
 		{"bad format", "format: csv", "format: xml"},
 		{"rows not a list", "rows: ${steps.read.outputs.rows}", "rows: {a: 1}"},
 		{"bad missing", "missing: skip", "missing: ignore"},

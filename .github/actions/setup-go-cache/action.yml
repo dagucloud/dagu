@@ -2,7 +2,8 @@ name: Set up Go with the CI build cache
 description: >-
   Installs Go and restores the module and build caches last saved from main, so
   a job compiles only what changed since then. The action never saves; the job
-  that owns the cache saves it with actions/cache/save and the outputs below.
+  that owns the cache runs scripts/ci/trim-go-cache.sh, then saves it with
+  actions/cache/save and the outputs below.
   On Windows it also moves the Go caches and TEMP to the D: drive for the rest
   of the job.
 
@@ -10,6 +11,11 @@ inputs:
   go-version:
     description: Go version to install.
     required: true
+  cache-name:
+    description: >-
+      Name of the cache to restore. Jobs that build differently, such as the
+      linters for each GOOS, keep a cache of their own.
+    default: go-test
 
 outputs:
   cache-paths:
@@ -43,6 +49,9 @@ runs:
         # finish saves it once and later commits restore a stale build cache.
         cache: false
 
+    # Builds read the extracted modules, and the hash files beside the zips
+    # mark a module as complete, so the zips themselves, a quarter of the
+    # module cache, stay out of the cache.
     - name: Locate Go caches
       id: paths
       shell: bash
@@ -50,6 +59,7 @@ runs:
         {
           echo "paths<<EOF"
           go env GOCACHE GOMODCACHE
+          echo "!$(go env GOMODCACHE)/cache/download/**/*.zip"
           echo "EOF"
         } >> "${GITHUB_OUTPUT}"
 
@@ -57,7 +67,7 @@ runs:
       id: key
       shell: bash
       run: |
-        prefix="go-test-${RUNNER_OS}-${{ hashFiles('go.sum') }}-"
+        prefix="${{ inputs.cache-name }}-${RUNNER_OS}-${{ hashFiles('go.sum') }}-"
         {
           echo "prefix=${prefix}"
           echo "key=${prefix}${GITHUB_SHA}"
@@ -70,4 +80,22 @@ runs:
         key: ${{ steps.key.outputs.key }}
         restore-keys: |
           ${{ steps.key.outputs.prefix }}
-          go-test-${{ runner.os }}-
+          ${{ inputs.cache-name }}-${{ runner.os }}-
+
+    # Marks the job start for trim-go-cache.sh, which keeps the build cache
+    # entries newer than the mark. Go refreshes the time of an entry it uses
+    # only once that time is an hour old, so the restored entries are first
+    # dated two hours back: an entry this job uses then ends up newer than
+    # the mark, and one it leaves unused does not. Only main saves caches.
+    - name: Mark the job start
+      if: ${{ github.ref == 'refs/heads/main' }}
+      shell: bash
+      run: |
+        cache="$(go env GOCACHE)"
+        if command -v cygpath >/dev/null 2>&1; then
+          cache="$(cygpath -u "${cache}")"
+        fi
+        if [[ -d "${cache}" ]]; then
+          (cd "${cache}" && find . -mindepth 2 -type f -exec touch -d '2 hours ago' {} +)
+        fi
+        touch "${RUNNER_TEMP}/go-cache-epoch"

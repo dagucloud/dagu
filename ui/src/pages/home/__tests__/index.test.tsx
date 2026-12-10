@@ -14,6 +14,9 @@ import { I18nProvider } from '@/i18n/I18nProvider';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
 
 import HomePage from '..';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const useAuthMock = vi.fn();
 const useIsAdminMock = vi.fn();
@@ -21,6 +24,7 @@ const useCanAccessSystemStatusMock = vi.fn();
 const useCanViewEventLogsMock = vi.fn();
 const useCanManageWebhooksMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
+const useCanWriteGitSyncMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -30,6 +34,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanViewEventLogs: () => useCanViewEventLogsMock(),
   useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
+  useCanWriteGitSync: () => useCanWriteGitSyncMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -90,6 +95,7 @@ describe('HomePage', () => {
     useCanViewEventLogsMock.mockReturnValue(true);
     useCanManageWebhooksMock.mockReturnValue(true);
     useCanViewAuditLogsMock.mockReturnValue(true);
+    useCanWriteGitSyncMock.mockReturnValue(true);
     useHasFeatureMock.mockReturnValue(true);
   });
 

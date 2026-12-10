@@ -7,6 +7,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -28,7 +29,7 @@ func buildManagedDAGRunEnvs(
 		runenv.EnvKeyDAGRunID:      dagRunID,
 		runenv.EnvKeyDAGName:       dag.Name,
 	}
-	if wikiDir := dagWikiDir(ctx, dag); wikiDir != "" {
+	if wikiDir := dagWikiDir(ctx, dag, options.wikiDir); wikiDir != "" {
 		envs[runenv.EnvKeyDAGWikiDir] = wikiDir
 		envs[runenv.EnvKeyDAGDocsDir] = wikiDir
 	}
@@ -37,6 +38,9 @@ func buildManagedDAGRunEnvs(
 	}
 	if options.artifactDir != "" {
 		envs[runenv.EnvKeyDAGRunArtifactsDir] = options.artifactDir
+	}
+	if options.Project != "" {
+		envs[runenv.EnvKeyProject] = options.Project
 	}
 	paramsJSON := dag.ParamsJSON
 	if options.paramsJSON != nil {
@@ -49,15 +53,20 @@ func buildManagedDAGRunEnvs(
 	return envs
 }
 
-// dagWikiDir returns the Wiki directory for the DAG, or an empty string
-// when no Wiki root is configured.
-func dagWikiDir(ctx context.Context, dag *ir.DAG) string {
-	cfg := config.GetConfig(ctx)
-	if cfg.Paths.WikiDir == "" {
-		return ""
+// dagWikiDir returns the Wiki directory for the DAG in projectWikiDir, the
+// wiki directory of the run's project when set, or else under the
+// configured Wiki root. It is empty when neither is set.
+func dagWikiDir(ctx context.Context, dag *ir.DAG, projectWikiDir string) string {
+	dir := projectWikiDir
+	if dir == "" {
+		cfg := config.GetConfig(ctx)
+		if cfg.Paths.WikiDir == "" {
+			return ""
+		}
+		dir = cfg.Paths.WikiDir
+		if workspaceName, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
+			dir = filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(workspaceName), workspaceName))
+		}
 	}
-	if workspaceName, ok := workspace.WorkspaceNameFromLabels(dag.Labels); ok {
-		return filepath.Join(cfg.Paths.WikiDir, workspaceName, dag.Name)
-	}
-	return filepath.Join(cfg.Paths.WikiDir, dag.Name)
+	return filepath.Join(dir, fileutil.ExistingName(dir, fileutil.EscapeName(dag.Name), dag.Name))
 }

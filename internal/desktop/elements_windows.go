@@ -43,6 +43,7 @@ var elementProperties = []int32{
 	uiaAutomationIdProperty, uiaClassNameProperty, uiaLabeledByProperty, uiaIsPasswordProperty,
 	uiaNativeWindowHandleProperty, uiaIsOffscreenProperty, uiaFrameworkIdProperty,
 	uiaValueValueProperty, uiaLegacyIAccessibleValueProperty, uiaToggleToggleStateProperty,
+	uiaIsEnabledProperty,
 }
 
 // toggle state values a checkbox or radio button reports.
@@ -89,12 +90,15 @@ func roleOf(controlType int32, topLevel bool) string {
 
 // uiaElements reads elements through UI Automation. Every call runs on
 // one thread that owns the COM apartment and every COM pointer; callers
-// receive plain values.
+// receive plain values. A reader InWindow returns shares the thread.
 type uiaElements struct {
 	requests  chan request
 	quit      chan struct{}
 	done      chan struct{}
 	closeOnce sync.Once
+	// scope is the window a reader InWindow returned reads in place of the
+	// one in front.
+	scope *WindowID
 }
 
 type request struct {
@@ -195,7 +199,15 @@ func (e *uiaElements) run(what string, fn func(*uiaWorker) error) error {
 	return err
 }
 
+// InWindow reads one top-level window through the same automation thread.
+func (e *uiaElements) InWindow(w WindowID) Elements {
+	return &uiaElements{requests: e.requests, quit: e.quit, done: e.done, scope: &w}
+}
+
 func (e *uiaElements) Close() error {
+	if e.scope != nil {
+		return nil
+	}
 	e.closeOnce.Do(func() { close(e.quit) })
 	select {
 	case <-e.done:
@@ -229,7 +241,7 @@ func (e *uiaElements) Focused() (Element, error) {
 
 func (e *uiaElements) FrontWindow() (Element, error) {
 	return call(e, "front window", func(w *uiaWorker) (Element, error) {
-		top, err := w.frontWindow()
+		top, err := w.top(e.scope)
 		if err != nil {
 			return Element{}, err
 		}
@@ -240,7 +252,7 @@ func (e *uiaElements) FrontWindow() (Element, error) {
 
 func (e *uiaElements) Find(sel Selector) ([]Element, error) {
 	return call(e, "find", func(w *uiaWorker) ([]Element, error) {
-		top, err := w.frontWindow()
+		top, err := w.top(e.scope)
 		if err != nil {
 			return nil, err
 		}
@@ -256,7 +268,7 @@ func (e *uiaElements) Find(sel Selector) ([]Element, error) {
 
 func (e *uiaElements) Outline(window Element, limit int) ([]Element, error) {
 	return call(e, "outline", func(w *uiaWorker) ([]Element, error) {
-		top, err := w.resolveWindow(window)
+		top, err := w.resolveWindow(window, e.scope)
 		if err != nil {
 			return nil, err
 		}
@@ -270,10 +282,11 @@ func (e *uiaElements) Outline(window Element, limit int) ([]Element, error) {
 	})
 }
 
-// Focus finds the element again and gives it the keyboard focus.
+// Focus finds the element again and gives it the keyboard focus. Like
+// Apply, it fails in a window Windows keeps this process's input from.
 func (e *uiaElements) Focus(target Element) error {
 	return e.run("focus", func(w *uiaWorker) error {
-		el, err := w.locate(target)
+		el, err := w.locate(target, e.scope)
 		if err != nil {
 			return err
 		}
@@ -286,15 +299,26 @@ func (e *uiaElements) Focus(target Element) error {
 // runs on a thread of its own, with an automation client of its own: an
 // application may run the element's handler inside the call, and one that
 // opens a dialog there holds the call until the dialog closes, which must
-// not hold the thread that reads the screen.
+// not hold the thread that reads the screen. In a window of a higher
+// integrity level than this process, or one whose level cannot be read, it
+// fails before anything is asked of the element, with the error pointer
+// input to that window gets, as a refusal: Windows hides such a window's
+// elements from this process or drops what is asked of them.
 func (e *uiaElements) Apply(target Element, pattern Pattern, value string) error {
 	select {
 	case <-e.quit:
 		return errElementsClosed
 	default:
 	}
+	// UI Automation brings an element's window forward to perform a
+	// pattern: Windows' own proxies, which serve Win32 and Windows Forms
+	// controls, focus the control first, and Chromium takes the foreground
+	// to set a field's value.
+	if e.scope != nil {
+		return ErrForeground
+	}
 	return actAlone(string(pattern), func(w *uiaWorker) error {
-		el, err := w.locate(target)
+		el, err := w.locate(target, e.scope)
 		if err != nil {
 			return err
 		}
@@ -384,13 +408,22 @@ func readAlone[T any](ctx context.Context, what string, fn func(*uiaWorker) (T, 
 }
 
 // locate finds an element again, under its centre first and then by its
-// path in the front window, and returns it live. The caller releases it.
-func (w *uiaWorker) locate(target Element) (*element, error) {
-	if !target.Bounds.Empty() {
+// path in the front window, and returns it live. In a window a reader is
+// scoped to it goes by the path alone, since another window may cover the
+// centre. The window it is found in must take this process's input, as
+// checkWindow decides: one that does not fails with the error pointer input
+// to it gets, as a refusal, before anything is asked of the element. The
+// caller releases it.
+func (w *uiaWorker) locate(target Element, scope *WindowID) (*element, error) {
+	if scope == nil && !target.Bounds.Empty() {
 		centre := target.Bounds.Min.Add(target.Bounds.Size().Div(2))
 		if el, err := w.auto.elementFromPoint(centre.X, centre.Y, w.cacheElement); err == nil {
 			found, err := w.convert(el, false)
 			if err == nil && found.Role == target.Role && found.Name == target.Name && found.ID == target.ID {
+				if err := checkWindow(inputWindowAt(centre.X, centre.Y)); err != nil {
+					el.release()
+					return nil, refusedError{err}
+				}
 				return el, nil
 			}
 			el.release()
@@ -399,11 +432,16 @@ func (w *uiaWorker) locate(target Element) (*element, error) {
 	if len(target.Path) == 0 {
 		return nil, fmt.Errorf("%w: the element is not where it was", ErrNotFound)
 	}
-	top, err := w.frontWindow()
+	top, err := w.top(scope)
 	if err != nil {
 		return nil, err
 	}
 	defer top.el.release()
+	// An elevated window hides its elements from this process, so it is
+	// checked before its tree is read, which would find nothing in it.
+	if err := checkWindow(windowID(top.hwnd)); err != nil {
+		return nil, refusedError{err}
+	}
 	tree, err := w.subtree(top, findLimit)
 	if err != nil {
 		return nil, err
@@ -508,18 +546,28 @@ func (w *uiaWorker) release() {
 }
 
 // topWindow is a top-level window: its element with every property
-// cached, which the holder releases, its value, and its class name.
+// cached, which the holder releases, its value, its class name, and its
+// handle.
 type topWindow struct {
 	el        *element
 	window    Element
 	className string
+	hwnd      windows.HWND
 }
 
-// frontWindow reads the window in front.
-func (w *uiaWorker) frontWindow() (*topWindow, error) {
+// top reads the window in front, or the window scope names. A handle
+// that now names another process's window, as a closed window's handle
+// reused, is a window that closed.
+func (w *uiaWorker) top(scope *WindowID) (*topWindow, error) {
 	hwnd := windows.GetForegroundWindow()
+	if scope != nil {
+		hwnd = windows.HWND(scope.Handle) //nolint:gosec // a window handle round-trips through uintptr for Win32
+		if pid := windowProcess(hwnd); pid == 0 || pid != scope.PID {
+			hwnd = 0
+		}
+	}
 	if hwnd == 0 {
-		return nil, errors.New("no window is in front")
+		return nil, ErrNoWindow
 	}
 	el, err := w.auto.elementFromHandle(uintptr(hwnd), w.cacheElement)
 	if err != nil {
@@ -541,10 +589,14 @@ func (w *uiaWorker) asWindow(el *element) (*topWindow, error) {
 		return nil, err
 	}
 	window.Window = window.Name
-	hwnd, _ := el.cachedInt(uiaNativeWindowHandleProperty)
-	window.App = appName(windows.HWND(hwnd)) //nolint:gosec // A window handle fits in 32 bits.
+	native, _ := el.cachedInt(uiaNativeWindowHandleProperty)
+	hwnd := windows.HWND(native) //nolint:gosec // A window handle fits in 32 bits.
+	window.App = appName(hwnd)
 	className, _ := el.cachedClassName()
-	return &topWindow{el: el, window: window, className: className}, nil
+	if holdsOwner(hwnd) {
+		window.Role = RoleDialog
+	}
+	return &topWindow{el: el, window: window, className: className, hwnd: hwnd}, nil
 }
 
 // placement is where an element sits: its top-level window, which the
@@ -556,13 +608,14 @@ type placement struct {
 }
 
 // resolveWindow finds the window an element describes: the one in front,
-// or the top-level window under the element's centre.
-func (w *uiaWorker) resolveWindow(window Element) (*topWindow, error) {
-	front, err := w.frontWindow()
+// or the top-level window under the element's centre. A reader scoped to a
+// window reads that one.
+func (w *uiaWorker) resolveWindow(window Element, scope *WindowID) (*topWindow, error) {
+	front, err := w.top(scope)
 	if err != nil {
 		return nil, err
 	}
-	if window.Name == "" || window.Name == front.window.Name {
+	if scope != nil || window.Name == "" || window.Name == front.window.Name {
 		return front, nil
 	}
 	front.el.release()
@@ -741,6 +794,9 @@ func (w *uiaWorker) convert(el *element, topLevel bool) (Element, error) {
 		return Element{}, err
 	}
 	found := Element{Role: roleOf(controlType, topLevel), Name: name, ID: id, Bounds: bounds}
+	if enabled, err := el.cachedIsEnabled(); err == nil {
+		found.Disabled = !enabled
+	}
 	if password, err := el.cachedIsPassword(); err == nil && !password {
 		found.Value = w.value(el)
 	}
@@ -798,7 +854,8 @@ func (w *uiaWorker) readSubtree(top *topWindow, limit int) (*subtree, error) {
 	if err != nil {
 		return nil, err
 	}
-	tree := &subtree{worker: w, pool: []*element{rootEl}}
+	iconic, _, _ := procIsIconic.Call(uintptr(top.hwnd))
+	tree := &subtree{worker: w, pool: []*element{rootEl}, minimized: iconic != 0}
 	root := &subtreeNode{tree: tree, el: rootEl}
 	tree.elements = outlineTree(root, top.window.Name, limit)
 	if tree.err != nil {
@@ -809,13 +866,16 @@ func (w *uiaWorker) readSubtree(top *topWindow, limit int) (*subtree, error) {
 }
 
 // subtree is one window's cached control tree. Every element it created
-// is released together.
+// is released together. A minimized window shows none of its elements,
+// though they keep their size at the place Windows parks the window and do
+// not report themselves offscreen.
 type subtree struct {
-	worker   *uiaWorker
-	pool     []*element
-	nodes    []*subtreeNode
-	elements []Element
-	err      error
+	worker    *uiaWorker
+	pool      []*element
+	nodes     []*subtreeNode
+	elements  []Element
+	err       error
+	minimized bool
 }
 
 func (t *subtree) release() {
@@ -847,7 +907,7 @@ func (n *subtreeNode) load() {
 	}
 	n.value = found
 	offscreen, _ := n.el.cachedIsOffscreen()
-	n.visibly = !offscreen && !found.Bounds.Empty()
+	n.visibly = !n.tree.minimized && !offscreen && !found.Bounds.Empty()
 }
 
 func (n *subtreeNode) element() Element {
@@ -890,14 +950,19 @@ func (n *subtreeNode) children() []treeNode {
 	return out
 }
 
-// appName returns the image name of the process that owns a window,
+// appName returns the image name of the process whose window hwnd shows,
 // without its extension, or "" when it cannot be read.
 func appName(hwnd windows.HWND) string {
 	if hwnd == 0 {
 		return ""
 	}
-	var pid uint32
-	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil || pid == 0 {
+	return imageName(windowProcess(hwnd))
+}
+
+// imageName returns the image name of a process without its extension, or
+// "" when it cannot be read.
+func imageName(pid uint32) string {
+	if pid == 0 {
 		return ""
 	}
 	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)

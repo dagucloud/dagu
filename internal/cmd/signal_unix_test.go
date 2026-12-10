@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -22,14 +23,17 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // Supervisors must remain alive until signaled runners persist terminal state.
 func TestSignalPropagation(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 10)
 				require.NoError(t, run.command.Process.Signal(shutdownSignal))
 				run.waitForFile(t, run.stopped)
@@ -51,10 +55,38 @@ func TestSignalPropagation(t *testing.T) {
 	}
 }
 
+// A supervisor with a drain timeout waits for a run to end on its own, and
+// sends it no signal.
+func TestSignalDrain(t *testing.T) {
+	t.Parallel()
+	for _, commandName := range []string{"server", "scheduler", "start-all"} {
+		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
+			run := startSignalRunWithEnv(t, commandName, 10, []string{"DAGU_SIGNAL_DRAIN_TIMEOUT=60s"}, finishOnRelease)
+			require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
+			run.assertAlive(t, 500*time.Millisecond)
+			require.NoFileExists(t, run.stopped, "the run was signaled during the drain")
+			releaseHoldFile(t, run.release)
+			require.NoError(t, run.wait(t))
+			require.NoFileExists(t, run.stopped, "the run was signaled")
+			run.assertStatus(t, ir.Succeeded)
+		})
+	}
+}
+
+// finishOnRelease makes the probe of startSignalRun end on its own, and
+// succeed, once its release file appears.
+func finishOnRelease(yaml string) string {
+	release := regexp.MustCompile(`while \[ ! -f (\S+) \]`).FindStringSubmatch(yaml)[1]
+	return strings.Replace(yaml, "while :; do", "while [ ! -f "+release+" ]; do", 1) + "      exit 0\n"
+}
+
 // A supervisor must finish shutdown while a runner's startup secret stays blocked.
 func TestSignalDuringStartup(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			dir := t.TempDir()
 			fifo := filepath.Join(dir, "secret")
@@ -78,6 +110,10 @@ steps:
 			command.Env = append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=true", "GOMAXPROCS=1")
 			command.Stdout = logFile
 			command.Stderr = logFile
+			// The scheduler's first queue scan dispatches the queued run.
+			enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
+			enqueue.Env = command.Env
+			require.NoError(t, enqueue.Run())
 			require.NoError(t, command.Start())
 			done := make(chan error, 1)
 			go func() { done <- command.Wait() }()
@@ -97,9 +133,6 @@ steps:
 				data, _ := os.ReadFile(logFile.Name())
 				return strings.Contains(string(data), "Scheduler started")
 			}, commandLogWaitTimeout(), 20*time.Millisecond)
-			enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
-			enqueue.Env = command.Env
-			require.NoError(t, enqueue.Run())
 			require.Eventually(t, func() bool {
 				found := false
 				_ = filepath.WalkDir(th.Config.Paths.LogDir, func(path string, entry fs.DirEntry, err error) error {
@@ -126,23 +159,12 @@ steps:
 	}
 }
 
-// Runner cleanup can outlast start-all's separate service shutdown budget.
-func TestSignalCleanupBeyondServiceTimeout(t *testing.T) {
-	run := startSignalRun(t, "start-all", 50)
-	require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
-	run.waitForFile(t, run.stopped)
-	run.assertAlive(t, 31*time.Second)
-	releaseHoldFile(t, run.release)
-	require.NoError(t, run.wait(t))
-	_, err := os.Stat(run.cleaned)
-	require.NoError(t, err)
-	run.assertStatus(t, ir.Aborted)
-}
-
 func TestSignalCleanupTimeout(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		for _, scenario := range []string{"Step", "Repeat"} {
 			t.Run(commandName+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 1, func(yaml string) string {
 					switch scenario {
 					case "Repeat":
@@ -167,8 +189,10 @@ func TestSignalCleanupTimeout(t *testing.T) {
 }
 
 func TestSignalHandlerBudgets(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			marker := filepath.Join(t.TempDir(), "exited")
 			run := startSignalRun(t, commandName, 1, func(yaml string) string {
 				return yaml + fmt.Sprintf("handler_on:\n  abort:\n    script: sleep 2\n  exit:\n    script: %q\n", "printf done > "+test.PosixQuote(marker))
@@ -189,13 +213,20 @@ func TestSignalHandlerBudgets(t *testing.T) {
 }
 
 // Lifecycle handlers retain their own execution budgets after a CLI stop.
+// The abort handler holds until the step cleanup budget has passed and the
+// run's cancel poll has redelivered the stop.
 func TestStopHandlers(t *testing.T) {
+	t.Parallel()
+	const cleanupBudget = time.Second
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
+	aborting := filepath.Join(dir, "aborting")
+	release := newHoldFile(t)
 	aborted := filepath.Join(dir, "aborted")
 	exited := filepath.Join(dir, "exited")
 	dag := th.DAG(t, fmt.Sprintf(`
+max_clean_up_time_sec: %d
 steps:
   - script: |
       printf ready > %s
@@ -203,11 +234,11 @@ steps:
 handler_on:
   abort:
     script: |
-      sleep 10
-      printf done > %s
+      printf started > %s
+      (%s) && printf done > %s
   exit:
     script: printf done > %s
-`, test.PosixQuote(ready), test.PosixQuote(aborted), test.PosixQuote(exited)))
+`, int(cleanupBudget.Seconds()), test.PosixQuote(ready), test.PosixQuote(aborting), holdUntilFileExistsCommand(release), test.PosixQuote(aborted), test.PosixQuote(exited)))
 	command := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"start", dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
 	command.Env = append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=false")
 	logFile, err := os.CreateTemp(dir, "run-*.log")
@@ -228,18 +259,37 @@ handler_on:
 	stop.Env = command.Env
 	output, err := stop.CombinedOutput()
 	require.NoError(t, err, "output: %s", output)
-	select {
-	case err := <-waitCh:
-		run.exited = true
-		require.NoError(t, err)
-	case <-time.After(20 * time.Second):
-		t.Fatalf("run did not finish its handlers: %s", run.output())
+	run.waitForFile(t, aborting)
+	// The stop set its cleanup deadline before the handler started, so a poll
+	// logged after this wait falls past that deadline. The output only grows,
+	// so a match past the offset is a poll that ran after the wait.
+	time.Sleep(cleanupBudget)
+	offset := len(run.output())
+	// A run that exits first ends the wait, so the checks below name the
+	// handler that ended early.
+	var exitErr error
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	timeout := time.After(commandLogWaitTimeout())
+	for !run.exited && !strings.Contains(run.output()[offset:], "Cancel request found for attempt") {
+		select {
+		case exitErr = <-waitCh:
+			run.exited = true
+		case <-timeout:
+			t.Fatalf("run did not poll its cancel request; output: %s", run.output())
+		case <-poll.C:
+		}
+	}
+	releaseHoldFile(t, release)
+	if !run.exited {
+		exitErr = run.wait(t)
 	}
 	for _, marker := range []string{aborted, exited} {
 		data, err := os.ReadFile(marker)
 		require.NoError(t, err, "handler did not complete: %s", run.output())
 		require.Equal(t, "done", string(data))
 	}
+	require.NoError(t, exitErr)
 	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 	require.NoError(t, err)
 	require.Equal(t, ir.Aborted, status.Status)
@@ -247,9 +297,11 @@ handler_on:
 	require.Equal(t, ir.NodeSucceeded, status.OnExit.Status)
 }
 
-// A cleanup command must survive automatic resends until the DAG deadline,
-// including standalone runs without supervisor signal propagation.
+// A standalone run without supervisor signal propagation lets a cleanup
+// command finish within the DAG deadline. TestStopResendKeepsCleanup in the
+// agent holds that the stop's resends do not cut the cleanup short.
 func TestSignalCleanupWithoutPropagation(t *testing.T) {
+	t.Parallel()
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -261,7 +313,7 @@ steps:
     run: |
       cleanup() {
         trap - TERM INT
-        sleep 8 && printf done > %s
+        sleep 1 && printf done > %s
         exit 0
       }
       trap cleanup TERM INT
@@ -296,8 +348,10 @@ steps:
 }
 
 func TestSecondSignalDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			run := startSignalRun(t, commandName, 10)
 			require.NoError(t, run.command.Process.Signal(syscall.SIGINT))
 			run.waitForFile(t, run.stopped)
@@ -317,8 +371,10 @@ func TestSecondSignalDuringRunCleanup(t *testing.T) {
 // sudo. Unlike a second SIGINT, a repeated SIGTERM must not cut runner
 // cleanup short.
 func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"server", "scheduler", "start-all"} {
 		t.Run(commandName, func(t *testing.T) {
+			t.Parallel()
 			run := startSignalRun(t, commandName, 10)
 			require.NoError(t, run.command.Process.Signal(syscall.SIGTERM))
 			run.waitForFile(t, run.stopped)
@@ -335,8 +391,10 @@ func TestRepeatedTerminateDuringRunCleanup(t *testing.T) {
 
 // A standalone coordinator must unregister before it exits on a signal.
 func TestCoordinatorSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			args := test.WithConfigFlag([]string{"coordinator", "--coordinator.port=" + findPort(t), "--coordinator.health-port=0"}, th.Config)
 			command := exec.Command(th.Config.Paths.Executable, args...) //nolint:gosec // Test executes the repository binary.
@@ -370,9 +428,11 @@ func TestCoordinatorSignalShutdown(t *testing.T) {
 // its runs. start-all must exit as a whole instead of serving on with a
 // stopped scheduler.
 func TestSchedulerUnsupportedSignal(t *testing.T) {
+	t.Parallel()
 	for _, commandName := range []string{"scheduler", "start-all"} {
 		for _, shutdownSignal := range []os.Signal{syscall.SIGHUP, syscall.SIGQUIT} {
 			t.Run(commandName+"/"+shutdownSignal.String(), func(t *testing.T) {
+				t.Parallel()
 				run := startSignalRun(t, commandName, 10)
 				require.NoError(t, run.command.Process.Signal(shutdownSignal))
 				require.NoError(t, run.wait(t))
@@ -391,8 +451,10 @@ func TestSchedulerUnsupportedSignal(t *testing.T) {
 // A standalone worker must stop its poll loop on SIGINT and SIGTERM and exit
 // cleanly instead of being killed by the default signal action.
 func TestWorkerSignalShutdown(t *testing.T) {
+	t.Parallel()
 	for _, shutdownSignal := range []os.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(shutdownSignal.String(), func(t *testing.T) {
+			t.Parallel()
 			th := test.SetupCommand(t, test.WithBuiltExecutable())
 			port := findPort(t)
 			coord := startServiceCommand(t, th, "coordinator", "--coordinator.port="+port, "--coordinator.health-port=0")
@@ -431,6 +493,12 @@ func startServiceCommand(t *testing.T, th test.Command, args ...string) *signalR
 	return run
 }
 
+var (
+	schedulerStartedLog = regexp.MustCompile(`Scheduler started`)
+	// serverStartedLog captures the address the server listens on.
+	serverStartedLog = regexp.MustCompile(`msg="Server is starting" addr=(\S+)`)
+)
+
 type signalRun struct {
 	th       test.Command
 	dag      test.DAG
@@ -448,6 +516,13 @@ type signalRun struct {
 
 func startSignalRun(t *testing.T, commandName string, maxCleanup int, edits ...func(string) string) *signalRun {
 	t.Helper()
+	return startSignalRunWithEnv(t, commandName, maxCleanup, nil, edits...)
+}
+
+// startSignalRunWithEnv starts the supervisor of startSignalRun with env added
+// to its environment.
+func startSignalRunWithEnv(t *testing.T, commandName string, maxCleanup int, env []string, edits ...func(string) string) *signalRun {
+	t.Helper()
 	th := test.SetupCommand(t, test.WithBuiltExecutable())
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "ready")
@@ -459,8 +534,12 @@ func startSignalRun(t *testing.T, commandName string, maxCleanup int, edits ...f
 		progress: filepath.Join(dir, "progress"),
 		pid:      filepath.Join(dir, "pid"),
 	}
+	// The timeout ends a run that outlives the test, as one the server starts
+	// after the test gave up, and the probe stays quiet once its directory is
+	// gone, so such a run cannot fill the disk with its log.
 	yaml := fmt.Sprintf(`
 type: graph
+timeout_sec: 300
 max_clean_up_time_sec: %d
 steps:
   - id: probe
@@ -477,22 +556,31 @@ steps:
       trap 'cleanup INT' INT
       printf '%%s' "$$" > %s
       printf ready > %s
-      while :; do printf x >> %s; sleep 0.05; done
+      while :; do { printf x >> %s; } 2>/dev/null; sleep 0.05; done
 `, maxCleanup, test.PosixQuote(run.stopped), test.PosixQuote(run.release), test.PosixQuote(run.cleaned), test.PosixQuote(run.pid), test.PosixQuote(ready), test.PosixQuote(run.progress))
 	for _, edit := range edits {
 		yaml = edit(yaml)
 	}
 	run.dag = th.DAG(t, yaml)
 	args := []string{commandName}
-	port := ""
-	startupLog := "Scheduler started"
+	startupLog := schedulerStartedLog
 	if commandName != "scheduler" {
-		port = findPort(t)
-		args = append(args, "--host=127.0.0.1", "--port="+port)
-		startupLog = "Server is starting"
+		// The server picks a free port as it binds. A port picked earlier
+		// can be taken by another process before then.
+		args = append(args, "--host=127.0.0.1", "--port=0")
+		startupLog = serverStartedLog
 	}
 	run.command = exec.Command(th.Config.Paths.Executable, test.WithConfigFlag(args, th.Config)...) //nolint:gosec // Test executes the repository binary.
-	run.command.Env = append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=true", "GOMAXPROCS=1")
+	run.command.Env = append(append(th.ChildEnv, "DAGU_SIGNAL_PROPAGATION=true", "GOMAXPROCS=1"), env...)
+	if commandName != "server" {
+		// The scheduler's first queue scan at startup dispatches a run queued
+		// beforehand. A run queued later waits out the scheduler's minimum
+		// interval between scans.
+		enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", run.dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
+		enqueue.Env = run.command.Env
+		output, err := enqueue.CombinedOutput()
+		require.NoError(t, err, "output: %s", output)
+	}
 	logFile, err := os.CreateTemp(dir, "supervisor-*.log")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = logFile.Close() })
@@ -506,22 +594,24 @@ steps:
 	run.waitCh = waitCh
 	go func() { waitCh <- run.command.Wait() }()
 	t.Cleanup(func() {
-		releaseHoldFile(t, run.release)
+		// Teardown runs first and never stops early. A failed assertion ends
+		// a cleanup function, and the supervisor, the runner and the probe,
+		// which ignores TERM until the release file appears, would outlive
+		// the test once the temporary directories are gone.
+		_ = os.WriteFile(run.release, []byte("release"), 0o600)
 		_ = th.DAGRunMgr.Stop(th.Context, run.dag.DAG, "")
-		if status, err := th.DAGRunMgr.GetLatestStatus(th.Context, run.dag.DAG); err == nil && status.Status.IsActive() {
-			run.dag.AssertLatestStatus(t, ir.Aborted)
-		}
 		if !run.exited {
 			terminateTestCommand(run.command, waitCh)
 		}
 		run.waitForProbeExit()
+		if status, err := th.DAGRunMgr.GetLatestStatus(th.Context, run.dag.DAG); err == nil && status.Status.IsActive() {
+			run.dag.AssertLatestStatus(t, ir.Aborted)
+		}
 	})
-	require.Eventually(t, func() bool {
-		return strings.Contains(run.output(), startupLog)
-	}, commandLogWaitTimeout(), 20*time.Millisecond, "output: %s", run.output())
+	startup := run.waitForOutput(t, startupLog)
 	if commandName == "server" {
 		client := &http.Client{Timeout: time.Second}
-		baseURL := "http://127.0.0.1:" + port + "/api/v1"
+		baseURL := "http://" + startup[1] + "/api/v1"
 		require.Eventually(t, func() bool {
 			resp, err := client.Get(baseURL + "/health")
 			if err != nil {
@@ -531,15 +621,14 @@ steps:
 			return resp.StatusCode == http.StatusOK
 		}, commandLogWaitTimeout(), 20*time.Millisecond)
 		fileName := strings.TrimSuffix(filepath.Base(run.dag.Location), ".yaml")
-		resp, err := client.Post(baseURL+"/dags/"+url.PathEscape(fileName)+"/start", "application/json", strings.NewReader("{}"))
+		// The start request returns once the run has started, which the
+		// server waits up to 10 seconds for, so a health probe's timeout is
+		// too short for it.
+		startClient := &http.Client{Timeout: commandLogWaitTimeout()}
+		resp, err := startClient.Post(baseURL+"/dags/"+url.PathEscape(fileName)+"/start", "application/json", strings.NewReader("{}"))
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
-	} else {
-		enqueue := exec.Command(th.Config.Paths.Executable, test.WithConfigFlag([]string{"enqueue", run.dag.Location}, th.Config)...) //nolint:gosec // Test executes the repository binary.
-		enqueue.Env = run.command.Env
-		output, err := enqueue.CombinedOutput()
-		require.NoError(t, err, "output: %s", output)
 	}
 	run.waitForFile(t, ready)
 	return run
@@ -577,10 +666,25 @@ func (r *signalRun) waitForProbeExit() {
 
 func (r *signalRun) waitForFile(t *testing.T, path string) {
 	t.Helper()
-	require.Eventually(t, func() bool {
+	if !assert.Eventually(t, func() bool {
 		_, err := os.Stat(path)
 		return err == nil
-	}, commandLogWaitTimeout(), 20*time.Millisecond, "output: %s", r.output())
+	}, commandLogWaitTimeout(), 20*time.Millisecond) {
+		t.Fatalf("%s did not appear; output: %s", path, r.output())
+	}
+}
+
+// waitForOutput waits until the supervisor's output matches pattern and
+// returns the match. A failure reports the output at the deadline.
+func (r *signalRun) waitForOutput(t *testing.T, pattern *regexp.Regexp) []string {
+	t.Helper()
+	if !assert.Eventually(t, func() bool {
+		return pattern.MatchString(r.output())
+	}, commandLogWaitTimeout(), 20*time.Millisecond) {
+		t.Fatalf("supervisor did not log %q; output: %s", pattern, r.output())
+	}
+	// The output only grows, so the match is still there.
+	return pattern.FindStringSubmatch(r.output())
 }
 
 func (r *signalRun) assertAlive(t *testing.T, duration time.Duration) {

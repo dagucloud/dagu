@@ -25,6 +25,7 @@ import (
 )
 
 func TestStepLogArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	raw := []byte{0xff, 0, 'x', '\r', '\n'}
 	log := filepath.Join(dir, "output")
@@ -69,6 +70,7 @@ func TestStepLogArchive(t *testing.T) {
 }
 
 func TestStepLogArchiveEmpty(t *testing.T) {
+	t.Parallel()
 	response := stepLogArchiveResponse{ctx: t.Context(), status: &ir.DAGRunStatus{}}
 	w := httptest.NewRecorder()
 	require.NoError(t, response.VisitDownloadSubDAGRunStepLogsResponse(w))
@@ -78,6 +80,7 @@ func TestStepLogArchiveEmpty(t *testing.T) {
 }
 
 func TestStepLogArchiveLarge(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "large.log")
 	file, err := os.Create(path)
@@ -123,6 +126,7 @@ type archiveErrorReader struct{}
 func (archiveErrorReader) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
 
 func TestStepLogArchiveAbort(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"open", "read", "cancel"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -153,6 +157,7 @@ func TestStepLogArchiveAbort(t *testing.T) {
 }
 
 func TestStepLogArchiveStreams(t *testing.T) {
+	t.Parallel()
 	first := make([]byte, 256<<10)
 	_, err := rand.Read(first)
 	require.NoError(t, err)
@@ -190,6 +195,7 @@ func TestStepLogArchiveStreams(t *testing.T) {
 }
 
 func TestLogFileDownload(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "large.log")
 	file, err := os.Create(path)
@@ -266,6 +272,7 @@ func (r blockedReader) Read([]byte) (int, error) {
 }
 
 func TestLogFileStreams(t *testing.T) {
+	t.Parallel()
 	first := make([]byte, 256<<10)
 	_, err := rand.Read(first)
 	require.NoError(t, err)
@@ -303,6 +310,7 @@ func (r *closeRecorder) Close() error {
 }
 
 func TestLogFileAbort(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "log")
 	require.NoError(t, os.WriteFile(path, []byte("log"), 0o600))
@@ -329,6 +337,7 @@ func TestLogFileAbort(t *testing.T) {
 }
 
 func TestLogDownloadDeadline(t *testing.T) {
+	t.Parallel()
 	for _, suffix := range []string{
 		"/log/download",
 		"/steps/build/log/download",
@@ -361,6 +370,7 @@ func TestLogDownloadDeadline(t *testing.T) {
 }
 
 func TestStepLogFormValidation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body, contentType, header string
 		wantStatus                      int

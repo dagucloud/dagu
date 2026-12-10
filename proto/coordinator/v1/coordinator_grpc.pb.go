@@ -25,6 +25,7 @@ const (
 	CoordinatorService_Poll_FullMethodName                        = "/coordinator.v1.CoordinatorService/Poll"
 	CoordinatorService_Dispatch_FullMethodName                    = "/coordinator.v1.CoordinatorService/Dispatch"
 	CoordinatorService_GetWorkers_FullMethodName                  = "/coordinator.v1.CoordinatorService/GetWorkers"
+	CoordinatorService_GetH2CCallers_FullMethodName               = "/coordinator.v1.CoordinatorService/GetH2CCallers"
 	CoordinatorService_Heartbeat_FullMethodName                   = "/coordinator.v1.CoordinatorService/Heartbeat"
 	CoordinatorService_AckTaskClaim_FullMethodName                = "/coordinator.v1.CoordinatorService/AckTaskClaim"
 	CoordinatorService_ClaimAgentSessionCleanup_FullMethodName    = "/coordinator.v1.CoordinatorService/ClaimAgentSessionCleanup"
@@ -45,6 +46,16 @@ const (
 	CoordinatorService_GetDAG_FullMethodName                      = "/coordinator.v1.CoordinatorService/GetDAG"
 	CoordinatorService_ResolveSecretReference_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveSecretReference"
 	CoordinatorService_ResolveRuntimeProfile_FullMethodName       = "/coordinator.v1.CoordinatorService/ResolveRuntimeProfile"
+	CoordinatorService_ResolveNodes_FullMethodName                = "/coordinator.v1.CoordinatorService/ResolveNodes"
+	CoordinatorService_ResolveConnectionToken_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveConnectionToken"
+	CoordinatorService_RelayModelRequest_FullMethodName           = "/coordinator.v1.CoordinatorService/RelayModelRequest"
+	CoordinatorService_GetJoinReadiness_FullMethodName            = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
+	CoordinatorService_CreateInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/CreateInvite"
+	CoordinatorService_ListInvites_FullMethodName                 = "/coordinator.v1.CoordinatorService/ListInvites"
+	CoordinatorService_DeleteInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/DeleteInvite"
+	CoordinatorService_Enroll_FullMethodName                      = "/coordinator.v1.CoordinatorService/Enroll"
+	CoordinatorService_RenewCertificate_FullMethodName            = "/coordinator.v1.CoordinatorService/RenewCertificate"
+	CoordinatorService_RemoveWorker_FullMethodName                = "/coordinator.v1.CoordinatorService/RemoveWorker"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -59,6 +70,9 @@ type CoordinatorServiceClient interface {
 	Dispatch(ctx context.Context, in *DispatchRequest, opts ...grpc.CallOption) (*DispatchResponse, error)
 	// GetWorkers returns the list of connected workers and their pollers.
 	GetWorkers(ctx context.Context, in *GetWorkersRequest, opts ...grpc.CallOption) (*GetWorkersResponse, error)
+	// GetH2CCallers lists the hosts, other than workers, that called the
+	// coordinator over h2c in the last 10 minutes.
+	GetH2CCallers(ctx context.Context, in *GetH2CCallersRequest, opts ...grpc.CallOption) (*GetH2CCallersResponse, error)
 	// Heartbeat is called by workers to report their status.
 	Heartbeat(ctx context.Context, in *HeartbeatRequest, opts ...grpc.CallOption) (*HeartbeatResponse, error)
 	// AckTaskClaim is called by workers after accepting a claimed task.
@@ -108,6 +122,43 @@ type CoordinatorServiceClient interface {
 	ResolveSecretReference(ctx context.Context, in *ResolveSecretReferenceRequest, opts ...grpc.CallOption) (*ResolveSecretReferenceResponse, error)
 	// ResolveRuntimeProfile resolves inherited and selected runtime profile layers.
 	ResolveRuntimeProfile(ctx context.Context, in *ResolveRuntimeProfileRequest, opts ...grpc.CallOption) (*ResolveRuntimeProfileResponse, error)
+	// ResolveNodes answers the nodes a run on a worker targets, the nodes they
+	// connect through, and the host keys trusted for them. Credentials appear
+	// as secret refs, never as values.
+	ResolveNodes(ctx context.Context, in *ResolveNodesRequest, opts ...grpc.CallOption) (*ResolveNodesResponse, error)
+	// ResolveConnectionToken answers the access token of a connection that a
+	// run on a worker declares, with the connection's binding, or with
+	// check_only the binding alone. Used by workers that cannot read the
+	// coordinator's connection store.
+	ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error)
+	// RelayModelRequest carries one HTTP request that a step on a worker
+	// sends to a model connection, and its answer (Spec 094). The coordinator
+	// adds the connection's key. No message carries a key.
+	RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error)
+	// GetJoinReadiness reports, from the coordinator's own host, whether a
+	// worker on another host can join it. It takes the peer token.
+	GetJoinReadiness(ctx context.Context, in *GetJoinReadinessRequest, opts ...grpc.CallOption) (*GetJoinReadinessResponse, error)
+	// CreateInvite creates an invite that lets workers enroll for a worker
+	// certificate. Only its response contains the invite. It takes the peer
+	// token.
+	CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error)
+	// ListInvites lists the invites without their secrets. It takes the peer
+	// token.
+	ListInvites(ctx context.Context, in *ListInvitesRequest, opts ...grpc.CallOption) (*ListInvitesResponse, error)
+	// DeleteInvite deletes an invite, so it enrolls no further worker. It
+	// takes the peer token.
+	DeleteInvite(ctx context.Context, in *DeleteInviteRequest, opts ...grpc.CallOption) (*DeleteInviteResponse, error)
+	// Enroll issues a worker certificate for the key of a certificate signing
+	// request, admitted by an invite. It needs built-in TLS and no peer token.
+	Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error)
+	// RenewCertificate issues the calling worker certificate again, with the
+	// same certificate ID, invite, and key and a later expiry. It takes the
+	// worker certificate and no peer token, and refuses one in removal.
+	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
+	// RemoveWorker revokes the certificates of a worker that joined with an
+	// invite: at once when the worker is not connected, and once the runs it
+	// holds end when it is. It takes the peer token.
+	RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error)
 }
 
 type coordinatorServiceClient struct {
@@ -142,6 +193,16 @@ func (c *coordinatorServiceClient) GetWorkers(ctx context.Context, in *GetWorker
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetWorkersResponse)
 	err := c.cc.Invoke(ctx, CoordinatorService_GetWorkers_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) GetH2CCallers(ctx context.Context, in *GetH2CCallersRequest, opts ...grpc.CallOption) (*GetH2CCallersResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetH2CCallersResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_GetH2CCallers_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -366,6 +427,109 @@ func (c *coordinatorServiceClient) ResolveRuntimeProfile(ctx context.Context, in
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) ResolveNodes(ctx context.Context, in *ResolveNodesRequest, opts ...grpc.CallOption) (*ResolveNodesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveNodesResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ResolveNodes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveConnectionTokenResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ResolveConnectionToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[RelayClientMessage, RelayServerMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_RelayModelRequestClient = grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage]
+
+func (c *coordinatorServiceClient) GetJoinReadiness(ctx context.Context, in *GetJoinReadinessRequest, opts ...grpc.CallOption) (*GetJoinReadinessResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetJoinReadinessResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_GetJoinReadiness_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) CreateInvite(ctx context.Context, in *CreateInviteRequest, opts ...grpc.CallOption) (*CreateInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateInviteResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_CreateInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) ListInvites(ctx context.Context, in *ListInvitesRequest, opts ...grpc.CallOption) (*ListInvitesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListInvitesResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ListInvites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) DeleteInvite(ctx context.Context, in *DeleteInviteRequest, opts ...grpc.CallOption) (*DeleteInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteInviteResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_DeleteInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EnrollResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_Enroll_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewCertificateResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_RenewCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) RemoveWorker(ctx context.Context, in *RemoveWorkerRequest, opts ...grpc.CallOption) (*RemoveWorkerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RemoveWorkerResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_RemoveWorker_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -378,6 +542,9 @@ type CoordinatorServiceServer interface {
 	Dispatch(context.Context, *DispatchRequest) (*DispatchResponse, error)
 	// GetWorkers returns the list of connected workers and their pollers.
 	GetWorkers(context.Context, *GetWorkersRequest) (*GetWorkersResponse, error)
+	// GetH2CCallers lists the hosts, other than workers, that called the
+	// coordinator over h2c in the last 10 minutes.
+	GetH2CCallers(context.Context, *GetH2CCallersRequest) (*GetH2CCallersResponse, error)
 	// Heartbeat is called by workers to report their status.
 	Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error)
 	// AckTaskClaim is called by workers after accepting a claimed task.
@@ -427,6 +594,43 @@ type CoordinatorServiceServer interface {
 	ResolveSecretReference(context.Context, *ResolveSecretReferenceRequest) (*ResolveSecretReferenceResponse, error)
 	// ResolveRuntimeProfile resolves inherited and selected runtime profile layers.
 	ResolveRuntimeProfile(context.Context, *ResolveRuntimeProfileRequest) (*ResolveRuntimeProfileResponse, error)
+	// ResolveNodes answers the nodes a run on a worker targets, the nodes they
+	// connect through, and the host keys trusted for them. Credentials appear
+	// as secret refs, never as values.
+	ResolveNodes(context.Context, *ResolveNodesRequest) (*ResolveNodesResponse, error)
+	// ResolveConnectionToken answers the access token of a connection that a
+	// run on a worker declares, with the connection's binding, or with
+	// check_only the binding alone. Used by workers that cannot read the
+	// coordinator's connection store.
+	ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error)
+	// RelayModelRequest carries one HTTP request that a step on a worker
+	// sends to a model connection, and its answer (Spec 094). The coordinator
+	// adds the connection's key. No message carries a key.
+	RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error
+	// GetJoinReadiness reports, from the coordinator's own host, whether a
+	// worker on another host can join it. It takes the peer token.
+	GetJoinReadiness(context.Context, *GetJoinReadinessRequest) (*GetJoinReadinessResponse, error)
+	// CreateInvite creates an invite that lets workers enroll for a worker
+	// certificate. Only its response contains the invite. It takes the peer
+	// token.
+	CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error)
+	// ListInvites lists the invites without their secrets. It takes the peer
+	// token.
+	ListInvites(context.Context, *ListInvitesRequest) (*ListInvitesResponse, error)
+	// DeleteInvite deletes an invite, so it enrolls no further worker. It
+	// takes the peer token.
+	DeleteInvite(context.Context, *DeleteInviteRequest) (*DeleteInviteResponse, error)
+	// Enroll issues a worker certificate for the key of a certificate signing
+	// request, admitted by an invite. It needs built-in TLS and no peer token.
+	Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error)
+	// RenewCertificate issues the calling worker certificate again, with the
+	// same certificate ID, invite, and key and a later expiry. It takes the
+	// worker certificate and no peer token, and refuses one in removal.
+	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
+	// RemoveWorker revokes the certificates of a worker that joined with an
+	// invite: at once when the worker is not connected, and once the runs it
+	// holds end when it is. It takes the peer token.
+	RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error)
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -445,6 +649,9 @@ func (UnimplementedCoordinatorServiceServer) Dispatch(context.Context, *Dispatch
 }
 func (UnimplementedCoordinatorServiceServer) GetWorkers(context.Context, *GetWorkersRequest) (*GetWorkersResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetWorkers not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) GetH2CCallers(context.Context, *GetH2CCallersRequest) (*GetH2CCallersResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetH2CCallers not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) Heartbeat(context.Context, *HeartbeatRequest) (*HeartbeatResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Heartbeat not implemented")
@@ -505,6 +712,36 @@ func (UnimplementedCoordinatorServiceServer) ResolveSecretReference(context.Cont
 }
 func (UnimplementedCoordinatorServiceServer) ResolveRuntimeProfile(context.Context, *ResolveRuntimeProfileRequest) (*ResolveRuntimeProfileResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveRuntimeProfile not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ResolveNodes(context.Context, *ResolveNodesRequest) (*ResolveNodesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveNodes not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ResolveConnectionToken not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method RelayModelRequest not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) GetJoinReadiness(context.Context, *GetJoinReadinessRequest) (*GetJoinReadinessResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetJoinReadiness not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) CreateInvite(context.Context, *CreateInviteRequest) (*CreateInviteResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateInvite not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ListInvites(context.Context, *ListInvitesRequest) (*ListInvitesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListInvites not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) DeleteInvite(context.Context, *DeleteInviteRequest) (*DeleteInviteResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteInvite not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Enroll not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RenewCertificate not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) RemoveWorker(context.Context, *RemoveWorkerRequest) (*RemoveWorkerResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RemoveWorker not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -577,6 +814,24 @@ func _CoordinatorService_GetWorkers_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(CoordinatorServiceServer).GetWorkers(ctx, req.(*GetWorkersRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_GetH2CCallers_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetH2CCallersRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).GetH2CCallers(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_GetH2CCallers_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).GetH2CCallers(ctx, req.(*GetH2CCallersRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -901,6 +1156,175 @@ func _CoordinatorService_ResolveRuntimeProfile_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_ResolveNodes_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveNodesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ResolveNodes(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ResolveNodes_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ResolveNodes(ctx, req.(*ResolveNodesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_ResolveConnectionToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveConnectionTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ResolveConnectionToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ResolveConnectionToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ResolveConnectionToken(ctx, req.(*ResolveConnectionTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_RelayModelRequest_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).RelayModelRequest(&grpc.GenericServerStream[RelayClientMessage, RelayServerMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_RelayModelRequestServer = grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]
+
+func _CoordinatorService_GetJoinReadiness_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetJoinReadinessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).GetJoinReadiness(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_GetJoinReadiness_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).GetJoinReadiness(ctx, req.(*GetJoinReadinessRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_CreateInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).CreateInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_CreateInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).CreateInvite(ctx, req.(*CreateInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_ListInvites_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListInvitesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ListInvites(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ListInvites_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ListInvites(ctx, req.(*ListInvitesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_DeleteInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).DeleteInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_DeleteInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).DeleteInvite(ctx, req.(*DeleteInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_Enroll_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EnrollRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).Enroll(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_Enroll_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).Enroll(ctx, req.(*EnrollRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_RenewCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).RenewCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_RenewCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).RenewCertificate(ctx, req.(*RenewCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_RemoveWorker_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveWorkerRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).RemoveWorker(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_RemoveWorker_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).RemoveWorker(ctx, req.(*RemoveWorkerRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -919,6 +1343,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetWorkers",
 			Handler:    _CoordinatorService_GetWorkers_Handler,
+		},
+		{
+			MethodName: "GetH2CCallers",
+			Handler:    _CoordinatorService_GetH2CCallers_Handler,
 		},
 		{
 			MethodName: "Heartbeat",
@@ -984,6 +1412,42 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ResolveRuntimeProfile",
 			Handler:    _CoordinatorService_ResolveRuntimeProfile_Handler,
 		},
+		{
+			MethodName: "ResolveNodes",
+			Handler:    _CoordinatorService_ResolveNodes_Handler,
+		},
+		{
+			MethodName: "ResolveConnectionToken",
+			Handler:    _CoordinatorService_ResolveConnectionToken_Handler,
+		},
+		{
+			MethodName: "GetJoinReadiness",
+			Handler:    _CoordinatorService_GetJoinReadiness_Handler,
+		},
+		{
+			MethodName: "CreateInvite",
+			Handler:    _CoordinatorService_CreateInvite_Handler,
+		},
+		{
+			MethodName: "ListInvites",
+			Handler:    _CoordinatorService_ListInvites_Handler,
+		},
+		{
+			MethodName: "DeleteInvite",
+			Handler:    _CoordinatorService_DeleteInvite_Handler,
+		},
+		{
+			MethodName: "Enroll",
+			Handler:    _CoordinatorService_Enroll_Handler,
+		},
+		{
+			MethodName: "RenewCertificate",
+			Handler:    _CoordinatorService_RenewCertificate_Handler,
+		},
+		{
+			MethodName: "RemoveWorker",
+			Handler:    _CoordinatorService_RemoveWorker_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -1005,6 +1469,12 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "GetWorkspaceBundle",
 			Handler:       _CoordinatorService_GetWorkspaceBundle_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "RelayModelRequest",
+			Handler:       _CoordinatorService_RelayModelRequest_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

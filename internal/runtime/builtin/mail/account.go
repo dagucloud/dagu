@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailbox"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -34,16 +35,23 @@ type mailboxClient interface {
 type mailboxAccount struct {
 	account mailbox.Account
 	gmail   bool
+	// auth is the token of the account's connection, if it has one.
+	auth *mailauth.Token
 }
 
-func newMailboxAccount(address string, account *ir.MailAccount) (mailboxAccount, error) {
-	token, err := tokenSource(address, account)
+func newMailboxAccount(ctx context.Context, address string, account *ir.MailAccount) (mailboxAccount, error) {
+	auth, err := accountConnection(ctx, address, account)
+	if err != nil {
+		return mailboxAccount{}, err
+	}
+	token, err := tokenSource(address, account, auth)
 	if err != nil {
 		return mailboxAccount{}, err
 	}
 	resolved := mailboxAccount{
 		account: mailbox.Account{Username: account.Username, Password: account.Password, Token: token},
 		gmail:   account.GmailAPI(),
+		auth:    auth,
 	}
 	if account.IMAP != nil {
 		resolved.account.Server = mailbox.Server{
@@ -51,6 +59,7 @@ func newMailboxAccount(address string, account *ir.MailAccount) (mailboxAccount,
 			Port:          account.IMAP.Port,
 			Security:      account.IMAP.Security,
 			SkipTLSVerify: account.IMAP.SkipTLSVerify,
+			TLSCertSHA256: account.IMAP.TLSCertSHA256,
 		}
 	}
 	return resolved, nil
@@ -65,22 +74,32 @@ func (a mailboxAccount) open(ctx context.Context) (mailboxClient, error) {
 		}
 		return client, nil
 	}
-	client, err := mailbox.Dial(ctx, a.account)
+	if a.auth != nil {
+		if err := a.auth.CheckIMAP(a.account.Server); err != nil {
+			return nil, err
+		}
+	}
+	var client *mailbox.Client
+	err := a.auth.Do(ctx, func() error {
+		var err error
+		client, err = mailbox.Dial(ctx, a.account)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
 	return client, nil
 }
 
-func smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) {
+func (a mailboxAccount) smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) {
 	if account.SMTP == nil {
 		return mailer.Config{}, fmt.Errorf("mail account %q has no SMTP server", address)
 	}
-	token, err := tokenSource(address, account)
+	token, err := tokenSource(address, account, a.auth)
 	if err != nil {
 		return mailer.Config{}, err
 	}
-	return mailer.Config{
+	cfg := mailer.Config{
 		Host:          account.SMTP.Host,
 		Port:          account.SMTP.Port,
 		Username:      account.Username,
@@ -88,10 +107,36 @@ func smtpConfig(address string, account *ir.MailAccount) (mailer.Config, error) 
 		Token:         token,
 		Security:      account.SMTP.Security,
 		SkipTLSVerify: account.SMTP.SkipTLSVerify,
-	}, nil
+		TLSCertSHA256: account.SMTP.TLSCertSHA256,
+	}
+	if a.auth == nil {
+		return cfg, nil
+	}
+	if cfg, err = a.auth.SignSMTP(cfg); err != nil {
+		return mailer.Config{}, fmt.Errorf("mail account %q: %w", address, err)
+	}
+	return cfg, nil
 }
 
-func tokenSource(address string, account *ir.MailAccount) (func(context.Context) (*oauth2.Token, error), error) {
+// accountConnection returns the token of account's connection, or nil for
+// an account without one.
+func accountConnection(ctx context.Context, address string, account *ir.MailAccount) (*mailauth.Token, error) {
+	if account.Connection == "" {
+		return nil, nil
+	}
+	auth, err := resolveConnection(ctx, account.Connection)
+	if err != nil {
+		return nil, fmt.Errorf("mail account %q: %w", address, err)
+	}
+	return auth, nil
+}
+
+// tokenSource returns where account gets its OAuth tokens: auth, the
+// connection's token, or its oauth block. An account with neither has none.
+func tokenSource(address string, account *ir.MailAccount, auth *mailauth.Token) (func(context.Context) (*oauth2.Token, error), error) {
+	if auth != nil {
+		return auth.Fetch, nil
+	}
 	if account.OAuth == nil {
 		return nil, nil
 	}

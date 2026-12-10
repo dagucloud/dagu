@@ -44,10 +44,12 @@ type config struct {
 	Format        string            `mapstructure:"format"`
 	Mode          string            `mapstructure:"mode"`
 	Style         string            `mapstructure:"style"`
+	Formats       map[string]string `mapstructure:"formats"`
 	Atomic        bool              `mapstructure:"atomic"`
 	DryRun        bool              `mapstructure:"dry_run"`
 	WaitForUnlock string            `mapstructure:"wait_for_unlock"`
 	Key           string            `mapstructure:"key"`
+	KeyField      string            `mapstructure:"key_field"`
 	Set           map[string]any    `mapstructure:"set"`
 	Missing       string            `mapstructure:"missing"`
 	Artifact      bool              `mapstructure:"artifact"`
@@ -171,10 +173,10 @@ var fieldsByOperation = map[string][]string{
 	opInfo:       {"path", "password"},
 	opListSheets: {"path", "password"},
 	opWrite: {"path", "password", "sheet", "rows", "input", "format", "encoding", "delimiter", "columns", "header",
-		"mode", "style", "types", "atomic", "dry_run", "wait_for_unlock", "artifact"},
+		"mode", "style", "types", "formats", "atomic", "dry_run", "wait_for_unlock", "artifact"},
 	opAppend: {"path", "password", "sheet", "rows", "input", "format", "encoding", "delimiter", "columns", "header",
-		"types", "atomic", "dry_run", "wait_for_unlock", "artifact"},
-	opUpdateRows: {"path", "password", "sheet", "header", "rows", "key", "set", "missing", "atomic",
+		"types", "formats", "output", "atomic", "dry_run", "wait_for_unlock", "artifact"},
+	opUpdateRows: {"path", "password", "sheet", "header", "rows", "key", "key_field", "set", "missing", "output", "atomic",
 		"dry_run", "wait_for_unlock", "artifact"},
 	opValidate: {"path", "password", "sheet", "range", "header", "columns", "merged", "skip_hidden", "trim", "formulas",
 		"required", "not_blank", "unique", "types", "allowed", "on_problem", "max_problems"},
@@ -233,9 +235,9 @@ func validateConfig(operation string, cfg *config) error {
 		cfg.OnTypeError = string(workbook.TypeErrorWarn)
 	}
 	switch cfg.OnTypeError {
-	case "", string(workbook.TypeErrorFail), string(workbook.TypeErrorWarn), string(workbook.TypeErrorNull):
+	case "", string(workbook.TypeErrorFail), string(workbook.TypeErrorWarn), string(workbook.TypeErrorNull), string(workbook.TypeErrorKeep):
 	default:
-		return fmt.Errorf("%w: on_type_error must be fail, warn, or null", errConfig)
+		return fmt.Errorf("%w: on_type_error must be fail, warn, null, or keep", errConfig)
 	}
 	if cfg.MaxRows < 0 {
 		return fmt.Errorf("%w: max_rows must be >= 1", errConfig)
@@ -251,6 +253,11 @@ func validateConfig(operation string, cfg *config) error {
 				return fmt.Errorf("%w: types.%s: %v", errConfig, column, err)
 			}
 			cfg.types[column] = t
+		}
+	}
+	for column, format := range cfg.Formats {
+		if strings.TrimSpace(format) == "" {
+			return fmt.Errorf("%w: formats.%s must not be empty", errConfig, column)
 		}
 	}
 	if err := workbook.ValidateWhere(cfg.Where); err != nil {
@@ -274,12 +281,21 @@ func validateConfig(operation string, cfg *config) error {
 // validateCSVConfig parses the encoding and delimiter of a CSV file: the
 // input of write and append, or the output of convert.
 func validateCSVConfig(operation string, cfg *config) error {
+	// YAML parses an unquoted null as nil, so a present but empty encoding
+	// is the same as none.
+	if cfg.provided("encoding") && strings.TrimSpace(cfg.Encoding) == "" {
+		delete(cfg.present, "encoding")
+	}
 	if cfg.provided("encoding") {
 		enc, err := workbook.ParseEncoding(cfg.Encoding)
 		if err != nil {
 			return fmt.Errorf("%w: encoding must be utf-8, utf-8-bom, or shift_jis", errConfig)
 		}
 		cfg.encoding = enc
+	} else if operation == opConvert {
+		// Excel opens a CSV without a byte order mark in the system code page,
+		// so the file written carries one unless utf-8 is named.
+		cfg.encoding = workbook.EncodingUTF8BOM
 	}
 	if cfg.provided("delimiter") {
 		runes := []rune(cfg.Delimiter)
@@ -457,6 +473,14 @@ func validateWriterConfig(operation string, cfg *config) error {
 		if !cfg.present["rows"] {
 			return fmt.Errorf("%w: update_rows requires with.rows", errConfig)
 		}
+		if cfg.provided("key_field") {
+			if strings.TrimSpace(cfg.KeyField) == "" {
+				return fmt.Errorf("%w: key_field must not be blank", errConfig)
+			}
+			if strings.TrimSpace(cfg.Key) == workbook.RowNumberKey {
+				return fmt.Errorf("%w: key_field needs a key column; key: _row always uses _row", errConfig)
+			}
+		}
 		if cfg.header.Mode == workbook.HeaderNone {
 			return fmt.Errorf("%w: update_rows needs a header row; header: false is not supported", errConfig)
 		}
@@ -497,6 +521,8 @@ func validateWriterConfig(operation string, cfg *config) error {
 				}
 			}
 		}
+	}
+	if operation == opWriteCells || operation == opUpdateRows || operation == opAppend {
 		if cfg.provided("output") {
 			if err := workbook.CheckExtension(cfg.Output); err != nil {
 				return fmt.Errorf("%w: output: %v", errConfig, err)
@@ -514,7 +540,7 @@ func validateWriterConfig(operation string, cfg *config) error {
 		}
 		if cfg.provided("output") || cfg.provided("format") {
 			format, err := workbook.ParseConvertFormat(cfg.Format, cfg.Output)
-			if err != nil && !(cfg.Format == "" && cfg.deferred["output"]) {
+			if err != nil && (cfg.Format != "" || !cfg.deferred["output"]) {
 				return fmt.Errorf("%w: %v", errConfig, err)
 			}
 			cfg.convertFormat = format
@@ -556,7 +582,7 @@ func (cfg config) lockOptions(log func(string)) workbook.LockOptions {
 	return workbook.LockOptions{WaitFor: cfg.wait, Log: log}
 }
 
-func (cfg config) writeOptions(log func(string)) workbook.WriteOptions {
+func (cfg config) writeOptions(output string, log func(string)) workbook.WriteOptions {
 	// Writers take header: true or false only; a row-number header is a
 	// read concept.
 	header := cfg.header.Mode != workbook.HeaderNone
@@ -567,6 +593,8 @@ func (cfg config) writeOptions(log func(string)) workbook.WriteOptions {
 		Header:   header,
 		Style:    workbook.StyleMode(cfg.Style),
 		Types:    cfg.types,
+		Formats:  cfg.Formats,
+		Output:   output,
 		InPlace:  !cfg.Atomic,
 		DryRun:   cfg.DryRun,
 		Lock:     cfg.lockOptions(log),
@@ -726,15 +754,17 @@ func (cfg config) convertOptions(output string) workbook.ConvertOptions {
 	}
 }
 
-func (cfg config) updateOptions(rows []workbook.Row, log func(string)) workbook.UpdateOptions {
+func (cfg config) updateOptions(rows []workbook.Row, output string, log func(string)) workbook.UpdateOptions {
 	return workbook.UpdateOptions{
 		Password: cfg.Password,
 		Sheet:    cfg.Sheet,
 		Header:   cfg.header,
 		Key:      strings.TrimSpace(cfg.Key),
+		KeyField: strings.TrimSpace(cfg.KeyField),
 		Rows:     rows,
 		Set:      cfg.set,
 		Missing:  workbook.MissingMode(cfg.Missing),
+		Output:   output,
 		InPlace:  !cfg.Atomic,
 		DryRun:   cfg.DryRun,
 		Lock:     cfg.lockOptions(log),
@@ -768,8 +798,8 @@ var configSchema = &jsonschema.Schema{
 			Description: "What formula cells yield: cached (default) the stored result, text the formula itself, calculate an evaluation."},
 		"types": {Type: "object", AdditionalProperties: &jsonschema.Schema{Type: "string", Enum: []any{"string", "number", "integer", "boolean", "date", "datetime"}},
 			Description: "Column types to enforce, such as {amount: number, due: date}. A cell that cannot convert fails the step naming the cell."},
-		"on_type_error": {Enum: []any{"fail", "warn", "null", nil},
-			Description: "What a cell that fails its type does: fail (default) the step, or warn and read the cell as null."},
+		"on_type_error": {Enum: []any{"fail", "warn", "null", "keep", nil},
+			Description: "What a cell that fails its type does: fail (default) the step, warn and read the cell as null, or keep the cell's value as read with a warning."},
 		"where":    {Type: "object", Description: "Rows to keep: {Status: \"\"} matches empty cells, {Status: {ne: Done}} excludes a value, {Status: {in: [A, B]}} matches a list."},
 		"max_rows": {Description: "Most rows to read, 1 or more. Defaults to 5000; truncated is true when more rows exist."},
 		"rows": {Description: "Rows to write: a list of objects or arrays, usually ${steps.<id>.outputs.rows}. " +
@@ -780,14 +810,17 @@ var configSchema = &jsonschema.Schema{
 			Description: "What xlsx.write does to an existing sheet: replace (default) its contents, or append below its last row."},
 		"style": {Type: "string", Enum: []any{"table", "none"},
 			Description: "How a new sheet looks: table (default) has a bold frozen header, fitted widths, and number formats by column; none writes bare cells."},
+		"formats": {Type: "object", AdditionalProperties: &jsonschema.Schema{Type: "string"},
+			Description: "xlsx.write and xlsx.append: an explicit number format per column, such as {Total: \"#,##0\", Rate: \"0.0%\"}. It applies to every cell written to the column, on a new sheet or below existing rows, and wins over the format the column's values or the cell above would give."},
 		"atomic":  boolOrRef("Save through a temporary file renamed over the workbook. Defaults to true."),
 		"dry_run": boolOrRef("Compute and report the changes without saving the workbook."),
 		"wait_for_unlock": {Type: "string", Description: "How long to retry a workbook that another program holds open, such as 5m. " +
 			"Retries start at two seconds and double to one minute. Without it a locked workbook fails at once."},
 		"key": {Type: "string", Description: "Column that identifies a row for xlsx.update_rows, or _row to address rows by the _row each row carries. " +
 			"A key column that is no longer in the header row fails the step before any cell changes."},
+		"key_field": {Type: "string", Description: "Input field carrying the worksheet key for xlsx.update_rows; defaults to key. Not valid with key: _row."},
 		"set": {Type: "object", Description: "Columns to write for xlsx.update_rows: {Status: status} takes the status field of each row, " +
-			"{Reviewed: {value: yes}} writes one literal to every row. Omitted: every field other than the key and _row goes to the column of the same name. " +
+			"{Reviewed: {value: yes}} writes one literal to every row; a literal that is text in the canonical form of a number is written as a number unless type: string pins it. Omitted: every field other than the key, key_field, and _row goes to the column of the same name. " +
 			"A column missing from the header is added at the right."},
 		"missing": {Type: "string", Enum: []any{"fail", "skip", "append"},
 			Description: "What xlsx.update_rows does with a row whose key is not in the sheet: fail (default), skip it with a warning, or append it below the last row."},
@@ -805,7 +838,7 @@ var configSchema = &jsonschema.Schema{
 			"An address is a cell, Sheet!cell, or a defined name for one cell."},
 		"merge": {Description: "xlsx.write_cells: ranges to merge before the cells are written, such as [A1:D1]. " +
 			"A merged range keeps only its top-left value; a range covering a cell that holds something, or overlapping another merged region, fails the step."},
-		"output": {Type: "string", Description: "xlsx.write_cells: workbook to write the result to, leaving path as it was, so a template can be filled many times. " +
+		"output": {Type: "string", Description: "xlsx.write_cells, xlsx.update_rows, and xlsx.append: a different workbook to write the result to, leaving path as it was, so a template can be filled many times. " +
 			"xlsx.convert: the csv, json, or jsonl file to write."},
 		"operation": {Type: "string", Enum: []any{"add", "copy", "rename", "delete"},
 			Description: "What xlsx.sheet does: add a sheet named sheet, copy sheet to to, rename sheet to to, or delete sheet."},
@@ -813,13 +846,13 @@ var configSchema = &jsonschema.Schema{
 		"if_exists": {Type: "string", Enum: []any{"fail", "skip", "replace"},
 			Description: "What xlsx.sheet does when the sheet to create already exists: fail (default), skip with a warning, or replace its contents."},
 		"position": {Description: "xlsx.sheet: 1-based position of the sheet add or copy creates; by default an added sheet goes last and a copy right after its source."},
-		"encoding": {Type: "string", Enum: []any{"utf-8", "utf-8-bom", "shift_jis", "cp932", "windows-31j", "sjis", "ms932"},
-			Description: "Encoding of a csv file: the input of xlsx.write and xlsx.append, or the output of xlsx.convert. utf-8 (default), utf-8-bom, or shift_jis (also cp932, windows-31j)."},
+		"encoding": {Enum: []any{"utf-8", "utf-8-bom", "shift_jis", "cp932", "windows-31j", "sjis", "ms932", "", nil},
+			Description: "Encoding of a csv file: the input of xlsx.write and xlsx.append, or the output of xlsx.convert. utf-8, utf-8-bom, or shift_jis (also cp932, windows-31j). An input without encoding is detected: UTF-8, or else Shift_JIS; convert writes utf-8-bom by default so Excel opens it as UTF-8."},
 		"delimiter": {Type: "string", Description: "Field separator of a csv file, one character; a comma by default."},
 		"instruction": {Type: "string", Description: "xlsx.extract: what to find on the sheet, such as 'A supplier quote; find the quote number, delivery date, and total'. " +
-			"Sent to the model with the sheet's cells; must not contain a secret."},
+			"Sent to the model with the sheet's cells; must not contain a secret. Required."},
 		"schema": {Type: "object", Description: "xlsx.extract: a JSON Schema with type: object whose properties name the fields to find. " +
-			"Each property becomes an output holding the typed value of the cell the model names; a property's type (string, number, integer, boolean; string with format date or date-time) pins how the cell is read."},
+			"Each property becomes an output holding the typed value of the cell the model names; a property's type (string, number, integer, boolean; string with format date or date-time) pins how the cell is read. A string is a value reference resolved at run time. Required."},
 		"send_values": boolOrRef("xlsx.extract: list every cell's text for the model (default). false lists non-text cells by kind only, so amounts and dates stay on the host."),
 		"cache":       boolOrRef("xlsx.extract: keep the cells the model named by sheet layout, so a repeated layout needs no model call (default true)."),
 		"llm":         {Type: "object", Description: "xlsx.extract: the model to ask, replacing the DAG-level llm block; the same fields as that block."},

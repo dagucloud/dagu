@@ -10,6 +10,7 @@ import (
 )
 
 func TestChangePreviewValidDoesNotWrite(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_preview_valid"
 	spec := fixtureSpec(t, "valid_initial.yaml")
@@ -31,6 +32,7 @@ func TestChangePreviewValidDoesNotWrite(t *testing.T) {
 }
 
 func TestChangePreviewExistingDAGDoesNotUpdate(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_preview_existing"
 	initialSpec := fixtureSpec(t, "valid_initial.yaml")
@@ -52,6 +54,7 @@ func TestChangePreviewExistingDAGDoesNotUpdate(t *testing.T) {
 }
 
 func TestChangePreviewInvalidReturnsValidationResult(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_preview_invalid"
 	spec := fixtureSpec(t, "invalid_malformed_yaml.yaml")
@@ -76,6 +79,7 @@ func TestChangePreviewInvalidReturnsValidationResult(t *testing.T) {
 }
 
 func TestChangeDefaultsNullAndTrimmedFields(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_defaults"
 	spec := fixtureSpec(t, "valid_initial.yaml")
@@ -99,6 +103,7 @@ func TestChangeDefaultsNullAndTrimmedFields(t *testing.T) {
 }
 
 func TestChangeTrimsModeTypeAndName(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_trimmed_fields"
 	spec := fixtureSpec(t, "valid_initial.yaml")

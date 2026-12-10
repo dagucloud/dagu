@@ -1,0 +1,13 @@
+steps:
+  - action: chat.completion
+    with:
+      prompt: "Look up an order."
+      provider: openai
+      model: gpt-4o
+      tools:
+        - lookup
+        - lookup
+---
+name: lookup
+steps:
+  - command: echo "ok"

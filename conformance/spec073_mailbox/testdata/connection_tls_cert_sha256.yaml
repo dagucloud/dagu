@@ -1,0 +1,7 @@
+mail_accounts:
+  user@example.com:
+    imap: {host: imap.example.com}
+    smtp: {host: smtp.example.com, tls_cert_sha256: 'abababababababababababababababababababababababababababababababab'}
+    connection: work-mail
+steps:
+  - run: "true"

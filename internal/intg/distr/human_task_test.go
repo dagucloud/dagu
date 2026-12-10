@@ -18,6 +18,8 @@ import (
 )
 
 func TestHumanTask_RootRunResumesOnDistributedWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 worker_selector:
   type: test-worker
@@ -66,6 +68,8 @@ steps:
 // before each push-back so the queued resume is checked for stale ownership,
 // as a UI read of the run does, before any worker claims it.
 func TestHumanTask_RepeatedPushBackResumesOnDistributedWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	labels := map[string]string{"type": "test-worker"}
 	f := newTestFixture(t, `
 worker_selector:

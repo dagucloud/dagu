@@ -11,13 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	osExec "os/exec"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
+
+	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 const (
@@ -216,7 +218,7 @@ func (e *executorImpl) runWorktreeAdd(ctx context.Context, repo repository) erro
 	}
 
 	branchRef := "refs/heads/" + branch
-	commit, branchExists, err := e.resolveExactCommit(ctx, repo.root, branchRef)
+	_, branchExists, err := e.resolveExactCommit(ctx, repo.root, branchRef)
 	if err != nil {
 		return err
 	}
@@ -228,11 +230,11 @@ func (e *executorImpl) runWorktreeAdd(ctx context.Context, repo repository) erro
 		if !generated && !cfg.CreateBranch {
 			return fmt.Errorf("branch %q does not exist; set create_branch to create it", branch)
 		}
-		commit, err = e.resolveAddBase(ctx, repo.root, cfg)
+		base, err := e.resolveAddBase(ctx, repo.root, cfg)
 		if err != nil {
 			return err
 		}
-		args = append(args, "-b", branch, "--", target, commit)
+		args = append(args, "-b", branch, "--", target, base)
 	}
 	if _, err := e.gitOutput(ctx, repo.root, args...); err != nil {
 		return e.failedAddError(ctx, repo.root, target, branch, fmt.Errorf("create worktree %q: %w", target, err))
@@ -254,8 +256,7 @@ func (e *executorImpl) runWorktreeAdd(ctx context.Context, repo repository) erro
 	if stale {
 		return e.failedAddError(ctx, repo.root, target, branch, fmt.Errorf("created worktree %q is missing", target))
 	}
-	commit = created.head
-	e.publishAddOutputs(target, branch, commit, true, branchCreated)
+	e.publishAddOutputs(target, branch, created.head, true, branchCreated)
 	return nil
 }
 
@@ -715,12 +716,12 @@ func (e *executorImpl) gitOutput(ctx context.Context, dir string, args ...string
 }
 
 func (e *executorImpl) gitRaw(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	gitPath, err := osExec.LookPath("git")
+	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		return nil, fmt.Errorf("find git executable: %w", err)
 	}
 	commandArgs := append([]string{"-C", dir}, args...)
-	cmd := osExec.CommandContext(ctx, gitPath, commandArgs...) //nolint:gosec // Arguments are passed directly to Git without a shell.
+	cmd := exec.CommandContext(ctx, gitPath, commandArgs...) //nolint:gosec // Arguments are passed directly to Git without a shell.
 	cmd.Env = sanitizedGitEnvironment()
 	return cmd.CombinedOutput()
 }
@@ -733,6 +734,10 @@ func sanitizedGitEnvironment() []string {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
 		case "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE":
+			continue
+		}
+		// Git runs for a workflow, which never sees Dagu's own credentials.
+		if cmnconfig.IsCredentialEnv(name) {
 			continue
 		}
 		filtered = append(filtered, entry)
@@ -749,7 +754,7 @@ func gitCommandError(err error, output []byte) error {
 }
 
 func gitExitCode(err error) int {
-	if exitErr, ok := errors.AsType[*osExec.ExitError](err); ok {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 		return exitErr.ExitCode()
 	}
 	return -1

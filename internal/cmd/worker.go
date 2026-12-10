@@ -11,15 +11,18 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/spf13/cobra"
 )
 
 func CmdWorker() *cobra.Command {
-	return NewCommand(
+	command := NewCommand(
 		&cobra.Command{
 			Use:   "worker [flags]",
 			Short: "Start a worker that polls the coordinator for tasks",
@@ -35,23 +38,32 @@ Flags:
   --worker.id string                       Worker instance ID (default: hostname@PID)
   --worker.max-active-runs int             Maximum number of active runs (default: 100)
   --worker.health-port int                 Port number for the HTTP health check server (default: 8092, 0 disables)
-  --worker.labels -l string                Worker labels for capability matching (format: key1=value1,key2=value2)
+  --worker.labels -l string                Worker labels for capability matching (format: key1=value1,key2=value2);
+                                           keys and values are lowercased, and an invalid label stops the worker
   --worker.coordinators string             Coordinator addresses (format: host1:port1,host2:port2)
+  --worker.invite string                   Invite that lets the worker join its coordinators over
+                                           built-in TLS; dagu worker invite creates one
   --worker.shutdown-timeout string         How long to drain running DAG runs on SIGINT/SIGTERM before
                                            canceling them (default: 60s, 0 waits without a bound)
+  --check                                  Check the connection to each coordinator and exit, without
+                                           taking tasks
 
 TLS Configuration (uses global peer settings):
-  --peer.insecure                          Use insecure connection (h2c) instead of TLS (default: true)
+  --peer.insecure                          Calls to a coordinator: true h2c; false TLS only; unset built-in TLS when its CA is known, else h2c
   --peer.cert-file string                  Path to TLS certificate file for mutual TLS
   --peer.key-file string                   Path to TLS key file for mutual TLS
   --peer.client-ca-file string             Path to CA certificate file for server verification
   --peer.skip-tls-verify                   Skip TLS certificate verification (insecure)
+  --peer.ca-cert-file string               Path to the peer CA certificate
 
 Example:
   dagu worker --worker.coordinators=coordinator-1:50055
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.max-active-runs=50
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.id=worker-1 --worker.max-active-runs=200
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.health-port=0
+
+  # Check that the worker can reach and authenticate to its coordinators:
+  dagu worker --worker.coordinators=coordinator-1:50055 --check
 
   # Worker with labels for capability matching:
   dagu worker --worker.coordinators=coordinator-1:50055 --worker.labels gpu=true,memory=64G,region=us-east-1
@@ -61,6 +73,9 @@ Example:
   dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.cert-file=client.crt --peer.key-file=client.key
   dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.client-ca-file=ca.crt
   dagu worker --worker.coordinators=coordinator-1:50055 --peer.insecure=false --peer.skip-tls-verify  # For self-signed certificates
+
+  # For built-in TLS, verified against the peer CA certificate, with peer.insecure unset:
+  dagu worker --worker.coordinators=coordinator-1:50055 --peer.ca-cert-file=<ca.crt>
 
 This process runs continuously in the foreground until terminated. On SIGINT or
 SIGTERM it stops polling and lets running DAG runs finish their cleanup and
@@ -72,6 +87,8 @@ before the canceled runs report their final status.
 `,
 		}, workerFlags, runWorker,
 	)
+	command.AddCommand(workerInviteCommand())
+	return command
 }
 
 var workerFlags = []commandLineFlag{
@@ -80,16 +97,22 @@ var workerFlags = []commandLineFlag{
 	workerHealthPortFlag,
 	workerLabelsFlag,
 	workerCoordinatorsFlag,
+	workerInviteFlag,
 	workerShutdownTimeoutFlag,
+	workerCheckFlag,
 	// Peer configuration flags for TLS
 	peerInsecureFlag,
 	peerCertFileFlag,
 	peerKeyFileFlag,
 	peerClientCAFileFlag,
 	peerSkipTLSVerifyFlag,
+	peerCACertFileFlag,
 }
 
 func runWorker(ctx *Context, _ []string) error {
+	if isWorkerCheck(ctx.Command) {
+		return runWorkerCheck(ctx)
+	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -101,15 +124,46 @@ func runWorker(ctx *Context, _ []string) error {
 			hostname = "unknown"
 		}
 		workerID = fmt.Sprintf("%s@%d", hostname, os.Getpid())
+	} else if !inventory.IsNodeName(workerID) {
+		logger.Warn(ctx, "worker.id is not a valid node name, so the worker is not a node", tag.WorkerID(workerID))
 	}
 
 	maxActiveRuns := ctx.Config.Worker.MaxActiveRuns
 	labels := ctx.Config.Worker.Labels
 
-	coordinatorCli, err := createCoordinatorClient(ctx)
+	// Nothing the worker starts, such as a workflow's subprocess, needs
+	// the invite, so it leaves the environment once loaded.
+	config.ClearWorkerInviteEnv(ctx.Config)
+
+	// The health check serves from before the worker joins, so a busy port
+	// uses up no invite and a liveness probe sees the worker alive while
+	// it waits for a coordinator to enroll it. It is not ready until the
+	// worker it hands the server to reaches a coordinator.
+	health := healthcheck.NewServer("worker", ctx.Config.Worker.HealthPort)
+	health.SetReadyFunc(func() bool { return false })
+	if err := health.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start worker health check server: %w", err)
+	}
+	defer func() { _ = health.Stop(ctx.Context) }()
+
+	membership, err := worker.OpenMembership(signalCtx, ctx.Config, ctx.serverStores.ServiceRegistry)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = membership.Close() }()
+	logClientTransport(ctx, "worker", ctx.Config, membership.StartTransport)
+	coordinatorCli, err := membership.Connect(signalCtx, workerID)
+	if err != nil {
+		return err
+	}
+
+	// Heartbeats carry the machine's figures, which the server reports to
+	// Dagu Cloud on paid licenses.
+	machine := resource.NewService(ctx.Config)
+	if err := machine.Start(ctx); err != nil {
+		return fmt.Errorf("failed to start resource monitoring: %w", err)
+	}
+	defer func() { _ = machine.Stop(ctx.Context) }()
 
 	w := worker.NewWorker(
 		workerID,
@@ -117,19 +171,22 @@ func runWorker(ctx *Context, _ []string) error {
 		coordinatorCli,
 		labels,
 		ctx.Config,
+		membership,
 	)
 
-	stores := ctx.runtimeStores()
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
 		CoordinatorClient: coordinatorCli,
 		PeerConfig:        ctx.Config.Core.Peer,
 		Config:            ctx.Config,
-		SecretStore:       stores.SecretStore,
-		ProfileStore:      stores.ProfileStore,
+		SecretStore:       ctx.settings.SecretStore(ctx),
+		ProfileStore:      ctx.settings.ProfileStore(ctx),
 	}
 	w.SetHandler(worker.NewRemoteTaskHandler(handlerCfg))
 	logger.Info(ctx, "Using remote task handler")
+
+	w.SetMachine(machine)
+	w.SetHealthServer(health)
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))
 	// Run status lives with the coordinator, so the worker closes waiting
@@ -152,17 +209,19 @@ func runWorker(ctx *Context, _ []string) error {
 		// Let a second SIGINT end shutdown; SIGTERM stays absorbed.
 		stop()
 		shutdownTimeout := ctx.Config.Worker.ShutdownTimeout
+		if shutdownTimeout > 0 {
+			// Tasks may first run to their end for the drain timeout.
+			shutdownTimeout += ctx.Config.SignalHandling.DrainTimeout
+		}
 		logger.Info(ctx, "Worker shutting down", slog.Duration("timeout", shutdownTimeout))
 		stopCtx, cancel := workerStopContext(ctx.Context, shutdownTimeout)
 		defer cancel()
-		if err := w.Stop(stopCtx); err != nil {
-			return fmt.Errorf("failed to stop worker: %w", err)
-		}
+		// Stop and Start say what failed, and a removed worker's failure
+		// is its message.
+		return w.Stop(stopCtx)
 	case err := <-errCh:
-		return fmt.Errorf("worker failed: %w", err)
+		return err
 	}
-
-	return nil
 }
 
 // workerStopContext returns the context for Worker.Stop. A positive timeout
@@ -172,9 +231,4 @@ func workerStopContext(parent context.Context, timeout time.Duration) (context.C
 		return context.WithTimeout(parent, timeout)
 	}
 	return context.WithCancel(parent)
-}
-
-// createCoordinatorClient creates the worker coordinator client.
-func createCoordinatorClient(ctx *Context) (coordinator.Client, error) {
-	return worker.NewCoordinatorClient(ctx.Context, ctx.Config)
 }

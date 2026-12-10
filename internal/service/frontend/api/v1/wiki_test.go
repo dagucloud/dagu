@@ -41,6 +41,11 @@ type mockWikiStore struct {
 	attachments  map[string]map[string][]byte
 	failAll      bool // when true, all operations return errForced
 	lastListOpts wiki.ListPagesOptions
+	// inexactDirectories maps an ID to the stored directory that the file
+	// system resolves it to although the spelling differs, as with a case
+	// variant on a case-insensitive file system or a symlink. PathExists
+	// reports the ID as a directory, and Rename moves the stored one.
+	inexactDirectories map[string]string
 }
 
 type mockWorkspaceStore struct {
@@ -190,6 +195,9 @@ func (m *mockWikiStore) Rename(_ context.Context, oldID, newID string) error {
 	if err := wiki.ValidatePageID(newID); err != nil {
 		return wiki.ErrInvalidPageID
 	}
+	if stored, ok := m.inexactDirectories[oldID]; ok {
+		oldID = stored
+	}
 	if newID == oldID || strings.HasPrefix(newID, oldID+"/") {
 		return wiki.ErrPagePathConflict
 	}
@@ -246,14 +254,28 @@ func (m *mockWikiStore) PathExists(_ context.Context, id string) (pageExists, di
 		return false, false, err
 	}
 	_, pageExists = m.pages[id]
+	_, directoryExists = m.inexactDirectories[id]
+	return pageExists, directoryExists || m.hasPagesUnder(id), nil
+}
+
+func (m *mockWikiStore) ExactDirectoryExists(_ context.Context, id string) (bool, error) {
+	if m.failAll {
+		return false, errForced
+	}
+	if err := wiki.ValidatePageID(id); err != nil {
+		return false, err
+	}
+	return m.hasPagesUnder(id), nil
+}
+
+func (m *mockWikiStore) hasPagesUnder(id string) bool {
 	prefix := id + "/"
 	for pageID := range m.pages {
 		if strings.HasPrefix(pageID, prefix) {
-			directoryExists = true
-			break
+			return true
 		}
 	}
-	return pageExists, directoryExists, nil
+	return false
 }
 
 func (m *mockWikiStore) DeleteBatch(_ context.Context, ids []string) ([]string, []wiki.DeleteError, error) {
@@ -1092,6 +1114,7 @@ func TestListWikiPagesSortParamsForwarded(t *testing.T) {
 }
 
 func TestWikiPageMutationsNotify(t *testing.T) {
+	t.Parallel()
 	store := &mockWikiStore{pages: make(map[string]*wiki.Page)}
 	var notifications int
 	setup := newWikiPageTestSetupWithStoreOptions(t, store, nil, apiv1.WithWikiMutationNotifier(func() {

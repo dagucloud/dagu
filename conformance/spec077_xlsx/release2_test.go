@@ -132,6 +132,25 @@ func TestXlsxWriteCells(t *testing.T) {
 	require.Nil(t, preview.Rows[0]["B"], "a dry run writes nothing")
 }
 
+func TestXlsxUpdateRowsAndAppendOutput(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "update_rows_output.yaml").ExpectExitCode(0)
+	var out struct {
+		Orders []map[string]any `json:"orders"`
+		Marked []map[string]any `json:"marked"`
+		Added  []map[string]any `json:"added"`
+	}
+	readJSON(t, dagu, "out.json", &out)
+	require.Equal(t, dagu.ProjectPath("marked.xlsx"), strings.TrimSpace(readFile(t, dagu, "mark_path.txt")))
+	require.Equal(t, dagu.ProjectPath("added.xlsx"), strings.TrimSpace(readFile(t, dagu, "add_path.txt")))
+	require.Len(t, out.Orders, 1, "the workbook at path is untouched")
+	require.Nil(t, out.Orders[0]["Status"])
+	require.Equal(t, "Submitted", out.Marked[0]["Status"])
+	require.Len(t, out.Added, 2)
+	require.Equal(t, "INV-2", out.Added[1]["Invoice No"])
+}
+
 func TestXlsxSheetOperations(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
@@ -177,7 +196,8 @@ func TestXlsxConvert(t *testing.T) {
 	t.Parallel()
 	dagu := harness.NewRunner(t)
 	dagu.Run("start", "convert_files.yaml").ExpectExitCode(0)
-	require.Equal(t, "Item,Qty,Done,When\n\"pear, \"\"ripe\"\"\",3,true,2026-10-01\nfig,,false,\n", readFile(t, dagu, "out.csv"))
+	require.Equal(t, "\xEF\xBB\xBFItem,Qty,Done,When\n\"pear, \"\"ripe\"\"\",3,true,2026-10-01\nfig,,false,\n", readFile(t, dagu, "out.csv"),
+		"csv is UTF-8 with a byte order mark unless encoding says otherwise")
 	require.Equal(t, "[\n{\"Qty\":3,\"name\":\"pear, \\\"ripe\\\"\"},\n{\"Qty\":null,\"name\":\"fig\"}\n]\n", readFile(t, dagu, "out.json"),
 		"keys follow the column order and _row is not written")
 	lines := strings.Split(strings.TrimRight(readFile(t, dagu, "out.ndjson"), "\n"), "\n")
@@ -223,6 +243,11 @@ func TestXlsxConvert(t *testing.T) {
 	readJSON(t, input, "out.json", &back)
 	require.Equal(t, []string{"品名", "数量"}, back.Headers)
 	require.Equal(t, "みかん", back.Rows[0]["品名"])
+
+	empty := harness.NewRunner(t)
+	empty.Run("start", "convert_encoding_null.yaml").ExpectExitCode(0)
+	require.Equal(t, "\xEF\xBB\xBFItem,Qty\npear,3\n", readFile(t, empty, "null_encoding.csv"),
+		"an encoding left empty, as YAML's null is, takes the default")
 }
 
 func TestXlsxDryRunChecks(t *testing.T) {
@@ -268,7 +293,7 @@ func TestXlsxReleaseTwoValidation(t *testing.T) {
 		{"validation_write_cells_merge.yaml", `merge: "B2" is not a range`},
 		{"validation_sheet_bad_operation.yaml", "move does not equal any of: [add copy rename delete]"},
 		{"validation_convert_no_output.yaml", "convert requires with.output"},
-		{"validation_bad_encoding.yaml", "latin1 does not equal any of: [utf-8 utf-8-bom shift_jis cp932 windows-31j sjis ms932]"},
+		{"validation_bad_encoding.yaml", "latin1 does not equal any of: [utf-8 utf-8-bom shift_jis cp932 windows-31j sjis ms932"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()

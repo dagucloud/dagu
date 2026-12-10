@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 import { LicenseMonitoringLevel } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
@@ -14,31 +14,130 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useI18n } from '@/i18n/I18nProvider';
-import { cn } from '@/lib/utils';
+import { monitoringLevelLabels } from '@/lib/license';
 
-type ReportingLevel =
+/** A level at which this server reports to Dagu Console. */
+export type ReportingLevel =
   | LicenseMonitoringLevel.health
-  | LicenseMonitoringLevel.runs;
+  | LicenseMonitoringLevel.runs
+  | LicenseMonitoringLevel.errors;
 
-/** What each level sends, worded as RFC 002 lists it. */
-const choices: { level: ReportingLevel; title: string; sends: string }[] = [
-  {
-    level: LicenseMonitoringLevel.health,
-    title: 'Health only',
-    sends:
-      'Sends the Dagu version, OS, architecture, process start time, and service counts: schedulers holding the scheduler lock, and registered coordinators.',
-  },
-  {
-    level: LicenseMonitoringLevel.runs,
-    title: 'Health and run status (recommended)',
-    sends:
-      'Sends the health fields, plus the status of each top-level DAG run that finishes, with its failed step names (up to 50) and how it was triggered, and the list of runs queued, running, or waiting. Each run is sent as its DAG name, run ID, attempt ID, status, trigger, and queued, started, and finished times. No parameters, logs, or outputs.',
-  },
-];
+/**
+ * The levels from least to most sent, each with what it adds to the level
+ * before it, summarized from RFC 002.
+ */
+const choices: { level: ReportingLevel; heading: string; fields: string[] }[] =
+  [
+    {
+      level: LicenseMonitoringLevel.health,
+      heading: 'Health',
+      fields: [
+        'Dagu version, OS, uptime, and service status',
+        'CPU, memory, and disk use, on a paid plan or trial',
+      ],
+    },
+    {
+      level: LicenseMonitoringLevel.runs,
+      heading: 'Run status',
+      fields: [
+        'DAG and step names, run IDs, status, triggers, and times',
+        'Queues, next scheduled runs, and workers',
+      ],
+    },
+    {
+      level: LicenseMonitoringLevel.errors,
+      heading: 'Error messages',
+      fields: [
+        'Error messages of failed steps, up to 2 KB each, with secrets masked',
+      ],
+    },
+  ];
+
+/** What no report sends, at any level. */
+const neverSent =
+  'Logs, outputs, parameters, environment, commands, DAG YAML, and secret values';
+
+function Fields({
+  heading,
+  children,
+}: {
+  heading: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="col-span-2 grid grid-cols-subgrid">
+      <dt className="font-medium text-foreground">{heading}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * Lets an administrator pick a level. What the selected level sends, and what
+ * no level sends, open on request.
+ */
+export function ReportingChoices({
+  selected,
+  onSelect,
+  disabled = false,
+}: {
+  selected: ReportingLevel;
+  onSelect: (level: ReportingLevel) => void;
+  disabled?: boolean;
+}) {
+  const { ts } = useI18n();
+  const name = useId();
+  const sent = choices.slice(
+    0,
+    choices.findIndex((choice) => choice.level === selected) + 1
+  );
+  return (
+    <div className="space-y-1">
+      <fieldset className="-mx-2" disabled={disabled}>
+        <legend className="sr-only">{ts('What to report')}</legend>
+        {choices.map((choice) => (
+          <label
+            key={choice.level}
+            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/60"
+          >
+            <input
+              type="radio"
+              name={name}
+              value={choice.level}
+              checked={selected === choice.level}
+              onChange={() => onSelect(choice.level)}
+            />
+            {ts(monitoringLevelLabels[choice.level])}
+          </label>
+        ))}
+      </fieldset>
+      <p className="text-xs text-muted-foreground">
+        {ts('Dagu sends no telemetry.')}
+      </p>
+      <details className="text-xs text-muted-foreground">
+        <summary className="w-fit cursor-pointer font-medium hover:text-foreground">
+          {ts('What is sent?')}
+        </summary>
+        <dl className="mt-1.5 grid max-w-xl grid-cols-[max-content_1fr] gap-x-4 gap-y-2 rounded-md border bg-muted/40 p-3">
+          {sent.map((choice) => (
+            <Fields key={choice.level} heading={ts(choice.heading)}>
+              {choice.fields.map((field) => (
+                <span key={field} className="block">
+                  {ts(field)}
+                </span>
+              ))}
+            </Fields>
+          ))}
+          <Fields heading={ts('Never sent')}>{ts(neverSent)}</Fields>
+        </dl>
+      </details>
+    </div>
+  );
+}
 
 /**
  * Asks an administrator what this server reports to Dagu Console. It lists
- * exactly what each choice sends, and what is never sent, before anything is.
+ * what each choice sends, and what is never sent, before anything is.
  */
 export function MonitoringDialog({
   open,
@@ -56,22 +155,19 @@ export function MonitoringDialog({
   onCancel: () => void;
 }) {
   const { ts } = useI18n();
-  const name = useId();
   const [selected, setSelected] = useState<ReportingLevel>(
-    LicenseMonitoringLevel.runs
+    LicenseMonitoringLevel.errors
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const reporting =
-    level === LicenseMonitoringLevel.health ||
-    level === LicenseMonitoringLevel.runs;
+  const reporting = level !== undefined && level !== LicenseMonitoringLevel.off;
 
   useEffect(() => {
     if (!open) return;
     setSelected(
-      level === LicenseMonitoringLevel.health
-        ? LicenseMonitoringLevel.health
-        : LicenseMonitoringLevel.runs
+      level === undefined || level === LicenseMonitoringLevel.off
+        ? LicenseMonitoringLevel.errors
+        : level
     );
     setError(null);
   }, [open, level]);
@@ -110,64 +206,15 @@ export function MonitoringDialog({
           </DialogTitle>
           <DialogDescription>
             {ts(
-              "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails."
+              "Dagu Cloud emails alerts to the workspace's owners and admins."
             )}
           </DialogDescription>
         </DialogHeader>
-        <fieldset className="space-y-2" disabled={saving}>
-          <legend className="sr-only">{ts('What to report')}</legend>
-          {choices.map((choice) => {
-            const id = `${name}-${choice.level}`;
-            return (
-              <label
-                key={choice.level}
-                htmlFor={id}
-                className={cn(
-                  'flex cursor-pointer items-start gap-3 rounded-md border p-3',
-                  selected === choice.level
-                    ? 'border-primary bg-primary/5'
-                    : 'border-border'
-                )}
-              >
-                <input
-                  id={id}
-                  type="radio"
-                  name={name}
-                  value={choice.level}
-                  checked={selected === choice.level}
-                  onChange={() => setSelected(choice.level)}
-                  aria-labelledby={`${id}-title`}
-                  aria-describedby={`${id}-sends`}
-                  className="mt-1"
-                />
-                <span className="space-y-1">
-                  <span
-                    id={`${id}-title`}
-                    className="block text-sm font-medium"
-                  >
-                    {ts(choice.title)}
-                  </span>
-                  <span
-                    id={`${id}-sends`}
-                    className="block text-sm text-muted-foreground"
-                  >
-                    {ts(choice.sends)}
-                  </span>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
-        <p className="text-sm text-muted-foreground">
-          {ts(
-            'Every report also carries what identifies and authenticates this server, as its license check-in does: the protocol version, license ID, server ID, and heartbeat secret, and which choice it was sent under. With run status, it also carries the reporter’s cursor and, after events were lost, the time they were lost from. Turning reporting off sends one last report that carries only what identifies and authenticates this server and the choice Off, so that Dagu Console shows monitoring as off.'
-          )}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {ts(
-            'Never sent: logs, outputs, parameters, environment, step commands, DAG YAML, the values of workflow secrets, and error message text.'
-          )}
-        </p>
+        <ReportingChoices
+          selected={selected}
+          onSelect={setSelected}
+          disabled={saving}
+        />
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

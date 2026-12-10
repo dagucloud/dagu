@@ -16,9 +16,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -61,9 +63,13 @@ type DAGExecutor struct {
 	subCmdBuilder          *launcher.SubCmdBuilder
 	defaultExecMode        config.ExecutionMode
 	baseConfigPath         string
+	baseConfigFallback     []string // The base config while baseConfigPath does not exist
 	workspaceBaseConfigDir string
 	profileResolver        DAGProfileResolver
 	openCodeHost           *opencodehost.Host
+	// nodes reads the node a queued run is bound to, so a run bound to a
+	// worker node goes to that worker. Nil binds no run to a worker.
+	nodes runtime.NodeSelector
 }
 
 type DAGProfileResolver interface {
@@ -82,6 +88,14 @@ func WithDAGExecutorProfileResolver(resolver DAGProfileResolver) DAGExecutorOpti
 func WithDAGExecutorWorkspaceBaseConfigDir(dir string) DAGExecutorOption {
 	return func(e *DAGExecutor) {
 		e.workspaceBaseConfigDir = dir
+	}
+}
+
+// withDAGExecutorBaseConfigFallback sets the base config files that apply
+// while the base config file does not exist.
+func withDAGExecutorBaseConfigFallback(files []string) DAGExecutorOption {
+	return func(e *DAGExecutor) {
+		e.baseConfigFallback = files
 	}
 }
 
@@ -126,6 +140,7 @@ func (e *DAGExecutor) HandleJob(
 	runID string,
 	triggerType ir.TriggerType,
 	scheduleTime time.Time,
+	params string,
 ) error {
 	dag := entry.DAG
 	profileName := ""
@@ -146,7 +161,7 @@ func (e *DAGExecutor) HandleJob(
 			tag.DAG(dag.Name),
 			tag.RunID(runID),
 		)
-		dag, err := e.prepareDAGForSubprocess(ctx, dag, "")
+		dag, err := e.prepareDAGForSubprocess(ctx, dag, params)
 		if err != nil {
 			return fmt.Errorf("failed to prepare DAG env for enqueue: %w", err)
 		}
@@ -156,6 +171,7 @@ func (e *DAGExecutor) HandleJob(
 		)
 
 		spec := e.subCmdBuilder.Enqueue(dag, launcher.EnqueueOptions{
+			Params:       params,
 			DAGRunID:     runID,
 			TriggerType:  triggerType.String(),
 			ScheduleTime: stringutil.FormatTime(scheduleTime),
@@ -169,7 +185,7 @@ func (e *DAGExecutor) HandleJob(
 	}
 
 	// For all other cases (local execution or non-START operations), use ExecuteDAG
-	return e.executeDAG(ctx, dag, operation, runID, nil, triggerType, stringutil.FormatTime(scheduleTime), profileName, entry.DefinitionID, "")
+	return e.executeDAG(ctx, dag, operation, runID, nil, triggerType, stringutil.FormatTime(scheduleTime), profileName, entry.DefinitionID, "", params)
 }
 
 // ExecuteDAG executes or dispatches an already-persisted DAG.
@@ -190,7 +206,7 @@ func (e *DAGExecutor) ExecuteDAG(
 	triggerType ir.TriggerType,
 	scheduleTime string,
 ) error {
-	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), "")
+	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), "", "")
 }
 
 func (e *DAGExecutor) ExecuteDAGWithAdmission(
@@ -203,7 +219,7 @@ func (e *DAGExecutor) ExecuteDAGWithAdmission(
 	scheduleTime string,
 	admissionReservationToken string,
 ) error {
-	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), admissionReservationToken)
+	return e.executeDAG(ctx, dag, operation, runID, previousStatus, triggerType, scheduleTime, "", previousStatus.DAGDefinitionID(), admissionReservationToken, "")
 }
 
 func (e *DAGExecutor) executeDAG(
@@ -217,6 +233,7 @@ func (e *DAGExecutor) executeDAG(
 	defaultProfileName string,
 	definitionID string,
 	admissionReservationToken string,
+	startParams string,
 ) error {
 	if err := validateDispatchOperation(operation); err != nil {
 		return err
@@ -226,14 +243,18 @@ func (e *DAGExecutor) executeDAG(
 	if previousStatus != nil {
 		triggerActor = previousStatus.TriggerActor
 	}
+	worker, err := e.boundWorker(ctx, dag, previousStatus)
+	if err != nil {
+		return err
+	}
 
-	if e.shouldUseDistributedExecution(dag) {
+	if worker != "" || e.shouldUseDistributedExecution(dag) {
 		if dag.Type == ir.TypeBuild {
 			return dispatch.ErrBuildRequiresLocal
 		}
-		var err error
 		dag, err = spec.RefreshBaseSMTP(dag,
 			spec.WithBaseConfig(e.baseConfigPath),
+			spec.WithBaseConfigFallback(e.baseConfigFallback...),
 			spec.WithWorkspaceBaseConfigDir(e.workspaceBaseConfigDir),
 		)
 		if err != nil {
@@ -244,6 +265,7 @@ func (e *DAGExecutor) executeDAG(
 			executor.WithWorkerSelector(dag.WorkerSelector),
 			executor.WithPreviousStatus(previousStatus),
 			executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, e.baseConfigPath), dag.BaseConfigWorkspace),
+			executor.WithSkills(ir.SkillEntries(dag)),
 		}
 		if definitionID != "" {
 			taskOpts = append(taskOpts, executor.WithDefinitionID(definitionID))
@@ -264,7 +286,9 @@ func (e *DAGExecutor) executeDAG(
 		if previousStatus != nil && len(previousStatus.ParamsList) == 0 && previousStatus.Params != "" {
 			taskOpts = append(taskOpts, executor.WithTaskParams(previousStatus.Params))
 		}
-		if workerID := ir.RetryAgentOwnerWorkerID(previousStatus, false); workerID != "" {
+		if worker != "" {
+			taskOpts = append(taskOpts, executor.WithTargetWorkerID(worker), executor.WithBoundNode(worker, ""))
+		} else if workerID := ir.RetryAgentOwnerWorkerID(previousStatus, "", false); workerID != "" {
 			taskOpts = append(taskOpts, executor.WithTargetWorkerID(workerID))
 		}
 		if dag.SourceFile != "" {
@@ -287,11 +311,11 @@ func (e *DAGExecutor) executeDAG(
 	}
 
 	// Local execution
-	var params any
+	var params any = startParams
 	if previousStatus != nil {
 		params = previousStatus.ParamsList
 	}
-	dag, err := e.prepareDAGForSubprocess(ctx, dag, params)
+	dag, err = e.prepareDAGForSubprocess(ctx, dag, params)
 	if err != nil {
 		return fmt.Errorf("failed to prepare DAG env for subprocess: %w", err)
 	}
@@ -308,6 +332,7 @@ func (e *DAGExecutor) executeDAG(
 
 	case dispatch.DispatchOperationStart:
 		spec := e.subCmdBuilder.Start(dag, launcher.StartOptions{
+			Params:       startParams,
 			DAGRunID:     runID,
 			Quiet:        true,
 			TriggerType:  triggerType.String(),
@@ -327,7 +352,9 @@ func (e *DAGExecutor) executeDAG(
 			QueueDispatch: true,
 		})
 		spec.Env = append(spec.Env, e.managedOpenCodeEnv(ctx, dag)...)
-		return launcher.Run(ctx, spec)
+		// A queued run outlives the scheduler that started it, as a run started
+		// directly does.
+		return launcher.Run(context.WithoutCancel(ctx), spec)
 
 	default:
 		return fmt.Errorf("unknown operation: %s", operation)
@@ -380,9 +407,38 @@ func (e *DAGExecutor) shouldUseDistributedExecution(dag *ir.DAG) bool {
 	return dispatch.ShouldDispatchToCoordinator(dag, e.coordinatorCli != nil, e.defaultExecMode)
 }
 
+// executableMissing reports whether the Dagu executable that launches local
+// runs does not exist. An executor without a command builder launches no
+// local runs, so nothing is missing.
+func (e *DAGExecutor) executableMissing() bool {
+	return e != nil && e.subCmdBuilder != nil && e.subCmdBuilder.ExecutableMissing()
+}
+
 // IsDistributed returns whether the given DAG would use distributed execution.
 func (e *DAGExecutor) IsDistributed(dag *ir.DAG) bool {
 	return e.shouldUseDistributedExecution(dag)
+}
+
+// boundWorker returns the worker that runs a queued or retried run whose
+// status is status, or "" for a run not bound to a worker node
+// (intake.BoundWorker).
+func (e *DAGExecutor) boundWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (string, error) {
+	if status == nil || !status.Parent.Zero() {
+		return "", nil
+	}
+	return intake.BoundWorker(ctx, dag, status.TargetNodes, e.nodes, e.coordinatorCli != nil, status.BoundWorker)
+}
+
+// distributedRun reports whether a queued run goes to the coordinator: a run
+// of a DAG that uses distributed execution, or a run bound to a worker node.
+// A run whose node cannot be read goes there too, and its dispatch reads the
+// node again.
+func (e *DAGExecutor) distributedRun(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) bool {
+	if e.shouldUseDistributedExecution(dag) {
+		return true
+	}
+	worker, err := e.boundWorker(ctx, dag, status)
+	return worker != "" || err != nil
 }
 
 // dispatchToCoordinator dispatches a task to the coordinator for distributed execution.

@@ -73,6 +73,47 @@ func TestRenderConfigDefaultsStandardRegistry(t *testing.T) {
 	assert.Equal(t, "standard", parsed.Packages[0].Registry)
 }
 
+func TestRenderConfigLocalRegistry(t *testing.T) {
+	t.Parallel()
+
+	data, err := RenderConfigForPlatform(&ir.ToolConfig{
+		Provider: "aqua",
+		Registry: &ir.ToolRegistry{
+			Type: "local",
+			Path: "/etc/dagu/aqua-registry.yaml",
+		},
+		Packages: []ir.ToolPackage{{
+			Package: "example/tool",
+			Version: "v1.0.0",
+		}},
+	}, "linux/amd64")
+
+	require.NoError(t, err)
+	var parsed aquaconfig.Config
+	require.NoError(t, yaml.Unmarshal(data, &parsed))
+	require.Contains(t, parsed.Registries, "local")
+	assert.Equal(t, "local", parsed.Registries["local"].Type)
+	assert.Equal(t, "/etc/dagu/aqua-registry.yaml", parsed.Registries["local"].Path)
+	require.Len(t, parsed.Packages, 1)
+	assert.Equal(t, "local", parsed.Packages[0].Registry)
+}
+
+func TestRenderConfigRejectsLocalRegistryWithoutPath(t *testing.T) {
+	t.Parallel()
+
+	_, err := RenderConfigForPlatform(&ir.ToolConfig{
+		Provider: "aqua",
+		Registry: &ir.ToolRegistry{Type: "local"},
+		Packages: []ir.ToolPackage{{
+			Package: "example/tool",
+			Version: "v1.0.0",
+		}},
+	}, "linux/amd64")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "registry.path: path is required")
+}
+
 func TestEffectiveToolConfigDeepCopiesPackageCommands(t *testing.T) {
 	t.Parallel()
 
@@ -191,4 +232,51 @@ func TestRenderConfigDefaultsPackageRegistry(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(data, &parsed))
 	require.Len(t, parsed.Packages, 1)
 	assert.Equal(t, "custom", parsed.Packages[0].Registry)
+}
+
+func TestRenderLocalRegistryPaths(t *testing.T) {
+	t.Parallel()
+	for path, valid := range map[string]bool{
+		"/etc/registry.yaml": true, `C:\dagu\registry.yaml`: true,
+		`\\server\share\registry.yaml`: true,
+		"registry.yaml":                false, `C:registry.yaml`: false, `\registry.yaml`: false,
+	} {
+		t.Run(path, func(t *testing.T) {
+			_, err := RenderConfig(&ir.ToolConfig{Registry: &ir.ToolRegistry{Type: "local", Path: path},
+				Packages: []ir.ToolPackage{{Package: "example/tool", Version: "v1.0.0"}}})
+			if valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "absolute path")
+			}
+		})
+	}
+}
+
+func TestRenderConfigInferredNodeWithCustomRegistry(t *testing.T) {
+	t.Parallel()
+	for _, registry := range []*ir.ToolRegistry{
+		{Type: "local", Path: "/etc/dagu/aqua-registry.yaml"},
+		{Type: "github_content", RepoOwner: "example", RepoName: "registry", Ref: "v1", Path: "registry.yaml"},
+	} {
+		alias := ir.HarnessSkillRegistry(registry)
+		cfg := &ir.ToolConfig{
+			Registry: registry,
+			Packages: []ir.ToolPackage{
+				{Package: "example/tool", Version: "v1.0.0"},
+				{Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, Registry: alias},
+			},
+		}
+		data, err := RenderConfig(cfg)
+		require.NoError(t, err)
+		var parsed aquaconfig.Config
+		require.NoError(t, yaml.Unmarshal(data, &parsed))
+		require.Len(t, parsed.Registries, 2)
+		require.Contains(t, parsed.Registries, alias)
+		assert.Equal(t, ir.DefaultAquaStandardRegistryRef, parsed.Registries[alias].Ref)
+		assert.Equal(t, "aquaproj", parsed.Registries[alias].RepoOwner)
+		assert.NotEqual(t, alias, parsed.Packages[0].Registry)
+		assert.Equal(t, alias, parsed.Packages[1].Registry)
+		assert.Empty(t, cfg.Packages[0].Registry)
+	}
 }

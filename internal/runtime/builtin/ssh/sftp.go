@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -29,7 +30,7 @@ var _ executor.Executor = (*sftpExecutor)(nil)
 
 type sftpExecutor struct {
 	executorLifecycle
-	client      *Client
+	client      *sshconn.Client
 	direction   string // "upload" or "download"
 	source      string
 	destination string
@@ -79,8 +80,11 @@ func NewSFTPExecutor(ctx context.Context, step ir.Step) (executor.Executor, erro
 }
 
 // resolveSSHClient resolves the SSH client from step config or context.
-func resolveSSHClient(ctx context.Context, step ir.Step) (*Client, error) {
+func resolveSSHClient(ctx context.Context, step ir.Step) (*sshconn.Client, error) {
 	if len(step.ExecutorConfig.Config) > 0 {
+		if node := nodeConnectionFor(ctx, step.ExecutorConfig.Config); node != nil {
+			return node.clientWith(ctx, step.ExecutorConfig.Config)
+		}
 		return FromMapConfig(ctx, step.ExecutorConfig.Config)
 	}
 	return getSSHClientFromContext(ctx), nil
@@ -118,7 +122,7 @@ func (e *sftpExecutor) Run(ctx context.Context) error {
 	}()
 
 	// Dial SSH connection directly - SFTP doesn't need a session, just the connection
-	conn, err := e.client.dial(runCtx)
+	conn, err := e.client.Dial(runCtx)
 	if err != nil {
 		return fmt.Errorf("failed to connect to SSH server: %w", err)
 	}
@@ -187,11 +191,11 @@ func (e *sftpExecutor) uploadFile(ctx context.Context, sftpClient *sftp.Client, 
 	)
 
 	// Open local file
-	localFile, err := os.Open(localPath)
+	localFile, err := os.Open(localPath) //nolint:gosec // localPath is the step's configured source or a file under it
 	if err != nil {
 		return fmt.Errorf("failed to open local file: %w", err)
 	}
-	defer localFile.Close()
+	defer func() { _ = localFile.Close() }()
 
 	// Get file info for permissions
 	info, err := localFile.Stat()
@@ -248,7 +252,7 @@ func (e *sftpExecutor) uploadFile(ctx context.Context, sftpClient *sftp.Client, 
 		return fmt.Errorf("failed to rename temp file to final destination: %w", err)
 	}
 
-	fmt.Fprintf(e.stdout, "Uploaded %s (%d bytes) to %s\n", localPath, bytes, remotePath)
+	_, _ = fmt.Fprintf(e.stdout, "Uploaded %s (%d bytes) to %s\n", localPath, bytes, remotePath)
 	return nil
 }
 
@@ -320,7 +324,7 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 	if err != nil {
 		return fmt.Errorf("failed to open remote file: %w", err)
 	}
-	defer remoteFile.Close()
+	defer func() { _ = remoteFile.Close() }()
 
 	// Get file info for permissions
 	info, err := remoteFile.Stat()
@@ -330,21 +334,24 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 
 	// Ensure local directory exists
 	localDir := filepath.Dir(localPath)
-	if err := os.MkdirAll(localDir, 0o755); err != nil {
+	if err := os.MkdirAll(localDir, 0o755); err != nil { //nolint:gosec // a directory for the step's output keeps the usual mode
 		return fmt.Errorf("failed to create local directory %s: %w", localDir, err)
 	}
 
 	// Create local file
-	localFile, err := os.Create(localPath)
+	localFile, err := os.Create(localPath) //nolint:gosec // localPath is the step's configured destination or an entry joined under it
 	if err != nil {
 		return fmt.Errorf("failed to create local file: %w", err)
 	}
-	defer localFile.Close()
 
 	// Copy contents
-	bytes, err := io.Copy(localFile, remoteFile)
-	if err != nil {
-		return fmt.Errorf("failed to copy file: %w", err)
+	bytes, copyErr := io.Copy(localFile, remoteFile)
+	closeErr := localFile.Close()
+	if copyErr != nil {
+		return fmt.Errorf("failed to copy file: %w", copyErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("failed to close local file: %w", closeErr)
 	}
 
 	// Set permissions
@@ -352,7 +359,7 @@ func (e *sftpExecutor) downloadFile(ctx context.Context, sftpClient *sftp.Client
 		logger.Warn(ctx, "Failed to set local file permissions", tag.Error(err))
 	}
 
-	fmt.Fprintf(e.stdout, "Downloaded %s (%d bytes) to %s\n", remotePath, bytes, localPath)
+	_, _ = fmt.Fprintf(e.stdout, "Downloaded %s (%d bytes) to %s\n", remotePath, bytes, localPath)
 	return nil
 }
 
@@ -375,10 +382,10 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 		remotePath := walker.Path()
 		info := walker.Stat()
 
-		// Calculate relative path using POSIX path logic for remote paths
-		// (path package doesn't have Rel, so use string manipulation)
-		relPath := strings.TrimPrefix(strings.TrimPrefix(remotePath, remoteDir), "/")
-		localPath := filepath.Join(localDir, filepath.FromSlash(relPath))
+		localPath, err := downloadPath(remoteDir, remotePath, localDir)
+		if err != nil {
+			return err
+		}
 
 		if info.IsDir() {
 			// Create local directory
@@ -395,6 +402,29 @@ func (e *sftpExecutor) downloadDir(ctx context.Context, sftpClient *sftp.Client,
 	}
 
 	return nil
+}
+
+// downloadPath returns where the entry remotePath of a download of the remote
+// directory remoteDir goes under localDir. The server names the entries, so
+// an entry outside remoteDir is refused instead of written outside localDir.
+func downloadPath(remoteDir, remotePath, localDir string) (string, error) {
+	dir, entry := path.Clean(remoteDir), path.Clean(remotePath)
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	var rel string
+	switch {
+	case entry == dir:
+	case dir == ".":
+		rel = entry
+	case strings.HasPrefix(entry, prefix):
+		rel = strings.TrimPrefix(entry, prefix)
+	default:
+		return "", fmt.Errorf("remote entry %s is outside %s", remotePath, remoteDir)
+	}
+	local := filepath.FromSlash(rel)
+	if rel != "" && !filepath.IsLocal(local) {
+		return "", fmt.Errorf("remote entry %s is outside %s", remotePath, remoteDir)
+	}
+	return filepath.Join(localDir, local), nil
 }
 
 func init() {

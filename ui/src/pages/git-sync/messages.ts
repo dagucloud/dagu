@@ -1,0 +1,268 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { defineMessages } from '@/features/workflow-workspace/messages/define';
+
+/** The static messages of the Git Sync page and its settings. */
+export const gitSyncMessages = defineMessages({
+  en: {
+    'Loading the settings...': 'Loading the settings...',
+    'Git sync settings': 'Git sync settings',
+    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.',
+    'Enter the repository URL.': 'Enter the repository URL.',
+    'Enter a branch.': 'Enter a branch.',
+    'Enter a token to sync.': 'Enter a token to sync.',
+    'Paste the private key to sync.': 'Paste the private key to sync.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Enter a whole number of seconds from 1 to {max}, which is one year.',
+    'Sync with a Git repository': 'Sync with a Git repository',
+    'Off keeps the settings and stops pulls and publishes.':
+      'Off keeps the settings and stops pulls and publishes.',
+    'Folder in the repository': 'Folder in the repository',
+    'Empty syncs the whole repository.': 'Empty syncs the whole repository.',
+    'Access token over HTTPS': 'Access token over HTTPS',
+    'SSH key': 'SSH key',
+    'SSH private key': 'SSH private key',
+    'Passphrase of the SSH key': 'Passphrase of the SSH key',
+    Publishing: 'Publishing',
+    'Publish edits made in Dagu to the repository':
+      'Publish edits made in Dagu to the repository',
+    'Off makes the DAGs of the project read-only here: they change only in the repository.':
+      'Off makes the DAGs of the project read-only here: they change only in the repository.',
+    'Commit author name': 'Commit author name',
+    'Commit author email': 'Commit author email',
+    'Pull from the repository on a schedule':
+      'Pull from the repository on a schedule',
+    'Interval in seconds': 'Interval in seconds',
+    'Pull when the server starts': 'Pull when the server starts',
+    'Node inventory file': 'Node inventory file',
+    'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
+      'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.',
+    'Removed when you save, unless you enter a new one.':
+      'Removed when you save, unless you enter a new one.',
+    'Set. Leave it empty to keep it, or enter a new one.':
+      'Set. Leave it empty to keep it, or enter a new one.',
+    'Keep it': 'Keep it',
+    'Remove the stored {credential}': 'Remove the stored {credential}',
+    'The settings are saved, with a warning':
+      'The settings are saved, with a warning',
+    'Git sync settings saved': 'Git sync settings saved',
+    'Git sync is off for {project}': 'Git sync is off for {project}',
+    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
+      'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.',
+    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
+      'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.',
+    'Set up Git sync': 'Set up Git sync',
+    'Edit settings': 'Edit settings',
+  },
+  'zh-CN': {
+    'Loading the settings...': '正在加载设置...',
+    'Git sync settings': 'Git 同步设置',
+    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      '将 {project} 的 DAG 和 Wiki 页面与 Git 仓库同步。保存后立即生效，凭据会加密存储。',
+    'Enter the repository URL.': '请输入仓库 URL。',
+    'Enter a branch.': '请输入分支。',
+    'Enter a token to sync.': '同步需要令牌，请输入。',
+    'Paste the private key to sync.': '同步需要私钥，请粘贴。',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      '请输入 1 到 {max}（即一年）之间的整数秒数。',
+    'Sync with a Git repository': '与 Git 仓库同步',
+    'Off keeps the settings and stops pulls and publishes.':
+      '关闭后保留设置，并停止拉取和发布。',
+    'Folder in the repository': '仓库中的文件夹',
+    'Empty syncs the whole repository.': '留空则同步整个仓库。',
+    'Access token over HTTPS': '通过 HTTPS 使用访问令牌',
+    'SSH key': 'SSH 密钥',
+    'SSH private key': 'SSH 私钥',
+    'Passphrase of the SSH key': 'SSH 密钥的密码短语',
+    Publishing: '发布',
+    'Publish edits made in Dagu to the repository':
+      '将在 Dagu 中所做的编辑发布到仓库',
+    'Off makes the DAGs of the project read-only here: they change only in the repository.':
+      '关闭后，此项目的 DAG 在这里为只读：只能在仓库中更改。',
+    'Commit author name': '提交作者名称',
+    'Commit author email': '提交作者邮箱',
+    'Pull from the repository on a schedule': '按计划从仓库拉取',
+    'Interval in seconds': '间隔（秒）',
+    'Pull when the server starts': '服务器启动时拉取',
+    'Node inventory file': '节点清单文件',
+    'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
+      '相对于仓库根目录的节点清单 JSON 文件路径，每次拉取都会应用它。留空则不改动清单。',
+    'Removed when you save, unless you enter a new one.':
+      '保存时删除，除非输入新的值。',
+    'Set. Leave it empty to keep it, or enter a new one.':
+      '已设置。留空则保留，或输入新的值。',
+    'Keep it': '保留',
+    'Remove the stored {credential}': '删除已存储的{credential}',
+    'The settings are saved, with a warning': '设置已保存，但有一条警告',
+    'Git sync settings saved': 'Git 同步设置已保存',
+    'Git sync is off for {project}': '{project} 的 Git 同步已关闭',
+    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
+      '将此项目的 DAG 和 Wiki 页面与 Git 仓库同步，从中拉取更改，并发布在这里所做的编辑。',
+    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
+      '管理员可以在此项目的 Git 同步设置中，将其 DAG 和 Wiki 页面与 Git 仓库同步。',
+    'Set up Git sync': '设置 Git 同步',
+    'Edit settings': '编辑设置',
+  },
+  ja: {
+    'Loading the settings...': '設定を読み込んでいます...',
+    'Git sync settings': 'Git 同期の設定',
+    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      '{project} の DAG と Wiki ページを Git リポジトリと同期します。保存するとすぐに反映され、認証情報は暗号化して保存されます。',
+    'Enter the repository URL.': 'リポジトリの URL を入力してください。',
+    'Enter a branch.': 'ブランチを入力してください。',
+    'Enter a token to sync.': '同期するにはトークンを入力してください。',
+    'Paste the private key to sync.':
+      '同期するには秘密鍵を貼り付けてください。',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      '1 から {max}（1 年）までの整数の秒数を入力してください。',
+    'Sync with a Git repository': 'Git リポジトリと同期する',
+    'Off keeps the settings and stops pulls and publishes.':
+      'オフにすると、設定は残したまま、プルと公開を止めます。',
+    'Folder in the repository': 'リポジトリ内のフォルダー',
+    'Empty syncs the whole repository.': '空欄ならリポジトリ全体を同期します。',
+    'Access token over HTTPS': 'HTTPS とアクセストークン',
+    'SSH key': 'SSH 鍵',
+    'SSH private key': 'SSH 秘密鍵',
+    'Passphrase of the SSH key': 'SSH 鍵のパスフレーズ',
+    Publishing: '公開',
+    'Publish edits made in Dagu to the repository':
+      'Dagu で行った編集をリポジトリに公開する',
+    'Off makes the DAGs of the project read-only here: they change only in the repository.':
+      'オフにすると、このプロジェクトの DAG はここでは読み取り専用になり、リポジトリでのみ変更できます。',
+    'Commit author name': 'コミット作成者の名前',
+    'Commit author email': 'コミット作成者のメールアドレス',
+    'Pull from the repository on a schedule': 'リポジトリから定期的にプルする',
+    'Interval in seconds': '間隔（秒）',
+    'Pull when the server starts': 'サーバーの起動時にプルする',
+    'Node inventory file': 'ノードインベントリファイル',
+    'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
+      'リポジトリのルートからの、ノードインベントリの JSON ファイルのパスです。プルのたびに適用されます。空欄ならインベントリは変更しません。',
+    'Removed when you save, unless you enter a new one.':
+      '新しい値を入力しない限り、保存すると削除されます。',
+    'Set. Leave it empty to keep it, or enter a new one.':
+      '設定済みです。空欄のままなら保持し、新しい値を入力すると置き換えます。',
+    'Keep it': '保持する',
+    'Remove the stored {credential}': '保存済みの{credential}を削除',
+    'The settings are saved, with a warning':
+      '設定を保存しましたが、警告があります',
+    'Git sync settings saved': 'Git 同期の設定を保存しました',
+    'Git sync is off for {project}': '{project} の Git 同期はオフです',
+    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
+      'このプロジェクトの DAG と Wiki ページを Git リポジトリと同期し、変更をプルしたり、ここでの編集を公開したりできます。',
+    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
+      '管理者は、このプロジェクトの Git 同期の設定で、DAG と Wiki ページを Git リポジトリと同期できます。',
+    'Set up Git sync': 'Git 同期を設定',
+    'Edit settings': '設定を編集',
+  },
+  de: {
+    'Loading the settings...': 'Einstellungen werden geladen …',
+    'Git sync settings': 'Git-Sync-Einstellungen',
+    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronisiert die DAGs und Wiki-Seiten von {project} mit einem Git-Repository. Eine Speicherung wirkt sofort, und Zugangsdaten werden verschlüsselt gespeichert.',
+    'Enter the repository URL.': 'Geben Sie die URL des Repositorys ein.',
+    'Enter a branch.': 'Geben Sie einen Branch ein.',
+    'Enter a token to sync.':
+      'Geben Sie für die Synchronisierung ein Token ein.',
+    'Paste the private key to sync.':
+      'Fügen Sie für die Synchronisierung den privaten Schlüssel ein.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Geben Sie eine ganze Zahl von Sekunden von 1 bis {max} ein, also bis zu einem Jahr.',
+    'Sync with a Git repository': 'Mit einem Git-Repository synchronisieren',
+    'Off keeps the settings and stops pulls and publishes.':
+      'Aus behält die Einstellungen und beendet Pulls und Veröffentlichungen.',
+    'Folder in the repository': 'Ordner im Repository',
+    'Empty syncs the whole repository.':
+      'Leer synchronisiert das ganze Repository.',
+    'Access token over HTTPS': 'Zugriffstoken über HTTPS',
+    'SSH key': 'SSH-Schlüssel',
+    'SSH private key': 'Privater SSH-Schlüssel',
+    'Passphrase of the SSH key': 'Passphrase des SSH-Schlüssels',
+    Publishing: 'Veröffentlichen',
+    'Publish edits made in Dagu to the repository':
+      'In Dagu vorgenommene Änderungen im Repository veröffentlichen',
+    'Off makes the DAGs of the project read-only here: they change only in the repository.':
+      'Aus macht die DAGs des Projekts hier schreibgeschützt: Sie ändern sich nur im Repository.',
+    'Commit author name': 'Name des Commit-Autors',
+    'Commit author email': 'E-Mail des Commit-Autors',
+    'Pull from the repository on a schedule':
+      'Regelmäßig aus dem Repository pullen',
+    'Interval in seconds': 'Intervall in Sekunden',
+    'Pull when the server starts': 'Beim Start des Servers pullen',
+    'Node inventory file': 'Datei der Knoteninventare',
+    'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
+      'Pfad ab dem Stamm des Repositorys zu einer JSON-Datei mit Knoteninventaren, die jeder Pull anwendet. Leer lässt die Inventare unverändert.',
+    'Removed when you save, unless you enter a new one.':
+      'Wird beim Speichern entfernt, außer Sie geben einen neuen Wert ein.',
+    'Set. Leave it empty to keep it, or enter a new one.':
+      'Gesetzt. Leer lassen, um es zu behalten, oder einen neuen Wert eingeben.',
+    'Keep it': 'Behalten',
+    'Remove the stored {credential}':
+      'Gespeicherte Angabe „{credential}“ entfernen',
+    'The settings are saved, with a warning':
+      'Die Einstellungen sind gespeichert, mit einer Warnung',
+    'Git sync settings saved': 'Git-Sync-Einstellungen gespeichert',
+    'Git sync is off for {project}': 'Git-Sync ist für {project} aus',
+    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
+      'Synchronisieren Sie die DAGs und Wiki-Seiten dieses Projekts mit einem Git-Repository, um Änderungen daraus zu pullen und hier vorgenommene Änderungen zu veröffentlichen.',
+    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
+      'Ein Administrator kann die DAGs und Wiki-Seiten dieses Projekts in seinen Git-Sync-Einstellungen mit einem Git-Repository synchronisieren.',
+    'Set up Git sync': 'Git-Sync einrichten',
+    'Edit settings': 'Einstellungen bearbeiten',
+  },
+  fr: {
+    'Loading the settings...': 'Chargement des réglages…',
+    'Git sync settings': 'Réglages de synchronisation Git',
+    'Syncs the DAGs and Wiki pages of {project} with a Git repository. A save takes effect at once, and credentials are stored encrypted.':
+      'Synchronise les DAG et les pages Wiki de {project} avec un dépôt Git. Un enregistrement prend effet immédiatement, et les identifiants sont stockés chiffrés.',
+    'Enter the repository URL.': 'Saisissez l’URL du dépôt.',
+    'Enter a branch.': 'Saisissez une branche.',
+    'Enter a token to sync.': 'Saisissez un jeton pour synchroniser.',
+    'Paste the private key to sync.': 'Collez la clé privée pour synchroniser.',
+    'Enter a whole number of seconds from 1 to {max}, which is one year.':
+      'Saisissez un nombre entier de secondes de 1 à {max}, soit un an.',
+    'Sync with a Git repository': 'Synchroniser avec un dépôt Git',
+    'Off keeps the settings and stops pulls and publishes.':
+      'Désactivée, la synchronisation garde les réglages et arrête les récupérations et les publications.',
+    'Folder in the repository': 'Dossier du dépôt',
+    'Empty syncs the whole repository.':
+      'Vide, le dépôt entier est synchronisé.',
+    'Access token over HTTPS': 'Jeton d’accès via HTTPS',
+    'SSH key': 'Clé SSH',
+    'SSH private key': 'Clé privée SSH',
+    'Passphrase of the SSH key': 'Phrase secrète de la clé SSH',
+    Publishing: 'Publication',
+    'Publish edits made in Dagu to the repository':
+      'Publier dans le dépôt les modifications faites dans Dagu',
+    'Off makes the DAGs of the project read-only here: they change only in the repository.':
+      'Désactivée, les DAG du projet sont en lecture seule ici\u00a0: ils ne changent que dans le dépôt.',
+    'Commit author name': 'Nom de l’auteur des commits',
+    'Commit author email': 'E-mail de l’auteur des commits',
+    'Pull from the repository on a schedule':
+      'Récupérer depuis le dépôt à intervalle régulier',
+    'Interval in seconds': 'Intervalle en secondes',
+    'Pull when the server starts': 'Récupérer au démarrage du serveur',
+    'Node inventory file': 'Fichier d’inventaire des nœuds',
+    'Path from the repository root of a JSON file of node inventories that each pull applies. Empty leaves the inventories alone.':
+      'Chemin, depuis la racine du dépôt, d’un fichier JSON d’inventaires de nœuds que chaque récupération applique. Vide, les inventaires restent inchangés.',
+    'Removed when you save, unless you enter a new one.':
+      'Supprimé à l’enregistrement, sauf si vous saisissez une nouvelle valeur.',
+    'Set. Leave it empty to keep it, or enter a new one.':
+      'Défini. Laissez vide pour le garder, ou saisissez une nouvelle valeur.',
+    'Keep it': 'Le garder',
+    'Remove the stored {credential}':
+      'Supprimer la valeur enregistrée de «\u00a0{credential}\u00a0»',
+    'The settings are saved, with a warning':
+      'Les réglages sont enregistrés, avec un avertissement',
+    'Git sync settings saved': 'Réglages de synchronisation Git enregistrés',
+    'Git sync is off for {project}':
+      'La synchronisation Git est désactivée pour {project}',
+    'Sync the DAGs and Wiki pages of this project with a Git repository, to pull changes from it and publish edits made here.':
+      'Synchronisez les DAG et les pages Wiki de ce projet avec un dépôt Git, pour en récupérer les changements et y publier les modifications faites ici.',
+    'An admin can sync the DAGs and Wiki pages of this project with a Git repository in its Git sync settings.':
+      'Un administrateur peut synchroniser les DAG et les pages Wiki de ce projet avec un dépôt Git dans ses réglages de synchronisation Git.',
+    'Set up Git sync': 'Configurer la synchronisation Git',
+    'Edit settings': 'Modifier les réglages',
+  },
+});

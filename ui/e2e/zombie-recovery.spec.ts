@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { expect, test } from '@playwright/test';
+import { expect, test } from './helpers/test';
 import {
   getLatestLocalRunStatusRecord,
   killProcess,

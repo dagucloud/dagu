@@ -5,6 +5,7 @@ package subflow_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator/subflow"
 	"github.com/stretchr/testify/assert"
@@ -102,6 +104,30 @@ func TestRunnerShouldRun(t *testing.T) {
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req:    validReq,
 			want:   true,
+		},
+		{
+			name:   "bound child stays local in distributed mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", NodeRequired: true},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+				Node:       "web01",
+			},
+			want: false,
+		},
+		{
+			name:   "child bound to a worker node goes to that worker in local mode",
+			runner: subflow.New(dispatcher, config.ExecutionModeLocal),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:            &ir.DAG{Name: "child", NodeRequired: true},
+				RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+				RunID:          "child-1",
+				Node:           "tokyo-gw",
+				TargetWorkerID: "tokyo-gw",
+				TargetNodes:    []string{"tokyo-gw"},
+			},
+			want: true,
 		},
 		{
 			name:   "local default mode stays local without selector",
@@ -205,6 +231,7 @@ func TestRunnerRunDispatchesWorkflowRequest(t *testing.T) {
 	require.Len(t, dispatcher.dispatches, 1)
 	task := dispatcher.dispatches[0]
 	assert.Equal(t, dispatch.DispatchOperationStart, task.Operation)
+	assert.Equal(t, ir.TriggerTypeSubDAG, task.TriggerType)
 	assert.Equal(t, "child-1", task.DAGRunID)
 	assert.Equal(t, "child", task.Target)
 	assert.Equal(t, "ITEM=1", task.Params)
@@ -221,13 +248,102 @@ func TestRunnerRunDispatchesWorkflowRequest(t *testing.T) {
 	assert.Equal(t, true, result.OutputValues["typed"])
 }
 
+// A child bound to a worker node is dispatched to that worker with its node,
+// and a command step's child carries the step and the parent's params.
+func TestRunnerRunDispatchesBoundWorkerChild(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+		{Found: false},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "parent", DAGRunID: "child-1", Status: ir.Succeeded}},
+	}}
+	runner := newFastRunner(dispatcher)
+	parent := &ir.DAG{Name: "parent", YamlData: []byte("name: parent"), Params: []string{"version=1.2"}}
+
+	_, err := runner.Run(context.Background(), runtimeexec.SubWorkflowRequest{
+		DAG:            parent,
+		ParentDAG:      parent,
+		RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+		ParentDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+		RunID:          "child-1",
+		Node:           "tokyo-gw",
+		TargetWorkerID: "tokyo-gw",
+		NodeStep:       "deploy",
+		TargetNodes:    []string{"tokyo-gw", "web01"},
+	})
+	require.NoError(t, err)
+
+	require.Len(t, dispatcher.dispatches, 1)
+	task := dispatcher.dispatches[0]
+	assert.Equal(t, "tokyo-gw", task.TargetWorkerID)
+	assert.Equal(t, "tokyo-gw", task.BoundNode)
+	assert.Equal(t, "deploy", task.NodeStep)
+	assert.Equal(t, []string{"tokyo-gw", "web01"}, task.TargetNodes, "the child keeps its parent's node list")
+	assert.Equal(t, `version="1.2"`, task.Params)
+}
+
+// A dispatched child carries the skills its definition lists. The definition
+// of a local DAG or of a command step with nodes holds the parent's documents,
+// so it also carries the parent's skills; another child carries its own only.
+func TestRunnerRunDispatchesTheSkillsOfTheChild(t *testing.T) {
+	t.Parallel()
+
+	withSkills := func(name string, skills ...string) *ir.DAG {
+		dag := &ir.DAG{Name: name, YamlData: []byte("name: " + name)}
+		for _, skill := range skills {
+			dag.Steps = append(dag.Steps, ir.Step{LLM: &ir.LLMConfig{Skills: []ir.SkillEntry{{Name: skill, Body: skill + " body"}}}})
+		}
+		return dag
+	}
+	local := withSkills("helper", "helper-skill")
+	parent := withSkills("parent", "parent-skill")
+	parent.LocalDAGs = map[string]*ir.DAG{"helper": local}
+	tests := []struct {
+		name     string
+		child    *ir.DAG
+		nodeStep string
+		want     []string
+	}{
+		{name: "OtherDAG", child: withSkills("other", "other-skill"), want: []string{"other-skill"}},
+		{name: "LocalDAG", child: local, want: []string{"helper-skill", "parent-skill"}},
+		{name: "NodeStep", child: withSkills("parent"), nodeStep: "deploy", want: []string{"helper-skill", "parent-skill"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: false},
+				{Found: true, Status: &ir.DAGRunStatus{Name: tt.child.Name, DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+			_, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
+				DAG:            tt.child,
+				ParentDAG:      parent,
+				RootDAGRun:     ir.NewDAGRunRef("parent", "root-1"),
+				ParentDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+				RunID:          "child-1",
+				TargetWorkerID: "tokyo-gw",
+				NodeStep:       tt.nodeStep,
+			})
+			require.NoError(t, err)
+
+			require.Len(t, dispatcher.dispatches, 1)
+			var names []string
+			for _, entry := range dispatcher.dispatches[0].Skills {
+				names = append(names, entry.Name)
+			}
+			assert.Equal(t, tt.want, names)
+		})
+	}
+}
+
 func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
-		status ir.DAGRunStatus
-		want   bool
+		name    string
+		status  ir.DAGRunStatus
+		want    bool
+		wantErr bool
 	}{
 		{
 			name: "aborted because precondition was not met",
@@ -256,6 +372,7 @@ func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 					{Error: "failed to evaluate condition"},
 				},
 			},
+			wantErr: true,
 		},
 	}
 
@@ -276,9 +393,169 @@ func TestRunnerRunReportsUnmetRootPrecondition(t *testing.T) {
 				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
 				RunID:      "child-1",
 			})
-			require.NoError(t, err)
+			assert.Equal(t, tt.wantErr, err != nil)
 			require.NotNil(t, result)
 			assert.Equal(t, tt.want, result.PreconditionNotMet)
+		})
+	}
+}
+
+// A failed child returns the error of the step that failed last, so the
+// parent step reads the same exit code as from a child run in its process.
+// The result also tells how far the child got and when it ran, for the
+// records of a step with nodes.
+func TestRunnerRunReturnsFailedChildError(t *testing.T) {
+	t.Parallel()
+
+	failedNode := func(name, err, finishedAt string) *ir.Node {
+		return &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeFailed, Error: err, FinishedAt: finishedAt}
+	}
+	tests := []struct {
+		name           string
+		status         ir.DAGRunStatus
+		wantErr        string
+		wantSteps      ir.StepProgress
+		wantFailedStep string
+	}{
+		{
+			name: "last failed step",
+			status: ir.DAGRunStatus{Status: ir.Failed, Nodes: []*ir.Node{
+				failedNode("late", "exit status 7", "2026-10-31T10:00:02.000Z"),
+				failedNode("early", "exit status 3", "2026-10-31T10:00:01.000Z"),
+				{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded},
+			}},
+			wantErr:        "exit status 7",
+			wantSteps:      ir.StepProgress{Done: 1, Total: 3},
+			wantFailedStep: "late",
+		},
+		{
+			name:    "no failed step",
+			status:  ir.DAGRunStatus{Status: ir.Failed},
+			wantErr: "sub DAG run child-1 failed with status: failed",
+		},
+		{
+			name: "succeeded",
+			status: ir.DAGRunStatus{
+				Status:     ir.Succeeded,
+				StartedAt:  "2026-10-31T10:00:00.000Z",
+				FinishedAt: "2026-10-31T10:00:05.000Z",
+				Nodes: []*ir.Node{
+					{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded},
+				},
+			},
+			wantSteps: ir.StepProgress{Done: 1, Total: 1},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: false},
+				{Found: true, Status: &tt.status},
+			}}
+			result, err := newFastRunner(dispatcher).Run(context.Background(), runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+			require.NotNil(t, result)
+			assert.Equal(t, tt.status.Status, result.Status)
+			assert.Equal(t, &tt.wantSteps, result.Steps)
+			assert.Equal(t, tt.wantFailedStep, result.FailedStep)
+			assert.Equal(t, tt.status.StartedAt, result.StartedAt)
+			assert.Equal(t, tt.status.FinishedAt, result.FinishedAt)
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.wantErr)
+		})
+	}
+}
+
+// A coordinator that stops answering, as while it restarts, leaves the
+// child's outcome unknown, so the parent waits for the child through each
+// outage shorter than the unavailable limit, and an answer between outages
+// restarts the limit. An outage past the limit has a lasting cause, such as
+// a project the coordinator never opens, and ends the wait, also when the
+// coordinator accepts lookups but never answers them.
+func TestRunnerRunCoordinatorOutage(t *testing.T) {
+	t.Parallel()
+
+	const unavailableLimit = 200 * time.Millisecond
+	running := &dispatch.DAGRunStatusResult{Found: true, Status: &ir.DAGRunStatus{Status: ir.Running}}
+	succeeded := &dispatch.DAGRunStatusResult{Found: true, Status: &ir.DAGRunStatus{Status: ir.Succeeded}}
+	tests := []struct {
+		name    string
+		outage  time.Duration
+		outages int
+		stall   bool
+		// answers holds the answer after each outage.
+		answers []*dispatch.DAGRunStatusResult
+		wantErr error
+	}{
+		{
+			name:    "OutagesLongerThanLimitTogether",
+			outage:  unavailableLimit / 2,
+			outages: 3,
+			answers: []*dispatch.DAGRunStatusResult{running, running, succeeded},
+		},
+		{
+			name:    "OutagePastLimit",
+			outage:  time.Hour,
+			outages: 1,
+			wantErr: dispatch.ErrCoordinatorUnavailable,
+		},
+		{
+			name:    "UnansweredLookup",
+			outage:  time.Hour,
+			outages: 1,
+			stall:   true,
+			wantErr: dispatch.ErrCoordinatorUnavailable,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// The deadline ends a wait that stops polling, or a lookup that
+			// stalls, instead of hanging the test.
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			dispatcher := &outageDispatcher{
+				// The first answer is to the lookup made before the dispatch.
+				mockDispatcher: &mockDispatcher{statuses: append([]*dispatch.DAGRunStatusResult{{Found: false}}, tt.answers...)},
+				outage:         tt.outage,
+				outages:        tt.outages,
+			}
+			if tt.stall {
+				dispatcher.stall = ctx.Done()
+			}
+			runner := subflow.New(
+				dispatcher,
+				config.ExecutionModeDistributed,
+				subflow.WithPollInterval(time.Millisecond),
+				subflow.WithLogInterval(time.Hour),
+				subflow.WithCancellationTimeout(time.Millisecond),
+				subflow.WithUnavailableLimit(unavailableLimit),
+			)
+			result, err := runner.Run(ctx, runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+			require.NoError(t, ctx.Err(), "the wait must end before the test deadline")
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				// The parent no longer watches the child, which may run on.
+				assert.ErrorContains(t, err, "child-1 for 200ms, so it may still be running")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, ir.Succeeded, result.Status)
+			assert.Zero(t, dispatcher.outages)
 		})
 	}
 }
@@ -519,6 +796,39 @@ func TestRunnerRetryDispatchesPreviousStatus(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A distributed child's model usage reaches the parent step while the child
+// runs and when it ends, each report replacing the one before.
+func TestRunnerReportsChildModelUsage(t *testing.T) {
+	t.Parallel()
+
+	usage := func(calls int64) *ir.StepModelUsage {
+		return &ir.StepModelUsage{Models: []ir.ModelUsage{{Provider: "openrouter", Model: "kitewell/included", Calls: calls, InputTokens: 100 * calls}}}
+	}
+	status := func(state ir.Status, calls int64) *ir.DAGRunStatus {
+		return &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: state, Nodes: []*ir.Node{{Step: ir.Step{Name: "ask"}, ModelUsage: usage(calls)}}}
+	}
+	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+		{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Failed}},
+		{Found: true, Status: status(ir.Running, 1)},
+		{Found: true, Status: status(ir.Succeeded, 2)},
+	}}
+	runner := newFastRunner(dispatcher)
+	meter := modelusage.NewMeter(nil)
+
+	result, err := runner.Retry(modelusage.WithMeter(context.Background(), meter), runtimeexec.SubWorkflowRetryRequest{
+		SubWorkflowRequest: runtimeexec.SubWorkflowRequest{
+			DAG:          &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+			RootDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+			ParentDAGRun: ir.NewDAGRunRef("parent", "parent-1"),
+			RunID:        "child-1",
+		},
+		StepName: "flaky",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, usage(2).Models, result.ModelUsage)
+	assert.Equal(t, usage(2).Models, meter.Snapshot().Total(), "the finished child's total replaced the running one")
+}
+
 func TestRunnerRetryRejectsEmptyStepName(t *testing.T) {
 	t.Parallel()
 
@@ -645,4 +955,43 @@ func (m *mockDispatcher) GetDAGRunStatus(
 func (m *mockDispatcher) RequestCancel(_ context.Context, name, id string, root *ir.DAGRunRef) error {
 	m.cancels = append(m.cancels, cancelRequest{name: name, id: id, root: root})
 	return nil
+}
+
+// outageDispatcher fails status lookups after the child's dispatch with the
+// coordinator unavailable for outages periods of outage each. Between and
+// after them, mockDispatcher answers one lookup. With stall set, a lookup in
+// an outage gets no answer until its context ends or stall closes, as from a
+// coordinator that accepts calls but never answers.
+type outageDispatcher struct {
+	*mockDispatcher
+	outage      time.Duration
+	outages     int
+	stall       <-chan struct{}
+	outageStart time.Time
+}
+
+func (d *outageDispatcher) GetDAGRunStatus(
+	ctx context.Context,
+	name string,
+	id string,
+	root *ir.DAGRunRef,
+) (*dispatch.DAGRunStatusResult, error) {
+	if len(d.dispatches) > 0 && d.outages > 0 {
+		if d.outageStart.IsZero() {
+			d.outageStart = time.Now()
+		}
+		if time.Since(d.outageStart) < d.outage {
+			if d.stall != nil {
+				select {
+				case <-ctx.Done():
+				case <-d.stall:
+				}
+				return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, context.DeadlineExceeded)
+			}
+			return nil, fmt.Errorf("health check failed: %w", dispatch.ErrCoordinatorUnavailable)
+		}
+		d.outages--
+		d.outageStart = time.Time{}
+	}
+	return d.mockDispatcher.GetDAGRunStatus(ctx, name, id, root)
 }

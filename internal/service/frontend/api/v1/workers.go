@@ -8,11 +8,20 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
+
+// workerConnections maps how a worker connects from the coordinator's report.
+var workerConnections = map[coordinatorv1.WorkerConnection]api.WorkerConnection{
+	coordinatorv1.WorkerConnection_WORKER_CONNECTION_CERTIFICATE: api.WorkerConnectionCertificate,
+	coordinatorv1.WorkerConnection_WORKER_CONNECTION_TLS:         api.WorkerConnectionTls,
+	coordinatorv1.WorkerConnection_WORKER_CONNECTION_PLAINTEXT:   api.WorkerConnectionPlaintext,
+}
 
 // GetWorkers implements the getWorkers operation
 func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (api.GetWorkersResponseObject, error) {
@@ -74,6 +83,27 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 			RunningTasks:    transformRunningTasks(w.RunningTasks),
 			LastHeartbeatAt: time.Unix(w.LastHeartbeatAt, 0).Format(time.RFC3339),
 			HealthStatus:    healthStatus,
+			VersionDrift:    workerVersionDrift(w.Version, config.Version),
+		}
+		if w.Version != "" {
+			worker.Version = &w.Version
+		}
+		if connection, ok := workerConnections[w.Connection]; ok {
+			worker.Connection = &connection
+			worker.PlaintextReason = plaintextReason(w.PlaintextReason)
+		}
+		if w.CertificateId != "" {
+			worker.CertificateId = &w.CertificateId
+			worker.InviteId = &w.InviteId
+		}
+		if w.Removing {
+			worker.Removing = &w.Removing
+		}
+		if w.DefaultProjectOnly {
+			worker.DefaultProjectOnly = &w.DefaultProjectOnly
+		}
+		if environment, ok := hostEnvironments[w.Environment]; ok {
+			worker.Environment = &environment
 		}
 		workers = append(workers, worker)
 	}
@@ -99,4 +129,35 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask) []api.RunningTask
 		}
 	}
 	return result
+}
+
+// plaintextReason returns reason as the API reports it, or nil when it is
+// empty or unknown.
+func plaintextReason(reason string) *api.PlaintextReason {
+	r := api.PlaintextReason(reason)
+	if !r.Valid() {
+		return nil
+	}
+	return &r
+}
+
+// workerVersionDrift compares the Dagu version a worker reports with the
+// server's.
+func workerVersionDrift(workerVersion, serverVersion string) api.WorkerVersionDrift {
+	worker, err := upgrade.ParseVersion(workerVersion)
+	if err != nil {
+		return api.WorkerVersionDriftUnknown
+	}
+	server, err := upgrade.ParseVersion(serverVersion)
+	if err != nil {
+		return api.WorkerVersionDriftUnknown
+	}
+	switch worker.Compare(server) {
+	case -1:
+		return api.WorkerVersionDriftBehind
+	case 1:
+		return api.WorkerVersionDriftAhead
+	default:
+		return api.WorkerVersionDriftNone
+	}
 }

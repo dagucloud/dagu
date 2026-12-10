@@ -4,6 +4,7 @@
 package fileutil
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -181,4 +182,60 @@ func TestReplaceFileWithRetryReplacesExistingFile(t *testing.T) {
 
 	_, err = os.Stat(source)
 	assert.True(t, os.IsNotExist(err))
+}
+
+func TestWriteFileAtomicNoDirSync(t *testing.T) {
+	t.Parallel()
+
+	t.Run("replaces the file through the given temp creator", func(t *testing.T) {
+		t.Parallel()
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+		require.NoError(t, os.WriteFile(filePath, []byte("old"), 0600))
+
+		calls := 0
+		err := WriteFileAtomicNoDirSync(filePath, []byte("new"), 0600, func(dir, pattern string) (*os.File, error) {
+			calls++
+			return os.CreateTemp(dir, pattern)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 1, calls)
+
+		data, err := ReadFile(filePath)
+		require.NoError(t, err)
+		assert.Equal(t, []byte("new"), data)
+
+		entries, err := os.ReadDir(filepath.Dir(filePath))
+		require.NoError(t, err)
+		assert.Len(t, entries, 1)
+	})
+
+	t.Run("create error keeps the cause", func(t *testing.T) {
+		t.Parallel()
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+
+		err := WriteFileAtomicNoDirSync(filePath, []byte("x"), 0600, func(string, string) (*os.File, error) {
+			return nil, os.ErrNotExist
+		})
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.NoFileExists(t, filePath)
+	})
+
+	t.Run("retries a transient create error on Windows", func(t *testing.T) {
+		t.Parallel()
+		if runtime.GOOS != "windows" {
+			t.Skip("transient file errors only exist on Windows")
+		}
+		filePath := filepath.Join(t.TempDir(), "state.bin")
+
+		calls := 0
+		err := WriteFileAtomicNoDirSync(filePath, []byte("x"), 0600, func(dir, pattern string) (*os.File, error) {
+			calls++
+			if calls == 1 {
+				return nil, &os.PathError{Op: "open", Path: dir, Err: errors.New("Access is denied.")}
+			}
+			return os.CreateTemp(dir, pattern)
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 2, calls)
+	})
 }

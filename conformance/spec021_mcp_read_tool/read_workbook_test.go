@@ -16,6 +16,7 @@ import (
 )
 
 func TestReadWorkbookTarget(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 

@@ -70,7 +70,7 @@ const (
 	keepAliveTargetPath = "/__dagu_runner/keepalive"
 
 	// Marks a cancelable exec so the daemon can signal it from inside the container.
-	execCancelTokenEnv = "DAGU_EXEC_TOKEN"
+	execCancelTokenEnv = "DAGU_EXEC_TOKEN" //nolint:gosec // This is an environment variable name, not a credential.
 
 	// Log scanning buffer sizes
 	logScanInitialBuf = 64 * 1024

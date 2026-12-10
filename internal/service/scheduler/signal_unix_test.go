@@ -32,6 +32,8 @@ func (e shutdownSignalCause) As(target any) bool {
 }
 
 func TestWaitForTickCancellation(t *testing.T) {
+	t.Parallel()
+
 	for _, signalReceived := range []bool{false, true} {
 		name := "LockLoss"
 		if signalReceived {

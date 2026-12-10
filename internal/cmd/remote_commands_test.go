@@ -4,15 +4,18 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -295,7 +298,8 @@ func TestRemoteStartSendsSteps(t *testing.T) {
 	initFlags(command, startFlags...)
 	require.NoError(t, command.Flags().Set("only", "load"))
 	require.NoError(t, command.Flags().Set("outputs-from", "source"))
-	require.NoError(t, command.Flags().Set("output", "extract.rows=3"))
+	require.NoError(t, command.Flags().Set("output-from", "extract=run-9"))
+	require.NoError(t, command.Flags().Set("output", "transform.rows=3"))
 	ctx := &Context{
 		Context: context.Background(),
 		Command: command,
@@ -309,8 +313,252 @@ func TestRemoteStartSendsSteps(t *testing.T) {
 	assert.Equal(t, []string{"load"}, *body.Steps)
 	require.NotNil(t, body.OutputsFromRunId)
 	assert.Equal(t, "source", *body.OutputsFromRunId)
+	require.NotNil(t, body.OutputsFromRuns)
+	assert.Equal(t, map[string]string{"extract": "run-9"}, *body.OutputsFromRuns)
 	require.NotNil(t, body.Outputs)
-	assert.Equal(t, map[string]map[string]string{"extract": {"rows": "3"}}, *body.Outputs)
+	assert.Equal(t, map[string]map[string]string{"transform": {"rows": "3"}}, *body.Outputs)
+}
+
+// A start refused for a changed carried step says how to reuse it anyway;
+// with --allow-changed it is sent again with that step allowed.
+func TestRemoteStartRefusedChangedStep(t *testing.T) {
+	t.Parallel()
+
+	const refusal = `{"code":"bad_request","message":"step extract cannot be reused from run source: the step changed since that run",` +
+		`"details":{"refusedSteps":[{"step":"extract","runId":"source","status":"changed","changes":["step"],` +
+		`"message":"step extract cannot be reused from run source: the step changed since that run"}]}}`
+	for _, tc := range []struct {
+		name         string
+		allowChanged bool
+		wantErr      string
+		wantAllowed  [][]string
+	}{
+		{name: "WithoutConsent", wantErr: "the step changed since that run; pass --allow-changed to reuse the changed steps anyway", wantAllowed: [][]string{nil}},
+		{name: "WithConsent", allowChanged: true, wantAllowed: [][]string{nil, {"extract"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var allowed [][]string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodGet {
+					_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
+					return
+				}
+				var body api.ExecuteDAGJSONBody
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				if body.AllowChangedSteps == nil {
+					allowed = append(allowed, nil)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(refusal))
+					return
+				}
+				allowed = append(allowed, *body.AllowChangedSteps)
+				_, _ = w.Write([]byte(`{"dagRunId":"run-1"}`))
+			}))
+			defer server.Close()
+
+			command := &cobra.Command{Use: "start"}
+			initFlags(command, startFlags...)
+			require.NoError(t, command.Flags().Set("only", "load"))
+			require.NoError(t, command.Flags().Set("outputs-from", "source"))
+			if tc.allowChanged {
+				require.NoError(t, command.Flags().Set("allow-changed", "true"))
+			}
+			var stderr strings.Builder
+			command.SetErr(&stderr)
+			ctx := &Context{
+				Context: context.Background(),
+				Command: command,
+				Remote:  &remoteClient{baseURL: server.URL, client: server.Client()},
+			}
+
+			err := remoteRunStart(ctx, []string{"etl"})
+			assert.Equal(t, tc.wantAllowed, allowed)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "reusing step extract from run source although the step changed since that run\n", stderr.String())
+		})
+	}
+}
+
+// A remote start prints no summary, so it rejects the flag that expands one.
+func TestRemoteStartRejectsRecursiveOutput(t *testing.T) {
+	t.Parallel()
+
+	command := &cobra.Command{Use: "start"}
+	initFlags(command, startFlags...)
+	require.NoError(t, command.Flags().Set("recursive-output", "true"))
+	ctx := &Context{Context: context.Background(), Command: command, Remote: &remoteClient{}}
+
+	err := remoteRunStart(ctx, []string{"etl"})
+	require.ErrorContains(t, err, "--recursive-output is only supported in the local context")
+}
+
+// Once the budget has passed since the first lookup, later sub-runs are not
+// looked up at all.
+func TestSubRunLookupBudget(t *testing.T) {
+	t.Parallel()
+
+	lookups := 0
+	resolve := withSubRunLookupBudget(20*time.Millisecond, func(ir.SubDAGRun) (*ir.DAGRunStatus, error) {
+		lookups++
+		return &ir.DAGRunStatus{}, nil
+	})
+
+	_, err := resolve(ir.SubDAGRun{})
+	require.NoError(t, err)
+	time.Sleep(40 * time.Millisecond)
+	_, err = resolve(ir.SubDAGRun{})
+	require.ErrorIs(t, err, errSubRunLookupBudgetSpent)
+	require.Equal(t, 1, lookups)
+}
+
+// The server resolves the slot, so the CLI sends --scheduled-at as given and
+// prints the warnings the server returns.
+func TestRemoteStartSendsScheduledAt(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan api.ExecuteDAGJSONBody, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
+			return
+		}
+		var body api.ExecuteDAGJSONBody
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		bodies <- body
+		_, _ = w.Write([]byte(`{"dagRunId":"run-1","warnings":["off schedule"]}`))
+	}))
+	defer server.Close()
+
+	command := &cobra.Command{Use: "start"}
+	initFlags(command, startFlags...)
+	require.NoError(t, command.Flags().Set("scheduled-at", "2026-11-09"))
+	var stderr bytes.Buffer
+	command.SetErr(&stderr)
+	ctx := &Context{
+		Context: context.Background(),
+		Command: command,
+		Remote:  &remoteClient{baseURL: server.URL, client: server.Client()},
+	}
+
+	require.NoError(t, remoteRunStart(ctx, []string{"etl"}))
+
+	body := <-bodies
+	require.NotNil(t, body.ScheduleTime)
+	assert.Equal(t, "2026-11-09", *body.ScheduleTime)
+	assert.Equal(t, "Warning: off schedule\n", stderr.String())
+}
+
+// A remote rerun goes through reschedule, which carries the slot the flag
+// names for the server to resolve.
+func TestRemoteRerunSendsScheduledAt(t *testing.T) {
+	t.Parallel()
+
+	bodies := make(chan api.RescheduleDAGRunJSONBody, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/reschedule") {
+			var body api.RescheduleDAGRunJSONBody
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			bodies <- body
+			_, _ = w.Write([]byte(`{"dagRunId":"run-2","queued":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
+	}))
+	defer server.Close()
+
+	command := &cobra.Command{Use: "start"}
+	initFlags(command, startFlags...)
+	require.NoError(t, command.Flags().Set("from-run-id", "run-1"))
+	require.NoError(t, command.Flags().Set("scheduled-at", "latest"))
+	ctx := &Context{
+		Context: context.Background(),
+		Command: command,
+		Remote:  &remoteClient{baseURL: server.URL, client: server.Client()},
+	}
+
+	require.NoError(t, remoteRunStart(ctx, []string{"etl"}))
+
+	body := <-bodies
+	require.NotNil(t, body.ScheduleTime)
+	assert.Equal(t, "latest", *body.ScheduleTime)
+}
+
+// A remote restart checks the replacement with a dry run before it stops the
+// run, then reruns for the slot the server resolved.
+func TestRemoteRestartSendsScheduledAt(t *testing.T) {
+	t.Parallel()
+
+	var events []string
+	var mu sync.Mutex
+	record := func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, event)
+	}
+	newServer := func(t *testing.T, rejectSlot bool) *httptest.Server {
+		var stopped atomic.Bool
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/stop"):
+				stopped.Store(true)
+				record("stop")
+			case strings.HasSuffix(r.URL.Path, "/reschedule"):
+				var body api.RescheduleDAGRunJSONBody
+				require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				if body.DryRun != nil && *body.DryRun {
+					record("dry-run " + *body.ScheduleTime)
+					if rejectSlot {
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = w.Write([]byte(`{"code":"bad_request","message":"invalid scheduleTime"}`))
+						return
+					}
+					_, _ = w.Write([]byte(`{"dagRunId":"run-2","queued":false,"scheduleTime":"2026-11-09T02:00:00+09:00"}`))
+					return
+				}
+				record("reschedule " + *body.ScheduleTime)
+				_, _ = w.Write([]byte(`{"dagRunId":"run-2","queued":true}`))
+			case strings.Contains(r.URL.Path, "/dag-runs/"):
+				status := ir.Running
+				if stopped.Load() {
+					status = ir.Aborted
+				}
+				_, _ = fmt.Fprintf(w, `{"dagRunId":"run-1","status":%d}`, status)
+			default:
+				_, _ = w.Write([]byte(`{"dag":{"name":"etl"}}`))
+			}
+		}))
+	}
+	restart := func(server *httptest.Server) error {
+		command := &cobra.Command{Use: "restart"}
+		initFlags(command, restartFlags...)
+		require.NoError(t, command.Flags().Set("scheduled-at", "latest"))
+		ctx := &Context{
+			Context: context.Background(),
+			Command: command,
+			Remote:  &remoteClient{baseURL: server.URL, client: server.Client()},
+		}
+		return remoteRunRestart(ctx, []string{"etl"})
+	}
+
+	server := newServer(t, false)
+	defer server.Close()
+	require.NoError(t, restart(server))
+	assert.Equal(t, []string{"dry-run latest", "stop", "reschedule 2026-11-08T17:00:00Z"}, events)
+
+	events = nil
+	rejecting := newServer(t, true)
+	defer rejecting.Close()
+	require.Error(t, restart(rejecting))
+	assert.Equal(t, []string{"dry-run latest"}, events, "a rejected slot leaves the run going")
 }
 
 // These cases replace process stdin and must remain sequential.
@@ -392,6 +640,12 @@ func TestRemoteRunParams(t *testing.T) {
 			args:      []string{"--params-stdin", "--from-run-id=source", "etl"},
 			stdin:     "P1=stdin",
 			wantErr:   "parameters cannot be provided when using --from-run-id",
+			startOnly: true,
+		},
+		{
+			name:      "FromRunIDRejectsNode",
+			args:      []string{"--node=web01", "--from-run-id=source", "etl"},
+			wantErr:   "--node cannot be combined with --from-run-id",
 			startOnly: true,
 		},
 		{

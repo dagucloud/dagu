@@ -17,6 +17,9 @@ service CoordinatorService {
   rpc Dispatch (DispatchRequest) returns (DispatchResponse);
   // GetWorkers returns the list of connected workers and their pollers.
   rpc GetWorkers (GetWorkersRequest) returns (GetWorkersResponse);
+  // GetH2CCallers lists the hosts, other than workers, that called the
+  // coordinator over h2c in the last 10 minutes.
+  rpc GetH2CCallers (GetH2CCallersRequest) returns (GetH2CCallersResponse);
   // Heartbeat is called by workers to report their status.
   rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse);
   // AckTaskClaim is called by workers after accepting a claimed task.
@@ -81,6 +84,53 @@ service CoordinatorService {
 
   // ResolveRuntimeProfile resolves inherited and selected runtime profile layers.
   rpc ResolveRuntimeProfile (ResolveRuntimeProfileRequest) returns (ResolveRuntimeProfileResponse);
+
+  // ResolveNodes answers the nodes a run on a worker targets, the nodes they
+  // connect through, and the host keys trusted for them. Credentials appear
+  // as secret refs, never as values.
+  rpc ResolveNodes (ResolveNodesRequest) returns (ResolveNodesResponse);
+
+  // ResolveConnectionToken answers the access token of a connection that a
+  // run on a worker declares, with the connection's binding, or with
+  // check_only the binding alone. Used by workers that cannot read the
+  // coordinator's connection store.
+  rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
+
+  // RelayModelRequest carries one HTTP request that a step on a worker
+  // sends to a model connection, and its answer (Spec 094). The coordinator
+  // adds the connection's key. No message carries a key.
+  rpc RelayModelRequest (stream RelayClientMessage) returns (stream RelayServerMessage);
+
+  // GetJoinReadiness reports, from the coordinator's own host, whether a
+  // worker on another host can join it. It takes the peer token.
+  rpc GetJoinReadiness (GetJoinReadinessRequest) returns (GetJoinReadinessResponse);
+
+  // CreateInvite creates an invite that lets workers enroll for a worker
+  // certificate. Only its response contains the invite. It takes the peer
+  // token.
+  rpc CreateInvite (CreateInviteRequest) returns (CreateInviteResponse);
+
+  // ListInvites lists the invites without their secrets. It takes the peer
+  // token.
+  rpc ListInvites (ListInvitesRequest) returns (ListInvitesResponse);
+
+  // DeleteInvite deletes an invite, so it enrolls no further worker. It
+  // takes the peer token.
+  rpc DeleteInvite (DeleteInviteRequest) returns (DeleteInviteResponse);
+
+  // Enroll issues a worker certificate for the key of a certificate signing
+  // request, admitted by an invite. It needs built-in TLS and no peer token.
+  rpc Enroll (EnrollRequest) returns (EnrollResponse);
+
+  // RenewCertificate issues the calling worker certificate again, with the
+  // same certificate ID, invite, and key and a later expiry. It takes the
+  // worker certificate and no peer token, and refuses one in removal.
+  rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse);
+
+  // RemoveWorker revokes the certificates of a worker that joined with an
+  // invite: at once when the worker is not connected, and once the runs it
+  // holds end when it is. It takes the peer token.
+  rpc RemoveWorker (RemoveWorkerRequest) returns (RemoveWorkerResponse);
 }
 
 // Request message for polling a task.
@@ -88,11 +138,27 @@ message PollRequest {
   string worker_id = 1;
   string poller_id = 2; // Unique ID for this poll request
   map<string, string> labels = 3; // Worker labels for task matching
+  // The worker asks for connection tokens through ResolveConnectionToken,
+  // so it may run a DAG that declares connections. A coordinator that reads
+  // connection_consumers uses this only for a worker that sends none.
+  bool connection_tokens = 4;
+  // Connection consumers the worker runs, such as "mcp.call",
+  // "http.request", and "secret". The worker claims only a task whose
+  // connection_consumers it all runs.
+  repeated string connection_consumers = 5;
+  // The worker has projects on and runs the tasks of every project. A
+  // worker that sends none claims only tasks of the default project's own
+  // DAGs.
+  bool projects = 6;
 }
 
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
+  // The coordinator has projects on and serves the tasks of every project.
+  // A worker with projects on takes no task from a coordinator that sends
+  // none.
+  bool projects = 2;
 }
 
 // Request message for dispatching a task.
@@ -172,6 +238,52 @@ message Task {
   // Resolved "KEY=value" pairs the parent opted to share with the child run via
   // the step's pass_env field.
   repeated string passed_envs = 41;
+  // How the DAG run was initiated. Workers record this on a started run.
+  string trigger_type = 42;
+  // Window the slot at schedule_time owns: RFC 3339 bounds and the zone of
+  // the slot's schedule. Empty when unknown.
+  string interval_start = 43;
+  string next_scheduled_at = 44;
+  string schedule_timezone = 45;
+  // The run's dates as JSON, resolved when the run was created. Empty when
+  // the run resolves them as it starts.
+  string dates_json = 46;
+  // Node names the run is narrowed to (RFC 013). Empty when not narrowed.
+  repeated string target_nodes = 47;
+  // Node the run is bound to (RFC 013): a worker node, whose run is
+  // dispatched to that worker by target_worker_id.
+  string bound_node = 48;
+  // Command step with nodes of the definition that the run runs alone, bound
+  // to bound_node. Empty for a run of the whole definition.
+  string node_step = 49;
+  // Set by the coordinator when the definition declares connections, so
+  // only a worker that sets PollRequest.connection_tokens claims the task.
+  bool needs_connection_tokens = 50;
+  // Connection consumers the definition uses, set by the coordinator, so
+  // only a worker that runs each of them claims the task.
+  repeated string connection_consumers = 51;
+  // Project whose run this is. Unset for the default project's own DAGs.
+  ProjectScope project = 52;
+  // Skills that the steps of the definition list, as JSON: the snapshot the
+  // run received when it was admitted. Empty when no step lists a skill.
+  string skills_json = 53;
+}
+
+// ProjectScope addresses the runs of one project: those of its own DAGs, or
+// those of the library DAGs that run in it. A call that carries none
+// addresses the runs of the default project's own DAGs.
+message ProjectScope {
+  string project_id = 1; // Empty for the default project
+  bool library = 2;      // The runs of the library DAGs that run in the project
+}
+
+// CallerAttempt names the distributed attempt a worker's call acts for. A
+// call for another project than the default one must name it, and the
+// worker must hold the attempt's lease in that project.
+message CallerAttempt {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
 }
 
 enum Operation {
@@ -210,6 +322,46 @@ message WorkerInfo {
   repeated RunningTask running_tasks = 7;
   int64 last_heartbeat_at = 8; // Unix timestamp of last heartbeat
   WorkerHealthStatus health_status = 9; // Health status based on heartbeat recency
+  string version = 10; // Dagu version the worker runs; empty when it reports none
+  // How the worker's last heartbeat reached the coordinator.
+  WorkerConnection connection = 11;
+  // Why a plaintext worker uses h2c: peer.insecure, no TLS source, tls
+  // failed on the network path, or older version. Empty otherwise.
+  string plaintext_reason = 12;
+  // Where the worker runs, from its heartbeat; unset when it reports none.
+  HostEnvironment environment = 13;
+  // The worker certificate the worker's last heartbeat arrived with, and
+  // the invite it names. Empty for a worker on the peer token.
+  string certificate_id = 14;
+  string invite_id = 15;
+  // True while the worker's certificate is removing.
+  bool removing = 16;
+  // True when the coordinator has projects on and the worker's last
+  // heartbeat did not say it has, so it gets only tasks of the default
+  // project's own DAGs.
+  bool default_project_only = 17;
+}
+
+// How a worker's heartbeat reaches the coordinator.
+enum WorkerConnection {
+  WORKER_CONNECTION_UNSPECIFIED = 0;  // Not recorded, as by an older coordinator
+  WORKER_CONNECTION_CERTIFICATE = 1;  // TLS with a worker certificate
+  WORKER_CONNECTION_TLS = 2;          // TLS without a worker certificate
+  WORKER_CONNECTION_PLAINTEXT = 3;    // h2c
+}
+
+message GetH2CCallersRequest {
+}
+
+message GetH2CCallersResponse {
+  repeated H2CCaller callers = 1;
+}
+
+// A host that called the coordinator over h2c, with one reason.
+message H2CCaller {
+  string host = 1;          // Remote host, without the port
+  string reason = 2;        // As WorkerInfo.plaintext_reason
+  int64 last_call_at = 3;   // Unix timestamp in seconds of its last call
 }
 
 // Request message for heartbeat.
@@ -217,6 +369,44 @@ message HeartbeatRequest {
   string worker_id = 1;
   map<string, string> labels = 2;
   WorkerStats stats = 3;
+  string host = 4;            // Name of the machine the worker runs on
+  MachineSample machine = 5;  // Unset until the worker samples its machine
+  string version = 6;         // Dagu version the worker runs
+  bool connection_tokens = 7; // As PollRequest.connection_tokens
+  HostEnvironment environment = 8;  // Where the worker runs; unset by an older worker
+  repeated string connection_consumers = 9; // As PollRequest.connection_consumers
+  bool projects = 10; // As PollRequest.projects
+}
+
+// A reading of the resources of the machine a worker runs on, or of its
+// container when the container has limits. An unset part failed to read.
+message MachineSample {
+  int32 cpus = 1;        // Logical CPUs of the machine
+  double cpu_limit = 2;  // CPUs the container may use; 0 without a limit
+  // CPU use from 0 to 100 of cpu_limit when set, averaged over the last
+  // minute, and the highest sample in that minute.
+  optional double cpu_percent = 3;
+  optional double cpu_peak_percent = 4;
+  MachineUsage memory = 5;
+  MachineUsage disk = 6;      // Disk holding the data directory
+  MachineUsage log_disk = 7;  // Disk holding the log directory, when another
+  MachineLoad load = 8;
+}
+
+// How much of a memory or a disk is in use.
+message MachineUsage {
+  double used_percent = 1;
+  uint64 used_bytes = 2;
+  uint64 total_bytes = 3;
+  bool limited = 4;  // Memory counted against a container's limit
+  optional double inodes_used_percent = 5;
+}
+
+// System load averaged over 1, 5, and 15 minutes.
+message MachineLoad {
+  double load1 = 1;
+  double load5 = 2;
+  double load15 = 3;
 }
 
 // Response message for heartbeat.
@@ -224,6 +414,7 @@ message HeartbeatResponse {
   // List of DAG runs that should be cancelled by the worker.
   // Workers check this on each heartbeat and cancel matching running tasks.
   repeated CancelledRun cancelled_runs = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 message AckTaskClaimRequest {
@@ -251,6 +442,7 @@ message ClaimAgentSessionCleanupResponse {
   string owner_coordinator_id = 7;
   string owner_coordinator_host = 8;
   int32 owner_coordinator_port = 9;
+  ProjectScope project = 10; // Project whose removed run the cleanup follows
 }
 
 message CompleteAgentSessionCleanupRequest {
@@ -258,6 +450,7 @@ message CompleteAgentSessionCleanupRequest {
   string job_id = 2;
   string claim_token = 3;
   string error = 4;
+  ProjectScope project = 5; // The project the claim named
 }
 
 message CompleteAgentSessionCleanupResponse {
@@ -296,6 +489,7 @@ message RunningTask {
   string parent_dag_run_name = 6;
   string parent_dag_run_id = 7;
   string attempt_key = 8;       // Globally unique attempt identifier
+  ProjectScope project = 9;     // Unset for the default project's own DAGs
 }
 
 // Request message for reporting DAG run status.
@@ -305,6 +499,7 @@ message ReportStatusRequest {
   string owner_coordinator_id = 3;
   string source_file = 4;
   string labels = 5;
+  ProjectScope project = 6;
 }
 
 // Response message for reporting DAG run status.
@@ -341,6 +536,7 @@ message LogChunk {
   string attempt_key = 13;
   // When present, data is written at this absolute byte position; otherwise it is appended.
   optional uint64 byte_offset = 14;
+  ProjectScope project = 15;
 }
 
 // Type of log stream.
@@ -378,6 +574,7 @@ message ArtifactChunk {
   string owner_coordinator_id = 11;
   // Durable attempt identity used to fence artifact writes.
   string attempt_key = 12;
+  ProjectScope project = 13;
 }
 
 // Response message for artifact streaming.
@@ -433,6 +630,7 @@ message GetDAGRunStatusRequest {
   // When set, the coordinator looks up the status as a sub-DAG.
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
+  ProjectScope project = 5;
 }
 
 // Response message for getting DAG run status.
@@ -449,6 +647,7 @@ message RequestCancelRequest {
   // Root DAG run info for sub-DAG cancellation
   string root_dag_run_name = 3;
   string root_dag_run_id = 4;
+  ProjectScope project = 5;
 }
 
 // Response message for cancelling a DAG run.
@@ -482,6 +681,8 @@ message StateEntry {
 
 message GetStateRequest {
   StateRef ref = 1;
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message GetStateResponse {
@@ -496,6 +697,8 @@ message PutStateRequest {
   int64 expected_version = 4;
   bool create_only = 5;
   StateUpdateSource updated_by = 6;
+  ProjectScope project = 7;
+  CallerAttempt caller = 8;
 }
 
 message PutStateResponse {
@@ -504,6 +707,8 @@ message PutStateResponse {
 
 message DeleteStateRequest {
   StateRef ref = 1;
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message DeleteStateResponse {
@@ -515,6 +720,8 @@ message ListStateRequest {
   string namespace = 2;
   string key_prefix = 3;
   int32 limit = 4;
+  ProjectScope project = 5;
+  CallerAttempt caller = 6;
 }
 
 message ListStateResponse {
@@ -527,6 +734,8 @@ message ListStateResponse {
 // a new DAG YAML may not yet be present on the worker.
 message GetDAGRequest {
   string name = 1;  // DAG name to look up
+  ProjectScope project = 2;
+  CallerAttempt caller = 3;
 }
 
 message GetDAGResponse {
@@ -544,6 +753,11 @@ message ResolveSecretReferenceRequest {
   string attempt_key = 6; // Active distributed attempt lease key
   string attempt_id = 7;  // Attempt ID created by the coordinator
   string dag_name = 8;    // Current DAG definition; empty keeps legacy root behavior
+  // Node whose connection uses ref, set in place of name. The ref is served
+  // only to an attempt that targets nodes.
+  string node = 9;
+  ProjectScope project = 10;
+  string step_name = 11;  // Step that lists the secret; required for a value in a DAG with step scope
 }
 
 message ResolveSecretReferenceResponse {
@@ -557,6 +771,7 @@ message ResolveRuntimeProfileRequest {
   string profile_name = 4;
   string workspace = 5;
   string dag_name = 6;
+  ProjectScope project = 7;
 }
 
 message RuntimeProfileEntry {
@@ -573,4 +788,345 @@ message RuntimeProfileLayer {
 message ResolveRuntimeProfileResponse {
   RuntimeProfileLayer defaults = 1;
   RuntimeProfileLayer selected = 2;
+}
+
+// ResolveConnectionTokenRequest names a connection that the DAG of an
+// attempt the worker holds declares.
+message ResolveConnectionTokenRequest {
+  string worker_id = 1;   // Worker currently owning the dispatched attempt
+  string attempt_key = 2; // Active distributed attempt lease key
+  string attempt_id = 3;  // Attempt ID created by the coordinator
+  string dag_name = 4;    // Current DAG definition; empty selects the attempt's DAG
+  string connection = 5;  // Connection name, resolved in the DAG's workspace
+  // When true, run the admission checks and answer the binding without a
+  // token.
+  bool check_only = 6;
+  string resource = 7;         // Resource the token is for; empty selects the only one
+  int64 min_ttl_seconds = 8;   // Least lifetime the token keeps
+  // Token that the resource rejected. The coordinator refreshes only while
+  // it is still the stored token.
+  string rejected_token = 9;
+  // Task.claim_token of the attempt, which only the worker the attempt was
+  // dispatched to received. A worker on the peer token must send it.
+  string claim_token = 10;
+}
+
+message ResolveConnectionTokenResponse {
+  string access_token = 1;       // Empty for check_only
+  int64 expires_in_seconds = 2;  // Lifetime left; 0 when the token reports no expiry
+  ConnectionBinding binding = 3;
+}
+
+// ConnectionBinding is what a worker needs to use a connection's token: the
+// hosts that may receive it, the services it serves, and whether a step may
+// receive it in its environment.
+message ConnectionBinding {
+  string provider = 1;
+  repeated ConnectionService services = 2;
+  repeated string bound_hosts = 3; // Every host that may receive the token
+  string resource = 4;             // Canonical server URL of an MCP connection
+  bool allow_token_export = 5;     // A connection secret may export the token
+  string account = 6;              // Account the connection acts as; empty before its first connect and in a check-only answer
+  repeated string model_protocols = 7; // Protocols a model connection serves; empty for other providers
+}
+
+message RelayClientMessage {
+  oneof kind {
+    RelayOpen open = 1;     // The first message
+    RelayBody body = 2;     // Chunks of the request body
+    RelayCancel cancel = 3; // The client went away
+  }
+}
+
+message RelayOpen {
+  string worker_id = 1;
+  string attempt_key = 2;    // The attempt whose lease the coordinator checks
+  string attempt_id = 3;
+  string claim_token = 4;    // Empty when the worker certificate proves the dispatch
+  string dag_name = 5;       // The attempt's DAG or a child DAG of it
+  string step_name = 6;
+  string connection = 7;     // The name of the model connection
+  string protocol = 8;       // The protocol that the step chose
+  string method = 9;
+  string path = 10;
+  string query = 11;
+  repeated RelayHeader headers = 12;
+  int64 content_length = 13; // -1 when unknown
+}
+
+message RelayHeader {
+  string name = 1;
+  string value = 2;
+}
+
+message RelayBody {
+  bytes data = 1; // At most 65536 bytes
+  bool end = 2;   // The last chunk of the request body. The coordinator never sets it
+}
+
+message RelayCancel {
+}
+
+message RelayServerMessage {
+  oneof kind {
+    RelayAccepted accepted = 1; // The checks passed. It holds the limits
+    RelayResponseHead head = 2;
+    RelayBody body = 3;
+    RelayError error = 4;       // A refusal, or a failed call
+    RelayEnd end = 5;           // The last message of a whole answer
+  }
+}
+
+message RelayAccepted {
+  int64 max_request_bytes = 1;
+  int64 max_response_bytes = 2;
+  int32 idle_timeout_sec = 3;
+}
+
+message RelayResponseHead {
+  int32 status = 1;
+  repeated RelayHeader headers = 2;
+}
+
+message RelayError {
+  string reason = 1;  // A reason of Spec 094, "Failure Reasons"
+  string message = 2; // No key, no header value
+}
+
+message RelayEnd {
+  // The reason that the provider's answer gives the attempt, such as
+  // key_rejected; empty when it gives none.
+  string reason = 1;
+}
+
+message ConnectionService {
+  string name = 1;
+  string access = 2; // "read" or "write"
+}
+
+// ResolveNodesRequest names the nodes a run on a worker targets, by a
+// selector or by exact names, never both.
+message ResolveNodesRequest {
+  string worker_id = 1;   // Worker currently owning the dispatched attempt
+  string attempt_key = 2; // Active distributed attempt lease key
+  string attempt_id = 3;  // Attempt ID created by the coordinator
+  string dag_name = 4;    // Current DAG definition; empty selects the attempt's DAG
+  string selector = 5;    // Label selector, such as "role=web,!canary"
+  repeated string names = 6; // Exact node names, compared without case
+  ProjectScope project = 7;
+}
+
+message ResolveNodesResponse {
+  // Nodes the selector matches or the names name, in name order. A name
+  // that names no node is left out.
+  repeated ResolvedNode nodes = 1;
+  // Each node that a node above connects through, once, in name order.
+  repeated ResolvedNode bastions = 2;
+  // Host keys trusted for the nodes and bastions above.
+  repeated TrustedHostKey trusted_host_keys = 3;
+}
+
+// How Dagu reaches a node.
+enum NodeKind {
+  NODE_KIND_UNSPECIFIED = 0;
+  NODE_KIND_SSH = 1; // A host of an inventory
+  NODE_KIND_WORKER = 2; // A worker that sets worker.id; it has a name, host, and labels only
+}
+
+// A node with its inventory's defaults applied, or a worker node, which sets
+// name, kind, host, and labels only. A credential is a key path or a secret
+// ref, never a secret value.
+message ResolvedNode {
+  string name = 1;
+  NodeKind kind = 2;
+  string inventory_id = 3;
+  string inventory_name = 4;
+  string host = 5;
+  int32 port = 6;
+  string user = 7;
+  string key_path = 8;
+  string key_secret = 9;
+  string password_secret = 10;
+  string passphrase_secret = 11;
+  string bastion = 12;           // Node of the same inventory to connect through
+  string host_key = 13;          // Pinned public key in authorized_keys form
+  bool strict_host_key = 14;
+  string shell = 15;
+  int64 timeout_nanos = 16;      // Connect timeout in nanoseconds
+  repeated string labels = 17;   // "key" or "key=value"
+  string description = 18;
+  bool disabled = 19;
+}
+
+// A host key a user trusted for a node.
+message TrustedHostKey {
+  string node = 1;
+  string key = 2;         // Public key in authorized_keys form
+  string fingerprint = 3; // SHA256 fingerprint
+}
+
+message GetJoinReadinessRequest {
+}
+
+// The join readiness of one coordinator, as Spec 108 defines it.
+message GetJoinReadinessResponse {
+  string listen_host = 1;  // coordinator.host
+  int32 port = 2;          // coordinator.port
+  // The config file the coordinator read, or the default path it would read.
+  string config_file = 3;
+  // True when coordinator.host is localhost, an address in 127.0.0.0/8, or [::1].
+  bool loopback_only = 4;
+  ConfigSource host_source = 5;  // Where coordinator.host came from
+  string advertise = 6;          // coordinator.advertise when set explicitly
+  HostEnvironment environment = 7;
+  // Addresses a worker on another host may dial, when environment is
+  // HOST_ENVIRONMENT_HOST: the interface addresses other than loopback and
+  // link-local ones for a listener on all interfaces, or listen_host when it
+  // is another IP address that is not loopback. Empty otherwise.
+  repeated string addresses = 8;
+  bool builtin_tls = 9;  // True only when the coordinator has a usable peer CA
+  bool ready = 10;       // True when loopback_only is false and builtin_tls is true
+  // Why builtin_tls is false; unspecified when it is true.
+  BuiltinTLSReason builtin_tls_reason = 11;
+}
+
+// Why a coordinator has no built-in TLS.
+enum BuiltinTLSReason {
+  BUILTIN_TLS_REASON_UNSPECIFIED = 0;
+  BUILTIN_TLS_REASON_OWN_CERTIFICATES = 1;  // peer.cert_file and peer.key_file are set
+  BUILTIN_TLS_REASON_CA_UNAVAILABLE = 2;    // The generated CA could not be created or read
+}
+
+// Where a configuration value came from.
+message ConfigSource {
+  ConfigSourceKind kind = 1;
+  // The config file path, the environment variable, or the flag, such as
+  // "--coordinator.host". Empty for a default.
+  string name = 2;
+}
+
+enum ConfigSourceKind {
+  CONFIG_SOURCE_KIND_UNSPECIFIED = 0;
+  CONFIG_SOURCE_KIND_DEFAULT = 1;
+  CONFIG_SOURCE_KIND_FILE = 2;
+  CONFIG_SOURCE_KIND_ENV = 3;
+  CONFIG_SOURCE_KIND_FLAG = 4;
+}
+
+// Where a Dagu process runs.
+enum HostEnvironment {
+  HOST_ENVIRONMENT_UNSPECIFIED = 0;
+  HOST_ENVIRONMENT_HOST = 1;        // Neither of the below
+  HOST_ENVIRONMENT_CONTAINER = 2;   // /.dockerenv or /run/.containerenv exists
+  HOST_ENVIRONMENT_KUBERNETES = 3;  // KUBERNETES_SERVICE_HOST is set
+}
+
+message CreateInviteRequest {
+  bool reusable = 1;  // True for an invite that enrolls any number of workers
+  // Seconds until the invite ends, or 0 for the default: 24 hours for a
+  // single-use invite, none for a reusable one.
+  int64 expires_in_seconds = 2;
+  string address = 3;     // The host:port the invite is made for, or empty
+  string created_by = 4;  // The user who asked for it, or empty for the peer token
+}
+
+message CreateInviteResponse {
+  string invite = 1;  // dagu1.<pin>.<secret>
+  InviteRecord record = 2;
+}
+
+message ListInvitesRequest {
+}
+
+message ListInvitesResponse {
+  repeated InviteRecord invites = 1;  // Oldest first
+}
+
+message DeleteInviteRequest {
+  string id = 1;
+}
+
+message DeleteInviteResponse {
+}
+
+// An invite's record. It never holds the invite or its secret.
+message InviteRecord {
+  string id = 1;
+  InviteKind kind = 2;
+  int64 expires_at = 3;  // Unix timestamp in seconds, or 0 for none
+  string address = 4;    // The host:port the invite was made for, or empty
+  string created_by = 5; // The user, or "peer token"
+  int64 created_at = 6;  // Unix timestamp in seconds
+  int32 use_count = 7;   // The number of enrollments it admitted
+  int64 last_used_at = 8; // Unix timestamp in seconds, or 0 before the first use
+}
+
+enum InviteKind {
+  INVITE_KIND_UNSPECIFIED = 0;
+  INVITE_KIND_SINGLE_USE = 1;  // Enrolls one worker
+  INVITE_KIND_REUSABLE = 2;    // Enrolls any number of workers
+}
+
+message EnrollRequest {
+  string invite = 1;  // dagu1.<pin>.<secret>
+  bytes csr = 2;      // DER certificate signing request for the worker's key
+  string worker_id = 3;
+  string host = 4;    // The worker's host name
+  // True when the worker keeps its certificate across restarts. A
+  // single-use invite enrolls only such a worker.
+  bool keeps_certificate = 5;
+}
+
+message EnrollResponse {
+  bytes certificate = 1;     // DER worker certificate
+  bytes ca_certificate = 2;  // DER peer CA certificate
+}
+
+// The calling worker certificate identifies what is renewed.
+message RenewCertificateRequest {
+}
+
+message RenewCertificateResponse {
+  bytes certificate = 1;  // DER worker certificate
+}
+
+message RemoveWorkerRequest {
+  string worker_id = 1;
+  RemoveWorkerRuns runs = 2;
+  // The certificate the worker was listed with. When set, only that
+  // certificate is removed. A removal of a revoked one answers REMOVED;
+  // one the worker neither connects with nor holds fails with
+  // FailedPrecondition. When empty, every certificate of the worker is.
+  string certificate_id = 3;
+}
+
+// What a removal does with the runs the worker holds.
+enum RemoveWorkerRuns {
+  REMOVE_WORKER_RUNS_UNSPECIFIED = 0;  // As REMOVE_WORKER_RUNS_FINISH
+  REMOVE_WORKER_RUNS_FINISH = 1;       // Lets them finish
+  // Tries the cancel request for each of them; the certificate is revoked
+  // 2 minutes later at the latest, also with runs still held.
+  REMOVE_WORKER_RUNS_STOP = 2;
+}
+
+message RemoveWorkerResponse {
+  WorkerRemovalState state = 1;
+  // The certificates the removal removes or revokes: the one the connected
+  // worker holds, or, for a worker that is not connected, each one whose
+  // record names the worker ID, as enrolled or among the IDs its heartbeats
+  // reported, or that the worker's last heartbeat carried. Either way, they
+  // include each certificate that an enrollment of the worker ID recorded
+  // while the removal ran.
+  repeated string certificate_ids = 2;
+  // The worker the removed certificate's record names, for a removal that
+  // names a certificate.
+  string worker_id = 3;
+}
+
+enum WorkerRemovalState {
+  WORKER_REMOVAL_STATE_UNSPECIFIED = 0;
+  // The worker gets no new task, and its certificate is revoked once the
+  // runs it holds end.
+  WORKER_REMOVAL_STATE_REMOVING = 1;
+  WORKER_REMOVAL_STATE_REMOVED = 2;  // The certificate is revoked
 }

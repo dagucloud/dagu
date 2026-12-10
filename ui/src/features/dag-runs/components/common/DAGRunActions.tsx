@@ -17,11 +17,19 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {
+  getRestartAfterStopSec,
+  hasActiveServiceRun,
+  isServiceDAG,
+  restartsByItself,
+  type ServiceRestartFields,
+} from '@/lib/dagSchedule';
 import dayjs from '@/lib/dayjs';
 import ActionButton from '@/components/ui/action-button';
-import { Ban, CircleStop, RefreshCw, X } from 'lucide-react';
+import { Ban, CircleStop, RotateCcw, X } from 'lucide-react';
+import { RETRY_DISABLED_REASON } from '@/features/dags/lib/stepStatusGate';
 import React from 'react';
-import { components, Status } from '../../../../api/v1/schema';
+import { components, NodeStatus, Status } from '../../../../api/v1/schema';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
@@ -34,6 +42,17 @@ import { getDAGRunTerminateActionDetails } from './terminateAction';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+import { nodesToRetry } from '@/lib/nodeRuns';
+import { cn } from '@/lib/utils';
+import { Button } from '@/components/ui/button';
+
+/** Step statuses that a retry of the run resets, so the step runs again. */
+const STEP_STATUSES_RETRIED: readonly NodeStatus[] = [
+  NodeStatus.Failed,
+  NodeStatus.PartialSuccess,
+  NodeStatus.Aborted,
+  NodeStatus.Rejected,
+];
 
 /**
  * Props for the DAGRunActions component
@@ -49,8 +68,11 @@ type Props = {
   label?: boolean;
   /** Function to refresh data after actions */
   refresh?: () => void;
-  /** Display mode: 'compact' for icon-only, 'full' for text+icon buttons */
-  displayMode?: 'compact' | 'full';
+  /**
+   * Display mode: 'compact' for icon-only, 'full' for text+icon buttons,
+   * 'bar' for buttons that show their text on a bar wide enough for it.
+   */
+  displayMode?: 'compact' | 'full' | 'bar';
   /** Whether this is a root level dagRun (controls availability of retry/stop actions) */
   isRootLevel?: boolean;
   /**
@@ -59,6 +81,39 @@ type Props = {
    * can point to the top-level run.
    */
   hideUnavailable?: boolean;
+  /**
+   * Offers 'Stop all running instances' in the Stop confirmation. A checked
+   * submit stops every running instance of this workflow file.
+   */
+  stopAll?: { fileName: string };
+  /**
+   * Marks the Stop and Retry buttons with a data-ww-action attribute, so
+   * that the command palette of the workspace can find them.
+   */
+  markActions?: boolean;
+  /**
+   * Called with the new run ID and its DAG name after 'Reschedule as a new
+   * run' succeeds.
+   */
+  onRescheduled?: (dagRunId: string, dagName: string) => void;
+  /**
+   * Opens the screen that edits the definition of the run and chooses the
+   * steps that run again, for a new run. The Retry dialog links to it.
+   */
+  onEditRetry?: () => void;
+  /**
+   * The restart policy of the workflow and its latest run. A service workflow
+   * with an active latest run has one run at a time: Retry is not shown.
+   * Retry is not shown either while the scheduler restarts the workflow by
+   * itself (`serviceDAG`). With `serviceDAG`, the Stop tooltip says when a
+   * policy restarts the run.
+   */
+  service?: {
+    dag: components['schemas']['DAG'] | components['schemas']['DAGDetails'];
+    latestRun?: components['schemas']['DAGRunSummary'];
+    /** The service DAG, when the host knows it. */
+    serviceDAG?: ServiceRestartFields;
+  };
 };
 
 /**
@@ -71,6 +126,11 @@ function DAGRunActions({
   displayMode = 'compact',
   isRootLevel = true,
   hideUnavailable = false,
+  stopAll,
+  markActions = false,
+  onRescheduled,
+  onEditRetry,
+  service,
 }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
@@ -81,6 +141,8 @@ function DAGRunActions({
   const [isRetryModal, setIsRetryModal] = React.useState(false);
   const [isDequeueModal, setIsDequeueModal] = React.useState(false);
   const [isRejectModal, setIsRejectModal] = React.useState(false);
+  const [stopAllRunning, setStopAllRunning] = React.useState(false);
+  const stopAllId = React.useId();
 
   // Retry-as-new modal state
   const [retryAsNew, setRetryAsNew] = React.useState(false);
@@ -166,28 +228,67 @@ function DAGRunActions({
     isRootLevel,
     copy: {
       stopConfirmText: ts('Running steps are canceled.'),
+      waitingStopConfirmText: ts(
+        'Waiting steps are canceled and the remaining steps do not run.'
+      ),
       cancelConfirmText: ts(
         'The failed run will not be retried automatically.'
       ),
     },
   });
   const terminateAction = terminateDetails.action;
+  const serviceActive = hasActiveServiceRun(service?.dag, service?.latestRun);
+  const serviceRestarts =
+    !!service?.dag &&
+    isServiceDAG(service.dag) &&
+    restartsByItself(service.serviceDAG);
+  const restartAfterSec = getRestartAfterStopSec(
+    service?.dag,
+    service?.serviceDAG
+  );
+  const offersStopAll = Boolean(stopAll) && terminateDetails.offersStopAll;
+  const stopsAll = offersStopAll && stopAllRunning;
   const hasManagedAgentSession = Boolean(
     dagRun &&
       'nodes' in dagRun &&
       dagRun.nodes?.some((node) => Boolean(node.agentSession?.sessionId))
   );
+  // A retry runs a step with nodes again only on its nodes that did not
+  // succeed (RFC 013 §Retry). A step that succeeded, such as one marked
+  // successful despite a failed node, does not run again.
+  const nodesRetried =
+    dagRun && 'nodes' in dagRun
+      ? (dagRun.nodes?.reduce(
+          (sum, node) =>
+            sum +
+            (node.nodeRuns && STEP_STATUSES_RETRIED.includes(node.status)
+              ? nodesToRetry(node.nodeRuns)
+              : 0),
+          0
+        ) ?? 0)
+      : 0;
+
+  const retryEligible =
+    isRootLevel &&
+    dagRun?.status !== Status.Running &&
+    dagRun?.status !== Status.Queued &&
+    !isWaiting &&
+    dagRun?.dagRunId !== '';
+  // A finished run that refuses retries keeps a disabled Retry, even where
+  // unavailable actions are hidden, so the reason stays readable.
+  const showRetryDisabledReason = retryEligible && !!dagRun?.retryDisabled;
+  // An eligible Retry shows, enabled or with the reason it is disabled. A
+  // service that has an active run or starts the next one by itself has none.
+  const showsRetry =
+    !serviceActive &&
+    !serviceRestarts &&
+    (!hideUnavailable || retryEligible || !isRootLevel);
 
   // Determine which buttons should be enabled based on current status and root level
   const buttonState = {
     terminate: terminateAction !== 'none',
     reject: isRootLevel && isWaiting && hasWaitingApprovals,
-    retry:
-      isRootLevel &&
-      dagRun?.status !== Status.Running &&
-      dagRun?.status !== Status.Queued &&
-      !isWaiting &&
-      dagRun?.dagRunId !== '',
+    retry: retryEligible && !dagRun?.retryDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
 
@@ -195,41 +296,53 @@ function DAGRunActions({
     return <></>;
   }
 
+  // A bar shows the names of the actions where it has room for them; Stop
+  // and Reject keep the colour of their danger.
+  const buttonLabel =
+    displayMode === 'bar' ? 'wide' : displayMode !== 'compact';
+  const dangerClass = cn(
+    'cursor-pointer',
+    displayMode === 'bar' && 'text-destructive hover:text-destructive'
+  );
+
   return (
     <TooltipProvider delayDuration={300}>
       <div
-        className={`flex items-center ${displayMode === 'compact' ? 'space-x-1' : 'space-x-2'}`}
+        className={`flex items-center ${displayMode === 'full' ? 'space-x-2' : 'space-x-1'}`}
       >
-        {/* Stop / Reject Button */}
-        {hideUnavailable &&
-        !buttonState.terminate &&
-        !buttonState.reject ? null : isWaiting && hasWaitingApprovals ? (
+        {/* Reject Button */}
+        {isWaiting &&
+          hasWaitingApprovals &&
+          !(hideUnavailable && !buttonState.reject) && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span>
+                  <ActionButton
+                    label={buttonLabel}
+                    icon={<Ban className="h-4 w-4" />}
+                    disabled={!buttonState['reject']}
+                    onClick={() => setIsRejectModal(true)}
+                    className={dangerClass}
+                  >
+                    <I18nText text={'Reject'} />
+                  </ActionButton>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                <p>
+                  <I18nText text={'Reject this run'} />
+                </p>
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+        {/* Stop Button */}
+        {!(hideUnavailable && !buttonState.terminate) && (
           <Tooltip>
             <TooltipTrigger asChild>
               <span>
                 <ActionButton
-                  label={displayMode !== 'compact'}
-                  icon={<Ban className="h-4 w-4" />}
-                  disabled={!buttonState['reject']}
-                  onClick={() => setIsRejectModal(true)}
-                  className="cursor-pointer"
-                >
-                  <I18nText text={'Reject'} />
-                </ActionButton>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>
-                <I18nText text={'Reject this run'} />
-              </p>
-            </TooltipContent>
-          </Tooltip>
-        ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span>
-                <ActionButton
-                  label={displayMode !== 'compact'}
+                  label={buttonLabel}
                   icon={
                     terminateAction === 'cancel' ? (
                       <X className="h-4 w-4" />
@@ -238,30 +351,47 @@ function DAGRunActions({
                     )
                   }
                   disabled={!buttonState['terminate']}
-                  onClick={() => setIsStopModal(true)}
-                  className="cursor-pointer"
+                  data-ww-action={markActions ? 'stop' : undefined}
+                  onClick={() => {
+                    setStopAllRunning(false);
+                    setIsStopModal(true);
+                  }}
+                  className={dangerClass}
                 >
                   {ts(terminateDetails.buttonText)}
                 </ActionButton>
               </span>
             </TooltipTrigger>
             <TooltipContent>
-              <p>{ts(terminateDetails.tooltipText)}</p>
+              <p>
+                {terminateAction === 'stop' && restartAfterSec !== null
+                  ? ts(
+                      'Stop this run. It restarts after {seconds} s. Suspend the restarts to stop it for good.',
+                      { seconds: restartAfterSec }
+                    )
+                  : ts(terminateDetails.tooltipText)}
+              </p>
             </TooltipContent>
           </Tooltip>
         )}
 
         {/* Retry Button */}
-        {(!hideUnavailable || buttonState.retry || !isRootLevel) && (
+        {showsRetry && (
           <Tooltip>
-            {/* On a sub-run the disabled button cannot take focus, so the
-                wrapper does, letting keyboard users read why. */}
+            {/* A disabled button cannot take focus, so on a sub-run or a
+                retry-disabled run the wrapper does, letting keyboard users
+                read why. */}
             <TooltipTrigger asChild>
-              <span tabIndex={isRootLevel ? undefined : 0}>
+              <span
+                tabIndex={
+                  !isRootLevel || showRetryDisabledReason ? 0 : undefined
+                }
+              >
                 <ActionButton
-                  label={displayMode !== 'compact'}
-                  icon={<RefreshCw className="h-4 w-4" />}
+                  label={buttonLabel}
+                  icon={<RotateCcw className="h-4 w-4" />}
                   disabled={!buttonState['retry']}
+                  data-ww-action={markActions ? 'retry' : undefined}
                   onClick={() => setIsRetryModal(true)}
                   className="cursor-pointer"
                 >
@@ -271,7 +401,9 @@ function DAGRunActions({
             </TooltipTrigger>
             <TooltipContent>
               <p>
-                {isRootLevel ? (
+                {dagRun?.retryDisabled ? (
+                  <I18nText text={RETRY_DISABLED_REASON} />
+                ) : isRootLevel ? (
                   <I18nText text={'Retry this run'} />
                 ) : (
                   <I18nText
@@ -289,7 +421,7 @@ function DAGRunActions({
             <TooltipTrigger asChild>
               <span>
                 <ActionButton
-                  label={displayMode !== 'compact'}
+                  label={buttonLabel}
                   icon={<X className="h-4 w-4" />}
                   disabled={!buttonState['dequeue']}
                   onClick={() => setIsDequeueModal(true)}
@@ -319,13 +451,57 @@ function DAGRunActions({
             title={
               terminateAction === 'cancel'
                 ? 'Cancel auto-retry?'
-                : 'Stop this run?'
+                : stopsAll
+                  ? 'Stop all running instances?'
+                  : 'Stop this run?'
             }
             buttonText={ts(terminateDetails.buttonText)}
             visible={isStopModal}
-            dismissModal={() => setIsStopModal(false)}
+            dismissModal={() => {
+              setIsStopModal(false);
+              setStopAllRunning(false);
+            }}
             onSubmit={async () => {
               setIsStopModal(false);
+              if (stopAll && stopsAll) {
+                const { data, error } = await client.POST(
+                  '/dags/{fileName}/stop-all',
+                  {
+                    params: {
+                      path: { fileName: stopAll.fileName },
+                      query: { remoteNode },
+                    },
+                  }
+                );
+                if (error) {
+                  console.error('Stop all API error:', error);
+                  showError(
+                    error.message || ts('Failed to stop all DAG instances'),
+                    ts(
+                      'Some instances may have already completed or the worker is unavailable.'
+                    )
+                  );
+                  return;
+                }
+                setStopAllRunning(false);
+                // A 200 lists the runs that did not stop.
+                if (data?.errors?.length) {
+                  showError(
+                    ts('Failed to stop all DAG instances'),
+                    ts(
+                      'Some instances may have already completed or the worker is unavailable.'
+                    ),
+                    undefined,
+                    data.errors
+                  );
+                } else {
+                  showToast(ts('Stop signal sent to all running instances'), {
+                    variant: 'info',
+                  });
+                }
+                reloadData();
+                return;
+              }
               const { error } = await client.POST(
                 '/dag-runs/{name}/{dagRunId}/stop',
                 {
@@ -348,11 +524,40 @@ function DAGRunActions({
                 );
                 return;
               }
-              showToast(ts('Stop signal sent'));
+              // A running run stops later; the note confirms the request.
+              showToast(ts(terminateDetails.successText), { variant: 'info' });
               reloadData();
             }}
           >
-            <div>{terminateDetails.confirmText}</div>
+            <div>
+              {stopsAll ? (
+                <I18nText
+                  text={
+                    'Running steps in every instance of this workflow are canceled.'
+                  }
+                />
+              ) : (
+                terminateDetails.confirmText
+              )}
+              {offersStopAll && (
+                <div className="mt-4 flex items-center space-x-2 p-2 bg-warning-muted rounded border border-warning/30">
+                  <Checkbox
+                    id={stopAllId}
+                    checked={stopAllRunning}
+                    onCheckedChange={(checked) =>
+                      setStopAllRunning(checked as boolean)
+                    }
+                    className="border-warning data-[state=checked]:bg-warning data-[state=checked]:border-warning data-[state=checked]:text-black"
+                  />
+                  <label
+                    htmlFor={stopAllId}
+                    className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 text-warning"
+                  >
+                    <I18nText text={'Stop all running instances'} />
+                  </label>
+                </div>
+              )}
+            </div>
           </ConfirmModal>
         </I18nProps>
 
@@ -401,6 +606,10 @@ function DAGRunActions({
                 // Show success message with new run ID
                 if (data?.dagRunId) {
                   showToast(`New DAG run created: ${data.dagRunId}`);
+                  onRescheduled?.(
+                    data.dagRunId,
+                    dagNameOverride.trim() || name
+                  );
                 }
                 resetRetryModalState();
               } else {
@@ -442,6 +651,18 @@ function DAGRunActions({
                     text={
                       'Retry continues the existing OpenCode conversation and sends the step prompt again. Use “Start clean session” in the Agent session tab to begin a new conversation.'
                     }
+                  />
+                </p>
+              )}
+              {!retryAsNew && nodesRetried > 0 && (
+                <p className="text-sm">
+                  <I18nText
+                    text={
+                      nodesRetried === 1
+                        ? 'The 1 node that did not succeed runs again, and nodes that succeeded keep their results.'
+                        : 'The {count} nodes that did not succeed run again, and nodes that succeeded keep their results.'
+                    }
+                    values={{ count: nodesRetried }}
                   />
                 </p>
               )}
@@ -492,6 +713,23 @@ function DAGRunActions({
                   <I18nText text={'Reschedule as a new run'} />
                 </Label>
               </div>
+
+              {onEditRetry && (
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0 text-sm"
+                  onClick={() => {
+                    setIsRetryModal(false);
+                    resetRetryModalState();
+                    onEditRetry();
+                  }}
+                >
+                  <I18nText
+                    text={'Edit the definition and choose the steps to run'}
+                  />
+                </Button>
+              )}
 
               {/* Conditional inputs when reschedule is checked */}
               {retryAsNew && (

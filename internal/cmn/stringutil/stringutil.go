@@ -16,10 +16,27 @@ import (
 
 const (
 	legacyTimeFormat = "2006-01-02 15:04:05"
+
+	// TimestampLayout is the layout of the run and step timestamps that
+	// FormatTime writes. It always has three fractional digits, so values keep
+	// a stable length and sort as plain strings when they share a zone.
+	TimestampLayout = "2006-01-02T15:04:05.000Z07:00"
 )
 
-// FormatTime returns formatted time.
+// FormatTime returns the time with millisecond precision in TimestampLayout.
+// A zero time gives an empty string.
 func FormatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+
+	return t.Format(TimestampLayout)
+}
+
+// FormatTimeSeconds returns the time with second precision in RFC 3339. A zero
+// time gives an empty string. Use it for a time that is not a run or step
+// timestamp, such as a license date or a time shown to the user.
+func FormatTimeSeconds(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
@@ -27,11 +44,15 @@ func FormatTime(t time.Time) string {
 	return t.Format(time.RFC3339)
 }
 
-// ParseTime parses time string.
+// ParseTime parses a time string. It accepts TimestampLayout, RFC 3339 values
+// with or without a fraction (the format of older status files), and the
+// legacy layout. An empty string and "-" give the zero time.
 func ParseTime(val string) (time.Time, error) {
 	if val == "" || val == "-" {
 		return time.Time{}, nil
 	}
+	// The RFC3339 layout also accepts a fractional second, so it reads both
+	// second-precision and millisecond-precision values.
 	if t, err := time.ParseInLocation(time.RFC3339, val, time.Local); err == nil {
 		return t, nil
 	}
@@ -240,6 +261,58 @@ func DetectSeparatorType(s string) SeparatorType {
 	return separatorType
 }
 
+// ParseSeparatorName maps a user-facing separator name to its SeparatorType.
+// Names are exact lowercase tokens. JSON and quoted-string detection have no
+// name because they are only reachable through automatic detection.
+func ParseSeparatorName(name string) (SeparatorType, bool) {
+	switch name {
+	case "newline":
+		return SeparatorTypeNewline, true
+	case "comma":
+		return SeparatorTypeComma, true
+	case "semicolon":
+		return SeparatorTypeSemicolon, true
+	case "pipe":
+		return SeparatorTypePipe, true
+	case "tab":
+		return SeparatorTypeTab, true
+	case "space":
+		return SeparatorTypeSpace, true
+	default:
+		return 0, false
+	}
+}
+
+// SeparatorNames lists the names accepted by ParseSeparatorName.
+func SeparatorNames() []string {
+	return []string{"newline", "comma", "semicolon", "pipe", "tab", "space"}
+}
+
+// SplitBySeparator splits s on exactly the given separator, trims each token
+// and drops empty tokens. Unlike ParseSeparatedValues it never inspects the
+// content to guess a separator, so a token may contain any other delimiter
+// character, and JSON text is split like any other text.
+func SplitBySeparator(s string, separator SeparatorType) []string {
+	switch separator {
+	case SeparatorTypeNewline:
+		return parseNewlineSeparated(s)
+	case SeparatorTypeComma:
+		return parseDelimited(s, ",")
+	case SeparatorTypeSemicolon:
+		return parseDelimited(s, ";")
+	case SeparatorTypePipe:
+		return parseDelimited(s, "|")
+	case SeparatorTypeTab:
+		return parseDelimited(s, "\t")
+	case SeparatorTypeSpace, SeparatorTypeJSON, SeparatorTypeQuoted:
+		// JSON and quoted detection have no explicit splitting form; whitespace
+		// is the only non-guessing behavior left for them.
+		return parseSpaceSeparated(s)
+	default:
+		return parseSpaceSeparated(s)
+	}
+}
+
 // ParseSeparatedValues intelligently parses a string into separate values
 // based on detected separator patterns. Handles JSON arrays, various delimiters,
 // quoted strings, and space-separated values.
@@ -256,8 +329,14 @@ func ParseSeparatedValues(s string) ([]string, error) {
 		// Array or object
 		if strings.HasPrefix(s, "[") {
 			var items []any
-			err := json.Unmarshal([]byte(s), &items)
-			if err != nil {
+			// Retain float64 range validation, including numbers overwritten by
+			// duplicate object keys, before decoding again without integer rounding.
+			if err := json.Unmarshal([]byte(s), &items); err != nil {
+				return nil, fmt.Errorf("failed to parse JSON array: %w", err)
+			}
+			decoder := json.NewDecoder(strings.NewReader(s))
+			decoder.UseNumber()
+			if err := decoder.Decode(&items); err != nil {
 				return nil, fmt.Errorf("failed to parse JSON array: %w", err)
 			}
 
@@ -270,8 +349,12 @@ func ParseSeparatedValues(s string) ([]string, error) {
 				case nil:
 					result = append(result, "null")
 				default:
-					// Convert other types to string representation
-					jsonBytes, err := json.Marshal(v)
+					// Keep large integer digits without changing ordinary number formatting.
+					normalized, err := normalizeSeparatedJSONNumbers(v)
+					if err != nil {
+						return nil, fmt.Errorf("failed to parse JSON array: %w", err)
+					}
+					jsonBytes, err := json.Marshal(normalized)
 					if err != nil {
 						result = append(result, fmt.Sprintf("%v", v))
 					} else {
@@ -321,6 +404,40 @@ func ParseSeparatedValues(s string) ([]string, error) {
 	}
 }
 
+// normalizeSeparatedJSONNumbers preserves integer literals beyond the exact
+// float64 range. Other numbers keep their previous float64 formatting, since
+// the resulting strings also determine parallel child run identities.
+func normalizeSeparatedJSONNumbers(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if !strings.ContainsAny(v.String(), ".eE") {
+			const maxExactInt = 1 << 53
+			i, err := v.Int64()
+			if err != nil || i > maxExactInt || i < -maxExactInt {
+				return v, nil
+			}
+		}
+		return v.Float64()
+	case map[string]any:
+		for key, value := range v {
+			normalized, err := normalizeSeparatedJSONNumbers(value)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = normalized
+		}
+	case []any:
+		for i, value := range v {
+			normalized, err := normalizeSeparatedJSONNumbers(value)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = normalized
+		}
+	}
+	return v, nil
+}
+
 // parseNewlineSeparated splits a string by newlines and cleans up each line
 func parseNewlineSeparated(s string) []string {
 	lines := strings.FieldsFunc(s, func(r rune) bool {
@@ -351,6 +468,17 @@ func parseDelimited(s, delimiter string) []string {
 }
 
 // parseQuotedStrings handles strings with quoted values like "item one" "item two"
+// isSpaceByte reports whether c is an ASCII whitespace byte. UTF-8
+// continuation bytes may coincide with Unicode whitespace code points when
+// interpreted as runes, so splitting on unicode.IsSpace(rune(b)) corrupts them.
+func isSpaceByte(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
+	}
+	return false
+}
+
 func parseQuotedStrings(s string) []string {
 	var result []string
 	var current strings.Builder
@@ -358,9 +486,9 @@ func parseQuotedStrings(s string) []string {
 	i := 0
 
 	for i < len(s) {
-		r := rune(s[i])
+		c := s[i]
 
-		if r == '"' {
+		if c == '"' {
 			if inQuotes {
 				// End of quoted string
 				result = append(result, current.String())
@@ -372,11 +500,11 @@ func parseQuotedStrings(s string) []string {
 			}
 		} else if inQuotes {
 			// Inside quotes, collect everything
-			current.WriteRune(r)
-		} else if !unicode.IsSpace(r) {
+			current.WriteByte(c)
+		} else if !isSpaceByte(c) {
 			// Outside quotes, collect non-space characters as unquoted value
-			for i < len(s) && !unicode.IsSpace(rune(s[i])) && rune(s[i]) != '"' {
-				current.WriteRune(rune(s[i]))
+			for i < len(s) && !isSpaceByte(s[i]) && s[i] != '"' {
+				current.WriteByte(s[i])
 				i++
 			}
 			if current.Len() > 0 {

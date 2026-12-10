@@ -13,6 +13,7 @@ package persis
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -24,8 +25,11 @@ const (
 	CollectionDAGRunLeases          = "dag_run_leases"
 	CollectionDAGSettings           = "dag_settings"
 	CollectionDAGState              = "dag_state"
+	CollectionGitSync               = "git_sync"
 	CollectionDispatchTasks         = "dispatch_tasks"
+	CollectionHostKeys              = "host_keys"
 	CollectionIncidents             = "incidents"
+	CollectionInventories           = "inventories"
 	CollectionLicense               = "license"
 	CollectionNotifications         = "notifications"
 	CollectionProfiles              = "profiles"
@@ -37,17 +41,59 @@ const (
 	CollectionUpgradeCheck          = "upgrade_check"
 	CollectionUsers                 = "users"
 	CollectionViews                 = "views"
+	CollectionWatchState            = "watch_state"
 	CollectionWebhooks              = "webhooks"
 	CollectionWebhookDAGClaims      = "webhook_dag_claims"
+	CollectionWorkerCertificates    = "worker_certificates"
 	CollectionWorkerHeartbeats      = "worker_heartbeats"
+	CollectionWorkerInvites         = "worker_invites"
+	CollectionWorkerNodes           = "worker_nodes"
 	CollectionWorkspaces            = "workspaces"
 )
+
+// Server-wide collections whose counterparts hold a project's records.
+const (
+	// CollectionIncidentProviders holds incident providers. A project's
+	// incident policies and states are in CollectionIncidents.
+	CollectionIncidentProviders = "incident_providers"
+	// CollectionNotificationChannels holds notification channels and
+	// notification settings. A project's DAG routes and route sets are in
+	// CollectionNotifications.
+	CollectionNotificationChannels = "notification_channels"
+	// CollectionOAuthApps holds the OAuth apps that connections use.
+	CollectionOAuthApps = "oauth_apps"
+	// CollectionConnections holds connection metadata.
+	CollectionConnections = "connections"
+	// CollectionConnectionTokens holds the token state of connections.
+	CollectionConnectionTokens = "connection_tokens"
+	// CollectionConnectionCatalogs holds the tool catalogs of connections.
+	CollectionConnectionCatalogs = "connection_catalogs"
+	// CollectionSchedulerProcess holds the scheduler process's pause flag,
+	// restart backoff, and outages. A project's scheduler state is in
+	// CollectionSchedulerState.
+	CollectionSchedulerProcess = "scheduler_process"
+)
+
+// SchedulerDAGRecordID names a DAG's record in the scheduler state
+// collection: the ended periods in which its slots could not run. The name
+// is one segment of the ID on every host, and no two DAGs share a record.
+func SchedulerDAGRecordID(dag string) string {
+	return "dags/" + dagSegmentEscaper.Replace(dag)
+}
+
+// dagSegmentEscaper keeps a DAG name, which may name a subdirectory, to one
+// ID segment. The collection stores the segment as every host can.
+var dagSegmentEscaper = strings.NewReplacer("%", "%25", "/", "%2F")
 
 // Record is the storage primitive for collection-backed control-plane data.
 //
 // ID uses "/" as a hierarchy separator so that a [ListQuery.Prefix] of
 // "mydag/" returns all records whose IDs start with that prefix — enabling
 // efficient tree traversal without storage-specific query syntax.
+//
+// A segment between separators may hold any characters. The backend maps it
+// to a name its storage can hold, so callers pass IDs unescaped. IDs that
+// differ only in letter case may share one record.
 type Record struct {
 	ID        string
 	Data      []byte
@@ -125,4 +171,17 @@ type Collection interface {
 // may panic.
 type Backend interface {
 	Collection(name string) Collection
+
+	// Lock returns the lock that serializes changes spanning several records
+	// of the named collection, across every client of the backend.
+	Lock(name string) Lock
+}
+
+// Lock serializes a group of reads and writes that must not interleave with
+// another group's, such as a check across many records followed by a write.
+type Lock interface {
+	// Do runs fn while holding the lock. fn calls held right before each
+	// write: held fails once the lock has passed to another client, for
+	// example after this one stalled past the lock's stale threshold.
+	Do(ctx context.Context, fn func(held func() error) error) error
 }

@@ -149,7 +149,7 @@ func (a *API) ValidateDAGProfileUpdate(ctx context.Context, fileName, profileNam
 	if a.dagSettingsStore == nil {
 		return "", dagSettingsStoreUnavailable()
 	}
-	if err := a.requireManagerOrAbove(ctx); err != nil {
+	if err := a.requireManagerInScope(ctx); err != nil {
 		return "", err
 	}
 	if _, err := a.getDAGForSettings(ctx, fileName); err != nil {
@@ -183,7 +183,23 @@ func (a *API) GetDAGProfileSelection(ctx context.Context, fileName string) (DAGP
 }
 
 func (a *API) defaultRunProfileName(ctx context.Context, dagName string, workspaceName string) (string, error) {
-	profileName, err := dagsettings.ResolveProfile(ctx, a.dagSettingsStore, a.profileStore, dagName, workspaceName)
+	return a.defaultRunProfileNameIn(ctx, a.dagSettingsStore, a.profileStore, dagName, workspaceName)
+}
+
+// defaultRunProfileNameIn is defaultRunProfileName for a project's DAG
+// settings and profiles.
+func (a *API) defaultRunProfileNameIn(
+	ctx context.Context,
+	settings dagsettings.Store,
+	profiles profilepkg.Store,
+	dagName string,
+	workspaceName string,
+) (string, error) {
+	// While projects are on, a workspace chooses no DAG's default profile.
+	if a.config != nil && a.config.ProjectsEnabled {
+		workspaceName = ""
+	}
+	profileName, err := dagsettings.ResolveProfile(ctx, settings, profiles, dagName, workspaceName)
 	if err != nil {
 		return "", a.defaultRunProfileError(err)
 	}

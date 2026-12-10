@@ -29,6 +29,15 @@ func WithContext(ctx context.Context, service *Service, source Source) context.C
 	})
 }
 
+// WithoutService returns ctx recording no events, though an outer context
+// named a service.
+func WithoutService(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, contextKey{}, contextValue{})
+}
+
 func FromContext(ctx context.Context) (*Service, Source, bool) {
 	if ctx == nil {
 		return nil, Source{}, false

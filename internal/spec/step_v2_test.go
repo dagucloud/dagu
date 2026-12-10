@@ -5,6 +5,7 @@ package spec
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -482,6 +483,11 @@ func TestStepSchemaV2_ActionJSRunErrors(t *testing.T) {
 		{name: "missing script", with: "input: 1", err: "with.script is required"},
 		{name: "blank script", with: "script: '  '", err: "with.script must be a non-empty string"},
 		{name: "both inputs", with: "script: return 1\n      input: 1\n      input_file: /tmp/x", err: "js.run does not allow both with.input and with.input_file"},
+		{
+			name: "unknown field",
+			with: "script: return 1\n      inputs: {n: '5'}",
+			err:  `invalid js config: validating root: unexpected additional properties ["inputs"]; did you mean "input" instead of "inputs"?`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -496,6 +502,25 @@ steps:
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.err)
 		})
+	}
+}
+
+func TestStepSchemaV2_ActionJSRunAcceptsEveryField(t *testing.T) {
+	t.Parallel()
+
+	for _, with := range []string{
+		"input: '5'\n      format: text\n      timeout: 5s",
+		"input_file: data.json\n      format: json\n      timeout: 30",
+	} {
+		_, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: s
+    action: js.run
+    with:
+      script: return input
+      `+with+`
+`))
+		require.NoError(t, err, with)
 	}
 }
 
@@ -570,6 +595,25 @@ steps:
 			require.ErrorContains(t, err, tt.err)
 		})
 	}
+}
+
+func TestStepSchemaV2_ActionTemplateFields(t *testing.T) {
+	t.Parallel()
+
+	const yaml = `
+steps:
+  - id: render
+    action: template.render
+    with:
+      template: "Hello, {{ .name }}"
+      %s: {name: Alice}
+      output: hello.txt
+`
+	_, err := LoadYAML(context.Background(), fmt.Appendf(nil, yaml, "data"))
+	require.NoError(t, err)
+
+	_, err = LoadYAML(context.Background(), fmt.Appendf(nil, yaml, "datas"))
+	require.ErrorContains(t, err, `invalid template config: validating root: unexpected additional properties ["datas"]; did you mean "data" instead of "datas"?`)
 }
 
 func TestStepSchemaV2_ActionDataConvert(t *testing.T) {
@@ -1281,6 +1325,70 @@ steps:
 	assert.Equal(t, "object", step.OutputSchema["type"])
 }
 
+// KeepActionWith keeps the with that each action step writes, also the
+// inputs that move into other fields, such as ssh.run's command, and the
+// inputs of a custom action rather than its template's. A run step and a
+// handler written with run keep none, and a load without the option keeps
+// nothing.
+func TestStepSchemaV2_KeepActionWith(t *testing.T) {
+	t.Parallel()
+
+	const yaml = `
+actions:
+  slack.notify:
+    input_schema:
+      type: object
+      properties:
+        text:
+          type: string
+    template:
+      action: http.request
+      with:
+        method: POST
+        url: https://hooks.example.invalid
+        body: {$input: text}
+steps:
+  - id: deploy
+    action: ssh.run
+    with:
+      host: prod.example.invalid
+      command: ./deploy.sh ${params.tag}
+  - id: notify
+    action: slack.notify
+    with:
+      text: deployed ${params.tag}
+  - id: wait
+    action: noop
+  - id: check
+    run: ./check.sh
+    with:
+      shell: bash
+handler_on:
+  failure:
+    action: log.write
+    with:
+      message: failed
+  exit:
+    run: ./cleanup.sh
+`
+	dag, err := LoadYAML(context.Background(), []byte(yaml), KeepActionWith())
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 4)
+	assert.Equal(t, map[string]any{"host": "prod.example.invalid", "command": "./deploy.sh ${params.tag}"}, dag.Steps[0].ActionWith)
+	assert.Equal(t, map[string]any{"text": "deployed ${params.tag}"}, dag.Steps[1].ActionWith)
+	assert.Equal(t, map[string]any{}, dag.Steps[2].ActionWith)
+	assert.Nil(t, dag.Steps[3].ActionWith)
+	assert.Equal(t, map[string]any{"message": "failed"}, dag.HandlerOn.Failure.ActionWith)
+	assert.Nil(t, dag.HandlerOn.Exit.ActionWith)
+
+	dag, err = LoadYAML(context.Background(), []byte(yaml))
+	require.NoError(t, err)
+	for _, step := range dag.Steps {
+		assert.Nil(t, step.ActionWith, step.Name)
+	}
+	assert.Nil(t, dag.HandlerOn.Failure.ActionWith)
+}
+
 func TestStepSchemaV2_CustomActionRejectsLegacyTemplateFields(t *testing.T) {
 	t.Parallel()
 
@@ -1624,4 +1732,104 @@ steps:
 			assert.Contains(t, err.Error(), "pass_env is not supported for dag.enqueue")
 		}
 	})
+}
+
+func TestStepSchemaV2_ActionMCPCall(t *testing.T) {
+	t.Parallel()
+
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: scrape
+    action: mcp.call
+    with:
+      url: https://mcp.example.com/mcp
+      tool: scrape
+      arguments: {formats: [markdown]}
+      headers:
+        Authorization: Bearer abc
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+
+	step := dag.Steps[0]
+	assert.Equal(t, "mcp", step.ExecutorConfig.Type)
+	assert.Equal(t, "scrape", step.ExecutorConfig.Config["tool"])
+	assert.Equal(t, "https://mcp.example.com/mcp", step.ExecutorConfig.Config["url"])
+}
+
+func TestStepSchemaV2_ActionMCPCallSaveBinary(t *testing.T) {
+	t.Parallel()
+
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - action: mcp.call
+    with:
+      url: https://mcp.example.com/mcp
+      tool: screenshot
+      save_binary: true
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Artifacts)
+	assert.True(t, dag.Artifacts.Enabled)
+}
+
+func TestStepSchemaV2_ActionMCPCallRejectsBadConfig(t *testing.T) {
+	t.Parallel()
+
+	for name, with := range map[string]string{
+		"missing tool": "url: https://x.example/mcp",
+		"stdio url":    "url: stdio://x\n      tool: t",
+		"credentials":  "url: https://u:p@x.example/mcp\n      tool: t",
+	} {
+		_, err := LoadYAML(context.Background(), []byte("steps:\n  - action: mcp.call\n    with:\n      "+with+"\n"))
+		assert.Error(t, err, name)
+	}
+}
+
+func TestStepSchemaV2_ActionA2A(t *testing.T) {
+	t.Parallel()
+
+	dag, err := LoadYAML(context.Background(), []byte(`
+params:
+  - PROMPT: hi
+steps:
+  - id: send
+    action: a2a.send
+    with:
+      agent_url: ${A2A_URL}
+      message: "Diagnose ${params.PROMPT}"
+      headers:
+        Authorization: Bearer ${A2A_TOKEN}
+    output: SEND
+  - id: poll
+    depends: send
+    action: a2a.get_task
+    with:
+      agent_url: https://agents.example.com/diag
+      task_id: ${SEND.task_id}
+`))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 2)
+	assert.Equal(t, "a2a", dag.Steps[0].ExecutorConfig.Type)
+	assert.Equal(t, "send", dag.Steps[0].Commands[0].Command)
+	assert.Equal(t, "get_task", dag.Steps[1].Commands[0].Command)
+	assert.Equal(t, "${SEND.task_id}", dag.Steps[1].ExecutorConfig.Config["task_id"])
+}
+
+func TestStepSchemaV2_ActionA2ARejectsBadConfig(t *testing.T) {
+	t.Parallel()
+
+	for name, step := range map[string]string{
+		"missing message": "action: a2a.send\n    with:\n      agent_url: https://x.example/a",
+		"http url":        "action: a2a.send\n    with:\n      agent_url: http://x.example/a\n      message: m",
+		"userinfo":        "action: a2a.send\n    with:\n      agent_url: https://u:p@x.example/a\n      message: m",
+		"unknown key":     "action: a2a.get_task\n    with:\n      agent_url: https://x.example/a\n      task_id: t\n      message: m",
+		"missing task":    "action: a2a.get_task\n    with:\n      agent_url: https://x.example/a",
+		"query":           "action: a2a.get_task\n    with:\n      agent_url: https://x.example/a?k=v\n      task_id: t",
+		"idempotency":     "action: a2a.send\n    with:\n      agent_url: https://x.example/a\n      message: m\n      headers:\n        Idempotency-Key: k",
+		"reserved header": "action: a2a.send\n    with:\n      agent_url: https://x.example/a\n      message: m\n      headers:\n        Accept: x",
+	} {
+		_, err := LoadYAML(context.Background(), []byte("steps:\n  - "+step+"\n"))
+		assert.Error(t, err, name)
+	}
 }

@@ -8,16 +8,29 @@ import {
   screen,
   within,
 } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole, ViewSpecType, ViewWorkspaceScope } from '@/api/v1/schema';
+import {
+  ProjectState,
+  UserRole,
+  ViewSpecType,
+  ViewWorkspaceScope,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
+import { defaultWorkspaceSelection, WorkspaceKind } from '@/lib/workspace';
+import { preloadStaticCatalogs } from '@/test/catalogs';
+
+preloadStaticCatalogs();
 
 const useAuthMock = vi.fn();
 const useIsAdminMock = vi.fn();
@@ -29,8 +42,12 @@ const useCanManageProfilesMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 const useViewsMock = vi.fn();
+const useConnectionAttentionMock = vi.fn();
 
 vi.mock('@/components/LicenseBadge', () => ({ LicenseBadge: () => null }));
+vi.mock('@/components/WorkspaceDeprecationNotice', () => ({
+  WorkspaceDeprecationNotice: () => null,
+}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => useAuthMock(),
@@ -61,6 +78,10 @@ vi.mock('@/hooks/useViews', () => ({
   useViews: (type?: ViewSpecType) => useViewsMock(type),
 }));
 
+vi.mock('@/hooks/useConnectionAttention', () => ({
+  useConnectionAttention: () => useConnectionAttentionMock(),
+}));
+
 const config: Config = {
   apiURL: '/api/v1',
   basePath: '/',
@@ -80,8 +101,16 @@ const config: Config = {
   proxyButtonLabel: '',
   terminalEnabled: true,
   gitSyncEnabled: true,
+  connectionsEnabled: true,
   updateAvailable: false,
   latestVersion: '',
+  upgradeCommand: '',
+  installMethod: 'binary',
+  restartRequired: false,
+  restartCommand: '',
+  restartStopsRuns: false,
+  restartCanKeepRuns: false,
+  webUpgradeAvailable: false,
   permissions: {
     writeDags: true,
     runDags: true,
@@ -117,7 +146,8 @@ function renderMenu(
   configOverride: Partial<Config> = {},
   appBarOverride: Partial<React.ContextType<typeof AppBarContext>> = {},
   isOpen = true,
-  hideHeader = false
+  hideHeader = false,
+  projectState?: ProjectContextValue
 ): void {
   render(
     <UserPreferencesProvider>
@@ -141,7 +171,13 @@ function renderMenu(
                 ...appBarOverride,
               }}
             >
-              <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              {projectState ? (
+                <ProjectContext.Provider value={projectState}>
+                  <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+                </ProjectContext.Provider>
+              ) : (
+                <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              )}
             </AppBarContext.Provider>
           </ConfigContext.Provider>
         </MemoryRouter>
@@ -155,6 +191,11 @@ beforeEach(() => {
   document.documentElement.lang = 'en';
   useViewsMock.mockReset();
   useViewsMock.mockReturnValue({ views: [] });
+  useConnectionAttentionMock.mockReturnValue({
+    needsReconnect: 0,
+    refreshTokenExpiring: 0,
+    workspaces: [],
+  });
   useAuthMock.mockReturnValue({
     user: { id: '1', username: 'admin', role: UserRole.admin },
   });
@@ -196,15 +237,18 @@ describe('sidebar menu', () => {
     expect(
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Webhook' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '集成' })).toHaveAttribute(
       'href',
-      '/webhooks'
+      '/integrations'
     );
     expect(screen.getByRole('link', { name: '配置与密钥' })).toHaveAttribute(
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('group', { name: '系统管理' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '系统管理' })).toHaveAttribute(
+      'href',
+      '/administration'
+    );
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -233,6 +277,41 @@ describe('sidebar menu', () => {
       'System'
     );
   });
+
+  it.each([['default', 'ops'], ['default']].map((names) => ({ names })))(
+    'renders the project picker independently of remote nodes for $names',
+    async ({ names }) => {
+      const selectProject = vi.fn();
+      renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
+        enabled: true,
+        project: 'default',
+        projects: names.map((name) => ({
+          name,
+          displayName: name,
+          createdAt: '2026-01-01T00:00:00Z',
+          state: ProjectState.active,
+          role: UserRole.admin,
+        })),
+        loaded: true,
+        error: null,
+        selectProject,
+        refresh: vi.fn(),
+      });
+      expect(
+        screen.queryByRole('combobox', { name: /remote node/i })
+      ).not.toBeInTheDocument();
+      if (names.length === 1) {
+        expect(
+          screen.queryByRole('combobox', { name: 'Project' })
+        ).not.toBeInTheDocument();
+        return;
+      }
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('combobox', { name: 'Project' }));
+      await user.click(screen.getByRole('option', { name: 'ops' }));
+      expect(selectProject).toHaveBeenCalledWith('ops');
+    }
+  );
 
   it('hides the remote node selector when local is the only option', () => {
     renderMenu('/cockpit', {}, { remoteNodes: ['local'] });
@@ -266,8 +345,9 @@ describe('sidebar menu', () => {
     );
   });
 
-  // Every page is one click away: no accordion groups hide destinations.
-  it('lists every page as a direct link in its section', () => {
+  // No accordion groups hide destinations. Pages that a hub page links to,
+  // such as the audit log behind Events, leave the sidebar to their hub.
+  it('lists pages as direct links in their sections', () => {
     renderMenu();
 
     const expectLinks = (
@@ -293,26 +373,106 @@ describe('sidebar menu', () => {
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
       ['Events', '/event-logs'],
-      ['Audit Logs', '/audit-logs'],
       ['Notifications', '/notifications'],
-      ['Incidents', '/incidents'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Configure' }), [
       ['Profiles & Secrets', '/profiles'],
+      ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
-      ['Webhooks', '/webhooks'],
+      ['Nodes', '/nodes'],
       ['Git Sync', '/git-sync'],
-      ['API Reference', '/api-docs'],
+      ['Administration', '/administration'],
     ]);
-    expectLinks(screen.getByRole('group', { name: 'Administration' }), [
-      ['Users', '/users'],
-      ['API Keys', '/api-keys'],
-      ['Remote Nodes', '/remote-nodes'],
-      ['Terminal', '/terminal'],
-    ]);
+    for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
     expect(
       screen.queryByRole('button', { name: 'Workflows' })
     ).not.toBeInTheDocument();
+  });
+
+  it('marks Integrations while connections need reconnecting', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 2,
+      refreshTokenExpiring: 0,
+      workspaces: ['dev', 'ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
+    // The link opens a workspace that holds one of the connections.
+    expect(link).toHaveAttribute('href', '/connections?workspace=dev');
+    expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
+  });
+
+  it('marks Integrations while a sign-in ends within two days', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 1,
+      refreshTokenExpiring: 3,
+      workspaces: ['ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', {
+      name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
+    });
+    expect(link).toHaveAttribute('href', '/connections?workspace=ops');
+    expect(link).toHaveAttribute(
+      'title',
+      'Connections needing reconnect: 1\nConnections whose sign-in ends within two days or has ended: 3'
+    );
+  });
+
+  // A connection to reconnect marks the item as an error, an ending sign-in
+  // alone as a warning, as the Connections page colours it.
+  it('marks an ending sign-in alone as a warning', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 0,
+      refreshTokenExpiring: 1,
+      workspaces: ['ops'],
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Configure' })
+    ).getByRole('link', {
+      name: 'Integrations, sign-in ending within two days or ended: 1',
+    });
+    expect(link.querySelector('.bg-warning')).not.toBeNull();
+    expect(link.querySelector('.bg-error')).toBeNull();
+  });
+
+  // The notification connection belongs to no workspace, so Notifications
+  // carries its badge and Integrations does not count it.
+  it('marks Notifications while the notification connection needs reconnecting', () => {
+    useConnectionAttentionMock.mockReturnValue({
+      needsReconnect: 0,
+      refreshTokenExpiring: 0,
+      workspaces: [],
+      notificationConnection: 'needs_reconnect',
+    });
+    renderMenu('/cockpit', {}, {}, false);
+
+    const link = within(
+      screen.getByRole('group', { name: 'Monitor' })
+    ).getByRole('link', {
+      name: 'Notifications. The notification connection needs reconnecting.',
+    });
+    expect(link).toHaveAttribute('href', '/notification-channels');
+    expect(link).toHaveAttribute(
+      'title',
+      'The notification connection needs reconnecting.'
+    );
+    expect(link.querySelector('.bg-error')).not.toBeNull();
+    expect(
+      within(screen.getByRole('group', { name: 'Configure' }))
+        .getByRole('link', { name: 'Integrations' })
+        .querySelector('.bg-error')
+    ).toBeNull();
   });
 
   it('shows Git Sync to all-workspace viewers', () => {
@@ -340,13 +500,13 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('omits the Administration section for non-admins', () => {
+  it('omits Administration for non-admins', () => {
     useIsAdminMock.mockReturnValue(false);
 
     renderMenu();
 
     expect(
-      screen.queryByRole('group', { name: 'Administration' })
+      screen.queryByRole('link', { name: 'Administration' })
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('link', { name: 'Remote Nodes' })
@@ -704,11 +864,11 @@ describe('sidebar menu', () => {
     ['/artifacts', 'Artifacts'],
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
+    ['/audit-logs', 'Events'],
     ['/notification-rules', 'Notifications'],
     ['/notification-channels', 'Notifications'],
-    ['/incident-policies', 'Incidents'],
-    ['/webhooks', 'Webhooks'],
-    ['/users', 'Users'],
+    ['/webhooks', 'Integrations'],
+    ['/users', 'Administration'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);
 
@@ -717,19 +877,104 @@ describe('sidebar menu', () => {
       'page'
     );
   });
+});
 
-  it('does not append Pro labels to unavailable sidebar features', () => {
-    useHasFeatureMock.mockReturnValue(false);
+describe('sidebar workspace selector', () => {
+  async function submitNewWorkspace(name: string): Promise<void> {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Workspace' }));
+    await user.click(screen.getByRole('option', { name: 'New workspace' }));
+    await user.type(
+      screen.getByPlaceholderText('Workspace name...'),
+      `${name}{Enter}`
+    );
+  }
 
-    renderMenu();
+  it('closes the name input once the workspace is created', async () => {
+    const createWorkspace = vi.fn().mockResolvedValue(undefined);
+    renderMenu('/cockpit', {}, { createWorkspace });
 
-    expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeVisible();
+    await submitNewWorkspace('ops');
+
+    expect(createWorkspace).toHaveBeenCalledWith('ops');
     expect(
-      screen.queryByRole('link', { name: 'Audit Logs (Pro)' })
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
+      await screen.findByRole('combobox', { name: 'Workspace' })
+    ).toBeInTheDocument();
     expect(
-      screen.queryByRole('link', { name: 'Users (Pro)' })
+      screen.queryByPlaceholderText('Workspace name...')
     ).not.toBeInTheDocument();
+  });
+
+  it('keeps the name input open with the server error when create fails', async () => {
+    const createWorkspace = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('Workspace name conflicts with an existing Wiki page')
+      );
+    renderMenu('/cockpit', {}, { createWorkspace });
+
+    await submitNewWorkspace('ops');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Workspace name conflicts with an existing Wiki page'
+    );
+    expect(screen.getByPlaceholderText('Workspace name...')).toHaveValue('ops');
+  });
+
+  // A request that settles after its input was cancelled and reopened must
+  // not close the new input or show its error there.
+  it('ignores a create that settles after the input was reopened', async () => {
+    let rejectFirst: (reason: Error) => void = () => {};
+    const createWorkspace = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectFirst = reject;
+          })
+      )
+      .mockImplementationOnce(() => new Promise<void>(() => {}));
+    renderMenu('/cockpit', {}, { createWorkspace });
+
+    await submitNewWorkspace('ops');
+    fireEvent.keyDown(screen.getByPlaceholderText('Workspace name...'), {
+      key: 'Escape',
+    });
+    await submitNewWorkspace('platform');
+    rejectFirst(new Error('Workspace with this name already exists'));
+
+    expect(createWorkspace).toHaveBeenCalledTimes(2);
+    expect(await screen.findByPlaceholderText('Workspace name...')).toHaveValue(
+      'platform'
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the delete dialog open with the server error when delete fails', async () => {
+    const user = userEvent.setup();
+    const deleteWorkspace = vi
+      .fn()
+      .mockRejectedValue(
+        new Error('Delete workspace Wiki pages before deleting the workspace')
+      );
+    renderMenu(
+      '/cockpit',
+      {},
+      {
+        workspaces: [{ id: 'ws-1', name: 'ops' }],
+        workspaceSelection: { kind: WorkspaceKind.workspace, workspace: 'ops' },
+        deleteWorkspace,
+      }
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Delete Workspace' }));
+    const dialog = screen.getByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete' }));
+
+    expect(deleteWorkspace).toHaveBeenCalledWith('ws-1');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Delete workspace Wiki pages before deleting the workspace'
+    );
+    expect(dialog).toBeVisible();
   });
 });

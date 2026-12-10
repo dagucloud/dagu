@@ -143,8 +143,8 @@ func SanitizeIdentifier(identifier string) (string, error) {
 
 	// Validate characters
 	for i, r := range identifier {
-		if !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') &&
-			!(r >= '0' && r <= '9') && r != '_' && r != '.' {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') &&
+			(r < '0' || r > '9') && r != '_' && r != '.' {
 			return "", fmt.Errorf("invalid character %q at position %d in identifier %q", r, i, identifier)
 		}
 	}

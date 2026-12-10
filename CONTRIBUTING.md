@@ -7,7 +7,7 @@ You do not need to understand the whole repository before making a useful first 
 ## First 15 Minutes
 
 1. Fork the repository and clone it locally.
-2. Pick a small issue, then comment on it to claim the work. Use the [Discord server](https://discord.gg/gpahPUjGRk) if you have questions or get stuck for 20 minutes; that is expected.
+2. Pick a small issue, then comment on it to claim the work. Ask in [Discussions](https://github.com/dagucloud/dagu/discussions) if you have questions or get stuck for 20 minutes; that is expected.
 3. Choose the track closest to your change:
 
 | Track | Start with | First check |
@@ -39,6 +39,16 @@ Prerequisites depend on your track:
 - [Node.js (latest stable)](https://nodejs.org/en/download/) and [pnpm](https://pnpm.io/installation) for UI changes.
 - Go is also needed for the UI development loop, since starting the backend builds it.
 - Docs-only changes do not require the Go toolchain.
+
+### Nix
+
+If you use [Nix](https://nixos.org/download/), the flake gives you Go, Node.js, pnpm, make and the host tools the Makefile calls:
+
+```bash
+nix develop
+```
+
+The Makefile installs its Go tools and `protoc` into `.local` itself. Docker and Zig, used only by the image and keepalive targets, are not included.
 
 Building frontend assets:
 
@@ -127,6 +137,11 @@ Before submitting:
 
 - All PRs are reviewed by [maintainers](https://github.com/dagucloud/dagu/graphs/contributors).
 - Community members are encouraged to review and provide feedback.
+- CI runs lint and the Linux unit and integration tests on every push. The
+  Windows, conformance, and E2E checks run once a maintainer adds the
+  `full-ci` label, usually after review. The Windows tests also run when a PR
+  changes Go code built only for Windows, or with the `windows-ci` label.
+  Draft PRs run no checks.
 
 ## Issues
 

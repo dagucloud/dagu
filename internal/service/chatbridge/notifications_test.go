@@ -28,14 +28,14 @@ func TestNotificationSeenKeyIncludesStatus(t *testing.T) {
 func TestNotificationBatcher_SuccessBurstFlushesSingleDigest(t *testing.T) {
 	t.Parallel()
 
-	batcher := NewNotificationBatcher(10*time.Millisecond, 20*time.Millisecond)
+	batcher := NewNotificationBatcher(time.Hour, time.Hour)
 	defer batcher.Stop()
 
 	require.True(t, batcher.Enqueue("dest-1", testNotificationEvent(&ir.DAGRunStatus{Name: "briefing", DAGRunID: "run-1", AttemptID: "a1", Status: ir.Succeeded})))
 	require.True(t, batcher.Enqueue("dest-1", testNotificationEvent(&ir.DAGRunStatus{Name: "briefing", DAGRunID: "run-2", AttemptID: "a2", Status: ir.Succeeded})))
 	require.True(t, batcher.Enqueue("dest-1", testNotificationEvent(&ir.DAGRunStatus{Name: "sync", DAGRunID: "run-3", AttemptID: "a3", Status: ir.PartiallySucceeded})))
 
-	ready := waitForReadyBatch(t, batcher)
+	ready := releaseBatch(t, batcher, NotificationClassSuccessDigest)
 	assert.Equal(t, "dest-1", ready.Destination)
 	assert.Equal(t, NotificationClassSuccessDigest, ready.Batch.Class)
 	assert.Len(t, ready.Batch.Events, 3)
@@ -48,13 +48,15 @@ func TestNotificationBatcher_SuccessBurstFlushesSingleDigest(t *testing.T) {
 func TestNotificationBatcher_ReplacesWaitingWithSuccessBeforeFlush(t *testing.T) {
 	t.Parallel()
 
-	batcher := NewNotificationBatcher(15*time.Millisecond, 25*time.Millisecond)
+	batcher := NewNotificationBatcher(time.Hour, time.Hour)
 	defer batcher.Stop()
 
 	require.True(t, batcher.Enqueue("dest-1", testNotificationEvent(&ir.DAGRunStatus{Name: "briefing", DAGRunID: "run-1", AttemptID: "a1", Status: ir.Waiting})))
 	require.True(t, batcher.Enqueue("dest-1", testNotificationEvent(&ir.DAGRunStatus{Name: "briefing", DAGRunID: "run-1", AttemptID: "a1", Status: ir.Succeeded})))
 
-	ready := waitForReadyBatch(t, batcher)
+	batcher.flushBucketsLocked(NotificationClassUrgent)
+	assert.Empty(t, batcher.TakeReady(), "the waiting alert was replaced")
+	ready := releaseBatch(t, batcher, NotificationClassSuccessDigest)
 	assert.Equal(t, NotificationClassSuccessDigest, ready.Batch.Class)
 	require.Len(t, ready.Batch.Events, 1)
 	assert.Equal(t, ir.Succeeded, ready.Batch.Events[0].Status.Status)
@@ -228,7 +230,7 @@ func TestNotificationBatcher_DrainAndStopReturnsPendingBatchesOrderedAndStopsFlu
 func TestNotificationBatcher_DiscardDestinationsRemovesReadyAndBufferedBatches(t *testing.T) {
 	t.Parallel()
 
-	batcher := NewNotificationBatcher(80*time.Millisecond, 20*time.Millisecond)
+	batcher := NewNotificationBatcher(time.Hour, time.Hour)
 	defer batcher.Stop()
 
 	require.True(t, batcher.Enqueue("ready-remove", testNotificationEvent(&ir.DAGRunStatus{
@@ -254,8 +256,9 @@ func TestNotificationBatcher_DiscardDestinationsRemovesReadyAndBufferedBatches(t
 	batcher.flushBucketsLocked(NotificationClassSuccessDigest)
 
 	batcher.mu.Lock()
-	require.Len(t, batcher.ready, 2)
+	readyCount := len(batcher.ready)
 	batcher.mu.Unlock()
+	require.Equal(t, 2, readyCount)
 
 	batcher.DiscardDestinations([]string{"ready-remove", "buffered-remove"})
 
@@ -263,15 +266,14 @@ func TestNotificationBatcher_DiscardDestinationsRemovesReadyAndBufferedBatches(t
 	require.Len(t, ready, 1)
 	assert.Equal(t, "ready-keep", ready[0].Destination)
 
-	require.Never(t, func() bool {
-		return len(batcher.TakeReady()) > 0
-	}, 200*time.Millisecond, 20*time.Millisecond)
+	batcher.flushBucketsLocked(NotificationClassUrgent)
+	assert.Empty(t, batcher.TakeReady(), "the discarded urgent bucket releases nothing")
 }
 
 func TestNotificationBatcher_DiscardEventsRemovesReadyAndBufferedEvents(t *testing.T) {
 	t.Parallel()
 
-	batcher := NewNotificationBatcher(80*time.Millisecond, 20*time.Millisecond)
+	batcher := NewNotificationBatcher(time.Hour, time.Hour)
 	defer batcher.Stop()
 
 	readyEvent := testNotificationEvent(&ir.DAGRunStatus{
@@ -304,11 +306,7 @@ func TestNotificationBatcher_DiscardEventsRemovesReadyAndBufferedEvents(t *testi
 	})
 
 	assert.Empty(t, batcher.TakeReady())
-	select {
-	case <-batcher.ReadyC():
-	default:
-	}
-	ready := waitForReadyBatch(t, batcher)
+	ready := releaseBatch(t, batcher, NotificationClassUrgent)
 	require.Len(t, ready.Batch.Events, 1)
 	assert.Equal(t, bufferedKeep.Key, ready.Batch.Events[0].Key)
 }
@@ -389,6 +387,19 @@ func TestNotificationBatcher_ClonesStatusSnapshot(t *testing.T) {
 	assert.Equal(t, "node failed", got.Nodes[0].Error)
 	require.NotNil(t, got.OnFailure)
 	assert.Equal(t, "handler failed", got.OnFailure.Error)
+}
+
+// releaseBatch ends the batch window of class and returns the one batch it
+// releases. Tests that build a batch from several Enqueue calls use an
+// hour-long window and this release, so the batch holds every event however
+// slowly the test runs.
+func releaseBatch(t *testing.T, batcher *NotificationBatcher, class NotificationClass) NotificationPendingBatch {
+	t.Helper()
+
+	batcher.flushBucketsLocked(class)
+	ready := batcher.TakeReady()
+	require.Len(t, ready, 1)
+	return ready[0]
 }
 
 func waitForReadyBatch(t *testing.T, batcher *NotificationBatcher) NotificationPendingBatch {

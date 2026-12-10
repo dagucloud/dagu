@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/mholt/archives"
 )
 
@@ -67,7 +66,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		Destination: e.cfg.Destination,
 	}
 
-	sourceInfo, err := os.Stat(e.cfg.Source)
+	sourceInfo, err := os.Stat(e.sourcePath)
 	if err != nil {
 		return wrapError(ErrSourceNotFound, err)
 	}
@@ -75,13 +74,13 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		return wrapError(ErrConfig, fmt.Errorf("source must be a file"))
 	}
 
-	srcFile, err := os.Open(e.cfg.Source)
+	srcFile, err := os.Open(e.sourcePath)
 	if err != nil {
 		return wrapError(ErrSourceNotFound, err)
 	}
-	defer srcFile.Close()
+	defer func() { _ = srcFile.Close() }()
 
-	format, err := e.determineFormat(ctx, e.cfg.Source, srcFile)
+	format, err := e.determineFormat(ctx, e.sourcePath, srcFile)
 	if err != nil {
 		return err
 	}
@@ -92,7 +91,7 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 	}
 
 	if e.cfg.VerifyIntegrity {
-		if err := e.verifyArchiveReadable(ctx, e.cfg.Source, srcFile, format); err != nil {
+		if err := e.verifyArchiveReadable(ctx, e.sourcePath, srcFile, format); err != nil {
 			return wrapError(ErrCorrupted, err)
 		}
 		res.VerifyPerformed = true
@@ -101,17 +100,27 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 		}
 	}
 
-	dest := e.cfg.Destination
-	if dest == "" {
-		dest = "."
-	}
+	dest := e.destPath
 	destRoot := filepath.Clean(dest)
 	if err := e.ensureDir(dest); err != nil {
 		return err
 	}
+	// Writes go through root, which refuses any path that leaves the
+	// destination, including through links that earlier entries created.
+	var root *os.Root
+	var destReal string
+	if !e.cfg.DryRun {
+		if root, err = os.OpenRoot(destRoot); err != nil {
+			return wrapError(ErrDestination, err)
+		}
+		defer func() { _ = root.Close() }()
+		if destReal, err = filepath.EvalSymlinks(destRoot); err != nil {
+			return wrapError(ErrDestination, err)
+		}
+	}
 
 	preservePaths := e.cfg.PreservePaths
-	handle := func(handleCtx context.Context, file archives.FileInfo) error {
+	handle := func(handleCtx context.Context, file archives.FileInfo) (err error) {
 		select {
 		case <-handleCtx.Done():
 			return handleCtx.Err()
@@ -139,28 +148,25 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return joinErr
 		}
 
-		if file.IsDir() {
-			if err := e.ensureDir(targetPath); err != nil {
-				return err
-			}
-			return nil
-		}
-
-		parentDir := filepath.Dir(targetPath)
-		if parentDir != "" && parentDir != "." {
-			if err := e.ensureDir(parentDir); err != nil {
-				return err
-			}
-		}
-
 		if e.cfg.DryRun {
-			res.FilesExtracted++
-			res.BytesExtracted += file.Size()
+			if !file.IsDir() {
+				res.FilesExtracted++
+				res.BytesExtracted += file.Size()
+			}
 			return nil
+		}
+
+		if file.IsDir() {
+			return mkdirInRoot(root, rel)
+		}
+		if parent := filepath.Dir(rel); parent != "." {
+			if err := mkdirInRoot(root, parent); err != nil {
+				return err
+			}
 		}
 
 		if !e.cfg.Overwrite {
-			if _, err := os.Stat(targetPath); err == nil {
+			if _, err := root.Lstat(rel); err == nil {
 				return fmt.Errorf("%w: destination %q exists (overwrite disabled)", ErrDestination, targetPath)
 			}
 		}
@@ -170,25 +176,19 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			if linkTarget == "" {
 				return fmt.Errorf("%w: empty symlink target", ErrCorrupted)
 			}
-			if filepath.IsAbs(linkTarget) {
+			// On Windows, a target with a volume name, such as C:foo, resolves
+			// from that volume even when filepath.IsAbs reports false.
+			if filepath.IsAbs(linkTarget) || filepath.VolumeName(linkTarget) != "" {
 				return fmt.Errorf("%w: symlink target %q is absolute", ErrCorrupted, linkTarget)
 			}
 
-			// Validate symlink doesn't escape destination directory
-			symlinkParent := filepath.Dir(targetPath)
-			resolvedTarget := filepath.Clean(filepath.Join(symlinkParent, linkTarget))
-			if !pathWithin(destRoot, resolvedTarget) {
-				return fmt.Errorf("%w: symlink target %q escapes destination", ErrCorrupted, linkTarget)
-			}
-
-			// Convert to safe relative path
-			safeTarget, err := filepath.Rel(symlinkParent, resolvedTarget)
+			safeTarget, err := linkTargetWithin(destReal, filepath.Join(destRoot, filepath.Dir(rel)), linkTarget)
 			if err != nil {
-				return wrapError(ErrExtract, err)
+				return err
 			}
 
-			_ = fileutil.Remove(targetPath)
-			if err := os.Symlink(safeTarget, targetPath); err != nil {
+			_ = root.Remove(rel)
+			if err := root.Symlink(safeTarget, rel); err != nil {
 				if errors.Is(err, fs.ErrPermission) {
 					return fmt.Errorf("%w: %v", ErrPermission, err)
 				}
@@ -198,20 +198,24 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
-		destFile, err := os.OpenFile(targetPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileModeFor(file))
+		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileModeFor(file))
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
 				return fmt.Errorf("%w: %v", ErrPermission, err)
 			}
 			return wrapError(ErrDestination, err)
 		}
-		defer destFile.Close()
+		defer func() {
+			if closeErr := destFile.Close(); closeErr != nil && err == nil {
+				err = wrapError(ErrDestination, closeErr)
+			}
+		}()
 
 		src, err := file.Open()
 		if err != nil {
 			return err
 		}
-		defer src.Close()
+		defer func() { _ = src.Close() }()
 
 		written, err := io.Copy(destFile, src)
 		if err != nil {
@@ -250,13 +254,13 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 		Destination: e.cfg.Destination,
 	}
 
-	srcInfo, err := os.Stat(e.cfg.Source)
+	srcInfo, err := os.Stat(e.sourcePath)
 	if err != nil {
 		return wrapError(ErrSourceNotFound, err)
 	}
 
 	if !e.cfg.DryRun {
-		destDir := filepath.Dir(e.cfg.Destination)
+		destDir := filepath.Dir(e.destPath)
 		if destDir != "" {
 			if err := e.ensureDir(destDir); err != nil {
 				return err
@@ -270,11 +274,17 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 	}
 
 	filesMap := map[string]string{
-		e.cfg.Source: "",
+		e.sourcePath: "",
 	}
 
 	if srcInfo.IsDir() {
-		filesMap[e.cfg.Source] = filepath.Base(e.cfg.Source)
+		if root := filepath.Base(e.cfg.Source); root == "." {
+			// A source of "." archives the directory's contents at the root.
+			// A trailing separator makes FilesFromDisk add the contents only.
+			filesMap = map[string]string{e.sourcePath + string(filepath.Separator): ""}
+		} else {
+			filesMap[e.sourcePath] = root
+		}
 	}
 
 	files, err := archives.FilesFromDisk(ctx, &archives.FromDiskOptions{
@@ -306,22 +316,8 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 		return e.resultWriter(res)
 	}
 
-	outFile, err := os.Create(e.cfg.Destination)
-	if err != nil {
-		if errors.Is(err, fs.ErrPermission) {
-			return fmt.Errorf("%w: %v", ErrPermission, err)
-		}
-		return wrapError(ErrDestination, err)
-	}
-	defer outFile.Close()
-
-	archiver, ok := format.(archives.Archiver)
-	if !ok {
-		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
-	}
-
-	if err := archiver.Archive(ctx, outFile, filtered); err != nil {
-		return wrapError(ErrCreate, err)
+	if err := e.writeArchive(ctx, format, filtered); err != nil {
+		return err
 	}
 
 	for _, f := range filtered {
@@ -330,7 +326,7 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 	}
 
 	if e.cfg.VerifyIntegrity {
-		if err := e.verifyArchiveReadable(ctx, e.cfg.Destination, nil, format); err != nil {
+		if err := e.verifyArchiveReadable(ctx, e.destPath, nil, format); err != nil {
 			return wrapError(ErrCorrupted, err)
 		}
 		res.VerifyPerformed = true
@@ -340,6 +336,32 @@ func (e *executorImpl) runCreate(ctx context.Context) error {
 	return e.resultWriter(res)
 }
 
+// writeArchive writes files to the destination as an archive in format.
+func (e *executorImpl) writeArchive(ctx context.Context, format archives.Format, files []archives.FileInfo) (err error) {
+	outFile, err := os.Create(e.destPath)
+	if err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("%w: %v", ErrPermission, err)
+		}
+		return wrapError(ErrDestination, err)
+	}
+	defer func() {
+		if closeErr := outFile.Close(); closeErr != nil && err == nil {
+			err = wrapError(ErrDestination, closeErr)
+		}
+	}()
+
+	archiver, ok := format.(archives.Archiver)
+	if !ok {
+		return wrapError(ErrCreate, fmt.Errorf("format %T cannot create archives", format))
+	}
+
+	if err := archiver.Archive(ctx, outFile, files); err != nil {
+		return wrapError(ErrCreate, err)
+	}
+	return nil
+}
+
 func (e *executorImpl) runList(ctx context.Context) error {
 	start := time.Now()
 	res := listResult{
@@ -347,19 +369,19 @@ func (e *executorImpl) runList(ctx context.Context) error {
 		Source:    e.cfg.Source,
 	}
 
-	file, err := os.Open(e.cfg.Source)
+	file, err := os.Open(e.sourcePath)
 	if err != nil {
 		return wrapError(ErrSourceNotFound, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
-	format, err := e.determineFormat(ctx, e.cfg.Source, file)
+	format, err := e.determineFormat(ctx, e.sourcePath, file)
 	if err != nil {
 		return err
 	}
 
 	if e.cfg.VerifyIntegrity {
-		if err := e.verifyArchiveReadable(ctx, e.cfg.Source, file, format); err != nil {
+		if err := e.verifyArchiveReadable(ctx, e.sourcePath, file, format); err != nil {
 			return wrapError(ErrCorrupted, err)
 		}
 		res.Verified = true
@@ -368,7 +390,7 @@ func (e *executorImpl) runList(ctx context.Context) error {
 		}
 	}
 
-	entries, err := e.walkArchive(ctx, file, e.cfg.Source, format)
+	entries, err := e.walkArchive(ctx, file, e.sourcePath, format)
 	if err != nil {
 		return err
 	}
@@ -399,15 +421,6 @@ func (e *executorImpl) determineFormat(ctx context.Context, path string, reader 
 			return nil, wrapError(ErrFormatDetection, err)
 		}
 		return applyPassword(format, e.cfg.Password), nil
-	}
-
-	if reader == nil {
-		file, err := os.Open(path)
-		if err != nil {
-			return nil, wrapError(ErrSourceNotFound, err)
-		}
-		defer file.Close()
-		reader = file
 	}
 
 	if _, err := reader.Seek(0, io.SeekStart); err != nil {
@@ -459,11 +472,11 @@ func (e *executorImpl) verifyArchiveReadable(ctx context.Context, path string, s
 		file       *os.File
 		needsClose bool
 		err        error
-		reader     archives.ReaderAtSeeker = stream
+		reader     = stream
 	)
 
 	if reader == nil {
-		file, err = os.Open(path)
+		file, err = os.Open(path) //nolint:gosec // path is the archive the step just created
 		if err != nil {
 			return err
 		}
@@ -513,30 +526,11 @@ func (e *executorImpl) verifyArchiveReadable(ctx context.Context, path string, s
 }
 
 func (e *executorImpl) walkArchive(ctx context.Context, file *os.File, path string, format archives.Format) ([]listEntry, error) {
-	var (
-		reader     archives.ReaderAtSeeker = file
-		needsClose bool
-	)
-
-	if reader == nil {
-		var err error
-		file, err = os.Open(path)
-		if err != nil {
-			return nil, wrapError(ErrSourceNotFound, err)
-		}
-		reader = file
-		needsClose = true
-	}
-
-	if needsClose {
-		defer file.Close()
-	}
-
-	if err := resetReader(reader); err != nil {
+	if err := resetReader(file); err != nil {
 		return nil, wrapError(ErrCorrupted, err)
 	}
 
-	fsys, err := e.openArchiveFS(ctx, path, reader, format)
+	fsys, err := e.openArchiveFS(ctx, path, file, format)
 	if err != nil {
 		return nil, wrapError(ErrCorrupted, err)
 	}
@@ -682,8 +676,83 @@ func bz2WithLevel(level int) archives.Bz2 {
 	return archives.Bz2{CompressionLevel: level}
 }
 
+// mkdirInRoot creates dir, relative to root, with its missing parents.
+func mkdirInRoot(root *os.Root, dir string) error {
+	if err := root.MkdirAll(dir, 0o755); err != nil {
+		if errors.Is(err, fs.ErrPermission) {
+			return fmt.Errorf("%w: %w", ErrPermission, err)
+		}
+		return fmt.Errorf("%w: %w", ErrDestination, err)
+	}
+	return nil
+}
+
+// linkTargetWithin returns linkTarget in clean form relative to linkDir, the
+// directory a link is created in, and fails when the target leaves destReal.
+// linkDir and the links the target passes through are resolved on disk, so
+// neither a link an earlier entry created nor one the destination already held
+// can carry the target outside. In clean form, ".." elements only lead, so
+// entries extracted later cannot redirect the link.
+func linkTargetWithin(destReal, linkDir, linkTarget string) (string, error) {
+	dirReal, err := filepath.EvalSymlinks(linkDir)
+	if err != nil {
+		return "", wrapError(ErrDestination, err)
+	}
+	rel, err := filepath.Rel(dirReal, filepath.Join(dirReal, linkTarget))
+	if err != nil {
+		return "", wrapError(ErrExtract, err)
+	}
+	if !resolvesWithin(destReal, dirReal, rel) {
+		return "", fmt.Errorf("%w: symlink target %q escapes destination", ErrCorrupted, linkTarget)
+	}
+	return rel, nil
+}
+
+// maxLinkHops bounds the links resolvesWithin follows, so a cycle of links ends.
+const maxLinkHops = 40
+
+// resolvesWithin reports whether target, read from dir, stays inside root at
+// every step when the links on disk are followed. Elements that do not exist
+// are taken as written. Like os.Root, it treats an absolute link as leaving
+// root. root and dir are resolved paths.
+func resolvesWithin(root, dir, target string) bool {
+	cur := dir
+	parts := strings.Split(filepath.ToSlash(target), "/")
+	for hops := 0; len(parts) > 0; {
+		part := parts[0]
+		parts = parts[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+		default:
+			next := filepath.Join(cur, part)
+			link, err := os.Readlink(next)
+			if err != nil {
+				// next is not a link, or does not exist yet.
+				cur = next
+				break
+			}
+			// On Windows, a link with a volume name or a leading separator
+			// is absolute even when filepath.IsAbs reports false.
+			link = filepath.ToSlash(link)
+			if hops++; hops > maxLinkHops || filepath.VolumeName(link) != "" || strings.HasPrefix(link, "/") {
+				return false
+			}
+			parts = append(strings.Split(link, "/"), parts...)
+		}
+		if !pathWithin(root, cur) {
+			return false
+		}
+	}
+	return true
+}
+
+// fileModeFor returns the permission bits to create an entry's file with.
+// os.Root takes no other bits, so setuid, setgid, and sticky bits are dropped.
 func fileModeFor(info archives.FileInfo) fs.FileMode {
-	mode := info.Mode()
+	mode := info.Mode().Perm()
 	if mode == 0 {
 		return 0o644
 	}

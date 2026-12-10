@@ -9,10 +9,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -218,7 +220,7 @@ func TestAuthenticateOAuthPreservesServerChallenge(t *testing.T) {
 		},
 	}
 	err = mailer.authenticateOAuth(context.Background(), client)
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrTokenRejected)
 	assert.ErrorContains(t, err, "535")
 	assert.ErrorContains(t, err, challenge)
 	assert.Equal(t, 1, tokenCalls)
@@ -526,6 +528,124 @@ func TestComposeMailSanitizesHeaders(t *testing.T) {
 	assert.Contains(t, payload, "To: to@example.comX-Dagu-To: injected")
 	assert.Contains(t, payload, "From: from@example.comX-Dagu-From: injected")
 	assert.Contains(t, payload, "Subject: subjectX-Dagu-Subject: injected")
+}
+
+func TestComposeMailEncodesNonASCIIHeaders(t *testing.T) {
+	t.Parallel()
+
+	client := New(Config{})
+	payload, err := client.composeMail(
+		[]string{"to@example.com"},
+		nil,
+		"ダグ通知 <sender@example.com>",
+		"ジョブ失敗: daily-report",
+		"body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	message, err := mail.ReadMessage(bytes.NewReader(payload))
+	require.NoError(t, err)
+
+	rawSubject := message.Header.Get("Subject")
+	assertASCIIHeader(t, "Subject", rawSubject)
+	decodedSubject, err := new(mime.WordDecoder).DecodeHeader(rawSubject)
+	require.NoError(t, err)
+	assert.Equal(t, "ジョブ失敗: daily-report", decodedSubject)
+
+	rawFrom := message.Header.Get("From")
+	assertASCIIHeader(t, "From", rawFrom)
+	parsedFrom, err := mail.ParseAddress(rawFrom)
+	require.NoError(t, err)
+	assert.Equal(t, "ダグ通知", parsedFrom.Name)
+	assert.Equal(t, "sender@example.com", parsedFrom.Address)
+}
+
+func TestSendNonASCIIFromDisplayNameAndSubject(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	defer func() {
+		_ = server.Close()
+	}()
+
+	go server.Serve()
+
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{Host: host, Port: port})
+	err = client.Send(
+		context.Background(),
+		"ダグ通知 <sender@example.com>",
+		[]string{"to@example.com"},
+		"ジョブ失敗: daily-report",
+		"Body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"sender@example.com"}, server.RecordedMailFrom())
+
+	payloads := server.RecordedDataBodies()
+	require.Len(t, payloads, 1)
+	message, err := mail.ReadMessage(bytes.NewReader([]byte(payloads[0])))
+	require.NoError(t, err)
+
+	rawSubject := message.Header.Get("Subject")
+	assertASCIIHeader(t, "Subject", rawSubject)
+	decodedSubject, err := new(mime.WordDecoder).DecodeHeader(rawSubject)
+	require.NoError(t, err)
+	assert.Equal(t, "ジョブ失敗: daily-report", decodedSubject)
+
+	rawFrom := message.Header.Get("From")
+	assertASCIIHeader(t, "From", rawFrom)
+	parsedFrom, err := mail.ParseAddress(rawFrom)
+	require.NoError(t, err)
+	assert.Equal(t, "ダグ通知", parsedFrom.Name)
+	assert.Equal(t, "sender@example.com", parsedFrom.Address)
+}
+
+// MAIL FROM must keep the quotes of a local part that SMTP cannot accept bare.
+func TestSendQuotedSenderEnvelope(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range []string{
+		`"daily reports"@example.com`,
+		`Reports <"daily reports"@example.com>`,
+	} {
+		t.Run(from, func(t *testing.T) {
+			t.Parallel()
+
+			server, err := newSMTPRecordingServer()
+			require.NoError(t, err)
+			defer func() {
+				_ = server.Close()
+			}()
+
+			go server.Serve()
+
+			host, port, err := net.SplitHostPort(server.Address())
+			require.NoError(t, err)
+
+			client := New(Config{Host: host, Port: port})
+			err = client.Send(context.Background(), from, []string{"to@example.com"}, "Subject", "Body", nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{`"daily reports"@example.com`}, server.RecordedMailFrom())
+		})
+	}
+}
+
+func assertASCIIHeader(t *testing.T, name, value string) {
+	t.Helper()
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 0x80 {
+			t.Errorf("%s header contains non-ASCII byte 0x%x: %q", name, value[i], value)
+			return
+		}
+	}
 }
 
 func TestComposeMailMessageIDUsesFromDomain(t *testing.T) {
@@ -912,13 +1032,17 @@ func TestSendWithRecipientsAddsCcHeaderAndOmitsBccHeader(t *testing.T) {
 	host, port, err := net.SplitHostPort(server.Address())
 	require.NoError(t, err)
 
+	// The blind copy's address has letters that are not hex digits, so the
+	// random hex Message-ID, which ends in the sender's domain, can never
+	// spell it by chance.
+	const hidden = "hidden@example.com"
 	mailer := New(Config{Host: host, Port: port})
 	err = mailer.SendWithRecipients(
 		context.Background(),
 		"from@example.com",
 		[]string{"to@example.com"},
 		[]string{"cc@example.com"},
-		[]string{"bcc@example.com"},
+		[]string{hidden},
 		"Subject",
 		"Body",
 		nil,
@@ -930,23 +1054,27 @@ func TestSendWithRecipientsAddsCcHeaderAndOmitsBccHeader(t *testing.T) {
 	payload := payloads[0]
 	require.Contains(t, payload, "To: to@example.com")
 	require.Contains(t, payload, "Cc: cc@example.com")
-	require.NotContains(t, payload, "bcc@example.com")
+	require.NotContains(t, payload, "\r\nBcc:")
+	require.NotContains(t, payload, hidden)
 	assert.ElementsMatch(t, []string{
 		"to@example.com",
 		"cc@example.com",
-		"bcc@example.com",
+		hidden,
 	}, server.RecordedRecipients())
 }
 
 type smtpRecordingServer struct {
 	listener           net.Listener
+	leafDER            []byte
 	advertiseSTARTTLS  bool
+	upgradeTLS         *tls.Config // when set, STARTTLS really upgrades the connection
 	mailFromResponse   string
 	rcptToResponse     string
 	startTLSResponse   string
 	mu                 sync.Mutex
 	startTLSCount      int
 	recordedDataBodies []string
+	recordedMailFrom   []string
 	recordedRecipients []string
 }
 
@@ -983,14 +1111,20 @@ func (s *smtpRecordingServer) RecordedDataBodies() []string {
 	return append([]string(nil), s.recordedDataBodies...)
 }
 
+func (s *smtpRecordingServer) RecordedMailFrom() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.recordedMailFrom...)
+}
+
 func (s *smtpRecordingServer) RecordedRecipients() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.recordedRecipients...)
 }
 
-func smtpPathAddress(line string) string {
-	address := strings.TrimSpace(strings.TrimPrefix(line, "RCPT TO:"))
+func smtpPathAddress(line, command string) string {
+	address := strings.TrimSpace(strings.TrimPrefix(line, command))
 	address = strings.Trim(address, "<>")
 	return strings.TrimSpace(address)
 }
@@ -1033,12 +1167,23 @@ func (s *smtpRecordingServer) handleConnection(conn net.Conn) {
 			s.mu.Lock()
 			s.startTLSCount++
 			s.mu.Unlock()
+			if s.upgradeTLS != nil {
+				_, _ = writer.WriteString("220 Ready to start TLS\r\n")
+				_ = writer.Flush()
+				conn = tls.Server(conn, s.upgradeTLS)
+				reader = bufio.NewReader(conn)
+				writer = bufio.NewWriter(conn)
+				continue
+			}
 			_, _ = writer.WriteString(s.startTLSResponse)
 		case strings.HasPrefix(line, "MAIL FROM:"):
+			s.mu.Lock()
+			s.recordedMailFrom = append(s.recordedMailFrom, smtpPathAddress(line, "MAIL FROM:"))
+			s.mu.Unlock()
 			_, _ = writer.WriteString(s.mailFromResponse)
 		case strings.HasPrefix(line, "RCPT TO:"):
 			s.mu.Lock()
-			s.recordedRecipients = append(s.recordedRecipients, smtpPathAddress(line))
+			s.recordedRecipients = append(s.recordedRecipients, smtpPathAddress(line, "RCPT TO:"))
 			s.mu.Unlock()
 			_, _ = writer.WriteString(s.rcptToResponse)
 		case strings.HasPrefix(line, "DATA"):
@@ -1204,10 +1349,11 @@ func TestMailerTimeout(t *testing.T) {
 		mailTimeout = originalTimeout
 	}()
 
-	// Set a shorter timeout for testing
-	mailTimeout = 2 * time.Second
+	// The servers that never answer hold a request past a timeout this short.
+	const shortTimeout = 200 * time.Millisecond
 
 	t.Run("SendWithNoAuthTimeoutOnConnection", func(t *testing.T) {
+		mailTimeout = shortTimeout
 		// Create a listener that accepts connections but never responds
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		require.NoError(t, err)
@@ -1219,13 +1365,15 @@ func TestMailerTimeout(t *testing.T) {
 		host, port, err := net.SplitHostPort(listener.Addr().String())
 		require.NoError(t, err)
 
+		done := make(chan struct{})
+		defer close(done)
 		go func() {
 			conn, err := listener.Accept()
 			if err != nil {
 				return
 			}
 			// Accept connection but don't send SMTP greeting
-			time.Sleep(5 * time.Second)
+			<-done
 			_ = conn.Close()
 		}()
 
@@ -1247,8 +1395,9 @@ func TestMailerTimeout(t *testing.T) {
 	})
 
 	t.Run("SendWithNoAuthTimeoutDuringSMTPSession", func(t *testing.T) {
+		mailTimeout = shortTimeout
 		// Create a mock server that delays responses
-		server, err := newMockSMTPServer(0, 0, 3*time.Second)
+		server, err := newMockSMTPServer(0, 0, 5*shortTimeout)
 		require.NoError(t, err)
 		defer func() {
 			_ = server.Close()
@@ -1279,6 +1428,7 @@ func TestMailerTimeout(t *testing.T) {
 	})
 
 	t.Run("SendWithNoAuthSuccessfulWithinTimeout", func(t *testing.T) {
+		mailTimeout = 2 * time.Second
 		// Create a mock server that responds quickly
 		server, err := newMockSMTPServer(0, 0, 0)
 		require.NoError(t, err)
@@ -1377,8 +1527,10 @@ func newTLSRecordingServer(t *testing.T) *smtpRecordingServer {
 	t.Helper()
 	server, err := newSMTPRecordingServer()
 	require.NoError(t, err)
+	cert := newTestTLSCertificate(t)
+	server.leafDER = cert.Certificate[0]
 	server.listener = tls.NewListener(server.listener, &tls.Config{
-		Certificates: []tls.Certificate{newTestTLSCertificate(t)},
+		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
 	})
 	t.Cleanup(func() { _ = server.Close() })
@@ -1416,6 +1568,98 @@ func TestSendWithImplicitTLSVerifiesCertificate(t *testing.T) {
 	var certErr *tls.CertificateVerificationError
 	require.ErrorAs(t, err, &certErr)
 	assert.Empty(t, server.RecordedRecipients())
+}
+
+func TestApplyCertPin(t *testing.T) {
+	t.Parallel()
+
+	want := strings.Repeat("ab", 32)
+	for _, in := range []string{want, strings.ToUpper(want), " " + want + " ", strings.TrimSuffix(strings.Repeat("AB:", 32), ":")} {
+		got, err := NormalizeCertSHA256(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got)
+	}
+	for _, in := range []string{"", "abc", strings.Repeat("ab", 31), strings.Repeat("ab", 33), strings.Repeat("zz", 32)} {
+		_, err := NormalizeCertSHA256(in)
+		assert.Error(t, err, in)
+	}
+
+	cfg := &tls.Config{}
+	require.NoError(t, ApplyCertPin(cfg, ""))
+	assert.False(t, cfg.InsecureSkipVerify)
+	assert.Nil(t, cfg.VerifyConnection)
+	require.ErrorContains(t, ApplyCertPin(cfg, "nope"), "tls_cert_sha256 must be")
+
+	leaf := []byte("leaf certificate")
+	sum := sha256.Sum256(leaf)
+	require.NoError(t, ApplyCertPin(cfg, hex.EncodeToString(sum[:])))
+	assert.True(t, cfg.InsecureSkipVerify)
+	peers := func(raws ...[]byte) tls.ConnectionState {
+		state := tls.ConnectionState{}
+		for _, raw := range raws {
+			state.PeerCertificates = append(state.PeerCertificates, &x509.Certificate{Raw: raw})
+		}
+		return state
+	}
+	assert.NoError(t, cfg.VerifyConnection(peers(leaf, []byte("intermediate"))))
+	assert.ErrorContains(t, cfg.VerifyConnection(peers([]byte("other"))), "does not match")
+	// Only the leaf counts: a matching certificate further down the chain is not enough.
+	assert.ErrorContains(t, cfg.VerifyConnection(peers([]byte("other"), leaf)), "does not match")
+	assert.ErrorContains(t, cfg.VerifyConnection(peers()), "no certificate")
+}
+
+// A pinned certificate is accepted without chain verification; any other
+// certificate fails the handshake before the server sees a message.
+func TestSendWithPinnedCertificate(t *testing.T) {
+	t.Parallel()
+
+	server := newTLSRecordingServer(t)
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+	sum := sha256.Sum256(server.leafDER)
+	send := func(pin string) error {
+		client := New(Config{
+			Host: host, Port: port, Username: "sender@example.com", Password: "secret",
+			Security: SecurityTLS, TLSCertSHA256: pin,
+		})
+		return client.Send(context.Background(), "sender@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+	}
+
+	require.ErrorContains(t, send(strings.Repeat("00", 32)), "does not match tls_cert_sha256")
+	assert.Empty(t, server.RecordedRecipients())
+	require.ErrorContains(t, send("zz"), "tls_cert_sha256 must be a SHA-256 fingerprint")
+
+	require.NoError(t, send(strings.ToUpper(hex.EncodeToString(sum[:]))))
+	assert.Equal(t, []string{"to@example.com"}, server.RecordedRecipients())
+}
+
+// The pin also applies to the certificate the server presents after STARTTLS.
+func TestSendWithPinnedCertificateAfterSTARTTLS(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	cert := newTestTLSCertificate(t)
+	server.advertiseSTARTTLS = true
+	server.upgradeTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	t.Cleanup(func() { _ = server.Close() })
+	go server.Serve()
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+	sum := sha256.Sum256(cert.Certificate[0])
+	send := func(pin string) error {
+		client := New(Config{
+			Host: host, Port: port, Username: "sender@example.com", Password: "secret",
+			Security: SecurityStartTLS, TLSCertSHA256: pin,
+		})
+		return client.Send(context.Background(), "sender@example.com", []string{"to@example.com"}, "Subject", "Body", nil)
+	}
+
+	require.ErrorContains(t, send(strings.Repeat("00", 32)), "does not match tls_cert_sha256")
+	assert.Empty(t, server.RecordedRecipients())
+
+	require.NoError(t, send(hex.EncodeToString(sum[:])))
+	assert.Equal(t, []string{"to@example.com"}, server.RecordedRecipients())
 }
 
 func TestSendWithRequiredSTARTTLSRefusesPlainServer(t *testing.T) {

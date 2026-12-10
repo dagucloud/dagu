@@ -288,6 +288,8 @@ steps:
 }
 
 func TestParallelExecution_WithOutput(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	items := []string{"A", "B", "C"}
 	if runtime.GOOS == "windows" {
 		items = items[:2]
@@ -357,6 +359,8 @@ func TestParallelExecution_WithOutput(t *testing.T) {
 // the step outputs channel, in parallel item order, and that a downstream step
 // addresses an entry by its index.
 func TestParallelExecution_ChildOutputsPropagation(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	items := []string{"alpha", "beta"}
 	dagContent := fmt.Sprintf(`steps:
   - id: fan_out
@@ -414,6 +418,8 @@ steps:
 // A parallel step whose collected child outputs do not fit the run's output
 // budget still succeeds; only the step outputs channel stays empty.
 func TestParallelExecution_ChildOutputsExceedLimit(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	// Larger than max_output_size once two children contribute, and a literal
 	// so the child command stays the same on every shell.
 	payload := strings.Repeat("x", 300)
@@ -541,6 +547,8 @@ steps:
 }
 
 func TestParallelExecution_AbortStopsPendingLaunches(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 	releaseFile := filepath.Join(t.TempDir(), "parallel-abort.release")
 	startedDir := filepath.Join(t.TempDir(), "parallel-abort-started")
@@ -616,6 +624,8 @@ steps:
 }
 
 func TestParallelExecution_AbortSuppressesPendingRetry(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	markerFile := filepath.Join(t.TempDir(), "parallel-first-attempt.marker")
 	childScript := test.JoinLines(
 		test.ForOS(
@@ -715,6 +725,8 @@ steps:
 }
 
 func TestParallelExecution_DeterministicIDs(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	dagContent := `steps:
   - action: dag.run
     with:
@@ -756,6 +768,8 @@ func TestParallelExecution_DeterministicIDs(t *testing.T) {
 }
 
 func TestParallelExecution_PartialFailure(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	childScript := `
       if [ "${INPUT}" = "fail" ]; then
         echo "Failing as requested"
@@ -810,6 +824,8 @@ steps:
 }
 
 func TestParallelExecution_OutputCaptureWithFailures(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	childScript := `
       INPUT="${INPUT}"
       echo "Output for ${INPUT}"
@@ -877,6 +893,8 @@ steps:
 }
 
 func TestParallelExecution_OutputCaptureWithRetry(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	counterFile := filepath.Join(t.TempDir(), "test_retry_counter.txt")
 	t.Cleanup(func() { _ = os.Remove(counterFile) })
 	childScript := retryOutputStepScript(counterFile)
@@ -931,6 +949,8 @@ steps:
 }
 
 func TestParallelExecution_MinimalRetry(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const dagContent = `steps:
   - action: dag.run
     with:
@@ -964,6 +984,8 @@ steps:
 }
 
 func TestParallelExecution_RetryAndContinueOn(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const dagContent = `steps:
   - action: dag.run
     with:
@@ -1010,6 +1032,8 @@ steps:
 }
 
 func TestParallelExecution_OutputsArray(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	dagContent := `steps:
   - action: dag.run
     with:
@@ -1069,6 +1093,8 @@ func TestParallelExecution_OutputsArray(t *testing.T) {
 }
 
 func TestParallelExecution_ExceedsMaxLimit(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	items := make([]string, 1001)
 	for i := range items {
 		items[i] = fmt.Sprintf("        - \"item%d\"", i)
@@ -1094,6 +1120,8 @@ func TestParallelExecution_ExceedsMaxLimit(t *testing.T) {
 }
 
 func TestParallelExecution_ExactlyMaxLimit(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	helper := test.Setup(t)
 
 	items := make([]string, 1000)
@@ -1132,6 +1160,8 @@ func TestParallelExecution_ExactlyMaxLimit(t *testing.T) {
 }
 
 func TestParallelExecution_ObjectItemProperties(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	configItems := []struct {
 		region string
 		bucket string
@@ -1220,6 +1250,8 @@ params:
 }
 
 func TestParallelExecution_DynamicFileDiscovery(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	helper := test.Setup(t)
 
 	testDataDir := filepath.Join(helper.Config.Paths.DAGsDir, "test-data")
@@ -1326,6 +1358,8 @@ steps:
 }
 
 func TestParallelExecution_StaticObjectItems(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	dagContent := `steps:
   - action: dag.run
     with:
@@ -1463,6 +1497,8 @@ steps:
 // TestIssue1274_ParallelJSONSingleItem tests that parallel execution
 // correctly handles a single JSON item from output (should dispatch 1 job)
 func TestIssue1274_ParallelJSONSingleItem(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const dagContent = `steps:
   - id: json_list
     run: |
@@ -1511,6 +1547,8 @@ steps:
 // TestIssue1274_ParallelJSONMultipleItems tests that parallel execution
 // correctly handles multiple JSON items from output (should dispatch N jobs)
 func TestIssue1274_ParallelJSONMultipleItems(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	jsonLines := []string{
 		`{"file": "file1.txt", "config": "prod"}`,
 		`{"file": "file2.txt", "config": "test"}`,
@@ -1569,6 +1607,8 @@ steps:
 // split into individual KEY=VALUE pairs after expansion.
 // See: https://github.com/dagucloud/dagu/issues/1658
 func TestIssue1658_ParallelCallExpandedParamsSplitting(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	expandedParamsScript := `
       if [ -z "${A}" ] || [ -z "${B}" ]; then
         echo "FAIL: A='${A}' B='${B}' (expected A=1 B=2)"
@@ -1824,6 +1864,8 @@ steps:
 // resolved inside `call:` before each parallel sub-DAG is loaded.
 // See: https://github.com/dagucloud/dagu/issues/1790
 func TestIssue1790_ParallelCallPathItemResolution(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t)
 
 	th.CreateDAGFile(t, th.Config.Paths.DAGsDir, "parallel-child_01.yaml", []byte(`

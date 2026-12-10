@@ -15,7 +15,8 @@ import {
 } from '@/components/ui/select';
 import { ToggleButton, ToggleGroup } from '@/components/ui/toggle-group';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { useCanViewAuditLogs } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import {
@@ -49,6 +50,7 @@ const CATEGORIES = [
   { value: 'doc', label: 'Wiki' },
   { value: 'mcp', label: 'MCP' },
   { value: 'secret', label: 'Secret' },
+  { value: 'connection', label: 'Connection' },
   { value: 'workspace', label: 'Workspace' },
   { value: 'system', label: 'System' },
 ];
@@ -143,6 +145,11 @@ function useDebouncedText(value: string, delayMs: number) {
 export default function AuditLogsPage() {
   const { ts } = useI18n();
   const config = useConfig();
+  // While connections are off, the filter does not offer them.
+  const categories =
+    config.connectionsEnabled === true
+      ? CATEGORIES
+      : CATEGORIES.filter((item) => item.value !== 'connection');
   const canViewAuditLogs = useCanViewAuditLogs();
   const appBarContext = useContext(AppBarContext);
   const [entries, setEntries] = useState<AuditEntry[]>([]);
@@ -387,8 +394,6 @@ export default function AuditLogsPage() {
 
       try {
         setIsLoading(true);
-        const token = localStorage.getItem(TOKEN_KEY);
-
         const params = new URLSearchParams();
         params.set('remoteNode', remoteNode);
         if (category && category !== 'all') params.set('category', category);
@@ -415,9 +420,7 @@ export default function AuditLogsPage() {
         const response = await fetch(
           `${config.apiURL}/audit?${params.toString()}`,
           {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
+            headers: getSessionHeaders(),
           }
         );
 
@@ -915,7 +918,7 @@ export default function AuditLogsPage() {
                   </SelectTrigger>
                 </I18nProps>
                 <SelectContent>
-                  {CATEGORIES.map((item) => (
+                  {categories.map((item) => (
                     <SelectItem key={item.value} value={item.value}>
                       <I18nText text={item.label} />
                     </SelectItem>
@@ -1136,9 +1139,9 @@ export default function AuditLogsPage() {
                       <div className="break-all text-xs font-medium">
                         {entry.username || '—'}
                       </div>
-                      {entry.workspace ? (
+                      {entry.project || entry.workspace ? (
                         <div className="mt-0.5 break-all text-xs text-muted-foreground">
-                          {entry.workspace}
+                          {entry.project || entry.workspace}
                         </div>
                       ) : null}
                     </div>

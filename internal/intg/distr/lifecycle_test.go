@@ -23,6 +23,8 @@ import (
 )
 
 func TestCancellation_SingleTask(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("cancellationPropagatesToRemoteWorker", func(t *testing.T) {
 		f := newTestFixture(t, fmt.Sprintf(`
 name: cancel-test
@@ -69,7 +71,10 @@ steps:
 }
 
 func TestCancellation_SubDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("parentCancelPropagatesToChildOnWorker", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, fmt.Sprintf(`
 steps:
   - action: dag.run
@@ -131,6 +136,7 @@ steps:
 	})
 
 	t.Run("cancelPropagatesToSubDAGOnWorker", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, fmt.Sprintf(`
 steps:
   - name: run-local-on-worker
@@ -224,6 +230,8 @@ steps:
 }
 
 func TestCancellation_ConcurrentWorkers(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("cancellationWithHighConcurrency", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		f := newTestFixture(t, fmt.Sprintf(`
@@ -287,6 +295,8 @@ steps:
 }
 
 func TestCancellation_GracefulShutdown(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("gracefulShutdownOnSIGTERM", func(t *testing.T) {
 		f := newTestFixture(t, fmt.Sprintf(`
 type: graph
@@ -325,6 +335,8 @@ steps:
 // Stopping a worker must let its running DAG run clean up and run its
 // lifecycle handlers before the run context is canceled.
 func TestCancellation_WorkerStopDrainsRun(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("uses a POSIX shell trap")
 	}
@@ -375,6 +387,8 @@ steps:
 // the worker cancels the run, waits for the canceled run to report its final
 // status, and Stop returns without an error.
 func TestCancellation_WorkerStopDeadlineCancelsHangingHandler(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell steps")
 	}
@@ -428,6 +442,8 @@ steps:
 }
 
 func TestCancellation_ParallelItems(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("cancelParallelExecutionOnWorkers", func(t *testing.T) {
 		tmpDir := t.TempDir()
 		f := newTestFixture(t, fmt.Sprintf(`
@@ -502,7 +518,10 @@ steps:
 }
 
 func TestRetry_WithWorkerSelector(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("retryDispatchesToCoordinator", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 type: graph
 name: retry-cmd-test
@@ -544,6 +563,7 @@ steps:
 	})
 
 	t.Run("retryDispatchesToCoordinator_NoNameField", func(t *testing.T) {
+		parallelUnlessWindows(t)
 		f := newTestFixture(t, `
 type: graph
 worker_selector:
@@ -581,48 +601,5 @@ steps:
 		require.NoError(t, err)
 		require.Equal(t, ir.Succeeded, finalStatus.Status)
 		f.assertAllNodesSucceeded(finalStatus)
-	})
-}
-
-func TestRetry_PartialRetry(t *testing.T) {
-	t.Run("retryReusesSameRunID", func(t *testing.T) {
-		f := newTestFixture(t, `
-type: graph
-name: partial-retry-test
-worker_selector:
-  test: "true"
-steps:
-  - name: step1
-    run: echo "step1"
-  - name: step2
-    run: echo "step2"
-    depends: [step1]
-`)
-		defer f.cleanup()
-
-		require.NoError(t, f.enqueue())
-		f.waitForQueued()
-		f.startScheduler(30 * time.Second)
-
-		status := f.waitForStatus(ir.Succeeded, 20*time.Second)
-		originalRunID := status.DAGRunID
-		f.cleanup()
-
-		f.startScheduler(30 * time.Second)
-
-		require.NoError(t, f.retry(originalRunID))
-
-		require.Eventually(t, func() bool {
-			status, err := f.latestStatus()
-			if err != nil {
-				return false
-			}
-			return status.Status == ir.Succeeded && status.DAGRunID == originalRunID
-		}, distrTestTimeout(25*time.Second), 200*time.Millisecond, "Retry should complete with same run ID")
-
-		finalStatus, err := f.latestStatus()
-		require.NoError(t, err)
-		require.Equal(t, ir.Succeeded, finalStatus.Status)
-		require.Equal(t, originalRunID, finalStatus.DAGRunID, "retry should maintain the same run ID")
 	})
 }

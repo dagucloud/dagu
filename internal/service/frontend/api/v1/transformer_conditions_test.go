@@ -15,6 +15,7 @@ import (
 )
 
 func TestToDAGRunSummaryIncludesConditions(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "queued-dag",
 		DAGRunID: "run-1",
@@ -54,6 +55,7 @@ func TestToDAGRunSummaryIncludesConditions(t *testing.T) {
 }
 
 func TestToDAGRunDetailsIncludesConditions(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "queued-dag",
 		DAGRunID: "run-1",
@@ -81,6 +83,7 @@ func TestToDAGRunDetailsIncludesConditions(t *testing.T) {
 }
 
 func TestToDAGRunSummarySkipsOnlyConditionsWithInvalidCheckedAt(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "queued-dag",
 		DAGRunID: "run-1",
@@ -112,6 +115,7 @@ func TestToDAGRunSummarySkipsOnlyConditionsWithInvalidCheckedAt(t *testing.T) {
 }
 
 func TestToDAGRunSummarySkipsConditionsWithInvalidStatus(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "queued-dag",
 		DAGRunID: "run-1",
@@ -143,6 +147,7 @@ func TestToDAGRunSummarySkipsConditionsWithInvalidStatus(t *testing.T) {
 }
 
 func TestToDAGRunSummarySkipsConditionsWhenStatusIsNotQueued(t *testing.T) {
+	t.Parallel()
 	status := ir.DAGRunStatus{
 		Name:     "running-dag",
 		DAGRunID: "run-1",

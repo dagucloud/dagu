@@ -9,12 +9,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -27,13 +30,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetLicenseStatus(t *testing.T) {
+// Without a license manager, the status reports the community edition and
+// the license actions refuse with 400. The cases share one server, as none
+// changes it.
+func TestLicenseWithoutManager(t *testing.T) {
 	t.Parallel()
 
-	t.Run("community status is available without a license manager", func(t *testing.T) {
+	server := test.SetupServer(t)
+
+	t.Run("StatusIsCommunity", func(t *testing.T) {
 		t.Parallel()
 
-		server := test.SetupServer(t)
 		resp := server.Client().Get("/api/v1/license/status").ExpectStatus(http.StatusOK).Send(t)
 
 		var status api.LicenseStatusResponse
@@ -43,6 +50,40 @@ func TestGetLicenseStatus(t *testing.T) {
 		assert.Empty(t, status.Features)
 		assert.Empty(t, status.Error)
 	})
+
+	t.Run("MonitoringUnavailable", func(t *testing.T) {
+		t.Parallel()
+
+		server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusBadRequest).Send(t)
+	})
+
+	// The missing manager is refused before the key is read, so an empty or
+	// absent key gets the same answer as a valid-looking one.
+	for _, tt := range []struct {
+		name string
+		path string
+		body any
+	}{
+		{name: "ActivateWithKey", path: "/api/v1/license/activate", body: map[string]string{"key": "DAGU-TEST-0000-0000-0000"}},
+		{name: "ActivateWithEmptyKey", path: "/api/v1/license/activate", body: map[string]string{"key": ""}},
+		{name: "ActivateWithoutKeyField", path: "/api/v1/license/activate", body: map[string]string{}},
+		{name: "Deactivate", path: "/api/v1/license/deactivate"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			resp := server.Client().Post(tt.path, tt.body).ExpectStatus(http.StatusBadRequest).Send(t)
+
+			var errResp api.Error
+			resp.Unmarshal(t, &errResp)
+			assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
+			assert.Contains(t, errResp.Message, "License management is not available")
+		})
+	}
+}
+
+func TestGetLicenseStatus(t *testing.T) {
+	t.Parallel()
 
 	t.Run("active license exposes its public status", func(t *testing.T) {
 		t.Parallel()
@@ -174,10 +215,8 @@ func pendingConsole() http.Handler {
 	})
 }
 
-// Uses t.Setenv because a license set in the environment blocks connecting.
 func TestLicenseConnect(t *testing.T) {
-	t.Setenv("DAGU_LICENSE", "")
-	t.Setenv("DAGU_LICENSE_KEY", "")
+	t.Parallel()
 
 	manager, _ := newCloudLicenseManager(t, pendingConsole())
 	server := test.SetupServer(t, test.WithServerOptions(frontend.WithLicenseManager(manager)))
@@ -221,6 +260,114 @@ func TestLicenseConnect_Conflicts(t *testing.T) {
 		server := test.SetupServer(t, test.WithServerOptions(frontend.WithLicenseManager(defaultTestLicenseManager())))
 
 		server.Client().Post("/api/v1/license/connect", nil).ExpectStatus(http.StatusConflict).Send(t)
+	})
+}
+
+// Choosing what to report when connecting starts reporting once the license
+// is installed, and the approval page learns the level in effect from the
+// connect URL.
+func TestLicenseConnect_Report(t *testing.T) {
+	t.Parallel()
+
+	connectServer := func(t *testing.T, manager *license.Manager, monitoring *cloudreport.Monitoring) test.Server {
+		t.Helper()
+		return test.SetupServer(t, test.WithServerOptions(
+			frontend.WithLicenseManager(manager),
+			frontend.WithAPIOption(apiv1.WithCloudReport(monitoring)),
+		))
+	}
+	pendingManager := func(t *testing.T) *license.Manager {
+		t.Helper()
+		manager, _ := newCloudLicenseManager(t, pendingConsole())
+		return manager
+	}
+	reportParam := func(t *testing.T, status api.LicenseConnectStatus) string {
+		t.Helper()
+		require.NotNil(t, status.ConnectUrl)
+		connectURL, err := url.Parse(*status.ConnectUrl)
+		require.NoError(t, err)
+		return connectURL.Query().Get("report")
+	}
+	monitoringOf := func(t *testing.T, server test.Server) api.LicenseMonitoring {
+		t.Helper()
+		var monitoring api.LicenseMonitoring
+		server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
+		return monitoring
+	}
+
+	t.Run("chosen level", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
+
+		var started api.LicenseConnectStatus
+		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "runs"}).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+
+		assert.Equal(t, "runs", reportParam(t, started))
+		assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelRuns, AuditLevel: api.LicenseAuditLevelOff, Chosen: true}, monitoringOf(t, server))
+		var current api.LicenseConnectStatus
+		server.Client().Get("/api/v1/license/connect").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &current)
+		assert.Equal(t, started, current)
+	})
+
+	t.Run("configured level wins", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, pendingManager(t), newMonitoring(t, config.ReportHealth))
+
+		var started api.LicenseConnectStatus
+		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "runs"}).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+
+		assert.Equal(t, "health", reportParam(t, started))
+		assert.Equal(t, api.LicenseMonitoringLevelHealth, monitoringOf(t, server).Level)
+	})
+
+	t.Run("unknown level", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
+
+		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "everything"}).
+			ExpectStatus(http.StatusBadRequest).Send(t)
+
+		var current api.LicenseConnectStatus
+		server.Client().Get("/api/v1/license/connect").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &current)
+		assert.Equal(t, api.LicenseConnectStatusStateIdle, current.State)
+		assert.False(t, monitoringOf(t, server).Chosen)
+	})
+
+	t.Run("already licensed", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, defaultTestLicenseManager(), newMonitoring(t, ""))
+
+		server.Client().Post("/api/v1/license/connect", map[string]string{"report": "runs"}).
+			ExpectStatus(http.StatusConflict).Send(t)
+
+		assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelOff, AuditLevel: api.LicenseAuditLevelOff}, monitoringOf(t, server))
+	})
+
+	// A link without the level would let the approval page say that
+	// nothing is reported when the server may report.
+	t.Run("unreadable level", func(t *testing.T) {
+		t.Parallel()
+		settings := filepath.Join(t.TempDir(), "report-settings.json")
+		require.NoError(t, os.WriteFile(settings, []byte("{"), 0o600))
+		monitoring := cloudreport.NewMonitoring("", filemonitor.NewStateStore(settings))
+		server := connectServer(t, pendingManager(t), monitoring)
+
+		server.Client().Post("/api/v1/license/connect", nil).ExpectStatus(http.StatusInternalServerError).Send(t)
+		server.Client().Get("/api/v1/license/connect").ExpectStatus(http.StatusInternalServerError).Send(t)
+	})
+
+	t.Run("nothing reported", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, pendingManager(t), newMonitoring(t, ""))
+
+		var started api.LicenseConnectStatus
+		server.Client().Post("/api/v1/license/connect", nil).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+
+		require.NotNil(t, started.ConnectUrl)
+		assert.NotContains(t, *started.ConnectUrl, "report=")
+		assert.False(t, monitoringOf(t, server).Chosen)
 	})
 }
 
@@ -405,6 +552,7 @@ func TestLicenseEndpoints_RequireAdmin(t *testing.T) {
 		test.WithServerOptions(
 			frontend.WithLicenseManager(defaultTestLicenseManager()),
 			frontend.WithAPIOption(apiv1.WithCloudReport(newMonitoring(t, ""))),
+			frontend.WithAPIOption(apiv1.WithCloudAccess(newRemoteAccess(t, config.CloudConfig{}))),
 		),
 	)
 	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{Username: "admin", Password: "adminpass"}).
@@ -429,65 +577,11 @@ func TestLicenseEndpoints_RequireAdmin(t *testing.T) {
 		client.Get("/api/v1/license/monitoring"),
 		client.Put("/api/v1/license/monitoring", map[string]string{"level": "runs"}),
 		client.Post("/api/v1/license/monitoring/dismiss-notice", nil),
+		client.Get("/api/v1/license/remote-access"),
+		client.Put("/api/v1/license/remote-access", map[string]string{"level": "developer"}),
 	} {
 		req.WithBearerToken(viewer.Token).ExpectStatus(http.StatusForbidden).Send(t)
 	}
-}
-
-// TestActivateLicense_NoLicenseManager verifies that when no license manager is
-// configured (the default in tests), the endpoint returns 400 with the "License
-// management is not available" message, even when a valid-looking key is supplied.
-func TestActivateLicense_NoLicenseManager(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{
-		"key": "DAGU-TEST-0000-0000-0000",
-	}).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.Contains(t, errResp.Message, "License management is not available")
-}
-
-// TestActivateLicense_EmptyKey verifies that when no license manager is configured,
-// an empty key still returns 400 — the nil manager guard fires before the key check.
-func TestActivateLicense_EmptyKey(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{
-		"key": "",
-	}).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	// The nil manager check fires first, before the key-empty check.
-	assert.NotEmpty(t, errResp.Message)
-}
-
-// TestActivateLicense_MissingKeyField verifies that sending a JSON object without
-// the "key" field (an empty object) results in 400. Because the nil manager check
-// runs first, the response message is "License management is not available" rather
-// than "License key is required".
-func TestActivateLicense_MissingKeyField(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	// Send an empty JSON object — the "key" field will be decoded as an empty
-	// string, reaching the handler logic rather than triggering a decode error.
-	resp := server.Client().Post("/api/v1/license/activate", map[string]string{}).
-		ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.NotEmpty(t, errResp.Message)
 }
 
 // TestActivateLicense_RequiresAuth_BasicMode verifies that a server configured
@@ -684,22 +778,6 @@ func TestDeactivateLicense_ReleasesConsoleSlot(t *testing.T) {
 	}
 }
 
-// TestDeactivateLicense_NoLicenseManager verifies that when no license manager
-// is configured, the deactivate endpoint returns 400.
-func TestDeactivateLicense_NoLicenseManager(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-
-	resp := server.Client().Post("/api/v1/license/deactivate", nil).
-		ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var errResp api.Error
-	resp.Unmarshal(t, &errResp)
-	assert.Equal(t, api.ErrorCodeBadRequest, errResp.Code)
-	assert.Contains(t, errResp.Message, "License management is not available")
-}
-
 // TestDeactivateLicense_RequiresAdmin_BuiltinMode verifies that a non-admin user
 // is forbidden from calling the license deactivation endpoint.
 func TestDeactivateLicense_RequiresAdmin_BuiltinMode(t *testing.T) {
@@ -790,11 +868,11 @@ func TestLicenseMonitoring(t *testing.T) {
 
 	var monitoring api.LicenseMonitoring
 	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
-	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelOff}, monitoring)
+	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelOff, AuditLevel: api.LicenseAuditLevelOff}, monitoring)
 
 	server.Client().Put("/api/v1/license/monitoring", map[string]string{"level": "runs"}).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
-	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelRuns, Chosen: true}, monitoring)
+	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelRuns, AuditLevel: api.LicenseAuditLevelOff, Chosen: true}, monitoring)
 
 	server.Client().Post("/api/v1/license/monitoring/dismiss-notice", nil).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
@@ -824,15 +902,21 @@ func TestLicenseMonitoring_Configured(t *testing.T) {
 
 	var monitoring api.LicenseMonitoring
 	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
-	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelHealth, Configured: true}, monitoring)
+	assert.Equal(t, api.LicenseMonitoring{Level: api.LicenseMonitoringLevelHealth, AuditLevel: api.LicenseAuditLevelOff, Configured: true}, monitoring)
 }
 
-func TestLicenseMonitoring_Unavailable(t *testing.T) {
+// The page shows which audit entries cloud.audit sends to Dagu Console.
+func TestLicenseMonitoring_AuditLevel(t *testing.T) {
 	t.Parallel()
 
-	server := test.SetupServer(t)
+	server := test.SetupServer(t,
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Cloud.Audit = config.AuditChanges }),
+		test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudReport(newMonitoring(t, config.ReportHealth)))),
+	)
 
-	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusBadRequest).Send(t)
+	var monitoring api.LicenseMonitoring
+	server.Client().Get("/api/v1/license/monitoring").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &monitoring)
+	assert.Equal(t, api.LicenseAuditLevelChanges, monitoring.AuditLevel)
 }
 
 // stubCloudReport has sent one report, whose answer paused storing runs.
@@ -901,4 +985,150 @@ func TestLicenseMonitoring_Audit(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
 	assert.Equal(t, "health", details["level"])
 	assert.Equal(t, "off", details["previous_level"])
+}
+
+// Choosing remote access when connecting sets the level MCP calls get once
+// the license is installed, unless configuration sets it.
+func TestLicenseConnect_RemoteAccess(t *testing.T) {
+	t.Parallel()
+
+	connectServer := func(t *testing.T, cloud config.CloudConfig) test.Server {
+		t.Helper()
+		manager, _ := newCloudLicenseManager(t, pendingConsole())
+		return test.SetupServer(t, test.WithServerOptions(
+			frontend.WithLicenseManager(manager),
+			frontend.WithAPIOption(apiv1.WithCloudAccess(newRemoteAccess(t, cloud))),
+		))
+	}
+	levelOf := func(t *testing.T, server test.Server) api.LicenseRemoteAccessLevel {
+		t.Helper()
+		var access api.LicenseRemoteAccess
+		server.Client().Get("/api/v1/license/remote-access").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+		return access.Level
+	}
+
+	t.Run("chosen level", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, config.CloudConfig{})
+
+		var started api.LicenseConnectStatus
+		server.Client().Post("/api/v1/license/connect", map[string]string{"remoteAccess": "operator"}).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+
+		assert.Equal(t, api.LicenseConnectStatusStatePending, started.State)
+		assert.Equal(t, api.LicenseRemoteAccessLevelOperator, levelOf(t, server))
+	})
+
+	t.Run("configured level wins", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, config.CloudConfig{RemoteAccess: config.RemoteAccessViewer})
+
+		server.Client().Post("/api/v1/license/connect", map[string]string{"remoteAccess": "developer"}).
+			ExpectStatus(http.StatusOK).Send(t)
+
+		assert.Equal(t, api.LicenseRemoteAccessLevelViewer, levelOf(t, server))
+	})
+
+	t.Run("unknown level", func(t *testing.T) {
+		t.Parallel()
+		server := connectServer(t, config.CloudConfig{})
+
+		server.Client().Post("/api/v1/license/connect", map[string]string{"remoteAccess": "admin"}).
+			ExpectStatus(http.StatusBadRequest).Send(t)
+
+		var current api.LicenseConnectStatus
+		server.Client().Get("/api/v1/license/connect").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &current)
+		assert.Equal(t, api.LicenseConnectStatusStateIdle, current.State)
+		assert.Equal(t, api.LicenseRemoteAccessLevelOff, levelOf(t, server))
+	})
+}
+
+func newRemoteAccess(t *testing.T, cloud config.CloudConfig) *cloudaccess.Service {
+	t.Helper()
+	return cloudaccess.New(cloudaccess.Config{
+		Credentials: func() (license.CloudCredentials, bool) { return license.CloudCredentials{}, false },
+		Settings:    cloudaccess.NewSettings(cloud, filemonitor.NewStateStore(filepath.Join(t.TempDir(), "access-settings.json"))),
+	})
+}
+
+func TestLicenseRemoteAccess(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t, test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudAccess(
+		newRemoteAccess(t, config.CloudConfig{}),
+	))))
+
+	var access api.LicenseRemoteAccess
+	server.Client().Get("/api/v1/license/remote-access").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+	assert.Equal(t, api.LicenseRemoteAccess{Level: api.LicenseRemoteAccessLevelOff}, access)
+
+	server.Client().Put("/api/v1/license/remote-access", map[string]any{"level": "operator", "approvals": true}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+	assert.Equal(t, api.LicenseRemoteAccess{Level: api.LicenseRemoteAccessLevelOperator, Approvals: true}, access)
+
+	server.Client().Put("/api/v1/license/remote-access", map[string]any{"level": "admin"}).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+	server.Client().Put("/api/v1/license/remote-access", map[string]any{}).
+		ExpectStatus(http.StatusBadRequest).Send(t)
+}
+
+// A change that configuration refuses in part changes nothing.
+// The latest call from Dagu Cloud shows with the app and the person. A
+// record that cannot be read leaves the rest of remote access shown.
+func TestLicenseRemoteAccess_LastCall(t *testing.T) {
+	t.Parallel()
+
+	serve := func(t *testing.T, record []byte) api.LicenseRemoteAccess {
+		t.Helper()
+		lastCall := filemonitor.NewStateStore(filepath.Join(t.TempDir(), "access-last-call.json"))
+		require.NoError(t, lastCall.Save(context.Background(), record))
+		server := test.SetupServer(t, test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudAccess(
+			cloudaccess.New(cloudaccess.Config{
+				Credentials: func() (license.CloudCredentials, bool) { return license.CloudCredentials{LicenseID: "lic-1"}, true },
+				Settings:    cloudaccess.NewSettings(config.CloudConfig{}, filemonitor.NewStateStore(filepath.Join(t.TempDir(), "access-settings.json"))),
+				LastCall:    lastCall,
+			}),
+		))))
+		var access api.LicenseRemoteAccess
+		server.Client().Get("/api/v1/license/remote-access").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+		return access
+	}
+
+	t.Run("recorded", func(t *testing.T) {
+		at := time.Date(2026, 11, 12, 9, 30, 0, 0, time.UTC)
+		record, err := json.Marshal(cloudaccess.LastCall{At: at, Client: "Claude", User: "ana@example.com", License: "lic-1"})
+		require.NoError(t, err)
+		access := serve(t, record)
+		require.NotNil(t, access.LastCall)
+		assert.True(t, at.Equal(access.LastCall.At))
+		assert.Equal(t, "Claude", *access.LastCall.Client)
+		assert.Equal(t, "ana@example.com", *access.LastCall.User)
+	})
+
+	t.Run("unreadable", func(t *testing.T) {
+		access := serve(t, []byte("not json"))
+		assert.Nil(t, access.LastCall)
+		assert.Equal(t, api.LicenseRemoteAccessLevelOff, access.Level)
+	})
+}
+
+func TestLicenseRemoteAccess_Configured(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t, test.WithServerOptions(frontend.WithAPIOption(apiv1.WithCloudAccess(
+		newRemoteAccess(t, config.CloudConfig{RemoteAccess: config.RemoteAccessViewer}),
+	))))
+
+	var errResp api.Error
+	server.Client().Put("/api/v1/license/remote-access", map[string]any{"level": "developer", "approvals": true}).
+		ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &errResp)
+	assert.Equal(t, api.ErrorCodeConflict, errResp.Code)
+
+	var access api.LicenseRemoteAccess
+	server.Client().Get("/api/v1/license/remote-access").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+	assert.Equal(t, api.LicenseRemoteAccess{Level: api.LicenseRemoteAccessLevelViewer, LevelConfigured: true}, access)
+
+	server.Client().Put("/api/v1/license/remote-access", map[string]any{"approvals": true}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &access)
+	assert.True(t, access.Approvals)
 }

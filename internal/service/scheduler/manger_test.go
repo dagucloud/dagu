@@ -13,6 +13,8 @@ import (
 )
 
 func TestReadEntries(t *testing.T) {
+	t.Parallel()
+
 	t.Run("InvalidDirectory", func(t *testing.T) {
 		manager := filedag.NewFileEntryReader("invalid_directory", nil, false, "", "")
 		err := manager.Init(context.Background())
@@ -24,6 +26,7 @@ func TestReadEntries(t *testing.T) {
 
 		err := th.EntryReader.Init(ctx)
 		require.NoError(t, err)
+		t.Cleanup(th.EntryReader.Stop)
 
 		entries := th.EntryReader.Entries()
 		require.NotEmpty(t, entries, "DAGs should not be empty")

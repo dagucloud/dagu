@@ -12,7 +12,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // DAGRepositoryOption configures the file-backed DAG repository.
@@ -64,53 +65,154 @@ func WithDAGSkipDirectoryCreation(skip bool) DAGRepositoryOption {
 
 // NewDAGRepository connects the file-backed definition store to the shared repository.
 func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
+	return newDAGRepository(cfg, dagSource{
+		paths:                  v2ProjectPaths(cfg.Paths),
+		baseConfig:             cfg.Paths.BaseConfig,
+		workspaceBaseConfigDir: cfg.WorkspaceBaseConfigDir(),
+		calendars:              spec.NewCalendarSource(cfg.Paths.CalendarsDir),
+		records:                dagRecords(cfg.Paths),
+	}, opts...)
+}
+
+// dagSource places the DAG files of one project and what goes with them.
+type dagSource struct {
+	paths      config.ProjectPaths
+	baseConfig string
+	// baseConfigFallback is the base config while baseConfig does not
+	// exist, as v2 read it for a migrated project.
+	baseConfigFallback     []string
+	workspaceBaseConfigDir string
+	// calendars serves the store and the repository, so every load shares
+	// the parsed calendars.
+	calendars *spec.CalendarSource
+	// records holds the scheduler records that move with a DAG; nil keeps
+	// none.
+	records persis.Collection
+	// library is searched after the search paths of the options.
+	library string
+	// project names the project whose lookups the repository resolves,
+	// by owners. Both are empty while projects are off.
+	project string
+	owners  *filedag.Owners
+	// loadDir is the DAG directory that loaded DAGs resolve skills against,
+	// when it is not paths.DAGsDir.
+	loadDir string
+	// confined makes the repository follow no file symlink out of its DAG
+	// directory, as a project's does.
+	confined bool
+	// unseeded keeps every repository from making the DAG directory or
+	// seeding it with example DAGs, whatever its options say.
+	unseeded bool
+}
+
+func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
 	options := DAGRepositoryOptions{Symlinks: cfg.DAGDiscovery.Symlinks}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&options)
 		}
 	}
+	if src.library != "" {
+		options.SearchPaths = append(options.SearchPaths, src.library)
+	}
 
 	skipExamples := cfg.Core.SkipExamples
 	if options.SkipExamples != nil {
 		skipExamples = *options.SkipExamples
 	}
-	workspaceBaseConfigDir := workspace.BaseConfigDir(cfg.Paths.DAGsDir)
-	dagStore := filedag.NewStore(
-		cfg.Paths.DAGsDir,
-		filedag.WithFlagsBaseDir(cfg.Paths.SuspendFlagsDir),
-		filedag.WithLegacyFlagsBaseDir(cfg.Paths.SuspendFlagsDirLegacy),
-		filedag.WithIndexDir(dagIndexDir(cfg)),
+	if src.unseeded {
+		skipExamples, options.SkipDirectoryCreation = true, true
+	}
+	// A project's Git sync writes publishing files to <dir>/a2a; the library
+	// has no such sync, so its DAGs may live in a folder of that name.
+	skipRoots := cfg.DiscoverySkipRoots()
+	if src.project != "" {
+		skipRoots = cfg.DiscoverySkipRootsFor(src.paths.DAGsDir)
+	}
+	storeOpts := []filedag.Option{
+		filedag.WithFlagsBaseDir(src.paths.SuspendFlagsDir),
+		filedag.WithLegacyFlagsBaseDir(src.paths.LegacySuspendFlagsDir),
+		filedag.WithIndexDir(dagIndexDir(src.paths.OtherStateDir)),
 		filedag.WithSearchPaths(options.SearchPaths),
-		filedag.WithBaseConfig(cfg.Paths.BaseConfig),
-		filedag.WithWorkspaceBaseConfigDir(workspaceBaseConfigDir),
+		filedag.WithBaseConfig(src.baseConfig),
+		filedag.WithBaseConfigFallback(src.baseConfigFallback...),
+		filedag.WithWorkspaceBaseConfigDir(src.workspaceBaseConfigDir),
+		filedag.WithCalendars(src.calendars),
 		filedag.WithFileCache(options.Cache),
 		filedag.WithSkipExamples(skipExamples),
 		filedag.WithRecursiveDiscovery(cfg.DAGDiscovery.Recursive),
 		filedag.WithSymlinks(options.Symlinks),
+		filedag.WithSkipDirs(cfg.DAGDiscovery.SkipDirs),
+		filedag.WithSkipRoots(skipRoots),
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
-	)
+		filedag.WithDAGRecords(src.records),
+		filedag.WithProject(src.project, src.owners),
+	}
+	specLockDir, err := dagSpecLockDir(cfg)
+	if err != nil {
+		return nil, err
+	}
+	storeOpts = append(storeOpts, filedag.WithSpecLockDir(specLockDir))
+	if src.confined {
+		storeOpts = append(storeOpts, filedag.WithConfinedSymlinks())
+	}
+	dagStore := filedag.NewStore(src.paths.DAGsDir, storeOpts...)
 	if err := dagStore.Initialize(); err != nil {
 		return nil, fmt.Errorf("initialize DAG definition store: %w", err)
 	}
+	loadDir := src.paths.DAGsDir
+	if src.loadDir != "" {
+		loadDir = src.loadDir
+	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
-		BaseConfigPath:         cfg.Paths.BaseConfig,
-		WorkspaceBaseConfigDir: workspaceBaseConfigDir,
+		BaseConfigPath:         src.baseConfig,
+		BaseConfigFallback:     src.baseConfigFallback,
+		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
+		DAGsDir:                loadDir,
+		Calendars:              src.calendars,
 	}), nil
 }
 
-// dagIndexDir keeps the rebuildable DAG index out of the DAGs directory, which
-// may be read-only. Without a data directory the store's default applies.
-func dagIndexDir(cfg *config.Config) string {
-	if cfg.Paths.DataDir == "" {
-		return ""
+// dagRecords returns the scheduler state collection that holds the records
+// that move and go with a DAG, or nil without a data directory.
+func dagRecords(paths config.PathsConfig) persis.Collection {
+	if paths.DataDir == "" {
+		return nil
 	}
-	return filepath.Join(cfg.Paths.DataDir, "cache", "dag-index")
+	return NewBackend(paths).Collection(persis.CollectionSchedulerState)
 }
 
-// DAGChangeMarkerPath returns this host's file that signals DAG definition
-// changes to readers on other hosts, or "" when there is no data directory to
-// keep it in.
-func DAGChangeMarkerPath(cfg *config.Config) string {
-	return filedag.ChangeMarkerPath(dagIndexDir(cfg), cfg.Paths.DAGsDir)
+// dagIndexDir keeps the rebuildable DAG index out of the DAGs directory, which
+// may be read-only. Without a state directory the store's default applies.
+func dagIndexDir(stateDir string) string {
+	if stateDir == "" {
+		return ""
+	}
+	return filepath.Join(stateDir, "cache", "dag-index")
+}
+
+// dagSpecLockDir returns the directory of the locks that order the writes of
+// DAG files. Every project's DAG store uses the default project's: the
+// stores of two projects reach the same file in the library, and git_sync
+// reaches the files of another project that run in place in the default
+// project's DAG directory. Without a state directory it is "", and the
+// store's default applies.
+func dagSpecLockDir(cfg *config.Config) (string, error) {
+	paths, err := cfg.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return "", err
+	}
+	indexDir := dagIndexDir(paths.OtherStateDir)
+	if indexDir == "" {
+		return "", nil
+	}
+	return filedag.SpecLockDir(indexDir), nil
+}
+
+// v2ProjectPaths returns the directories where v2 keeps the stores of its one
+// project, which are the default project's while projects are off.
+func v2ProjectPaths(paths config.PathsConfig) config.ProjectPaths {
+	// The default project always resolves while projects are off.
+	p, _ := (&config.Config{Paths: paths}).ProjectPaths(project.DefaultName)
+	return p
 }

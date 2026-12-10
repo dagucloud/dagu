@@ -6,6 +6,8 @@ package dagrun
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +15,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/artifactpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -26,6 +31,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 )
 
 // Error definitions for common issues
@@ -38,6 +45,10 @@ var (
 	ErrContextCanceled   = errors.New("operation canceled by context")
 )
 
+// statusFileMaxSize is the size above which the status file of a run that is
+// still open is replaced with a file that holds only the last record.
+const statusFileMaxSize = 1 << 20
+
 // DAGDefinition is the name of the file where the DAG definition is stored.
 const DAGDefinition = "dag.json"
 
@@ -46,6 +57,15 @@ const OutputsFile = "outputs.json"
 
 // MessagesDir is the directory where per-step LLM messages are stored.
 const MessagesDir = "messages"
+
+// shortenedMessagesName matches the file name that stepMessagesName gives a
+// step name too long for a file name.
+var shortenedMessagesName = regexp.MustCompile(`(?i)%-[0-9a-f]{32}\.json$`)
+
+// maxStepMessagesNameBytes keeps a messages file name, plus the ".tmp.<n>"
+// suffix of the temporary file that an atomic write adds, within the 255
+// bytes that common file systems allow.
+const maxStepMessagesNameBytes = 240
 
 // CancelRequestedFlag is a special flag used to indicate that a cancel request has been made.
 const CancelRequestedFlag = "CANCEL_REQUESTED"
@@ -61,11 +81,18 @@ type Attempt struct {
 	mu        sync.RWMutex                      // Mutex for thread safety
 	cache     *fileutil.Cache[*ir.DAGRunStatus] // Optional cache for read operations
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
-	dag       *ir.DAG                           // DAG associated with the status file
+	// appended counts the records written since the file was opened or compacted.
+	appended int
+	dag      *ir.DAG // DAG associated with the status file
 
 	// artifactRoot is the configured global artifact directory, where this
 	// attempt records its run in the artifact index. Empty disables indexing.
 	artifactRoot string
+	// paths converts the paths of the record between the forms that callers
+	// and the file hold.
+	paths runpath.Mapper
+	// maxSize is the file size above which compactIfLargeLocked compacts.
+	maxSize int64
 }
 
 // AttemptOption configures an Attempt.
@@ -95,7 +122,7 @@ func NewAttempt(file string, cache *fileutil.Cache[*ir.DAGRunStatus], opts ...At
 	if !ok {
 		return nil, fmt.Errorf("invalid file path for run data: %s", file)
 	}
-	att := &Attempt{id: attemptID, file: file, cache: cache}
+	att := &Attempt{id: attemptID, file: file, cache: cache, maxSize: statusFileMaxSize}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(att)
@@ -104,10 +131,69 @@ func NewAttempt(file string, cache *fileutil.Cache[*ir.DAGRunStatus], opts ...At
 	return att, nil
 }
 
-// Exists returns true if the status file exists.
+// Dir returns the directory of the attempt.
+func (att *Attempt) Dir() string {
+	return filepath.Dir(att.file)
+}
+
+// Exists reports whether the attempt has a status. A status counts once its line
+// ends with a newline: the status file is created when the attempt is opened, and
+// a crash during the first write can leave part of a line.
 func (att *Attempt) Exists() bool {
-	_, err := fileutil.Stat(att.file)
-	return err == nil || !os.IsNotExist(err)
+	return statusFileExists(att.file)
+}
+
+// statusFileExists reports whether the status file at path holds a status.
+func statusFileExists(path string) bool {
+	info, err := fileutil.Stat(path)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	if info.Size() == 0 {
+		return false
+	}
+	complete, err := hasCompleteLine(path, info.Size())
+	return err != nil || complete
+}
+
+// hasCompleteLine reports whether the file holds a line that ends with a newline.
+// The last byte answers it, except for a file that a crash cut short.
+func hasCompleteLine(path string, size int64) (bool, error) {
+	f, err := openStatusFileWithRetry(path)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	return holdsCompleteLine(f, size)
+}
+
+// holdsCompleteLine reports whether the first size bytes of the open file
+// hold a line that ends with a newline.
+func holdsCompleteLine(f *os.File, size int64) (bool, error) {
+	if size <= 0 {
+		return false, nil
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, size-1); err != nil {
+		return false, err
+	}
+	if last[0] == '\n' {
+		return true, nil
+	}
+	reader := bufio.NewReader(io.NewSectionReader(f, 0, size))
+	for {
+		_, err := reader.ReadSlice('\n')
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, io.EOF):
+			return false, nil
+		case !errors.Is(err, bufio.ErrBufferFull):
+			return false, err
+		}
+	}
 }
 
 // ModTime returns the last modification time of the status file.
@@ -211,12 +297,24 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	if att.writer == nil {
 		return fmt.Errorf("status file not open: %w", ErrStatusFileNotOpen)
 	}
+	if !att.writer.IsOpen() {
+		if err := att.writer.Open(); err != nil {
+			return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+		}
+	}
+	if err := att.writer.prepareAppend(); err != nil {
+		return fmt.Errorf("%w: reopen status file: %w", ErrWriteFailed, err)
+	}
 
 	ir.NormalizeDAGRunConditions(&status)
 
-	if writeErr := att.writer.Write(ctx, status); writeErr != nil {
+	stored := storedPaths(att.paths, status)
+	if writeErr := att.writer.Write(ctx, stored); writeErr != nil {
 		return fmt.Errorf("%w: %w", ErrWriteFailed, writeErr)
 	}
+
+	att.appended++
+	att.compactIfLargeLocked(ctx, &stored)
 
 	// Invalidate cache after successful write
 	if att.cache != nil {
@@ -239,6 +337,25 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	}
 
 	return nil
+}
+
+// compactIfLargeLocked replaces the status file with a file that holds only
+// the given record, the last one written, when the file is larger than
+// statusFileMaxSize. A run that repeats a step without end appends records for
+// years. At least two records must follow a compaction, so that a record that
+// is itself larger than the limit does not make each write compact.
+// Must be called with the write lock held.
+func (att *Attempt) compactIfLargeLocked(ctx context.Context, last *ir.DAGRunStatus) {
+	if att.appended < 2 {
+		return
+	}
+	info, err := os.Stat(att.file)
+	if err != nil || info.Size() <= att.maxSize {
+		return
+	}
+	if err := att.compactStatusLocked(ctx, last); err != nil {
+		logger.Warn(ctx, "Failed to compact status file", tag.Error(err))
+	}
 }
 
 // updateArtifactIndex records a finished run in the artifact index.
@@ -269,7 +386,9 @@ func (att *Attempt) updateArtifactIndex(status ir.DAGRunStatus) error {
 	if err != nil || !hasEntries {
 		return err
 	}
-	return artifact.WriteRecord(metaPath, artifact.RecordFromStatus(status))
+	record := artifact.RecordFromStatus(status)
+	record.Dir = att.paths.StoreArtifact(record.Dir)
+	return artifact.WriteRecord(metaPath, record)
 }
 
 // Close properly closes the status file, performs compaction, and invalidates the cache.
@@ -324,7 +443,13 @@ func (att *Attempt) Compact(ctx context.Context) error {
 }
 
 // compactLocked performs actual compaction with the lock already held
-func (att *Attempt) compactLocked(ctx context.Context) (retErr error) {
+func (att *Attempt) compactLocked(ctx context.Context) error {
+	return att.compactStatusLocked(ctx, nil)
+}
+
+// compactStatusLocked replaces the file with one record. The record is last
+// when it is not nil; otherwise it is the last valid record that the file holds.
+func (att *Attempt) compactStatusLocked(ctx context.Context, last *ir.DAGRunStatus) (retErr error) {
 	reopenWriter := att.writer
 	if reopenWriter != nil {
 		att.writer = nil
@@ -333,6 +458,9 @@ func (att *Attempt) compactLocked(ctx context.Context) (retErr error) {
 			return fmt.Errorf("failed to close writer before compaction: %w", err)
 		}
 		defer func() {
+			// The writer stays set even when it cannot open, so that the next
+			// Write opens it again.
+			att.writer = reopenWriter
 			if err := reopenWriter.Open(); err != nil {
 				reopenErr := fmt.Errorf("failed to reopen writer after compaction: %w", err)
 				if retErr != nil {
@@ -340,18 +468,20 @@ func (att *Attempt) compactLocked(ctx context.Context) (retErr error) {
 					return
 				}
 				retErr = reopenErr
-				return
 			}
-			att.writer = reopenWriter
 		}()
 	}
 
-	status, shouldCompact, err := att.statusForCompactionLocked(ctx)
-	if err == io.EOF {
-		return nil // Empty file, nothing to compact
-	}
-	if err != nil {
-		return fmt.Errorf("%w: %s: %v", ErrCompactFailed, att.file, err)
+	status, shouldCompact := last, true
+	if last == nil {
+		var err error
+		status, shouldCompact, err = att.statusForCompactionLocked(ctx)
+		if err == io.EOF {
+			return nil // Empty file, nothing to compact
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrCompactFailed, att.file, err)
+		}
 	}
 	if !shouldCompact {
 		return nil
@@ -406,54 +536,24 @@ func (att *Attempt) compactLocked(ctx context.Context) (retErr error) {
 		att.cache.Invalidate(att.file)
 	}
 
+	att.appended = 0
 	success = true
+	// A running attempt keeps appending to the new file, whose directory
+	// entry must therefore survive a crash.
+	if err := fileutil.SyncDir(filepath.Dir(att.file)); err != nil {
+		return fmt.Errorf("failed to sync status directory: %w", err)
+	}
 	return nil
 }
 
 // statusForCompactionLocked reads the current file and reports whether a
 // replacement would change its compacted contents.
 func (att *Attempt) statusForCompactionLocked(ctx context.Context) (*ir.DAGRunStatus, bool, error) {
-	f, err := openStatusFileWithRetry(att.file)
+	latest, err := readLatestStatus(ctx, att.file)
 	if err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
+		return nil, false, err
 	}
-	defer func() {
-		_ = f.Close()
-	}()
-
-	var (
-		offset          int64
-		result          *ir.DAGRunStatus
-		validLineCount  int
-		invalidLineSeen bool
-	)
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
-		}
-		line, nextOffset, err := readLineFrom(f, offset)
-		if err == io.EOF {
-			if result == nil {
-				return nil, false, err
-			}
-			return result, invalidLineSeen || validLineCount > 1, nil
-		}
-		if err != nil {
-			return nil, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
-		}
-
-		offset = nextOffset
-		if len(line) == 0 {
-			continue
-		}
-		status, err := ir.StatusFromJSON(string(line))
-		if err != nil {
-			invalidLineSeen = true
-			continue
-		}
-		result = status
-		validLineCount++
-	}
+	return latest.Status, !latest.OnlyRecord, nil
 }
 
 // safeRename safely replaces the target file with the source file,
@@ -490,23 +590,35 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
 	att.mu.RLock()
-	parsed, parseErr := att.parseLocked(ctx)
+	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
 	att.mu.RUnlock()
 
 	if parseErr != nil {
 		if errors.Is(parseErr, io.EOF) {
+			// A file that held no complete line has no status yet, as before
+			// the first write of a new attempt, so the error matches
+			// ErrNoStatusData too.
+			if noLine {
+				return nil, fmt.Errorf("%w: %w", dagrun.ErrCorruptedStatusData, dagrun.ErrNoStatusData)
+			}
 			return nil, dagrun.ErrCorruptedStatusData
 		}
 		return nil, fmt.Errorf("failed to parse status file: %w", parseErr)
 	}
 
-	return parsed, nil
+	resolvePaths(att.paths, latest.Status)
+	return latest.Status, nil
 }
 
 // parseLocked reads the status file and returns the last valid status.
 // Must be called with a lock (read or write) already held.
 func (att *Attempt) parseLocked(ctx context.Context) (*ir.DAGRunStatus, error) {
-	return parseStatusFileWithContext(ctx, att.file)
+	status, err := parseStatusFileWithContext(ctx, att.file)
+	if err != nil {
+		return nil, err
+	}
+	resolvePaths(att.paths, status)
+	return status, nil
 }
 
 // ParseStatusFile reads the status file and returns the last valid status.
@@ -516,42 +628,44 @@ func ParseStatusFile(file string) (*ir.DAGRunStatus, error) {
 }
 
 func parseStatusFileWithContext(ctx context.Context, file string) (*ir.DAGRunStatus, error) {
+	latest, err := readLatestStatus(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	return latest.Status, nil
+}
+
+// readLatestStatus reads the newest status in the file. It returns io.EOF when
+// the file holds none.
+func readLatestStatus(ctx context.Context, file string) (statusfile.Latest, error) {
+	latest, _, err := readLatestStatusSnapshot(ctx, file)
+	return latest, err
+}
+
+// readLatestStatusSnapshot is readLatestStatus that also reports, when the
+// file holds no status, whether the contents it read held no complete line,
+// as a file before its first write does.
+func readLatestStatusSnapshot(ctx context.Context, file string) (latest statusfile.Latest, noLine bool, err error) {
 	f, err := openStatusFileWithRetry(file)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrReadFailed, err)
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
 	}
 	defer func() {
 		_ = f.Close()
 	}()
-
-	var (
-		offset int64
-		result *ir.DAGRunStatus
-	)
-
-	// Read append-only file from the beginning and find the last status
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrReadFailed, err)
-		}
-		line, nextOffset, err := readLineFrom(f, offset)
-		if err == io.EOF {
-			if result == nil {
-				return nil, err
-			}
-			return result, nil
-		} else if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrReadFailed, err)
-		}
-
-		offset = nextOffset
-		if len(line) > 0 {
-			status, err := ir.StatusFromJSON(string(line))
-			if err == nil {
-				result = status
-			}
-		}
+	info, err := f.Stat()
+	if err != nil {
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
 	}
+	latest, err = statusfile.ReadLatest(ctx, f, info.Size())
+	if errors.Is(err, io.EOF) {
+		complete, lineErr := holdsCompleteLine(f, info.Size())
+		return latest, lineErr == nil && !complete, err
+	}
+	if err != nil {
+		return statusfile.Latest{}, false, fmt.Errorf("%w: %w", ErrReadFailed, err)
+	}
+	return latest, false, nil
 }
 
 func openStatusFileWithRetry(path string) (*os.File, error) {
@@ -608,13 +722,11 @@ func isTransientStatusReadError(err error) bool {
 }
 
 // Abort implements models.Attempt.
-// It creates a flag to indicate that the attempt should be canceled.
+// It creates a flag to indicate that the attempt should be canceled. An
+// attempt whose directory was removed stays removed: Abort then returns an
+// error satisfying fs.ErrNotExist.
 func (att *Attempt) Abort(ctx context.Context) error {
-	dir := filepath.Dir(att.file)
-	if err := os.MkdirAll(dir, 0750); err != nil {
-		return fmt.Errorf("failed to create directory %s: %w", dir, err)
-	}
-	cancelFile := filepath.Join(dir, CancelRequestedFlag)
+	cancelFile := filepath.Join(filepath.Dir(att.file), CancelRequestedFlag)
 	if _, err := os.Stat(cancelFile); err == nil {
 		return nil
 	}
@@ -710,35 +822,6 @@ func (att *Attempt) dagRunDir() string {
 	return filepath.Dir(filepath.Dir(att.file))
 }
 
-// readLineFrom reads a line from the file starting at the specified offset.
-// It returns the line, the new offset, and any error encountered.
-// The buffer is used to reduce allocations.
-func readLineFrom(f *os.File, offset int64) ([]byte, int64, error) {
-	if _, err := f.Seek(offset, io.SeekStart); err != nil {
-		return nil, offset, err
-	}
-
-	reader := bufio.NewReader(f)
-	var line []byte
-	var err error
-
-	// Read the line
-	line, err = reader.ReadBytes('\n')
-	if err != nil && err != io.EOF {
-		return nil, offset, err
-	}
-
-	// Calculate the new offset
-	newOffset := offset + int64(len(line))
-
-	// Trim the newline character if present
-	if len(line) > 0 && line[len(line)-1] == '\n' {
-		line = line[:len(line)-1]
-	}
-
-	return line, newOffset, err
-}
-
 // WriteOutputs writes the collected step outputs to outputs.json.
 // If outputs is nil or has no output entries, no file is created.
 func (att *Attempt) WriteOutputs(_ context.Context, outputs *ir.DAGRunOutputs) error {
@@ -802,7 +885,7 @@ func (att *Attempt) WriteStepMessages(_ context.Context, stepName string, messag
 		return fmt.Errorf("failed to create messages directory: %w", err)
 	}
 
-	file := filepath.Join(messagesDir, stepName+".json")
+	file := filepath.Join(messagesDir, stepMessagesName(stepName))
 	data, err := json.MarshalIndent(messages, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal messages: %w", err)
@@ -820,9 +903,22 @@ func (att *Attempt) WriteStepMessages(_ context.Context, stepName string, messag
 // Returns nil if no messages exist for the step.
 func (att *Attempt) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
 	// Read from dag-run level (parent of attempt directory) for retry persistence
-	file := filepath.Join(att.dagRunDir(), MessagesDir, stepName+".json")
+	dir := filepath.Join(att.dagRunDir(), MessagesDir)
+	file := filepath.Join(dir, stepMessagesName(stepName))
 
 	data, err := fileutil.ReadFile(file)
+	if os.IsNotExist(err) {
+		// Earlier versions joined the raw step name to dir, which cleaned it,
+		// so a step such as ./fetch kept its messages in fetch.json. A raw
+		// name with a ".." segment or in the shortened form names another
+		// step's file.
+		rel, relErr := filepath.Rel(dir, filepath.Join(dir, stepName+".json"))
+		if relErr == nil && !slices.Contains(strings.Split(filepath.ToSlash(stepName), "/"), "..") && !shortenedMessagesName.MatchString(rel) {
+			if raw, ok := fileutil.LegacyEntry(dir, rel); ok {
+				data, err = fileutil.ReadFile(filepath.Join(dir, raw))
+			}
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -836,4 +932,22 @@ func (att *Attempt) ReadStepMessages(_ context.Context, stepName string) ([]ir.L
 	}
 
 	return messages, nil
+}
+
+// stepMessagesName returns the name of the file that holds a step's messages.
+// A name that escaping makes too long for a file name is cut short and ends in
+// "%-" and a hash of the step name. EscapeName writes every "%" as %XX, so no
+// other step's file name holds "%-".
+func stepMessagesName(stepName string) string {
+	name := fileutil.EscapeName(stepName + ".json")
+	if len(name) <= maxStepMessagesNameBytes {
+		return name
+	}
+	sum := sha256.Sum256([]byte(stepName))
+	suffix := "%-" + hex.EncodeToString(sum[:16]) + ".json"
+	cut := maxStepMessagesNameBytes - len(suffix)
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + suffix
 }

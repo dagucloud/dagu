@@ -22,6 +22,11 @@ const testProxyPort = 4567
 // testNow is a Wednesday afternoon.
 var testNow = time.Date(2026, time.October, 14, 15, 30, 45, 0, time.UTC)
 
+// testPACTimeout outlasts the test binary's own timeout, so a loaded runner
+// never cuts off a script that returns, and the binary timeout still reports
+// a script that hangs.
+const testPACTimeout = time.Hour
+
 // testPACEnv resolves a few names and reads a fixed clock.
 func testPACEnv() pacEnv {
 	names := map[string][]netip.Addr{
@@ -40,8 +45,17 @@ func testPACEnv() pacEnv {
 			return []netip.Addr{netip.MustParseAddr("fd00::10"), netip.MustParseAddr("192.168.1.10")}
 		},
 		now:     func() time.Time { return testNow },
-		timeout: 200 * time.Millisecond,
+		timeout: testPACTimeout,
 	}
+}
+
+// loopPACEnv is testPACEnv with a short timeout, for scripts that never
+// return. The interrupt is the only way out of them, so load can delay it
+// but not change the result.
+func loopPACEnv() pacEnv {
+	env := testPACEnv()
+	env.timeout = 200 * time.Millisecond
+	return env
 }
 
 func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
@@ -49,6 +63,15 @@ func newTestEvaluator(t *testing.T, script string) *pacEvaluator {
 	evaluator, err := newPACEvaluator(script, testPACEnv())
 	require.NoError(t, err)
 	return evaluator
+}
+
+// requireInterrupted asserts that err is the evaluation timeout stopping
+// the script.
+func requireInterrupted(t *testing.T, err error) {
+	t.Helper()
+	var interrupted *goja.InterruptedError
+	require.ErrorAs(t, err, &interrupted)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func findProxy(t *testing.T, evaluator *pacEvaluator, rawURL string) string {
@@ -290,23 +313,21 @@ function FindProxyForURLEx(url, host) { return "PROXY ex:1"; }`)
 
 	t.Run("RejectsInvalid", func(t *testing.T) {
 		t.Parallel()
-		for name, script := range map[string]string{
-			"Syntax":     `function FindProxyForURL(url, host) {`,
-			"NoFunction": `var x = 1;`,
-			"Loops":      `while (true) {}`,
-		} {
-			_, err := newPACEvaluator(script, testPACEnv())
-			assert.Error(t, err, name)
-		}
+		_, err := newPACEvaluator(`function FindProxyForURL(url, host) {`, testPACEnv())
+		assert.Error(t, err)
+		_, err = newPACEvaluator(`var x = 1;`, testPACEnv())
+		assert.ErrorIs(t, err, errNoFindProxy)
+		_, err = newPACEvaluator(`while (true) {}`, loopPACEnv())
+		requireInterrupted(t, err)
 	})
 
 	t.Run("InterruptsLoop", func(t *testing.T) {
 		t.Parallel()
 		evaluator := newTestEvaluator(t, `function FindProxyForURL(url, host) { while (true) {} }`)
-		began := time.Now()
+		// Loading returns, so only the calls that loop get the short timeout.
+		evaluator.env = loopPACEnv()
 		_, err := evaluator.evaluate(context.Background(), "https://portal.example.com/", "portal.example.com")
-		require.Error(t, err)
-		assert.Less(t, time.Since(began), 2*time.Second)
+		requireInterrupted(t, err)
 		// A script that does not answer routes directly, and later calls
 		// still run.
 		result := evaluator.routes(context.Background(), "https://portal.example.com/", "portal.example.com")
@@ -333,14 +354,15 @@ func TestParsePACResult(t *testing.T) {
 		"PROXY a:8080; SOCKS b:1080; HTTPS c; SOCKS5 d:1081; DIRECT": {
 			routes: []route{
 				{kind: routeProxy, addr: "a:8080"},
+				{kind: routeSOCKS4, addr: "b:1080"},
 				{kind: routeHTTPS, addr: "c:443"},
 				{kind: routeSOCKS5, addr: "d:1081"},
 				{kind: routeDirect},
 			},
-			skipped: []string{"SOCKS b:1080"},
 		},
 		"proxy a ; http [::1]": {routes: []route{{kind: routeProxy, addr: "a:80"}, {kind: routeProxy, addr: "[::1]:80"}}},
-		"SOCKS4 x:1":           {skipped: []string{"SOCKS4 x:1"}},
+		"SOCKS4 x:1":           {routes: []route{{kind: routeSOCKS4, addr: "x:1"}}},
+		"QUIC x:1":             {skipped: []string{"QUIC x:1"}},
 		"PROXY":                {skipped: []string{"PROXY"}},
 		"SOCKS5 s":             {routes: []route{{kind: routeSOCKS5, addr: "s:1080"}}},
 	} {

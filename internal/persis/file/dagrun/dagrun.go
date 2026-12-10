@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 )
 
 // Error definitions for directory structure validation
@@ -89,13 +91,17 @@ type DAGRunSummary struct {
 	AutoRetryMaxInterval time.Duration
 	ProcGroup            string
 	DefinitionID         string
+	BackfillID           string
+	RetryDisabled        bool
 	ArchiveDir           string
+	Dates                []ir.DateValue
 }
 
 // DAGRun represents a dag-run with its associated timestamp and run ID.
 type DAGRun struct {
 	baseDir     string         // Base directory path for this run
 	artifactDir string         // Trusted root for artifact cleanup
+	paths       runpath.Mapper // How the run's records store their paths
 	timestamp   time.Time      // Timestamp when the run was created
 	dagRunID    string         // Unique identifier for the dag-run
 	summary     *DAGRunSummary // Optional pre-loaded summary from index
@@ -104,16 +110,17 @@ type DAGRun struct {
 // NewDAGRun creates a new Run instance from a directory path.
 // It parses the directory name to extract the timestamp and dag-run ID.
 func NewDAGRun(dir string) (*DAGRun, error) {
-	return newDAGRun(dir, "")
+	return newDAGRun(dir, "", runpath.Mapper{})
 }
 
-func newDAGRun(dir, artifactDir string) (*DAGRun, error) {
+func newDAGRun(dir, artifactDir string, paths runpath.Mapper) (*DAGRun, error) {
 	// Determine if the run is a sub dag-run or a regular dag-run.
 	parentDir := filepath.Dir(dir)
 	if dagRunID, ok := subDAGRunIDFromDir(filepath.Base(parentDir), filepath.Base(dir)); ok {
 		return &DAGRun{
 			baseDir:     dir,
 			artifactDir: artifactDir,
+			paths:       paths,
 			dagRunID:    dagRunID,
 		}, nil
 	}
@@ -129,6 +136,7 @@ func newDAGRun(dir, artifactDir string) (*DAGRun, error) {
 	return &DAGRun{
 		baseDir:     dir,
 		artifactDir: artifactDir,
+		paths:       paths,
 		timestamp:   ts,
 		dagRunID:    matches[2],
 	}, nil
@@ -138,6 +146,9 @@ func newDAGRun(dir, artifactDir string) (*DAGRun, error) {
 // It creates a new Attempt directory and initializes a record within it.
 // If attemptID is provided, it uses that ID instead of generating a new one.
 func (dr DAGRun) CreateAttempt(_ context.Context, ts persis.TimeInUTC, cache *fileutil.Cache[*ir.DAGRunStatus], attemptID string) (*Attempt, error) {
+	if strings.ContainsAny(attemptID, `/\`) {
+		return nil, fmt.Errorf("invalid attempt ID %q: must not contain a path separator", attemptID)
+	}
 	attID := attemptID
 	if attID == "" {
 		var err error
@@ -154,7 +165,7 @@ func (dr DAGRun) CreateAttempt(_ context.Context, ts persis.TimeInUTC, cache *fi
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create the run directory: %w", err)
 	}
-	return NewAttempt(filepath.Join(dir, JSONLStatusFile), cache, WithArtifactRoot(dr.artifactDir))
+	return NewAttempt(filepath.Join(dir, JSONLStatusFile), cache, dr.attemptOptions()...)
 }
 
 // CreateSubDAGRun creates a new sub dag-run with the given timestamp and dag-run ID.
@@ -166,7 +177,7 @@ func (dr DAGRun) CreateSubDAGRun(_ context.Context, dagRunID string) (*DAGRun, e
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return nil, fmt.Errorf("failed to create sub dag-run directory: %w", err)
 	}
-	return newDAGRun(dir, dr.artifactDir)
+	return newDAGRun(dir, dr.artifactDir, dr.paths)
 }
 
 // FindSubDAGRun searches for a sub dag-run by its run ID.
@@ -180,7 +191,7 @@ func (dr DAGRun) FindSubDAGRun(_ context.Context, dagRunID string) (*DAGRun, err
 	} {
 		info, err := fileutil.Stat(dir)
 		if err == nil && info.IsDir() {
-			return newDAGRun(dir, dr.artifactDir)
+			return newDAGRun(dir, dr.artifactDir, dr.paths)
 		}
 		if err != nil && !os.IsNotExist(err) {
 			return nil, fmt.Errorf("failed to read sub dag-run %s: %w", dir, err)
@@ -214,7 +225,7 @@ func (dr DAGRun) ListSubDAGRuns(ctx context.Context) ([]*DAGRun, error) {
 				continue
 			}
 
-			subDAGRun, err := newDAGRun(filepath.Join(subDir, entry.Name()), dr.artifactDir)
+			subDAGRun, err := newDAGRun(filepath.Join(subDir, entry.Name()), dr.artifactDir, dr.paths)
 			if err != nil {
 				logger.Error(ctx, "Failed to read sub dag-run data",
 					tag.Error(err),
@@ -242,7 +253,7 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		att, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), cache, WithArtifactRoot(dr.artifactDir))
+		att, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), cache, dr.attemptOptions()...)
 		if err != nil {
 			logger.Error(ctx, "Failed to read a run data", tag.Error(err))
 			continue
@@ -257,10 +268,79 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 	return nil, dagrun.ErrNoStatusData
 }
 
+// listAttempts returns the run's visible attempts, newest first, including
+// attempts that hold no status yet.
+func (dr DAGRun) listAttempts(ctx context.Context, cache *fileutil.Cache[*ir.DAGRunStatus]) ([]dagrun.Attempt, error) {
+	attDirs, err := dr.listAttemptDirs()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list run directories: %w", err)
+	}
+	attempts := make([]dagrun.Attempt, 0, len(attDirs))
+	for _, attDir := range attDirs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		att, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), cache, dr.attemptOptions()...)
+		if err != nil {
+			logger.Error(ctx, "Failed to read a run data", tag.Error(err))
+			continue
+		}
+		if att.Hidden() {
+			continue
+		}
+		attempts = append(attempts, att)
+	}
+	return attempts, nil
+}
+
+// ensureAttemptIDFree refuses the request's attempt ID when it asks for a
+// unique one and an attempt of the run, hidden or not, already holds it. An
+// attempt whose status was never written does not hold its ID, so a retry
+// after that failure can create the attempt again.
+func (dr DAGRun) ensureAttemptIDFree(req persis.DAGRunCreateAttemptRequest) error {
+	if !req.UniqueAttemptID || req.AttemptID == "" {
+		return nil
+	}
+	attDirs, err := dr.listAttemptDirs()
+	if err != nil {
+		return fmt.Errorf("failed to list attempts: %w", err)
+	}
+	for _, attDir := range attDirs {
+		id, ok := attemptIDFromDir(attDir)
+		if ok && id == req.AttemptID && statusFileExists(filepath.Join(dr.baseDir, attDir, JSONLStatusFile)) {
+			return fmt.Errorf("%w: %s", dagrun.ErrAttemptIDExists, req.AttemptID)
+		}
+	}
+	return nil
+}
+
+// newestAttemptID returns the ID of the newest visible attempt, including an
+// attempt that has no status file yet.
+func (dr DAGRun) newestAttemptID() (string, error) {
+	attDirs, err := dr.listAttemptDirs()
+	if err != nil {
+		return "", err
+	}
+	for _, attDir := range attDirs {
+		if strings.HasPrefix(attDir, ".") {
+			continue
+		}
+		if id, ok := attemptIDFromDir(attDir); ok {
+			return id, nil
+		}
+	}
+	return "", nil
+}
+
 // AttemptByDir constructs an Attempt directly from a known attempt directory name,
 // skipping the directory listing and sorting done by LatestAttempt.
 func (dr DAGRun) AttemptByDir(attemptDir string, cache *fileutil.Cache[*ir.DAGRunStatus]) (*Attempt, error) {
-	return NewAttempt(filepath.Join(dr.baseDir, attemptDir, JSONLStatusFile), cache, WithArtifactRoot(dr.artifactDir))
+	return NewAttempt(filepath.Join(dr.baseDir, attemptDir, JSONLStatusFile), cache, dr.attemptOptions()...)
+}
+
+// attemptOptions returns the options of the run's attempts.
+func (dr DAGRun) attemptOptions() []AttemptOption {
+	return []AttemptOption{WithArtifactRoot(dr.artifactDir), withRunPaths(dr.paths)}
 }
 
 // Remove deletes the entire dag-run directory and all its contents.
@@ -330,15 +410,18 @@ func (dr DAGRun) removeLogFiles(ctx context.Context) error {
 		}
 		parentDirs[filepath.Dir(file)] = struct{}{}
 	}
-	// Foreach body logs are not recorded in the status; they live in a
-	// fixed directory beside the step's own log files.
+	// Foreach body logs, the records of node runs, and the output of failed
+	// repeat checks are not recorded in the status; they live in fixed
+	// directories beside the step's own log files.
 	for dir := range parentDirs {
-		foreachDir := filepath.Join(dir, logpath.ForeachLogDirName)
-		if err := fileutil.RemoveAll(foreachDir); err != nil {
-			logger.Error(ctx, "Failed to remove foreach body log directory",
-				tag.Error(err),
-				tag.RunID(dr.dagRunID),
-				tag.Dir(foreachDir))
+		for _, name := range []string{logpath.ForeachLogDirName, logpath.NodeRunsDirName, logpath.RepeatCheckDirName} {
+			stepDir := filepath.Join(dir, name)
+			if err := fileutil.RemoveAll(stepDir); err != nil {
+				logger.Error(ctx, "Failed to remove step log directory",
+					tag.Error(err),
+					tag.RunID(dr.dagRunID),
+					tag.Dir(stepDir))
+			}
 		}
 	}
 	for dir := range uniqueArtifactDirs {
@@ -464,9 +547,9 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("failed to list attempt directories: %w", err)
 	}
 
-	var logFiles []string
+	var logFiles, nodeLogs, logDirs []string
 	for _, attDir := range attDirs {
-		attempt, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), nil)
+		attempt, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), nil, withRunPaths(dr.paths))
 		if err != nil {
 			logger.Error(ctx, "Failed to read attempt data",
 				tag.Error(err),
@@ -486,15 +569,32 @@ func (dr DAGRun) listLogFiles(ctx context.Context) ([]string, error) {
 			continue
 		}
 		logFiles = append(logFiles, status.Log)
+		if status.Log != "" {
+			logDirs = append(logDirs, filepath.Dir(status.Log))
+		}
 		for _, n := range status.NodesInRunOrder() {
 			if n == nil {
 				continue
 			}
-			logFiles = append(logFiles, n.Stdout, n.Stderr)
+			nodeLogs = append(nodeLogs, n.Stdout, n.Stderr)
+		}
+	}
+	// A step skipped in a run seeded from another run names the logs of that
+	// run, which stay with it. The logs of the run's own attempts lie in the
+	// directories of their scheduler logs.
+	for _, file := range nodeLogs {
+		if slices.ContainsFunc(logDirs, func(dir string) bool { return pathWithin(file, dir) }) {
+			logFiles = append(logFiles, file)
 		}
 	}
 
 	return logFiles, nil
+}
+
+// pathWithin reports whether path lies inside dir.
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (dr DAGRun) listArtifactDirs(ctx context.Context) ([]string, error) {
@@ -505,7 +605,7 @@ func (dr DAGRun) listArtifactDirs(ctx context.Context) ([]string, error) {
 
 	var artifactDirs []string
 	for _, attDir := range attDirs {
-		attempt, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), nil)
+		attempt, err := NewAttempt(filepath.Join(dr.baseDir, attDir, JSONLStatusFile), nil, withRunPaths(dr.paths))
 		if err != nil {
 			logger.Error(ctx, "Failed to read attempt data",
 				tag.Error(err),

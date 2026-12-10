@@ -5,9 +5,12 @@ package dag
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +21,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
+	pstore "github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/test/othername"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 
 	"github.com/stretchr/testify/assert"
@@ -40,6 +48,7 @@ func newRepository(baseDir string, opts ...Option) *persis.DAGRepository {
 	return persis.NewDAGRepository(store, persis.DAGRepositoryOptions{
 		BaseConfigPath:         store.baseConfigPath,
 		WorkspaceBaseConfigDir: store.workspaceBaseConfigDir,
+		Calendars:              store.calendars,
 	})
 }
 
@@ -344,6 +353,30 @@ steps:
 	assert.Contains(t, err.Error(), "failed to locate DAG non-existent")
 }
 
+// The metadata of the DAGs that ids name, in a flat and in a recursive
+// store. An id that names no DAG is left out.
+func TestMetadataByIDs(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		tmpDir := t.TempDir()
+		dir := tmpDir
+		if recursive {
+			dir = filepath.Join(tmpDir, "team")
+			require.NoError(t, os.MkdirAll(dir, 0o750))
+		}
+		for _, name := range []string{"alpha", "beta"} {
+			content := "labels: [workspace=ops]\nsteps:\n  - run: echo " + name + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(content), 0600))
+		}
+		store := newRepository(tmpDir, WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+
+		dags, err := store.MetadataByIDs(context.Background(), []string{"alpha", "missing", "beta"})
+		require.NoError(t, err)
+		require.Len(t, dags, 2, "recursive=%v", recursive)
+		assert.Equal(t, "alpha", dags["alpha"].Name)
+		assert.Equal(t, []string{"workspace=ops"}, dags["beta"].Labels.Strings())
+	}
+}
+
 func TestGetMetadata_InlineSchemaParamsPreserveMetadata(t *testing.T) {
 	tmpDir := fileutil.MustTempDir("test-get-metadata-inline-schema")
 	defer func() {
@@ -572,6 +605,20 @@ func TestGetSpecRejectsSymlinkOutsideConfiguredDirectories(t *testing.T) {
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 }
 
+// A lookup by path refuses a file below a nested skip root however the path
+// spells the root's name, as discovery omits the root.
+func TestGetSpecRefusesSkipRootByOtherName(t *testing.T) {
+	baseDir := t.TempDir()
+	nested, otherName := othername.Mkdir(t, baseDir)
+	writeDAGFile(t, nested, "beta.yaml", "beta")
+
+	store := newRepository(baseDir, WithSkipExamples(true), WithSkipRoots([]string{nested}))
+	for _, path := range []string{otherName + "/beta", filepath.Join(baseDir, otherName, "beta.yaml")} {
+		_, err := store.GetSpec(context.Background(), path)
+		assert.ErrorIs(t, err, persis.ErrDAGNotFound, "path %s", path)
+	}
+}
+
 func TestExternalDAGFileSymlink(t *testing.T) {
 	baseDir := t.TempDir()
 	targetDir := t.TempDir()
@@ -697,6 +744,22 @@ func TestCatalogIncludingSearchPaths(t *testing.T) {
 	}
 	require.NotNil(t, altDAG)
 	require.Equal(t, filepath.Join(searchDir, "alt-dag.yaml"), altDAG.Location)
+}
+
+// A search directory that does not exist, such as a library directory that
+// was never created, holds no DAGs.
+func TestCatalogIncludingMissingSearchPath(t *testing.T) {
+	baseDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "base-dag.yaml"), []byte("name: base-dag\nsteps: []\n"), 0600))
+
+	for _, recursive := range []bool{false, true} {
+		store := NewStore(baseDir, WithSearchPaths([]string{filepath.Join(t.TempDir(), "library")}),
+			WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+		catalog, err := store.CatalogIncludingSearchPaths(context.Background())
+		require.NoError(t, err, "recursive=%v", recursive)
+		require.Len(t, catalog.Items, 1)
+		assert.Equal(t, "base-dag", catalog.Items[0].ID)
+	}
 }
 
 func TestGetSpecAllowsExplicitSearchPaths(t *testing.T) {
@@ -1069,6 +1132,152 @@ steps:
 	require.Error(t, err)
 }
 
+// Two saves from the same read of a DAG: one writes, the other gets a
+// conflict and writes nothing.
+func TestUpdateSpecIfMatch(t *testing.T) {
+	tmpDir := fileutil.MustTempDir("test-update-spec-if-match")
+	defer func() {
+		_ = os.RemoveAll(tmpDir)
+	}()
+
+	store := newRepository(tmpDir, WithSkipExamples(true))
+	ctx := context.Background()
+	initial := "name: cas-dag\nsteps:\n  - name: step1\n    run: echo initial\n"
+	require.NoError(t, store.Create(ctx, "cas-dag", []byte(initial)))
+	sum := sha256.Sum256([]byte(initial))
+	base := hex.EncodeToString(sum[:])
+
+	contents := []string{
+		"name: cas-dag\nsteps:\n  - name: step1\n    run: echo first\n",
+		"name: cas-dag\nsteps:\n  - name: step1\n    run: echo second\n",
+	}
+	errs := make([]error, len(contents))
+	var wg sync.WaitGroup
+	for i, content := range contents {
+		wg.Go(func() { errs[i] = store.UpdateSpecIfMatch(ctx, "cas-dag", base, []byte(content)) })
+	}
+	wg.Wait()
+
+	var won []string
+	for i, err := range errs {
+		if err == nil {
+			won = append(won, contents[i])
+			continue
+		}
+		require.ErrorIs(t, err, persis.ErrConflict)
+	}
+	require.Len(t, won, 1)
+	spec, err := store.GetSpec(ctx, "cas-dag")
+	require.NoError(t, err)
+	assert.Equal(t, won[0], spec)
+}
+
+// holdFileLocks takes the locks of the DAG files at paths through store and
+// returns the function that releases them.
+func holdFileLocks(t *testing.T, store *Store, paths ...string) (release func()) {
+	t.Helper()
+	held, released, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- store.WithFileLocks(context.Background(), paths, func() error {
+			close(held)
+			<-released
+			return nil
+		})
+	}()
+	select {
+	case <-held:
+	case err := <-done:
+		t.Fatalf("the locks were not taken: %v", err)
+	}
+	return func() {
+		close(released)
+		require.NoError(t, <-done)
+	}
+}
+
+// startBlockedWrite starts write, which must wait for a lock that the test
+// holds, and returns the channel of its result.
+func startBlockedWrite(t *testing.T, write func() error) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- write() }()
+	select {
+	case err := <-done:
+		t.Fatalf("the write returned while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	return done
+}
+
+// Every write of the store waits while WithFileLocks holds the lock of the
+// file it writes, so it cannot land between a check and a write that the
+// holder makes. The lock is keyed by the file, so the holder names it by path
+// and the write by DAG name.
+func TestWritesWaitForFileLocks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	initial := []byte("steps:\n  - run: echo initial\n")
+	next := []byte("steps:\n  - run: echo next\n")
+	sum := sha256.Sum256(initial)
+
+	tests := []struct {
+		name string
+		// locked is the name of the file whose lock is held.
+		locked string
+		// exists reports whether the DAG called dag exists before the write.
+		exists bool
+		write  func(store *Store) error
+	}{
+		{name: "Create", locked: "dag.yaml", write: func(store *Store) error { return store.Create(ctx, "dag", next) }},
+		{name: "Update", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Update(ctx, "dag", next) }},
+		{name: "UpdateIfMatch", locked: "dag.yaml", exists: true, write: func(store *Store) error {
+			return store.UpdateIfMatch(ctx, "dag", hex.EncodeToString(sum[:]), next)
+		}},
+		{name: "Delete", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Delete(ctx, "dag") }},
+		{name: "RenameSource", locked: "dag.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+		{name: "RenameTarget", locked: "moved.yaml", exists: true, write: func(store *Store) error { return store.Rename(ctx, "dag", "moved") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			store := NewStore(dir, WithSkipExamples(true))
+			if tt.exists {
+				require.NoError(t, store.Create(ctx, "dag", initial))
+			}
+
+			release := holdFileLocks(t, store, filepath.Join(dir, tt.locked))
+			done := startBlockedWrite(t, func() error { return tt.write(store) })
+			release()
+			require.NoError(t, <-done)
+		})
+	}
+}
+
+// A file that moves while a write waits for its lock, as a Git sync pull
+// moves a DAG to the extension the remote has, is written where it is now,
+// and the file it left is not made again.
+func TestUpdateFollowsMovedFile(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dir := t.TempDir()
+	store := NewStore(dir, WithSkipExamples(true))
+	require.NoError(t, store.Create(ctx, "dag", []byte("steps:\n  - run: echo initial\n")))
+	oldPath, newPath := filepath.Join(dir, "dag.yaml"), filepath.Join(dir, "dag.yml")
+
+	release := holdFileLocks(t, store, oldPath, newPath)
+	next := "steps:\n  - run: echo next\n"
+	done := startBlockedWrite(t, func() error { return store.Update(ctx, "dag", []byte(next)) })
+	require.NoError(t, os.Rename(oldPath, newPath))
+	release()
+
+	require.NoError(t, <-done)
+	current, err := os.ReadFile(newPath)
+	require.NoError(t, err)
+	assert.Equal(t, next, string(current))
+	assert.NoFileExists(t, oldPath)
+}
+
 func TestDelete(t *testing.T) {
 	tmpDir := fileutil.MustTempDir("test-delete")
 	defer func() {
@@ -1177,6 +1386,72 @@ steps:
 	require.NoError(t, err)
 	assert.NotZero(t, info.Mode()&os.ModeSymlink)
 	assert.FileExists(t, targetPath)
+}
+
+// No DAG is created or renamed under a name whose file would be a test file,
+// while a name field that ends in .test stays allowed.
+func TestCreateAndRenameRejectTestFileNames(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recursive=%t", recursive), func(t *testing.T) {
+			store := newRepository(t.TempDir(), WithSkipExamples(true), WithRecursiveDiscovery(recursive))
+			ctx := context.Background()
+			source := []byte("name: smoke.test\nsteps: []\n")
+
+			for _, name := range []string{"release.test", "release.test.yml"} {
+				assert.ErrorIs(t, store.Create(ctx, name, source), persis.ErrDAGNameReserved, name)
+			}
+			require.NoError(t, store.Create(ctx, "smoke", source))
+			assert.ErrorIs(t, store.Rename(ctx, "smoke", "smoke.test"), persis.ErrDAGNameReserved)
+
+			result, _, err := store.List(ctx, persis.DAGListOptions{})
+			require.NoError(t, err)
+			require.Len(t, result.Items, 1)
+			assert.Equal(t, "smoke.test", result.Items[0].Name)
+			_, err = store.GetSpec(ctx, "smoke")
+			require.NoError(t, err)
+		})
+	}
+}
+
+// writeAfterPut is a collection that runs write once, right after its first
+// Put, as a write that lands while a renamed DAG's record moves does.
+type writeAfterPut struct {
+	persis.Collection
+	once  sync.Once
+	write func()
+}
+
+func (c *writeAfterPut) Put(ctx context.Context, rec *persis.Record) error {
+	err := c.Collection.Put(ctx, rec)
+	c.once.Do(c.write)
+	return err
+}
+
+// A dismissal recorded under a DAG's old name while its record moves to the
+// new name moves with it.
+func TestRenameKeepsAWriteDuringTheMove(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	backend := testutil.NewMemoryBackend()
+	col := backend.Collection(persis.CollectionSchedulerState)
+	periods := pstore.NewPeriodStore(col, backend.Collection(persis.CollectionSchedulerProcess), nil)
+	suspended := schedulerstate.Period{From: time.Now().Add(-2 * time.Hour), To: time.Now().Add(-time.Hour)}
+	require.NoError(t, periods.AddSuspended(ctx, "old-name", suspended))
+	dismissal := schedulerstate.Dismissal{At: time.Now().UTC(), By: "alice"}
+	records := &writeAfterPut{Collection: col, write: func() {
+		require.NoError(t, periods.Dismiss(ctx, "old-name", dismissal))
+	}}
+	repo := newRepository(t.TempDir(), WithSkipExamples(true), WithDAGRecords(records))
+	require.NoError(t, repo.Create(ctx, "old-name", []byte("steps:\n  - run: echo hi\n")))
+
+	require.NoError(t, repo.Rename(ctx, "old-name", "new-name"))
+	moved, got, err := periods.Ended(ctx, "new-name")
+	require.NoError(t, err)
+	require.Len(t, moved, 1)
+	assert.True(t, suspended.From.Equal(moved[0].From))
+	assert.True(t, dismissal.At.Equal(got.At), "the dismissal moved, at %s", got.At)
+	_, err = col.Get(ctx, persis.SchedulerDAGRecordID("old-name"))
+	assert.ErrorIs(t, err, persis.ErrNotFound)
 }
 
 func TestGrep(t *testing.T) {
@@ -1667,6 +1942,41 @@ func TestListExcludesBaseConfigInDAGDir(t *testing.T) {
 			require.Len(t, result.Items, 1)
 			require.Equal(t, "greet", result.Items[0].Name)
 			require.Empty(t, result.Items[0].BuildErrors)
+		})
+	}
+}
+
+// A test file is neither listed nor found by name or path, in the DAG
+// directory or a search path, even when it holds a valid DAG.
+func TestStoreSkipsTestFiles(t *testing.T) {
+	for _, recursive := range []bool{false, true} {
+		t.Run(fmt.Sprintf("recursive=%t", recursive), func(t *testing.T) {
+			dagDir := t.TempDir()
+			searchDir := t.TempDir()
+			for _, path := range []string{
+				filepath.Join(dagDir, "release.yaml"),
+				filepath.Join(dagDir, "release.test.yaml"),
+				filepath.Join(searchDir, "alt.test.yml"),
+			} {
+				require.NoError(t, os.WriteFile(path, []byte("steps: []\n"), 0600))
+			}
+			store := newRepository(dagDir,
+				WithSearchPaths([]string{searchDir}),
+				WithRecursiveDiscovery(recursive),
+				WithSkipExamples(true),
+			)
+			ctx := context.Background()
+
+			result, errList, err := store.List(ctx, persis.DAGListOptions{})
+			require.NoError(t, err)
+			require.Empty(t, errList)
+			require.Len(t, result.Items, 1)
+			assert.Equal(t, "release", result.Items[0].Name)
+
+			for _, name := range []string{"release.test", "release.test.yaml", filepath.Join(dagDir, "release.test.yaml"), "alt.test"} {
+				_, err := store.GetSpec(ctx, name)
+				assert.ErrorIs(t, err, persis.ErrDAGNotFound, name)
+			}
 		})
 	}
 }
@@ -2400,6 +2710,141 @@ steps:
 	assert.False(t, fileExists(indexPath), "index should be invalidated after Rename")
 }
 
+// catalogItem returns the item of the DAG id in a catalog of store.
+func catalogItem(t *testing.T, store *Store, id string) persis.DAGListItem {
+	t.Helper()
+	result, err := store.Catalog(context.Background())
+	require.NoError(t, err)
+	for _, item := range result.Items {
+		if item.ID == id {
+			return item
+		}
+	}
+	require.Failf(t, "DAG not listed", "%s", id)
+	return persis.DAGListItem{}
+}
+
+// rewriteKeepingStamp replaces a DAG file with content of the same size and
+// gives it back its modification time, as a file system with coarse
+// timestamps can record a second write.
+func rewriteKeepingStamp(t *testing.T, path, content string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Len(t, content, int(info.Size()), "the rewrite must keep the size")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
+}
+
+// writeModifiedAt writes a file last modified at modTime.
+func writeModifiedAt(t *testing.T, path, content string, modTime time.Time) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+	require.NoError(t, os.Chtimes(path, modTime, modTime))
+}
+
+const (
+	labeledV1 = "labels:\n  - v=1\nsteps:\n  - run: echo ok\n"
+	labeledV2 = "labels:\n  - v=2\nsteps:\n  - run: echo ok\n"
+)
+
+// A write through the store removes the index. The listing after it loads
+// only the files that changed, so a file rewritten without a change to its
+// size or modification time keeps its listing.
+func TestCatalogAfterAWriteLoadsOnlyChangedFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	ctx := context.Background()
+	path := filepath.Join(tmpDir, "old.yaml")
+	writeModifiedAt(t, path, labeledV1, time.Now().Add(-time.Hour))
+	require.Equal(t, []string{"v=1"}, catalogItem(t, store, "old").Labels.Strings())
+
+	rewriteKeepingStamp(t, path, labeledV2)
+	require.NoError(t, store.Create(ctx, "new", []byte("steps:\n  - run: echo ok\n")))
+	require.NoFileExists(t, store.indexPath)
+	assert.Equal(t, []string{"v=1"}, catalogItem(t, store, "old").Labels.Strings())
+	assert.Equal(t, "new", catalogItem(t, store, "new").Name)
+
+	require.NoError(t, store.SetSuspended(ctx, "old", true))
+	require.NoFileExists(t, store.indexPath)
+	item := catalogItem(t, store, "old")
+	assert.True(t, item.Suspended)
+	assert.Equal(t, []string{"v=1"}, item.Labels.Strings())
+}
+
+// Where timestamps are coarse, a file modified close to a listing can be
+// written again without a change to its size or modification time, so the
+// listing after a write loads it again.
+func TestCatalogAfterAWriteReloadsARecentFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	path := filepath.Join(tmpDir, "recent.yaml")
+	// Modified after the scan begins, as by a write during the listing.
+	writeModifiedAt(t, path, labeledV1, time.Now().Add(time.Minute))
+	require.Equal(t, []string{"v=1"}, catalogItem(t, store, "recent").Labels.Strings())
+
+	rewriteKeepingStamp(t, path, labeledV2)
+	require.NoError(t, store.Create(context.Background(), "new", []byte("steps:\n  - run: echo ok\n")))
+	assert.Equal(t, []string{"v=2"}, catalogItem(t, store, "recent").Labels.Strings())
+}
+
+// A file modified close to a listing can be written again with the same size
+// and modification time while the index stays, so the next listing loads it.
+func TestCatalogReloadsARecentFile(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	path := filepath.Join(tmpDir, "recent.yaml")
+	// Modified after the scan begins, as by a write during the listing.
+	writeModifiedAt(t, path, labeledV1, time.Now().Add(time.Minute))
+	require.Equal(t, []string{"v=1"}, catalogItem(t, store, "recent").Labels.Strings())
+
+	rewriteKeepingStamp(t, path, labeledV2)
+	require.FileExists(t, store.indexPath)
+	assert.Equal(t, []string{"v=2"}, catalogItem(t, store, "recent").Labels.Strings())
+}
+
+// An index whose scan came soon after the last modification of a file does
+// not vouch for the file. The listing that loads the file again saves the
+// index with its own scan even when the entry is the same, so later listings
+// trust the file instead of loading it each time.
+func TestCatalogTrustsAFileOnceALaterScanChecksIt(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	path := filepath.Join(tmpDir, "dag.yaml")
+	modTime := time.Now().Add(-time.Hour)
+	writeModifiedAt(t, path, labeledV1, modTime)
+	require.Equal(t, []string{"v=1"}, catalogItem(t, store, "dag").Labels.Strings())
+
+	// The index as a scan right after the write would have saved it.
+	entries, ok := dagindex.ReadEntries(store.indexPath)
+	require.True(t, ok)
+	data, err := dagindex.Encode(entries, modTime)
+	require.NoError(t, err)
+	require.NoError(t, dagindex.Write(store.indexPath, data))
+	require.Equal(t, []string{"v=1"}, catalogItem(t, store, "dag").Labels.Strings())
+
+	rewriteKeepingStamp(t, path, labeledV2)
+	assert.Equal(t, []string{"v=1"}, catalogItem(t, store, "dag").Labels.Strings(),
+		"a listing after the scan that checked the file does not load it again")
+}
+
+// The base config applies to every DAG, so the listing after it changes loads
+// every DAG file again.
+func TestCatalogReloadsEveryDAGWhenBaseConfigChanges(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	past := time.Now().Add(-time.Hour)
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	writeModifiedAt(t, baseConfig, "queue: q1\n", past)
+	store := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	writeModifiedAt(t, filepath.Join(dagDir, "old.yaml"), "steps:\n  - run: echo ok\n", past)
+	require.Equal(t, "q1", catalogItem(t, store, "old").Queue)
+
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q2\n"), 0600))
+	assert.Equal(t, "q2", catalogItem(t, store, "old").Queue)
+}
+
 func TestListUsesIndex(t *testing.T) {
 	tmpDir := t.TempDir()
 	store := newRepository(tmpDir, WithSkipExamples(true))
@@ -2459,6 +2904,172 @@ steps:
 	require.NoError(t, err)
 	require.Empty(t, result.Issues)
 	assert.Len(t, result.Items, 1)
+}
+
+// A rebuild that a cancel cut short holds only the DAGs read before it, so it
+// must not be saved as the index of the whole directory.
+func TestCatalog_CancelledRebuildWritesNoIndex(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "svc.yaml"), []byte("steps:\n  - run: echo ok\n"), 0600))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := store.Catalog(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, fileExists(filepath.Join(tmpDir, dagindex.IndexFileName)))
+
+	result, err := store.Catalog(context.Background())
+	require.NoError(t, err)
+	assert.Len(t, result.Items, 1)
+}
+
+// ServiceDAGNames trusts the saved index, so a DAG file changed outside the
+// store counts once a listing has seen it.
+func TestServiceDAGNames(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	ctx := context.Background()
+	write := func(file, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, file+".yaml"), []byte(content), 0600))
+	}
+	const serviceDAG = "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"
+	write("svc", serviceDAG)
+	write("renamed", "name: custom\n"+serviceDAG)
+	write("plain", "steps:\n  - run: echo ok\n")
+
+	names, err := store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"svc", "custom"}, names)
+
+	write("plain", serviceDAG)
+	names, err = store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"svc", "custom"}, names)
+
+	_, err = store.Catalog(ctx)
+	require.NoError(t, err)
+	names, err = store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"svc", "custom", "plain"}, names)
+
+	// An index that cannot be read gives way to a full listing.
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, dagindex.IndexFileName), []byte("not an index"), 0600))
+	names, err = store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"svc", "custom", "plain"}, names)
+}
+
+// A saved-only read answers from an index that exists and never builds one,
+// so a caller that must not wait for a rebuild can use it.
+func TestSavedServiceDAGNames(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "svc.yaml"),
+		[]byte("restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"), 0600))
+
+	_, ok := store.SavedServiceDAGNames()
+	assert.False(t, ok)
+	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
+
+	_, err := store.Catalog(context.Background())
+	require.NoError(t, err)
+	names, ok := store.SavedServiceDAGNames()
+	assert.True(t, ok)
+	assert.Equal(t, []string{"svc"}, names)
+}
+
+// A command that starts one DAG opens a store of its own to read the DAG's
+// metadata. The read keeps the index that the server saved.
+func TestMetadataReadKeepsSavedIndex(t *testing.T) {
+	rootDir := t.TempDir()
+	dagDir := filepath.Join(rootDir, "dags")
+	require.NoError(t, os.MkdirAll(dagDir, 0750))
+	baseConfig := filepath.Join(rootDir, "base.yaml")
+	require.NoError(t, os.WriteFile(baseConfig, []byte("queue: q1\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(dagDir, "svc.yaml"),
+		[]byte("restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"), 0600))
+	server := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err := server.Catalog(t.Context())
+	require.NoError(t, err)
+
+	command := NewStore(dagDir, WithBaseConfig(baseConfig), WithSkipExamples(true))
+	_, err = command.GetMetadata(t.Context(), "svc")
+	require.NoError(t, err)
+
+	names, ok := server.SavedServiceDAGNames()
+	assert.True(t, ok)
+	assert.Equal(t, []string{"svc"}, names)
+}
+
+// The saved service DAGs come from an index that exists, with what a listing
+// gives of each. The read never builds an index and takes no DAG file, so a
+// file written outside the store counts only after the next listing.
+func TestSavedServiceDAGs(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	write := func(file, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, file+".yaml"), []byte(content), 0600))
+	}
+	const service = "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"
+	write("svc", service)
+	write("off", "restart_policy: no\nsteps:\n  - run: echo ok\n")
+	write("plain", "steps:\n  - run: echo ok\n")
+
+	_, ok := store.SavedServiceDAGs(t.Context())
+	assert.False(t, ok)
+	assert.NoFileExists(t, filepath.Join(tmpDir, dagindex.IndexFileName))
+
+	_, err := store.Catalog(context.Background())
+	require.NoError(t, err)
+	write("later", service)
+	items, ok := store.SavedServiceDAGs(t.Context())
+	require.True(t, ok)
+	require.Len(t, items, 1)
+	assert.Equal(t, "svc", items[0].ID)
+	assert.Equal(t, "svc", items[0].Name)
+	assert.True(t, items[0].RestartPolicy.Enabled())
+	assert.Equal(t, 5*time.Second, items[0].RestartWait)
+	assert.False(t, items[0].Suspended)
+}
+
+// A rewritten index of the same size can keep its modification time where
+// timestamps are coarse; the names must still come from the new file.
+func TestServiceDAGNamesSeesIndexRewriteInSameTick(t *testing.T) {
+	tmpDir := t.TempDir()
+	store := NewStore(tmpDir, WithSkipExamples(true))
+	ctx := context.Background()
+	const service = "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo ok\n"
+	const plain = "restart_wait_sec: 5\nrestart_policy: no\nsteps:\n  - run: echo ok\n"
+	write := func(file, content string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(tmpDir, file+".yaml"), []byte(content), 0600))
+	}
+	write("a1", service)
+	write("b1", plain)
+	_, err := store.Catalog(ctx)
+	require.NoError(t, err)
+	names, err := store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a1"}, names)
+
+	indexPath := store.indexPath
+	before, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	write("a1", plain)
+	write("b1", service)
+	_, err = store.Catalog(ctx)
+	require.NoError(t, err)
+	require.NoError(t, os.Chtimes(indexPath, before.ModTime(), before.ModTime()))
+	after, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size(), "the test needs an index of the same size")
+
+	names, err = store.ServiceDAGNames(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b1"}, names)
 }
 
 func TestInvalidateIndex_RemovesFile(t *testing.T) {
@@ -2619,4 +3230,178 @@ func TestMetadataInFlightBaseChange(t *testing.T) {
 	current, err := store.GetMetadata(t.Context(), "scheduled")
 	require.NoError(t, err)
 	require.Equal(t, "updated", current.ProcGroup())
+}
+
+// Listings rebuild DAGs from the index, which stores calendar names only;
+// their schedules must still skip the calendar's holidays.
+func TestCatalogBindsCalendars(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	calendars := filepath.Join(root, "calendars")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.MkdirAll(calendars, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "payroll.yaml"),
+		[]byte("calendar: jp\nschedule: \"0 18 * * *\"\nsteps:\n  - run: echo pay\n"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(calendars, "jp.yaml"), []byte("holidays: [2027-01-11]\n"), 0600))
+
+	store := NewStore(dir, WithSkipExamples(true), WithIndexDir(filepath.Join(root, "index")), WithCalendars(spec.NewCalendarSource(calendars)))
+	catalog, err := store.Catalog(t.Context())
+	require.NoError(t, err)
+
+	require.Len(t, catalog.Items, 1)
+	from := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
+	assert.Equal(t, time.Date(2027, 1, 12, 18, 0, 0, 0, time.UTC), catalog.Items[0].NextRun(from))
+}
+
+// Cached metadata does not depend on calendar files as a whole, so plain
+// DAGs never reload for them; a DAG that names a calendar reloads when that
+// calendar changes.
+func TestMetadataFollowsCalendarEdits(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	calendars := filepath.Join(root, "calendars")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.MkdirAll(calendars, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "payroll.yaml"),
+		[]byte("calendar: jp\nschedule: \"0 18 * * *\"\nsteps:\n  - run: echo pay\n"), 0600))
+	calendarFile := filepath.Join(calendars, "jp.yaml")
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
+
+	store := NewStore(dir, WithSkipExamples(true), WithIndexDir(filepath.Join(root, "index")),
+		WithCalendars(spec.NewCalendarSource(calendars)), WithFileCache(fileutil.NewCache[*ir.DAG]("calendars", 10, 0)))
+	from := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
+
+	dag, err := store.GetMetadata(t.Context(), "payroll")
+	require.NoError(t, err)
+	require.Equal(t, time.Date(2027, 1, 11, 18, 0, 0, 0, time.UTC), dag.NextRun(from))
+
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01, 2027-01-11]\n"), 0600))
+	dag, err = store.GetMetadata(t.Context(), "payroll")
+	require.NoError(t, err)
+	assert.Equal(t, time.Date(2027, 1, 12, 18, 0, 0, 0, time.UTC), dag.NextRun(from))
+}
+
+// sameStampSwap prepares a calendars directory holding calendar jp with
+// content before. The returned swap replaces jp with content after, keeping
+// its size and modification time.
+type sameStampSwap struct {
+	name    string
+	prepare func(t *testing.T, before, after string) (calendars string, swap func())
+}
+
+// sameStampSwaps are ways a deployment can replace a calendar file without
+// changing its size or modification time, as Kubernetes ConfigMap updates
+// and stores with pinned times do.
+var sameStampSwaps = []sameStampSwap{
+	{name: "file symlink", prepare: func(t *testing.T, before, after string) (string, func()) {
+		versions := t.TempDir()
+		beforePath := writeStampedFile(t, filepath.Join(versions, "before.yaml"), before)
+		afterPath := writeStampedFile(t, filepath.Join(versions, "after.yaml"), after)
+		calendars := t.TempDir()
+		link := filepath.Join(calendars, "jp.yaml")
+		symlinkOrSkip(t, beforePath, link)
+		return calendars, func() { replaceSymlink(t, afterPath, link) }
+	}},
+	{name: "atomic rename", prepare: func(t *testing.T, before, after string) (string, func()) {
+		calendars := t.TempDir()
+		path := writeStampedFile(t, filepath.Join(calendars, "jp.yaml"), before)
+		return calendars, func() {
+			// Windows denies replacing a file another process has open, as a
+			// calendar watcher does while it hashes the calendars, so the
+			// rename retries as a deployment there must.
+			require.NoError(t, fileutil.Rename(writeStampedFile(t, filepath.Join(calendars, "jp.tmp"), after), path))
+		}
+	}},
+	{name: "in-place rewrite", prepare: func(t *testing.T, before, after string) (string, func()) {
+		calendars := t.TempDir()
+		path := writeStampedFile(t, filepath.Join(calendars, "jp.yaml"), before)
+		// Writing over the file keeps its identity, as a copy that preserves
+		// times does.
+		return calendars, func() { writeStampedFile(t, path, after) }
+	}},
+	{name: "directory symlink", prepare: func(t *testing.T, before, after string) (string, func()) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows cannot rename a directory symlink over another")
+		}
+		root := t.TempDir()
+		for version, content := range map[string]string{"v1": before, "v2": after} {
+			require.NoError(t, os.MkdirAll(filepath.Join(root, version), 0750))
+			writeStampedFile(t, filepath.Join(root, version, "jp.yaml"), content)
+		}
+		calendars := filepath.Join(root, "calendars")
+		symlinkOrSkip(t, filepath.Join(root, "v1"), calendars)
+		return calendars, func() { replaceSymlink(t, filepath.Join(root, "v2"), calendars) }
+	}},
+}
+
+// writeStampedFile writes content to path with a fixed modification time.
+func writeStampedFile(t *testing.T, path, content string) string {
+	t.Helper()
+	require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+	stamp := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	return path
+}
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation is unavailable: %v", err)
+	}
+}
+
+// replaceSymlink points link at target in one rename.
+func replaceSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	swap := link + ".swap"
+	require.NoError(t, os.Symlink(target, swap))
+	require.NoError(t, os.Rename(swap, link))
+}
+
+// The calendars state decides whether a refresh reloads the DAGs, so it must
+// change when a calendar does, even with the same size and time.
+func TestCalendarsStateFollowsSameStampSwaps(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range sameStampSwaps {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			calendars, swap := tc.prepare(t, "holidays: [2027-01-01]\n", "holidays: [2027-01-11]\n")
+			state := describeCalendarsState(calendars)
+			swap()
+			assert.NotEqual(t, state, describeCalendarsState(calendars))
+		})
+	}
+}
+
+func TestHasLegacyOnlyFlags(t *testing.T) {
+	root := t.TempDir()
+	flagsDir := filepath.Join(root, "data", "suspend")
+	legacyDir := filepath.Join(root, "suspend")
+
+	pending, err := HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.False(t, pending, "a missing legacy folder holds no flag")
+
+	require.NoError(t, os.MkdirAll(legacyDir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "notes.txt"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(legacyDir, "nightly.suspend"), nil, 0o600))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.True(t, pending)
+
+	require.NoError(t, os.MkdirAll(filepath.Join(flagsDir, "nightly.suspend"), 0o750))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.True(t, pending, "a folder is no flag")
+
+	require.NoError(t, os.Remove(filepath.Join(flagsDir, "nightly.suspend")))
+	require.NoError(t, os.WriteFile(filepath.Join(flagsDir, "nightly.suspend"), nil, 0o600))
+	pending, err = HasLegacyOnlyFlags(flagsDir, legacyDir)
+	require.NoError(t, err)
+	assert.False(t, pending, "every legacy flag has its copy")
 }

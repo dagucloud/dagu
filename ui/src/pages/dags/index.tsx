@@ -15,27 +15,34 @@ import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import {
+  useCanManageViews,
   useCanWriteForWorkspace,
   useWorkspaceWriteCheck,
 } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
-import { DAGDetailsModal } from '../../features/dags/components/dag-details';
-import { DAGErrors } from '../../features/dags/components/dag-editor';
+import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
 import {
   DAGTable,
   type DAGDeleteResult,
 } from '../../features/dags/components/dag-list';
+import { useListShowsActivity } from '../../features/dags/components/dag-list/activityVisibility';
 import DAGListHeader from '../../features/dags/components/dag-list/DAGListHeader';
-import type {
-  WorkflowFilterSet,
-  WorkflowFilterView,
+import {
+  isRunSortField,
+  maxRunSortDAGs,
+  type WorkflowFilterSet,
+  type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
 import {
   viewMatchesScope,
   viewScopeForSelection,
 } from '../../features/views/viewScope';
+import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
+import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
 import { setDAGPinned } from '../../features/dags/lib/dagPins';
+import { PeekHost } from '../../features/peek/PeekHost';
+import { withoutPeek } from '../../features/peek/peekParams';
 import { useClient, useQuery } from '../../hooks/api';
 import { useDAGsListSSE } from '../../hooks/useDAGsListSSE';
 import {
@@ -47,11 +54,10 @@ import {
   workspaceSelectionKey,
   workspaceSelectionQuery,
 } from '../../lib/workspace';
-import LoadingIndicator from '@/components/ui/loading-indicator';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
-import { LoadErrorState } from '@/components/PageStates';
+import { LoadErrorState, PageLoading } from '@/components/PageStates';
 
 type DAGDefinitionsFilters = WorkflowFilterSet;
 
@@ -85,10 +91,14 @@ const areDAGDefinitionsFiltersEqual = (
 
 const ALL_WORKFLOWS_VIEW_PARAM = 'all';
 const DELETE_BATCH_SIZE = 5;
+// All pins share one record on the server, so a group pins a few at a time.
+const PIN_BATCH_SIZE = 5;
 
 function normalizeWorkflowSortField(value?: string | null): ViewSortField {
-  return value === ViewSortField.nextRun
-    ? ViewSortField.nextRun
+  return value === ViewSortField.nextRun ||
+    value === ViewSortField.status ||
+    value === ViewSortField.lastRun
+    ? (value as ViewSortField)
     : ViewSortField.name;
 }
 
@@ -101,7 +111,11 @@ function workflowSortFieldQuery(
 ): PathsDagsGetParametersQuerySort {
   return value === ViewSortField.nextRun
     ? PathsDagsGetParametersQuerySort.nextRun
-    : PathsDagsGetParametersQuerySort.name;
+    : value === ViewSortField.status
+      ? PathsDagsGetParametersQuerySort.status
+      : value === ViewSortField.lastRun
+        ? PathsDagsGetParametersQuerySort.lastRun
+        : PathsDagsGetParametersQuerySort.name;
 }
 
 function workflowSortOrderQuery(
@@ -189,6 +203,8 @@ function mergeUniqueDAGFiles(
   return merged;
 }
 
+const NO_LOADED_PAGES = { through: 1, headOrder: '' };
+
 function getNextPage(
   pagination: components['schemas']['Pagination'] | undefined
 ): number | null {
@@ -275,12 +291,13 @@ function DAGsContent() {
     () => viewScopeForSelection(workspaceSelection),
     [workspaceSelection]
   );
-  const canManageWorkflowViews = useCanWriteForWorkspace(
-    workflowViewScope.workspace
-  );
+  const canManageWorkflowViews = useCanManageViews(workflowViewScope.workspace);
+  // Saved views are kept for the whole server; workflows, per project.
+  const canDeleteDAGs = useCanWriteForWorkspace(workflowViewScope.workspace);
   const canWriteWorkspace = useWorkspaceWriteCheck();
-  // The server authorizes a pin against the workflow's own workspace.
-  const canPinDAG = React.useCallback(
+  // The server authorizes a pin or an edit against the workflow's own
+  // workspace.
+  const canWriteDAG = React.useCallback(
     (dag: components['schemas']['DAGFile']) =>
       canWriteWorkspace(dag.dag.workspace),
     [canWriteWorkspace]
@@ -306,30 +323,6 @@ function DAGsContent() {
   const defaultWorkflowViewId = scopedWorkflowViews.find(
     (view) => view.isDefault
   )?.id;
-  const previousWorkspaceKeyRef = React.useRef(workspaceKey);
-  const [selectedDAG, setSelectedDAG] = React.useState<string | null>(() =>
-    query.get('selectedDAG')
-  );
-  const updateSelectedDAG = React.useCallback(
-    (fileName: string | null, replace = false) => {
-      setSelectedDAG(fileName);
-      const params = new URLSearchParams(location.search);
-      if (fileName) {
-        params.set('selectedDAG', fileName);
-      } else {
-        params.delete('selectedDAG');
-      }
-      const search = params.toString();
-      navigate(
-        {
-          pathname: location.pathname,
-          search: search ? `?${search}` : '',
-        },
-        { replace }
-      );
-    },
-    [location.pathname, location.search, navigate]
-  );
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]
   >([]);
@@ -347,6 +340,9 @@ function DAGsContent() {
   const autoLoadPendingRef = React.useRef(false);
   const loadMoreControllerRef = React.useRef<AbortController | null>(null);
   const paginationGenerationRef = React.useRef(0);
+  // The last page that the list holds, 1 while it holds only the first one,
+  // and the order of the first page that the pages after it were read with.
+  const [loadedPages, setLoadedPages] = React.useState(NO_LOADED_PAGES);
 
   const defaultFilters = React.useMemo<DAGDefinitionsFilters>(
     () => ({
@@ -371,22 +367,20 @@ function DAGsContent() {
     null
   );
 
+  // Links from before the workflow page replaced the side panel carry the
+  // workflow in ?selectedDAG; they open its page.
   React.useEffect(() => {
-    setSelectedDAG(query.get('selectedDAG'));
-  }, [query]);
-
-  React.useEffect(() => {
-    if (previousWorkspaceKeyRef.current === workspaceKey) {
-      return;
+    const fileName = query.get('selectedDAG');
+    if (fileName) {
+      navigate(buildDAGPageURL({ fileName, remoteNode }), { replace: true });
     }
-    previousWorkspaceKeyRef.current = workspaceKey;
-    updateSelectedDAG(null, true);
-  }, [updateSelectedDAG, workspaceKey]);
+  }, [navigate, query, remoteNode]);
 
   const resetLoadedPages = React.useCallback(() => {
     paginationGenerationRef.current += 1;
     loadMoreControllerRef.current?.abort();
     loadMoreControllerRef.current = null;
+    setLoadedPages(NO_LOADED_PAGES);
     setOlderDAGFiles([]);
     setContinuationPageOverride(undefined);
     setLoadMoreError(null);
@@ -521,9 +515,9 @@ function DAGsContent() {
     };
 
     if (scopeChanged) {
-      params.delete('selectedDAG');
+      // A peek of the previous scope does not carry over.
       const nextSearch = buildWorkflowFilterSearch(
-        params.toString(),
+        withoutPeek(params.toString()),
         next,
         nextActiveViewId ?? ALL_WORKFLOWS_VIEW_PARAM
       );
@@ -759,52 +753,13 @@ function DAGsContent() {
         .map((result) => result.fileName);
 
       if (deletedFileNames.length > 0) {
-        if (selectedDAG && deletedFileNames.includes(selectedDAG)) {
-          updateSelectedDAG(null, true);
-        }
         resetLoadedPages();
         await mutate();
       }
 
       return results;
     },
-    [
-      client,
-      mutate,
-      remoteNode,
-      resetLoadedPages,
-      selectedDAG,
-      updateSelectedDAG,
-    ]
-  );
-
-  const handleRenameDAG = React.useCallback(
-    async (fileName: string, newFileName: string): Promise<void> => {
-      const { error } = await client.POST('/dags/{fileName}/rename', {
-        params: {
-          path: { fileName },
-          query: { remoteNode },
-        },
-        body: { newFileName },
-      });
-      if (error) {
-        throw new Error(error.message || 'Failed to rename workflow');
-      }
-
-      if (selectedDAG === fileName) {
-        updateSelectedDAG(newFileName, true);
-      }
-      resetLoadedPages();
-      await mutate();
-    },
-    [
-      client,
-      mutate,
-      remoteNode,
-      resetLoadedPages,
-      selectedDAG,
-      updateSelectedDAG,
-    ]
+    [client, mutate, remoteNode, resetLoadedPages]
   );
 
   // Pinning moves a workflow across pages, so the list reloads from page one.
@@ -829,9 +784,35 @@ function DAGsContent() {
     [client, reloadDAGList, remoteNode, showError]
   );
 
-  const handleSelectDAG = React.useCallback(
-    (fileName: string) => updateSelectedDAG(fileName),
-    [updateSelectedDAG]
+  // A group pins in one go: the requests run in batches, the list reloads once.
+  const handleSetDAGsPinned = React.useCallback(
+    async (fileNames: string[], pinned: boolean): Promise<void> => {
+      const results: PromiseSettledResult<void>[] = [];
+      for (let index = 0; index < fileNames.length; index += PIN_BATCH_SIZE) {
+        const batch = fileNames.slice(index, index + PIN_BATCH_SIZE);
+        results.push(
+          ...(await Promise.allSettled(
+            batch.map((fileName) =>
+              setDAGPinned(client, { fileName, pinned, remoteNode })
+            )
+          ))
+        );
+      }
+      const failed = results.find(
+        (result): result is PromiseRejectedResult =>
+          result.status === 'rejected'
+      );
+      if (failed) {
+        showError(
+          failed.reason instanceof Error
+            ? failed.reason.message
+            : String(failed.reason),
+          'Please try again or check the server connection.'
+        );
+      }
+      await reloadDAGList();
+    },
+    [client, reloadDAGList, remoteNode, showError]
   );
 
   React.useEffect(() => {
@@ -854,6 +835,21 @@ function DAGsContent() {
     },
     [activeWorkflowViewId, applyQueryFilters, updateFilterLocation]
   );
+
+  // Above maxRunSortDAGs matching workflows the server sorts a status or
+  // lastRun request by name instead. Switch the filters to the name sort too,
+  // keeping the user's order, so the header, the URL and a saved view match
+  // the order on screen.
+  React.useEffect(() => {
+    if (
+      data &&
+      !isLoading &&
+      data.pagination.totalRecords > maxRunSortDAGs &&
+      isRunSortField(requestFilters.sortField)
+    ) {
+      patchFilters({ sortField: ViewSortField.name }, true);
+    }
+  }, [data, isLoading, requestFilters.sortField, patchFilters]);
 
   const searchTextChange = (nextSearchText: string) => {
     patchFilters({ searchText: nextSearchText });
@@ -1011,6 +1007,36 @@ function DAGsContent() {
     }
   };
 
+  const handleRenameWorkflowView = async (
+    viewId: string,
+    name: string
+  ): Promise<void> => {
+    const target = scopedWorkflowViews.find((view) => view.id === viewId);
+    if (!target) {
+      return;
+    }
+    setWorkflowViewError(null);
+    try {
+      // The saved filters stay as they are: a rename does not save the edits.
+      await updateView(
+        target.id,
+        buildWorkflowViewSpec(
+          name,
+          workflowFilterViewFromView(target).filters,
+          target.isDefault ?? false,
+          target.pinned ?? false
+        )
+      );
+    } catch (error) {
+      setWorkflowViewError(
+        error instanceof Error
+          ? error.message
+          : 'Failed to rename the workflow view'
+      );
+      throw error;
+    }
+  };
+
   const handleDeleteWorkflowView = async (viewId: string): Promise<void> => {
     const deletingActiveView = viewId === activeWorkflowViewId;
     setWorkflowViewError(null);
@@ -1035,6 +1061,9 @@ function DAGsContent() {
   const isWorkflowViewEdited = activeWorkflowView
     ? !areDAGDefinitionsFiltersEqual(activeWorkflowView.filters, currentFilters)
     : false;
+  const areWorkflowFiltersSaved = workflowViews.some((view) =>
+    areDAGDefinitionsFiltersEqual(view.filters, currentFilters)
+  );
   const isAllWorkflowsView =
     activeWorkflowViewId === null &&
     areDAGDefinitionsFiltersEqual(currentFilters, defaultFilters);
@@ -1053,10 +1082,34 @@ function DAGsContent() {
     };
   }, [data?.dags, olderDAGFiles]);
 
+  // The activity is read once the list has rows to draw it in, so that the
+  // list does not wait for it.
+  const showsActivity = useListShowsActivity();
+  const activityFileNames = React.useMemo(
+    () => dagFiles.map((dag) => dag.fileName),
+    [dagFiles]
+  );
+  const activity = useDAGListActivity(
+    activityFileNames,
+    remoteNode,
+    filtersReady && showsActivity && activityFileNames.length > 0
+  );
+
+  // The order of the first page: its workflows and the total.
+  const headOrder = React.useMemo(
+    () =>
+      [
+        data?.pagination.totalRecords ?? 0,
+        ...(data?.dags ?? []).map((dag) => dag.fileName),
+      ].join('\n'),
+    [data]
+  );
+
   const handleLoadMore = React.useCallback(async (): Promise<void> => {
     if (isLoadingMore || !nextPage) {
       return;
     }
+    const readWith = headOrder;
 
     const generation = paginationGenerationRef.current;
     loadMoreControllerRef.current?.abort();
@@ -1108,6 +1161,7 @@ function DAGsContent() {
       setOlderDAGFiles((previous) =>
         mergeUniqueDAGFiles(previous, pageData.dags ?? [])
       );
+      setLoadedPages({ through: nextPage, headOrder: readWith });
       setContinuationPageOverride(getNextPage(pageData.pagination));
     } catch (caughtError) {
       if (controller.signal.aborted) {
@@ -1126,7 +1180,51 @@ function DAGsContent() {
         setIsLoadingMore(false);
       }
     }
-  }, [client, isLoadingMore, nextPage, queryParams]);
+  }, [client, headOrder, isLoadingMore, nextPage, queryParams]);
+
+  // The first page is live; the pages after it are read once. When the first
+  // page gains or loses a workflow, as a sort by status or last run does when
+  // runs start and end, a workflow crosses into the next page: the pages
+  // after it are read again, also when they were read while it changed, so
+  // that the workflow is neither lost nor shown twice.
+  React.useEffect(() => {
+    const { through, headOrder: readWith } = loadedPages;
+    if (through < 2 || readWith === headOrder) {
+      return;
+    }
+    const generation = paginationGenerationRef.current;
+    const controller = new AbortController();
+    const pages = Array.from({ length: through - 1 }, (_, index) => index + 2);
+    void Promise.all(
+      pages.map((page) =>
+        client.GET('/dags', {
+          params: { query: { ...queryParams, page } },
+          signal: controller.signal,
+        })
+      )
+    )
+      .then((responses) => {
+        if (
+          controller.signal.aborted ||
+          generation !== paginationGenerationRef.current
+        ) {
+          return;
+        }
+        // A failed read keeps the rows on screen until the next change.
+        if (responses.some((response) => response.error || !response.data)) {
+          return;
+        }
+        setOlderDAGFiles(
+          responses.flatMap((response) => response.data?.dags ?? [])
+        );
+        setContinuationPageOverride(
+          getNextPage(responses[responses.length - 1]?.data?.pagination)
+        );
+        setLoadedPages({ through, headOrder });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [client, headOrder, loadedPages, queryParams]);
 
   React.useEffect(() => {
     if (!isLoadingMore) {
@@ -1152,7 +1250,7 @@ function DAGsContent() {
   );
 
   return (
-    <div>
+    <div className="flex min-h-full flex-col">
       <DAGListHeader onRefresh={refreshFn} />
       {filtersReady && data ? (
         <>
@@ -1163,6 +1261,7 @@ function DAGsContent() {
           />
           <DAGTable
             dags={dagFiles}
+            activity={activity}
             group={group}
             refreshFn={refreshFn}
             searchText={searchText}
@@ -1180,9 +1279,9 @@ function DAGsContent() {
             defaultWorkflowViewId={defaultWorkflowViewId}
             isAllWorkflowsView={isAllWorkflowsView}
             isWorkflowViewEdited={isWorkflowViewEdited}
+            areWorkflowFiltersSaved={areWorkflowFiltersSaved}
             canManageWorkflowViews={canManageWorkflowViews}
-            canDeleteDAGs={canManageWorkflowViews}
-            canRenameDAGs={canManageWorkflowViews}
+            canDeleteDAGs={canDeleteDAGs}
             workflowViewError={workflowViewError}
             onSelectWorkflowView={handleSelectWorkflowView}
             onShowAllWorkflows={handleShowAllWorkflows}
@@ -1192,13 +1291,18 @@ function DAGsContent() {
             onSetDefaultWorkflowView={handleSetDefaultWorkflowView}
             onSetPinnedWorkflowView={handleSetPinnedWorkflowView}
             onDeleteWorkflowView={handleDeleteWorkflowView}
+            onRenameWorkflowView={handleRenameWorkflowView}
             onDeleteDAGs={handleDeleteDAGs}
-            onRenameDAG={handleRenameDAG}
-            canPinDAG={canPinDAG}
+            canEditDAG={canWriteDAG}
+            canPinDAG={canWriteDAG}
             onSetDAGPinned={handleSetDAGPinned}
             resultCount={data.pagination.totalRecords}
-            selectedDAG={selectedDAG}
-            onSelectDAG={handleSelectDAG}
+            isRequestFiltered={
+              !!requestFilters.searchText ||
+              requestFilters.searchLabels.length > 0 ||
+              requestFilters.activeOnly
+            }
+            onSetDAGsPinned={handleSetDAGsPinned}
           />
           <div className="mt-3 flex flex-col items-center gap-2">
             {loadMoreError && (
@@ -1240,23 +1344,18 @@ function DAGsContent() {
           onRetry={() => void mutate()}
         />
       ) : (
-        <LoadingIndicator />
-      )}
-
-      {selectedDAG && (
-        <DAGDetailsModal
-          fileName={selectedDAG}
-          isOpen={!!selectedDAG}
-          onClose={() => updateSelectedDAG(null, true)}
-          onPinnedChange={reloadDAGList}
-        />
+        <PageLoading />
       )}
     </div>
   );
 }
 
 function DAGs() {
-  return <DAGsContent />;
+  return (
+    <PeekHost>
+      <DAGsContent />
+    </PeekHost>
+  );
 }
 
 export default DAGs;

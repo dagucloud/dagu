@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 func TestDAGRunLeaseStore_UpsertTouchListAndDelete(t *testing.T) {
@@ -98,6 +99,124 @@ func TestDAGRunLeaseStore_PreservesBundleDigest(t *testing.T) {
 	conflict := initial
 	conflict.WorkspaceBundleDigest = "bundle-b"
 	require.ErrorIs(t, s.Upsert(ctx, conflict), dispatch.ErrDAGRunLeaseConflict)
+}
+
+// A lease keeps the certificate it was accepted with when a later write
+// names none, as a refresh from a run's status does, and refuses another.
+// A lease written without one, as an older coordinator writes it, keeps
+// none when a retried acceptance names one. A reader that predates the
+// field decodes the lease and ignores it.
+func TestDAGRunLeaseStore_PreservesCertificateID(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
+	initial := dispatch.DAGRunLease{AttemptKey: "attempt-key", WorkerID: "worker-1", CertificateID: "cert-a"}
+	require.NoError(t, s.Upsert(ctx, initial))
+
+	refresh := initial
+	refresh.CertificateID = ""
+	refresh.LastHeartbeatAt = time.Now().UTC().UnixMilli()
+	require.NoError(t, s.Upsert(ctx, refresh))
+	lease, err := s.Get(ctx, initial.AttemptKey)
+	require.NoError(t, err)
+	assert.Equal(t, "cert-a", lease.CertificateID)
+
+	conflict := initial
+	conflict.CertificateID = "cert-b"
+	require.ErrorIs(t, s.Upsert(ctx, conflict), dispatch.ErrDAGRunLeaseConflict)
+
+	unnamed := dispatch.DAGRunLease{AttemptKey: "attempt-key-2", WorkerID: "worker-1", ClaimToken: "claim-1"}
+	require.NoError(t, s.Upsert(ctx, unnamed))
+	unnamed.CertificateID = "cert-a"
+	require.NoError(t, s.Upsert(ctx, unnamed))
+	kept, err := s.Get(ctx, unnamed.AttemptKey)
+	require.NoError(t, err)
+	assert.Empty(t, kept.CertificateID)
+
+	var older struct {
+		AttemptKey string `json:"attemptKey"`
+		WorkerID   string `json:"workerId"`
+	}
+	data, err := json.Marshal(lease)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &older))
+	assert.Equal(t, initial.WorkerID, older.WorkerID)
+}
+
+// rewriteBeforeSwap writes the lease again without its certificate just
+// before the first compare-and-swap, as an older coordinator that refreshes
+// the lease does.
+type rewriteBeforeSwap struct {
+	persis.Collection
+	rewrite func()
+	done    bool
+}
+
+func (c *rewriteBeforeSwap) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
+	if !c.done {
+		c.done = true
+		c.rewrite()
+	}
+	return c.Collection.CompareAndSwap(ctx, id, expected, next)
+}
+
+// A stop request marks a lease only while it names the certificate, also
+// when a write takes the certificate off the lease between the request's
+// read and its write.
+func TestDAGRunLeaseStore_RequestStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("dag_run_leases")
+	s := store.NewDAGRunLeaseStore(col)
+	named := dispatch.DAGRunLease{AttemptKey: "named", WorkerID: "worker-1", CertificateID: "cert-a"}
+	require.NoError(t, s.Upsert(ctx, named))
+	require.NoError(t, s.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: "unnamed", WorkerID: "worker-1"}))
+
+	requested, err := s.RequestStop(ctx, "named", "cert-b")
+	require.NoError(t, err)
+	assert.False(t, requested, "another certificate")
+	requested, err = s.RequestStop(ctx, "unnamed", "cert-a")
+	require.NoError(t, err)
+	assert.False(t, requested, "no certificate")
+	requested, err = s.RequestStop(ctx, "missing", "cert-a")
+	require.NoError(t, err)
+	assert.False(t, requested, "no lease")
+	requested, err = s.RequestStop(ctx, "named", "cert-a")
+	require.NoError(t, err)
+	assert.True(t, requested)
+	lease, err := s.Get(ctx, "named")
+	require.NoError(t, err)
+	assert.True(t, lease.StopRequested)
+	// Renewals keep the request: a touch, and a write of the lease without
+	// it, as a heartbeat makes.
+	require.NoError(t, s.Touch(ctx, "named", time.Now()))
+	require.NoError(t, s.Upsert(ctx, named))
+	lease, err = s.Get(ctx, "named")
+	require.NoError(t, err)
+	assert.True(t, lease.StopRequested, "a renewal keeps the stop request")
+
+	raced := dispatch.DAGRunLease{AttemptKey: "raced", WorkerID: "worker-1", CertificateID: "cert-a"}
+	require.NoError(t, s.Upsert(ctx, raced))
+	rewriting := store.NewDAGRunLeaseStore(&rewriteBeforeSwap{Collection: col, rewrite: func() {
+		unnamed := raced
+		unnamed.CertificateID = ""
+		require.NoError(t, s.Delete(ctx, raced.AttemptKey))
+		require.NoError(t, s.Upsert(ctx, unnamed))
+	}})
+	requested, err = rewriting.RequestStop(ctx, "raced", "cert-a")
+	require.NoError(t, err)
+	assert.False(t, requested, "the lease lost its certificate before the mark was written")
+	ended := store.NewDAGRunLeaseStore(&rewriteBeforeSwap{Collection: col, rewrite: func() {
+		require.NoError(t, s.Delete(ctx, "ended"))
+	}})
+	require.NoError(t, s.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: "ended", WorkerID: "worker-1", CertificateID: "cert-a"}))
+	requested, err = ended.RequestStop(ctx, "ended", "cert-a")
+	require.NoError(t, err, "a lease whose run ended before the mark needs none")
+	assert.False(t, requested)
+	lease, err = s.Get(ctx, "raced")
+	require.NoError(t, err)
+	assert.False(t, lease.StopRequested)
 }
 
 func TestDAGRunLeaseStore_PinsProfileName(t *testing.T) {
@@ -491,6 +610,189 @@ func TestActiveDistributedRunStore_ListAllRemovesStaleCorruptRecord(t *testing.T
 	assert.ErrorIs(t, err, os.ErrNotExist)
 }
 
+// markBeforeExpiry marks the claim leasing through another store right
+// before the first compare-and-swap, as an acceptance on another
+// coordinator that begins its lease write after the expiry read the claim.
+type markBeforeExpiry struct {
+	persis.Collection
+	mark  func()
+	armed atomic.Bool
+}
+
+func (c *markBeforeExpiry) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
+	if c.armed.CompareAndSwap(true, false) {
+		c.mark()
+	}
+	return c.Collection.CompareAndSwap(ctx, id, expected, next)
+}
+
+// afterRequeue runs hook once, right after the first pending record is
+// written.
+type afterRequeue struct {
+	persis.Collection
+	hook  func()
+	armed atomic.Bool
+	// failCreate fails the first creation of a pending record once set,
+	// as when a coordinator stops before it.
+	failCreate atomic.Bool
+}
+
+func (c *afterRequeue) Create(ctx context.Context, rec *persis.Record) error {
+	if strings.HasPrefix(rec.ID, "pending/") && c.failCreate.CompareAndSwap(true, false) {
+		return errors.New("stopped")
+	}
+	err := c.Collection.Create(ctx, rec)
+	c.requeued(rec, err)
+	return err
+}
+
+func (c *afterRequeue) Put(ctx context.Context, rec *persis.Record) error {
+	err := c.Collection.Put(ctx, rec)
+	c.requeued(rec, err)
+	return err
+}
+
+func (c *afterRequeue) requeued(rec *persis.Record, err error) {
+	if err == nil && strings.HasPrefix(rec.ID, "pending/") && c.armed.CompareAndSwap(true, false) {
+		c.hook()
+	}
+}
+
+// expiringStore returns a dispatch store with a short claim timeout over
+// col, and a task of run-a that worker-1 claimed through it.
+func expiringStore(t *testing.T, col persis.Collection) (*store.DispatchTaskStore, *dispatch.ClaimedDispatchTask) {
+	t.Helper()
+	ctx := t.Context()
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
+	active := store.NewActiveDistributedRunStore(testutil.NewMemoryBackend().Collection("active_runs"))
+	s := store.NewDispatchTaskStore(col, store.WithDispatchAdmissionLiveness(leases, active), store.WithDispatchReservationTTL(50*time.Millisecond))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a"}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	return s, claimed
+}
+
+// A claim expires, and the moment its task is queued again, another
+// coordinator takes the task for worker-2 while a late acceptance of the
+// expired claim tries to mark it. The acceptance finds the claim gone, so
+// only worker-2 runs the task (Spec 108 §Removal).
+func TestDispatchTaskStore_ExpiryDecidedBeforeRequeue(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	col := &afterRequeue{Collection: base}
+	s, claimed := expiringStore(t, col)
+	other := store.NewDispatchTaskStore(base)
+	var taken *dispatch.ClaimedDispatchTask
+	col.hook = func() {
+		var err error
+		taken, err = other.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+		require.NoError(t, err)
+		assert.ErrorIs(t, other.MarkClaimLeasing(ctx, claimed.ClaimToken), dispatch.ErrDispatchTaskNotFound)
+	}
+	col.armed.Store(true)
+	time.Sleep(100 * time.Millisecond)
+
+	_, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-3", PollerID: "poller-3"})
+	require.NoError(t, err)
+	require.NotNil(t, taken, "the queued task was claimable")
+	assert.Equal(t, "run-a", taken.Task.DAGRunID)
+	_, err = s.GetClaim(ctx, claimed.ClaimToken)
+	assert.ErrorIs(t, err, dispatch.ErrDispatchTaskNotFound)
+	claims, err := base.List(ctx, persis.ListQuery{Prefix: "claims/"})
+	require.NoError(t, err)
+	assert.Len(t, claims.Records, 1)
+}
+
+// A claim's expiry records its decision and stops before it queues the
+// task again. A later pass queues the task, so it is not lost (Spec 108
+// §Removal).
+func TestDispatchTaskStore_ExpiryFinishedAfterStop(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	col := &afterRequeue{Collection: testutil.NewMemoryBackend().Collection("dispatch_tasks")}
+	s, claimed := expiringStore(t, col)
+	col.failCreate.Store(true)
+	time.Sleep(100 * time.Millisecond)
+	_, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+	require.Error(t, err)
+
+	again, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, "run-a", again.Task.DAGRunID)
+	_, err = s.GetClaim(ctx, claimed.ClaimToken)
+	assert.ErrorIs(t, err, dispatch.ErrDispatchTaskNotFound)
+}
+
+// failingLeaseGet fails every lease read of one attempt.
+type failingLeaseGet struct {
+	dispatch.DAGRunLeaseStore
+	attemptKey string
+}
+
+func (s failingLeaseGet) Get(ctx context.Context, attemptKey string) (*dispatch.DAGRunLease, error) {
+	if attemptKey == s.attemptKey {
+		return nil, errors.New("unreadable lease")
+	}
+	return s.DAGRunLeaseStore.Get(ctx, attemptKey)
+}
+
+// A claim's expiry read the claim before an acceptance marked it leasing.
+// The expiry writes its decision from that read's version, so it fails,
+// and another worker does not get the task (Spec 108 §Removal).
+func TestDispatchTaskStore_LeasingClaimNotRequeued(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
+	active := store.NewActiveDistributedRunStore(testutil.NewMemoryBackend().Collection("active_runs"))
+	marker := store.NewDispatchTaskStore(base, store.WithDispatchAdmissionLiveness(leases, active))
+	var token string
+	col := &markBeforeExpiry{Collection: base, mark: func() { require.NoError(t, marker.MarkClaimLeasing(ctx, token)) }}
+	s := store.NewDispatchTaskStore(col, store.WithDispatchAdmissionLiveness(leases, active), store.WithDispatchReservationTTL(50*time.Millisecond))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a"}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	token = claimed.ClaimToken
+	col.armed.Store(true)
+	time.Sleep(100 * time.Millisecond)
+
+	again, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+	require.NoError(t, err)
+	assert.Nil(t, again, "the leasing claim keeps its task")
+	_, err = s.GetClaim(ctx, token)
+	assert.NoError(t, err)
+}
+
+// An expired leasing claim whose lease cannot be read waits for a later
+// pass, and another task is still claimed.
+func TestDispatchTaskStore_UnreadableLeaseKeepsOnlyItsClaim(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection("dag_run_leases"))
+	active := store.NewActiveDistributedRunStore(testutil.NewMemoryBackend().Collection("active_runs"))
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"),
+		store.WithDispatchAdmissionLiveness(failingLeaseGet{DAGRunLeaseStore: leases, attemptKey: "attempt-key-a"}, active),
+		store.WithDispatchReservationTTL(50*time.Millisecond))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a"}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	require.NoError(t, s.MarkClaimLeasing(ctx, claimed.ClaimToken))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{DAGRunID: "run-b", Target: "dag-b", AttemptID: "attempt-b", AttemptKey: "attempt-key-b"}))
+	time.Sleep(100 * time.Millisecond)
+
+	other, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+	require.NoError(t, err)
+	require.NotNil(t, other)
+	assert.Equal(t, "run-b", other.Task.DAGRunID)
+	_, err = s.GetClaim(ctx, claimed.ClaimToken)
+	assert.NoError(t, err, "the claim waits for its lease to be readable")
+}
+
 func TestDispatchTaskStore_ClaimRecycleAndSelectorFiltering(t *testing.T) {
 	t.Parallel()
 
@@ -584,6 +886,63 @@ func TestDispatchTaskStore_ClaimsTaskOnlyOnTargetWorker(t *testing.T) {
 	assert.Nil(t, claimed)
 
 	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
+// A task whose DAG uses connections waits for a worker that runs each of
+// its connection consumers, even after the same worker polled running
+// fewer.
+func TestDispatchTaskStore_ClaimsConnectionTaskOnlyWithTokens(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
+		NeedsConnectionTokens: true,
+		ConnectionConsumers:   []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMCP},
+	}))
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-b",
+		ConnectionConsumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret},
+	})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-c", ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
+// A task that an older coordinator wrote declares connections without
+// naming its consumers, and goes to a worker that runs any.
+func TestDispatchTaskStore_ClaimsUnnamedConnectionTask(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
+		NeedsConnectionTokens: true,
+	}))
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+		WorkerID: "worker-a", PollerID: "poller-b", ConnectionConsumers: []string{spec.ConnectionConsumerMCP},
+	})
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
@@ -820,38 +1179,152 @@ func TestDispatchTaskStore_ListBundleDigestsDuringTransitions(t *testing.T) {
 	}
 }
 
-func TestDispatchTaskStore_ReleaseClaimDeletesPendingWhenClaimDeleteConflicts(t *testing.T) {
+// pauseAfterClaimRead pauses right after the first read of a claim record
+// until release closes.
+type pauseAfterClaimRead struct {
+	persis.Collection
+	reads   atomic.Int32
+	reached chan struct{}
+	release chan struct{}
+}
+
+func (c *pauseAfterClaimRead) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	if strings.HasPrefix(id, "claims/") && c.reads.Add(1) == 1 {
+		close(c.reached)
+		<-c.release
+	}
+	return rec, err
+}
+
+// A claim's expiry records its decision and stops before it queues the
+// task again. Another coordinator's pass reads the decided claim, and before
+// it goes on, the first coordinator finishes the expiry and a poll takes the
+// queued task. The late pass finds the claim gone and queues nothing, so
+// the task is claimed once (Spec 108 §Removal).
+func TestDispatchTaskStore_ExpiryReplayAfterTaskTaken(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
-	baseCol := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	col := &conflictingClaimDeleteCollection{Collection: baseCol}
-	s := store.NewDispatchTaskStore(col)
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	stopping := &afterRequeue{Collection: base}
+	first, claimed := expiringStore(t, stopping)
+	time.Sleep(100 * time.Millisecond)
+	stopping.failCreate.Store(true)
+	_, err := first.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+	require.Error(t, err, "the expiry stops after its decision")
+	paused := &pauseAfterClaimRead{Collection: base, reached: make(chan struct{}), release: make(chan struct{})}
+	late := store.NewDispatchTaskStore(paused, store.WithDispatchReservationTTL(50*time.Millisecond))
+	lateClaim := make(chan *dispatch.ClaimedDispatchTask, 1)
+	go func() {
+		task, err := late.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-3", PollerID: "poller-3"})
+		assert.NoError(t, err)
+		lateClaim <- task
+	}()
+	<-paused.reached
 
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-release-conflict",
-		Target:     "dag-release-conflict",
-		AttemptID:  "attempt-release-conflict",
-		AttemptKey: "attempt-key-release-conflict",
-	}))
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
-		WorkerID: "worker-1",
-		PollerID: "poller-1",
-		Owner:    dispatch.CoordinatorEndpoint{ID: "coord-a"},
-	})
+	taken, err := first.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
 	require.NoError(t, err)
-	require.NotNil(t, claimed)
-
-	err = s.ReleaseClaim(ctx, claimed.ClaimToken)
-	require.ErrorIs(t, err, persis.ErrConflict)
-	assert.True(t, col.conflicted.Load())
-
-	pending, err := baseCol.List(ctx, persis.ListQuery{Prefix: "pending/"})
-	require.NoError(t, err)
-	assert.Empty(t, pending.Records)
-	claims, err := baseCol.List(ctx, persis.ListQuery{Prefix: "claims/"})
+	require.NotNil(t, taken)
+	close(paused.release)
+	assert.Nil(t, <-lateClaim, "the late pass queues nothing")
+	claims, err := base.List(ctx, persis.ListQuery{Prefix: "claims/"})
 	require.NoError(t, err)
 	assert.Len(t, claims.Records, 1)
+	pending, err := base.List(ctx, persis.ListQuery{Prefix: "pending/"})
+	require.NoError(t, err)
+	assert.Empty(t, pending.Records)
+	_, err = first.GetClaim(ctx, claimed.ClaimToken)
+	assert.ErrorIs(t, err, dispatch.ErrDispatchTaskNotFound)
+}
+
+// beforeFirstWrite runs hook once, right before the first write.
+type beforeFirstWrite struct {
+	persis.Collection
+	hook  func()
+	armed atomic.Bool
+}
+
+func (c *beforeFirstWrite) write() {
+	if c.armed.CompareAndSwap(true, false) {
+		c.hook()
+	}
+}
+
+func (c *beforeFirstWrite) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
+	c.write()
+	return c.Collection.CompareAndSwap(ctx, id, expected, next)
+}
+
+func (c *beforeFirstWrite) Put(ctx context.Context, rec *persis.Record) error {
+	c.write()
+	return c.Collection.Put(ctx, rec)
+}
+
+func (c *beforeFirstWrite) Create(ctx context.Context, rec *persis.Record) error {
+	c.write()
+	return c.Collection.Create(ctx, rec)
+}
+
+// A coordinator reads a claim to release it, and another coordinator's
+// expiry of the same claim runs in full before the release writes. The task
+// is queued once, and the release finds the claim gone (Spec 108 §Removal).
+func TestDispatchTaskStore_ReleaseAfterExpiry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	expiring := store.NewDispatchTaskStore(base, store.WithDispatchReservationTTL(50*time.Millisecond))
+	col := &beforeFirstWrite{Collection: base}
+	releasing := store.NewDispatchTaskStore(col)
+	require.NoError(t, expiring.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a", TargetWorkerID: "worker-1",
+	}))
+	claimed, err := expiring.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	time.Sleep(100 * time.Millisecond)
+	col.hook = func() {
+		// worker-2 cannot take the task, so the pass only expires the claim.
+		taken, err := expiring.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+		require.NoError(t, err)
+		require.Nil(t, taken)
+	}
+	col.armed.Store(true)
+
+	err = releasing.ReleaseClaim(ctx, claimed.ClaimToken)
+	assert.ErrorIs(t, err, dispatch.ErrDispatchTaskNotFound)
+	pending, err := base.List(ctx, persis.ListQuery{Prefix: "pending/"})
+	require.NoError(t, err)
+	assert.Len(t, pending.Records, 1, "the task is queued once")
+	claims, err := base.List(ctx, persis.ListQuery{Prefix: "claims/"})
+	require.NoError(t, err)
+	assert.Empty(t, claims.Records)
+}
+
+// An acceptance marks a claim after a release read it. The release finds
+// the claim no longer its own and queues nothing, so the acceptance keeps
+// the task.
+func TestDispatchTaskStore_ReleaseLosesToAcceptance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	marker := store.NewDispatchTaskStore(base)
+	var token string
+	col := &markBeforeExpiry{Collection: base, mark: func() { require.NoError(t, marker.MarkClaimLeasing(ctx, token)) }}
+	s := store.NewDispatchTaskStore(col)
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a"}))
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed)
+	token = claimed.ClaimToken
+	col.armed.Store(true)
+
+	err = s.ReleaseClaim(ctx, token)
+	assert.ErrorIs(t, err, dispatch.ErrDispatchTaskNotFound)
+	pending, err := base.List(ctx, persis.ListQuery{Prefix: "pending/"})
+	require.NoError(t, err)
+	assert.Empty(t, pending.Records)
+	_, err = s.GetClaim(ctx, token)
+	assert.NoError(t, err, "the acceptance keeps its claim")
 }
 
 func TestDispatchTaskStore_GetClaimReturnsClaimedTask(t *testing.T) {
@@ -910,6 +1383,7 @@ func TestDispatchTaskStore_ReleaseClaimRejectsMissingAndMalformedClaim(t *testin
 
 func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -933,7 +1407,7 @@ func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testi
 	putPendingDuplicateFromClaim(t, col, claimed.ClaimToken)
 	waitDispatchIndexReconcileInterval()
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -948,6 +1422,7 @@ func TestDispatchTaskStore_RemovesPendingDuplicateWhenActiveClaimExists(t *testi
 
 func TestDispatchTaskStore_KeepsNewerPendingDuplicateDuringActiveClaimCleanup(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, 5*time.Millisecond)
+	store.SetDispatchClaimSettleTimeForTest(t, 0)
 
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -971,7 +1446,7 @@ func TestDispatchTaskStore_KeepsNewerPendingDuplicateDuringActiveClaimCleanup(t 
 	putNewerPendingDuplicateFromClaim(t, col, claimed.ClaimToken)
 	waitDispatchIndexReconcileInterval()
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 2, count)
 }
@@ -1134,14 +1609,14 @@ func TestDispatchTaskStore_DueIDReconciliationSkipsRecordReadsWhenIDsUnchanged(t
 		}))
 	}
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
 
 	col.Reset()
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 3, count)
 
@@ -1246,7 +1721,7 @@ func TestDispatchTaskStore_DueIDReconciliationRebuildsWhenPendingIDsChange(t *te
 	col := newCountingRecordIDsCollection(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
 	s := store.NewDispatchTaskStore(col)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Zero(t, count)
 
@@ -1261,7 +1736,7 @@ func TestDispatchTaskStore_DueIDReconciliationRebuildsWhenPendingIDsChange(t *te
 	col.Reset()
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	assert.Greater(t, col.GetCount(), int64(0), "changed IDs should trigger a full rebuild")
@@ -1349,6 +1824,49 @@ func TestDispatchTaskStore_TwoStoreInstancesClaimExactlyOnce(t *testing.T) {
 	assert.Equal(t, 1, claimedCount)
 }
 
+// beforePendingDelete runs hook once, right before the first pending record
+// is deleted, as a claim does after it wrote itself.
+type beforePendingDelete struct {
+	persis.Collection
+	hook  func()
+	armed atomic.Bool
+}
+
+func (c *beforePendingDelete) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
+	if strings.HasPrefix(expected.ID, "pending/") && c.armed.CompareAndSwap(true, false) {
+		c.hook()
+	}
+	return c.Collection.CompareAndDelete(ctx, expected)
+}
+
+// A claim writes itself before it deletes the pending record it takes.
+// Another coordinator's cleanup that runs in between must not drop that
+// record as a duplicate of the claim, or the claim fails and the task is
+// lost.
+func TestDispatchTaskStore_CleanupDuringClaim(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base := testutil.NewMemoryBackend().Collection("dispatch_tasks")
+	other := store.NewDispatchTaskStore(base)
+	col := &beforePendingDelete{Collection: base}
+	col.hook = func() {
+		// worker-2 cannot take the task, so the poll only runs the cleanup.
+		taken, err := other.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-2", PollerID: "poller-2"})
+		require.NoError(t, err)
+		require.Nil(t, taken)
+	}
+	s := store.NewDispatchTaskStore(col)
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "attempt-key-a", TargetWorkerID: "worker-1",
+	}))
+	col.armed.Store(true)
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1", PollerID: "poller-1"})
+	require.NoError(t, err)
+	require.NotNil(t, claimed, "the claim keeps its task")
+	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
 func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconcile(t *testing.T) {
 	store.SetDispatchIndexReconcileIntervalForTest(t, time.Hour)
 	ctx := context.Background()
@@ -1356,7 +1874,7 @@ func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconci
 	first := store.NewDispatchTaskStore(col)
 	second := store.NewDispatchTaskStore(col)
 
-	count, err := first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Zero(t, count)
 
@@ -1368,13 +1886,13 @@ func TestDispatchTaskStore_CountOutstandingSeesSecondStoreEnqueueAfterDueReconci
 		AttemptKey: "attempt-key-admission-count",
 	}))
 
-	count, err = first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count, "external enqueue may be hidden until reconciliation is due")
 
 	store.MarkDispatchIndexReconcileDueForTest(t, first)
 
-	count, err = first.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = first.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 }
@@ -1729,7 +2247,7 @@ func TestDispatchTaskStore_OutstandingQueryRebuildsAfterExternalPendingIDReplace
 		AttemptID:  "attempt-versioned",
 		AttemptKey: "attempt-key-versioned-a",
 	}))
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 
@@ -1746,10 +2264,10 @@ func TestDispatchTaskStore_OutstandingQueryRebuildsAfterExternalPendingIDReplace
 	}, time.Now().UTC())
 	waitDispatchIndexReconcileInterval()
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
-	count, err = s.CountOutstandingByQueue(ctx, "queue-b-updated", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-b-updated", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 	hasOutstanding, err := s.HasOutstandingAttempt(ctx, "attempt-key-versioned-a", time.Second)
@@ -1796,66 +2314,6 @@ func TestDispatchTaskStore_ClaimNextRefreshesStaleSelectorMismatch(t *testing.T)
 	assert.Equal(t, "run-selector-refresh", claimed.Task.DAGRunID)
 }
 
-func TestDispatchTaskStore_ClaimNextRemovesExternallyExpiredPendingPayload(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(500*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-expired-pending-payload",
-		Target:     "dag-expired-pending-payload",
-		AttemptID:  "attempt-expired-pending-payload",
-		AttemptKey: "attempt-key-expired-pending-payload",
-	}))
-	rewritePendingDispatchRecords(t, col, func(payload *dispatchTaskRecord) {
-		payload.EnqueuedAt = time.Now().Add(-2 * time.Second).UTC().UnixMilli()
-	})
-
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
-		WorkerID: "worker-1",
-		Owner:    dispatch.CoordinatorEndpoint{ID: "coord-a"},
-	})
-	require.NoError(t, err)
-	assert.Nil(t, claimed)
-
-	pending, err := col.List(ctx, persis.ListQuery{Prefix: "pending/"})
-	require.NoError(t, err)
-	assert.Empty(t, pending.Records)
-}
-
-func TestDispatchTaskStore_ClaimNextRetriesWhenExpiredPendingDeleteConflicts(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	baseCol := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	col := &conflictingPendingDeleteCollection{Collection: baseCol}
-	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(500*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-expired-pending-conflict",
-		Target:     "dag-expired-pending-conflict",
-		AttemptID:  "attempt-expired-pending-conflict",
-		AttemptKey: "attempt-key-expired-pending-conflict",
-	}))
-	rewritePendingDispatchRecords(t, baseCol, func(payload *dispatchTaskRecord) {
-		payload.EnqueuedAt = time.Now().Add(-2 * time.Second).UTC().UnixMilli()
-	})
-
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
-		WorkerID: "worker-1",
-		Owner:    dispatch.CoordinatorEndpoint{ID: "coord-a"},
-	})
-	require.NoError(t, err)
-	assert.Nil(t, claimed)
-	assert.True(t, col.conflicted.Load())
-
-	pending, err := baseCol.List(ctx, persis.ListQuery{Prefix: "pending/"})
-	require.NoError(t, err)
-	assert.Empty(t, pending.Records)
-}
-
 func TestDispatchTaskStore_CountOutstandingKeepsFreshenedClaimWhenIndexLooksExpired(t *testing.T) {
 	t.Parallel()
 
@@ -1882,83 +2340,9 @@ func TestDispatchTaskStore_CountOutstandingKeepsFreshenedClaimWhenIndexLooksExpi
 		payload.ClaimedAt = time.Now().UTC().UnixMilli()
 	})
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
-}
-
-func TestDispatchTaskStore_ClaimNextCleansIndexedExpiredPendingBeforeClaim(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(100*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-index-expired-pending",
-		Target:     "dag-index-expired-pending",
-		AttemptID:  "attempt-index-expired-pending",
-		AttemptKey: "attempt-key-index-expired-pending",
-	}))
-	time.Sleep(150 * time.Millisecond)
-
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
-		WorkerID: "worker-1",
-		Owner:    dispatch.CoordinatorEndpoint{ID: "coord-a"},
-	})
-	require.NoError(t, err)
-	assert.Nil(t, claimed)
-
-	pending, err := col.List(ctx, persis.ListQuery{Prefix: "pending/"})
-	require.NoError(t, err)
-	assert.Empty(t, pending.Records)
-}
-
-func TestDispatchTaskStore_CountOutstandingKeepsFreshenedPendingWhenIndexLooksExpired(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	baseCol := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	s := store.NewDispatchTaskStore(&opaqueCollection{Collection: baseCol}, store.WithDispatchReservationTTL(100*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-freshened-pending",
-		Target:     "dag-freshened-pending",
-		QueueName:  "queue-a",
-		AttemptID:  "attempt-freshened-pending",
-		AttemptKey: "attempt-key-freshened-pending",
-	}))
-	time.Sleep(150 * time.Millisecond)
-	rewritePendingDispatchRecords(t, baseCol, func(payload *dispatchTaskRecord) {
-		payload.EnqueuedAt = time.Now().UTC().UnixMilli()
-	})
-
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
-	require.NoError(t, err)
-	assert.Equal(t, 1, count)
-}
-
-func TestDispatchTaskStore_CountOutstandingRemovesPendingMissingDuringCleanup(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	baseCol := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	col := &disappearingRecordGetCollection{Collection: baseCol, prefix: "pending/"}
-	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(100*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-missing-pending-cleanup",
-		Target:     "dag-missing-pending-cleanup",
-		QueueName:  "queue-a",
-		AttemptID:  "attempt-missing-pending-cleanup",
-		AttemptKey: "attempt-key-missing-pending-cleanup",
-	}))
-	time.Sleep(150 * time.Millisecond)
-
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
-	require.NoError(t, err)
-	assert.Zero(t, count)
-	assert.True(t, col.removed.Load())
 }
 
 func TestDispatchTaskStore_CountOutstandingRemovesClaimMissingDuringCleanup(t *testing.T) {
@@ -1984,7 +2368,7 @@ func TestDispatchTaskStore_CountOutstandingRemovesClaimMissingDuringCleanup(t *t
 	require.NotNil(t, claimed)
 	time.Sleep(150 * time.Millisecond)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 	assert.True(t, col.removed.Load())
@@ -2004,7 +2388,7 @@ func TestDispatchTaskStore_CountOutstandingSkipsTasklessClaimRecord(t *testing.T
 		ClaimedAt:    time.Now().UTC().UnixMilli(),
 	})
 
-	count, err := s.CountOutstandingByQueue(ctx, "", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 }
@@ -2026,7 +2410,7 @@ func TestDispatchTaskStore_OutstandingQueriesUseIndexAfterWarmup(t *testing.T) {
 		}))
 	}
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	require.Equal(t, 8, count)
 	hasOutstanding, err := s.HasOutstandingAttempt(ctx, "attempt-key-outstanding-a", time.Second)
@@ -2036,7 +2420,7 @@ func TestDispatchTaskStore_OutstandingQueriesUseIndexAfterWarmup(t *testing.T) {
 	col.Reset()
 
 	for range 3 {
-		count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+		count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 		require.NoError(t, err)
 		require.Equal(t, 8, count)
 		hasOutstanding, err = s.HasOutstandingAttempt(ctx, "attempt-key-outstanding-h", time.Second)
@@ -2070,7 +2454,7 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 		WorkerSelector: map[string]string{"type": "queue-b"},
 	}))
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -2087,7 +2471,7 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count, "claimed reservations must still count against queue admission")
 	hasOutstanding, err = s.HasOutstandingAttempt(ctx, "attempt-key-a", time.Second)
@@ -2096,49 +2480,13 @@ func TestDispatchTaskStore_CountOutstandingByQueueAndAttempt(t *testing.T) {
 
 	require.NoError(t, s.DeleteClaim(ctx, claimed.ClaimToken))
 
-	count, err = s.CountOutstandingByQueue(ctx, "queue-a", time.Second)
+	count, err = s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Second)
 	require.NoError(t, err)
 	assert.Zero(t, count)
 
 	hasOutstanding, err = s.HasOutstandingAttempt(ctx, "attempt-key-a", time.Second)
 	require.NoError(t, err)
 	assert.False(t, hasOutstanding)
-}
-
-func TestDispatchTaskStore_StalePendingReservationsExpire(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
-	s := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(50*time.Millisecond))
-
-	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-		DAGRunID:   "run-stale",
-		Target:     "dag-stale",
-		QueueName:  "queue-a",
-		AttemptID:  "attempt-stale",
-		AttemptKey: "attempt-key-stale",
-	}))
-	var count int
-	var countErr error
-	require.Eventually(t, func() bool {
-		count, countErr = s.CountOutstandingByQueue(ctx, "queue-a", time.Millisecond)
-		return countErr == nil && count == 0
-	}, 500*time.Millisecond, 10*time.Millisecond)
-	require.NoError(t, countErr)
-	assert.Zero(t, count)
-
-	hasOutstanding, err := s.HasOutstandingAttempt(ctx, "attempt-key-stale", time.Millisecond)
-	require.NoError(t, err)
-	assert.False(t, hasOutstanding)
-
-	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-1"})
-	require.NoError(t, err)
-	assert.Nil(t, claimed)
-
-	page, err := col.List(ctx, persis.ListQuery{Prefix: "pending/"})
-	require.NoError(t, err)
-	assert.Empty(t, page.Records)
 }
 
 func TestDispatchTaskStore_UsesStoreReservationTTLForCleanup(t *testing.T) {
@@ -2157,7 +2505,7 @@ func TestDispatchTaskStore_UsesStoreReservationTTLForCleanup(t *testing.T) {
 	}))
 	agePendingDispatchRecords(t, col, 2*time.Second)
 
-	count, err := s.CountOutstandingByQueue(ctx, "queue-a", time.Millisecond)
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Millisecond)
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
@@ -2692,18 +3040,6 @@ func (c *conflictingPendingDeleteCollection) CompareAndDelete(ctx context.Contex
 	return c.Collection.CompareAndDelete(ctx, expected)
 }
 
-type conflictingClaimDeleteCollection struct {
-	persis.Collection
-	conflicted atomic.Bool
-}
-
-func (c *conflictingClaimDeleteCollection) CompareAndDelete(ctx context.Context, expected *persis.Record) error {
-	if strings.HasPrefix(expected.ID, "claims/") && c.conflicted.CompareAndSwap(false, true) {
-		return persis.ErrConflict
-	}
-	return c.Collection.CompareAndDelete(ctx, expected)
-}
-
 type opaqueCollection struct {
 	persis.Collection
 }
@@ -2730,4 +3066,51 @@ func (c *transitioningListCollection) List(ctx context.Context, q persis.ListQue
 		c.afterClaims()
 	}
 	return page, nil
+}
+
+// A queue's outstanding tasks count apart from another project's tasks in a
+// queue of the same name.
+func TestDispatchTaskStore_CountOutstandingByQueueKeepsProjectsApart(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	weather := dispatch.ProjectScope{ID: "weather"}
+	require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+		DAGRunID: "run-weather", Target: "dag-a", QueueName: "queue-a", AttemptID: "attempt-weather",
+		AttemptKey: "key-weather", Project: weather,
+	}))
+
+	count, err := s.CountOutstandingByQueue(ctx, dispatch.ProjectScope{}, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	count, err = s.CountOutstandingByQueue(ctx, weather, "queue-a", time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+}
+
+// A worker that does not run every project's tasks claims only the default
+// project's own DAGs' tasks, even after it polled with nothing to claim.
+func TestDispatchTaskStore_ClaimsProjectTaskOnlyWithProjects(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+	for _, scope := range []dispatch.ProjectScope{{ID: "weather"}, {Library: true}} {
+		require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+			DAGRunID: "run-" + scope.ID, Target: "dag-a", AttemptID: "attempt-" + scope.ID, AttemptKey: "key-" + scope.ID,
+			Project: scope,
+		}))
+	}
+
+	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+	require.NoError(t, err)
+	assert.Nil(t, claimed)
+
+	for range 2 {
+		claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-b", Projects: true})
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		assert.NotZero(t, claimed.Task.Project)
+	}
 }

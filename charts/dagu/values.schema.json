@@ -195,6 +195,16 @@
       "type": "object",
       "additionalProperties": true
     },
+    "shutdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "drainTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
     "config": {
       "type": "object",
       "additionalProperties": false,
@@ -211,6 +221,14 @@
           ]
         },
         "corsAllowedOrigins": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allowedHosts": {
           "type": "array",
           "uniqueItems": true,
           "items": {
@@ -254,7 +272,7 @@
           }
         }
       },
-      "required": ["publicUrl", "corsAllowedOrigins", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
+      "required": ["publicUrl", "corsAllowedOrigins", "allowedHosts", "ipAccess", "envPassthrough", "envPassthroughPrefixes"]
     },
     "persistence": {
       "type": "object",
@@ -320,16 +338,47 @@
           "minimum": 1,
           "maximum": 65535
         },
+        "service": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": ["ClusterIP", "NodePort", "LoadBalancer"]
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "resources": {
           "$ref": "#/definitions/resources"
         }
       },
       "required": ["replicas", "healthPort", "resources"]
     },
+    "peer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingCASecret": {
+          "type": "string",
+          "description": "Secret with the peer CA in ca.crt and ca.key, for distributed mode.",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+        }
+      }
+    },
     "worker": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "inviteSecret": {
+          "type": "string"
+        },
         "healthPort": {
           "type": "integer",
           "minimum": 1,
@@ -337,6 +386,10 @@
         },
         "maxActiveRuns": {
           "type": "integer",
+          "minimum": 1
+        },
+        "shutdownTimeoutSeconds": {
+          "type": ["integer", "null"],
           "minimum": 1
         }
       },
@@ -386,6 +439,11 @@
           },
           "priorityClassName": {
             "$ref": "#/definitions/priorityClassName"
+          },
+          "workerId": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
           }
         },
         "required": ["replicas"]

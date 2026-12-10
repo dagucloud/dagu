@@ -7,6 +7,8 @@ import './styles/global.css';
 import './styles/prism.css';
 
 import { Config } from './contexts/ConfigContext';
+import { isDesktopSession, startDesktopSession } from './lib/desktopSession';
+import { watchPageVisibility } from './lib/pageVisibility';
 
 declare global {
   const getConfig: () => Config;
@@ -16,13 +18,24 @@ const container = document.getElementById('root');
 const root = createRoot(container!);
 const config = getConfig();
 
+watchPageVisibility();
+
 // Clear stale JWT token when not using builtin auth
 if (config.authMode !== 'builtin') {
   localStorage.removeItem('dagu_auth_token');
 }
 
-root.render(
-  <CookiesProvider>
-    <App config={config} />
-  </CookiesProvider>
-);
+function render(): void {
+  root.render(
+    <CookiesProvider>
+      <App config={config} />
+    </CookiesProvider>
+  );
+}
+
+// A desktop session sends GET <api>/auth/me before any other API request.
+if (isDesktopSession()) {
+  void startDesktopSession(config.apiURL).then(render);
+} else {
+  render();
+}

@@ -28,7 +28,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 )
 
-const remoteProxyTimeout = 30 * time.Second
+const (
+	remoteProxyTimeout = 30 * time.Second
+	// remoteProjectDeleteTimeout outlasts a project delete's wait for every
+	// process to release the project, and the removal after it.
+	remoteProjectDeleteTimeout = time.Minute
+)
 
 // WithRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
 // If it does, it proxies the request to the specified remote node.
@@ -85,6 +90,14 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 				apiBasePath:    apiBasePath,
 				logIdleTimeout: remoteProxyTimeout,
 			}
+			if isDownload(r, apiBasePath) {
+				// The remote node may stream a download before it has read the
+				// request body. Without full duplex, writing the response would
+				// consume the rest of the body that the proxy is still forwarding.
+				if err := http.NewResponseController(w).EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+					logger.Error(r.Context(), "Failed to stream a download request body", tag.Error(err))
+				}
+			}
 			resp, err := remoteNodeHandler.proxy(r)
 			if err != nil {
 				// If there was an error, write the error response
@@ -98,12 +111,15 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 				}
 			}()
 
-			if isLogDownload(r, apiBasePath) && resp.StatusCode == http.StatusOK {
+			if isDownload(r, apiBasePath) && resp.StatusCode == http.StatusOK {
 				if contentType := resp.Header.Get("Content-Type"); contentType != "" {
 					w.Header().Set("Content-Type", contentType)
 				}
 				if disposition := resp.Header.Get("Content-Disposition"); disposition != "" {
 					w.Header().Set("Content-Disposition", disposition)
+				}
+				if cacheControl := resp.Header.Get("Cache-Control"); cacheControl != "" {
+					w.Header().Set("Cache-Control", cacheControl)
 				}
 				if encoding := resp.Header.Get("Content-Encoding"); encoding != "" {
 					w.Header().Set("Content-Encoding", encoding)
@@ -111,31 +127,22 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 				}
 				w.WriteHeader(resp.StatusCode)
 				if _, err := io.Copy(flushWriter{w}, resp.Body); err != nil {
-					logger.Error(r.Context(), "Failed to proxy log download", tag.Error(err))
+					logger.Error(r.Context(), "Failed to proxy a download", tag.Error(err))
 					panic(http.ErrAbortHandler)
 				}
 				return
 			}
 
-			var reader io.Reader = resp.Body
-			switch resp.Header.Get("Content-Encoding") {
-			case "gzip":
-				gzReader, err := gzip.NewReader(resp.Body)
-				if err != nil {
-					WriteErrorResponse(w, &Error{
-						Code:       api.ErrorCodeBadGateway,
-						HTTPStatus: http.StatusBadGateway,
-						Message:    fmt.Sprintf("failed to create gzip reader: %s", err.Error()),
-					})
-					return
-				}
-				defer func() {
-					_ = gzReader.Close()
-				}()
-				reader = gzReader
-			case "deflate":
-				reader = flate.NewReader(resp.Body)
+			reader, closeReader, err := remoteNodeResponseReader(resp)
+			if err != nil {
+				WriteErrorResponse(w, &Error{
+					Code:       api.ErrorCodeBadGateway,
+					HTTPStatus: http.StatusBadGateway,
+					Message:    fmt.Sprintf("failed to create gzip reader: %s", err.Error()),
+				})
+				return
 			}
+			defer closeReader()
 
 			respData, err := io.ReadAll(reader)
 			if err != nil {
@@ -167,6 +174,14 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 			}
 
 			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+				// A file download names its version and file name in headers.
+				for _, key := range []string{"ETag", "Content-Disposition"} {
+					if value := resp.Header.Get(key); value != "" {
+						w.Header().Set(key, value)
+					}
+				}
+			}
 			w.WriteHeader(resp.StatusCode)
 			if _, err = w.Write(respData); err != nil {
 				logger.Error(r.Context(), "Failed to write response", tag.Error(err))
@@ -175,6 +190,23 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 
 		return http.HandlerFunc(fn)
 	}
+}
+
+// remoteNodeResponseReader returns resp's body with its Content-Encoding
+// removed, and a function that releases the decoder.
+func remoteNodeResponseReader(resp *http.Response) (io.Reader, func(), error) {
+	switch resp.Header.Get("Content-Encoding") {
+	case "gzip":
+		gzReader, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			return nil, nil, err
+		}
+		return gzReader, func() { _ = gzReader.Close() }, nil
+	case "deflate":
+		flateReader := flate.NewReader(resp.Body)
+		return flateReader, func() { _ = flateReader.Close() }, nil
+	}
+	return resp.Body, func() {}, nil
 }
 
 type remoteNodeProxy struct {
@@ -264,7 +296,7 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 	q := r.URL.Query()
 	q.Del("remoteNode")
 
-	remoteURL, err := buildRemoteNodeProxyURL(h.remoteNode.APIBaseURL, r.URL.Path, h.apiBasePath, q)
+	remoteURL, err := buildRemoteNodeProxyURL(h.remoteNode.APIBaseURL, r.URL.EscapedPath(), h.apiBasePath, q)
 	if err != nil {
 		return nil, &Error{
 			Code:       api.ErrorCodeBadRequest,
@@ -314,8 +346,11 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 		Transport: transport,
 		Timeout:   remoteProxyTimeout,
 	}
+	if isProjectDelete(r, h.apiBasePath) {
+		client.Timeout = remoteProjectDeleteTimeout
+	}
 
-	if isLogDownload(r, h.apiBasePath) {
+	if isDownload(r, h.apiBasePath) {
 		// Encoded bodies are forwarded unchanged, so the remote may only use
 		// encodings the client accepts.
 		if encodings := r.Header.Values("Accept-Encoding"); len(encodings) > 0 {
@@ -323,7 +358,7 @@ func (h *remoteNodeProxy) doRequest(body io.Reader, r *http.Request) (*http.Resp
 		} else {
 			req.Header.Set("Accept-Encoding", "identity")
 		}
-		// Log downloads have no total duration limit; connection setup and
+		// Downloads have no total duration limit; connection setup and
 		// stalled transfers remain bounded.
 		client.Timeout = 0
 		dialer := &net.Dialer{Timeout: remoteProxyTimeout}
@@ -360,18 +395,25 @@ func isCleanPath(p string) bool {
 	return clean == p
 }
 
-func buildRemoteNodeProxyURL(baseURL, requestPath, apiBasePath string, query url.Values) (string, error) {
-	suffix, ok := strings.CutPrefix(requestPath, apiBasePath)
+// buildRemoteNodeProxyURL joins the remote node's API base URL and the part of
+// escapedPath after the local API base path. The path stays escaped as
+// received, so the remote node routes it to the operation that the local
+// permission check named.
+func buildRemoteNodeProxyURL(baseURL, escapedPath, apiBasePath string, query url.Values) (string, error) {
+	escapedBase := (&url.URL{Path: apiBasePath}).EscapedPath()
+	suffix, ok := strings.CutPrefix(escapedPath, escapedBase)
 	if !ok {
-		return "", fmt.Errorf("invalid URL path: %s", requestPath)
+		return "", fmt.Errorf("invalid URL path: %s", escapedPath)
 	}
 
 	u, err := remotenode.ParseAPIBaseURL(baseURL)
 	if err != nil {
 		return "", err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/" + strings.TrimLeft(suffix, "/")
-	u.RawPath = ""
+	u.RawPath = strings.TrimRight(u.EscapedPath(), "/") + "/" + strings.TrimLeft(suffix, "/")
+	if u.Path, err = url.PathUnescape(u.RawPath); err != nil {
+		return "", fmt.Errorf("invalid URL path: %s", escapedPath)
+	}
 	u.RawQuery = query.Encode()
 	return u.String(), nil
 }

@@ -41,14 +41,19 @@ vi.mock('@/features/dags/components/visualization', () => ({
   DAGGraph: ({
     dagRun,
     onClickStep,
+    onSelectStep,
   }: {
     dagRun: components['schemas']['DAGRunDetails'];
     onClickStep: (id: string) => void;
+    onSelectStep: (id: string) => void;
   }) => (
     <div>
       Visualization for {dagRun.dagRunId}
       <button type="button" onClick={() => onClickStep('node_62_75_69_6c_64')}>
         Open graph step
+      </button>
+      <button type="button" onClick={() => onSelectStep('node_62_75_69_6c_64')}>
+        Open graph sub-run
       </button>
     </div>
   ),
@@ -76,17 +81,17 @@ const appBarValue = {
 };
 
 beforeEach(() => {
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 function LocationProbe() {
@@ -169,7 +174,7 @@ describe('RunProgressModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open graph step' }));
 
     expect(screen.getByLabelText('Location')).toHaveTextContent(
-      '/dag-runs/example/run-1?remoteNode=edge&step=build'
+      '/dags/example?remoteNode=edge&run=run-1&step=build'
     );
   });
 
@@ -187,7 +192,7 @@ describe('RunProgressModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View details' }));
 
     expect(screen.getByLabelText('Location')).toHaveTextContent(
-      '/dag-runs/example/run-1?remoteNode=edge'
+      '/dags/example?remoteNode=edge&run=run-1'
     );
   });
 
@@ -205,7 +210,51 @@ describe('RunProgressModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Inspect step' }));
 
     expect(screen.getByLabelText('Location')).toHaveTextContent(
-      '/dag-runs/example/run-1?remoteNode=edge&step=build'
+      '/dags/example?remoteNode=edge&run=run-1&step=build'
+    );
+  });
+
+  // The name of a DAG can differ from the name of its file.
+  it('opens the source file of the run when its name differs', () => {
+    vi.mocked(useBoundedDAGRunDetails).mockReturnValue({
+      data: { ...dagRun, sourceFileName: 'example-v2' },
+      error: null,
+      isLoading: false,
+      isValidating: false,
+      refresh: vi.fn(),
+    });
+
+    renderModal();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
+
+    expect(screen.getByLabelText('Location')).toHaveTextContent(
+      '/dags/example-v2?remoteNode=edge&run=run-1&dagRunName=example'
+    );
+  });
+
+  // The sub-run opens on the file of its root run. The step of the root run
+  // that called it is not a step of the sub-run, so the link names no step.
+  it('opens a graph sub-run on the root file without the calling step', () => {
+    vi.mocked(useBoundedDAGRunDetails).mockReturnValue({
+      data: {
+        ...dagRun,
+        sourceFileName: 'example-v2',
+        nodes: [{ ...dagRun.nodes![0]!, subRuns: [{ dagRunId: 'child-1' }] }],
+      },
+      error: null,
+      isLoading: false,
+      isValidating: false,
+      refresh: vi.fn(),
+    });
+
+    renderModal();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Visualization' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open graph sub-run' }));
+
+    expect(screen.getByLabelText('Location')).toHaveTextContent(
+      /^\/dags\/example-v2\?remoteNode=edge&run=run-1&dagRunName=example&subRun=child-1$/
     );
   });
 });

@@ -1762,6 +1762,11 @@ func TestSQLiteExecutor_InsertReturnsAffected(t *testing.T) {
 
 // --- Connection Manager Tests ---
 
+func closeManager(t *testing.T, cm *sqlexec.ConnectionManager) {
+	t.Helper()
+	require.NoError(t, cm.Close())
+}
+
 func TestConnectionManager_NewAndClose(t *testing.T) {
 	t.Parallel()
 
@@ -1892,7 +1897,7 @@ func TestTransaction_BeginCommitRollback(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -1953,7 +1958,7 @@ func TestTransaction_IsolationLevels(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -2000,7 +2005,7 @@ func TestGetQueryExecutor(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	db := cm.DB()
 
@@ -2011,7 +2016,7 @@ func TestGetQueryExecutor(t *testing.T) {
 		// Should be able to execute queries
 		rows, err := qe.QueryContext(ctx, "SELECT 1")
 		require.NoError(t, err)
-		rows.Close()
+		require.NoError(t, rows.Close())
 	})
 
 	t.Run("with transaction", func(t *testing.T) {
@@ -2024,7 +2029,7 @@ func TestGetQueryExecutor(t *testing.T) {
 		// Should be able to execute queries
 		rows, err := qe.QueryContext(ctx, "SELECT 1")
 		require.NoError(t, err)
-		rows.Close()
+		require.NoError(t, rows.Close())
 
 		_ = tx.Rollback()
 	})
@@ -2047,7 +2052,7 @@ func TestConnectionManager_FixedConnectionPoolDefaults(t *testing.T) {
 	require.True(t, ok)
 	cm, err := sqlexec.NewConnectionManager(ctx, driver, cfg)
 	require.NoError(t, err)
-	defer cm.Close()
+	defer closeManager(t, cm)
 
 	// Verify db stats show fixed defaults are applied
 	stats := cm.DB().Stats()
@@ -2669,28 +2674,48 @@ func TestSplitStatements(t *testing.T) {
 func TestIsSelectQuery(t *testing.T) {
 	t.Parallel()
 
+	sqlite := sqlexec.CommentSyntax{}
+	postgres := sqlexec.PostgresComments
 	tests := []struct {
 		query    string
+		syntax   sqlexec.CommentSyntax
 		expected bool
 	}{
-		{"SELECT * FROM users", true},
-		{"  SELECT id FROM users", true},
-		{"\n\tSELECT 1", true},
-		{"select lower", true},
-		{"INSERT INTO users VALUES (1)", false},
-		{"UPDATE users SET name = 'test'", false},
-		{"DELETE FROM users", false},
-		{"CREATE TABLE users (id INT)", false},
-		{"INSERT INTO users VALUES (1) RETURNING id", true},
-		{"INSERT INTO users VALUES (1) RETURNING", true},
-		{"WITH cte AS (SELECT 1) SELECT * FROM cte", true},
-		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", true},
+		{"SELECT * FROM users", sqlite, true},
+		{"  SELECT id FROM users", sqlite, true},
+		{"\n\tSELECT 1", sqlite, true},
+		{"select lower", sqlite, true},
+		{"INSERT INTO users VALUES (1)", sqlite, false},
+		{"UPDATE users SET name = 'test'", sqlite, false},
+		{"DELETE FROM users", sqlite, false},
+		{"CREATE TABLE users (id INT)", sqlite, false},
+		{"INSERT INTO users VALUES (1) RETURNING id", sqlite, true},
+		{"INSERT INTO users VALUES (1) RETURNING", sqlite, true},
+		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
+		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
+		{"-- list numbers\nSELECT 1", sqlite, true},
+		{"/* header */ SELECT 1", sqlite, true},
+		{"-- one\n/* two\nlines */\n  -- three\nselect 1", sqlite, true},
+		{"--\r\nSELECT 1", sqlite, true},
+		{"-- SELECT 1\nDELETE FROM users", sqlite, false},
+		{"/* SELECT 1 */ DELETE FROM users", sqlite, false},
+		{"-- only a comment", sqlite, false},
+		{"/* unterminated SELECT 1", sqlite, false},
+		// SQLite ends a line comment only at a newline; PostgreSQL also at a
+		// carriage return.
+		{"-- header\rSELECT 1", sqlite, false},
+		{"-- header\rSELECT 1", postgres, true},
+		// PostgreSQL block comments nest; SQLite's end at the first */.
+		{"/* a /* b */ c */ SELECT 1", postgres, true},
+		{"/* a /* b */ c */ SELECT 1", sqlite, false},
+		{"/* a /* b */ SELECT 1", sqlite, true},
+		{"/* a /* b */ SELECT 1", postgres, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.IsSelectQuery(tt.query)
+			result := sqlexec.IsSelectQuery(tt.query, tt.syntax)
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}

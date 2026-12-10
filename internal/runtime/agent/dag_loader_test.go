@@ -54,7 +54,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "local not-found + remote hit",
 			dagLoader: setupMockLoader("test-dag", nil, persis.ErrDAGNotFound),
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return testDAG, nil
 			},
 			expectDAG:   testDAG,
@@ -63,7 +63,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "local not-found + remote returns nil",
 			dagLoader: setupMockLoader("test-dag", nil, persis.ErrDAGNotFound),
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return nil, nil
 			},
 			expectError:       true,
@@ -72,7 +72,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "local not-found + remote returns error",
 			dagLoader: setupMockLoader("test-dag", nil, persis.ErrDAGNotFound),
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return nil, errors.New("remote unavailable")
 			},
 			expectError:       true,
@@ -88,7 +88,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "local non-not-found error propagates immediately",
 			dagLoader: setupMockLoader("test-dag", nil, errors.New("permission denied")),
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return testDAG, nil // should NOT be called
 			},
 			expectError:       true,
@@ -97,7 +97,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "nil local loader + remote hit",
 			dagLoader: nil,
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return testDAG, nil
 			},
 			expectDAG:   testDAG,
@@ -106,7 +106,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "nil local loader + remote returns nil dag",
 			dagLoader: nil,
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return nil, nil
 			},
 			expectError:       true,
@@ -115,7 +115,7 @@ func TestDAGLoaderFallbacks(t *testing.T) {
 		{
 			name:      "nil local loader + remote returns error",
 			dagLoader: nil,
-			remoteLoader: func(ctx context.Context, name string) (*ir.DAG, error) {
+			remoteLoader: func(context.Context, string) (*ir.DAG, error) {
 				return nil, errors.New("remote unavailable")
 			},
 			expectError:       true,

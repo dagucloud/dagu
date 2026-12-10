@@ -80,6 +80,7 @@ func itemFiles(item openapiv1.ArtifactListItem) []string {
 }
 
 func TestListArtifacts(t *testing.T) {
+	t.Parallel()
 	t.Run("NewestRunFirstWithNestedFiles", func(t *testing.T) {
 		a := newArtifactListAPI(t, "run-1", "run-2")
 

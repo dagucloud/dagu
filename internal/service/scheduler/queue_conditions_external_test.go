@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -28,6 +30,7 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -35,6 +38,9 @@ import (
 )
 
 const conditionTestStaleThreshold = time.Hour
+
+// conditionTestScanItemLimit keeps a full queue scan window small.
+const conditionTestScanItemLimit = 4
 
 type processRepository interface {
 	CountAlive(ctx context.Context, groupName string) (int, error)
@@ -300,7 +306,8 @@ func TestQueueProcessorRecordsDAGSnapshotUnavailableCondition(t *testing.T) {
 
 	f := newQueueConditionFixture(t, config.ExecutionModeDistributed, nil)
 	f.enqueueRun("waiting-run", nil)
-	f.dagRunRepository.failReadDAG("waiting-run", errors.New("snapshot read failed"))
+	// A read error of the file system may pass, so the run waits.
+	f.dagRunRepository.failReadDAG("waiting-run", &fs.PathError{Op: "read", Path: "dag.json", Err: errors.New("snapshot read failed")})
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -396,6 +403,162 @@ func TestQueueProcessorMissingSelectedWorker(t *testing.T) {
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			requireQueuedConditions(t, f.readStatus("waiting-run"), noMatchingWorkerConditions()...)
 			require.Zero(t, dispatcher.callCount.Load())
+		})
+	}
+}
+
+// A run of a DAG whose http.request uses a connection waits while the only
+// matching worker runs mcp.call and secrets alone, and is dispatched to a
+// worker that runs http.request too.
+func TestQueueProcessorWaitsForConnectionConsumerWorker(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		consumers  []string
+		dispatched bool
+	}{
+		{name: "Fewer", consumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}},
+		{name: "Every", consumers: spec.SupportedConnectionConsumers(), dispatched: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "http", Config: map[string]any{"connection": "work"}}
+			f.dag.Connections = []ir.ConnectionRef{{Name: "work"}}
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: tt.consumers,
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			if tt.dispatched {
+				require.Equal(t, int32(1), dispatcher.callCount.Load())
+				return
+			}
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
+		})
+	}
+}
+
+// A run of a DAG whose chat.completion or harness.run step uses a model
+// connection waits while only a worker of an older release, which runs
+// every other consumer but not model, is ready, and goes to a worker of
+// this release (Spec 094 "Version Check"). An untrusted harness step takes
+// the DAG's llm.connection, which a provider that is a reference does only
+// when it resolves, so its DAG declares no connection. A CLI whose adapter
+// is not implemented yet fails at set-up on that worker.
+func TestQueueProcessorModelConnectionRun(t *testing.T) {
+	t.Parallel()
+
+	untrustedHarness := func(dag *ir.DAG, provider string) {
+		dag.LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+		dag.Steps[0].Untrusted = true
+		dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+	}
+	for name, useConnection := range map[string]func(*ir.DAG){
+		"Chat": func(dag *ir.DAG) {
+			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: ir.ExecutorTypeChat}
+			dag.Steps[0].LLM = &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+		},
+		"Harness": func(dag *ir.DAG) {
+			untrustedHarness(dag, "opencode")
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+		},
+		"HarnessProviderReference": func(dag *ir.DAG) { untrustedHarness(dag, "${CLI}") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			useConnection(f.dag)
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true,
+				ConnectionConsumers: []string{
+					spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret,
+				},
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
+
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+			}))
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			require.Equal(t, int32(1), dispatcher.callCount.Load())
+		})
+	}
+}
+
+// A run of a DAG with an attempt of a CLI on a model connection waits while
+// only workers that do not run that CLI's adapter are ready, such as those
+// of an earlier release, and goes only to a worker that reports the CLI's
+// consumer (Spec 094 "Version Check"). A worker that runs the claude adapter
+// alone gets no codex run, one that runs the claude and codex adapters gets
+// no opencode run, and one that runs those three gets no pi run.
+func TestQueueProcessorCLIConnectionRun(t *testing.T) {
+	t.Parallel()
+
+	older := []string{
+		spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail, spec.ConnectionConsumerMCP,
+		spec.ConnectionConsumerModel, spec.ConnectionConsumerSecret,
+	}
+	for provider, olderConsumers := range map[string][]string{
+		"claude":   older,
+		"codex":    append(slices.Clone(older), spec.ConnectionConsumerModelClaude),
+		"opencode": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex),
+		"pi": append(slices.Clone(older), spec.ConnectionConsumerModelClaude, spec.ConnectionConsumerModelCodex,
+			spec.ConnectionConsumerModelOpenCode),
+	} {
+		t.Run(provider, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &queueConditionDispatcher{}
+			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+			f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+				scheduler.WithWorkerHeartbeatStore(heartbeats))
+			f.dag.LLM = &ir.LLMConfig{Connection: "model-main", Model: "m"}
+			f.dag.Steps[0].Untrusted = true
+			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{"provider": provider}}
+			f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
+			f.enqueueRun("waiting-run", nil)
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: olderConsumers,
+			}))
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			requireQueuedConditions(t, f.readStatus("waiting-run"),
+				expectedQueuedCondition{conditionType: "Runnable", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerRunnableMessage},
+				expectedQueuedCondition{conditionType: "WorkerReady", status: "False", reason: "NoMatchingWorker", message: ir.NoConnectionWorkerReadyMessage},
+			)
+			require.Zero(t, dispatcher.callCount.Load())
+
+			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
+				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
+			}))
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			require.Equal(t, int32(1), dispatcher.callCount.Load())
 		})
 	}
 }
@@ -516,9 +679,10 @@ func TestQueueProcessorRotatesPastBoundedWorkerEligibilityWindow(t *testing.T) {
 		dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeatStore),
 		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold),
+		scheduler.WithQueueScanItemLimitForTest(conditionTestScanItemLimit),
 	)
 	f.dag.WorkerSelector = map[string]string{"type": "gpu"}
-	for i := range 100 {
+	for i := range conditionTestScanItemLimit {
 		f.enqueueRun(fmt.Sprintf("gpu-run-%03d", i), nil)
 	}
 	f.dag.WorkerSelector = map[string]string{"type": "cpu"}
@@ -549,10 +713,11 @@ func TestQueueProcessorChecksHeadBeforeRotatingWorkerEligibilityWindow(t *testin
 		nil,
 		dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeatStore),
+		scheduler.WithQueueScanItemLimitForTest(conditionTestScanItemLimit),
 	)
 	f.dag.WorkerSelector = map[string]string{"type": "gpu"}
 	f.enqueueRun("head-run", nil)
-	for i := range 100 {
+	for i := range conditionTestScanItemLimit {
 		f.enqueueRun(fmt.Sprintf("later-run-%03d", i), nil)
 	}
 	require.NoError(t, heartbeatStore.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
@@ -672,7 +837,8 @@ func TestQueueProcessorRecoversBusyWorker(t *testing.T) {
 	}}
 	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
 		scheduler.WithWorkerHeartbeatStore(heartbeats),
-		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold))
+		scheduler.WithWorkerHeartbeatStaleThreshold(conditionTestStaleThreshold),
+		scheduler.WithQueueFallbackIntervalForTest(100*time.Millisecond))
 	f.ctx = ctx
 	h = coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:     f.dagRunRepository.repository,
@@ -720,8 +886,8 @@ func TestQueueProcessorRecoversBusyWorker(t *testing.T) {
 		})
 		polled <- response
 	}()
-	// The normal fallback scan retries within 30 seconds even though the
-	// heartbeat labels and queue generation have not changed.
+	// The fallback scan retries even though the heartbeat labels and queue
+	// generation have not changed.
 	require.Eventually(t, func() bool {
 		f.processor.ProcessQueueItems(ctx, f.dag.Name)
 		items, err := f.queueStore.List(ctx, f.dag.Name)
@@ -789,7 +955,7 @@ func TestQueueProcessorFinalizesLaunchFailure(t *testing.T) {
 		nil,
 		&queueConditionDispatcher{},
 		queueConditionFixtureConfig{
-			executable: filepath.Join(t.TempDir(), "missing-dagu"),
+			executable: scheduler.UnlaunchableExecutableForTest(t),
 			procRepository: func(base processRepository) processRepository {
 				return &queueConditionProcRepository{
 					processRepository: base,
@@ -821,7 +987,9 @@ func TestQueueProcessorFinalizesLaunchFailure(t *testing.T) {
 	require.Empty(t, items)
 }
 
-func TestQueueProcessorPreservesRetryPublishedDuringFailureCleanup(t *testing.T) {
+// A missing executable fails every launch until the scheduler restarts, so
+// the run stays queued instead of failing.
+func TestQueueProcessorKeepsRunQueuedWhenExecutableMissing(t *testing.T) {
 	t.Parallel()
 
 	f := newQueueConditionFixtureWithConfig(
@@ -831,6 +999,61 @@ func TestQueueProcessorPreservesRetryPublishedDuringFailureCleanup(t *testing.T)
 		&queueConditionDispatcher{},
 		queueConditionFixtureConfig{
 			executable: filepath.Join(t.TempDir(), "missing-dagu"),
+		},
+	)
+	f.enqueueRun("waiting-run", nil)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	status := f.readStatus("waiting-run")
+	requireQueuedConditions(t, status, executableMissingConditions()...)
+	require.Empty(t, status.Error)
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+}
+
+// A local run held by a missing executable does not take the slot of a
+// distributed run queued behind it.
+func TestQueueProcessorDispatchesPastRunsHeldByMissingExecutable(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &queueConditionDispatcher{}
+	f := newQueueConditionFixtureWithConfig(
+		t,
+		config.ExecutionModeDistributed,
+		nil,
+		dispatcher,
+		queueConditionFixtureConfig{
+			executable: filepath.Join(t.TempDir(), "missing-dagu"),
+		},
+	)
+	localDAG := &ir.DAG{
+		Name:       "queue-condition-local",
+		ForceLocal: true,
+		YamlData:   []byte("name: queue-condition-local\nsteps:\n  - name: test\n    command: echo hello\n"),
+		Steps:      []ir.Step{{Name: "test", Command: "echo hello"}},
+	}
+	ir.InitializeDefaults(localDAG)
+	f.enqueueRunOf(localDAG, "local-run", nil)
+	f.enqueueRun("remote-run", nil)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	require.Equal(t, []string{"remote-run"}, dispatcher.dispatchedRunIDs())
+	requireQueuedConditions(t, f.readStatusOf(localDAG, "local-run"), executableMissingConditions()...)
+}
+
+func TestQueueProcessorPreservesRetryPublishedDuringFailureCleanup(t *testing.T) {
+	t.Parallel()
+
+	f := newQueueConditionFixtureWithConfig(
+		t,
+		config.ExecutionModeLocal,
+		nil,
+		&queueConditionDispatcher{},
+		queueConditionFixtureConfig{
+			executable: scheduler.UnlaunchableExecutableForTest(t),
 			procRepository: func(base processRepository) processRepository {
 				return &queueConditionProcRepository{
 					processRepository: base,
@@ -1040,7 +1263,7 @@ func newQueueConditionFixtureWithConfig(
 	}
 	executable := fixtureConfig.executable
 	if executable == "" {
-		executable = "/usr/bin/dagu"
+		executable = scheduler.UnlaunchableExecutableForTest(t)
 	}
 	executor := scheduler.NewDAGExecutor(
 		dispatcher,
@@ -1086,14 +1309,18 @@ func newQueueConditionFixtureWithConfig(
 }
 
 func (f *queueConditionFixture) createQueuedAttempt(runID string, conditions []ir.DAGRunCondition) dagrun.Attempt {
-	attempt, err := f.dagRunRepository.repository.CreateAttempt(f.ctx, f.dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
+	return f.createQueuedAttemptOf(f.dag, runID, conditions)
+}
+
+func (f *queueConditionFixture) createQueuedAttemptOf(dag *ir.DAG, runID string, conditions []ir.DAGRunCondition) dagrun.Attempt {
+	attempt, err := f.dagRunRepository.repository.CreateAttempt(f.ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	if err != nil {
 		panic(err)
 	}
 	if err := attempt.Open(f.ctx); err != nil {
 		panic(err)
 	}
-	status := ir.InitialStatus(f.dag)
+	status := ir.InitialStatus(dag)
 	status.DAGRunID = runID
 	status.AttemptID = attempt.ID()
 	status.Status = ir.Queued
@@ -1108,15 +1335,25 @@ func (f *queueConditionFixture) createQueuedAttempt(runID string, conditions []i
 }
 
 func (f *queueConditionFixture) enqueueRun(runID string, conditions []ir.DAGRunCondition) dagrun.Attempt {
-	attempt := f.createQueuedAttempt(runID, conditions)
-	if err := f.queueStore.Enqueue(f.ctx, f.dag.Name, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef(f.dag.Name, runID)); err != nil {
+	return f.enqueueRunOf(f.dag, runID, conditions)
+}
+
+// enqueueRunOf queues a run of dag in the fixture's queue, which the
+// fixture's DAG names.
+func (f *queueConditionFixture) enqueueRunOf(dag *ir.DAG, runID string, conditions []ir.DAGRunCondition) dagrun.Attempt {
+	attempt := f.createQueuedAttemptOf(dag, runID, conditions)
+	if err := f.queueStore.Enqueue(f.ctx, f.dag.Name, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef(dag.Name, runID)); err != nil {
 		panic(err)
 	}
 	return attempt
 }
 
 func (f *queueConditionFixture) readStatus(runID string) *ir.DAGRunStatus {
-	attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(f.dag.Name, runID))
+	return f.readStatusOf(f.dag, runID)
+}
+
+func (f *queueConditionFixture) readStatusOf(dag *ir.DAG, runID string) *ir.DAGRunStatus {
+	attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(dag.Name, runID))
 	if err != nil {
 		panic(err)
 	}
@@ -1328,6 +1565,23 @@ func workerDispatchUnavailableConditions() []expectedQueuedCondition {
 	}
 }
 
+func executableMissingConditions() []expectedQueuedCondition {
+	return []expectedQueuedCondition{
+		{
+			conditionType: "Runnable",
+			status:        "False",
+			reason:        "ExecutableMissing",
+			message:       "The DAG-run cannot start because the Dagu executable that launches it does not exist. Restart the scheduler.",
+		},
+		{
+			conditionType: "StartObserved",
+			status:        "False",
+			reason:        "ExecutableMissing",
+			message:       "The Dagu executable that launches DAG-runs does not exist.",
+		},
+	}
+}
+
 func startupNotObservedConditions() []expectedQueuedCondition {
 	return []expectedQueuedCondition{
 		{
@@ -1426,11 +1680,15 @@ func (s *queueConditionDispatchTaskStore) DeleteClaim(context.Context, string) e
 	return nil
 }
 
+func (s *queueConditionDispatchTaskStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (s *queueConditionDispatchTaskStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, queueName string, _ time.Duration) (int, error) {
+func (s *queueConditionDispatchTaskStore) CountOutstandingByQueue(_ context.Context, _ dispatch.ProjectScope, queueName string, _ time.Duration) (int, error) {
 	if s.queueName == queueName && s.attemptKey != "" {
 		return 1, nil
 	}
@@ -1441,8 +1699,28 @@ func (s *queueConditionDispatchTaskStore) HasOutstandingAttempt(_ context.Contex
 	return s.attemptKey != "" && s.attemptKey == attemptKey, nil
 }
 
+func (s *queueConditionDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	return s.HasOutstandingAttempt(ctx, attemptKey, 0)
+}
+
+func (*queueConditionDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (s *queueConditionDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *queueConditionDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (s *queueConditionDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (s *queueConditionDispatchTaskStore) DeletePending(context.Context, string) error {

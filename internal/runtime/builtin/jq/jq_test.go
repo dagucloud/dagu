@@ -13,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -451,6 +453,33 @@ func TestJQExecutor_ConfigInput(t *testing.T) {
 	assert.Equal(t, "a\nb\n", stdout.String())
 }
 
+// The with object resolves before the executor runs, so the input path is used
+// as given and a backslash before $ in it is not read as an escape again.
+func TestJQExecutor_ConfigInputUsesResolvedPath(t *testing.T) {
+	t.Parallel()
+
+	filePath := filepath.Join(t.TempDir(), `in\$x.json`)
+	require.NoError(t, os.MkdirAll(filepath.Dir(filePath), 0o750))
+	require.NoError(t, os.WriteFile(filePath, []byte(`{"name": "a"}`), 0o600))
+
+	step := ir.Step{
+		Commands: []ir.CommandEntry{{CmdWithArgs: `.name`}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "jq",
+			Config: map[string]any{"raw": true, "input": filePath},
+		},
+	}
+
+	ctx := context.Background()
+	executor, err := newJQ(ctx, step)
+	require.NoError(t, err)
+
+	var stdout bytes.Buffer
+	executor.SetStdout(&stdout)
+	require.NoError(t, executor.Run(ctx))
+	assert.Equal(t, "a\n", stdout.String())
+}
+
 func TestJQExecutor_ConfigInputWithRawFalse(t *testing.T) {
 	t.Parallel()
 
@@ -863,4 +892,57 @@ func TestJQErrors(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A relative with.input, or a relative file:// path in the data, names a file
+// under the step working directory, not the Dagu process directory.
+func TestJQExecutor_RelativeInputUsesWorkingDir(t *testing.T) {
+	t.Parallel()
+
+	workDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workDir, "in.json"), []byte(`{"name":"dagu"}`), 0o600))
+
+	for name, step := range map[string]ir.Step{
+		"input": {
+			Commands:       []ir.CommandEntry{{CmdWithArgs: ".name"}},
+			ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"input": "in.json", "raw": true}},
+		},
+		"file data": {
+			Commands:       []ir.CommandEntry{{CmdWithArgs: ".name"}},
+			Script:         "file://in.json",
+			ExecutorConfig: ir.ExecutorConfig{Type: "jq", Config: map[string]any{"raw": true}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag := &ir.DAG{Name: "jq-test", WorkingDir: workDir, WorkingDirExplicit: true}
+			ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+			ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+			executor, err := newJQ(ctx, step)
+			require.NoError(t, err)
+			var stdout bytes.Buffer
+			executor.SetStdout(&stdout)
+			executor.SetStderr(&bytes.Buffer{})
+			require.NoError(t, executor.Run(ctx))
+			assert.Equal(t, "dagu\n", stdout.String())
+		})
+	}
+}
+
+// TestJQRejectsUnknownWithKey verifies that the closed executor config schema
+// rejects an unknown `with` key at validation time instead of silently dropping
+// it. jq.filter folds filter and data into the step before validation, so the
+// schema sees them only from `type: jq`, where the executor ignores them.
+func TestJQRejectsUnknownWithKey(t *testing.T) {
+	t.Parallel()
+
+	for _, key := range []string{"inpout", "filter", "data"} {
+		err := registry.ValidateExecutorConfig("jq", map[string]any{"raw": true, key: "x"})
+		require.ErrorContains(t, err, key)
+	}
+
+	require.NoError(t, registry.ValidateExecutorConfig("jq", map[string]any{
+		"raw": true, "input": "x.json", "args": map[string]any{"name": "dagu"},
+	}))
 }

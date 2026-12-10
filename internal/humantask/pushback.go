@@ -252,7 +252,8 @@ func ownPushBackPending(node *ir.Node) bool {
 // enqueuePushBackResume queues the resume a stored push-back needs. A queue
 // failure leaves the push-back stored and the resume pending.
 func (s *Service) enqueuePushBackResume(ctx context.Context, target *target, result PushBackResult) (PushBackResult, error) {
-	if target.status.Status != ir.Waiting || !pushBackResumeReady(target.status.Nodes) {
+	if !s.resumeAdmissionUnpublished(ctx, target.dag, target.status) &&
+		(target.status.Status != ir.Waiting || !pushBackResumeReady(target.status.Nodes)) {
 		return result, nil
 	}
 	result.ResumeRequested = true
@@ -282,7 +283,7 @@ func (s *Service) enqueuePushBackResume(ctx context.Context, target *target, res
 	if readErr != nil {
 		return result, errorf(ErrorInternal, "failed to verify DAG-run status after queue failure: %v", readErr)
 	}
-	if ResumePending(latest) {
+	if s.resumePending(readCtx, target.dag, latest) {
 		return result, &PushBackQueueError{Result: result, Err: err}
 	}
 	if errors.Is(err, queue.ErrRetryStaleLatest) {

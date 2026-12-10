@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -27,13 +28,13 @@ var _ executor.Executor = (*sshExecutor)(nil)
 type sshClientCtxKey struct{}
 
 // WithSSHClient creates a new context with client
-func WithSSHClient(ctx context.Context, cli *Client) context.Context {
+func WithSSHClient(ctx context.Context, cli *sshconn.Client) context.Context {
 	return context.WithValue(ctx, sshClientCtxKey{}, cli)
 }
 
 // getSSHClientFromContext retrieves the Client from the context.
-func getSSHClientFromContext(ctx context.Context) *Client {
-	if cli, ok := ctx.Value(sshClientCtxKey{}).(*Client); ok {
+func getSSHClientFromContext(ctx context.Context) *sshconn.Client {
+	if cli, ok := ctx.Value(sshClientCtxKey{}).(*sshconn.Client); ok {
 		return cli
 	}
 	return nil
@@ -42,7 +43,7 @@ func getSSHClientFromContext(ctx context.Context) *Client {
 type sshExecutor struct {
 	executorLifecycle
 	step      ir.Step
-	client    *Client
+	client    *sshconn.Client
 	stdout    io.Writer
 	stderr    io.Writer
 	shell     string
@@ -153,10 +154,7 @@ func (e *sshExecutor) runWithCancellation(ctx context.Context, session *ssh.Sess
 
 // buildShellCommand constructs the shell command string with arguments.
 func (e *sshExecutor) buildShellCommand() string {
-	if len(e.shellArgs) == 0 {
-		return e.shell
-	}
-	return e.shell + " " + strings.Join(e.shellArgs, " ")
+	return sshconn.ShellCommand(e.shell, e.shellArgs)
 }
 
 // buildScript constructs a complete script for SSH execution, wrapped in a function.
@@ -192,7 +190,7 @@ func (e *sshExecutor) buildScript() string {
 	}
 
 	// Wrap in function - shell MUST read entire body before executing
-	return fmt.Sprintf("__dagu_exec(){\n%s}\n__dagu_exec\n", body.String())
+	return sshconn.Script(body.String())
 }
 
 // buildCommandString constructs a command string from a CommandEntry.
@@ -215,15 +213,14 @@ func (e *sshExecutor) buildCommandString(cmd ir.CommandEntry) string {
 // 2. Shell specified in the step's Shell field.
 // 3. /bin/sh as POSIX-compliant fallback.
 // Note: DAG-level shell (dag.Shell) is NOT used as it's configured for local execution.
-func resolveShell(step ir.Step, client *Client) (string, []string) {
+func resolveShell(step ir.Step, client *sshconn.Client) (string, []string) {
 	if client != nil && client.Shell != "" {
 		return client.Shell, slices.Clone(client.ShellArgs)
 	}
 	if step.Shell != "" {
 		return step.Shell, slices.Clone(step.ShellArgs)
 	}
-	// Fallback to /bin/sh - POSIX standard, available on all Unix systems
-	return "/bin/sh", nil
+	return sshconn.DefaultShell, nil
 }
 
 func init() {
@@ -249,8 +246,12 @@ func init() {
 }
 
 func hasShellConfigured(ctx context.Context, step ir.Step) bool {
-	if len(step.ExecutorConfig.Config) > 0 {
-		return cmdutil.IsShellValueSet(step.ExecutorConfig.Config["shell"])
+	if config := step.ExecutorConfig.Config; len(config) > 0 {
+		if cmdutil.IsShellValueSet(config["shell"]) {
+			return true
+		}
+		node := nodeConnectionFor(ctx, config)
+		return node != nil && node.cfg.Shell != ""
 	}
 	if cli := getSSHClientFromContext(ctx); cli != nil && cli.Shell != "" {
 		return true

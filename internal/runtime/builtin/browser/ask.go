@@ -4,11 +4,13 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
@@ -18,38 +20,96 @@ import (
 
 const askQuestionHeader = "Browser input"
 
+// What a step waits for a person on, as askUnsupported names it.
+const (
+	askOperations = "ask operations are"
+	writeGateAsk  = "write_gate ask is"
+)
+
+// hasUnguardedAsk reports whether an ask operation certainly runs: one
+// without a when. A when-guarded ask may be skipped.
+func (r *run) hasUnguardedAsk() bool {
+	for _, op := range r.cfg.Do {
+		if op.Ask != nil && op.When == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// askUnsupported explains that what, askOperations or writeGateAsk, cannot
+// run where the browser cannot outlive the step process, as on Windows,
+// and names the alternative: signing the profile in once in a headed
+// browser session. The command quotes the URL, whose query a shell would
+// otherwise cut at its first &. The URL may hold a secret, so the message
+// is masked.
+func (r *run) askUnsupported(what string) error {
+	url := r.cfg.URL
+	for _, op := range r.cfg.Do {
+		if url != "" {
+			break
+		}
+		url = op.Goto
+	}
+	url = strings.ReplaceAll(cmp.Or(url, "<url>"), `"`, `\"`)
+	message := fmt.Sprintf("%s not supported on Windows, where the browser cannot outlive the step process; sign the profile in once in a headed browser session instead: dagu browser session open \"%s\" --headed --profile %s",
+		what, url, cmp.Or(r.cfg.Browser.Profile, "<name>"))
+	return errors.New(r.masker.MaskString(message))
+}
+
 // waitForInput leaves the browser running, records where to resume, and
 // puts the step into Waiting until a person answers.
 func (r *run) waitForInput(ctx context.Context, index int, spec askSpec) error {
-	generation := r.exec.GetAgentSession().Generation
-	if err := r.eng.Detach(ctx); err != nil {
-		return r.fail(ctx, index, opAsk, fmt.Errorf("keep browser open: %w", err))
-	}
-	r.eng = nil
-	r.record.State = browserhost.StateDetached
-	r.record.Deadline = time.Now().Add(spec.timeout())
-	r.record.Cursor = index + 1
-	r.record.Outputs = r.outputs
-	r.record.ReplayPending, r.record.ReplayUsed = r.cache.Held()
-	r.record.OwnerPID = 0
-	r.record.OwnerStartedAt = 0
-	if err := r.store.Save(r.record); err != nil {
-		return r.fail(ctx, index, opAsk, err)
-	}
-	// The record marks the profile as held while the browser waits.
-	r.profile.release()
-	r.profile = nil
-
 	prompt := r.masker.MaskString(spec.Prompt)
+	deadline := time.Now().Add(spec.timeout())
+	generation := r.exec.GetAgentSession().Generation
+	interaction := agentstep.AskInteraction(index, generation, askQuestionHeader, prompt, deadline)
+	if err := r.detachForAnswer(ctx, index, index+1, opAsk, deadline); err != nil {
+		return err
+	}
 	r.timeline.Operation(agentstep.Report{Index: index, Kind: opAsk, Subject: prompt, Status: agentstep.StatusWaiting})
+	r.awaitAnswer(interaction)
+	return nil
+}
+
+// awaitAnswer puts the step into Waiting until a person answers
+// interaction.
+func (r *run) awaitAnswer(interaction ir.AgentInteraction) {
 	usage := r.bridge.totals()
 	r.exec.updateSession(func(s *ir.AgentSession) {
 		s.State = ir.AgentSessionWaiting
 		// The step resumes in a new process, which counts on from here.
 		s.Usage = ir.AgentUsage{InputTokens: int64(usage.Input), OutputTokens: int64(usage.Output), TotalTokens: int64(usage.total())}
-		s.Interactions = append(s.Interactions, agentstep.AskInteraction(index, generation, askQuestionHeader, prompt, r.record.Deadline))
+		s.Interactions = append(s.Interactions, interaction)
 	})
 	r.exec.setNodeStatus(ir.NodeWaiting)
+}
+
+// detachForAnswer leaves the browser running until deadline and records
+// that the step resumes at cursor once the question the operation at index
+// of kind asks is answered.
+func (r *run) detachForAnswer(ctx context.Context, index, cursor int, kind string, deadline time.Time) error {
+	if err := r.eng.Detach(ctx); err != nil {
+		return r.fail(ctx, index, kind, fmt.Errorf("keep browser open: %w", err))
+	}
+	r.eng = nil
+	r.detachShared()
+	r.record.State = browserhost.StateDetached
+	r.record.Deadline = deadline
+	r.record.Cursor = cursor
+	r.record.Outputs = r.outputs
+	r.record.Downloads = r.downloads
+	r.record.ReplayPending, r.record.ReplayUsed = r.cache.Held()
+	r.record.WriteGateSeq = r.writeSeq
+	r.record.OwnerPID = 0
+	r.record.OwnerStartedAt = 0
+	if err := r.store.Save(r.record); err != nil {
+		return r.fail(ctx, index, kind, err)
+	}
+	// The record marks the profile as held while the browser waits.
+	r.profile.release()
+	r.profile = nil
+	r.leaveShared()
 	return nil
 }
 
@@ -75,8 +135,18 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	if answer.Rejected {
 		return 0, agentstep.ErrAskRejected
 	}
+	// An answer to a permission before a commit operation says whether
+	// that operation sends its write.
+	commit := answer.Index < len(r.cfg.Do) && r.cfg.Do[answer.Index].Ask == nil
+	if commit {
+		r.commitDecisions[answer.Index] = answer.Decision
+	}
 	if time.Now().After(record.Deadline) {
-		return 0, errors.New("the answer arrived after ask.timeout and the browser was closed; retry the step to start over")
+		wait := "ask.timeout"
+		if commit {
+			wait = "the wait for a write decision"
+		}
+		return 0, fmt.Errorf("the answer arrived after %s and the browser was closed; retry the step to start over", wait)
 	}
 	for index, value := range agentstep.AnsweredAsks(session) {
 		if index < len(r.cfg.Do) && r.cfg.Do[index].Ask != nil {
@@ -88,7 +158,7 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	r.refreshMasker()
 
 	if name := record.Profile; name != "" {
-		lease, err := acquireProfile(ctx, r.browser, name, recordID, true)
+		lease, err := r.lockProfile(ctx, name, recordID)
 		if err != nil {
 			return 0, err
 		}
@@ -97,6 +167,7 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	opts := launchOptions{
 		DownloadsDir:   record.DownloadsDir,
 		AllowedDomains: r.cfg.Browser.AllowedDomains,
+		DismissConfirm: r.cfg.dismissesConfirm(),
 		Generate:       r.bridge.generate,
 	}
 	eng, err := r.exec.launcher.Reattach(ctx, recordedHandle(record), opts)
@@ -105,10 +176,19 @@ func (r *run) resumeSession(ctx context.Context, recordID string, session *ir.Ag
 	}
 	r.eng = eng
 	r.certificateProxy = record.CertProxyURL != ""
+	r.writeSeq = record.WriteGateSeq
+	if record.WriteGateURL != "" {
+		if r.writeGate, err = writeGateMode(ctx, r.cfg.Browser.WriteGate); err != nil {
+			return 0, err
+		}
+		r.restoreWrites(ctx)
+		r.loadCommitPoints()
+	}
 	if err := r.saveRunningRecord(); err != nil {
 		return 0, err
 	}
 	maps.Copy(r.outputs, record.Outputs)
+	r.downloads = append(record.Downloads, r.downloads...)
 	r.cache.Hold(record.ReplayPending, record.ReplayUsed)
 	r.timeline.Lifecycle(agentstep.StatusRunning, "Resumed browser after input")
 	return record.Cursor, nil

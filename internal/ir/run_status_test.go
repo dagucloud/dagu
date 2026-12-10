@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -255,7 +256,7 @@ func TestNewDAGRunCondition(t *testing.T) {
 		Status:    "False",
 		Reason:    "MaxConcurrencyReached",
 		Message:   "The DAG-run cannot start because the queue active-run concurrency limit has been reached.",
-		CheckedAt: "2026-05-19T01:02:03Z",
+		CheckedAt: "2026-05-19T01:02:03.000Z",
 	}, condition)
 
 	data, err := json.Marshal(condition)
@@ -265,7 +266,7 @@ func TestNewDAGRunCondition(t *testing.T) {
 		"status": "False",
 		"reason": "MaxConcurrencyReached",
 		"message": "The DAG-run cannot start because the queue active-run concurrency limit has been reached.",
-		"checkedAt": "2026-05-19T01:02:03Z"
+		"checkedAt": "2026-05-19T01:02:03.000Z"
 	}`, string(data))
 }
 
@@ -432,22 +433,121 @@ func TestStatusBuilderRetainsHandlerAgentSessions(t *testing.T) {
 	assert.Equal(t, "diagnose", status.AgentSessions[0].StepName)
 }
 
-func TestRetryAgentOwnerWorkerIDIncludesCompletedSessionsForStepRetry(t *testing.T) {
+// A retry targets the worker that holds the sessions of the steps it reruns:
+// for a step retry, the step, its not-started dependants and, with
+// downstream, every dependant; for a run retry, the steps that did not
+// finish. Sessions of other steps do not count.
+func TestRetryAgentOwnerWorkerID(t *testing.T) {
 	t.Parallel()
 
+	session := func(owner string) *ir.AgentSession {
+		return &ir.AgentSession{Provider: "opencode", SessionID: "session-" + owner, OwnerWorkerID: owner, SessionOwned: true}
+	}
 	status := &ir.DAGRunStatus{Nodes: []*ir.Node{
-		{Step: ir.Step{Name: "prepare"}, Status: ir.NodeFailed},
+		{Step: ir.Step{Name: "a"}, Status: ir.NodeSucceeded, AgentSession: session("w1")},
+		{Step: ir.Step{Name: "b", Depends: []string{"a"}}, Status: ir.NodeSucceeded, AgentSession: session("w2")},
+		{Step: ir.Step{Name: "c", Depends: []string{"b"}}, Status: ir.NodeFailed},
 		{
-			Step:   ir.Step{Name: "implement"},
-			Status: ir.NodeSucceeded,
-			AgentSession: &ir.AgentSession{
-				Provider: "opencode", SessionID: "session-1", OwnerWorkerID: "worker-1", SessionOwned: true,
-			},
+			Step:   ir.Step{Name: "d", InferredDepends: []ir.InferredDependency{{Step: "c"}}},
+			Status: ir.NodeNotStarted, AgentSession: session("w3"),
 		},
+		{Step: ir.Step{Name: "e"}, Status: ir.NodeAborted},
 	}}
 
-	assert.Empty(t, ir.RetryAgentOwnerWorkerID(status, false))
-	assert.Equal(t, "worker-1", ir.RetryAgentOwnerWorkerID(status, true))
+	tests := []struct {
+		name       string
+		step       string
+		downstream bool
+		want       string
+	}{
+		{name: "Run", want: "w3"},
+		{name: "Step", step: "b", want: "w2"},
+		{name: "NotStartedDependant", step: "c", want: "w3"},
+		{name: "Downstream", step: "c", downstream: true, want: "w3"},
+		{name: "DownstreamMixedOwners", step: "b", downstream: true},
+		{name: "StepWithoutSession", step: "e"},
+		{name: "UnknownStep", step: "missing"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, ir.RetryAgentOwnerWorkerID(status, tt.step, tt.downstream))
+		})
+	}
+}
+
+// A step still recorded as running when the run stopped died with its worker,
+// so a retry of the run resumes its session there.
+func TestRetryAgentOwnerWorkerIDRunningStep(t *testing.T) {
+	t.Parallel()
+
+	status := &ir.DAGRunStatus{Nodes: []*ir.Node{{
+		Step: ir.Step{Name: "implement"}, Status: ir.NodeRunning,
+		AgentSession: &ir.AgentSession{Provider: "opencode", SessionID: "session-1", OwnerWorkerID: "w1", SessionOwned: true},
+	}}}
+
+	assert.Equal(t, "w1", ir.RetryAgentOwnerWorkerID(status, "", false))
+}
+
+// A retry along a retry path counts the sessions of the last sub-run only
+// when that sub-run reported under the root attempt's claim, as a sub-run in
+// the root's process does. A dispatched sub-run has its own claim, even on the
+// root's worker.
+func TestRetryPathAgentOwnerWorkerID(t *testing.T) {
+	t.Parallel()
+
+	// run is an attempt that reports under claim from worker w1.
+	run := func(claim string, nodes ...*ir.Node) *ir.DAGRunStatus {
+		return &ir.DAGRunStatus{WorkerID: "w1", ClaimKey: claim, Nodes: nodes}
+	}
+	call := func(owner string) *ir.Node {
+		node := &ir.Node{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed}
+		if owner != "" {
+			node.AgentSession = &ir.AgentSession{Provider: "opencode", OwnerWorkerID: owner}
+		}
+		return node
+	}
+	agent := func(owner string) *ir.Node {
+		return &ir.Node{
+			Step: ir.Step{Name: "agent"}, Status: ir.NodeWaiting,
+			AgentSession: &ir.AgentSession{Provider: "opencode", OwnerWorkerID: owner},
+		}
+	}
+
+	// Each sibling is a not-started dependant that the retry runs too.
+	callSibling := func(owner string) *ir.Node {
+		return &ir.Node{
+			Step: ir.Step{Name: "after-call", Depends: []string{"call"}}, Status: ir.NodeNotStarted,
+			AgentSession: &ir.AgentSession{Provider: "opencode", OwnerWorkerID: owner},
+		}
+	}
+	agentSibling := func(owner string) *ir.Node {
+		return &ir.Node{
+			Step: ir.Step{Name: "after-agent", Depends: []string{"agent"}}, Status: ir.NodeNotStarted,
+			AgentSession: &ir.AgentSession{Provider: "opencode", OwnerWorkerID: owner},
+		}
+	}
+
+	tests := []struct {
+		name string
+		root *ir.DAGRunStatus
+		sub  *ir.DAGRunStatus
+		want string
+	}{
+		{name: "SubInRootProcess", root: run("root", call("")), sub: run("root", agent("w1")), want: "w1"},
+		{name: "SubDispatchedToRootWorker", root: run("root", call("")), sub: run("sub", agent("w1"))},
+		{name: "NoClaim", root: run("", call("")), sub: run("", agent("w1"))},
+		{name: "NoSub", root: run("root", call("w3")), want: "w3"},
+		{name: "MixedOwners", root: run("root", call("w3")), sub: run("root", agent("w1"))},
+		{name: "MixedRootOwners", root: run("root", call("w3"), callSibling("w4")), sub: run("root", agent("w1"))},
+		{name: "MixedSubOwners", root: run("root", call("w1")), sub: run("root", agent("w1"), agentSibling("w2"))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, ir.RetryPathAgentOwnerWorkerID(tt.root, "call", tt.sub, "agent", false))
+		})
+	}
 }
 
 func TestDAGRunStatusErrorText(t *testing.T) {
@@ -528,4 +628,156 @@ func TestDAGRunStatusErrorText(t *testing.T) {
 			assert.Equal(t, tt.want, tt.status.ErrorText())
 		})
 	}
+}
+
+// A failed run's cause is a broken connection only when every failed step
+// failed on a connection that needs attention (Spec 107 §Run Records).
+func TestDAGRunStatusConnectionCause(t *testing.T) {
+	t.Parallel()
+
+	failedOn := func(name, conn string, failure ir.ConnectionFailure) *ir.Node {
+		return &ir.Node{
+			Step:       ir.Step{Name: name},
+			Status:     ir.NodeFailed,
+			Connection: &ir.NodeConnection{Name: conn, Failure: failure},
+		}
+	}
+	tests := []struct {
+		name   string
+		status ir.Status
+		nodes  []*ir.Node
+		want   []string
+	}{
+		{
+			name:   "EveryFailedStepNeedsAttention",
+			status: ir.Failed,
+			nodes: []*ir.Node{
+				failedOn("unread", "work-google", ir.ConnectionNeedsAttention),
+				failedOn("send", "work-google", ir.ConnectionNeedsAttention),
+				failedOn("files", "drive", ir.ConnectionNeedsAttention),
+				{Step: ir.Step{Name: "local"}, Status: ir.NodeSucceeded},
+				{Step: ir.Step{Name: "after"}, Status: ir.NodeAborted, Error: "upstream failed"},
+			},
+			want: []string{"work-google", "drive"},
+		},
+		{
+			// A call or parallel step takes the cause of its failed sub-DAG runs.
+			name:   "SubDAGRunCause",
+			status: ir.Failed,
+			nodes: []*ir.Node{
+				failedOn("unread", "work-google", ir.ConnectionNeedsAttention),
+				{Step: ir.Step{Name: "fetch-mail"}, Status: ir.NodeFailed, ConnectionCause: []string{"work-google", "drive"}},
+			},
+			want: []string{"work-google", "drive"},
+		},
+		{
+			name:   "OtherFailedStep",
+			status: ir.Failed,
+			nodes: []*ir.Node{
+				failedOn("unread", "work-google", ir.ConnectionNeedsAttention),
+				{Step: ir.Step{Name: "local"}, Status: ir.NodeFailed, Error: "exit status 1"},
+			},
+		},
+		{
+			// A pending connection sends no connection.needs_attention.
+			name:   "PendingConnection",
+			status: ir.Failed,
+			nodes:  []*ir.Node{failedOn("unread", "work-google", ir.ConnectionReconnectRequired)},
+		},
+		{
+			name:   "FailedBeforeFirstStep",
+			status: ir.Failed,
+			nodes:  []*ir.Node{{Step: ir.Step{Name: "unread"}, Status: ir.NodeNotStarted}},
+		},
+		{
+			name:   "NotFailed",
+			status: ir.PartiallySucceeded,
+			nodes:  []*ir.Node{failedOn("unread", "work-google", ir.ConnectionNeedsAttention)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := &ir.DAGRunStatus{Status: tt.status, Nodes: tt.nodes}
+			assert.Equal(t, tt.want, st.ConnectionCause())
+		})
+	}
+}
+
+// The status stores the run times as strings with millisecond precision. A
+// status file that an older version wrote has second precision and loads as it
+// is, with no migration.
+func TestDAGRunStatusTimestampsJSON(t *testing.T) {
+	t.Parallel()
+
+	dag := &ir.DAG{Name: "timing"}
+	startedAt := time.Date(2026, 5, 19, 1, 2, 3, 45_678_901, time.UTC)
+	finishedAt := startedAt.Add(187 * time.Millisecond)
+	status := ir.NewStatusBuilder(dag).Create(
+		"run-1", ir.Succeeded, 0, startedAt, ir.WithFinishedAt(finishedAt),
+	)
+
+	data, err := json.Marshal(status)
+	require.NoError(t, err)
+
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(data, &fields))
+	assert.Equal(t, "2026-05-19T01:02:03.045Z", fields["startedAt"])
+	assert.Equal(t, "2026-05-19T01:02:03.232Z", fields["finishedAt"])
+
+	t.Run("OldSecondPrecisionStatusLoads", func(t *testing.T) {
+		old := []byte(`{"name":"timing","dagRunId":"run-1","status":4,` +
+			`"startedAt":"2026-05-19T01:02:03Z","finishedAt":"2026-05-19T01:02:05Z"}`)
+
+		var decoded ir.DAGRunStatus
+		require.NoError(t, json.Unmarshal(old, &decoded))
+		assert.Equal(t, "2026-05-19T01:02:03Z", decoded.StartedAt)
+
+		started, err := stringutil.ParseTime(decoded.StartedAt)
+		require.NoError(t, err)
+		finished, err := stringutil.ParseTime(decoded.FinishedAt)
+		require.NoError(t, err)
+		assert.Equal(t, 2*time.Second, finished.Sub(started))
+	})
+}
+
+// The same YAML has the same digest, and other YAML another.
+func TestDefinitionDigest(t *testing.T) {
+	t.Parallel()
+
+	a := ir.DefinitionDigest([]byte("steps:\n  - run: echo a\n"))
+	assert.Len(t, a, 16)
+	assert.Equal(t, a, ir.DefinitionDigest([]byte("steps:\n  - run: echo a\n")))
+	assert.NotEqual(t, a, ir.DefinitionDigest([]byte("steps:\n  - run: echo b\n")))
+	assert.Empty(t, ir.DefinitionDigest(nil))
+}
+
+func TestRunOwnershipJSON(t *testing.T) {
+	status := ir.DAGRunStatus{
+		TriggerSubject: &ir.TriggerSubject{Type: "a2a-task", ID: "t1"},
+		RetryDisabled:  true,
+		A2AContextID:   "ctx-1",
+	}
+	data, err := json.Marshal(status)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"triggerSubject":{"type":"a2a-task","id":"t1"}`)
+	assert.Contains(t, string(data), `"retryDisabled":true`)
+	assert.Contains(t, string(data), `"a2aContextId":"ctx-1"`)
+
+	var decoded ir.DAGRunStatus
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	assert.Equal(t, status.TriggerSubject, decoded.TriggerSubject)
+	assert.True(t, decoded.RetryDisabled)
+	assert.Equal(t, "ctx-1", decoded.A2AContextID)
+
+	plain, err := json.Marshal(ir.DAGRunStatus{})
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), "triggerSubject")
+	assert.NotContains(t, string(plain), "retryDisabled")
+	assert.NotContains(t, string(plain), "a2aContextId")
+
+	var old ir.DAGRunStatus
+	require.NoError(t, json.Unmarshal([]byte(`{"name":"d","status":4}`), &old))
+	assert.Nil(t, old.TriggerSubject)
+	assert.False(t, old.RetryDisabled)
 }

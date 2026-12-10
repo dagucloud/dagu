@@ -16,7 +16,7 @@ If you report an issue against an older release, we may ask you to verify it on 
 
 Please do not open a public GitHub issue for suspected security vulnerabilities.
 
-Report vulnerabilities privately to `contact@dagu.sh` with a subject such as `Security report: Dagu`.
+Report vulnerabilities privately to `company@descarty.com` with a subject such as `Security report: Dagu`.
 
 If GitHub private vulnerability reporting is available for this repository, you may use that flow instead. When in doubt, email first and we can coordinate from there.
 
@@ -45,3 +45,5 @@ We aim to:
 ## Disclosure
 
 Please avoid public disclosure until a fix or mitigation is available and coordinated disclosure timing has been agreed.
+
+Fixed vulnerabilities are disclosed as [GitHub security advisories](https://github.com/dagucloud/dagu/security/advisories). Each published advisory names the first patched version, and the release notes of that version list the advisory's GHSA and CVE IDs under Security.

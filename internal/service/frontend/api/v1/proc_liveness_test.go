@@ -14,6 +14,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -42,6 +43,7 @@ type staleLocalRunFixture struct {
 }
 
 func TestServerProcHeartbeat_StartAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.Proc.HeartbeatInterval = apiTestProcHeartbeatInterval
 		cfg.Proc.StaleThreshold = apiTestProcStaleThreshold
@@ -95,6 +97,7 @@ steps:
 }
 
 func TestServerRepairsStaleLocalRunOnRead(t *testing.T) {
+	t.Parallel()
 	fixture := setupStaleLocalRun(t, "api-stale-local-repair")
 
 	resp := fixture.server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/%s", fixture.dag.Name, fixture.dagRunID)).
@@ -108,6 +111,7 @@ func TestServerRepairsStaleLocalRunOnRead(t *testing.T) {
 }
 
 func TestServerRepairsStaleLocalLatestRunOnRead(t *testing.T) {
+	t.Parallel()
 	fixture := setupStaleLocalRun(t, "api-stale-local-latest-repair")
 
 	resp := fixture.server.Client().Get(fmt.Sprintf("/api/v1/dag-runs/%s/latest", fixture.dag.Name)).
@@ -122,6 +126,7 @@ func TestServerRepairsStaleLocalLatestRunOnRead(t *testing.T) {
 }
 
 func TestServerRepairsStaleLocalLatestScopedRunOnRead(t *testing.T) {
+	t.Parallel()
 	fixture := setupStaleLocalRun(t, "api-stale-local-scoped-latest-repair")
 
 	resp := fixture.server.Client().Get(fmt.Sprintf("/api/v1/dags/%s/dag-runs/latest", fixture.dag.FileName())).
@@ -203,6 +208,7 @@ func requireFailedStaleLocalRun(t *testing.T, server test.Server, ref ir.DAGRunR
 }
 
 func TestServerRepairsConfirmedStaleDistributedRunOnDetailsRead(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `
@@ -239,7 +245,7 @@ steps:
 	require.NoError(t, attempt.Write(server.Context, status))
 	require.NoError(t, attempt.Close(server.Context))
 
-	staleAt := time.Now().Add(-2 * time.Minute).UTC()
+	staleAt := time.Now().Add(-2 * dagrun.DefaultStaleLeaseThreshold).UTC()
 	require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
 		AttemptKey:      status.AttemptKey,
 		DAGRun:          ref,
@@ -274,6 +280,7 @@ steps:
 }
 
 func TestServerRepairsConfirmedStaleDistributedRunOnDetailsReadWithoutSavedWorkerID(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	dag := server.DAG(t, `
@@ -309,7 +316,7 @@ steps:
 	require.NoError(t, attempt.Write(server.Context, status))
 	require.NoError(t, attempt.Close(server.Context))
 
-	staleAt := time.Now().Add(-2 * time.Minute).UTC()
+	staleAt := time.Now().Add(-2 * dagrun.DefaultStaleLeaseThreshold).UTC()
 	require.NoError(t, server.DAGRunLeaseStore.Upsert(server.Context, dispatch.DAGRunLease{
 		AttemptKey:      status.AttemptKey,
 		DAGRun:          ref,

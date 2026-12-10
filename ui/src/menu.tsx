@@ -13,7 +13,11 @@ import { cn } from '@/lib/utils';
 import { getResponsiveTitleClass } from '@/lib/text-utils';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 import { defaultWorkspaceSelection } from '@/lib/workspace';
-import { UserRole, ViewSpecType } from '@/api/v1/schema';
+import {
+  ConnectionAttentionNotificationConnection,
+  UserRole,
+  ViewSpecType,
+} from '@/api/v1/schema';
 import {
   viewMatchesScope,
   viewScopeForSelection,
@@ -33,14 +37,28 @@ import { useViews } from '@/hooks/useViews';
 import { useUserPreferences } from './contexts/UserPreference';
 import { ThemeSelector } from './components/ThemeSelector';
 import { WorkspaceSelector } from './components/workspace/WorkspaceSelector';
+import { ProjectSelector } from './components/project/ProjectSelector';
+import { useProjects } from './contexts/ProjectContext';
 import { LanguageSelector } from './components/LanguageSelector';
+import { WorkspaceDeprecationNotice } from './components/WorkspaceDeprecationNotice';
 import { useI18n } from './i18n/I18nProvider';
-import { useNavigationSections } from './hooks/useNavigationSections';
+import {
+  type NavigationLink,
+  useNavigationSections,
+} from './hooks/useNavigationSections';
 import { useScrollFade } from './hooks/useScrollFade';
+import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import {
   commandPaletteShortcut,
   useCommandPalette,
 } from './components/command-palette/CommandPaletteProvider';
+
+// The Integrations item shows a badge, and opens Connections, while a
+// connection needs reconnecting or its sign-in ends within two days.
+const INTEGRATIONS_PATH = '/integrations';
+const CONNECTIONS_PATH = '/connections';
+const NOTIFICATIONS_PATH = '/notifications';
+const NOTIFICATION_CHANNELS_PATH = '/notification-channels';
 
 type NavItemProps = {
   to: string;
@@ -52,6 +70,14 @@ type NavItemProps = {
   activePaths?: string | string[];
   reorderable?: boolean;
   suppressActive?: boolean;
+  /**
+   * When set, a dot marks the item, in the warning colour for a warning.
+   * The title tells why, and a screen reader hears the label after the
+   * item's text.
+   */
+  badge?: { title: string; label: string; warning?: boolean };
+  /** Keys the item when a badge changes its link. */
+  navKey?: string;
 };
 
 type MainListItemsProps = {
@@ -124,6 +150,7 @@ function NavItem({
   activePaths,
   reorderable = false,
   suppressActive = false,
+  badge,
 }: NavItemProps): React.ReactElement {
   const location = useLocation();
   const { t } = useI18n();
@@ -163,10 +190,24 @@ function NavItem({
           reorderable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined
         }
         title={
-          isOpen ? (reorderable ? t('navigation.reorderBookmark') : '') : text
+          badge?.title ??
+          (isOpen ? (reorderable ? t('navigation.reorderBookmark') : '') : text)
         }
       >
-        {icon && <div className={iconClassName}>{icon}</div>}
+        {icon && (
+          <div className={cn(iconClassName, 'relative')}>
+            {icon}
+            {badge && (
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'absolute -right-1 -top-1 size-2 rounded-full',
+                  badge.warning ? 'bg-warning' : 'bg-error'
+                )}
+              />
+            )}
+          </div>
+        )}
         <span
           className={cn(
             'text-sm font-medium whitespace-nowrap overflow-hidden',
@@ -184,6 +225,7 @@ function NavItem({
         >
           {text}
         </span>
+        {badge && <span className="sr-only">{badge.label}</span>}
         {reorderable && isOpen && (
           <GripVertical
             size={14}
@@ -452,7 +494,8 @@ export const mainListItems = React.forwardRef<
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
       : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const { t } = useI18n();
+  const { enabled: projectsOn } = useProjects();
+  const { t, ts } = useI18n();
   const navigation = useNavigationSections();
   const pinnedViewActive: Record<string, boolean> = {
     '/dags': isPinnedWorkflowViewActive,
@@ -463,7 +506,80 @@ export const mainListItems = React.forwardRef<
     ...item,
     suppressActive: pinnedViewActive[item.to] ?? false,
   }));
-  const navSections = navigation.sections;
+  const attention = useConnectionAttention();
+  // The badge names each reason with its count. The link opens the first
+  // workspace, which holds a connection to reconnect when there is one.
+  const attentionReasons = (
+    [
+      {
+        count: attention.needsReconnect,
+        title: 'navigation.connectionsNeedReconnect',
+        label: 'navigation.needReconnectSuffix',
+      },
+      {
+        count: attention.refreshTokenExpiring,
+        title: 'navigation.connectionsSignInEnding',
+        label: 'navigation.signInEndingSuffix',
+      },
+    ] as const
+  ).filter((reason) => reason.count > 0);
+  const integrationsItem: Partial<
+    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
+  > =
+    attentionReasons.length > 0
+      ? {
+          to: `${CONNECTIONS_PATH}?${new URLSearchParams({ workspace: attention.workspaces[0] ?? '' })}`,
+          navKey: INTEGRATIONS_PATH,
+          badge: {
+            title: attentionReasons
+              .map((reason) => t(reason.title, { count: reason.count }))
+              .join('\n'),
+            label: attentionReasons
+              .map((reason) => t(reason.label, { count: reason.count }))
+              .join(''),
+            // An ending sign-in alone is a warning, as on the page.
+            warning: attention.needsReconnect === 0,
+          },
+        }
+      : {};
+  // The notification connection belongs to no workspace, so the
+  // Notifications item carries its badge and opens the page that manages it.
+  const notificationTitle =
+    attention.notificationConnection ===
+    ConnectionAttentionNotificationConnection.needs_reconnect
+      ? ts('The notification connection needs reconnecting.')
+      : attention.notificationConnection ===
+          ConnectionAttentionNotificationConnection.refresh_token_expiring
+        ? ts(
+            'The notification connection’s sign-in ends within two days or has ended.'
+          )
+        : null;
+  const notificationsItem: Partial<
+    Pick<NavItemProps, 'to' | 'navKey' | 'badge'>
+  > = notificationTitle
+    ? {
+        to: NOTIFICATION_CHANNELS_PATH,
+        navKey: NOTIFICATIONS_PATH,
+        badge: {
+          title: notificationTitle,
+          label: `. ${notificationTitle}`,
+          warning:
+            attention.notificationConnection !==
+            ConnectionAttentionNotificationConnection.needs_reconnect,
+        },
+      }
+    : {};
+  const navSections = navigation.sections.map((section) => ({
+    ...section,
+    items: section.items.map(
+      (item): NavigationLink & Pick<NavItemProps, 'navKey' | 'badge'> =>
+        item.to === INTEGRATIONS_PATH
+          ? { ...item, ...integrationsItem }
+          : item.to === NOTIFICATIONS_PATH
+            ? { ...item, ...notificationsItem }
+            : item
+    ),
+  }));
 
   const title = config.title || DEFAULT_TITLE;
   const titleInitial = getTitleInitial(title);
@@ -552,24 +668,32 @@ export const mainListItems = React.forwardRef<
               deleteWorkspace,
             } = context;
             const selectableRemoteNodes = uniqueRemoteNodes(remoteNodes ?? []);
-            if (selectableRemoteNodes.length === 0) return null;
+            if (!projectsOn && selectableRemoteNodes.length === 0) return null;
 
             return (
-              <div className="space-y-2">
-                <WorkspaceSelector
-                  workspaces={workspaces ?? []}
-                  workspaceSelection={
-                    workspaceSelection ?? defaultWorkspaceSelection()
-                  }
-                  onSelectWorkspace={(selection) =>
-                    void selectWorkspace?.(selection)
-                  }
-                  onCreate={(name) => void createWorkspace?.(name)}
-                  onDelete={(id) => void deleteWorkspace?.(id)}
-                  canWrite={canWrite && isOpen}
-                  variant="sidebar"
-                  collapsed={!isOpen}
-                />
+              <div className="space-y-2 empty:hidden">
+                {projectsOn ? (
+                  <ProjectSelector collapsed={!isOpen} />
+                ) : (
+                  <WorkspaceSelector
+                    workspaces={workspaces ?? []}
+                    workspaceSelection={
+                      workspaceSelection ?? defaultWorkspaceSelection()
+                    }
+                    onSelectWorkspace={(selection) =>
+                      void selectWorkspace?.(selection)
+                    }
+                    onCreate={async (name) => {
+                      await createWorkspace?.(name);
+                    }}
+                    onDelete={async (id) => {
+                      await deleteWorkspace?.(id);
+                    }}
+                    canWrite={canWrite && isOpen}
+                    variant="sidebar"
+                    collapsed={!isOpen}
+                  />
+                )}
                 {selectableRemoteNodes.length > 1 && (
                   <div className="px-1">
                     <Select
@@ -694,7 +818,9 @@ export const mainListItems = React.forwardRef<
               )}
               {items.map((item) => (
                 <NavItem
-                  key={item.to}
+                  // The path, without the query a badge may add, keeps the
+                  // link, and its focus, when the badge comes and goes.
+                  key={item.navKey ?? item.to.split('?')[0]}
                   {...item}
                   isOpen={isOpen}
                   onClick={onNavItemClick}
@@ -721,6 +847,7 @@ export const mainListItems = React.forwardRef<
           </div>
           <ThemeSelector compact />
           <LanguageSelector variant="sidebar" compact />
+          <WorkspaceDeprecationNotice />
         </div>
         <div
           className={cn(
@@ -733,9 +860,11 @@ export const mainListItems = React.forwardRef<
               {isOpen ? `v${config.version}` : config.version.split('.')[0]}
             </span>
           )}
-          <div className="min-w-0">
-            <LicenseBadge onNavigate={onNavItemClick} compact={!isOpen} />
-          </div>
+          <LicenseBadge
+            onNavigate={onNavItemClick}
+            compact={!isOpen}
+            className="font-mono text-[11px]"
+          />
         </div>
       </div>
     </div>

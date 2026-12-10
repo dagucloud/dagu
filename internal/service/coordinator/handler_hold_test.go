@@ -16,18 +16,34 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	// The mcp.call and http.request steps of the definitions above declare
+	// connections.
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/http"
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/mcp"
 )
+
+// holdWait outlasts any test, so a held task stays claimable until a test
+// runs the reaper past the deadline with an explicit clock. A short wait
+// would let a slow runner pass the deadline before a worker polls.
+const holdWait = time.Minute
 
 // holdFixture wires a coordinator over the shared stores with one healthy
 // worker, so a task whose selector that worker does not carry has nowhere to
 // go until another worker registers.
 type holdFixture struct {
+	baseDir    string
 	h          *Handler
 	runs       *mockDAGRunStore
 	heartbeats dispatch.WorkerHeartbeatStore
 	dispatches dispatch.DispatchTaskStore
+	leases     dispatch.DAGRunLeaseStore
 }
 
 func newHoldFixture(t *testing.T, wait time.Duration) *holdFixture {
@@ -35,15 +51,17 @@ func newHoldFixture(t *testing.T, wait time.Duration) *holdFixture {
 	registerCommandExecutorCapsForCoordinatorTest()
 	baseDir := t.TempDir()
 	f := &holdFixture{
+		baseDir:    baseDir,
 		runs:       newMockDAGRunStore(),
 		heartbeats: newTestWorkerHeartbeatStore(baseDir),
 		dispatches: newTestDispatchTaskStore(baseDir),
+		leases:     newTestDAGRunLeaseStore(baseDir),
 	}
 	f.heartbeat(t, "worker-gpu", map[string]string{"type": "gpu"})
 	f.h = NewHandler(HandlerConfig{
 		DAGRunRepository:     f.runs.repository,
 		DispatchTaskStore:    f.dispatches,
-		DAGRunLeaseStore:     newTestDAGRunLeaseStore(baseDir),
+		DAGRunLeaseStore:     f.leases,
 		WorkerHeartbeatStore: f.heartbeats,
 		WorkerWaitTimeout:    wait,
 	})
@@ -81,11 +99,17 @@ func (f *holdFixture) status(t *testing.T, runID string) *ir.DAGRunStatus {
 // long-polls until its context ends, so the wait is bounded here.
 func (f *holdFixture) pollNone(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{WorkerId: workerID, PollerId: "p-none", Labels: labels})
+}
+
+// pollNoneWith asserts that req is handed nothing.
+func (f *holdFixture) pollNoneWith(t *testing.T, req *coordinatorv1.PollRequest) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: workerID, PollerId: "p-none", Labels: labels})
+	polled, err := f.h.Poll(ctx, req)
 	if err == nil {
-		assert.Nil(t, polled.Task, "worker %s must not be handed a task", workerID)
+		assert.Nil(t, polled.Task, "worker %s must not be handed a task", req.WorkerId)
 	}
 }
 
@@ -102,6 +126,8 @@ func conditionOf(conditions []ir.DAGRunCondition, conditionType string) (ir.DAGR
 // the run waits as Queued under the queue's own conditions, and the first
 // matching worker to poll takes it.
 func TestDispatchHoldsUntilMatchingWorker(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	ctx := t.Context()
 
@@ -135,6 +161,8 @@ func TestDispatchHoldsUntilMatchingWorker(t *testing.T) {
 }
 
 func TestDispatchHoldsWhenNoWorkerIsAvailable(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	ctx := t.Context()
 	// Make the only worker stale so none is healthy.
@@ -158,7 +186,9 @@ func TestDispatchHoldsWhenNoWorkerIsAvailable(t *testing.T) {
 // the task is gone, so a worker arriving later does not start a run its
 // owner already saw fail.
 func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
-	f := newHoldFixture(t, 50*time.Millisecond)
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
 	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-late")})
@@ -169,20 +199,46 @@ func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
 	ExpireHeldDispatchesForTest(f.h, time.Now())
 	assert.Equal(t, ir.Queued, f.status(t, "run-late").Status)
 
-	ExpireHeldDispatchesForTest(f.h, time.Now().Add(time.Second))
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-late")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, "no worker matched the selector {type: cpu} within 50ms", runStatus.Error)
+	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s", runStatus.Error)
 	assert.NotEmpty(t, runStatus.FinishedAt)
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
 }
 
+// The lease grace a starting coordinator gives running workers does not
+// postpone a held dispatch's own deadline.
+func TestDispatchHoldDeadlineEnforcedDuringLeaseGrace(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 50*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		f.h.WaitZombieDetector()
+	}()
+
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-grace")})
+	require.NoError(t, err)
+	attempt := f.runs.attempts["run-grace"]
+	require.NotNil(t, attempt)
+
+	f.h.StartZombieDetector(ctx, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		runStatus, err := attempt.ReadStatus(ctx)
+		return err == nil && runStatus.Status == ir.Failed
+	}, coordinatorTestTimeout(5*time.Second), 20*time.Millisecond)
+}
+
 // A held task that a worker claims before the deadline is not touched by the
 // reaper afterwards.
 func TestDispatchHoldClaimedInTimeIsLeftAlone(t *testing.T) {
-	f := newHoldFixture(t, 50*time.Millisecond)
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
 	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-taken")})
@@ -194,7 +250,7 @@ func TestDispatchHoldClaimedInTimeIsLeftAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, polled.Task)
 
-	ExpireHeldDispatchesForTest(f.h, time.Now().Add(time.Second))
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	assert.Equal(t, ir.Queued, f.status(t, "run-taken").Status, "a claimed task is the worker's to report")
 }
 
@@ -202,7 +258,9 @@ func TestDispatchHoldClaimedInTimeIsLeftAlone(t *testing.T) {
 // pass fails the run once the store answers again; dropping the task would
 // leave the run queued with nothing behind it.
 func TestDispatchHoldKeepsTaskWhenRunUnreadable(t *testing.T) {
-	f := newHoldFixture(t, 50*time.Millisecond)
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
 	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-unread")})
@@ -211,22 +269,24 @@ func TestDispatchHoldKeepsTaskWhenRunUnreadable(t *testing.T) {
 	f.runs.mu.Lock()
 	f.runs.findAttemptErr = errors.New("storage unavailable")
 	f.runs.mu.Unlock()
-	ExpireHeldDispatchesForTest(f.h, time.Now().Add(time.Second))
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	assert.Equal(t, ir.Queued, f.status(t, "run-unread").Status)
 
 	f.runs.mu.Lock()
 	f.runs.findAttemptErr = nil
 	f.runs.mu.Unlock()
-	ExpireHeldDispatchesForTest(f.h, time.Now().Add(time.Second))
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-unread")
 	assert.Equal(t, ir.Failed, runStatus.Status)
-	assert.Equal(t, "no worker matched the selector {type: cpu} within 50ms", runStatus.Error)
+	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s", runStatus.Error)
 }
 
 // A held task whose run no longer exists is dropped, so the reaper does not
 // report it on every pass.
 func TestDispatchHoldDropsTaskOfMissingRun(t *testing.T) {
-	f := newHoldFixture(t, 50*time.Millisecond)
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
 	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-gone")})
@@ -235,9 +295,9 @@ func TestDispatchHoldDropsTaskOfMissingRun(t *testing.T) {
 	f.runs.mu.Lock()
 	delete(f.runs.attempts, "run-gone")
 	f.runs.mu.Unlock()
-	ExpireHeldDispatchesForTest(f.h, time.Now().Add(time.Second))
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 
-	expired, err := f.dispatches.ListExpiredHeld(ctx, time.Now().Add(time.Second))
+	expired, err := f.dispatches.ListExpiredHeld(ctx, time.Now().Add(2*holdWait))
 	require.NoError(t, err)
 	assert.Empty(t, expired, "the task of a missing run is dropped")
 }
@@ -245,6 +305,8 @@ func TestDispatchHoldDropsTaskOfMissingRun(t *testing.T) {
 // The scheduler re-dispatching a queued run keeps today's refusal: the queue
 // already holds that run and reads the refusal to keep it queued.
 func TestDispatchQueueRedispatchStillRefused(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	ctx := t.Context()
 
@@ -268,6 +330,8 @@ func TestDispatchQueueRedispatchStillRefused(t *testing.T) {
 }
 
 func TestDispatchHoldDisabledRefuses(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, 0)
 
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: cpuTask("run-refused")})
@@ -278,8 +342,142 @@ func TestDispatchHoldDisabledRefuses(t *testing.T) {
 	assert.Nil(t, f.runs.attempts["run-refused"], "nothing is created when refused")
 }
 
+// A DAG that declares connections goes only to a worker that runs each of
+// its connection consumers. A matching worker that runs fewer neither takes
+// it nor counts as one that could, so the run waits for an upgraded worker.
+// A worker that reports only that it asks for tokens runs none on the peer
+// token, since it sends no claim token.
+func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	gpu := map[string]string{"type": "gpu"}
+	connectionTask := func() *coordinatorv1.Task {
+		task := cpuTask("run-connection")
+		task.WorkerSelector = gpu
+		task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n" +
+			"  - name: get\n    action: http.request\n    with: {connection: work, method: GET, url: \"https://api.example.com/v1\"}\n"
+		return task
+	}
+
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: connectionTask()})
+	require.NoError(t, err)
+	held := f.status(t, "run-connection")
+	assert.Equal(t, ir.Queued, held.Status)
+	workerReady, ok := conditionOf(held.Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoConnectionWorkerReadyMessage, workerReady.Message)
+	f.pollNone(t, "worker-gpu", gpu)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{WorkerId: "worker-old", PollerId: "p-old", Labels: gpu, ConnectionTokens: true})
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-mcp", PollerId: "p-mcp", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret},
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: gpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-connection", polled.Task.DagRunId)
+
+	refused := newHoldFixture(t, 0)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: connectionTask()})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.ErrorContains(t, err, "the DAG declares connections, which no matching worker supports; upgrade the matching workers")
+
+	bound := connectionTask()
+	bound.WorkerSelector = nil
+	bound.TargetWorkerId, bound.BoundNode = "worker-gpu", "worker-gpu"
+	_, err = f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.ErrorContains(t, err, `worker node "worker-gpu": no workers match the required selector: the DAG declares connections`)
+}
+
+// A heartbeat record that a coordinator predating connection consumers
+// wrote for a worker with a certificate counts as a worker that runs
+// mcp.call, so a run that needs only mcp.call is not refused.
+func TestDispatchCountsLegacyCertificateWorkerRecord(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	gpu := map[string]string{"type": "gpu"}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-cert", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
+		ConnectionTokens: true, CertificateID: "cert-a",
+	}))
+	task := cpuTask("run-legacy")
+	task.WorkerSelector = gpu
+	task.Definition = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// The declaration load runs no eval: this one fails when it runs, which
+// would fail the load and hide the connection.
+func TestTaskConnectionConsumersRunsNoEval(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{
+		Target:     "mail",
+		Definition: "params:\n  - name: v\n    type: string\n    eval: \"`exit 3`\"\nsteps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n",
+	}
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
+}
+
+// The declaration load reads no skill, so a DAG whose steps use skills still
+// declares its connections.
+func TestTaskConnectionConsumersReadsNoSkill(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{
+		Target:     "mail",
+		Definition: "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n  - name: ask\n    action: chat.completion\n    with: {provider: local, model: m, prompt: hi, skills: [tone]}\n",
+	}
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
+}
+
+// A held run whose wait passes says that the matching workers must support
+// the DAG's connections.
+func TestHeldDispatchFailureNamesConnections(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
+	assert.Equal(t,
+		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		heldDispatchFailure(task, time.Minute))
+}
+
+// A run bound to a worker node fails at once while its worker is offline,
+// even when dispatches are held for workers (RFC 013 §Matching).
+func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, time.Hour)
+	task := cpuTask("run-bound")
+	task.WorkerSelector = nil
+	task.TargetWorkerId, task.BoundNode = "tokyo-gw", "tokyo-gw"
+
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.Error(t, err)
+	st, ok := status.FromError(err)
+	require.True(t, ok)
+	assert.Equal(t, codes.FailedPrecondition, st.Code())
+	assert.Equal(t, `worker node "tokyo-gw" is offline`, st.Message())
+	assert.Nil(t, f.runs.attempts["run-bound"], "nothing is created when refused")
+
+	f.heartbeat(t, "tokyo-gw", nil)
+	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err, "accepted once the worker is online")
+}
+
 // Cancelling a held run aborts it and drops the task.
 func TestRequestCancelAbortsHeldDispatch(t *testing.T) {
+	t.Parallel()
+
 	f := newHoldFixture(t, time.Hour)
 	ctx := t.Context()
 
@@ -296,4 +494,340 @@ func TestRequestCancelAbortsHeldDispatch(t *testing.T) {
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
+}
+
+// A task waiting for busy workers stays claimable however long it waits, so
+// its run starts once a worker frees up.
+func TestDropOrphanedDispatchesKeepsWaitingRun(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	ctx := t.Context()
+
+	task := cpuTask("run-waiting")
+	task.WorkerSelector = map[string]string{"type": "gpu"}
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	DropOrphanedDispatchesForTest(f.h, time.Now().Add(time.Hour))
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-gpu", PollerId: "p1", Labels: map[string]string{"type": "gpu"},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-waiting", polled.Task.DagRunId)
+}
+
+// A long-pending task is dropped once its run no longer awaits it, such as a
+// run dequeued or deleted before any worker claimed it, so it neither starts
+// later nor holds a queue slot. A run that cannot be read keeps its task for
+// the next pass.
+func TestDropOrphanedDispatchesChecksRun(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		moveOn  func(t *testing.T, f *holdFixture, runID string)
+		dropped bool
+	}{
+		{
+			name: "aborted",
+			moveOn: func(t *testing.T, f *holdFixture, runID string) {
+				attempt := f.runs.attempts[runID]
+				runStatus := f.status(t, runID)
+				runStatus.Status = ir.Aborted
+				require.NoError(t, attempt.Write(t.Context(), *runStatus))
+			},
+			dropped: true,
+		},
+		{
+			name: "missing",
+			moveOn: func(_ *testing.T, f *holdFixture, runID string) {
+				f.runs.mu.Lock()
+				delete(f.runs.attempts, runID)
+				f.runs.mu.Unlock()
+			},
+			dropped: true,
+		},
+		{
+			name: "unreadable",
+			moveOn: func(_ *testing.T, f *holdFixture, _ string) {
+				f.runs.mu.Lock()
+				f.runs.findAttemptErr = errors.New("storage unavailable")
+				f.runs.mu.Unlock()
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHoldFixture(t, 0)
+			ctx := t.Context()
+
+			task := cpuTask("run-" + tt.name)
+			task.WorkerSelector = map[string]string{"type": "gpu"}
+			_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+			require.NoError(t, err)
+			tt.moveOn(t, f, task.DagRunId)
+
+			DropOrphanedDispatchesForTest(f.h, time.Now().Add(time.Hour))
+
+			stale, err := f.dispatches.ListStalePending(ctx, time.Now().Add(time.Hour))
+			require.NoError(t, err)
+			if tt.dropped {
+				assert.Empty(t, stale)
+				return
+			}
+			require.Len(t, stale, 1)
+		})
+	}
+}
+
+// boundTask returns a task bound to the worker node tokyo-gw.
+func boundTask(runID string) *coordinatorv1.Task {
+	task := cpuTask(runID)
+	task.WorkerSelector = nil
+	task.TargetWorkerId, task.BoundNode = "tokyo-gw", "tokyo-gw"
+	return task
+}
+
+// dispatchBound admits a run bound to tokyo-gw while its worker is online, as
+// a run admitted before the worker went away.
+func (f *holdFixture) dispatchBound(t *testing.T, runID string) {
+	t.Helper()
+	f.heartbeat(t, "tokyo-gw", nil)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: boundTask(runID)})
+	require.NoError(t, err)
+	assert.Equal(t, ir.NotStarted, f.status(t, runID).Status)
+}
+
+// A bound run whose worker stopped heartbeating fails with the reason, and
+// the task is gone, so a worker that returns later does not start it.
+func TestBoundDispatchFailsWhenWorkerOffline(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-bound")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw" is offline and did not take the run within 1m0s`, runStatus.Error)
+	assert.NotEmpty(t, runStatus.FinishedAt)
+
+	f.heartbeat(t, "tokyo-gw", nil)
+	f.pollNone(t, "tokyo-gw", nil)
+}
+
+// The run of a worker whose certificate was removed says so. A removal of a
+// certificate the worker replaced by joining again does not count.
+func TestBoundDispatchFailsWhenWorkerRemoved(t *testing.T) {
+	t.Parallel()
+
+	type cert struct {
+		id      string
+		age     time.Duration
+		revoked bool
+	}
+	tests := []struct {
+		name  string
+		certs []cert
+		want  string
+	}{
+		{
+			name:  "Removed",
+			certs: []cert{{id: "cert-1", age: time.Hour, revoked: true}},
+			want:  `worker node "tokyo-gw" was removed before it took the run`,
+		},
+		{
+			name:  "JoinedAgain",
+			certs: []cert{{id: "cert-1", age: 2 * time.Hour, revoked: true}, {id: "cert-2", age: time.Hour}},
+			want:  `worker node "tokyo-gw" is offline and did not take the run within 1m0s`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newHoldFixture(t, holdWait)
+			certs, err := store.NewWorkerCertificateStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerCertificates))
+			require.NoError(t, err)
+			f.h.workerCertificates = certs
+			for _, c := range tt.certs {
+				require.NoError(t, certs.Create(t.Context(), persis.WorkerCertificate{
+					ID: c.id, KeyFingerprint: make([]byte, 32), State: persis.WorkerCertificateActive,
+					WorkerID: "tokyo-gw", CreatedAt: time.Now().Add(-c.age),
+				}))
+				if c.revoked {
+					revoked, err := certs.SetState(t.Context(), c.id, persis.WorkerCertificateRevoked)
+					require.NoError(t, err)
+					f.h.removals.apply(removalOf(revoked))
+				}
+			}
+			f.dispatchBound(t, "run-removed")
+			require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+				WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+			}))
+
+			f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+			runStatus := f.status(t, "run-removed")
+			assert.Equal(t, ir.Failed, runStatus.Status)
+			assert.Equal(t, tt.want, runStatus.Error)
+		})
+	}
+}
+
+// A worker that heartbeated within the grace is not gone, so a replacement
+// under the same node ID still takes the run.
+func TestBoundDispatchWaitsForReplacementWithinGrace(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-replaced")
+	// The worker's last heartbeat is 45s before the pass, inside the 1m grace.
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(45 * time.Second).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(90*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-replaced").Status)
+
+	polled, err := f.h.Poll(t.Context(), &coordinatorv1.PollRequest{WorkerId: "tokyo-gw", PollerId: "p1"})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-replaced", polled.Task.DagRunId)
+}
+
+// A run of another project bound to a worker that restarts without
+// projects fails, rather than waiting for a claim the worker never makes.
+func TestBoundDispatchFailsWhenWorkerLosesProjects(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	weather := dispatch.ProjectScope{ID: "weather-id"}
+	f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), Projects: true,
+	}))
+	task := boundTask("run-bound")
+	task.Project = convert.ProjectScopeToProto(weather)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	now := time.Now().Add(2 * holdWait)
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Contains(t, runStatus.Error, "without projects")
+}
+
+// A run is not failed before its task has waited the grace, however long ago
+// its worker was last seen.
+func TestBoundDispatchGraceCountsFromEnqueue(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-new")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	// Past the start guard, so only the enqueue cutoff keeps the run.
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(10*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-new").Status)
+}
+
+// The stale heartbeat pass drops a heartbeat record well before the grace
+// ends, and the worker node record then dates the worker's last heartbeat,
+// so the run waits out the grace from then.
+func TestBoundDispatchGraceCountsFromNodeLastSeen(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	nodes, err := store.NewWorkerNodeStore(persistestutil.NewMemoryBackend().Collection(persis.CollectionWorkerNodes), f.heartbeats)
+	require.NoError(t, err)
+	f.h.workerNodes = newWorkerNodeRecorder(nodes)
+	enqueued := time.Now()
+	f.dispatchBound(t, "run-dropped")
+
+	// As the stale pass leaves a worker last seen 30s after the dispatch.
+	lastSeen := enqueued.Add(30 * time.Second)
+	require.NoError(t, nodes.Record(t.Context(), inventory.WorkerNode{Name: "tokyo-gw", LastSeenAt: lastSeen}))
+	_, err = f.heartbeats.DeleteStale(t.Context(), lastSeen)
+	require.NoError(t, err)
+	_, err = f.heartbeats.Get(t.Context(), "tokyo-gw")
+	require.ErrorIs(t, err, dispatch.ErrWorkerHeartbeatNotFound)
+
+	// The task has waited the grace, but the worker has been silent 50s.
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(80*time.Second))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-dropped").Status)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), enqueued.Add(100*time.Second))
+	runStatus := f.status(t, "run-dropped")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw" is offline and did not take the run within 1m0s`, runStatus.Error)
+}
+
+// A coordinator that just started has not heard its workers, so it fails no
+// bound run before the grace has passed.
+func TestBoundDispatchWaitsOutCoordinatorStart(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-restart")
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	f.h.startedAt = time.Now().Add(90 * time.Second)
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-restart").Status)
+}
+
+// A task a worker claimed in time is the worker's, not the pass's.
+func TestBoundDispatchClaimedInTimeIsLeftAlone(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-claimed")
+	polled, err := f.h.Poll(t.Context(), &coordinatorv1.PollRequest{WorkerId: "tokyo-gw", PollerId: "p1"})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-claimed").Status)
+}
+
+// A task expired before a restart is failed by the held-dispatch pass, so
+// the run does not stay queued when the coordinator stopped between the two.
+func TestBoundDispatchExpiredTaskFailedByHeldPass(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.dispatchBound(t, "run-crash")
+	now := time.Now().Add(2 * holdWait)
+	tasks, err := f.dispatches.ListBoundPending(t.Context(), now)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	expired, err := f.dispatches.ExpirePending(t.Context(), tasks[0].AttemptKey, "worker node is gone", now, now)
+	require.NoError(t, err)
+	require.True(t, expired)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-crash").Status)
+
+	ExpireHeldDispatchesForTest(f.h, now)
+	runStatus := f.status(t, "run-crash")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, "worker node is gone", runStatus.Error)
 }

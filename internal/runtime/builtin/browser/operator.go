@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
 	"github.com/dagucloud/dagu/v2/internal/cmn/hostpattern"
+	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 )
 
@@ -29,6 +32,9 @@ type operator struct {
 	bridge         *modelBridge
 	variables      map[string]string
 	allowedDomains []string
+	// secret reports whether the value of a variable holds a secret, which
+	// messages leave out; nil counts every value as one.
+	secret func(name string) bool
 	// recorder replays and records acts; nil when acts do neither.
 	recorder actRecorder
 	// choice returns how much AI decides for an act or an upload with the
@@ -55,14 +61,31 @@ type operator struct {
 	// presented maps the hosts the proxy presented a certificate to, to the
 	// certificate's label.
 	presented map[string]string
+	// committed returns the recorded actions of an approved commit act at
+	// key, which the act replays and asks no model about; nil when no act
+	// is one.
+	committed func(key string) ([]recordedAction, bool)
 }
 
-// actRecorder keeps the actions acts and uploads performed, keyed by
-// replayKey and uploadReplayKey.
+// holdsSecret reports whether value contains a value of secrets, however
+// short: a value shown whole shows each secret in it.
+func holdsSecret(value string, secrets ...map[string]string) bool {
+	for _, values := range secrets {
+		for _, secret := range values {
+			if secret != "" && strings.Contains(value, secret) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// actRecorder keeps what acts and uploads did, keyed by replayKey and
+// uploadReplayKey.
 type actRecorder interface {
-	// lookup returns the actions recorded under key, if any.
-	lookup(key string) ([]recordedAction, bool)
-	stage(key string, actions []recordedAction)
+	// lookup returns what was recorded under key, if anything.
+	lookup(key string) (recording, bool)
+	stage(key string, rec recording)
 	drop(key string)
 }
 
@@ -93,6 +116,9 @@ type opResult struct {
 	// Values are the values an extract read, limited to the properties its
 	// schema lists.
 	Values map[string]any
+	// FoundNothing is set when an extract found nothing the schema asks
+	// for: every value it read was null or empty.
+	FoundNothing bool
 }
 
 func (o *operator) runOperation(ctx context.Context, index int, op operation) (opResult, error) {
@@ -170,15 +196,23 @@ func (o *operator) checkNavigation(ctx context.Context, index int, target string
 	return certificateFailure(page, failures, o.presented, o.certificateProxy)
 }
 
-// pageRefusal returns the refusal the page shows, if it shows one. A page a
-// client certificate kept from opening is the certificate's to explain, and
-// a page that cannot be read shows none.
-func (o *operator) pageRefusal(ctx context.Context) (refusal, bool) {
+// pageRefusal returns the refusal the page shows, or nil for a page that
+// shows none. A page a client certificate kept from opening is the
+// certificate's to explain. The error reports a page that cannot be read,
+// which tells nothing either way.
+func (o *operator) pageRefusal(ctx context.Context) (*refusal, error) {
 	page, err := o.eng.PageOutcome(ctx)
-	if err != nil || certificateFailure(page, nil, o.presented, o.certificateProxy) != nil {
-		return refusal{}, false
+	if err != nil {
+		return nil, err
 	}
-	return refusalOf(page)
+	if certificateFailure(page, nil, o.presented, o.certificateProxy) != nil {
+		return nil, nil
+	}
+	refused, ok := refusalOf(page)
+	if !ok {
+		return nil, nil
+	}
+	return &refused, nil
 }
 
 // explainWait adds to err the connections the certificate proxy still waits
@@ -262,16 +296,39 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 	// lost the page took effect. It stays empty when the page cannot be read.
 	document, _ := o.eng.DocumentID(ctx)
 	choice, recorded := o.decide(spec.AI, spec.Cache)
-	key, pageURL := "", ""
+	key, literal, pageURL := "", "", ""
 	if recorded {
 		var err error
 		if pageURL, err = o.eng.CurrentURL(ctx); err != nil {
 			return opResult{}, err
 		}
-		key = replayKey(index, spec.Instruction, pageURL)
+		key, literal = replayKey(index, spec.Instruction, pageURL), literalKey(index, spec.Instruction, pageURL)
 	}
 	status := agentstep.StatusCompleted
-	actions, ok := o.recording(choice, key)
+	rec, at, ok := o.recordingAt(choice, key, literal)
+	actions := rec.Actions
+	// An approved commit act does only what was approved: the actions it
+	// recorded, never what a model picks.
+	isCommit := false
+	if o.committed != nil {
+		var committed []recordedAction
+		if committed, isCommit = o.committed(literal); isCommit {
+			choice, actions, ok = aiNever, committed, true
+		}
+	}
+	// A recording made where the page already showed a value the act names
+	// is not replayed with another value; it is kept for the runs it fits,
+	// and what the model does here replaces it.
+	if ok && !isCommit {
+		if name := unfit(spec.Instruction, rec, o.variables); name != "" {
+			reason := fmt.Sprintf("its recording does nothing with %%%s%%, so it fits only the value %%%s%% had when it was recorded", name, name)
+			if choice == aiNever {
+				return opResult{}, replayMiss{kind: opAct, reason: reason}
+			}
+			o.warn(index, "not replayed: "+reason)
+			actions, ok = nil, false
+		}
+	}
 	if !ok && choice == aiNever {
 		return opResult{}, replayMiss{kind: opAct, reason: noRecording}
 	}
@@ -298,7 +355,7 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 		status = agentstep.StatusHealed
 		// The recording is dropped unless the act that heals it records what
 		// it did.
-		o.recorder.drop(key)
+		o.recorder.drop(at)
 		// A recorded action before the miss may have loaded a new document.
 		document, _ = o.eng.DocumentID(ctx)
 	}
@@ -315,11 +372,12 @@ func (o *operator) act(ctx context.Context, index int, spec actSpec, timeout tim
 		return opResult{}, fmt.Errorf("act did not complete: %s", outcome.Message)
 	}
 	if recorded && len(outcome.Actions) > 0 {
-		o.recorder.stage(key, outcome.Actions)
+		o.keep(key, literal, pageURL, recordAct(spec.Instruction, outcome.Actions, o.variables))
 	}
 	detail := describeActions(outcome.Actions)
 	if len(outcome.Actions) == 0 {
-		// An act counted done because it loaded a new document says so.
+		// An act counted done without its actions, because it loaded a new
+		// document or closed its window, says so.
 		detail = outcome.Message
 	}
 	return opResult{
@@ -347,22 +405,53 @@ func (o *operator) decide(ai string, cache *bool) (choice string, recorded bool)
 	}
 }
 
-// recording returns the actions recorded under key when the choice replays
-// them. Under every_run nothing is looked up, so nothing counts as replayed.
-func (o *operator) recording(choice, key string) ([]recordedAction, bool) {
+// recording returns what was recorded under key when the choice replays
+// it. Under every_run nothing is looked up, so nothing counts as replayed.
+func (o *operator) recording(choice, key string) (recording, bool) {
 	if choice == aiEveryRun {
-		return nil, false
+		return recording{}, false
 	}
 	return o.lookup(key)
 }
 
-// lookup returns the actions recorded under key, if there are any.
-func (o *operator) lookup(key string) ([]recordedAction, bool) {
-	if key == "" {
-		return nil, false
+// recordingAt returns what was recorded for an operation and the key it
+// is kept under. A recording under the literal key, made on this record
+// before replay keys ignored record IDs or kept to it by keepKey, comes
+// before the one under the replay key that every record shares.
+func (o *operator) recordingAt(choice, key, literal string) (recording, string, bool) {
+	if literal != key {
+		if rec, ok := o.recording(choice, literal); ok {
+			return rec, literal, true
+		}
 	}
-	actions, ok := o.recorder.lookup(key)
-	return actions, ok && len(actions) > 0
+	rec, ok := o.recording(choice, key)
+	return rec, key, ok
+}
+
+// keep stages rec, what the model did for an operation on pageURL, under
+// the key keepKey picks. It replaces the record's own recording wherever
+// rec goes, whether or not the run read it, since that recording would
+// otherwise replay before rec. A shared recording that rec does not replace
+// stays for the records it fits; one a replay contradicted is already
+// dropped.
+func (o *operator) keep(key, literal, pageURL string, rec recording) {
+	to := keepKey(key, literal, pageURL, rec.Actions)
+	// The cache removes only a recording the run looked up.
+	if to != literal {
+		if _, ok := o.recorder.lookup(literal); ok {
+			o.recorder.drop(literal)
+		}
+	}
+	o.recorder.stage(to, rec)
+}
+
+// lookup returns what was recorded under key, if it holds any action.
+func (o *operator) lookup(key string) (recording, bool) {
+	if key == "" {
+		return recording{}, false
+	}
+	rec, ok := o.recorder.lookup(key)
+	return rec, ok && len(rec.Actions) > 0
 }
 
 // replay performs recorded actions in order and returns how many
@@ -395,7 +484,7 @@ func (o *operator) replay(ctx context.Context, actions []recordedAction, documen
 // that check could submit a form twice.
 func (o *operator) performAct(ctx context.Context, index int, instruction, document string, timeout time.Duration) (actOutcome, error) {
 	for retried := false; ; retried = true {
-		outcome, err := o.eng.Act(ctx, instruction, o.variables, timeout)
+		outcome, err := o.eng.Act(ctx, instruction, o.variables, o.secret, timeout)
 		if !errors.Is(err, errPageSessionLost) {
 			return outcome, err
 		}
@@ -440,11 +529,26 @@ func (o *operator) extract(ctx context.Context, index int, spec extractSpec, tim
 	}
 	data, err := o.eng.Extract(ctx, spec.Instruction, schema, timeout)
 	if err != nil {
-		return opResult{}, err
+		return opResult{}, o.onPage(ctx, err)
 	}
 	var values map[string]any
 	if err := json.Unmarshal(data, &values); err != nil {
 		return opResult{}, fmt.Errorf("extract returned a non-object value: %w", err)
+	}
+	if values == nil {
+		return opResult{}, errors.New("extract returned a non-object value: null")
+	}
+	// The detail shows the answer as the model wrote it, blank rows included.
+	detail := string(data)
+	// Later pages are compared with this one, so it is tidied as they are.
+	tidy(values)
+	if spec.Pages != nil {
+		pages, err := o.readPages(ctx, index, spec, schema, values, timeout)
+		if err != nil {
+			return opResult{}, o.onPage(ctx, err)
+		}
+		settled, _ := jsonutil.MarshalUnescaped(values)
+		detail = fmt.Sprintf("%d pages: %s", pages, settled)
 	}
 	// Only the fields a schema lists are published, matching the output
 	// names known when the DAG loads.
@@ -456,13 +560,199 @@ func (o *operator) extract(ctx context.Context, index int, spec extractSpec, tim
 		}
 		published[name] = value
 	}
+	found := !blank(published)
+	if !found {
+		detail = "found nothing: " + detail
+		where := ""
+		if pageURL, err := o.eng.CurrentURL(ctx); err == nil {
+			where = " on " + pageURL
+		}
+		o.warn(index, fmt.Sprintf("extract found nothing%s: every value the model read was null or empty", where))
+	}
 	return opResult{
 		Report: agentstep.Report{
 			Index: index, Kind: opExtract, Subject: spec.Instruction, Status: agentstep.StatusCompleted, Via: agentstep.ViaModel,
-			Detail: string(data), Tokens: o.bridge.totals().sub(before).total(), Duration: time.Since(began),
+			Detail: detail, Tokens: o.bridge.totals().sub(before).total(), Duration: time.Since(began),
 		},
-		Values: published,
+		Values:       published,
+		FoundNothing: !found,
 	}, nil
+}
+
+// onPage adds the page an extract read to err when err tells how the
+// model's answer did not fit the schema.
+func (o *operator) onPage(ctx context.Context, err error) error {
+	if _, ok := errors.AsType[answerMismatch](err); !ok {
+		return err
+	}
+	pageURL, urlErr := o.eng.CurrentURL(ctx)
+	if urlErr != nil {
+		return err
+	}
+	return fmt.Errorf("%w, on %s", err, pageURL)
+}
+
+// readPages reads the pages of a list after the first, which values holds,
+// turning each with pages.next and adding the items it gives to the array
+// properties of values; the others keep the first page's values. It
+// returns the pages read. The list ends when nothing is left to click,
+// when the page does not change, or when a page gives the items the page
+// before gave, and at pages.max.
+func (o *operator) readPages(ctx context.Context, index int, spec extractSpec, schema json.RawMessage, values map[string]any, timeout time.Duration) (int, error) {
+	arrays := arrayProperties(spec.Schema)
+	last := pageItems(values, arrays)
+	// made is what the model clicked to turn a page in this run, which
+	// turns the pages after it.
+	var made []recordedAction
+	read := 1
+	for ; read < spec.Pages.limit(); read++ {
+		before, err := o.eng.PageText(ctx)
+		if err != nil {
+			return read, err
+		}
+		turned, err := o.turnPage(ctx, index, spec.Pages.Next, read > 1, &made, timeout)
+		if err != nil {
+			return read, fmt.Errorf("pages.next: %w", err)
+		}
+		if !turned {
+			return read, nil
+		}
+		changed, err := o.awaitPageChange(ctx, before, spec.Pages.window())
+		if err != nil || !changed {
+			return read, err
+		}
+		// A page the site refused holds none of the list, which an extract
+		// would read as a page without items.
+		if refused, err := o.pageRefusal(ctx); err == nil && refused != nil {
+			return read, refusedPage{*refused}
+		}
+		data, err := o.eng.Extract(ctx, spec.Instruction, schema, timeout)
+		if err != nil {
+			return read, err
+		}
+		var page map[string]any
+		if err := json.Unmarshal(data, &page); err != nil {
+			return read, fmt.Errorf("extract returned a non-object value: %w", err)
+		}
+		// Tidied as the first page was, so the pages compare alike.
+		tidy(page)
+		items := pageItems(page, arrays)
+		if reflect.DeepEqual(items, last) {
+			return read, nil
+		}
+		for _, name := range arrays {
+			values[name] = append(asList(values[name]), items[name]...)
+		}
+		last = items
+	}
+	o.warn(index, fmt.Sprintf("extract read pages.max, %d pages, and read no page after it", read))
+	return read, nil
+}
+
+// turnPage performs pages.next and reports whether it clicked anything. It
+// replays what made holds, what turned a page earlier in this run, or else
+// a recording of it that fits the variables; once a page has turned in
+// this run, an element that is gone means the list ended. Before that, the
+// model looks for the element, as an act heals, and the recording is
+// replaced only when it finds one, so a list that has one page today keeps
+// the recording for the days it has more. The model finding nothing ends
+// the list too.
+func (o *operator) turnPage(ctx context.Context, index int, next string, turned bool, made *[]recordedAction, timeout time.Duration) (bool, error) {
+	document, _ := o.eng.DocumentID(ctx)
+	choice, recorded := o.decide("", nil)
+	key, literal, pageURL := "", "", ""
+	if recorded {
+		var err error
+		if pageURL, err = o.eng.CurrentURL(ctx); err != nil {
+			return false, err
+		}
+		key, literal = replayKey(index, next, pageURL), literalKey(index, next, pageURL)
+	}
+	actions := *made
+	if len(actions) == 0 {
+		if rec, _, ok := o.recordingAt(choice, key, literal); ok && unfit(next, rec, o.variables) == "" {
+			actions = rec.Actions
+		}
+	}
+	if len(actions) > 0 {
+		replayed, err := o.replay(ctx, actions, document, timeout)
+		if err == nil && replayed == len(actions) {
+			*made = actions
+		}
+		if err != nil || replayed > 0 {
+			return replayed > 0, err
+		}
+		if turned {
+			return false, nil
+		}
+		document, _ = o.eng.DocumentID(ctx)
+	}
+	outcome, err := o.performAct(ctx, index, next, document, timeout)
+	if err != nil {
+		return false, err
+	}
+	if !outcome.Success {
+		if strings.Contains(outcome.Message, noActionFoundMessage) {
+			return false, nil
+		}
+		return false, fmt.Errorf("act did not complete: %s", outcome.Message)
+	}
+	if recorded && len(outcome.Actions) > 0 {
+		o.keep(key, literal, pageURL, recordAct(next, outcome.Actions, o.variables))
+	}
+	if choice != aiEveryRun {
+		*made = outcome.Actions
+	}
+	return true, nil
+}
+
+// awaitPageChange reports whether the page's text changes from before
+// within window, and waits, up to the same window, for a changed page to
+// stop changing, so it is read once it loaded. A page between documents is
+// read again.
+func (o *operator) awaitPageChange(ctx context.Context, before string, window time.Duration) (bool, error) {
+	deadline := time.Now().Add(window)
+	changed, last := false, before
+	for {
+		text, err := o.eng.PageText(ctx)
+		switch {
+		case errors.Is(err, errPageContextLost):
+		case err != nil:
+			return false, err
+		case changed && text == last:
+			return true, nil
+		case text != before:
+			changed, last = true, text
+		}
+		if !time.Now().Before(deadline) {
+			return changed, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(conditionPollInterval):
+		}
+	}
+}
+
+// pageItems returns the items a page gave for each array property.
+func pageItems(values map[string]any, arrays []string) map[string][]any {
+	items := make(map[string][]any, len(arrays))
+	for _, name := range arrays {
+		items[name] = asList(values[name])
+	}
+	return items
+}
+
+func asList(value any) []any {
+	switch v := value.(type) {
+	case nil:
+		return nil
+	case []any:
+		return v
+	default:
+		return []any{v}
+	}
 }
 
 // expect fails unless the condition holds. A fixed check keeps reading the
@@ -485,12 +775,15 @@ func (o *operator) expect(ctx context.Context, index int, c condition, timeout t
 
 // await evaluates a condition. The model judges a statement once; a fixed
 // check is read repeatedly until it holds or window passes. A zero window
-// reads the page once.
+// reads the page once. A read that lost its script context found the page
+// between documents, which is not readable yet, so it fails the check only
+// once window passes.
 func (o *operator) await(ctx context.Context, c condition, window, timeout time.Duration) (bool, string, error) {
 	deadline := time.Now().Add(window)
 	for {
 		holds, reason, err := o.evaluate(ctx, c, timeout)
-		if err != nil || holds || c.judged() || !time.Now().Before(deadline) {
+		unreadable := errors.Is(err, errPageContextLost)
+		if (err != nil && !unreadable) || holds || c.judged() || !time.Now().Before(deadline) {
 			return holds, reason, err
 		}
 		select {
@@ -511,7 +804,9 @@ func (o *operator) evaluate(ctx context.Context, c condition, timeout time.Durat
 		if err != nil {
 			return false, "", err
 		}
-		if strings.Contains(text, c.Text) {
+		// Both sides are compared as a computer check compares text, so a
+		// check written in ASCII finds a number the page shows in full-width.
+		if strings.Contains(stringutil.NormalizeText(text), stringutil.NormalizeText(c.Text)) {
 			return true, fmt.Sprintf("the page text contains %q", c.Text), nil
 		}
 		return false, fmt.Sprintf("the page text does not contain %q", c.Text), nil
@@ -596,6 +891,6 @@ type stepRecorder struct {
 	cache *replayCache
 }
 
-func (r stepRecorder) lookup(key string) ([]recordedAction, bool) { return r.cache.Lookup(key) }
-func (r stepRecorder) stage(key string, actions []recordedAction) { r.cache.Stage(key, actions) }
-func (r stepRecorder) drop(key string)                            { r.cache.Drop(key) }
+func (r stepRecorder) lookup(key string) (recording, bool) { return r.cache.Lookup(key) }
+func (r stepRecorder) stage(key string, rec recording)     { r.cache.Stage(key, rec) }
+func (r stepRecorder) drop(key string)                     { r.cache.Drop(key) }

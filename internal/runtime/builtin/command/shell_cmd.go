@@ -42,7 +42,7 @@ func resolveCmdPath(shell string) string {
 
 	// Check COMSPEC first to honor user/OS configuration
 	if comspec := os.Getenv("COMSPEC"); comspec != "" {
-		if _, err := os.Stat(comspec); err == nil {
+		if _, err := os.Stat(comspec); err == nil { //nolint:gosec // COMSPEC names the OS command interpreter
 			return comspec
 		}
 	}
@@ -55,7 +55,7 @@ func resolveCmdPath(shell string) string {
 	// Fallback to SystemRoot if Windows is installed on a different drive
 	if systemRoot := os.Getenv("SystemRoot"); systemRoot != "" {
 		systemRootCmd := filepath.Join(systemRoot, `System32\cmd.exe`)
-		if _, err := os.Stat(systemRootCmd); err == nil {
+		if _, err := os.Stat(systemRootCmd); err == nil { //nolint:gosec // SystemRoot names the Windows install directory
 			return systemRootCmd
 		}
 	}

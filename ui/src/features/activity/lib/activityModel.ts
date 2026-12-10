@@ -3,6 +3,7 @@
 
 import {
   type DAGRunActivityQueueBlockedReason,
+  ServiceDAGState,
   Status,
   type components,
 } from '@/api/v1/schema';
@@ -10,6 +11,7 @@ import {
 export type DAGRunActivity = components['schemas']['DAGRunActivity'];
 export type ActivityRun = components['schemas']['DAGRunActivityRun'];
 export type ActivityQueue = components['schemas']['DAGRunActivityQueue'];
+type ServiceDAG = components['schemas']['ServiceDAG'];
 
 /** A time range in Unix seconds. */
 export type TimeRange = { from: number; to: number };
@@ -44,6 +46,7 @@ const MIN_USUAL_SAMPLES = 3;
 
 export type AttentionItem =
   | { kind: 'failing'; name: string; run: ActivityRun }
+  | { kind: 'serviceFailing'; name: string; run: ActivityRun; dag: ServiceDAG }
   | { kind: 'waiting'; name: string; run: ActivityRun }
   | { kind: 'slow'; name: string; run: ActivityRun; usualSeconds: number };
 
@@ -106,15 +109,33 @@ function usualSeconds(runs: ActivityRun[]): Map<string, number> {
   return usual;
 }
 
+/** The latest run of a service DAG, as a run of the activity. */
+function serviceDAGRun(dag: ServiceDAG): ActivityRun | undefined {
+  const run = dag.latestRun;
+  if (!run) return undefined;
+  const startedAt = run.startedAt ? Date.parse(run.startedAt) : NaN;
+  return {
+    name: dag.name,
+    dagRunId: run.dagRunId,
+    status: run.status,
+    startedAt: Number.isNaN(startedAt)
+      ? undefined
+      : Math.floor(startedAt / 1000),
+  };
+}
+
 /**
  * Lists what needs a person: workflows whose latest run did not succeed,
  * runs waiting for input, and runs taking much longer than the loaded runs
- * of their workflow usually take.
+ * of their workflow usually take. The activity leaves out the runs of service
+ * DAGs, so the service DAGs that keep failing or wait for input come from the
+ * service DAG list.
  */
 export function attentionItems(
   activity: DAGRunActivity,
   runs: ActivityRun[],
-  nowSeconds: number
+  nowSeconds: number,
+  serviceDAGs: ServiceDAG[] = []
 ): AttentionItem[] {
   const failing = activity.attention.map<AttentionItem>((run) => ({
     kind: 'failing',
@@ -125,6 +146,19 @@ export function attentionItems(
   const waiting = activity.active
     .filter((run) => run.status === Status.Waiting)
     .map<AttentionItem>((run) => ({ kind: 'waiting', name: run.name, run }));
+  const serviceFailing: AttentionItem[] = [];
+  for (const dag of serviceDAGs) {
+    const run = serviceDAGRun(dag);
+    if (!run) continue;
+    if (dag.state === ServiceDAGState.waiting) {
+      waiting.push({ kind: 'waiting', name: dag.name, run });
+    } else if (
+      dag.state === ServiceDAGState.failing ||
+      dag.consecutiveFailures > 0
+    ) {
+      serviceFailing.push({ kind: 'serviceFailing', name: dag.name, run, dag });
+    }
+  }
 
   const usual = usualSeconds(runs);
   const slow: AttentionItem[] = [];
@@ -142,7 +176,7 @@ export function attentionItems(
     }
   }
 
-  return [...failing, ...waiting, ...slow];
+  return [...failing, ...serviceFailing, ...waiting, ...slow];
 }
 
 /**
@@ -256,6 +290,31 @@ const MIN_FIT_SECONDS = 60 * 60;
 /** Empty time kept before the first run when fitting the range. */
 const FIT_LEAD_SECONDS = 15 * 60;
 
+/**
+ * Adds in-progress runs that began before the window to the loaded runs. The
+ * window lists only runs created inside it, so a long run still going would
+ * otherwise have no lane. Those runs are older than every loaded run, so the
+ * result stays newest first.
+ */
+export function withEarlierActiveRuns(
+  runs: ActivityRun[],
+  active: ActivityRun[],
+  windowFrom: number
+): ActivityRun[] {
+  // A run ID is unique only within its workflow.
+  const key = (run: ActivityRun) => JSON.stringify([run.name, run.dagRunId]);
+  const loaded = new Set(runs.map(key));
+  const earlier = active
+    .filter(
+      (run) =>
+        run.startedAt !== undefined &&
+        run.startedAt < windowFrom &&
+        !loaded.has(key(run))
+    )
+    .sort(newestFirst);
+  return earlier.length === 0 ? runs : [...runs, ...earlier];
+}
+
 /** Start time of the oldest run, or undefined when none has one. */
 export function oldestStart(runs: ActivityRun[]): number | undefined {
   let oldest: number | undefined;
@@ -315,4 +374,30 @@ export function timeTicks(
 /** Position of a time inside a range, as a percentage. */
 export function percentOf(range: TimeRange, seconds: number): number {
   return ((seconds - range.from) / (range.to - range.from)) * 100;
+}
+
+/**
+ * Returns the time a run's bar ends at, in Unix seconds: when it finished, or
+ * the current time while it is still running. Other runs end where they start.
+ */
+export function runEnd(run: ActivityRun, nowSeconds: number): number {
+  const start = run.startedAt ?? 0;
+  // A waiting run keeps the time it paused at as its finish time.
+  if (run.status === Status.Running || run.status === Status.Waiting) {
+    return Math.max(start, nowSeconds);
+  }
+  if (run.finishedAt !== undefined) return Math.max(start, run.finishedAt);
+  return start;
+}
+
+/** Visible part of a run's bar inside the range, as percentages from 0 to 100. */
+export function barSpan(
+  run: ActivityRun,
+  range: TimeRange,
+  nowSeconds: number
+): { left: number; right: number } {
+  return {
+    left: Math.max(0, percentOf(range, run.startedAt ?? range.from)),
+    right: Math.min(100, percentOf(range, runEnd(run, nowSeconds))),
+  };
 }

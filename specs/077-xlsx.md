@@ -41,8 +41,8 @@ set up and that unit tests of `internal/cmn/workbook` cover instead:
 `with.password` on an xlsx step (nothing in Dagu writes a protected workbook;
 opening one is covered by `dagu xlsx` and the workbook read target); the styles,
 hyperlinks, merged regions, and tables that `mode: replace` clears,
-`style: table` formatting, style copying, and column widths (not readable
-through `xlsx.read`; that a replace empties the values is covered); the
+`style: table` formatting, `formats`, style copying, and column widths (not
+readable through `xlsx.read`; that a replace empties the values is covered); the
 temporary file of an
 atomic save and symbolic links; a lock file another process holds,
 `wait_for_unlock` timing, and Windows sharing violations; the line a write
@@ -129,7 +129,9 @@ and standard encryption can be opened; any other mechanism fails with
 - `header` is `true` (default: the first row of the range names the
   columns), `false` (columns are named `A`, `B`, `C`), a row number, or a
   list of row numbers whose cells are joined with a space, so `Amount` merged
-  over `Net` and `Tax` yields `Amount Net` and `Amount Tax`. Header text is
+  over `Net` and `Tax` yields `Amount Net` and `Amount Tax`, and a cell
+  merged down over several header rows contributes its text once, so
+  `Invoice No` merged over both rows yields `Invoice No`. Header text is
   trimmed, line breaks become spaces, an empty header becomes the column
   letter with the warning `Sheet!C1: header is empty; column named C`, and
   a duplicate gets a `_2` suffix with the warning `Sheet: duplicate header
@@ -151,15 +153,36 @@ and standard encryption can be opened; any other mechanism fails with
 | Text, including text-formatted numbers | String, so leading zeros survive. `trim: true` removes surrounding white space, including the full-width space U+3000. |
 | Text under a pinned `number`, `integer`, `date`, `datetime`, or `boolean` | Japanese forms are read as the section below describes: full-width text, yen amounts, kanji numerals, kanji and era dates, times of day, and yes/no marks. The failure message quotes the text as the cell holds it. |
 | Boolean | `true` or `false`. |
-| Formula | Its cached value. `formulas: text` yields `=` and the formula; `formulas: calculate` evaluates it. A formula without a cached value is evaluated with the warning `Sheet!B2: formula had no cached value; evaluated`; one that cannot be evaluated is null with `Sheet!B3: formula NA() could not be evaluated: #N/A`. |
+| Formula | Its cached value. `formulas: text` yields `=` and the formula; `formulas: calculate` evaluates it. A missing or stale cached value is handled as the paragraph below the table says. |
 | Error such as `#N/A` | Null, with the warning `Sheet!B3: error cell #N/A`. |
 | Empty | Null. Trailing rows whose cells are all null are dropped unless `keep_empty_rows: true`. |
+
+A formula without a cached value is evaluated with one warning naming the
+first five such cells, `Sheet!B2, Sheet!B3: formula had no cached value;
+evaluated`, or `Sheet!B2, ..., Sheet!B6 and 7 more cells: ...` past five.
+One that cannot be evaluated is null with `Sheet!B3: formula NA() could not
+be evaluated: #N/A`. Past five such formulas, the rest are counted in one
+warning, `7 more formulas could not be evaluated`. A cached read also evaluates the formulas of the cells it returns,
+the read columns of the rows read, and when a value disagrees with its
+cache the cached value is still read, with one warning naming the first
+five such cells, `Sheet!D2, Sheet!D3, Sheet!D4: cached formula value is
+stale; set formulas: calculate to read current values`, or `Sheet!D2,
+Sheet!D3, Sheet!D4, Sheet!D5, Sheet!D6 and 7 more cells: ...` past five.
+The comparison follows the cell's type: text exactly, leading zeros
+included, a boolean as its stored 1 or 0, and a number as a number, so a
+writer's digits do not matter. A merged region is checked at its origin,
+once. A formula that cannot be evaluated, or evaluates to an error, says
+nothing about its cache, and neither does a number cell whose evaluation
+is empty, as a reference to a blank cell is; a text cell whose formula
+yields text spelled like an error, `="#N/A"`, has a value and is compared.
 
 Each row carries `_row`, its 1-based sheet row number. `types` pins columns
 to `string`, `number`, `integer`, `boolean`, `date`, or `datetime`; a cell
 that cannot convert fails the step naming the cell, or with
 `on_type_error: warn` (also spelled `"null"`, quoted so YAML keeps the
-word) becomes null with a warning.
+word) becomes null with a warning. With `on_type_error: keep` it keeps the
+value it was read as, with the same warning, for a reader that shows a
+person what to fix.
 
 #### Japanese text under a pinned type
 
@@ -329,6 +352,36 @@ remove one. A replace rebuilds the sheet; to fill a formatted sheet or a
 form and keep its look, use `xlsx.write_cells`, `xlsx.update_rows`, or
 `xlsx.append`, which keep each cell's style.
 
+A writer that changes a cell clears the cached values of the formulas that
+can depend on the change and requests full recalculation on open. This
+applies to `xlsx.write_cells`, `xlsx.update_rows`, `xlsx.append`, and
+`xlsx.write` into an existing workbook. It also applies to `xlsx.sheet`,
+where an added, replaced, renamed, or deleted sheet counts as a change to
+every cell of that sheet. A formula depends on a change when one of its
+references covers a changed cell, directly, through a defined name, or
+through a structured reference, which covers the whole table. A formula that
+reads a formula already cleared also depends on the change, on any sheet.
+Some formulas are cleared by any change, because their text does not show
+what they read: those that call `INDIRECT`, `OFFSET`, `CELL`, `INFO`, `SHEET`,
+`SHEETS`, or a user-defined function, those with a 3-D or spill reference,
+and data tables. References to other workbooks never depend on a change.
+Other formulas keep their cached values. The cells an array or data-table
+formula fills lose their caches with it, except a cell the writer sets,
+which keeps the written value. Formula text, shared, array, and data-table
+attributes, styles, and other workbook metadata are retained, and so are
+the existing calculation settings, such as manual mode and iterative
+calculation.
+
+A later `xlsx.read` follows the normal no-cache rule. Supported formulas are
+evaluated, and formulas the calculation library cannot evaluate read as null
+with a warning. A cell filled by a cleared array formula reads as empty until
+a spreadsheet application recalculates the workbook. Formula-valued headers
+are evaluated before readers and writers match columns. If evaluation fails
+or returns an empty header, the usual column-letter fallback applies, with
+evaluation and empty-header warnings. A dry run does not save or clear
+caches. A write that makes no changes keeps caches and calculation settings,
+including when it saves a requested `output` copy.
+
 Values are written by type: numbers as numbers, booleans as booleans,
 `2026-10-01` and `2026-10-01T14:30:00` strings as dates, other strings as
 text. `types` pins a column: `number` and `date` convert strings, `string`
@@ -344,7 +397,11 @@ column's kind is its pinned type, or else the kind most of its values have;
 a whole number is an integer however it arrives, so JSON `17500` shows as
 `17500`, and a column mixing integers and decimals is a decimal column. A
 column mixing dates and date-times is formatted as date-time. `style: none`
-writes bare cells.
+writes bare cells. `formats` on `xlsx.write` and `xlsx.append` names a
+number format per column, such as `{Total: "#,##0", Rate: "0.0%"}`: every
+cell written to that column takes it under either style, in place of the
+format of the column's kind or of the cell above; an appended cell keeps
+the rest of the style it copies.
 
 `xlsx.append`, and `mode: append`, write below the last non-empty row with
 no header, and each new cell copies the style of the cell above it, so a date
@@ -353,7 +410,14 @@ header so the first run creates a table. A cell to append that lies in a
 merged cell, such as an empty notes box below the rows, fails the step with
 `Sheet1!A3: cannot append into merged cell A3:B4; unmerge it to write this
 cell`, since every value written inside it would land in its top-left
-cell.
+cell. With `output`, `xlsx.append` writes the result there and leaves the
+workbook at `path` as it was, by the rules `xlsx.write_cells` follows (see
+Writing cells), with `leave output out to append to the workbook in place`
+ending the message for an output that is the workbook itself; a `path`
+that does not exist starts a new workbook at `output`. An existing `output`
+is replaced, not appended to: `path` is read, the rows are appended in
+memory, and the result overwrites `output`, so an `xlsx.append` with a fixed
+`output` inside a `foreach` keeps only the last iteration's rows.
 
 Fields are placed by name. Object rows, rows from a CSV header, and rows
 given `columns` are matched to the sheet's header row, its first row, by
@@ -372,9 +436,9 @@ row found; use header: false to append rows by position`.
 
 ### Updating rows
 
-`xlsx.update_rows` takes `rows` (objects, each with the `key` column and
-optionally `_row`), `key` (a column name, or `_row` to address rows by
-number alone), and `set`:
+`xlsx.update_rows` takes `rows` (objects, each with the `key` column, or
+the `key_field` field when given, and optionally `_row`), `key` (a column
+name, or `_row` to address rows by number alone), and `set`:
 
 ```yaml
 set:
@@ -385,13 +449,24 @@ set:
 A literal that is text in the canonical form of a number, `100` or `-12.5`,
 is written as a number, since a reference interpolated into `with` arrives
 as text; `{value: "007", type: string}` pins text, and `type` takes any
-column type. Without `set`, every field other than the key and `_row` goes
-to the column of the same name. A field in `set` that no row carries is an
-error:
-`set.Status: field "state" is not in any row`. A column that is not in the
-header row is added at the right, its header cell copying the style of the
-last header cell; a new header cell inside a merged cell fails as it does
-for an append.
+column type. Without `set`, every field other than the key, `key_field`,
+and `_row` goes to the column of the same name. A field in `set` that no
+row carries is an error:
+`set.Status: field "state" is not in any row`. An empty `rows` list, such as
+a scheduled run with nothing pending, succeeds and changes nothing, with or
+without `set`. A column that is not in the header row is added at the right
+when a row is written, its header cell copying the style of the last header
+cell; a new header cell inside a merged cell fails as it does for an append.
+
+`key_field` names the row field that carries the key when it differs from
+the `key` column, and defaults to `key`. After a read with
+`columns: [{注文番号: order_id}]`, `key: 注文番号` with `key_field: order_id`
+matches rows by `order_id`, compares it with the key column of a row
+addressed by `_row`, and writes it to the key column of an appended row.
+An explicit `set` may still name it as a source field. `key_field` must not
+be blank or combined with `key: _row`. With `key_field` given, a row that
+lacks the field fails the step before anything is saved, even when it
+carries `_row`.
 
 Rows are matched by `_row` when present, else by the key column, with keys
 compared as trimmed text so `7` and `"7"` match. A key found at two rows is
@@ -422,6 +497,17 @@ write it the same value, which is written once and counted once in
 `cells_changed`; different values fail the step with `rows[0] and rows[1]
 write different values to merged cell Sheet1!C2:C3`, a row that leaves the
 cell as it already is included.
+
+With `output`, the updated workbook is written there and the workbook at
+`path` is left as it was, so one workbook serves many updates; on Windows a
+workbook another program holds still fails the step, as for
+`xlsx.write_cells`. A missing parent folder of `output` is created as for
+`xlsx.write`.
+`output` must be a workbook and a different file from `path`, a hard link
+included, else `orders.xlsx: output must be a different file from path;
+leave output out to update the workbook in place`; the output path takes
+the saved file's place in `path` and `artifact`. An existing output is
+replaced.
 
 ### Shape checks
 
@@ -471,6 +557,17 @@ Excel shares only reads, so the temporary file is written but the rename
 over the original is refused with access denied, and the step tells that
 hold apart from a read-only workbook or a permission problem, which keep
 the system error. A refused rename leaves no temporary file behind.
+
+On macOS, when the `~$` lock file exists, Dagu also asks `/usr/sbin/lsof`
+whether `Microsoft Excel` holds an open descriptor for the workbook itself.
+An observed Excel holder fails the write as a held lock file does on
+Windows; other readers do not block it, and without a lock file the probe
+does not run. This advisory probe has a two-second deadline, and the step
+warns and continues if the probe is unavailable, fails, or times out. It
+cannot detect a workbook that Excel has loaded without retaining an open
+descriptor, and it does not prevent another process from opening the
+workbook after the check.
+
 `wait_for_unlock: 5m` retries a locked workbook, waiting two seconds and
 doubling to one minute, and logs each wait; the whole open-modify-save
 sequence runs again on each try.
@@ -483,9 +580,10 @@ and starts when that write ends; the wait is not limited by
 `wait_for_unlock`, and a step stopped while it waits leaves the workbook
 untouched. Paths that reach one file through a symbolic link, or that
 differ only in case on a filesystem that ignores case, are one workbook,
-and `xlsx.write_cells` with `output` holds both the template and the
-output. Writes from another process, such as another `dagu start` or a
-distributed worker, are not coordinated: the last save wins.
+and a writer with `output` (`xlsx.write_cells`, `xlsx.update_rows`, or
+`xlsx.append`) holds both the workbook at `path` and the output. Writes
+from another process, such as another `dagu start` or a distributed
+worker, are not coordinated: the last save wins.
 
 ### Artifacts
 
@@ -506,9 +604,15 @@ prints what `xlsx.info` publishes plus up to N typed sample rows per sheet;
 `--sheet` describes one sheet, matched as `sheet` matches, and a name that
 is not in the workbook fails with `sheet "Nope" not found; sheets present:
 ...`. `dagu xlsx read <path>
-[--sheet] [--range] [--header] [--columns] [--max-rows] [--skip-hidden]
-[--password P] [--format]` prints what `xlsx.read` publishes, the flags
-taking the values the fields take.
+[--sheet] [--range] [--header] [--columns] [--types] [--on-type-error]
+[--max-rows] [--skip-hidden] [--password P] [--format]` prints what
+`xlsx.read` publishes, the flags taking the values the fields take.
+`--types` is comma-separated `name:type` pairs, split at each pair's last
+colon, or a JSON object when a name holds a comma; `--on-type-error` is
+`fail` (default), `warn`, or `keep`.
+For both commands, a path of `-` reads the workbook from standard input. The
+input is limited to 64 MiB; larger input fails before workbook parsing. The
+JSON inspect result uses `-` as its `path`.
 `--password` is the password of a protected workbook. When the flag is
 omitted, `DAGU_XLSX_PASSWORD` supplies it; when both are set, the flag
 wins, including when the flag is empty. The variable is the recommended
@@ -516,8 +620,9 @@ form, since a flag value is visible in the process list and kept in
 shell history. A protected workbook opened
 without the right password fails with `<name>: workbook password is
 missing or incorrect`.
-Both read the file directly, create no run, and exit non-zero with the
-error on stderr. The `text` format of `inspect` prints a heading,
+Both read the supplied path or standard input directly, create no run, and
+exit non-zero with the error on stderr. The `text` format of `inspect` prints a
+heading,
 `orders.xlsx: 2 sheets, 1900 date system`, then one line per sheet,
 `Sheet "Orders": used A1:C3, table Orders!A1:C3, header row 1, 2 rows`,
 with `(hidden)` after the name of a hidden sheet, `, 3 hidden` after the
@@ -648,28 +753,38 @@ The model answers through one `respond` tool whose parameters list each
 property as an A1 address, with or without a sheet, or `null` for a field
 the sheet lacks, and `labels`, the addresses of the cells that are labels
 or headings rather than values, which the cache watches; a property named
-`labels` is refused at validation. An answer that is not an object, that
-names something other than one cell within the listed sheet and range, or
-whose `labels` is not a list of addresses, is unusable: the
+`labels` is refused at validation. A reply without a `respond` call is
+accepted when its text is valid JSON. Any other reply without usable
+`respond` arguments gets one correction: the next request to the same model
+carries the rejected reply as an assistant message, followed by a user
+message stating why it was rejected, and the step log shows the rejected
+reply after `warning: <provider>/<model> answer rejected: <reason>`. An
+answer that is not an object, that names something other than one cell
+within the listed sheet and range, or whose `labels` is not a list of
+addresses, is unusable, as is a corrected reply that is still unusable: the
 next configured model is asked, and when every model's answer is unusable
 the step fails with `model request failed: <provider>/<model>: ...` naming
 each answer's fault. An empty cell within the range is a null value, since
-a form may leave a box blank. `trim` and `formulas` read the cell as `xlsx.read`
-would. A property's `type` pins the cell: `number`, `integer`, `boolean`,
-`string`, and `string` with `format: date` or `date-time`; a property
-without a type gets the cell's own typed value. A cell that fails its type
-fails the step with the usual `quote.xlsx Sheet1!B7: expected number,
-found "n/a"`; Japanese text such as `￥123,000`, `12万3,500円`, `令和8年10月15日
-午後2時30分`, or `済` is read as Japanese text under a pinned type describes. An empty cell or an absent field is null.
+a form may leave a box blank. `trim` and `formulas` read the cell as
+`xlsx.read` would, its stale cached formula warning included. A property's
+`type` pins the cell: `number`, `integer`, `boolean`, `string`, and
+`string` with `format: date` or `date-time`; a property without a type
+gets the cell's own typed value. A cell that fails its type fails the step
+with the usual `quote.xlsx Sheet1!B7: expected number, found "n/a"`;
+Japanese text such as `￥123,000`, `12万3,500円`, `令和8年10月15日
+午後2時30分`, or `済` is read as Japanese text under a pinned type
+describes. An empty cell or an absent field is null.
 
 The step takes the DAG-level `llm` block, or `with.llm`, which replaces it,
 as browser steps do. Several models are tried in order, each set up when
-its turn comes, and an unusable answer or a model that cannot be set up
-counts as a failed request. The outputs are
-each property, `cells` (property to the `Sheet1!B7` it was read from,
-empty when absent), `sheet`, `warnings`, and `source`, `model` or `cache`.
+its turn comes, and an unusable answer, after its correction when it gets
+one, or a model that cannot be set up counts as a failed request. The
+outputs are each property, `cells` (property to the `Sheet1!B7` it was
+read from, empty when absent), `sheet`, `warnings`, and `source`, `model`
+or `cache`.
 The stdout line is `Extracted 4 fields from quote.xlsx Sheet1 (model, 1234
-tokens)` or `Extracted 4 fields from quote.xlsx Sheet1 (cache)`.
+tokens)` or `Extracted 4 fields from quote.xlsx Sheet1 (cache)`; the token
+count covers every model call, a rejected reply's included.
 
 With `cache: true`, the default, the answered addresses are kept by sheet
 layout under `<data dir>/xlsx/cache/<dag>/<step>.json`. The layout is the
@@ -742,6 +857,7 @@ the cell stores, so a date written over text is a change.
 The workbook must exist: a template fill needs a template, and `xlsx.write`
 creates workbooks. With `output`, the result is written there and the
 workbook at `path` is left as it was, so one template serves many fills;
+a missing parent folder of `output` is created as for `xlsx.write`;
 `output` must be a different file from `path`, a hard link included, else
 `output must be a different file from path; leave output out to fill the
 workbook in place`; the output path takes the saved file's place in `path`
@@ -799,20 +915,28 @@ form and booleans as `true` and `false`; JSON keeps the typed values. The
 file is written through a temporary file in its directory and renamed into
 place unless `atomic: false`.
 
-CSV takes `encoding`: `utf-8` (default, no byte order mark), `utf-8-bom`
-for Excel to open the file as UTF-8 by double click, or `shift_jis` as
-Windows uses it (code page 932, Windows-31J; `cp932`, `windows-31j`,
-`sjis`, and `ms932` are accepted spellings), and `delimiter`, one
-character, a comma by default. The outputs are `path`, `format`, `count`,
-`sheet`, `range`, `warnings`, and with `artifact: true` the file's copy.
-The other direction, a csv, json, or jsonl file into a workbook, is
-`xlsx.write` with `input`.
+CSV takes `encoding`: `utf-8-bom` (by default, so Excel opens it as UTF-8;
+a file without the byte order mark opens in the system code page), `utf-8`
+for no byte order mark, or `shift_jis` as Windows uses it (code page 932,
+Windows-31J; `cp932`, `windows-31j`, `sjis`, and `ms932` are accepted
+spellings), and `delimiter`, one character, a comma by default. The outputs
+are `path`, `format`, `count`, `sheet`, `range`, `warnings`, and with
+`artifact: true` the file's copy. The other direction, a csv, json, or
+jsonl file into a workbook, is `xlsx.write` with `input`.
 
 ### Input encoding
 
-The `input` file of `xlsx.write` and `xlsx.append` takes the same
-`encoding` and `delimiter` when it is csv; a byte order mark is dropped
-either way. Both fields require `input`.
+The `input` file of `xlsx.write` and `xlsx.append` takes `encoding` and
+`delimiter` when it is csv, with the spellings `xlsx.convert` accepts but
+no `utf-8-bom` default; a byte order mark is dropped either way. Both
+fields require `input`. Without `encoding` the csv's encoding is detected:
+a UTF-8 byte order mark means UTF-8, valid UTF-8 is UTF-8, and otherwise
+the file is Shift_JIS when every byte decodes as it, which is how Excel on
+Japanese Windows saves a CSV. A file that is neither fails naming it,
+`input: <path>: not valid UTF-8 or Shift_JIS`. With `encoding: utf-8` or
+`utf-8-bom`, and for a json or jsonl input, a file that is not valid UTF-8
+fails as `input: <path>: not valid UTF-8`; bytes that are not UTF-8 are
+never written as replacement characters.
 
 ### Dry-run checks
 
@@ -844,6 +968,11 @@ Every one of these is rejected by `dagu validate`:
 - `xlsx.update_rows` without `key`: `key is required for update_rows`;
   without `rows`: `update_rows requires with.rows`; with `header: false`:
   `update_rows needs a header row; header: false is not supported`.
+- An `output` of `xlsx.update_rows` or `xlsx.append` that is not a
+  workbook: `output: out.csv: only .xlsx and .xlsm workbooks are
+  supported; save as .xlsx`. `xlsx.write` takes no `output`, also with
+  `mode: append`: `with.output is not valid for xlsx.write`; use
+  `xlsx.append` to append to a copy.
 - A field of another operation, such as `range` on `xlsx.info`:
   `with.range is not valid for xlsx.info`.
 - An unknown field: `unexpected additional properties ["strip"]`. A value
@@ -851,7 +980,7 @@ Every one of these is rejected by `dagu validate`:
   of: [<the accepted values>]`, so `merged: join` gives `join does not equal
   any of: [fill first]`; the enums are `merged` (`fill`, `first`),
   `formulas` (`cached`, `text`, `calculate`), `on_type_error` (`fail`,
-  `warn`, `null`), `mode` (`replace`, `append`), `style` (`table`, `none`),
+  `warn`, `null`, `keep`), `mode` (`replace`, `append`), `style` (`table`, `none`),
   `format` (`json`, `jsonl`, `csv`), `missing` (`fail`, `skip`, `append`),
   `on_problem` (`warn`, `fail`), `operation` (`add`, `copy`, `rename`,
   `delete`), `if_exists` (`fail`, `skip`, `replace`), `encoding` (`utf-8`,
@@ -873,7 +1002,8 @@ Every one of these is rejected by `dagu validate`:
   `missing: skip` or
   `append` with `key: _row`: `missing: skip needs a key column; with key:
   _row nothing else identifies a row`; `wait_for_unlock` that is not a
-  duration: `wait_for_unlock must be a duration such as 30s or 5m`.
+  duration: `wait_for_unlock must be a duration such as 30s or 5m`; a blank
+  entry in `formats`: `formats.Total must not be empty`.
 - `xlsx.validate` with no rule: `validate requires at least one of
   with.required, with.not_blank, with.unique, with.types, or with.allowed`;
   `max_problems` below 1: `max_problems must be >= 1`; an `allowed` value
@@ -961,6 +1091,10 @@ Every one of these is rejected by `dagu validate`:
   it to write this cell`; a new column whose header cell is inside a merged
   cell: `Sheet1!C1: merged cell B1:C1 covers the header cell of new column
   "note"; unmerge it to add the column`.
+- An `output` of `xlsx.update_rows` or `xlsx.append` that is the workbook
+  itself: `orders.xlsx: output must be a different file from path; leave
+  output out to update the workbook in place`, or `to append to the
+  workbook in place`.
 - A workbook another program holds, on Windows:
   `orders.xlsx is open in another program; close it and retry`.
 - `artifact: true` in a DAG whose artifacts are disabled:

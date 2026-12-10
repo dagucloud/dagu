@@ -14,10 +14,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
-// redacted replaces the heartbeat secret in the last report shown to
-// administrators.
-const redacted = "[redacted]"
-
 var (
 	// ErrLevelConfigured is returned when configuration fixes the level.
 	ErrLevelConfigured = errors.New("cloud.report is set in configuration")
@@ -41,7 +37,13 @@ type Monitoring struct {
 	sentMu      sync.Mutex
 	sent        *sentReport
 	pausedUntil time.Time
+	refusal     string
+	refusedAt   time.Time
 }
+
+// maxRefusalBytes bounds the reason for a refusal that Status gives, since
+// it is Dagu Console's answer.
+const maxRefusalBytes = 512
 
 // Status describes what a server reports to Dagu Console.
 type Status struct {
@@ -57,13 +59,17 @@ type Status struct {
 	// LastReportAt is when Dagu Console accepted the last report this
 	// process sent, or zero before the first.
 	LastReportAt time.Time
-	// LastReport is the JSON body of that report, with the heartbeat secret
-	// redacted.
+	// LastReport is the decompressed JSON body of that report.
 	LastReport []byte
 	// RunsPausedUntil is when Dagu Console stores this server's finished runs
 	// again, as the last accepted report was told, or zero when it was not
 	// paused.
 	RunsPausedUntil time.Time
+	// LastRefusal is why Dagu Console refused the last report this process
+	// sent, as it answered, with the HTTP status, and LastRefusalAt is when.
+	// Both are empty once it accepts one, and before any refusal.
+	LastRefusal   string
+	LastRefusalAt time.Time
 }
 
 // choice is what an administrator chose, as persisted, with the level of the
@@ -106,6 +112,7 @@ func (m *Monitoring) Status(ctx context.Context) (Status, error) {
 	m.sentMu.Lock()
 	sent := m.sent
 	status.RunsPausedUntil = m.pausedUntil
+	status.LastRefusal, status.LastRefusalAt = m.refusal, m.refusedAt
 	m.sentMu.Unlock()
 	if sent != nil {
 		body, err := json.Marshal(sent.report)
@@ -124,7 +131,7 @@ func (m *Monitoring) SetLevel(ctx context.Context, level config.ReportLevel) err
 		return ErrLevelConfigured
 	}
 	switch level {
-	case config.ReportOff, config.ReportHealth, config.ReportRuns:
+	case config.ReportOff, config.ReportHealth, config.ReportRuns, config.ReportErrors:
 	default:
 		return fmt.Errorf("%w: %q", ErrUnknownLevel, level)
 	}
@@ -185,10 +192,22 @@ func (m *Monitoring) watch(fn func(config.ReportLevel)) {
 
 // recordSent keeps report as the last one Dagu Console accepted.
 func (m *Monitoring) recordSent(at time.Time, report reportRequest) {
-	report.HeartbeatSecret = redacted
 	m.sentMu.Lock()
 	defer m.sentMu.Unlock()
 	m.sent = &sentReport{at: at, report: report}
+	m.refusal, m.refusedAt = "", time.Time{}
+}
+
+// recordRefusal keeps that Dagu Console refused the last report at at with
+// status, saying message.
+func (m *Monitoring) recordRefusal(at time.Time, status int, message string) {
+	refusal := fmt.Sprintf("HTTP %d", status)
+	if message != "" {
+		refusal = fmt.Sprintf("%s (HTTP %d)", truncateBytes(message, maxRefusalBytes), status)
+	}
+	m.sentMu.Lock()
+	defer m.sentMu.Unlock()
+	m.refusal, m.refusedAt = refusal, at
 }
 
 // recordPause keeps until as when Dagu Console stores finished runs again.

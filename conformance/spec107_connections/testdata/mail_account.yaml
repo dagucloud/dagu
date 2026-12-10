@@ -1,0 +1,12 @@
+working_dir: .
+labels: [workspace=ops]
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: work-api
+steps:
+  - name: other
+    run: echo executed > executed.txt
+  - id: unread
+    action: mail.search
+    with: {mailbox: ops@example.com}

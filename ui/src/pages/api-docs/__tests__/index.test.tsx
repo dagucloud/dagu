@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import APIDocsPage from '../index';
+import { loadLazy } from '@/test/loadLazy';
 
 const fetchJsonMock = vi.fn();
 const scalarViewerMock = vi.fn();
@@ -50,6 +51,13 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     gitSyncEnabled: false,
     updateAvailable: false,
     latestVersion: '',
+    upgradeCommand: '',
+    installMethod: 'binary',
+    restartRequired: false,
+    restartCommand: '',
+    restartStopsRuns: false,
+    restartCanKeepRuns: false,
+    webUpgradeAvailable: false,
     permissions: {
       writeDags: true,
       runDags: true,
@@ -139,7 +147,8 @@ describe('APIDocsPage', () => {
 
     renderPage({}, { selectedRemoteNode: 'worker-a' });
 
-    expect(await screen.findByTestId('scalar-viewer')).toBeInTheDocument();
+    await loadLazy(() => import('../ScalarViewer'));
+    expect(screen.getByTestId('scalar-viewer')).toBeInTheDocument();
     expect(fetchJsonMock).toHaveBeenCalledWith(
       '/openapi.json?remoteNode=worker-a'
     );

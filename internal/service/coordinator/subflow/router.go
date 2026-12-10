@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -122,6 +123,14 @@ func (r *Router) Cleanup(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// runProject returns the project of the run that ctx carries, or "".
+func runProject(ctx context.Context) string {
+	if rCtx, ok := runctx.LookupContext(ctx); ok {
+		return rCtx.Project
+	}
+	return ""
 }
 
 func (r *Router) selectRunner(ctx context.Context, req executor.SubWorkflowRequest) executor.SubWorkflowRunner {

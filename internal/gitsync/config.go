@@ -3,7 +3,17 @@
 
 package gitsync
 
-import "github.com/dagucloud/dagu/v2/internal/cmn/config"
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/go-git/go-git/v5/plumbing/transport"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+)
 
 // Config holds the configuration for Git sync functionality.
 type Config struct {
@@ -32,6 +42,11 @@ type Config struct {
 
 	// Commit contains commit configuration.
 	Commit CommitConfig
+
+	// InventoryPath is the path, from the repository root, of a JSON file
+	// that holds the node inventories. Empty means a pull leaves the
+	// inventories alone.
+	InventoryPath string
 }
 
 // AuthConfig holds authentication configuration for Git operations.
@@ -44,6 +59,10 @@ type AuthConfig struct {
 
 	// SSHKeyPath is the path to the SSH private key file.
 	SSHKeyPath string
+
+	// SSHKey is the SSH private key in PEM form. It takes precedence over
+	// SSHKeyPath.
+	SSHKey string
 
 	// SSHPassphrase is the passphrase for the SSH key (optional).
 	SSHPassphrase string
@@ -100,6 +119,160 @@ func (c *Config) GetAuthorEmail() string {
 	return "dagu@localhost"
 }
 
+// ExcludedPaths returns the paths, relative to the repository's root, that
+// global, the git sync of paths.dags_dir, leaves out while projects are on:
+// paths.projects_dir when it lies inside paths.dags_dir, and the path that
+// each enabled sync of projects syncs of global's repository, with its
+// inventory file. Repository URLs are compared after normalization;
+// branches are not compared.
+func ExcludedPaths(cfg *config.Config, global *Config, projects []*Config) []string {
+	if !cfg.ProjectsEnabled {
+		return nil
+	}
+	var excluded []string
+	// paths.projects_dir, and each project directory linked from it, is
+	// left out under each local folder git_sync writes that holds it: the
+	// DAG directory, and the wiki folder, which takes the repository's
+	// wiki/ or legacy docs/.
+	projectDirs := projectDirs(cfg.Paths.ProjectsDir)
+	wikiDir := cfg.Paths.WikiDir
+	if wikiDir == "" {
+		wikiDir = filepath.Join(cfg.Paths.DAGsDir, "wiki")
+	}
+	for _, root := range []struct {
+		local    string
+		repoDirs []string
+	}{
+		{cfg.Paths.DAGsDir, []string{"."}},
+		{wikiDir, []string{"wiki", "docs"}},
+	} {
+		for _, projectDir := range projectDirs {
+			rel, ok := projectsDirWithin(projectDir, root.local)
+			if !ok {
+				continue
+			}
+			for _, dir := range root.repoDirs {
+				excluded = append(excluded, cleanRepoPath(path.Join(cleanRepoPath(global.Path), dir, rel)))
+			}
+		}
+	}
+	for _, project := range projects {
+		if project == nil || !project.Enabled || global.Repository == "" {
+			continue
+		}
+		if repositoryKey(global.Repository) == repositoryKey(project.Repository) {
+			excluded = append(excluded, cleanRepoPath(project.Path))
+			// The project's inventory file may lie outside its path.
+			if project.InventoryPath != "" {
+				excluded = append(excluded, cleanRepoPath(project.InventoryPath))
+			}
+		}
+	}
+	return excluded
+}
+
+// projectDirs returns projectsDir and each directory a symbolic link in it
+// leads to, as a project directory may lie elsewhere through a link.
+func projectDirs(projectsDir string) []string {
+	if projectsDir == "" {
+		return nil
+	}
+	dirs := []string{projectsDir}
+	entries, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return dirs
+	}
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSymlink == 0 {
+			continue
+		}
+		if target, err := filepath.EvalSymlinks(filepath.Join(projectsDir, entry.Name())); err == nil {
+			dirs = append(dirs, target)
+		}
+	}
+	return dirs
+}
+
+// projectsDirWithin returns the slash path of projectsDir relative to
+// root, "." when they are one, and reports whether it lies inside root.
+// Paths are compared after resolving links and without regard to case, as
+// a case-insensitive volume may spell one directory two ways; exclusions
+// match so anyway.
+func projectsDirWithin(projectsDir, root string) (string, bool) {
+	if projectsDir == "" || root == "" {
+		return "", false
+	}
+	rel, err := filepath.Rel(strings.ToLower(resolvedPath(root)), strings.ToLower(resolvedPath(projectsDir)))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// resolvedPath returns dir with the symbolic links of its longest existing
+// part resolved, so that a directory not made yet resolves as its parent.
+func resolvedPath(dir string) string {
+	dir = filepath.Clean(dir)
+	rest := ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(resolved, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return filepath.Join(dir, rest)
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
+}
+
+// repositoryKey returns repo spelled so that the spellings of one
+// repository's URL compare equal.
+func repositoryKey(repo string) string {
+	repo = strings.TrimSpace(repo)
+	if !(&GitClient{}).isFullURL(repo) {
+		// A clone takes a URL it does not know as an HTTPS one.
+		repo = "https://" + repo
+	}
+	// The endpoint is read as go-git reads it for a clone, scp-like forms
+	// included, and names host[:port]/org/repo; a port is kept only when
+	// it is not its protocol's default.
+	ep, err := transport.NewEndpoint(repo)
+	if err != nil {
+		return strings.ToLower(repo)
+	}
+	host := ep.Host
+	if ep.Port != 0 && ep.Port != defaultPorts[ep.Protocol] {
+		host += ":" + strconv.Itoa(ep.Port)
+	}
+	repoPath := strings.TrimSuffix(strings.Trim(ep.Path, "/"), ".git")
+	return strings.ToLower(host + "/" + repoPath)
+}
+
+// defaultPorts holds the port each protocol uses when a URL names none.
+var defaultPorts = map[string]int{"https": 443, "http": 80, "ssh": 22}
+
+// repoPathInside reports whether p, a path from the repository's root,
+// stays inside the repository, as a pull requires of Config.Path.
+func repoPathInside(p string) bool {
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
+		return false
+	}
+	root := path.Clean(filepath.ToSlash(p))
+	return !path.IsAbs(root) && root != ".." && !strings.HasPrefix(root, "../")
+}
+
+// cleanRepoPath returns p, a path in a repository, cleaned and relative to
+// the repository's root, which it spells ".".
+func cleanRepoPath(p string) string {
+	cleaned := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(p, `\`, "/")), "/")
+	if cleaned == "" {
+		return "."
+	}
+	return cleaned
+}
+
 // NewConfigFromGlobal creates a gitsync.Config from the global configuration.
 func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 	return &Config{
@@ -123,5 +296,6 @@ func NewConfigFromGlobal(cfg config.GitSyncConfig) *Config {
 			AuthorName:  cfg.Commit.AuthorName,
 			AuthorEmail: cfg.Commit.AuthorEmail,
 		},
+		InventoryPath: cfg.InventoryPath,
 	}
 }

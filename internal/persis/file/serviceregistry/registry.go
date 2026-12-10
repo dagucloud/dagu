@@ -5,10 +5,12 @@ package serviceregistry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -25,6 +27,9 @@ type registrationInfo struct {
 	serviceName  serviceregistry.ServiceName
 	cancel       context.CancelFunc
 	wg           sync.WaitGroup
+	// unwritten reports that the last write of the instance file failed,
+	// so the heartbeat writes it again.
+	unwritten bool
 }
 
 // registry implements models.ServiceRegistry using file-based service registry
@@ -37,9 +42,17 @@ type registry struct {
 	registrations     map[serviceregistry.ServiceName]*registrationInfo
 	registrationsMu   sync.Mutex
 	heartbeatInterval time.Duration
+	// releasedProjects goes into every registration's instance file.
+	releasedProjects []string
+	// refreshHooks run after each heartbeat of their service's registration.
+	refreshHooks map[serviceregistry.ServiceName]func(context.Context)
 }
 
-var _ serviceregistry.ServiceRegistry = (*registry)(nil)
+var (
+	_ serviceregistry.ServiceRegistry        = (*registry)(nil)
+	_ serviceregistry.ProjectReleaseRecorder = (*registry)(nil)
+	_ serviceregistry.RefreshObserver        = (*registry)(nil)
+)
 
 // New creates a new file-based service registry
 func New(serviceRegistryDir string) *registry {
@@ -48,6 +61,7 @@ func New(serviceRegistryDir string) *registry {
 		finders:           make(map[serviceregistry.ServiceName]*finder),
 		registrations:     make(map[serviceregistry.ServiceName]*registrationInfo),
 		heartbeatInterval: 10 * time.Second, // default
+		refreshHooks:      make(map[serviceregistry.ServiceName]func(context.Context)),
 	}
 }
 
@@ -77,17 +91,19 @@ func (r *registry) Register(ctx context.Context, serviceName serviceregistry.Ser
 	reg := &registrationInfo{
 		serviceName: serviceName,
 		instanceInfo: &instanceInfo{
-			ID:        hostInfo.ID,
-			Host:      hostInfo.Host,
-			Port:      hostInfo.Port,
-			PID:       os.Getpid(),
-			Status:    hostInfo.Status,
-			StartedAt: time.Now(),
+			ID:               hostInfo.ID,
+			Host:             hostInfo.Host,
+			Port:             hostInfo.Port,
+			PID:              os.Getpid(),
+			Status:           hostInfo.Status,
+			StartedAt:        time.Now(),
+			ReleasedProjects: r.releasedProjects,
+			TLS:              hostInfo.TLS,
 		},
 	}
 
 	// Generate file path
-	reg.fileName = filepath.Join(r.baseDir, string(serviceName), fmt.Sprintf("%s.json", fileutil.SafeName(hostInfo.ID)))
+	reg.fileName = filepath.Join(r.baseDir, string(serviceName), fmt.Sprintf("%s.json", fileutil.SafeKey(hostInfo.ID)))
 
 	// Write initial instance file
 	if err := writeInstanceFile(reg.fileName, reg.instanceInfo); err != nil {
@@ -215,6 +231,56 @@ func (r *registry) UpdateStatus(_ context.Context, serviceName serviceregistry.S
 	return writeInstanceFile(reg.fileName, reg.instanceInfo)
 }
 
+// SetReleasedProjects records marks in the instance file of every
+// service this process registers, now or later. A file that fails to write
+// is written again on the next heartbeat.
+func (r *registry) SetReleasedProjects(_ context.Context, marks []string) error {
+	r.registrationsMu.Lock()
+	defer r.registrationsMu.Unlock()
+
+	r.releasedProjects = slices.Clone(marks)
+	var errs []error
+	for _, reg := range r.registrations {
+		reg.instanceInfo.ReleasedProjects = r.releasedProjects
+		reg.unwritten = false
+		if err := writeInstanceFile(reg.fileName, reg.instanceInfo); err != nil {
+			reg.unwritten = true
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// OnRefresh runs fn after each heartbeat of the registration of
+// serviceName.
+func (r *registry) OnRefresh(serviceName serviceregistry.ServiceName, fn func(context.Context)) {
+	r.registrationsMu.Lock()
+	defer r.registrationsMu.Unlock()
+	r.refreshHooks[serviceName] = fn
+}
+
+// refreshHook returns the function OnRefresh set for serviceName, or nil.
+func (r *registry) refreshHook(serviceName serviceregistry.ServiceName) func(context.Context) {
+	r.registrationsMu.Lock()
+	defer r.registrationsMu.Unlock()
+	return r.refreshHooks[serviceName]
+}
+
+// rewrite writes reg's instance file when it is missing or its last write
+// failed.
+func (r *registry) rewrite(reg *registrationInfo, missing bool) error {
+	r.registrationsMu.Lock()
+	defer r.registrationsMu.Unlock()
+	if !missing && !reg.unwritten {
+		return nil
+	}
+	if err := writeInstanceFile(reg.fileName, reg.instanceInfo); err != nil {
+		return err
+	}
+	reg.unwritten = false
+	return nil
+}
+
 // startHeartbeat starts a background goroutine to update heartbeat for a specific service instance
 // Must be called with registrationsMu held
 func (r *registry) startHeartbeat(ctx context.Context, serviceName serviceregistry.ServiceName, interval time.Duration) error {
@@ -236,15 +302,13 @@ func (r *registry) startHeartbeat(ctx context.Context, serviceName serviceregist
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				// Check if file exists, recreate if needed
-				if _, err := os.Stat(reg.fileName); os.IsNotExist(err) {
-					// File doesn't exist, recreate it
-					if err := writeInstanceFile(reg.fileName, reg.instanceInfo); err != nil {
-						logger.Error(ctx, "Failed to recreate instance file",
-							tag.Error(err),
-							tag.File(reg.fileName))
-						continue
-					}
+				// Recreate the file when it is missing or a write failed.
+				_, statErr := os.Stat(reg.fileName)
+				if err := r.rewrite(reg, os.IsNotExist(statErr)); err != nil {
+					logger.Error(ctx, "Failed to recreate instance file",
+						tag.Error(err),
+						tag.File(reg.fileName))
+					continue
 				}
 
 				// Update modification time
@@ -253,6 +317,9 @@ func (r *registry) startHeartbeat(ctx context.Context, serviceName serviceregist
 					logger.Error(ctx, "Failed to update heartbeat",
 						tag.Error(err),
 						tag.File(reg.fileName))
+				}
+				if hook := r.refreshHook(serviceName); hook != nil {
+					hook(ctx)
 				}
 			}
 		}

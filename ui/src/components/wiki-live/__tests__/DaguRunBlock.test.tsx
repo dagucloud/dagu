@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -140,6 +140,20 @@ describe('DaguRunBlock', () => {
       body: { params: '[{"DATE":"2026-08-08"}]' },
     });
     expect(await screen.findByText('View run →')).toBeInTheDocument();
+  });
+
+  // The DAG name (daily-etl) differs from its file (etl.yaml): the link
+  // names the file.
+  it('links the started run to the page of its workflow file', async () => {
+    const user = userEvent.setup();
+    renderBlock();
+
+    await user.click(screen.getByRole('button', { name: /run/i }));
+    await user.click(screen.getByRole('button', { name: 'Run' }));
+
+    expect(
+      await screen.findByRole('link', { name: 'View run →' })
+    ).toHaveAttribute('href', '/dags/etl.yaml?remoteNode=local&run=run-1');
   });
 
   it('uses the enqueue endpoint and singleton flag when configured', async () => {

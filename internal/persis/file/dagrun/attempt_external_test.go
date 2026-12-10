@@ -5,6 +5,7 @@ package dagrun_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -20,6 +22,8 @@ import (
 )
 
 func TestAttemptCloseKeepsSingleStatusFile(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
@@ -152,6 +156,137 @@ func TestCompareAndSwapLatestAttemptStatusReturnsNormalizedConditions(t *testing
 	require.NotNil(t, updated)
 	require.Equal(t, ir.Failed, updated.Status)
 	require.Empty(t, updated.Conditions)
+}
+
+// A compare and swap must not change a status that other readers got from the
+// store's cache: they would see a status that is not on disk yet, while the
+// swap writes it.
+func TestCompareAndSwapLatestAttemptStatusLeavesCachedStatusAlone(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := persis.NewDAGRunRepository(
+		filedagrun.NewStore(baseDir, filedagrun.WithHistoryFileCache(
+			fileutil.NewCache[*ir.DAGRunStatus]("dag-run-status", 10, time.Minute),
+		)),
+		filedagrun.NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir),
+		persis.DAGRunRepositoryOptions{},
+	)
+	dag := &ir.DAG{Name: "cas-cache"}
+
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-cas", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Name:      dag.Name,
+		DAGRunID:  "run-cas",
+		AttemptID: attempt.ID(),
+		Status:    ir.Queued,
+	}))
+	require.NoError(t, attempt.Close(ctx))
+
+	ref := ir.NewDAGRunRef(dag.Name, "run-cas")
+	found, err := repository.FindAttempt(ctx, ref)
+	require.NoError(t, err)
+	cached, err := found.ReadStatus(ctx)
+	require.NoError(t, err)
+
+	_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
+		ctx,
+		ref,
+		attempt.ID(),
+		ir.Queued,
+		func(latest *ir.DAGRunStatus) error {
+			latest.Status = ir.Aborted
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{},
+	)
+	require.NoError(t, err)
+	require.True(t, swapped)
+	require.Equal(t, ir.Queued, cached.Status, "the status read before the swap is unchanged")
+
+	reread, err := found.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, ir.Aborted, reread.Status)
+}
+
+// A swap whose Mutate fails writes nothing, so it must not compact the status
+// file either: that rewrite could replace a newer writer's file.
+func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t *testing.T) {
+	t.Parallel()
+
+	mutateErr := errors.New("nothing to change")
+	tests := []struct {
+		name        string
+		mutate      func(*ir.DAGRunStatus) error
+		wantErr     error
+		wantSwapped bool
+	}{
+		{
+			name:    "MutateFails",
+			mutate:  func(*ir.DAGRunStatus) error { return mutateErr },
+			wantErr: mutateErr,
+		},
+		{
+			name:        "MutateChangesNothing",
+			mutate:      func(*ir.DAGRunStatus) error { return nil },
+			wantSwapped: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			baseDir := t.TempDir()
+			repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{})
+			dag := &ir.DAG{Name: "cas-no-write"}
+
+			attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-cas", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			t.Cleanup(func() { _ = attempt.Close(ctx) })
+			queued := ir.DAGRunStatus{
+				Name:      dag.Name,
+				DAGRunID:  "run-cas",
+				AttemptID: attempt.ID(),
+				Status:    ir.Queued,
+			}
+			// Two records, so that a compaction would rewrite the file.
+			require.NoError(t, attempt.Write(ctx, queued))
+			require.NoError(t, attempt.Write(ctx, queued))
+
+			statusFile := findOnlyStatusFile(t, baseDir)
+			before, err := os.ReadFile(statusFile)
+			require.NoError(t, err)
+			beforeInfo, err := os.Stat(statusFile)
+			require.NoError(t, err)
+
+			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(
+				ctx,
+				ir.NewDAGRunRef(dag.Name, "run-cas"),
+				attempt.ID(),
+				ir.Queued,
+				tt.mutate,
+				persis.DAGRunCompareAndSwapOptions{},
+			)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantSwapped, swapped)
+
+			after, err := os.ReadFile(statusFile)
+			require.NoError(t, err)
+			afterInfo, err := os.Stat(statusFile)
+			require.NoError(t, err)
+			require.Equal(t, string(before), string(after), "the status file content is unchanged")
+			require.True(t, os.SameFile(beforeInfo, afterInfo), "the status file is not replaced")
+		})
+	}
 }
 
 func newFileRepository(baseDir string, options persis.DAGRunRepositoryOptions) *persis.DAGRunRepository {

@@ -61,6 +61,9 @@ func (p *providerDescriptor) promptArgs(prompt string) []string {
 		return []string{prompt}
 	case ir.HarnessPromptModeFlag:
 		return []string{p.promptFlag, prompt}
+	case ir.HarnessPromptModeStdin:
+		// No built-in provider reads its prompt from stdin.
+		return nil
 	default:
 		return nil
 	}

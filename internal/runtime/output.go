@@ -6,11 +6,13 @@ package runtime
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
@@ -52,8 +55,16 @@ type OutputCoordinator struct {
 	outputCapture        *outputCapture // Concurrent output capture handler
 	stderrCapture        *outputCapture // Concurrent stderr capture handler
 
+	// tokenMasker masks the connection tokens the step uses in the output
+	// it captures, which becomes its outputs and run status. The run masks
+	// its own secrets there, but it never sees these tokens.
+	tokenMasker *masking.Masker
+
 	// Masker for environment variable masking
 	masker *masking.Masker
+	// stopSecretWatch ends the feed of registry secret values that other
+	// steps of the run fetch into masker.
+	stopSecretWatch func()
 }
 
 func (oc *OutputCoordinator) StdoutFile() string {
@@ -61,6 +72,17 @@ func (oc *OutputCoordinator) StdoutFile() string {
 	defer oc.mu.Unlock()
 
 	return oc.stdoutFileName
+}
+
+// stderrLog returns the writer of the stderr log of the step, or io.Discard
+// before the setup of the writers.
+func (oc *OutputCoordinator) stderrLog() io.Writer {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.stderrWriter == nil {
+		return io.Discard
+	}
+	return oc.stderrWriter
 }
 
 func (oc *OutputCoordinator) lock() {
@@ -72,7 +94,7 @@ func (oc *OutputCoordinator) unlock() {
 }
 
 // setupMasker creates a masker for environment variable masking.
-func (oc *OutputCoordinator) setupMasker(ctx context.Context, _ NodeData) error {
+func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) error {
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
@@ -88,16 +110,100 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, _ NodeData) error 
 		secretEnvs = append(secretEnvs, k+"="+v)
 	}
 
-	// Create masker if there are secrets to mask
-	if len(secretEnvs) > 0 {
+	// Create masker if there are secrets to mask. A step that uses a
+	// connection gets one in any case, so that it can mask tokens minted
+	// while it runs and Google token formats in its logs, and so does a step
+	// whose CLI uses a model connection, for its relay secret. So does a step
+	// of a run in which a step can fetch a registry secret while this one
+	// runs (Spec 103).
+	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
 	} else {
 		oc.masker = nil
 	}
+	oc.stopSecretWatchLocked()
+	if rCtx.RunSecrets != nil {
+		oc.stopSecretWatch = rCtx.RunSecrets.Watch(oc.masker.Add)
+	}
+	// A retry keeps masking the tokens of earlier attempts, whose output
+	// the capture keeps.
+	if token := secrets[connectionTokenLabel]; token != "" {
+		oc.tokenMaskerLocked().Add(token)
+	}
 
 	return nil
+}
+
+// stopSecretWatchLocked ends the feed of fetched registry secret values into
+// the masker. The caller holds oc.mu.
+func (oc *OutputCoordinator) stopSecretWatchLocked() {
+	if oc.stopSecretWatch != nil {
+		oc.stopSecretWatch()
+		oc.stopSecretWatch = nil
+	}
+}
+
+// tokenMaskerLocked returns the masker of the step's connection tokens,
+// creating it on first use. The caller holds oc.mu.
+func (oc *OutputCoordinator) tokenMaskerLocked() *masking.Masker {
+	if oc.tokenMasker == nil {
+		oc.tokenMasker = masking.NewValueMasker(nil)
+	}
+	return oc.tokenMasker
+}
+
+// addSecrets makes the step's logs and captured output mask values from now
+// on. A step without secrets or a connection has no masker, and its logs
+// mask nothing.
+func (oc *OutputCoordinator) addSecrets(values ...string) {
+	oc.mu.Lock()
+	masker, tokenMasker := oc.masker, oc.tokenMaskerLocked()
+	oc.mu.Unlock()
+	if masker != nil {
+		masker.Add(values...)
+	}
+	tokenMasker.Add(values...)
+}
+
+// maskCaptured masks the step's connection tokens in text that becomes its
+// outputs or run status, such as a file an output reads.
+func (oc *OutputCoordinator) maskCaptured(text string) string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.maskTokens(text)
+}
+
+// maskError returns err with the step's connection tokens masked in its
+// text, which the run status records. The result unwraps to err.
+func (oc *OutputCoordinator) maskError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	if masked := oc.maskCaptured(text); masked != text {
+		return &maskedError{err: err, text: masked}
+	}
+	return err
+}
+
+// maskedError is an error whose text hides the step's connection tokens.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+func (e *maskedError) Unwrap() error { return e.err }
+
+// maskTokens masks the step's connection tokens in captured text. The
+// caller holds oc.mu.
+func (oc *OutputCoordinator) maskTokens(text string) string {
+	if oc.tokenMasker == nil {
+		return text
+	}
+	return oc.tokenMasker.MaskString(text)
 }
 
 func (oc *OutputCoordinator) setup(ctx context.Context, data NodeData) (err error) {
@@ -214,6 +320,31 @@ func (oc *OutputCoordinator) flushWriters() error {
 	return oc.flushWritersWithMode(false)
 }
 
+// logSizes writes out what earlier executions left buffered and returns
+// the sizes of the local stdout and stderr logs. A merged log gives its size
+// for both, and a log streamed to a remote writer gives 0.
+func (oc *OutputCoordinator) logSizes() (stdout, stderr int64) {
+	_ = oc.flushWriters()
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	stdout = openFileSize(oc.stdoutFile)
+	if oc.stderrFile == nil && oc.stderrFileName == oc.stdoutFileName {
+		return stdout, stdout
+	}
+	return stdout, openFileSize(oc.stderrFile)
+}
+
+func openFileSize(file *os.File) int64 {
+	if file == nil {
+		return 0
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
 func (oc *OutputCoordinator) flushWritersIfDue() error {
 	return oc.flushWritersWithMode(true)
 }
@@ -244,6 +375,10 @@ func (oc *OutputCoordinator) flushWritersWithMode(ifDue bool) error {
 			if err := v.Flush(); err != nil {
 				lastErr = err
 			}
+		case *os.File:
+			if err := fileutil.Sync(v); err != nil {
+				lastErr = err
+			}
 		case interface{ Sync() error }:
 			if err := v.Sync(); err != nil {
 				lastErr = err
@@ -263,6 +398,7 @@ func (oc *OutputCoordinator) closeResources() error {
 		return nil
 	}
 	oc.closed = true
+	oc.stopSecretWatchLocked()
 
 	var lastErr error
 
@@ -312,7 +448,7 @@ func (oc *OutputCoordinator) closeResources() error {
 		oc.StderrRedirectFile,
 	} {
 		if f != nil {
-			if err := f.Sync(); err != nil {
+			if err := fileutil.Sync(f); err != nil {
 				lastErr = err
 			}
 			_ = f.Close()
@@ -335,7 +471,7 @@ func (oc *OutputCoordinator) setupStdoutRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Stdout, data.Step.StdoutArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stdout, data.Step.StdoutArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stdout file: %w", err)
 	}
@@ -354,7 +490,7 @@ func (oc *OutputCoordinator) setupStderrRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Stderr, data.Step.StderrArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stderr, data.Step.StderrArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stderr file: %w", err)
 	}
@@ -448,18 +584,27 @@ func (oc *OutputCoordinator) setupRemoteWriters(ctx context.Context, data NodeDa
 	stepName := data.Step.Name
 
 	// Create streaming writers for stdout and stderr
-	oc.stdoutWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStdout)
+	oc.stdoutWriter = oc.newStreamWriter(factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStdout))
 	oc.stdoutFileName = data.State.Stdout // Keep path for status reporting
 
 	// Check if stdout and stderr should be merged
 	if data.State.Stdout == data.State.Stderr {
 		oc.stderrWriter = oc.stdoutWriter
 	} else {
-		oc.stderrWriter = factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStderr)
+		oc.stderrWriter = oc.newStreamWriter(factory.NewStepWriter(ctx, stepName, runctx.StreamTypeStderr))
 	}
 	oc.stderrFileName = data.State.Stderr
 
 	return nil
+}
+
+// newStreamWriter returns a writer for a remote log stream, masking secrets
+// when a masker is available.
+func (oc *OutputCoordinator) newStreamWriter(stream io.WriteCloser) io.Writer {
+	if oc.masker == nil {
+		return stream
+	}
+	return newMaskingStreamWriter(stream, oc.masker)
 }
 
 // setupLocalWriters creates file-based writers (original behavior)
@@ -476,7 +621,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 	// Wrap with MaskingWriter if masker is available
 	var stdoutWriter io.Writer = oc.stdoutFile
 	if oc.masker != nil {
-		stdoutWriter = masking.NewMaskingWriter(oc.stdoutFile, oc.masker)
+		stdoutWriter = masking.NewLogMaskingWriter(oc.stdoutFile, oc.masker)
 	}
 	oc.stdoutWriter = newSafeBufferedWriter(stdoutWriter)
 	oc.stdoutFileName = data.State.Stdout
@@ -496,7 +641,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 		// Wrap with MaskingWriter if masker is available
 		var stderrWriter io.Writer = oc.stderrFile
 		if oc.masker != nil {
-			stderrWriter = masking.NewMaskingWriter(oc.stderrFile, oc.masker)
+			stderrWriter = masking.NewLogMaskingWriter(oc.stderrFile, oc.masker)
 		}
 		oc.stderrWriter = newSafeBufferedWriter(stderrWriter)
 		oc.stderrFileName = data.State.Stderr
@@ -505,12 +650,19 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 	return nil
 }
 
-func (oc *OutputCoordinator) setupFile(ctx context.Context, filePath string, artifact bool) (*os.File, error) {
+func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath string, artifact bool) (*os.File, error) {
 	absFilePath := filePath
 	if !filepath.IsAbs(absFilePath) {
 		dir := GetEnv(ctx).WorkingDir
 		absFilePath = filepath.Join(dir, absFilePath)
 		absFilePath = filepath.Clean(absFilePath)
+	}
+	if rCtx, ok := LookupDAGContext(ctx); ok && !artifact {
+		moved, err := moveRedirect(rCtx.RedirectRoot, stepName, absFilePath)
+		if err != nil {
+			return nil, err
+		}
+		absFilePath = moved
 	}
 
 	open := fileutil.OpenOrCreateFile
@@ -518,8 +670,19 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, filePath string, art
 		// Keep existing content until an attempt starts, and avoid append mode:
 		// Windows does not allow truncating an append-mode file.
 		open = fileutil.OpenOrCreateFileForRandomWrite
+	} else if guardedStepFiles(ctx) {
+		open = func(path string) (*os.File, error) {
+			return OpenStepFile(ctx, path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), 0o600)
+		}
 	}
 	file, err := open(absFilePath)
+	// Artifact parents are created and validated when the path is resolved.
+	if !artifact && errors.Is(err, os.ErrNotExist) {
+		if err := createRedirectParent(filePath, absFilePath); err != nil {
+			return nil, err
+		}
+		file, err = open(absFilePath)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %q: %w", absFilePath, err)
 	}
@@ -527,15 +690,68 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, filePath string, art
 	return file, nil
 }
 
+// moveRedirect returns where the redirect of the named step to path, an
+// absolute path, is written under root. A parent directory that exists at the
+// configured path is created below the root, so only a missing parent takes
+// the checks of createRedirectParent, as at the configured path.
+func moveRedirect(root runctx.RedirectRoot, stepName, path string) (string, error) {
+	if root.Dir == "" || slices.Contains(root.Keep, stepName) {
+		return path, nil
+	}
+	// A .. left in the path would climb out of the root once joined to it.
+	path = filepath.Clean(path)
+	volume := filepath.VolumeName(path)
+	// A volume such as C: or \\host\share becomes one directory name.
+	volumeDir := strings.Map(func(r rune) rune {
+		if r == ':' || r == '\\' || r == '/' {
+			return -1
+		}
+		return r
+	}, volume)
+	moved := filepath.Join(root.Dir, volumeDir, path[len(volume):])
+	if info, err := fileutil.Stat(filepath.Dir(path)); err == nil && info.IsDir() {
+		if err := fileutil.MkdirAll(filepath.Dir(moved), 0o750); err != nil {
+			return "", fmt.Errorf("failed to create parent directories for %q: %w", moved, err)
+		}
+	}
+	return moved, nil
+}
+
+// createRedirectParent creates the missing parent directories of a plain
+// redirect path. A path that is unlikely to name a deliberate location fails
+// instead, so that a mistake cannot become a stray directory and a passing step.
+func createRedirectParent(raw, absPath string) error {
+	normalized := strings.ReplaceAll(raw, `\`, "/")
+	segments := strings.Split(normalized, "/")
+	last := segments[len(segments)-1]
+
+	var reason string
+	switch {
+	case cmnvalue.HasAnyReference(normalized):
+		reason = "the path has an unresolved reference"
+	case segments[0] == "~":
+		reason = "~ is not expanded in redirect paths"
+	case slices.Contains(segments, ".."):
+		reason = "the path has a .. segment"
+	case last == "" || last == ".":
+		reason = "the path does not name a file"
+	}
+	if reason != "" {
+		return fmt.Errorf("cannot create parent directories for %q: %s", raw, reason)
+	}
+
+	if err := fileutil.MkdirAll(filepath.Dir(absPath), 0o750); err != nil {
+		return fmt.Errorf("failed to create parent directories for %q: %w", absPath, err)
+	}
+	return nil
+}
+
 func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error) {
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
-	// Enrich context with output data for all logging in this function
-	ctx = logger.WithValues(ctx,
-		tag.Output(oc.outputData),
-		tag.Length(len(oc.outputData)),
-	)
+	// The output itself is not logged, since it may hold a secret.
+	ctx = logger.WithValues(ctx, tag.Length(len(oc.outputData)))
 
 	// Return cached result if already captured
 	if oc.outputCaptured {
@@ -567,10 +783,11 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 		}
 
 		// Accumulate output with previous attempts (for retries)
+		output = oc.maskTokens(strings.TrimSpace(output))
 		if oc.outputData != "" && output != "" {
-			oc.outputData += "\n" + strings.TrimSpace(output)
+			oc.outputData += "\n" + output
 		} else if output != "" {
-			oc.outputData = strings.TrimSpace(output)
+			oc.outputData = output
 		}
 
 		logger.Debug(ctx, "Captured output",
@@ -605,7 +822,7 @@ func (oc *OutputCoordinator) capturedOutput(ctx context.Context) (string, error)
 		return "", fmt.Errorf("io: failed to read output: %w", err)
 	}
 
-	output := strings.TrimSpace(buf.String())
+	output := oc.maskTokens(strings.TrimSpace(buf.String()))
 
 	// Check if output was truncated
 	if buf.Len() == int(oc.maxOutputSize) {
@@ -642,7 +859,8 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 	oc.mu.Lock()
 	defer oc.mu.Unlock()
 
-	ctx = logger.WithValues(ctx, tag.Output(oc.stderrOutputData), tag.Length(len(oc.stderrOutputData)))
+	// The output itself is not logged, since it may hold a secret.
+	ctx = logger.WithValues(ctx, tag.Length(len(oc.stderrOutputData)))
 
 	if oc.stderrOutputCaptured {
 		return oc.stderrOutputData, nil
@@ -666,10 +884,11 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		if err != nil {
 			return "", err
 		}
+		output = oc.maskTokens(strings.TrimSpace(output))
 		if oc.stderrOutputData != "" && output != "" {
-			oc.stderrOutputData += "\n" + strings.TrimSpace(output)
+			oc.stderrOutputData += "\n" + output
 		} else if output != "" {
-			oc.stderrOutputData = strings.TrimSpace(output)
+			oc.stderrOutputData = output
 		}
 
 		oc.stderrOutputCaptured = true
@@ -692,7 +911,7 @@ func (oc *OutputCoordinator) capturedStderr(ctx context.Context) (string, error)
 		return "", fmt.Errorf("io: failed to read stderr output: %w", err)
 	}
 
-	output := strings.TrimSpace(buf.String())
+	output := oc.maskTokens(strings.TrimSpace(buf.String()))
 	if buf.Len() == int(oc.maxOutputSize) {
 		logger.Warn(ctx, "Stderr output truncated due to size limit",
 			slog.Int64("max-size", oc.maxOutputSize),

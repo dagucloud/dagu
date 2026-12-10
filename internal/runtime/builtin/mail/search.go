@@ -31,6 +31,7 @@ const (
 var (
 	_ executor.Executor                = (*searchExecutor)(nil)
 	_ executor.DeclaredOutputsProvider = (*searchExecutor)(nil)
+	_ executor.SecretMaskerAware       = (*searchExecutor)(nil)
 )
 
 type searchConfig struct {
@@ -90,7 +91,7 @@ func newSearch(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if dir == "" {
 			return nil, errors.New("save_attachments requires artifact storage")
 		}
-		options.AttachmentsDir = filepath.Join(dir, "mail", fileutil.SafeName(step.Name))
+		options.AttachmentsDir = filepath.Join(dir, "mail", fileutil.SafeKey(step.Name))
 	}
 
 	address := accountAddress(cfg.Mailbox)
@@ -98,7 +99,7 @@ func newSearch(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err != nil {
 		return nil, err
 	}
-	account, err := newMailboxAccount(address, resolved)
+	account, err := newMailboxAccount(ctx, address, resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +119,8 @@ func newSearch(ctx context.Context, step ir.Step) (executor.Executor, error) {
 
 func (e *searchExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *searchExecutor) SetStderr(io.Writer)     {}
+
+func (e *searchExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.SetMask(mask) }
 
 func (e *searchExecutor) Kill(os.Signal) error {
 	e.mu.Lock()

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -139,6 +140,11 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 	}
 	if config.BcryptCost <= 0 {
 		config.BcryptCost = defaultBcryptCost
+		// Under the race detector one hash at the default cost takes
+		// seconds, so a test binary hashes at the lowest cost.
+		if testing.Testing() {
+			config.BcryptCost = bcrypt.MinCost
+		}
 	}
 	svc := &Service{
 		store:  store,
@@ -156,13 +162,25 @@ func New(store auth.UserStore, config Config, opts ...Option) *Service {
 // IMPORTANT: This hash uses cost 12, which must match defaultBcryptCost.
 var dummyHash = []byte("$2a$12$K8gHXqrFdFvMwJBG0VlJGuAGz3FwBmTm8xnNQblN2tCxrQgPLmwHa")
 
+// minCostDummyHash stands in for dummyHash at bcrypt.MinCost, the cost of a
+// test binary.
+var minCostDummyHash = []byte("$2a$04$ql6cK0DGzv//.RB2zfIOFeIjbA3CIg.GwyZPDbHPbRmaKbqzcPaL.")
+
+// timingHash returns the dummy hash of the service's cost.
+func (s *Service) timingHash() []byte {
+	if s.config.BcryptCost == bcrypt.MinCost {
+		return minCostDummyHash
+	}
+	return dummyHash
+}
+
 // Authenticate verifies credentials and returns the user if valid.
 func (s *Service) Authenticate(ctx context.Context, username, password string) (*auth.User, error) {
 	user, err := s.store.GetByUsername(ctx, username)
 	if err != nil {
 		// Always perform a bcrypt comparison to prevent timing attacks.
 		// This ensures consistent response times regardless of error type.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(s.timingHash(), []byte(password))
 
 		if errors.Is(err, auth.ErrUserNotFound) || errors.Is(err, auth.ErrInvalidUsername) {
 			return nil, ErrInvalidCredentials
@@ -174,7 +192,7 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 		// Externally authenticated users must use their identity provider. Use the
 		// dummy hash so this path has the same shape as an unknown username and
 		// never accepts a legacy password hash that may still be persisted.
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(s.timingHash(), []byte(password))
 		return nil, ErrInvalidCredentials
 	}
 
@@ -300,6 +318,9 @@ type CreateUserInput struct {
 	Password        string
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
+	// ProjectGrants give roles in single projects. With them, workspace
+	// access limited to no workspace leaves the user no server-wide role.
+	ProjectGrants []auth.ProjectGrant
 }
 
 // CreateUser creates a new user.
@@ -311,7 +332,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateWorkspaceAccess(input.Role, input.WorkspaceAccess, nil); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -322,6 +343,7 @@ func (s *Service) CreateUser(ctx context.Context, input CreateUserInput) (*auth.
 
 	user := auth.NewUser(input.Username, string(passwordHash), input.Role)
 	user.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+	user.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.store.Create(ctx, user); err != nil {
 		return nil, err
 	}
@@ -347,8 +369,10 @@ type UpdateUserInput struct {
 	Username        *string
 	Role            *auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
-	Password        *string
-	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]auth.ProjectGrant
+	Password      *string
+	IsDisabled    *bool
 }
 
 // UpdateUser updates an existing user.
@@ -383,8 +407,15 @@ func (s *Service) UpdateUser(ctx context.Context, id string, input UpdateUserInp
 		effectiveWorkspaceAccess = patch.WorkspaceAccess
 	}
 
-	if input.Role != nil || input.WorkspaceAccess != nil {
-		if err := auth.ValidateWorkspaceAccess(effectiveRole, effectiveWorkspaceAccess, nil); err != nil {
+	effectiveProjectGrants := user.ProjectGrants
+	if input.ProjectGrants != nil {
+		grants := slices.Clone(*input.ProjectGrants)
+		patch.ProjectGrants = &grants
+		effectiveProjectGrants = grants
+	}
+
+	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil {
+		if err := auth.ValidateAccess(effectiveRole, effectiveWorkspaceAccess, effectiveProjectGrants); err != nil {
 			return nil, err
 		}
 	}
@@ -498,6 +529,9 @@ type CreateAPIKeyInput struct {
 	AttributionClass   auth.APIKeyAttributionClass
 	OwnerUserID        string
 	ServiceAccountName string
+	// ProjectGrants limit the key to projects. With them, workspace access
+	// limited to no workspace leaves the key no server-wide role.
+	ProjectGrants []auth.ProjectGrant
 }
 
 // CreateAPIKeyResult contains the result of creating an API key.
@@ -519,7 +553,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if !input.Role.Valid() {
 		return nil, fmt.Errorf("invalid role: %s", input.Role)
 	}
-	if err := auth.ValidateWorkspaceAccess(input.Role, input.WorkspaceAccess, nil); err != nil {
+	if err := auth.ValidateAccess(input.Role, input.WorkspaceAccess, input.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -539,6 +573,7 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	}
 	apiKey.KeyDigest = keyParts.keyDigest
 	apiKey.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+	apiKey.ProjectGrants = slices.Clone(input.ProjectGrants)
 	if err := s.applyAPIKeyCreateMetadata(ctx, apiKey, input); err != nil {
 		return nil, err
 	}
@@ -623,6 +658,8 @@ type UpdateAPIKeyInput struct {
 	AttributionClass   *auth.APIKeyAttributionClass
 	OwnerUserID        *string
 	ServiceAccountName *string
+	// ProjectGrants, when non-nil, replaces the key's project grants.
+	ProjectGrants *[]auth.ProjectGrant
 }
 
 // UpdateAPIKey updates an existing API key.
@@ -669,11 +706,14 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if input.ServiceAccountName != nil {
 		apiKey.ServiceAccountName = *input.ServiceAccountName
 	}
+	if input.ProjectGrants != nil {
+		apiKey.ProjectGrants = slices.Clone(*input.ProjectGrants)
+	}
 	if err := s.applyAPIKeyUpdateMetadata(ctx, apiKey); err != nil {
 		return nil, err
 	}
 
-	if err := auth.ValidateWorkspaceAccess(apiKey.Role, apiKey.WorkspaceAccess, nil); err != nil {
+	if err := auth.ValidateAccess(apiKey.Role, apiKey.WorkspaceAccess, apiKey.ProjectGrants); err != nil {
 		return nil, err
 	}
 
@@ -1287,6 +1327,9 @@ func (s *Service) ValidateWebhookToken(ctx context.Context, dagName, token strin
 
 // AuthorizeWebhookRequestInput contains the credentials and signed content for a webhook request.
 type AuthorizeWebhookRequestInput struct {
+	// Webhooks holds the webhooks of the project the request reaches; nil
+	// means the service's own store.
+	Webhooks    auth.WebhookStore
 	DAGName     string
 	Token       string
 	Signature   string
@@ -1304,12 +1347,17 @@ type WebhookAuthorization struct {
 
 // AuthorizeWebhookRequest validates the request according to the webhook's auth mode.
 func (s *Service) AuthorizeWebhookRequest(ctx context.Context, input AuthorizeWebhookRequestInput) (*WebhookAuthorization, error) {
-	if s.webhookStore == nil {
+	store := input.Webhooks
+	if store == nil {
+		store = s.webhookStore
+	}
+	if store == nil {
 		return nil, ErrWebhookNotConfigured
 	}
 
-	webhook, err := s.GetWebhookByDAGName(ctx, input.DAGName)
+	webhook, err := store.GetByDAGName(ctx, input.DAGName)
 	if err != nil {
+		err = mapWebhookHMACCapabilityError(err)
 		if errors.Is(err, auth.ErrWebhookNotFound) {
 			return nil, ErrInvalidWebhookToken
 		}
@@ -1347,7 +1395,7 @@ func (s *Service) AuthorizeWebhookRequest(ctx context.Context, input AuthorizeWe
 		return nil, ErrInvalidWebhookAuthMode
 	}
 
-	if err := s.webhookStore.UpdateLastUsed(ctx, webhook.ID, webhookProfileTokenID(profileToken)); err != nil {
+	if err := store.UpdateLastUsed(ctx, webhook.ID, webhookProfileTokenID(profileToken)); err != nil {
 		slog.Error("failed to update webhook last used timestamp", "webhookID", webhook.ID, "error", err)
 	}
 

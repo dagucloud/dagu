@@ -4,15 +4,16 @@
 package cmd
 
 import (
-	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 // Upgrade command flags
@@ -35,7 +36,10 @@ func Upgrade() *cobra.Command {
 			Long: `Upgrade the dagu binary to the latest version or a specified version.
 
 This command downloads the latest (or specified) release from GitHub, verifies
-the checksum, and replaces the current binary.
+the checksum, and replaces the current binary. When Dagu runs as the service
+the installer set up, it then offers to restart the service, and first to keep
+runs in progress running across the restart when the service would end them.
+With --yes, it prints the commands instead of asking.
 
 Examples:
   dagu upgrade                    # Upgrade to latest version
@@ -48,7 +52,16 @@ Examples:
   dagu upgrade -y -f              # Skip prompt and allow downgrade
 
 Note: This command cannot be used if dagu was installed via Homebrew, Snap,
-go install, or is running in Docker. Use the appropriate package manager instead.`,
+go install, Dagu Desktop, or its apt or dnf package, or is running in Docker.
+It then names the way to update instead.`,
+			// The install is checked before the command opens the profile, so
+			// a refused upgrade changes nothing.
+			PreRunE: func(*cobra.Command, []string) error {
+				if canUpgrade, reason := upgrade.CanSelfUpgrade(); !canUpgrade {
+					return errors.New(reason)
+				}
+				return nil
+			},
 		},
 		upgradeFlags,
 		runUpgrade,
@@ -91,15 +104,7 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return fmt.Errorf("failed to get pre-release flag: %w", err)
 	}
 
-	canUpgrade, reason := upgrade.CanSelfUpgrade()
-	if !canUpgrade {
-		return fmt.Errorf("%s", reason)
-	}
-
-	upgradeStore, err := file.NewUpgradeCheckStore(
-		ctx.Config,
-		ctx.backend.Collection(persis.CollectionUpgradeCheck),
-	)
+	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
 	if err != nil {
 		return fmt.Errorf("failed to create upgrade check store: %w", err)
 	}
@@ -165,9 +170,54 @@ func runUpgrade(ctx *Context, _ []string) error {
 		if result.BackupPath != "" {
 			fmt.Printf("Backup created: %s\n", result.BackupPath)
 		}
+		service := upgrade.DetectService()
+		if skipConfirm || service == nil || !term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Printf("\n%s", upgrade.FormatRestartHint(service))
+		} else {
+			restartAfterUpgrade(ctx, service, confirm, upgrade.DetectService)
+		}
 	}
 
 	return nil
+}
+
+// restartAfterUpgrade offers to restart service so the new binary takes
+// effect. When the restart would end runs in progress, it first offers to
+// reconfigure the service so they keep running, then checks a successful
+// change with detect.
+func restartAfterUpgrade(
+	ctx context.Context,
+	service *upgrade.Service,
+	ask func(prompt string, defaultYes bool) bool,
+	detect func() *upgrade.Service,
+) {
+	if service.KeepRunsCommand != "" {
+		fmt.Printf("\nRestarting Dagu also ends runs in progress. This command keeps them running across restarts:\n  %s\n", service.KeepRunsCommand)
+		if ask("Run it now?", true) {
+			// A failed command may have written the drop-in without reloading
+			// systemd, so only a success is checked against the files.
+			if err := service.KeepRuns(ctx); err != nil {
+				fmt.Printf("Failed to update the service: %v\n", err)
+			} else if updated := detect(); updated != nil {
+				service = updated
+			}
+		}
+	}
+
+	fmt.Println()
+	prompt, defaultYes := "Restart Dagu now to use the new version?", true
+	if service.StopsRuns {
+		prompt, defaultYes = "Restart Dagu now? Runs in progress will end.", false
+	}
+	if !ask(prompt, defaultYes) {
+		fmt.Printf("Restart Dagu later to use the new version:\n  %s\n", service.RestartCommand)
+		return
+	}
+	if err := service.Restart(ctx); err != nil {
+		fmt.Printf("Failed to restart Dagu: %v\nRestart it to use the new version:\n  %s\n", err, service.RestartCommand)
+		return
+	}
+	fmt.Println("Restarted Dagu.")
 }
 
 // createProgressCallback returns a callback function for download progress display.
@@ -194,16 +244,51 @@ func createProgressCallback() func(downloaded, total int64) {
 	}
 }
 
-// confirmAction prompts the user for confirmation.
+// confirmAction prompts the user for confirmation, defaulting to no.
 func confirmAction(prompt string) bool {
-	reader := bufio.NewReader(os.Stdin)
-	fmt.Printf("%s [y/N]: ", prompt)
+	return confirm(prompt, false)
+}
 
-	response, err := reader.ReadString('\n')
+// confirm prompts the user for a yes or no answer. An empty answer picks
+// defaultYes; an unreadable one picks no.
+func confirm(prompt string, defaultYes bool) bool {
+	choices := "[y/N]"
+	if defaultYes {
+		choices = "[Y/n]"
+	}
+	fmt.Printf("%s %s: ", prompt, choices)
+
+	response, err := readLine(os.Stdin)
 	if err != nil {
 		return false
 	}
 
-	response = strings.ToLower(strings.TrimSpace(response))
-	return response == "y" || response == "yes"
+	switch strings.ToLower(strings.TrimSpace(response)) {
+	case "":
+		return defaultYes
+	case "y", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+// readLine reads one line from r, without its newline. It reads a byte at a
+// time, so the input after the line stays for the next prompt. A line that
+// ends without a newline is an error.
+func readLine(r io.Reader) (string, error) {
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := r.Read(b)
+		if n > 0 {
+			if b[0] == '\n' {
+				return string(line), nil
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			return string(line), err
+		}
+	}
 }

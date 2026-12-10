@@ -1,0 +1,439 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package untrusted runs an untrusted step (Spec 103, "Untrusted steps").
+//
+// In each process, the process of an untrusted step gets no variable whose
+// name starts with DAGU_, except DAGU_OUTPUT_FILE. When the configuration sets
+// a restricted user, the step also runs with isolation as that user.
+//
+// Begin prepares the step and End ends it. Between the two calls, each
+// process of the step starts through StartManagedProcess.
+package untrusted
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+)
+
+// ErrRunAborted marks an error of an untrusted step after which the run stops:
+// a process of the restricted user survives, or a git folder changed. Dagu
+// cannot give a safe work directory to a later step.
+var ErrRunAborted = errors.New("the run stops")
+
+// IsolationOffLine is the line of the step log when the configuration sets
+// untrusted.isolation to off.
+const IsolationOffLine = "untrusted: isolation is off: the key untrusted.isolation is off"
+
+// reasonIsolationRequired is the failure reason of an untrusted step that finds
+// no restricted user in the configuration, while untrusted.isolation is on.
+const reasonIsolationRequired = "isolation_required"
+
+// ErrIsolationRequired is the error of an untrusted step that cannot start
+// because the configuration has no restricted user and does not turn the
+// isolation off. The step fails before it starts.
+var ErrIsolationRequired = errors.New(reasonIsolationRequired +
+	": the configuration sets no untrusted.uid and no untrusted.gid, and untrusted.isolation is on:" +
+	" set untrusted.uid and untrusted.gid, or set untrusted.isolation to off for development")
+
+// WaitingLine is the line of the step log while the step waits for the end of
+// another untrusted step.
+const WaitingLine = "untrusted: waiting for the restricted user"
+
+// WaitingRunLine is the line of the step log while an isolated untrusted step
+// waits for the end of the other running steps of its run.
+const WaitingRunLine = "untrusted: waiting for the end of the other steps of the run"
+
+// WaitingTrustedLine is the line of the step log while a step waits for the end
+// of an isolated untrusted step of its run.
+const WaitingTrustedLine = "untrusted: waiting for the end of the untrusted step"
+
+// WriteLine writes one line to a step log.
+func WriteLine(w io.Writer, line string) { writeLine(w, line) }
+
+// systemVarPrefix is the prefix of the variables that an untrusted process does
+// not get.
+const systemVarPrefix = "DAGU_"
+
+// Request describes one untrusted step for Begin.
+type Request struct {
+	// StepName names the step in the errors.
+	StepName string
+	// Config is the block untrusted of the configuration.
+	Config config.UntrustedConfig
+	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
+	WorkDir string
+	// ManagedRoot is the root of the work directories that Dagu makes for
+	// its runs (paths.dag_run_work_dir). A folder of a run below it can get
+	// an ACL entry during the step that lets only the restricted user pass
+	// it, so that the restricted user can reach the work directory.
+	ManagedRoot string
+	// WorkingDir is the working directory of the step. It must be in WorkDir.
+	WorkingDir string
+	// OutputLimit is the size limit of the output file.
+	OutputLimit int64
+	// LockDir is the data directory of Dagu. Its folder untrusted holds the
+	// lock file of the host when /run/dagu is not available.
+	LockDir string
+	// Log is the step log for the lines of this package.
+	Log io.Writer
+}
+
+// Step is one untrusted step between Begin and End.
+type Step struct {
+	name string
+	iso  *isolation
+
+	endOnce sync.Once
+	endErr  error
+}
+
+type stepKey struct{}
+
+// ancestorKey marks a context inside an untrusted step, also in a child run
+// that the step starts.
+type ancestorKey struct{}
+
+// WithStep returns ctx with the untrusted step.
+func WithStep(ctx context.Context, step *Step) context.Context {
+	ctx = context.WithValue(ctx, stepKey{}, step)
+	if step != nil {
+		ctx = context.WithValue(ctx, ancestorKey{}, step.name)
+	}
+	return ctx
+}
+
+// childRunKey holds the work directory of the run of the untrusted step that
+// started a child run.
+type childRunKey struct{}
+
+// ForChildRun returns ctx for a child run that an untrusted step starts, such
+// as a DAG tool of the tool bridge. workDir is the work directory of the run
+// of the untrusted step. The child run is trusted: its processes do not get
+// the rules of the untrusted step. An untrusted step of the child run still
+// cannot get isolation, because the parent step holds the restricted user.
+func ForChildRun(ctx context.Context, workDir string) context.Context {
+	if FromContext(ctx) == nil {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, childRunKey{}, workDir)
+	return context.WithValue(ctx, stepKey{}, (*Step)(nil))
+}
+
+// ParentWorkDir returns the work directory of the run of the untrusted step
+// that started the child run of ctx, and false outside such a child run. The
+// untrusted step can change that directory while the child run runs, so its
+// trusted steps get the protections of a trusted step of a run with an
+// untrusted step.
+func ParentWorkDir(ctx context.Context) (string, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	workDir, ok := ctx.Value(childRunKey{}).(string)
+	return workDir, ok
+}
+
+// FromContext returns the untrusted step of ctx, or nil for a trusted step.
+func FromContext(ctx context.Context) *Step {
+	if ctx == nil {
+		return nil
+	}
+	step, _ := ctx.Value(stepKey{}).(*Step)
+	return step
+}
+
+// Begin prepares an untrusted step. Without a restricted user in the
+// configuration, it fails the step with ErrIsolationRequired, unless the
+// configuration sets untrusted.isolation to off: then it writes IsolationOffLine
+// to the step log and the step runs without isolation. With a restricted user,
+// the step runs with isolation, and a failure of the isolation fails the step.
+func Begin(ctx context.Context, req Request) (*Step, error) {
+	step := &Step{name: req.StepName}
+	if !req.Config.Enabled {
+		if !req.Config.IsolationOff {
+			return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrIsolationRequired)
+		}
+		writeLine(req.Log, IsolationOffLine)
+		return step, nil
+	}
+	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
+		// The parent step holds the restricted user until it ends: a wait for it
+		// would never end.
+		return nil, fmt.Errorf("untrusted step %q cannot run inside the untrusted step %q", req.StepName, parent)
+	}
+	if !separateUser(req.Config) {
+		// Begin stops each process of the restricted user: with these IDs, it
+		// would stop the processes of the worker.
+		return nil, fmt.Errorf("untrusted step %q: untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user", req.StepName)
+	}
+	return isolate(ctx, req, step)
+}
+
+// separateUser reports whether the restricted user of cfg is neither the user
+// ID 0 nor the worker user, and its group neither 0 nor the group of the
+// worker.
+func separateUser(cfg config.UntrustedConfig) bool {
+	return cfg.UID != 0 && cfg.GID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.GID) != int64(os.Getegid())
+}
+
+// Isolated reports whether the step runs as the restricted user.
+func (s *Step) Isolated() bool {
+	return s != nil && s.iso != nil
+}
+
+// Home returns the HOME and TMPDIR of the process of an isolated step, or ""
+// without isolation.
+func (s *Step) Home() string {
+	if !s.Isolated() {
+		return ""
+	}
+	return s.iso.home
+}
+
+// OutputFile returns the file of DAGU_OUTPUT_FILE that the process of the step
+// writes. With isolation, it is a file of the restricted user, and End copies
+// it to target before Dagu reads the outputs. Without isolation, it is target.
+func (s *Step) OutputFile(target string) string {
+	if !s.Isolated() || target == "" {
+		return target
+	}
+	return s.iso.setOutputTarget(target)
+}
+
+// End ends the step after a success, a failure, a timeout or a stop. With
+// isolation, it stops each process of the restricted user, gives the work
+// directory back to the user of the worker, and copies the output file. It
+// runs once; a later call returns the first result.
+func (s *Step) End(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.endOnce.Do(func() {
+		if s.iso != nil {
+			s.endErr = s.iso.end(context.WithoutCancel(ctx))
+		}
+	})
+	return s.endErr
+}
+
+// StartManagedProcess starts cmd as cmdutil.StartManagedProcess does. For an
+// untrusted step in ctx, it first applies the rules of the step to cmd: the
+// variables, and with isolation the user, the group, HOME, TMPDIR, the output
+// file and the place of the working directory.
+func StartManagedProcess(ctx context.Context, cmd *exec.Cmd) (*cmdutil.ManagedProcess, error) {
+	step := FromContext(ctx)
+	if step == nil || cmd == nil {
+		if cmd != nil && gitSafetyFrom(ctx) {
+			// Environ also gives the variables that a nil Env inherits.
+			cmd.Env = withGitSafety(cmd.Environ())
+		}
+		return cmdutil.StartManagedProcess(cmd)
+	}
+	release, err := step.prepare(cmd)
+	if err != nil {
+		return nil, err
+	}
+	process, err := cmdutil.StartManagedProcess(cmd)
+	release()
+	if err != nil {
+		if step.iso != nil {
+			step.iso.abandon()
+		}
+		return nil, err
+	}
+	if step.iso != nil {
+		if err := step.iso.started(process.PID()); err != nil {
+			// A process that left the process group can hold the pipes of cmd
+			// until End stops it, and End runs only after this returns: the wait
+			// goes on alone after one second. cmd.WaitDelay cannot bound it:
+			// os/exec reads that field from its own goroutine once the context
+			// of cmd ends.
+			waited := make(chan struct{})
+			go func() {
+				defer close(waited)
+				_ = process.Wait()
+				_ = process.Release()
+			}()
+			select {
+			case <-waited:
+			case <-time.After(time.Second):
+			}
+			return nil, err
+		}
+	}
+	return process, nil
+}
+
+// prepare applies the rules of the step to cmd before it starts. The caller
+// calls release once the start returns.
+func (s *Step) prepare(cmd *exec.Cmd) (release func(), err error) {
+	env := filterEnv(cmd.Env)
+	if s.iso == nil {
+		cmd.Env = env
+		return func() {}, nil
+	}
+	return s.iso.prepare(cmd, env)
+}
+
+// filterEnv returns the variables without those whose names start with DAGU_,
+// except DAGU_OUTPUT_FILE. It never returns nil, so that a process never
+// inherits the variables of Dagu.
+func filterEnv(env []string) []string {
+	filtered := make([]string, 0, len(env))
+	for _, entry := range env {
+		key, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(strings.ToUpper(key), systemVarPrefix) && key != runenv.EnvKeyDAGUOutputFile {
+			continue
+		}
+		filtered = append(filtered, entry)
+	}
+	return filtered
+}
+
+// setEnv returns env with key set to value, once.
+func setEnv(env []string, key, value string) []string {
+	result := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if name == key {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return append(result, key+"="+value)
+}
+
+// handoffSuffix ends the name of the file next to the work directory that
+// exists from the handoff of the work directory until a restore makes it safe.
+const handoffSuffix = ".untrusted-handoff"
+
+// handoffMarker returns the path of the marker of the work directory.
+func handoffMarker(workDir string) (string, error) {
+	abs, err := filepath.Abs(workDir)
+	if err != nil {
+		return "", err
+	}
+	return abs + handoffSuffix, nil
+}
+
+// notGivenBack is the error of a work directory whose marker exists.
+func notGivenBack(workDir, marker string) error {
+	return fmt.Errorf("the work directory %s was given to the restricted user and not given back safely: "+
+		"remove the work directory and the file %s: %w", workDir, marker, ErrRunAborted)
+}
+
+// CheckWorkDir fails when the restricted user got the work directory of a run
+// and no restore made it safe again: the process stopped during an untrusted
+// step, or the restore stopped the run. Each step of the run then fails, in any
+// process, until the operator removes the work directory. The error wraps
+// ErrRunAborted.
+func CheckWorkDir(workDir string) error {
+	if strings.TrimSpace(workDir) == "" {
+		return nil
+	}
+	marker, err := handoffMarker(workDir)
+	if err != nil {
+		return fmt.Errorf("resolve the work directory %s: %w", workDir, err)
+	}
+	_, err = os.Lstat(marker)
+	switch {
+	case err == nil:
+		return notGivenBack(workDir, marker)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	default:
+		return fmt.Errorf("read %s: %w: %w", marker, err, ErrRunAborted)
+	}
+}
+
+// TempDir makes a new empty folder that only the user of the step's processes
+// can use, and returns it with the func that removes it. With isolation, the
+// folder is in the HOME of the step and belongs to the restricted user. A
+// step without isolation, and a trusted step (a nil Step), get a folder in
+// the temp folder of the system.
+func (s *Step) TempDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.tempDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// ReadOnlyDir makes a new empty folder for files that the worker writes for
+// the step's processes, which they can read and cannot write, rename, or
+// replace, and returns it with the func that removes it. With isolation, the
+// folder is in the private folder of the step and belongs to the user of the
+// worker. A step without isolation, and a trusted step (a nil Step), get a
+// folder in the temp folder of the system.
+func (s *Step) ReadOnlyDir(pattern string) (dir string, remove func() error, err error) {
+	if s.Isolated() {
+		return s.iso.readOnlyDir(pattern)
+	}
+	dir, err = os.MkdirTemp("", pattern)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() error { return removeOwnDir(dir) }, nil
+}
+
+// removeOwnDir removes dir, a folder of the process's own user, also when a
+// process left a folder in it that its owner cannot write or read.
+func removeOwnDir(dir string) error {
+	if fileutil.RemoveAll(dir) == nil {
+		return nil
+	}
+	// WalkDir passes each folder to the func before it reads the folder.
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.IsDir() {
+			_ = os.Chmod(path, 0o700) //nolint:gosec // a folder of the step's own user
+		}
+		return nil
+	})
+	return fileutil.RemoveAll(dir)
+}
+
+// ShareReadOnly lets the restricted user read and run the regular file at path
+// and not write it; only the worker and the members of the restricted group
+// can read it. Without isolation, it does nothing.
+func (s *Step) ShareReadOnly(path string) error {
+	if !s.Isolated() {
+		return nil
+	}
+	return s.iso.shareReadOnly(path)
+}
+
+// ShareReadOnlyTree lets the restricted user read each folder and regular file
+// of the tree at dir, a folder that ReadOnlyDir made, and change none of them;
+// only the worker and the members of the restricted group can read them. No
+// file gets the execute permission. The end of ctx stops the share with its
+// error. Without isolation, it does nothing.
+func (s *Step) ShareReadOnlyTree(ctx context.Context, dir string) error {
+	if !s.Isolated() {
+		return nil
+	}
+	return s.iso.shareReadOnlyTree(ctx, dir)
+}
+
+func writeLine(w io.Writer, line string) {
+	if w == nil {
+		return
+	}
+	_, _ = io.WriteString(w, line+"\n")
+}

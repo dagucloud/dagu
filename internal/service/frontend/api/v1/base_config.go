@@ -61,7 +61,7 @@ func (a *API) GetBaseConfig(ctx context.Context, _ api.GetBaseConfigRequestObjec
 	if err := a.requireBaseConfigManagement(); err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 
@@ -71,7 +71,7 @@ func (a *API) GetBaseConfig(ctx context.Context, _ api.GetBaseConfigRequestObjec
 		return nil, ErrFailedToLoadBaseConfig
 	}
 
-	errs := validateBaseConfig(ctx, yamlSpec)
+	errs := a.validateBaseConfig(ctx, yamlSpec)
 	if errs == nil {
 		errs = []string{}
 	}
@@ -87,7 +87,7 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 	if err := a.requireBaseConfigManagement(); err != nil {
 		return nil, err
 	}
-	if err := a.requireDeveloperOrAbove(ctx); err != nil {
+	if err := a.requireDeveloperInScope(ctx); err != nil {
 		return nil, err
 	}
 	if request.Body == nil {
@@ -95,7 +95,7 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 	}
 
 	// Validate before saving — reject on validation error.
-	if errs := validateBaseConfig(ctx, request.Body.Spec); len(errs) > 0 {
+	if errs := a.validateBaseConfig(ctx, request.Body.Spec); len(errs) > 0 {
 		return nil, &Error{
 			Code:       api.ErrorCodeBadRequest,
 			Message:    strings.Join(errs, "; "),
@@ -104,6 +104,9 @@ func (a *API) UpdateBaseConfig(ctx context.Context, request api.UpdateBaseConfig
 	}
 
 	if err := a.baseConfigStore.UpdateSpec(ctx, []byte(request.Body.Spec)); err != nil {
+		if refusal, ok := errors.AsType[*Error](err); ok {
+			return nil, refusal
+		}
 		logger.Error(ctx, "Failed to save base config", tag.Error(err))
 		return nil, ErrFailedToSaveBaseConfig
 	}
@@ -139,7 +142,7 @@ func (a *API) GetWorkspaceBaseConfig(
 		return nil, ErrFailedToLoadWorkspaceBaseConfig
 	}
 
-	errs := validateBaseConfig(ctx, yamlSpec)
+	errs := a.validateBaseConfig(ctx, yamlSpec)
 	if errs == nil {
 		errs = []string{}
 	}
@@ -166,7 +169,7 @@ func (a *API) UpdateWorkspaceBaseConfig(
 		return nil, ErrInvalidRequestBody
 	}
 
-	if errs := validateBaseConfig(ctx, request.Body.Spec); len(errs) > 0 {
+	if errs := a.validateBaseConfig(ctx, request.Body.Spec); len(errs) > 0 {
 		return nil, &Error{
 			Code:       api.ErrorCodeBadRequest,
 			Message:    strings.Join(errs, "; "),
@@ -248,15 +251,14 @@ func (a *API) workspaceBaseConfigStore(workspaceName string) (dagsettings.BaseCo
 
 // validateBaseConfig parses the YAML spec and returns any validation errors.
 // Returns nil when the spec is empty or valid.
-func validateBaseConfig(ctx context.Context, yamlSpec string) []string {
+func (a *API) validateBaseConfig(ctx context.Context, yamlSpec string) []string {
 	if yamlSpec == "" {
 		return nil
 	}
 
-	_, err := spec.LoadYAML(ctx,
-		[]byte(yamlSpec),
-		spec.WithoutEval(),
-	)
+	// The DAGs directory lets an llm block of the base config find its skills.
+	opts := append([]spec.LoadOption{spec.WithoutEval()}, a.dagsDirLoadOptions()...)
+	_, err := spec.LoadYAML(ctx, []byte(yamlSpec), opts...)
 
 	if loadErrs, ok := errors.AsType[ir.ErrorList](err); ok {
 		return loadErrs.ToStringList()

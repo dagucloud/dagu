@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"golang.org/x/sys/windows"
 )
 
@@ -31,12 +32,42 @@ func setupCommand(cmd *exec.Cmd) {
 // killProcessTree terminates pid and its descendant processes on Windows,
 // children before parents. A process that cannot be terminated does not stop the
 // rest of the tree from being killed; all such failures are returned together.
+// A process counts as a child only when it is known to have started no earlier
+// than its parent, so when the start of pid cannot be determined, only pid is
+// terminated.
 func killProcessTree(pid uint32) error {
 	// Process ID 0 is the System Idle Process, which is its own parent.
 	if pid == 0 {
 		return nil
 	}
 
+	h, started, ok := openStarted(pid)
+	if !ok {
+		return terminateProcess(pid)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	return killHeldTree(pid, started)
+}
+
+// openStarted opens pid and reads its creation time. The handle keeps pid from
+// naming a later process until it is closed, and still reads the creation time
+// after the process exits.
+func openStarted(pid uint32) (windows.Handle, int64, bool) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, 0, false
+	}
+	started, ok := procutil.HandleStartTime(h)
+	if !ok {
+		_ = windows.CloseHandle(h)
+		return 0, 0, false
+	}
+	return h, started, true
+}
+
+// killHeldTree is killProcessTree for a pid that the caller holds open and
+// that started at started.
+func killHeldTree(pid uint32, started int64) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return fmt.Errorf("CreateToolhelp32Snapshot failed: %w", err)
@@ -56,7 +87,7 @@ func killProcessTree(pid uint32) error {
 	for {
 		if entry.ParentProcessID == pid && entry.ProcessID != pid {
 			// Recursively kill children first
-			if err := killProcessTree(entry.ProcessID); err != nil {
+			if err := killChildTree(entry.ProcessID, started); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -72,6 +103,23 @@ func killProcessTree(pid uint32) error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// killChildTree kills the tree of pid, whose recorded parent started at
+// parentStarted. Windows keeps a parent ID after the parent exits and may give
+// that ID to a later process, so pid is a child only when it started no
+// earlier than the parent; otherwise it is left alone. The handle stays open
+// until pid is terminated, so the checked process is the one killed.
+func killChildTree(pid uint32, parentStarted int64) error {
+	h, started, ok := openStarted(pid)
+	if !ok {
+		return nil
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	if started < parentStarted {
+		return nil
+	}
+	return killHeldTree(pid, started)
 }
 
 // terminateProcess force-terminates a single process. A process that has already

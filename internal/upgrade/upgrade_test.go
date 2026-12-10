@@ -484,16 +484,81 @@ func TestDetectInstallMethod(t *testing.T) {
 		InstallMethodGoInstall: true,
 		InstallMethodHomebrew:  true,
 		InstallMethodSnap:      true,
-		InstallMethodDocker:    true,
+		InstallMethodContainer: true,
 		InstallMethodUnknown:   true,
 	}
 	if !validMethods[method] {
 		t.Errorf("DetectInstallMethod() returned unknown method: %v", method)
 	}
 
-	knownStrings := []string{"binary", "go install", "homebrew", "snap", "docker", "unknown"}
+	knownStrings := []string{"binary", "go install", "homebrew", "snap", "container", "unknown"}
 	if !slices.Contains(knownStrings, method.String()) {
 		t.Errorf("DetectInstallMethod().String() returned unexpected value: %q", method.String())
+	}
+}
+
+// Kubernetes runtimes such as containerd and CRI-O do not create /.dockerenv.
+func TestDetectInstallMethodInKubernetes(t *testing.T) {
+	t.Setenv("SNAP", "")
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+
+	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
+}
+
+// An install-owner marker next to the executable decides the install method
+// before any other sign, here SNAP. Other content leaves the marker without
+// effect.
+func TestDetectInstallOwner(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	tests := []struct {
+		marker string
+		want   InstallMethod
+	}{
+		{"desktop", InstallMethodDesktop},
+		{"apt\n", InstallMethodApt},
+		{" dnf\r\n", InstallMethodDnf},
+		{"managed-copy", InstallMethodManagedCopy},
+		{"binary", InstallMethodSnap},
+		{"Desktop", InstallMethodSnap},
+		{"", InstallMethodSnap},
+	}
+
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%q", tt.marker), func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "install-owner"), []byte(tt.marker), 0o600))
+
+			require.Equal(t, tt.want, detectInstallMethod(filepath.Join(dir, "dagu")))
+		})
+	}
+}
+
+// Dagu Desktop ships dagu in Contents/MacOS of its app bundle, where only
+// code may lie, so the marker sits in Contents/Resources.
+func TestDetectInstallOwnerInAppBundle(t *testing.T) {
+	t.Setenv("SNAP", "/snap/dagu/1")
+	contents := filepath.Join(t.TempDir(), "Dagu Desktop.app", "Contents")
+	resources := filepath.Join(contents, "Resources")
+	require.NoError(t, os.MkdirAll(resources, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(resources, "install-owner"), []byte("desktop\n"), 0o600))
+
+	require.Equal(t, InstallMethodDesktop, detectInstallMethod(filepath.Join(contents, "MacOS", "dagu")))
+}
+
+func TestCanSelfUpgradeInstallOwner(t *testing.T) {
+	tests := map[InstallMethod]string{
+		InstallMethodDesktop:     "Installed with Dagu Desktop. Update from Dagu Desktop.",
+		InstallMethodApt:         "Installed with apt. Update with apt.",
+		InstallMethodDnf:         "Installed with dnf. Update with dnf.",
+		InstallMethodManagedCopy: "Managed by Dagu Desktop. Update from Dagu Desktop.",
+	}
+
+	for method, want := range tests {
+		t.Run(method.String(), func(t *testing.T) {
+			ok, reason := canSelfUpgrade(method)
+			require.False(t, ok)
+			require.Equal(t, want, reason)
+		})
 	}
 }
 
@@ -506,8 +571,12 @@ func TestInstallMethodString(t *testing.T) {
 		{InstallMethodBinary, "binary"},
 		{InstallMethodHomebrew, "homebrew"},
 		{InstallMethodSnap, "snap"},
-		{InstallMethodDocker, "docker"},
+		{InstallMethodContainer, "container"},
 		{InstallMethodGoInstall, "go install"},
+		{InstallMethodDesktop, "desktop"},
+		{InstallMethodApt, "apt"},
+		{InstallMethodDnf, "dnf"},
+		{InstallMethodManagedCopy, "managed-copy"},
 		{InstallMethod(99), "unknown"},
 	}
 
@@ -517,6 +586,32 @@ func TestInstallMethodString(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("InstallMethod(%d).String() = %q, want %q", tt.method, got, tt.want)
 			}
+		})
+	}
+}
+
+func TestInstallMethodUpgradeCommand(t *testing.T) {
+	tests := []struct {
+		method InstallMethod
+		want   string
+	}{
+		{InstallMethodUnknown, "dagu upgrade"},
+		{InstallMethodBinary, "dagu upgrade"},
+		{InstallMethodHomebrew, "brew upgrade dagu"},
+		{InstallMethodSnap, "snap refresh dagu"},
+		{InstallMethodGoInstall, "go install github.com/dagucloud/dagu/v2/cmd@latest"},
+		// Updating a container means pulling an image and recreating it.
+		{InstallMethodContainer, ""},
+		// The owner of an install-owner marker updates it.
+		{InstallMethodDesktop, ""},
+		{InstallMethodApt, ""},
+		{InstallMethodDnf, ""},
+		{InstallMethodManagedCopy, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method.String(), func(t *testing.T) {
+			require.Equal(t, tt.want, tt.method.UpgradeCommand())
 		})
 	}
 }
@@ -798,6 +893,12 @@ func TestCheckWritePermission(t *testing.T) {
 			t.Error("CheckWritePermission() should error for non-existent directory")
 		}
 	})
+}
+
+func TestPermissionHint(t *testing.T) {
+	require.Equal(t, "try running as Administrator", permissionHint("windows"))
+	require.Equal(t, "try running with sudo", permissionHint("linux"))
+	require.Equal(t, "try running with sudo", permissionHint("darwin"))
 }
 
 func TestFindBinary(t *testing.T) {

@@ -371,8 +371,8 @@ func (p *tunnelProxy) requests() []string {
 	return append([]string(nil), p.requested...)
 }
 
-// socksProxy is a SOCKS5 server, without authentication, that connects
-// every request to one address and records the address requested.
+// socksProxy is a SOCKS5 and SOCKS4 server, without authentication, that
+// connects every request to one address and records the address requested.
 type socksProxy struct {
 	addr      string
 	mu        sync.Mutex
@@ -403,6 +403,10 @@ func (p *socksProxy) serve(conn net.Conn, target string) {
 	// Greeting: version, method count, methods; answer "no authentication".
 	header := make([]byte, 2)
 	if _, err := io.ReadFull(reader, header); err != nil {
+		return
+	}
+	if header[0] == 4 {
+		p.serve4(conn, reader, target)
 		return
 	}
 	if _, err := io.ReadFull(reader, make([]byte, header[1])); err != nil {
@@ -444,6 +448,28 @@ func (p *socksProxy) serve(conn net.Conn, target string) {
 	pipe(&readerConn{Conn: conn, reader: reader}, upstream)
 }
 
+// serve4 answers a SOCKS4 request past its version and command: the port,
+// the IPv4 address, and a user ID ending in a zero byte.
+func (p *socksProxy) serve4(conn net.Conn, reader *bufio.Reader, target string) {
+	request := make([]byte, 6)
+	if _, err := io.ReadFull(reader, request); err != nil {
+		return
+	}
+	if _, err := reader.ReadBytes(0); err != nil {
+		return
+	}
+	p.mu.Lock()
+	p.requested = append(p.requested, net.JoinHostPort(net.IP(request[2:]).String(), fmt.Sprint(int(request[0])<<8|int(request[1]))))
+	p.mu.Unlock()
+	upstream, err := net.Dial("tcp", target)
+	if err != nil {
+		_, _ = conn.Write([]byte{0, 91, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	_, _ = conn.Write([]byte{0, 90, 0, 0, 0, 0, 0, 0})
+	pipe(&readerConn{Conn: conn, reader: reader}, upstream)
+}
+
 func (p *socksProxy) requests() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -466,6 +492,41 @@ func pipe(a, b net.Conn) {
 	_ = a.Close()
 	_ = b.Close()
 	<-done
+}
+
+// closeGracefully makes site close each connection as a server that
+// half-closes after its last message and reads what the client sent
+// meanwhile, before StartTLS. A refused handshake otherwise closes with the
+// client's data unread, which resets the connection, and on Windows a reset
+// discards what the proxy received and had not yet read: the alert refusing
+// its certificate.
+func closeGracefully(site *httptest.Server) {
+	site.Listener = gracefulListener{Listener: site.Listener}
+}
+
+// gracefulCloseWait bounds how long a closing connection reads what the
+// client still sends.
+const gracefulCloseWait = 2 * time.Second
+
+type gracefulListener struct{ net.Listener }
+
+func (l gracefulListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return gracefulConn{Conn: conn}, nil
+}
+
+type gracefulConn struct{ net.Conn }
+
+func (c gracefulConn) Close() error {
+	if tcp, ok := c.Conn.(*net.TCPConn); ok {
+		_ = tcp.CloseWrite()
+		_ = tcp.SetReadDeadline(time.Now().Add(gracefulCloseWait))
+		_, _ = io.Copy(io.Discard, tcp)
+	}
+	return c.Conn.Close()
 }
 
 // waitForEvent polls the proxy's events until one of kind arrives.

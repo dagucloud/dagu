@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -16,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -258,6 +261,7 @@ func TestListDAGsIgnoresPinStoreError(t *testing.T) {
 
 // Pins never change DAG files, so Git sync read-only mode allows them.
 func TestPinDAGAllowedInGitSyncReadOnlyMode(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
 		cfg.GitSync.PushEnabled = false
@@ -269,4 +273,73 @@ func TestPinDAGAllowedInGitSyncReadOnlyMode(t *testing.T) {
 	var details api.GetDAGDetails200JSONResponse
 	server.Client().Get("/api/v1/dags/alpha").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
 	assert.True(t, details.Pinned)
+}
+
+// The status and lastRun sorts keep pinned DAGs first only where the list asks
+// for it. The alternate-directory list (MCP) reports pins but ignores them for
+// the order, as it does for the other sorts.
+func TestListDAGsRunSortPinnedFirstOnlyWhereRequested(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	helper := test.Setup(t, test.WithStatusPersistence())
+	writePinTestDAGs(t, helper, "alpha", "beta", "gamma")
+	apiImpl, _ := newDAGPinAPI(t, helper)
+
+	_, err := apiImpl.PinDAG(ctx, api.PinDAGRequestObject{FileName: "gamma"})
+	require.NoError(t, err)
+
+	for _, sortField := range []string{"status", "lastRun"} {
+		t.Run(sortField, func(t *testing.T) {
+			sseAny, err := apiImpl.GetDAGsListData(ctx, "perPage=3&sort="+sortField)
+			require.NoError(t, err)
+			sse, ok := sseAny.(api.ListDAGs200JSONResponse)
+			require.True(t, ok)
+			assert.Equal(t, []string{"gamma", "alpha", "beta"}, listedFileNames(sse.Dags))
+			assert.Empty(t, sse.Errors)
+
+			mcpAny, err := apiImpl.GetDAGsListDataIncludingAltDirs(ctx, "perPage=3&sort="+sortField)
+			require.NoError(t, err)
+			mcp, ok := mcpAny.(api.ListDAGs200JSONResponse)
+			require.True(t, ok)
+			assert.Equal(t, []string{"alpha", "beta", "gamma"}, listedFileNames(mcp.Dags))
+			assert.Equal(t, []bool{false, false, true}, listedPinned(mcp.Dags))
+		})
+	}
+}
+
+// A DAG's periods follow it when it is renamed and go when it is deleted, so
+// a period file never outlives its DAG or reaches a DAG that takes the name.
+func TestDAGPeriodsFollowRenameAndDelete(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	helper := test.Setup(t, test.WithStatusPersistence())
+	writePinTestDAGs(t, helper, "alpha")
+	periods := store.NewPeriodStore(
+		helper.Backend.Collection(persis.CollectionSchedulerState),
+		helper.Backend.Collection(persis.CollectionSchedulerProcess),
+		nil,
+	)
+	suspended := schedulerstate.Period{From: time.Now().Add(-2 * time.Hour).UTC(), To: time.Now().Add(-time.Hour).UTC()}
+	require.NoError(t, periods.AddSuspended(ctx, "alpha", suspended))
+	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithPeriodStore(periods))
+	ended := func(dag string) []schedulerstate.Period {
+		t.Helper()
+		got, _, err := periods.Ended(ctx, dag)
+		require.NoError(t, err)
+		return got
+	}
+
+	_, err := apiImpl.RenameDAG(ctx, api.RenameDAGRequestObject{
+		FileName: "alpha",
+		Body:     &api.RenameDAGJSONRequestBody{NewFileName: "omega"},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, ended("alpha"))
+	require.Len(t, ended("omega"), 1)
+	assert.True(t, suspended.From.Equal(ended("omega")[0].From))
+
+	_, err = apiImpl.DeleteDAG(ctx, api.DeleteDAGRequestObject{FileName: "omega"})
+	require.NoError(t, err)
+	assert.Empty(t, ended("omega"))
+	assert.NoDirExists(t, filepath.Join(helper.Config.Paths.DataDir, "scheduler", "dags"), "no period file is left")
 }

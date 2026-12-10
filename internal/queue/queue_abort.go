@@ -11,6 +11,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -30,7 +31,10 @@ func (e *DAGRunNotQueuedError) Error() string {
 }
 
 // AbortQueuedDAGRun marks the latest visible queued attempt as aborted, hides it,
-// and removes the dag-run record only when no visible attempts remain.
+// and removes the dag-run record only when no visible attempts remain. A run
+// that a restart policy queued stays visible instead, with a stop request, so
+// the dequeue counts as an operator stop. A retry-disabled run stays visible
+// too, without a stop request.
 func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef) error {
 	attempt, err := dagRunRepository.FindAttempt(ctx, dagRun)
 	if err != nil {
@@ -45,7 +49,7 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 		return newDAGRunNotQueuedError(status)
 	}
 
-	finishedAt := time.Now().UTC().Format(time.RFC3339)
+	finishedAt := stringutil.FormatTime(time.Now().UTC())
 	currentStatus, swapped, err := dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
 		dagRun,
@@ -66,6 +70,21 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 	}
 	if !swapped {
 		return newDAGRunNotQueuedError(currentStatus)
+	}
+
+	// The scheduler derives the next restart from the latest visible run, so
+	// hiding this one would make it queue the same run again.
+	if status.TriggerType == ir.TriggerTypeRestart {
+		if err := attempt.Abort(ctx); err != nil {
+			return fmt.Errorf("record stop request: %w", err)
+		}
+		return nil
+	}
+
+	// A retry-disabled run keeps its only attempt as a readable aborted run,
+	// without a stop request.
+	if status.RetryDisabled {
+		return nil
 	}
 
 	if err := attempt.Hide(ctx); err != nil {

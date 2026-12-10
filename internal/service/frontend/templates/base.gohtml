@@ -9,6 +9,7 @@
     <title>{{ navbarTitle }}</title>
     <script>
       function getConfig() {
+        {{- $update := updateStatus }}
         return {
           apiURL: "{{ apiURL }}",
           basePath: "{{ basePath }}",
@@ -28,12 +29,21 @@
           proxyButtonLabel: "{{ js proxyButtonLabel }}",
           terminalEnabled: "{{ terminalEnabled }}" === "true",
           gitSyncEnabled: "{{ gitSyncEnabled }}" === "true",
+          connectionsEnabled: "{{ connectionsEnabled }}" === "true",
+          projectsEnabled: "{{ projectsEnabled }}" === "true",
           permissions: {
             writeDags: "{{ permissionsWriteDags }}" === "true",
             runDags: "{{ permissionsRunDags }}" === "true",
           },
-          updateAvailable: "{{ updateAvailable }}" === "true",
-          latestVersion: "{{ latestVersion }}",
+          updateAvailable: "{{ $update.UpdateAvailable }}" === "true",
+          latestVersion: "{{ js $update.LatestVersion }}",
+          upgradeCommand: "{{ js $update.UpgradeCommand }}",
+          installMethod: "{{ js $update.InstallMethod }}",
+          restartRequired: "{{ $update.RestartRequired }}" === "true",
+          restartCommand: "{{ js $update.RestartCommand }}",
+          restartStopsRuns: "{{ $update.RestartStopsRuns }}" === "true",
+          restartCanKeepRuns: "{{ $update.RestartCanKeepRuns }}" === "true",
+          webUpgradeAvailable: "{{ $update.WebUpgradeAvailable }}" === "true",
           license: {
             valid: "{{ licenseValid }}" === "true",
             plan: "{{ licensePlan }}",

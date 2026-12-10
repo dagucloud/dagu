@@ -213,24 +213,24 @@ func (e *extractExecutor) Run(ctx context.Context) error {
 	e.cancel = cancel
 	e.mu.Unlock()
 
-	outputs, line, warnings, err := e.run(ctx)
+	out, err := e.run(ctx)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if err != nil {
 		e.exitCode = 1
 		return err
 	}
-	e.outputs = outputs
-	for _, w := range warnings {
+	e.outputs = out.outputs
+	for _, w := range out.warnings {
 		_, _ = fmt.Fprintln(e.stderr, "warning: "+w)
 	}
-	_, _ = fmt.Fprintln(e.stdout, line)
+	_, _ = fmt.Fprintln(e.stdout, out.line)
 	return nil
 }
 
 // run lists the sheet, finds the cells from the cache or the model, reads
 // them, and returns the outputs, the stdout line, and the warnings.
-func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []string, error) {
+func (e *extractExecutor) run(ctx context.Context) (outcome, error) {
 	if e.cfg.Cache {
 		stepKey := e.step.ID
 		if stepKey == "" {
@@ -248,7 +248,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 		Formulas:   workbook.FormulaMode(e.cfg.Formulas),
 	})
 	if err != nil {
-		return nil, "", nil, err
+		return outcome{}, err
 	}
 
 	result, source, err := e.locate(ctx, layout)
@@ -256,7 +256,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 		if e.cache != nil {
 			e.cache.Discard()
 		}
-		return nil, "", nil, err
+		return outcome{}, err
 	}
 	warnings := append([]string{}, result.Warnings...)
 	if e.cache != nil {
@@ -276,7 +276,7 @@ func (e *extractExecutor) run(ctx context.Context) (map[string]any, string, []st
 
 	line := fmt.Sprintf("Extracted %d %s from %s %s (%s)", len(e.cfg.extractProperties), plural(len(e.cfg.extractProperties), "field"),
 		workbook.Base(e.path), result.Sheet, e.sourceNote(source))
-	return outputs, line, warnings, nil
+	return outcome{outputs: outputs, line: line, warnings: warnings}, nil
 }
 
 func (e *extractExecutor) sourceNote(source string) string {
@@ -388,7 +388,7 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 			errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
 			continue
 		}
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, &llmpkg.ChatRequest{
+		answer, err := e.ask(ctx, provider, m, &llmpkg.ChatRequest{
 			Model:       m.cfg.Model,
 			Messages:    messages,
 			Temperature: m.cfg.Temperature,
@@ -402,18 +402,12 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 					Parameters:  e.parameters,
 				},
 			}},
-			ToolChoice: "required",
-		}, llmpkg.DefaultLogicalRetryConfig())
+			ToolChoice: agentstep.ToolChoiceRequired,
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
 			}
-			errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
-			continue
-		}
-		e.usage.add(resp.Usage)
-		answer, err := agentstep.StructuredAnswer(resp)
-		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", m.label(), err))
 			continue
 		}
@@ -433,6 +427,31 @@ func (e *extractExecutor) query(ctx context.Context, layout *workbook.SheetLayou
 		return result, labels, nil
 	}
 	return nil, nil, fmt.Errorf("model request failed: %w", errors.Join(errs...))
+}
+
+// ask asks one model for a structured answer and counts the tokens of its
+// calls. An answer that cannot be used is logged and corrected once, as
+// plain messages, before the model counts as failed.
+func (e *extractExecutor) ask(ctx context.Context, provider llmpkg.Provider, m model, req *llmpkg.ChatRequest) (json.RawMessage, error) {
+	corrected := false
+	for {
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		if err != nil {
+			return nil, err
+		}
+		e.usage.add(resp.Usage)
+		answer, err := agentstep.StructuredAnswer(resp)
+		if err == nil {
+			return answer, nil
+		}
+		rejected := e.masker.MaskString(agentstep.RejectedAnswer(resp))
+		_, _ = fmt.Fprintf(e.stderr, "warning: %s answer rejected: %v\n%s\n", m.label(), err, rejected)
+		if corrected {
+			return nil, err
+		}
+		corrected = true
+		agentstep.AppendCorrection(req, rejected, err)
+	}
 }
 
 // ensureModels resolves the configured models on the first request, so a

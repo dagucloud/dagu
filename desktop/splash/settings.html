@@ -1,0 +1,95 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Yota Hamada
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Dagu Desktop Settings</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="settings.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h2>Web</h2>
+        <form id="port-form" class="row">
+          <label for="port">Port</label>
+          <input id="port" type="number" min="1" max="65535" required />
+          <button type="submit">Save</button>
+        </form>
+        <p class="hint" id="url"></p>
+        <p class="hint">Saving restarts Dagu. Runs in progress keep running.</p>
+      </section>
+
+      <section>
+        <h2>Coordinator</h2>
+        <label class="check">
+          <input type="checkbox" id="coordinator" />
+          Run a coordinator for workers on this computer
+        </label>
+        <p class="hint">Changing this restarts Dagu. Runs in progress keep running.</p>
+        <dl>
+          <dt>Address</dt>
+          <dd id="coordinator-address"></dd>
+          <dt>CA certificate</dt>
+          <dd id="ca-file"></dd>
+        </dl>
+        <button type="button" id="show-peer-token">Show Peer Token…</button>
+      </section>
+
+      <section id="sign-in-section" hidden>
+        <h2>Browser sign-in</h2>
+        <p class="hint" id="sign-in"></p>
+        <div class="row">
+          <button type="button" id="show-browser-password" hidden>Show Password…</button>
+          <button type="button" id="change-browser-password" hidden>Set New Password…</button>
+        </div>
+      </section>
+
+      <section id="cli-section" hidden>
+        <h2>Command line tool</h2>
+        <p class="hint">Run dagu in a terminal with the same workflows and data.</p>
+        <button type="button" id="install-cli">Install the Command Line Tool…</button>
+      </section>
+
+      <section id="mcp-section" hidden>
+        <h2>MCP clients</h2>
+        <form id="mcp-form" class="row">
+          <select id="mcp-client" aria-label="Client"></select>
+          <select id="mcp-role" aria-label="Role">
+            <option value="viewer">Viewer</option>
+            <option value="operator">Operator</option>
+            <option value="developer" selected>Developer</option>
+            <option value="manager">Manager</option>
+            <option value="admin">Admin</option>
+          </select>
+          <button type="submit" id="set-up-mcp">Set Up</button>
+        </form>
+        <p class="hint">
+          Dagu Desktop creates an API key with the role for the client and
+          writes it to the client's settings. Setting a client up again
+          replaces its key.
+        </p>
+      </section>
+
+      <section id="notices-section" hidden>
+        <h2>Licenses</h2>
+        <button type="button" id="show-notices">Show Third-Party Notices</button>
+      </section>
+
+      <section id="remove" hidden>
+        <h2>Remove</h2>
+        <p class="hint">
+          Stops Dagu and removes its background service and the copies of Dagu Desktop.
+          Runs in progress keep running, and your workflows and data stay.
+        </p>
+        <button type="button" id="remove-app">Remove Dagu Desktop…</button>
+      </section>
+
+      <p id="status" role="status"></p>
+    </main>
+  </body>
+</html>

@@ -5,6 +5,7 @@ package spec
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,6 +146,35 @@ params:
 	assert.Empty(t, dag.DefaultParams)
 }
 
+// A title labels the parameter in start forms while the name stays the
+// identifier, so both the definition and the rendered schema carry it.
+func TestInlineParamDefs_Title(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: titled-inline-param
+params:
+  - name: region
+    title: AWS region
+    description: Region the instances are launched in.
+    enum: [us-east-1, us-west-2]
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithoutEval())
+	require.NoError(t, err)
+	require.Len(t, dag.ParamDefs, 1)
+	assert.Equal(t, "region", dag.ParamDefs[0].Name)
+	assert.Equal(t, "AWS region", dag.ParamDefs[0].Title)
+
+	var schema struct {
+		Properties map[string]struct {
+			Title string `json:"title"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(dag.ParamSchema, &schema))
+	assert.Equal(t, "AWS region", schema.Properties["region"].Title)
+}
+
 func TestInlineParamDefs_RejectDuplicateNames(t *testing.T) {
 	t.Parallel()
 
@@ -178,19 +209,25 @@ params:
 	assert.Contains(t, err.Error(), `default does not match pattern`)
 }
 
-func TestInlineParamDefs_RejectNonStringDescription(t *testing.T) {
+func TestInlineParamDefs_RejectNonStringText(t *testing.T) {
 	t.Parallel()
 
-	yaml := []byte(`
-name: invalid-inline-description
+	for _, field := range []string{"title", "description"} {
+		t.Run(field, func(t *testing.T) {
+			t.Parallel()
+
+			yaml := []byte(`
+name: invalid-inline-text
 params:
   - name: notes
-    description: 123
+    ` + field + `: 123
 `)
 
-	_, err := LoadYAML(context.Background(), yaml, WithoutEval())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), `description must be a string`)
+			_, err := LoadYAML(context.Background(), yaml, WithoutEval())
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), field+` must be a string`)
+		})
+	}
 }
 
 func TestInlineParamDefs_EvalResolvesDuringNormalBuild(t *testing.T) {
@@ -518,6 +555,56 @@ steps:
 	require.Equal(t, []string{"region=us-west-2", "count=5", "debug=true"}, reloaded.Params)
 }
 
+// The schema library decodes enum members and defaults as float64, which
+// rounds integers above 2^53. A number param keeps float64 members and
+// defaults, an integer param keeps exact ones in every branch, and a boolean
+// property schema and an object default still load.
+func TestExternalSchemaParams_KeepLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: schema-large-integers
+params:
+  schema:
+    type: object
+    properties:
+      unused: false
+      serial:
+        type: integer
+        enum: [9007199254740993]
+      limit:
+        type: integer
+        enum: [9007199254740993]
+        default: 9007199254740993
+      weight:
+        type: number
+        enum: [9007199254740993]
+      scale:
+        type: number
+        enum: [9007199254740993]
+        default: 9007199254740993
+      level:
+        type: integer
+        default: 9007199254740993
+        oneOf:
+          - type: number
+            const: 9007199254740993
+      config:
+        type: object
+        properties:
+          id:
+            type: integer
+            enum: [9007199254740993]
+        default:
+          id: 9007199254740993
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithoutEval(), WithParams("serial=9007199254740993 weight=9007199254740993"))
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "serial=9007199254740993")
+	assert.Contains(t, dag.Params, "limit=9007199254740993")
+}
+
 func TestExternalSchemaParamDefs_MetadataAndExecution(t *testing.T) {
 	t.Parallel()
 
@@ -561,4 +648,326 @@ func TestExternalSchemaParamDefs_MetadataAndExecution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"count=4", "region=us-east-1"}, dag.Params)
 	assert.JSONEq(t, `{"region":"us-east-1","count":"4"}`, dag.ParamsJSON)
+}
+
+// An eval that reads the run's dates or context waits for the run: a load
+// without run values leaves it, and every eval after it, unset. An eval
+// before it, and a param the caller gives, keep their values.
+func TestInlineParamDefs_EvalReadingRunValuesWaitsForTheRun(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-run-values
+dates:
+  target_day: -1d
+params:
+  - name: region
+    eval: "us-east-1"
+  - name: day
+    eval: "${dates.target_day}"
+  - name: run
+    eval: "${context.run.id}"
+  - name: path
+    eval: "/data/$region"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Equal(t, []string{"day", "run", "path"}, dag.DeferredParams)
+	require.Len(t, dag.ParamDefs, 4)
+	assert.Equal(t, "${dates.target_day}", dag.ParamDefs[1].Eval)
+
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(`day=2026-11-01`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1", "day=2026-11-01"}, dag.Params)
+	assert.Equal(t, []string{"run", "path"}, dag.DeferredParams)
+
+	dates := []ir.DateValue{{Name: "target_day", Value: "2026-11-09"}}
+	runContext := cmnvalue.NewBuiltinContext(map[string]string{"context.run.id": "run-1"})
+	dag, err = LoadYAML(context.Background(), yaml, WithRunValues(dates, runContext))
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"region=us-east-1",
+		"day=2026-11-09",
+		"run=run-1",
+		"path=/data/us-east-1",
+	}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+}
+
+// A param that waits for the run is neither required nor defaulted while
+// the DAG loads without the run's values: its eval decides it at the start.
+func TestInlineParamDefs_WaitingEvalSkipsRequiredAndDefault(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-run-values-required
+dates:
+  target_day: -1d
+params:
+  - name: region
+    type: string
+  - name: day
+    type: string
+    required: true
+    default: "1970-01-01"
+    eval: "${dates.target_day}"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(`region=eu`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=eu"}, dag.Params)
+	assert.Equal(t, []string{"day"}, dag.DeferredParams)
+
+	dag, err = LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	assert.Empty(t, dag.Params)
+	assert.Equal(t, []string{"day"}, dag.DeferredParams)
+
+	dates := []ir.DateValue{{Name: "target_day", Value: "2026-11-09"}}
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(`region=eu`), WithRunValues(dates, cmnvalue.BuiltinContext{}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=eu", "day=2026-11-09"}, dag.Params)
+}
+
+// The run's values belong to the DAG the run starts: a local DAG in the
+// same file keeps its own waiting params for when it starts.
+func TestInlineParamDefs_RunValuesStayWithTheFirstDocument(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: parent
+dates:
+  target_day: -1d
+params:
+  - name: day
+    eval: "${dates.target_day}"
+steps:
+  - action: dag.run
+    with:
+      dag: child
+
+---
+
+name: child
+dates:
+  child_day: -2d
+params:
+  - name: day
+    eval: "${dates.child_day}"
+steps:
+  - run: echo ${params.day}
+`)
+
+	dates := []ir.DateValue{{Name: "target_day", Value: "2026-11-09"}}
+	dag, err := LoadYAML(context.Background(), yaml, WithRunValues(dates, cmnvalue.BuiltinContext{}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"day=2026-11-09"}, dag.Params)
+
+	child, ok := dag.LocalDAGs["child"]
+	require.True(t, ok)
+	assert.Empty(t, child.Params)
+	assert.Equal(t, []string{"day"}, child.DeferredParams)
+}
+
+// A map-form worker selector resolves as the DAG loads and routes the run,
+// so a load that defers evals still evaluates them when the selector reads
+// a value, unless it defers all of them and leaves the selector unresolved.
+func TestInlineParamDefs_WorkerSelectorKeepsEvalsAtLoad(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-worker-selector
+worker_selector:
+  region: ${params.region}
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+	assert.Equal(t, map[string]string{"region": "us-east-1"}, dag.WorkerSelector)
+
+	// DeferAllParamEvals keeps the eval waiting and the selector as written.
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(""), DeferAllParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region"}, dag.DeferredParams)
+	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
+}
+
+func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-queue
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Empty(t, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+
+	dag, err = LoadYAML(context.Background(), yaml, WithParams(""), DeferAllParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region"}, dag.DeferredParams)
+	assert.Equal(t, "bench-${params.region}", dag.Queue)
+}
+
+// A load that defers evals still evaluates the base config's params when the
+// queue the DAG resolves, its own or else the base's, reads a value. Each
+// eval that would fail shows it stayed deferred.
+func TestInlineParamDefs_BaseDynamicQueueDeferral(t *testing.T) {
+	t.Parallel()
+
+	writeBase := func(t *testing.T, content string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "base.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+
+	t.Run("StaticChildQueueSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-static
+queue: static-q
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "static-q", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+
+	t.Run("InheritedBaseDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-inherited
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("ChildDynamicQueueEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: base-static
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-dynamic
+queue: "bench-${params.region}"
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		require.NoError(t, err)
+		assert.Equal(t, "bench-us-east-1", dag.Queue)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("WithQueueOverrideSkipsBaseDynamicQueueEval", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+queue: "bench-${params.region}"
+params:
+  - name: region
+    eval: "`+"`command_that_does_not_exist_12345`"+`"
+`)
+		child := []byte(`
+name: child-override
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals(), WithQueue("manual"))
+		require.NoError(t, err)
+		assert.Equal(t, "manual", dag.Queue)
+		assert.Contains(t, dag.DeferredParams, "region")
+	})
+}
+
+func TestInlineParamDefs_EvalDoesNotExecuteExpandedVariableCommands(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+
+	dir := t.TempDir()
+	backtickMarker := filepath.Join(dir, "dagu-param-backtick")
+	subshellMarker := filepath.Join(dir, "dagu-param-subshell")
+	backtickPayload := "`touch \"" + backtickMarker + "\"`"
+	subshellPayload := "$(touch \"" + subshellMarker + "\")"
+
+	yaml := []byte(`
+name: eval-injection-guard
+params:
+  - name: payload
+    default: ""
+  - name: braced_payload
+    default: ""
+  - name: from_unbraced
+    eval: "$payload"
+  - name: from_braced
+    eval: "${braced_payload}"
+  - name: from_backtick_cmd
+    eval: "` + "`" + `printf '%s' \"$payload\"` + "`" + `"
+  - name: from_subshell_cmd
+    eval: "$(printf '%s' \"${braced_payload}\")"
+  - name: from_param_ref_cmd
+    eval: "` + "`" + `printf '%s' \"${params.braced_payload}\"` + "`" + `"
+`)
+
+	paramsJSON, err := json.Marshal(map[string]string{
+		"payload":        backtickPayload,
+		"braced_payload": subshellPayload,
+	})
+	require.NoError(t, err)
+
+	dag, err := LoadYAML(
+		context.Background(),
+		yaml,
+		WithParams(string(paramsJSON)),
+	)
+	require.NoError(t, err)
+	assert.Contains(t, dag.Params, "from_unbraced="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_braced="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_backtick_cmd="+backtickPayload)
+	assert.Contains(t, dag.Params, "from_subshell_cmd="+subshellPayload)
+	assert.Contains(t, dag.Params, "from_param_ref_cmd="+subshellPayload)
+	assert.NoFileExists(t, backtickMarker)
+	assert.NoFileExists(t, subshellMarker)
 }

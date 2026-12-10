@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -16,19 +17,19 @@ import (
 )
 
 // NewLLMProvider builds an LLM provider from a resolved DAG or step LLM config.
-// The API key and base URL are evaluated against the current runtime env.
+// The API key and base URL are evaluated against the current runtime env. A
+// config with a provider order is refused unless its provider is openrouter.
 func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, error) {
 	providerType, err := llmpkg.ParseProviderType(cfg.Provider)
 	if err != nil {
 		// ParseProviderType already reports an invalid provider by name.
 		return nil, err
 	}
-
-	apiKeyEnvVar := cfg.APIKeyName
-	if apiKeyEnvVar == "" {
-		apiKeyEnvVar = llmpkg.DefaultAPIKeyEnvVar(providerType)
+	if len(cfg.ProviderOrder) > 0 && providerType != llmpkg.ProviderOpenRouter {
+		return nil, fmt.Errorf("provider_order is only supported by the openrouter provider, not %q", cfg.Provider)
 	}
 
+	apiKeyEnvVar := apiKeyName(cfg, providerType)
 	var apiKey string
 	if apiKeyEnvVar != "" {
 		apiKey, err = ResolveString(ctx, NormalizeEnvVarExpr(apiKeyEnvVar), cmnvalue.WorkflowField("api_key"))
@@ -48,15 +49,9 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 		baseURL = llmpkg.DefaultBaseURL(providerType)
 	}
 
-	provider, err := llmpkg.NewProvider(providerType, llmpkg.Config{
-		APIKey:          apiKey,
-		BaseURL:         baseURL,
-		Timeout:         5 * time.Minute,
-		MaxRetries:      3,
-		InitialInterval: 1 * time.Second,
-		MaxInterval:     30 * time.Second,
-		Multiplier:      2.0,
-	})
+	clientCfg := llmClientConfig(apiKey, baseURL)
+	clientCfg.ProviderOrder = cfg.ProviderOrder
+	provider, err := llmpkg.NewProvider(providerType, clientCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
 	}
@@ -64,8 +59,55 @@ func NewLLMProvider(ctx context.Context, cfg *ir.LLMConfig) (llmpkg.Provider, er
 	return provider, nil
 }
 
+// The base URL and the key of a provider client whose requests go through
+// the model gateway. The gateway sends each request to the connection's own
+// base URL with its key, so the client holds neither.
+const (
+	gatewayBaseURL = "http://model-gateway.invalid"
+	gatewayKey     = "dagu-model-gateway"
+)
+
+// NewGatewayLLMProvider builds an LLM provider of providerType whose requests
+// go through transport, a model gateway that adds the key of a model
+// connection. The provider holds neither the key nor the base URL, and the
+// gateway's limits bound each request.
+func NewGatewayLLMProvider(providerType llmpkg.ProviderType, transport http.RoundTripper) (llmpkg.Provider, error) {
+	clientCfg := llmClientConfig(gatewayKey, gatewayBaseURL)
+	clientCfg.Transport = transport
+	// The gateway's timeouts bound the request, not a shorter one of the
+	// client.
+	clientCfg.DisableRequestTimeout = true
+	provider, err := llmpkg.NewProvider(providerType, clientCfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create LLM provider: %w", err)
+	}
+	return provider, nil
+}
+
+// llmClientConfig returns the client settings of a step's LLM provider.
+func llmClientConfig(apiKey, baseURL string) llmpkg.Config {
+	return llmpkg.Config{
+		APIKey:          apiKey,
+		BaseURL:         baseURL,
+		Timeout:         5 * time.Minute,
+		MaxRetries:      3,
+		InitialInterval: 1 * time.Second,
+		MaxInterval:     30 * time.Second,
+		Multiplier:      2.0,
+	}
+}
+
+// apiKeyName returns the variable that holds the API key of cfg: api_key_name,
+// or else the default variable of the provider.
+func apiKeyName(cfg *ir.LLMConfig, providerType llmpkg.ProviderType) string {
+	if cfg.APIKeyName != "" {
+		return cfg.APIKeyName
+	}
+	return llmpkg.DefaultAPIKeyEnvVar(providerType)
+}
+
 // ResolveModels evaluates variable substitution in the provider and model name of
-// each entry. base_url is resolved later, when the provider is built, once shared
+// each entry. An entry with a model connection needs no provider. base_url is resolved later, when the provider is built, once shared
 // config has been merged in; api_key_name is not value-resolved at all, since it
 // names an environment variable the provider construction reads.
 func ResolveModels(ctx context.Context, models []ir.ModelEntry) ([]ir.ModelEntry, error) {
@@ -75,7 +117,7 @@ func ResolveModels(ctx context.Context, models []ir.ModelEntry) ([]ir.ModelEntry
 		if err != nil {
 			return nil, fmt.Errorf("failed to evaluate provider: %w", err)
 		}
-		if provider == "" {
+		if provider == "" && model.Connection == "" {
 			return nil, emptyAfterResolution("provider", model.Provider)
 		}
 		name, err := ResolveString(ctx, model.Name, cmnvalue.WorkflowField("llm.model"))
@@ -110,17 +152,23 @@ func EffectiveLLMConfig(cfg *ir.LLMConfig, model ir.ModelEntry) *ir.LLMConfig {
 		System:                cfg.System,
 		Stream:                cfg.Stream,
 		Thinking:              cfg.Thinking,
-		Tools:                 cfg.Tools,
+		ToolEntries:           cfg.ToolEntries,
+		Skills:                cfg.Skills,
+		MaxTools:              cfg.MaxTools,
+		ToolResultMaxBytes:    cfg.ToolResultMaxBytes,
 		MaxToolIterations:     cfg.MaxToolIterations,
 		MaxContextTokens:      cfg.MaxContextTokens,
 		ObservationMaxBytes:   cfg.ObservationMaxBytes,
 		ObservationKeepRecent: cfg.ObservationKeepRecent,
 		WebSearch:             cfg.WebSearch,
+		Files:                 cfg.Files,
+		MaxFileChars:          cfg.MaxFileChars,
 		Temperature:           coalescePtr(model.Temperature, cfg.Temperature),
 		MaxTokens:             coalescePtr(model.MaxTokens, cfg.MaxTokens),
 		TopP:                  coalescePtr(model.TopP, cfg.TopP),
 		BaseURL:               coalesceStr(model.BaseURL, cfg.BaseURL),
 		APIKeyName:            coalesceStr(model.APIKeyName, cfg.APIKeyName),
+		ProviderOrder:         coalesceSlice(model.ProviderOrder, cfg.ProviderOrder),
 	}
 }
 
@@ -133,6 +181,13 @@ func coalescePtr[T any](override, fallback *T) *T {
 
 func coalesceStr(override, fallback string) string {
 	if override != "" {
+		return override
+	}
+	return fallback
+}
+
+func coalesceSlice[T any](override, fallback []T) []T {
+	if len(override) > 0 {
 		return override
 	}
 	return fallback
@@ -167,6 +222,7 @@ func MaskSecretsForProvider(ctx context.Context, msgs []ir.LLMMessage) []ir.LLMM
 			ToolCallID: msg.ToolCallID,
 			ToolCalls:  msg.ToolCalls, // IDs and names carry no secrets
 			Metadata:   msg.Metadata,
+			Images:     msg.Images, // pixels carry no secrets
 		}
 	}
 	return result

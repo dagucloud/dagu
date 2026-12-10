@@ -1,0 +1,66 @@
+name: Linux package repository
+
+# Rebuilds the apt and dnf repository at https://pkg.dagu.sh from the newest
+# releases and uploads it to its R2 bucket, see
+# scripts/ci/linux-package-repo.sh. It serves every .deb and .rpm that a
+# release carries: dagu and Dagu Desktop. The release workflow calls it after
+# each release. A manual run republishes the repository, such as after a
+# change to this workflow or to the signing key, or after a manual desktop
+# release attached packages. linux-packages-test.yaml checks the repository
+# without publishing it.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    name: Publish the package repository
+    # Nothing is published until the bucket is configured.
+    if: vars.PACKAGES_R2_ENDPOINT != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Each run rebuilds the whole repository, so a newer run replaces one
+    # that is still waiting.
+    concurrency:
+      group: linux-package-repo
+      cancel-in-progress: false
+    # The signing key and the bucket credentials are secrets of this
+    # environment.
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c
+
+      - name: Download the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/linux-package-repo.sh fetch "${RUNNER_TEMP}/packages"
+
+      - name: Build the repository
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+          REPO_URL: https://pkg.dagu.sh
+        run: |
+          export GNUPGHOME="${RUNNER_TEMP}/gnupg"
+          install -d -m 0700 "$GNUPGHOME"
+          gpg --batch --import <<<"$PACKAGES_SIGNING_KEY"
+          scripts/ci/linux-package-repo.sh build "${RUNNER_TEMP}/packages" "${RUNNER_TEMP}/repo"
+
+      - name: Publish the repository
+        env:
+          BUCKET: dagu-packages
+          AWS_ENDPOINT_URL: ${{ vars.PACKAGES_R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.PACKAGES_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.PACKAGES_R2_SECRET_ACCESS_KEY }}
+          # R2 needs a region, and ignores it.
+          AWS_DEFAULT_REGION: auto
+        run: scripts/ci/linux-package-repo.sh publish "${RUNNER_TEMP}/repo"

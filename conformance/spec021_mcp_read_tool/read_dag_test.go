@@ -11,6 +11,7 @@ import (
 )
 
 func TestReadDAGTargets(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	t.Run("dags target", func(t *testing.T) {
@@ -85,6 +86,7 @@ func TestReadDAGTargets(t *testing.T) {
 }
 
 func TestReadDAGURIMode(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	tests := []struct {
@@ -126,6 +128,7 @@ func TestReadDAGURIMode(t *testing.T) {
 }
 
 func TestReadDAGURIUsesCanonicalNameSegment(t *testing.T) {
+	t.Parallel()
 	fixture := newDottedDAGReadFixture(t)
 
 	result := callRead(t, fixture.session, map[string]any{

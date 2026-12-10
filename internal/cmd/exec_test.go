@@ -12,12 +12,13 @@ import (
 )
 
 func TestExecCommand(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name        string
 		args        []string
 		expectErr   string
 		expectedOut []string
-		env         map[string]string
 	}{
 		{
 			name:        "ExecBasicCommand",
@@ -39,22 +40,12 @@ func TestExecCommand(t *testing.T) {
 			args:      []string{"exec", "--dotenv", "missing.env", "--", "sh", "-c", "echo hi"},
 			expectErr: "dotenv file",
 		},
-		{
-			name: "ExecWorkerLabelWithoutQueue",
-			args: []string{"exec", "--worker-label", "role=batch", "--", "sh", "-c", "echo hi"},
-			env: map[string]string{
-				"DAGU_QUEUE_ENABLED": "false",
-			},
-			expectErr: "worker selector requires queues",
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// Not using t.Parallel because SetupCommand manipulates process-wide env vars.
-			for k, v := range tc.env {
-				t.Setenv(k, v)
-			}
+			t.Parallel()
+
 			th := test.SetupCommand(t)
 			run := cmd.Exec()
 
@@ -75,4 +66,16 @@ func TestExecCommand(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The dagu binary runs with queues turned off through its environment, so
+// the test runs in parallel.
+func TestExecWorkerLabelWithoutQueue(t *testing.T) {
+	t.Parallel()
+
+	th := test.SetupCommand(t, test.WithBuiltExecutable())
+	output, err := test.RunBuiltCLICommand(t, th.Helper, []string{"DAGU_QUEUE_ENABLED=false"},
+		"exec", "--worker-label", "role=batch", "--", "sh", "-c", "echo hi")
+	require.Error(t, err)
+	require.Contains(t, string(output), "worker selector requires queues")
 }

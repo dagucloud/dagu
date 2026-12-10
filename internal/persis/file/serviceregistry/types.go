@@ -22,11 +22,16 @@ type instanceInfo struct {
 	PID       int                           `json:"pid"`
 	Status    serviceregistry.ServiceStatus `json:"status"`
 	StartedAt time.Time                     `json:"startedAt"`
+	// ReleasedProjects lists the delete marks of the projects whose stores
+	// the instance has released.
+	ReleasedProjects []string `json:"releasedProjects,omitempty"`
+	// TLS is "builtin" for a coordinator that serves built-in TLS.
+	TLS string `json:"tls,omitempty"`
 }
 
 // instanceFilePath returns the file path for an instance
 func instanceFilePath(baseDir, serviceName, instanceID string) string {
-	return filepath.Join(baseDir, serviceName, fmt.Sprintf("%s.json", fileutil.SafeName(instanceID)))
+	return filepath.Join(baseDir, serviceName, fmt.Sprintf("%s.json", fileutil.SafeKey(instanceID)))
 }
 
 // writeInstanceFile writes instance information to a file atomically

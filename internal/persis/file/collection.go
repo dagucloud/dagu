@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -35,6 +36,11 @@ type Collection struct {
 	idPrefixes []string
 	indent     bool
 	mu         sync.RWMutex
+
+	// beforeHeldCheck is a test seam. When set, it runs just before a write
+	// verifies that the record lock is still held, so tests can lose the lock
+	// at that point.
+	beforeHeldCheck func()
 }
 
 var _ persis.Collection = (*Collection)(nil)
@@ -87,11 +93,7 @@ func (c *Collection) Get(_ context.Context, id string) (*persis.Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	rec, err := c.readFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return rec, nil
+	return c.readFile(c.existingPath(id, path), id)
 }
 
 func (c *Collection) Put(ctx context.Context, rec *persis.Record) error {
@@ -106,7 +108,11 @@ func (c *Collection) Put(ctx context.Context, rec *persis.Record) error {
 		if err != nil {
 			return err
 		}
-		return c.writeFile(path, rec, false)
+		if err := c.writeFile(path, rec, false); err != nil {
+			return err
+		}
+		_, err = c.removeFiles(c.rawPath(rec.ID, path))
+		return err
 	})
 }
 
@@ -124,6 +130,13 @@ func (c *Collection) Create(ctx context.Context, rec *persis.Record) error {
 		if err != nil {
 			return err
 		}
+		if raw := c.rawPath(rec.ID, path); raw != "" {
+			if _, err := os.Stat(raw); err == nil {
+				return persis.ErrConflict
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
 		return c.writeFile(path, rec, true)
 	})
 }
@@ -137,14 +150,8 @@ func (c *Collection) Delete(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
-		if err := fileutil.Remove(path); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		removeEmptyDirs(filepath.Dir(path), c.dir)
-		return nil
+		_, err = c.removeFiles(path, c.rawPath(id, path))
+		return err
 	})
 }
 
@@ -154,7 +161,7 @@ func (c *Collection) CompareAndDelete(ctx context.Context, expected *persis.Reco
 	if expected == nil {
 		return fmt.Errorf("file backend: nil record")
 	}
-	return c.withRecordLock(ctx, expected.ID, func() error {
+	return c.withHeldRecordLock(ctx, expected.ID, func(held func() error) error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
@@ -162,20 +169,23 @@ func (c *Collection) CompareAndDelete(ctx context.Context, expected *persis.Reco
 		if err != nil {
 			return err
 		}
-		rec, err := c.readFile(path)
+		rec, err := c.readFile(c.existingPath(expected.ID, path), expected.ID)
 		if err != nil {
 			return err
 		}
 		if !sameRecord(rec, expected) {
 			return persis.ErrConflict
 		}
-		if err := fileutil.Remove(path); err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				return persis.ErrNotFound
-			}
+		if err := held(); err != nil {
 			return err
 		}
-		removeEmptyDirs(filepath.Dir(path), c.dir)
+		removed, err := c.removeFiles(path, c.rawPath(expected.ID, path))
+		if err != nil {
+			return err
+		}
+		if !removed {
+			return persis.ErrNotFound
+		}
 		return nil
 	})
 }
@@ -202,7 +212,7 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	info, err := os.Stat(path)
+	info, err := fileutil.Stat(c.existingPath(id, path))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", persis.ErrNotFound
@@ -212,7 +222,13 @@ func (c *Collection) RecordVersion(_ context.Context, id string) (string, error)
 	return fmt.Sprintf("%d/%d", info.ModTime().UTC().UnixNano(), info.Size()), nil
 }
 
-func withDirLock(ctx context.Context, lockDir string, fn func() error) error {
+// withDirLock runs fn while holding the directory lock in lockDir. fn receives
+// a check that returns an error once the lock is no longer held by this
+// process, for example because stale-lock recovery handed it to another one.
+// A caller that writes shared state calls it right before the write. The
+// check followed by the write is not atomic, so it only narrows the window in
+// which a lost lock goes unnoticed; it does not close it.
+func withDirLock(ctx context.Context, lockDir string, fn func(held func() error) error) error {
 	lock := dirlock.New(lockDir, &dirlock.LockOptions{
 		StaleThreshold: 30 * time.Second,
 		RetryInterval:  50 * time.Millisecond,
@@ -223,7 +239,14 @@ func withDirLock(ctx context.Context, lockDir string, fn func() error) error {
 	defer func() {
 		_ = lock.Unlock()
 	}()
-	return fn()
+	return fn(func() error {
+		if !lock.IsHeldByMe() {
+			// Deliberately not persis.ErrConflict: callers treat that as
+			// "the record changed, drop it", but nothing was written here.
+			return fmt.Errorf("file backend: record lock lost before the write: %w", dirlock.ErrLockNotHeld)
+		}
+		return nil
+	})
 }
 
 func (c *Collection) List(_ context.Context, q persis.ListQuery) (*persis.Page, error) {
@@ -262,7 +285,7 @@ func (c *Collection) List(_ context.Context, q persis.ListQuery) (*persis.Page, 
 // CompareAndSwap atomically replaces the record's Data only when the current
 // Data equals expected. Returns [persis.ErrConflict] on mismatch.
 func (c *Collection) CompareAndSwap(ctx context.Context, id string, expected, next []byte) error {
-	return c.withRecordLock(ctx, id, func() error {
+	return c.withHeldRecordLock(ctx, id, func(held func() error) error {
 		c.mu.Lock()
 		defer c.mu.Unlock()
 
@@ -270,16 +293,23 @@ func (c *Collection) CompareAndSwap(ctx context.Context, id string, expected, ne
 		if err != nil {
 			return err
 		}
-		rec, err := c.readFile(path)
+		rec, err := c.readFile(c.existingPath(id, path), id)
 		if err != nil {
 			return err
 		}
 		if !bytes.Equal(rec.Data, expected) {
 			return persis.ErrConflict
 		}
+		if err := held(); err != nil {
+			return err
+		}
 		rec.Data = next
 		rec.UpdatedAt = time.Now().UTC()
-		return c.writeFile(path, rec, false)
+		if err := c.writeFile(path, rec, false); err != nil {
+			return err
+		}
+		_, err = c.removeFiles(c.rawPath(id, path))
+		return err
 	})
 }
 
@@ -295,6 +325,7 @@ func (c *Collection) RemoveCorrupt(ctx context.Context, id string, staleBefore t
 		if err != nil {
 			return err
 		}
+		path = c.existingPath(id, path)
 		info, err := os.Stat(path)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
@@ -330,14 +361,67 @@ func (c *Collection) filePath(id string) (string, error) {
 	if !c.acceptsID(id) {
 		return "", persis.ErrNotFound
 	}
-	return pathUnderRoot(c.dir, id, "record ID")
+	return pathUnderRoot(c.dir, idToRelPath(id), id, "record ID")
 }
 
 func (c *Collection) writePath(id string) (string, error) {
 	if !c.acceptsID(id) {
 		return "", fmt.Errorf("file backend: record ID %q is outside this collection", id)
 	}
-	return pathUnderRoot(c.dir, id, "record ID")
+	return pathUnderRoot(c.dir, idToRelPath(id), id, "record ID")
+}
+
+// rawPath returns where the record id was written before IDs were escaped,
+// when that is not path. It is empty when a listing would report a file
+// there as another record, so one record never reads or removes another's
+// file, and when this OS cannot hold the raw name (see idToRelPath).
+func (c *Collection) rawPath(id, path string) string {
+	rel := rawRelPath(id)
+	if relPathToID(rel) != id || !rawNameUsable(id, false) {
+		return ""
+	}
+	raw, err := pathUnderRoot(c.dir, rel, id, "record ID")
+	if err != nil || raw == path {
+		return ""
+	}
+	return raw
+}
+
+// existingPath returns path, or the record's raw path unless that is known
+// to be missing while path is too. A raw path that cannot be inspected is
+// returned, so the caller reports why.
+func (c *Collection) existingPath(id, path string) string {
+	raw := c.rawPath(id, path)
+	if raw == "" {
+		return path
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		return path
+	}
+	if _, err := os.Stat(raw); errors.Is(err, os.ErrNotExist) {
+		return path
+	}
+	return raw
+}
+
+// removeFiles removes the files at paths, skipping empty paths and missing
+// files, and the directories left empty. It reports whether it removed any.
+func (c *Collection) removeFiles(paths ...string) (bool, error) {
+	removed := false
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if err := fileutil.Remove(path); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return removed, err
+		}
+		removed = true
+		removeEmptyDirs(filepath.Dir(path), c.dir)
+	}
+	return removed, nil
 }
 
 func (c *Collection) acceptsID(id string) bool {
@@ -353,6 +437,12 @@ func (c *Collection) acceptsID(id string) bool {
 }
 
 func (c *Collection) withRecordLock(ctx context.Context, id string, fn func() error) error {
+	return c.withHeldRecordLock(ctx, id, func(func() error) error { return fn() })
+}
+
+// withHeldRecordLock is like withRecordLock, but fn also receives the check
+// described on withDirLock.
+func (c *Collection) withHeldRecordLock(ctx context.Context, id string, fn func(held func() error) error) error {
 	if _, err := c.writePath(id); err != nil {
 		return err
 	}
@@ -360,12 +450,19 @@ func (c *Collection) withRecordLock(ctx context.Context, id string, fn func() er
 	// records across 256 buckets.
 	sum := sha256.Sum256([]byte(id))
 	lockDir := filepath.Join(c.dir, recordLockDirectoryName, fmt.Sprintf("%02x", sum[0]))
-	return withDirLock(ctx, lockDir, fn)
+	return withDirLock(ctx, lockDir, func(held func() error) error {
+		return fn(func() error {
+			if c.beforeHeldCheck != nil {
+				c.beforeHeldCheck()
+			}
+			return held()
+		})
+	})
 }
 
-func pathUnderRoot(root, id, kind string) (string, error) {
+func pathUnderRoot(root, rel, id, kind string) (string, error) {
 	base := filepath.Clean(root)
-	full := filepath.Clean(filepath.Join(base, idToRelPath(id)))
+	full := filepath.Clean(filepath.Join(base, rel))
 	rel, err := filepath.Rel(base, full)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("file backend: %s %q escapes collection root", kind, id)
@@ -373,7 +470,8 @@ func pathUnderRoot(root, id, kind string) (string, error) {
 	return full, nil
 }
 
-func (c *Collection) readFile(path string) (*persis.Record, error) {
+// readFile reads the record id from path.
+func (c *Collection) readFile(path, id string) (*persis.Record, error) {
 	raw, err := fileutil.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -385,14 +483,15 @@ func (c *Collection) readFile(path string) (*persis.Record, error) {
 		return nil, fmt.Errorf("file backend: %w at %q: invalid JSON", persis.ErrCorrupt, path)
 	}
 
-	info, err := os.Stat(path)
+	// On Windows, a stat fails with "Access is denied" while another
+	// writer is deleting the file; fileutil.Stat retries that error.
+	info, err := fileutil.Stat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil, persis.ErrNotFound
 		}
 		return nil, err
 	}
-	rel, _ := filepath.Rel(c.dir, path)
 	mtime := info.ModTime().UTC()
 	data := raw
 	if c.indent {
@@ -402,7 +501,7 @@ func (c *Collection) readFile(path string) (*persis.Record, error) {
 		data = buf.Bytes()
 	}
 	return &persis.Record{
-		ID:        relPathToID(rel),
+		ID:        id,
 		Data:      data,
 		CreatedAt: mtime,
 		UpdatedAt: mtime,
@@ -450,27 +549,7 @@ func (c *Collection) writeFile(path string, rec *persis.Record, exclusive bool) 
 
 func (c *Collection) collectIDs(prefix string) ([]string, error) {
 	var ids []string
-	err := c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == recordLockDirectoryName || dirlock.IsLockDirectoryName(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		rel, _ := filepath.Rel(c.dir, path)
-		id := relPathToID(rel)
-		if !c.acceptsID(id) {
-			return nil
-		}
-		if prefix != "" && !strings.HasPrefix(id, prefix) {
-			return nil
-		}
+	err := c.walkRecords(prefix, func(_, _, id string) error {
 		ids = append(ids, id)
 		return nil
 	})
@@ -484,28 +563,8 @@ func (c *Collection) collectIDs(prefix string) ([]string, error) {
 // given prefix and time bounds. Corrupt or missing files are silently skipped.
 func (c *Collection) collect(prefix string, since, until *time.Time) ([]*persis.Record, error) {
 	var recs []*persis.Record
-	err := c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == recordLockDirectoryName || dirlock.IsLockDirectoryName(d.Name()) {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		rel, _ := filepath.Rel(c.dir, path)
-		id := relPathToID(rel)
-		if !c.acceptsID(id) {
-			return nil
-		}
-		if prefix != "" && !strings.HasPrefix(id, prefix) {
-			return nil
-		}
-		r, err := c.readFile(path)
+	err := c.walkRecords(prefix, func(path, _, id string) error {
+		r, err := c.readFile(path, id)
 		if err != nil {
 			return nil // skip corrupt records
 		}
@@ -524,6 +583,45 @@ func (c *Collection) collect(prefix string, since, until *time.Time) ([]*persis.
 	return recs, nil
 }
 
+// walkRecords calls fn with the path, the path relative to the collection,
+// and the ID of each record file matching prefix. It skips a file that reads
+// of its record do not use: a raw file whose record also has its escaped
+// file, as a rewrite that stops between writing one and removing the other
+// leaves, and a file at neither path of its record.
+func (c *Collection) walkRecords(prefix string, fn func(path, rel, id string) error) error {
+	return c.walk(prefix, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == recordLockDirectoryName || dirlock.IsLockDirectoryName(d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".json") {
+			return nil
+		}
+		rel, _ := filepath.Rel(c.dir, path)
+		id := relPathToID(rel)
+		if !c.acceptsID(id) {
+			return nil
+		}
+		if prefix != "" && !strings.HasPrefix(id, prefix) {
+			return nil
+		}
+		if escaped := idToRelPath(id); rel != escaped {
+			if rel != rawRelPath(id) {
+				return nil
+			}
+			if _, err := os.Stat(filepath.Join(c.dir, escaped)); !errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+		}
+		return fn(path, rel, id)
+	})
+}
+
 func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
 	roots, err := c.walkRoots(prefix)
 	if err != nil {
@@ -539,11 +637,10 @@ func (c *Collection) walk(prefix string, fn fs.WalkDirFunc) error {
 
 func (c *Collection) walkRoots(prefix string) ([]string, error) {
 	if len(c.idPrefixes) == 0 {
-		root, err := c.prefixWalkRoot(prefix)
-		return []string{root}, err
+		return c.prefixWalkRoots(prefix)
 	}
 
-	roots := make([]string, 0, len(c.idPrefixes))
+	var roots []string
 	for _, idPrefix := range c.idPrefixes {
 		scanPrefix := idPrefix
 		if strings.HasPrefix(prefix, idPrefix) {
@@ -551,46 +648,63 @@ func (c *Collection) walkRoots(prefix string) ([]string, error) {
 		} else if prefix != "" && !strings.HasPrefix(idPrefix, prefix) {
 			continue
 		}
-		root, err := c.prefixWalkRoot(scanPrefix)
+		prefixRoots, err := c.prefixWalkRoots(scanPrefix)
 		if err != nil {
 			return nil, err
 		}
-		if len(roots) == 0 || root != roots[len(roots)-1] {
-			roots = append(roots, root)
+		for _, root := range prefixRoots {
+			if !slices.Contains(roots, root) {
+				roots = append(roots, root)
+			}
+		}
+	}
+	// The collection directory holds every other root, so walking it alone
+	// visits each record once.
+	if slices.Contains(roots, c.dir) {
+		return []string{c.dir}, nil
+	}
+	return roots, nil
+}
+
+// prefixWalkRoots returns the deepest directory shared by IDs matching
+// prefix, and also the directory that held them before IDs were escaped,
+// when that differs and this OS can hold it.
+func (c *Collection) prefixWalkRoots(prefix string) ([]string, error) {
+	// Use everything up to the last "/" as the subdirectory to walk.
+	lastSlash := strings.LastIndex(prefix, "/")
+	if lastSlash <= 0 {
+		return []string{c.dir}, nil
+	}
+	dirID := prefix[:lastSlash]
+	segments := strings.Split(dirID, "/")
+	for i, segment := range segments {
+		segments[i] = escapeSegment(segment, true)
+	}
+	root, err := c.walkRootUnder(filepath.Join(segments...), prefix)
+	if err != nil {
+		return nil, err
+	}
+	roots := []string{root}
+	if rawNameUsable(dirID, true) {
+		raw, err := c.walkRootUnder(filepath.FromSlash(dirID), prefix)
+		if err != nil {
+			return nil, err
+		}
+		if raw != root {
+			roots = append(roots, raw)
 		}
 	}
 	return roots, nil
 }
 
-// prefixWalkRoot returns the deepest directory shared by IDs matching prefix.
-func (c *Collection) prefixWalkRoot(prefix string) (string, error) {
-	if prefix == "" {
-		return c.dir, nil
-	}
-	// Use everything up to the last "/" as the subdirectory to walk.
-	lastSlash := strings.LastIndex(prefix, "/")
-	if lastSlash <= 0 {
-		return c.dir, nil
-	}
+func (c *Collection) walkRootUnder(rel, prefix string) (string, error) {
 	root := filepath.Clean(c.dir)
-	sub := filepath.Clean(filepath.Join(root, filepath.FromSlash(prefix[:lastSlash])))
-	rel, err := filepath.Rel(root, sub)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	sub := filepath.Clean(filepath.Join(root, rel))
+	relToRoot, err := filepath.Rel(root, sub)
+	if err != nil || relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("file backend: record prefix %q escapes collection root", prefix)
 	}
 	return sub, nil
-}
-
-// ─── path helpers ─────────────────────────────────────────────────────────────
-
-// idToRelPath converts "a/b/c" → "a/b/c.json" using the OS path separator.
-func idToRelPath(id string) string {
-	return filepath.Join(strings.Split(id, "/")...) + ".json"
-}
-
-// relPathToID is the inverse of idToRelPath.
-func relPathToID(rel string) string {
-	return filepath.ToSlash(strings.TrimSuffix(rel, ".json"))
 }
 
 // ─── cursor helpers ───────────────────────────────────────────────────────────

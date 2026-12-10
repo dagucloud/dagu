@@ -26,10 +26,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dop251/goja"
 	"github.com/dop251/goja_nodejs/url"
@@ -100,7 +98,7 @@ type scriptInput struct {
 	text *string
 }
 
-func newJS(ctx context.Context, step ir.Step) (executor.Executor, error) {
+func newJS(_ context.Context, step ir.Step) (executor.Executor, error) {
 	if strings.TrimSpace(step.Script) == "" {
 		return nil, errors.New("js: script is required")
 	}
@@ -126,7 +124,7 @@ func newJS(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		return nil, err
 	}
 
-	input, err := loadInput(ctx, cfg, hasInput, format)
+	input, err := loadInput(cfg, hasInput, format)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +203,7 @@ func validateStep(step ir.Step) error {
 	return nil
 }
 
-func loadInput(ctx context.Context, cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
+func loadInput(cfg jsConfig, hasInput bool, format string) (scriptInput, error) {
 	switch {
 	case hasInput:
 		if text, ok := cfg.Input.(string); ok {
@@ -220,10 +218,7 @@ func loadInput(ctx context.Context, cfg jsConfig, hasInput bool, format string) 
 		}
 		return scriptInput{json: encoded}, nil
 	case cfg.InputFile != "":
-		path, err := runtime.ResolveString(ctx, cfg.InputFile, cmnvalue.WorkflowField("js.input_file"))
-		if err != nil {
-			return scriptInput{}, fmt.Errorf("js: failed to evaluate input_file: %w", err)
-		}
+		path := cfg.InputFile
 		data, err := fileutil.ReadFile(path)
 		if err != nil {
 			return scriptInput{}, fmt.Errorf("js: reading input_file %q: %w", path, err)
@@ -281,6 +276,12 @@ func (e *js) interrupt(reason interruptReason) {
 func (e *js) Run(ctx context.Context) error {
 	vm := goja.New()
 	vm.SetMaxCallStackSize(maxCallStackSize)
+
+	if loc, ok := resolveTimezone(ctx); ok {
+		if err := installDateTimezone(vm, loc); err != nil {
+			return fmt.Errorf("js: failed to configure timezone: %w", err)
+		}
+	}
 
 	jsonObject := vm.Get("JSON").ToObject(vm)
 	stringify, _ := goja.AssertFunction(jsonObject.Get("stringify"))
@@ -353,9 +354,9 @@ func (e *js) settle(value goja.Value) (goja.Value, error) {
 		return e.settle(promise.Result())
 	case goja.PromiseStateRejected:
 		return nil, e.rejection(promise.Result())
-	default:
-		return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
+	case goja.PromiseStatePending:
 	}
+	return nil, errors.New("js: script returned a promise that never settled; the sandbox has no event loop, so only promises that resolve synchronously are supported")
 }
 
 func (e *js) inputValue(vm *goja.Runtime, parse goja.Callable) (goja.Value, error) {
@@ -506,5 +507,8 @@ func installURL(vm *goja.Runtime) {
 }
 
 func init() {
-	executor.RegisterExecutor("js", newJS, validateStep, registry.ExecutorCapabilities{Script: true})
+	executor.RegisterExecutor("js", newJS, validateStep, registry.ExecutorCapabilities{
+		Script:     true,
+		PathInputs: []string{"input_file"},
+	})
 }

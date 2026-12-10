@@ -4,6 +4,9 @@
 package masking
 
 import (
+	"regexp"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,6 +49,30 @@ func TestMasker_MaskString(t *testing.T) {
 			expected: "Value: *******",
 		},
 		{
+			name: "values overlapping at different offsets",
+			sources: SourcedEnvVars{
+				Secrets: []string{"USER_PASS=x-t", "TOKEN=token-password"},
+			},
+			input:    "x-token-password",
+			expected: "*******",
+		},
+		{
+			name: "shorter value starting first",
+			sources: SourcedEnvVars{
+				Secrets: []string{"OLD=db-pass", "NEW=pass-2026-rotated"},
+			},
+			input:    "PGPASSWORD=db-pass-2026-rotated psql",
+			expected: "PGPASSWORD=******* psql",
+		},
+		{
+			name: "values that only touch",
+			sources: SourcedEnvVars{
+				Secrets: []string{"A=abc", "B=def"},
+			},
+			input:    "abcdef",
+			expected: "**************",
+		},
+		{
 			name: "no match",
 			sources: SourcedEnvVars{
 				Secrets: []string{"API_KEY=secret123"},
@@ -72,6 +99,62 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    "This should not be masked at all",
 			expected: "This should not be masked at all",
 		},
+		{
+			name: "plain secret in JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{"API_KEY=secret123"},
+			},
+			input:    `{"key":"secret123"}`,
+			expected: `{"key":"*******"}`,
+		},
+		{
+			name: "quoted secret escaped in JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{`API_KEY=secret-"quoted"-value`},
+			},
+			input:    `{"error":"bad key secret-\"quoted\"-value"} secret-"quoted"-value`,
+			expected: `{"error":"bad key *******"} *******`,
+		},
+		{
+			name: "backslash secret escaped in JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{`PATH_SECRET=C:\secret\dir`},
+			},
+			input:    `{"path":"C:\\secret\\dir"}`,
+			expected: `{"path":"*******"}`,
+		},
+		{
+			name: "newline secret escaped in JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{"PEM=line one\nline two"},
+			},
+			input:    `{"pem":"line one\nline two"}`,
+			expected: `{"pem":"*******"}`,
+		},
+		{
+			name: "non-ASCII secret as unicode escapes",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=héllo🔑"},
+			},
+			input:    `{"literal":"héllo🔑","ascii":"h\u00e9llo\ud83d\udd11"}`,
+			expected: `{"literal":"*******","ascii":"*******"}`,
+		},
+		{
+			name: "HTML characters as unicode escapes",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=a<b&c>"},
+			},
+			input:    `{"literal":"a<b&c>","go":"a\u003cb\u0026c\u003e"}`,
+			expected: `{"literal":"*******","go":"*******"}`,
+		},
+		{
+			name: "non-ASCII and HTML characters as unicode escapes",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=héllo<🔑>"},
+			},
+			input:    `{"ascii_html":"h\u00e9llo\u003c\ud83d\udd11\u003e","html":"héllo\u003c🔑\u003e","ascii":"h\u00e9llo<\ud83d\udd11>"}`,
+			expected: `{"ascii_html":"*******","html":"*******","ascii":"*******"}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -84,6 +167,64 @@ func TestMasker_MaskString(t *testing.T) {
 			assert.Equal(t, tt.expected, output)
 		})
 	}
+}
+
+// A pattern match and a value that overlap are masked as one span.
+func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"key-tok_"}, regexp.MustCompile(`tok_[a-z]+`))
+
+	assert.Equal(t, "use *******!", m.MaskString("use key-tok_abc!"))
+}
+
+func TestMasker_Add(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first"})
+	m.Add("", `later"value`)
+
+	assert.Equal(t, `******* ******* {"k":"*******"}`, m.MaskString(`first later"value {"k":"later\"value"}`))
+}
+
+// Masking goroutines keep hiding the values held before Add while Add runs,
+// and the race detector checks that Add is safe beside them. Add starts
+// only once every goroutine masks, so the two overlap.
+func TestMasker_AddWhileMasking(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"first"})
+	added := []string{"second", "third", "fourth"}
+	text := "first " + strings.Join(added, " ")
+	stop := make(chan struct{})
+	var started, wg sync.WaitGroup
+	for range 4 {
+		started.Add(1)
+		wg.Go(func() {
+			markStarted := sync.OnceFunc(started.Done)
+			for {
+				masked := assert.NotContains(t, m.MaskString(text), "first")
+				markStarted()
+				if !masked {
+					return
+				}
+				select {
+				case <-stop:
+					return
+				default:
+				}
+			}
+		})
+	}
+
+	started.Wait()
+	for _, value := range added {
+		m.Add(value)
+	}
+	close(stop)
+	wg.Wait()
+
+	assert.Equal(t, "******* ******* ******* *******", m.MaskString(text))
 }
 
 func TestMasker_MaskBytes(t *testing.T) {

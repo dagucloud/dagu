@@ -7,24 +7,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -119,22 +127,72 @@ func TestNormalizeOpenCodeMessages(t *testing.T) {
 		},
 	}}
 
-	chat, events, usage := normalizeOpenCodeMessages(messages)
+	got := normalizeOpenCodeMessages(messages)
 
-	require.Len(t, chat, 2)
-	assert.Equal(t, ir.LLMRoleAssistant, chat[0].Role)
-	assert.Equal(t, "Done\nAll tests passed", chat[0].Content)
-	require.Len(t, chat[0].ToolCalls, 1)
-	assert.Equal(t, "bash", chat[0].ToolCalls[0].Function.Name)
-	assert.Contains(t, chat[0].ToolCalls[0].Function.Arguments, "go test ./...")
-	require.NotNil(t, chat[0].Metadata)
-	assert.Equal(t, 23, chat[0].Metadata.TotalTokens)
-	require.NotNil(t, chat[1].Metadata)
-	assert.Equal(t, 5, chat[1].Metadata.TotalTokens)
-	require.Len(t, events, 6)
-	assert.NotEqual(t, events[0].ID, events[1].ID)
-	assert.Equal(t, int64(28), usage.TotalTokens)
-	assert.Equal(t, 0.30, usage.Cost)
+	require.Len(t, got.chat, 2)
+	assert.Equal(t, ir.LLMRoleAssistant, got.chat[0].Role)
+	assert.Equal(t, "Done\nAll tests passed", got.chat[0].Content)
+	require.Len(t, got.chat[0].ToolCalls, 1)
+	assert.Equal(t, "bash", got.chat[0].ToolCalls[0].Function.Name)
+	assert.Contains(t, got.chat[0].ToolCalls[0].Function.Arguments, "go test ./...")
+	require.NotNil(t, got.chat[0].Metadata)
+	assert.Equal(t, 23, got.chat[0].Metadata.TotalTokens)
+	require.NotNil(t, got.chat[1].Metadata)
+	assert.Equal(t, 5, got.chat[1].Metadata.TotalTokens)
+	require.Len(t, got.events, 6)
+	assert.NotEqual(t, got.events[0].ID, got.events[1].ID)
+	assert.Equal(t, int64(28), got.usage.TotalTokens)
+	assert.Equal(t, 0.30, got.usage.Cost)
+	require.Len(t, got.models, 1)
+	assert.Equal(t, ir.ModelUsage{
+		Provider: "openai", Model: "gpt-5", Calls: 2, InputTokens: 14, OutputTokens: 11, ReasoningTokens: 3,
+		Cost: 0.30, CostReportedCalls: 2,
+	}, got.models[0])
+}
+
+// A step's model usage from an OpenCode session names the model of each
+// message and counts the cached prompt in its input, which OpenCode reports
+// apart.
+func TestOpenCodeModelUsageCountsCache(t *testing.T) {
+	t.Parallel()
+
+	models := normalizeOpenCodeMessages([]openCodeMessage{{
+		Info:  json.RawMessage(`{"role":"assistant","id":"message-1","providerID":"anthropic","modelID":"claude-sonnet-4-6"}`),
+		Parts: []json.RawMessage{json.RawMessage(`{"type":"step-finish","tokens":{"input":5,"output":20,"reasoning":4,"cache":{"read":300,"write":40}}}`)},
+	}, {
+		Info:  json.RawMessage(`{"role":"user","id":"message-2"}`),
+		Parts: []json.RawMessage{json.RawMessage(`{"type":"text","text":"more"}`)},
+	}}).models
+	assert.Equal(t, []ir.ModelUsage{{
+		Provider: "anthropic", Model: "claude-sonnet-4-6", Calls: 1,
+		InputTokens: 345, CachedInputTokens: 300, CacheWriteTokens: 40, OutputTokens: 20, ReasoningTokens: 4,
+	}}, models)
+}
+
+// Refreshing a session again reports its latest total, which replaces the
+// one before, so the step's usage is the session's, not the sum of refreshes.
+func TestManagedOpenCodeRefreshReportsModelUsage(t *testing.T) {
+	t.Parallel()
+
+	turn := `[{"info":{"role":"assistant","id":"message-1","providerID":"openai","modelID":"gpt-5"},"parts":[{"type":"step-finish","tokens":{"input":10,"output":2},"cost":0.01}]}]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, turn)
+	}))
+	t.Cleanup(server.Close)
+	exec := &harnessExecutor{agentSession: &ir.AgentSession{Generation: 1}}
+	client := &openCodeClient{host: opencodehost.Config{URL: server.URL, Password: "test"}, http: server.Client()}
+	meter := modelusage.NewMeter(nil)
+	ctx := modelusage.WithMeter(t.Context(), meter)
+
+	for range 3 {
+		_, err := exec.refreshManagedMessages(ctx, client, "session-1")
+		require.NoError(t, err)
+	}
+
+	usage := meter.Snapshot()
+	require.NotNil(t, usage)
+	assert.Equal(t, []ir.ModelUsage{{Provider: "openai", Model: "gpt-5", Calls: 1, InputTokens: 10, OutputTokens: 2, Cost: 0.01, CostReportedCalls: 1}}, usage.Total())
 }
 
 func TestManagedOpenCodeResult(t *testing.T) {
@@ -376,6 +434,78 @@ func TestHarnessStopContinuesAfterManagedAbort(t *testing.T) {
 	assert.True(t, fallbackStopped)
 }
 
+func TestOpenCodeInterruptAwaitsIdle(t *testing.T) {
+	t.Parallel()
+
+	const statusPoll = "GET /session/status"
+	for _, tc := range []struct {
+		name            string
+		interruptStatus int
+		busy            bool
+		wantErr         error
+		wantPolls       int
+	}{
+		{name: "settles after interrupt", busy: true, wantPolls: 2},
+		{name: "rejected interrupt of idle session", interruptStatus: http.StatusInternalServerError, wantPolls: 1},
+		{name: "missing session", interruptStatus: http.StatusNotFound, busy: true},
+		{name: "still busy when canceled", interruptStatus: http.StatusInternalServerError, busy: true, wantErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			host := newManagedTestHost(t, func(h *managedTestHost) {
+				h.interruptStatus = tc.interruptStatus
+				h.busy["session-1"] = tc.busy
+				if tc.wantErr != nil {
+					// Polls are sequential, so the second one shows that the
+					// client has read the busy status of the first.
+					h.onStatusPoll = func() {
+						if h.count(statusPoll) == 2 {
+							cancel()
+						}
+					}
+				}
+			})
+			client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+
+			err := client.interruptAndAwaitIdle(ctx, "session-1")
+
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Contains(t, err.Error(), "still busy")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "POST /session/session-1/abort", host.requestLog()[0])
+			assert.Equal(t, tc.wantPolls, host.count(statusPoll))
+		})
+	}
+
+	t.Run("unreachable host", func(t *testing.T) {
+		t.Parallel()
+		client := &openCodeClient{host: opencodehost.Config{URL: unreachableHostURL}, http: newOpenCodeHTTPClient(time.Second)}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		require.ErrorIs(t, client.interruptAndAwaitIdle(ctx, "session-1"), errManagedHostUnavailable)
+		require.NoError(t, ctx.Err(), "an unreachable host must not consume the cleanup budget")
+	})
+}
+
+// In a session Dagu does not own, an active turn may be the user's, so only a
+// reply shows that Dagu's prompt started.
+func TestOpenCodePromptStartEvidence(t *testing.T) {
+	t.Parallel()
+
+	host := newManagedTestHost(t, func(h *managedTestHost) { h.busy["session-1"] = true })
+	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+	require.NoError(t, client.awaitPromptStart(t.Context(), "session-1", "msg-1", true))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, client.awaitPromptStart(ctx, "session-1", "msg-1", false), context.DeadlineExceeded)
+}
+
 // Closing the idle connections of http.DefaultTransport, as
 // httptest.Server.Close does, can fail a request that is in flight on it. The
 // OpenCode connection must survive such a reset. Not parallel: it resets the
@@ -479,6 +609,641 @@ func TestManagedOpenCodeTransportLossWaitsForRestart(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, status)
 }
 
+// unreachableHostURL is a host URL nothing can listen on. A port freed by a
+// closed server is not used, since a concurrent test may bind it again.
+const unreachableHostURL = "http://127.0.0.1:0"
+
+// A run that cannot reach the host before it has a session fails, so the step
+// can fall back to the CLI or retry instead of waiting on nothing.
+func TestManagedOpenCodeHostDownAtStart(t *testing.T) {
+	t.Parallel()
+
+	for _, version := range []string{"1.18.0", "2.1.4"} {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir()}
+			ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+			stdout, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, opencodehost.Config{
+				URL: unreachableHostURL, Version: version,
+			})
+
+			require.ErrorIs(t, err, errManagedHostUnavailable)
+			assert.Nil(t, stdout)
+			assert.Equal(t, ir.AgentSessionFailed, exec.GetAgentSession().State)
+		})
+	}
+}
+
+// A cancelled run interrupts its session and records whether the host
+// confirmed that the session stopped.
+func TestManagedOpenCodeCancelInterruptsSession(t *testing.T) {
+	t.Parallel()
+
+	const prompt = "POST /session/session-1/prompt_async"
+	for _, tc := range []struct {
+		name            string
+		cancelAt        string
+		startAfterPolls int
+		drop            bool
+		wantEvent       string
+	}{
+		{name: "running", cancelAt: "running", wantEvent: "aborted"},
+		{name: "turn starts after acceptance", cancelAt: "running", startAfterPolls: 2, wantEvent: "aborted"},
+		{name: "prompt in flight", cancelAt: "submitting", wantEvent: "aborted"},
+		{name: "before submission", cancelAt: "before submit", wantEvent: "aborted"},
+		{name: "before the session", cancelAt: "before session", wantEvent: "aborted"},
+		{name: "unconfirmed", cancelAt: "running", drop: true, wantEvent: "abort-unverified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+			defer cancel()
+			host := newManagedTestHost(t, func(h *managedTestHost) {
+				h.dropAfterInterrupt = tc.drop
+				h.startAfterPolls = tc.startAfterPolls
+				if tc.cancelAt == "submitting" {
+					h.onPrompt = func(*http.Request) { cancel() }
+				}
+			})
+			exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir()}
+			switch tc.cancelAt {
+			case "running":
+				exec.SetProgressCallback(onManagedRunning(exec, cancel))
+			case "before submit":
+				exec.SetProgressCallback(func() {
+					if session := exec.GetAgentSession(); session.State == ir.AgentSessionStarting && session.PromptMessageID != "" {
+						cancel()
+					}
+				})
+			case "before session":
+				exec.SetProgressCallback(cancel)
+			}
+
+			stdout, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+			require.Nil(t, stdout)
+			require.ErrorIs(t, err, context.Canceled)
+			session := exec.GetAgentSession()
+			assert.Equal(t, ir.AgentSessionAborted, session.State)
+			assert.Equal(t, tc.wantEvent, session.Events[len(session.Events)-1].Status)
+			if tc.cancelAt == "before session" {
+				assert.NotContains(t, host.requestLog(), "POST /session", "a cancelled run creates no session")
+			}
+			if tc.cancelAt == "before submit" || tc.cancelAt == "before session" {
+				assert.False(t, session.PromptSent)
+				assert.NotContains(t, host.requestLog(), prompt, "a cancelled run submits no prompt")
+				assert.NotContains(t, host.requestLog(), "POST /session/session-1/abort", "no turn of Dagu's to interrupt")
+				return
+			}
+			// A submission completes despite cancellation, so the run knows the host took the prompt.
+			assert.True(t, session.PromptSent)
+			assert.True(t, host.wasInterrupted("session-1"), "the interrupt must reach the running turn")
+			if tc.drop {
+				require.ErrorIs(t, err, errManagedHostUnavailable)
+				assert.Contains(t, session.LastError, "did not confirm")
+				return
+			}
+			assert.Empty(t, session.LastError)
+			assert.False(t, host.isBusy("session-1"), "the session settled before the run returned")
+		})
+	}
+}
+
+// A resumed run that is stopped before it reattaches to its session still
+// stops the turn Dagu left running there. In a session the user supplied, it
+// interrupts only while Dagu's prompt is the latest input; newer input is the
+// user's own turn.
+func TestManagedOpenCodeCancelDuringResume(t *testing.T) {
+	t.Parallel()
+
+	const daguPrompt = `{"info":{"id":"msg-1","role":"user"},"parts":[]}`
+	for _, tc := range []struct {
+		name          string
+		owned         bool
+		history       string
+		busy          bool
+		wantInterrupt bool
+	}{
+		{name: "owned session", owned: true, history: "[" + daguPrompt + "]", busy: true, wantInterrupt: true},
+		{name: "Dagu's turn in a user session", history: "[" + daguPrompt + "]", busy: true, wantInterrupt: true},
+		{name: "user's turn in a user session", history: "[" + daguPrompt + `,{"info":{"id":"msg-user","role":"user"},"parts":[]}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			host := newManagedTestHost(t, func(h *managedTestHost) {
+				h.history = tc.history
+				h.busy["session-1"] = tc.busy
+			})
+			exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir(), agentSession: &ir.AgentSession{
+				Provider: "opencode", Generation: 1, SessionID: "session-1", SessionOwned: tc.owned,
+				PromptSent: true, PromptMessageID: "msg-1", State: ir.AgentSessionUnavailable,
+			}}
+			ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+			defer cancel()
+			exec.SetProgressCallback(cancel)
+
+			_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.False(t, host.isBusy("session-1"), "the session settled before the run returned")
+			session := exec.GetAgentSession()
+			assert.Equal(t, ir.AgentSessionAborted, session.State)
+			assert.Equal(t, "aborted", session.Events[len(session.Events)-1].Status)
+			if tc.wantInterrupt {
+				assert.True(t, host.wasInterrupted("session-1"))
+				return
+			}
+			assert.NotContains(t, host.requestLog(), "POST /session/session-1/abort", "the user's own turn is not interrupted")
+		})
+	}
+}
+
+// Stopping a managed attempt ends the step without starting the legacy CLI or
+// the next provider. Not parallel: the host is injected through the environment.
+func TestManagedOpenCodeStopEndsStep(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Skipping shell-based test on Windows")
+	}
+
+	for _, stage := range []string{"before start", "running"} {
+		t.Run(stage, func(t *testing.T) {
+			host := newManagedTestHost(t, nil)
+			t.Setenv("_DAGU_INTERNAL_OPENCODE_URL", host.config.URL)
+			t.Setenv("_DAGU_INTERNAL_OPENCODE_USERNAME", host.config.Username)
+			t.Setenv("_DAGU_INTERNAL_OPENCODE_PASSWORD", host.config.Password)
+			t.Setenv("_DAGU_INTERNAL_OPENCODE_INSTANCE_ID", host.config.InstanceID)
+			marker := filepath.Join(t.TempDir(), "cli-ran")
+			definition := &ir.HarnessDefinition{
+				Binary:     writeHarnessTestBinary(t, "opencode", "#!/bin/sh\ntouch \""+marker+"\"\n"),
+				PromptMode: ir.HarnessPromptModeArg,
+				FlagStyle:  ir.HarnessFlagStyleGNULong,
+			}
+			exec := &harnessExecutor{
+				stdout:  &strings.Builder{},
+				stderr:  &strings.Builder{},
+				prompt:  "Do the work",
+				workDir: t.TempDir(),
+				configs: []providerConfig{
+					{name: "opencode", definition: definition, managed: true},
+					{name: "fallback", definition: definition},
+				},
+			}
+			stop := func() { _ = exec.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+			if stage == "running" {
+				exec.SetProgressCallback(onManagedRunning(exec, stop))
+			} else {
+				stop()
+			}
+
+			err := exec.Run(runtime.WithEnv(t.Context(), runtime.Env{}))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.NoFileExists(t, marker)
+			if stage == "running" {
+				assert.Equal(t, ir.AgentSessionAborted, exec.GetAgentSession().State)
+				assert.Contains(t, host.requestLog(), "POST /session/session-1/abort")
+				return
+			}
+			assert.Empty(t, host.requestLog())
+		})
+	}
+}
+
+// A retry discards the previous session. Its replacement starts only once the
+// previous attempt's work has stopped.
+func TestManagedOpenCodeRetrySettlesDiscardedSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("interrupts owned session", func(t *testing.T) {
+		t.Parallel()
+		host := newManagedTestHost(t, func(h *managedTestHost) { h.busy["session-old"] = true })
+		exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir(), agentSession: &ir.AgentSession{
+			Provider: "opencode", Generation: 1, SessionID: "session-old", SessionOwned: true,
+			PromptSent: true, State: ir.AgentSessionAborted,
+		}}
+		ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+		defer cancel()
+		exec.SetProgressCallback(onManagedRunning(exec, cancel))
+
+		_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+		require.ErrorIs(t, err, context.Canceled)
+		requests := host.requestLog()
+		interrupt := slices.Index(requests, "POST /session/session-old/abort")
+		created := slices.Index(requests, "POST /session")
+		require.GreaterOrEqual(t, interrupt, 0, "the discarded session must be interrupted")
+		require.Greater(t, created, interrupt+2, "the replacement waits until the discarded session settles")
+		session := exec.GetAgentSession()
+		assert.Equal(t, 2, session.Generation)
+		assert.Equal(t, "session-1", session.SessionID)
+		assert.Equal(t, "session-old", session.DiscardedSessionID)
+	})
+
+	t.Run("keeps settling after stop", func(t *testing.T) {
+		t.Parallel()
+		host := newManagedTestHost(t, func(h *managedTestHost) { h.busy["session-old"] = true })
+		exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir(), agentSession: &ir.AgentSession{
+			Provider: "opencode", Generation: 1, SessionID: "session-old", SessionOwned: true,
+			PromptSent: true, State: ir.AgentSessionAborted,
+		}}
+		ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+		defer cancel()
+		// The stop arrives as the new attempt starts, before the discarded session settles.
+		exec.SetProgressCallback(cancel)
+
+		_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+		require.ErrorIs(t, err, context.Canceled)
+		assert.True(t, host.wasInterrupted("session-old"))
+		assert.False(t, host.isBusy("session-old"), "the discarded session settled before the run returned")
+		assert.NotContains(t, host.requestLog(), "POST /session", "a stopped attempt creates no replacement")
+		session := exec.GetAgentSession()
+		assert.Equal(t, ir.AgentSessionAborted, session.State)
+		assert.Equal(t, "aborted", session.Events[len(session.Events)-1].Status)
+	})
+
+	t.Run("waits for session it does not own", func(t *testing.T) {
+		t.Parallel()
+		host := newManagedTestHost(t, func(h *managedTestHost) { h.busy["session-user"] = true })
+		client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+
+		err := settleDiscardedSession(ctx, client, "session-user", false)
+
+		require.ErrorContains(t, err, "session-user from the previous attempt may still be running")
+		assert.NotContains(t, host.requestLog(), "POST /session/session-user/abort", "never interrupt a session Dagu does not own")
+	})
+
+	t.Run("checks again on the next attempt", func(t *testing.T) {
+		t.Parallel()
+		host := newManagedTestHost(t, func(h *managedTestHost) { h.statusDown = true })
+		exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir(), agentSession: &ir.AgentSession{
+			Provider: "opencode", Generation: 1, SessionID: "session-user",
+			PromptSent: true, State: ir.AgentSessionFailed,
+		}}
+		ctx := runtime.WithEnv(t.Context(), runtime.Env{})
+
+		_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+		require.NoError(t, err)
+		assert.Equal(t, ir.AgentSessionUnavailable, exec.GetAgentSession().State)
+		assert.NotContains(t, host.requestLog(), "POST /session", "no replacement before the discarded session settles")
+
+		host.setStatusDown(false)
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		exec.SetProgressCallback(onManagedRunning(exec, cancel))
+		_, err = exec.runManagedOpenCode(runCtx, providerConfig{flags: map[string]any{}}, host.config)
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Contains(t, host.requestLog(), "POST /session")
+		session := exec.GetAgentSession()
+		assert.Equal(t, 2, session.Generation)
+		assert.Equal(t, "session-user", session.DiscardedSessionID)
+	})
+}
+
+// A prompt whose turn was never seen to start may still start in its session.
+// A retry then submits it to that session again rather than replacing it.
+func TestManagedOpenCodeRetryRedeliversUnstartedPrompt(t *testing.T) {
+	t.Parallel()
+
+	// The host takes the prompt, but its turn has not started when the
+	// cancelled run loses the host's status.
+	host := newManagedTestHost(t, func(h *managedTestHost) {
+		h.startAfterPolls = 1000
+		h.interruptStatus = http.StatusInternalServerError
+	})
+	exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir()}
+	ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+	defer cancel()
+	exec.SetProgressCallback(onManagedRunning(exec, func() {
+		host.setStatusDown(true)
+		cancel()
+	}))
+	_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+	require.ErrorIs(t, err, errManagedHostUnavailable)
+	session := exec.GetAgentSession()
+	assert.Equal(t, "abort-unverified", session.Events[len(session.Events)-1].Status)
+	assert.False(t, session.PromptSent, "an unstarted prompt is delivered again")
+	assert.Contains(t, host.requestLog(), "POST /session/session-1/abort", "a turn the lost status hid is still interrupted")
+	assert.Contains(t, session.LastError, "/abort returned 500", "the rejected interrupt is reported")
+
+	host.setStatusDown(false)
+	host.setStartAfterPolls(0)
+	host.setInterruptStatus(0)
+	ctx, cancel = context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+	defer cancel()
+	exec.SetProgressCallback(onManagedRunning(exec, cancel))
+	_, err = exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, 1, host.count("POST /session"), "the retry keeps the session")
+	prompts := host.promptMessageIDs()
+	require.Len(t, prompts, 2)
+	assert.Equal(t, prompts[0], prompts[1], "the retry submits the same prompt")
+	session = exec.GetAgentSession()
+	assert.Equal(t, 1, session.Generation)
+	assert.Equal(t, "aborted", session.Events[len(session.Events)-1].Status)
+}
+
+// A session the user supplied may run the user's own turn. When Dagu cannot see
+// its prompt's turn start there, it does not interrupt the session.
+func TestManagedOpenCodeCancelLeavesUnownedSession(t *testing.T) {
+	t.Parallel()
+
+	host := newManagedTestHost(t, func(h *managedTestHost) { h.startAfterPolls = 1000 })
+	exec := &harnessExecutor{prompt: "Do the work", workDir: t.TempDir()}
+	ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+	defer cancel()
+	exec.SetProgressCallback(onManagedRunning(exec, func() {
+		host.setStatusDown(true)
+		cancel()
+	}))
+
+	_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{"session": "session-1"}}, host.config)
+
+	require.ErrorIs(t, err, errManagedHostUnavailable)
+	session := exec.GetAgentSession()
+	assert.False(t, session.SessionOwned)
+	assert.Equal(t, "abort-unverified", session.Events[len(session.Events)-1].Status)
+	assert.NotContains(t, host.requestLog(), "POST /session/session-1/abort")
+}
+
+// onManagedRunning returns a progress callback that calls fn once the managed
+// session starts running.
+func onManagedRunning(exec *harnessExecutor, fn func()) func() {
+	var once sync.Once
+	return func() {
+		if session := exec.GetAgentSession(); session != nil && session.State == ir.AgentSessionRunning {
+			once.Do(fn)
+		}
+	}
+}
+
+// managedTestHost is an OpenCode v1 host that creates session-1. A session is
+// busy from prompt submission, or from setBusy, until an interrupt, and then
+// settles after one more status poll; an interrupt of an idle session does
+// nothing. With startAfterPolls, an accepted prompt's turn starts only after
+// that many status polls. A non-zero interruptStatus rejects interrupts with
+// that status. With dropAfterInterrupt, status requests lose their connection
+// once any session is interrupted, and with setStatusDown until it is lifted.
+// onStatusPoll runs as each status poll arrives, before it is answered.
+type managedTestHost struct {
+	config             opencodehost.Config
+	interruptStatus    int
+	startAfterPolls    int
+	dropAfterInterrupt bool
+	onPrompt           func(r *http.Request)
+	onStatusPoll       func()
+
+	// history is session-1's message list; empty means no messages.
+	history string
+
+	mu           sync.Mutex
+	requests     []string
+	promptIDs    []string
+	statusDown   bool
+	pendingPolls int
+	busy         map[string]bool
+	interrupted  map[string]bool
+	// parents links a session to its parent session.
+	parents map[string]string
+	// v2 serves the v2 API routes.
+	v2 bool
+	// shellJob is the shell ID of a background job that runs until it is
+	// stopped; empty means no job.
+	shellJob string
+}
+
+func newManagedTestHost(t *testing.T, configure func(*managedTestHost)) *managedTestHost {
+	t.Helper()
+	host := &managedTestHost{busy: map[string]bool{}, interrupted: map[string]bool{}}
+	if configure != nil {
+		configure(host)
+	}
+	handler := host.serve
+	if host.v2 {
+		handler = host.serveV2
+	}
+	server := httptest.NewServer(http.HandlerFunc(handler))
+	t.Cleanup(server.Close)
+	host.config = opencodehost.Config{URL: server.URL, Username: "opencode", Password: "test", InstanceID: "host-1"}
+	if host.v2 {
+		host.config.Version = "2.3.2"
+	}
+	return host
+}
+
+// serveV2 maps v2 session routes onto the v1 handler, wrapping bodies in the
+// v2 data envelope.
+func (h *managedTestHost) serveV2(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api")
+	if path == "/session/active" {
+		path = "/session/status"
+	}
+	if before, ok := strings.CutSuffix(path, "/interrupt"); ok {
+		path = before + "/abort"
+	}
+	r.URL.Path = path
+	if path == "/event" {
+		h.serve(w, r)
+		return
+	}
+	rec := httptest.NewRecorder()
+	h.serve(rec, r)
+	if rec.Code != http.StatusOK {
+		w.WriteHeader(rec.Code)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"data":`+rec.Body.String()+`}`)
+}
+
+func (h *managedTestHost) serve(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.requests = append(h.requests, r.Method+" "+r.URL.Path)
+	h.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/config":
+		_, _ = io.WriteString(w, `{"share":"disabled"}`)
+	case r.Method == http.MethodGet && h.isOtherSession(r.URL.Path):
+		id := strings.TrimPrefix(r.URL.Path, "/session/")
+		_ = json.NewEncoder(w).Encode(map[string]string{"id": id, "parentID": h.parentOf(id)})
+	case r.Method == http.MethodPost && r.URL.Path == "/session",
+		r.Method == http.MethodGet && r.URL.Path == "/session/session-1":
+		_, _ = io.WriteString(w, `{"id":"session-1"}`)
+	case r.Method == http.MethodGet && r.URL.Path == "/event":
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	case r.Method == http.MethodPost && r.URL.Path == "/session/session-1/prompt_async":
+		// Reading the whole body also lets the server notice a dropped client.
+		var body struct {
+			MessageID string `json:"messageID"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = io.Copy(io.Discard, r.Body)
+		h.mu.Lock()
+		h.promptIDs = append(h.promptIDs, body.MessageID)
+		if h.pendingPolls = h.startAfterPolls; h.pendingPolls == 0 {
+			h.busy["session-1"] = true
+		}
+		h.mu.Unlock()
+		if h.onPrompt != nil {
+			h.onPrompt(r)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/abort"):
+		sessionID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/session/"), "/abort")
+		h.mu.Lock()
+		rejected := h.interruptStatus
+		if rejected == 0 && h.busy[sessionID] {
+			h.interrupted[sessionID] = true
+		}
+		h.mu.Unlock()
+		if rejected != 0 {
+			w.WriteHeader(rejected)
+			return
+		}
+		_, _ = io.WriteString(w, `true`)
+	case r.Method == http.MethodGet && r.URL.Path == "/session/session-1/message":
+		history := h.history
+		if history == "" {
+			history = `[]`
+		}
+		_, _ = io.WriteString(w, history)
+	case r.Method == http.MethodGet && r.URL.Path == "/session/status":
+		if h.onStatusPoll != nil {
+			h.onStatusPoll()
+		}
+		h.mu.Lock()
+		if h.statusDown {
+			h.mu.Unlock()
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		if h.pendingPolls > 0 {
+			if h.pendingPolls--; h.pendingPolls == 0 {
+				h.busy["session-1"] = true
+			}
+		}
+		statuses := make(map[string]map[string]string, len(h.busy))
+		for sessionID, busy := range h.busy {
+			if !busy {
+				continue
+			}
+			statuses[sessionID] = map[string]string{"type": "busy"}
+			if h.interrupted[sessionID] {
+				delete(h.busy, sessionID)
+			}
+		}
+		drop := h.dropAfterInterrupt && len(h.interrupted) > 0
+		h.mu.Unlock()
+		if drop {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		_ = json.NewEncoder(w).Encode(statuses)
+	case r.Method == http.MethodGet && r.URL.Path == "/experimental/job":
+		h.mu.Lock()
+		job := h.shellJob
+		h.mu.Unlock()
+		jobs := []map[string]string{}
+		if job != "" {
+			jobs = append(jobs, map[string]string{"kind": "shell", "shellID": job})
+		}
+		_ = json.NewEncoder(w).Encode(jobs)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/shell/"):
+		h.mu.Lock()
+		if h.shellJob == strings.TrimPrefix(r.URL.Path, "/shell/") {
+			h.shellJob = ""
+		}
+		h.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// isOtherSession matches a GET of any session but the managed one.
+func (h *managedTestHost) isOtherSession(path string) bool {
+	id, ok := strings.CutPrefix(path, "/session/")
+	return ok && id != "" && id != "status" && id != "session-1" && !strings.Contains(id, "/")
+}
+
+func (h *managedTestHost) parentOf(sessionID string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.parents[sessionID]
+}
+
+func (h *managedTestHost) setBusy(sessionID string, busy bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.busy[sessionID] = busy
+}
+
+func (h *managedTestHost) setStatusDown(down bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.statusDown = down
+}
+
+func (h *managedTestHost) setInterruptStatus(status int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.interruptStatus = status
+}
+
+func (h *managedTestHost) setStartAfterPolls(polls int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.startAfterPolls = polls
+}
+
+func (h *managedTestHost) promptMessageIDs() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.promptIDs)
+}
+
+func (h *managedTestHost) isBusy(sessionID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.busy[sessionID]
+}
+
+func (h *managedTestHost) wasInterrupted(sessionID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.interrupted[sessionID]
+}
+
+func (h *managedTestHost) count(request string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, r := range h.requests {
+		if r == request {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *managedTestHost) requestLog() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.requests)
+}
+
 func TestManagedOpenCodeRefreshUpdatesTimeline(t *testing.T) {
 	t.Parallel()
 
@@ -566,7 +1331,7 @@ func TestManagedOpenCodeSessionPermissionRepliesOnce(t *testing.T) {
 	}}}}
 	client := &openCodeClient{host: opencodehost.Config{URL: server.URL, Password: "secret"}, http: server.Client()}
 
-	resumed, err := exec.applyManagedInteractionResponses(t.Context(), client, "session-1")
+	resumed, err := exec.applyManagedInteractionResponses(t.Context(), client)
 
 	require.NoError(t, err)
 	assert.True(t, resumed)
@@ -595,6 +1360,37 @@ func TestHarnessExecutorPushBackContextAugmentsPromptWithLogPath(t *testing.T) {
 	assert.NotContains(t, prompt, "previous stdout content")
 }
 
+// A step that repeats until a check passes tells the agent which check failed,
+// where its output is, and that the check decides when the work is done.
+func TestHarnessExecutorRepeatCheckAugmentsPrompt(t *testing.T) {
+	t.Parallel()
+
+	exec := &harnessExecutor{prompt: "Make the tests pass"}
+	exec.SetRepeatCheck(executor.RepeatCheck{
+		Attempt:    2,
+		Limit:      5,
+		Command:    "make test",
+		OutputFile: "/tmp/dagu/step.check",
+	})
+
+	prompt := exec.effectivePrompt()
+
+	assert.Equal(t, "Make the tests pass\n\n"+
+		"## Repeat Context\n\n"+
+		"Attempt: 2 of 5\n"+
+		"The check `make test` failed. Last output: /tmp/dagu/step.check\n"+
+		"The work is done only when this check passes. "+
+		"Read the output and fix what it reports, even if the task above does not mention it.", prompt)
+	assert.NotContains(t, prompt, "Push-back")
+
+	// Without a limit there is no total, and a push-back block comes first.
+	exec.SetPushBackContext(map[string]string{"FEEDBACK": "more tests"}, 1)
+	exec.SetRepeatCheck(executor.RepeatCheck{Attempt: 4, Command: "go test ./...", OutputFile: "/tmp/x.check"})
+	prompt = exec.effectivePrompt()
+	assert.Contains(t, prompt, "Attempt: 4\nThe check `go test ./...` failed")
+	assert.Less(t, strings.Index(prompt, "## Push-back Context"), strings.Index(prompt, "## Repeat Context"))
+}
+
 func TestConfigToFlags(t *testing.T) {
 	t.Run("reserved_keys_skipped", func(t *testing.T) {
 		flags := configToFlags(map[string]any{
@@ -602,6 +1398,8 @@ func TestConfigToFlags(t *testing.T) {
 			"fallback": []any{
 				map[string]any{"provider": "codex"},
 			},
+			// DAG defaults pass the ACP policy to every step, including CLI ones.
+			"acp_permission": "allow",
 		}, nil)
 		assert.Empty(t, flags)
 	})
@@ -881,6 +1679,19 @@ func TestBuildProviderConfigs(t *testing.T) {
 		assert.Equal(t, fallback, configs[1].binaryName())
 	})
 
+	// DAG defaults give every step the ACP permission policy; a CLI provider
+	// must not receive it as an unknown flag.
+	t.Run("acp_permission_not_a_cli_flag", func(t *testing.T) {
+		configs, err := buildProviderConfigs(ir.NormalizeBuiltinHarnessFlagKeys(map[string]any{
+			"provider":       "codex",
+			"acp_permission": "allow",
+		}), nil)
+		require.NoError(t, err)
+		args, _, err := configs[0].buildInvocation("hello", "")
+		require.NoError(t, err)
+		assert.NotContains(t, strings.Join(args, " "), "acp")
+	})
+
 	t.Run("reject_nested_fallback", func(t *testing.T) {
 		_, err := buildProviderConfigs(map[string]any{
 			"provider": "claude",
@@ -1104,6 +1915,35 @@ exit 0
 	assert.Equal(t, 0, exec.ExitCode())
 }
 
+// A coding agent run through its command line reports no model usage, so
+// the step names it rather than showing that it used nothing.
+func TestHarnessExecutorRun_MarksModelUsageNotReported(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Skipping shell-based test on Windows")
+	}
+
+	agent := writeHarnessTestBinary(t, "agent", `#!/bin/sh
+echo "done"
+`)
+	exec := &harnessExecutor{
+		stdout: &strings.Builder{},
+		stderr: &strings.Builder{},
+		configs: []providerConfig{{
+			name: "claude",
+			definition: &ir.HarnessDefinition{
+				Binary:     agent,
+				PromptMode: ir.HarnessPromptModeArg,
+				FlagStyle:  ir.HarnessFlagStyleGNULong,
+			},
+		}},
+		prompt: "hello",
+	}
+	meter := modelusage.NewMeter(nil)
+
+	require.NoError(t, exec.Run(modelusage.WithMeter(context.Background(), meter)))
+	assert.Equal(t, &ir.StepModelUsage{NotReported: "claude"}, meter.Snapshot())
+}
+
 func TestHarnessExecutorRun_IncludesFailedStdoutInError(t *testing.T) {
 	if goruntime.GOOS == "windows" {
 		t.Skip("Skipping shell-based test on Windows")
@@ -1200,6 +2040,91 @@ exec sleep 60
 			assert.Equal(t, 124, exec.ExitCode())
 		})
 	}
+}
+
+// A graceful stop does not cancel the step context, so the fallback decision
+// relies on the stop request itself.
+func TestHarnessExecutorRun_StopSkipsFallback(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Skipping shell-based test on Windows")
+	}
+
+	marker := filepath.Join(t.TempDir(), "fallback-ran")
+	primary := writeHarnessTestBinary(t, "primary", `#!/bin/sh
+echo "ready" >&2
+exec sleep 60
+`)
+	fallback := writeHarnessTestBinary(t, "fallback", "#!/bin/sh\ntouch \""+marker+"\"\nexit 0\n")
+	var stderr strings.Builder
+	exec := &harnessExecutor{
+		stdout: &strings.Builder{},
+		configs: []providerConfig{
+			{
+				name: "primary",
+				definition: &ir.HarnessDefinition{
+					Binary:     primary,
+					PromptMode: ir.HarnessPromptModeArg,
+					FlagStyle:  ir.HarnessFlagStyleGNULong,
+				},
+			},
+			{
+				name: "fallback",
+				definition: &ir.HarnessDefinition{
+					Binary:     fallback,
+					PromptMode: ir.HarnessPromptModeArg,
+					FlagStyle:  ir.HarnessFlagStyleGNULong,
+				},
+			},
+		},
+		prompt: "hello",
+	}
+	var stopOnce sync.Once
+	exec.stderr = &callOnWrite{Writer: &stderr, call: func() {
+		stopOnce.Do(func() { _ = exec.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) })
+	}}
+
+	require.Error(t, exec.Run(context.Background()))
+	assert.NoFileExists(t, marker)
+	assert.NotContains(t, stderr.String(), "trying fallback")
+}
+
+// A stop that arrives before an attempt starts its backend keeps it from
+// starting, as one between a failed attempt and its fallback does.
+func TestHarnessExecutorRun_StopBeforeStart(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Skipping shell-based test on Windows")
+	}
+
+	marker := filepath.Join(t.TempDir(), "agent-ran")
+	exec := &harnessExecutor{
+		stdout: &strings.Builder{},
+		stderr: &strings.Builder{},
+		configs: []providerConfig{{
+			name: "agent",
+			definition: &ir.HarnessDefinition{
+				Binary:     writeHarnessTestBinary(t, "agent", "#!/bin/sh\ntouch \""+marker+"\"\n"),
+				PromptMode: ir.HarnessPromptModeArg,
+				FlagStyle:  ir.HarnessFlagStyleGNULong,
+			},
+		}},
+		prompt: "hello",
+	}
+	require.NoError(t, exec.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)))
+
+	require.ErrorIs(t, exec.Run(context.Background()), context.Canceled)
+	assert.NoFileExists(t, marker)
+}
+
+// callOnWrite runs call after each write, once the subprocess has started.
+type callOnWrite struct {
+	io.Writer
+	call func()
+}
+
+func (w *callOnWrite) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	w.call()
+	return n, err
 }
 
 // cancelOnWrite cancels only after the subprocess signals that it has started.
@@ -1324,6 +2249,93 @@ func TestHarnessExecutorRun_UsesPATHFromRuntimeEnv(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "resolved from path\n", stdout.String())
 	assert.Empty(t, stderr.String())
+}
+
+// A step that uses a model connection in any attempt, its own or the DAG's
+// llm.connection on an untrusted step, fails before any CLI starts, even
+// with a provider key in the environment, in a run without a model gateway
+// (Spec 094). An option that conflicts with
+// the connection fails first, also on a provider that was a reference until
+// set-up. A trusted step without its own connection runs the CLI.
+func TestModelConnectionRefused(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("Skipping shell-based test on Windows")
+	}
+
+	const noGateway = `step "review": connection "anthropic-main": this run has no model gateway`
+	tests := []struct {
+		name      string
+		config    map[string]any
+		untrusted bool
+		// llm replaces the DAG's llm block when set.
+		llm     *ir.LLMConfig
+		wantErr string
+	}{
+		{name: "Own", config: map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{name: "Fallback", config: map[string]any{"provider": "copilot", "fallback": []any{
+			map[string]any{"provider": "claude", "connection": "anthropic-main", "model": "m"},
+		}}, wantErr: noGateway},
+		{name: "Inherited", config: map[string]any{"provider": "claude"}, untrusted: true, wantErr: noGateway},
+		{name: "Codex", config: map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{name: "OpenCode", config: map[string]any{"provider": "opencode", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{name: "Pi", config: map[string]any{"provider": "pi", "connection": "anthropic-main", "model": "m"}, wantErr: noGateway},
+		{
+			// The provider was ${CLI} at load, where attach was a flag of an
+			// unknown CLI.
+			name: "ResolvedOptionConflict", config: map[string]any{"provider": "opencode", "attach": "http://127.0.0.1:4096"},
+			untrusted: true, wantErr: `step "review": option_conflict: option "attach" changes the provider, base URL, credential, or server of opencode`,
+		},
+		// The provider was ${CLI} at load, which checks neither the model
+		// nor the effort of the attempt it resolves to.
+		{
+			name: "ResolvedNoModel", config: map[string]any{"provider": "codex"}, untrusted: true,
+			llm:     &ir.LLMConfig{Connection: "anthropic-main"},
+			wantErr: `step "review": connection "anthropic-main" needs a model`,
+		},
+		{
+			name: "ResolvedEffort", config: map[string]any{"provider": "codex", "effort": "extreme"}, untrusted: true,
+			wantErr: `step "review": effort must be one of low, medium, high, xhigh, max`,
+		},
+		{
+			name: "ResolvedEffortUnsupported", config: map[string]any{"provider": "pi", "effort": "max"}, untrusted: true,
+			wantErr: `step "review": effort_unsupported: the provider "pi" accepts the effort levels low, medium, high, xhigh`,
+		},
+		{name: "Trusted", config: map[string]any{"provider": "claude"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			marker := filepath.Join(t.TempDir(), "cli-ran")
+			script := "#!/bin/sh\necho \"$ANTHROPIC_API_KEY\" > " + marker + "\n"
+			for _, name := range []string{"claude", "codex", "copilot", "opencode", "pi"} {
+				require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
+			}
+			step := ir.Step{
+				Name:           "review",
+				Untrusted:      tt.untrusted,
+				Commands:       []ir.CommandEntry{{Command: "Review."}},
+				ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tt.config},
+			}
+			llm := &ir.LLMConfig{Connection: "anthropic-main", Model: "claude-sonnet-4-6"}
+			if tt.llm != nil {
+				llm = tt.llm
+			}
+			ctx := newHarnessTestContext(t, &ir.DAG{LLM: llm}, step,
+				"PATH="+binDir+":/usr/bin:/bin", "ANTHROPIC_API_KEY=sk-ant-environment-key")
+
+			exec, err := newHarness(ctx, step)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.NoFileExists(t, marker)
+				return
+			}
+			require.NoError(t, err)
+			exec.SetStdout(io.Discard)
+			exec.SetStderr(io.Discard)
+			require.NoError(t, exec.Run(ctx))
+			assert.FileExists(t, marker)
+		})
+	}
 }
 
 func TestBuildHarnessContainerRunConfig_PodmanImageMode(t *testing.T) {
@@ -1540,6 +2552,33 @@ func TestRunContainerOnce_StdinScriptRejected(t *testing.T) {
 	assert.Equal(t, 1, exec.ExitCode())
 }
 
+// An untrusted step runs its agent as a process of the host: a container, a
+// remote agent and the required managed OpenCode service fail the attempt
+// before it starts.
+func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
+	t.Parallel()
+
+	ctx := newHarnessTestContext(t, nil, ir.Step{Name: "review"})
+	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "review", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	require.NoError(t, err)
+	ctx = untrusted.WithStep(ctx, step)
+
+	inContainer := &harnessExecutor{step: ir.Step{Name: "review", Container: &ir.Container{Image: "localhost/reviewer:latest"}}}
+	_, err = inContainer.runOnce(ctx, providerConfig{name: "claude"})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot run in a container`)
+
+	remote := &harnessExecutor{step: ir.Step{Name: "review"}}
+	_, err = remote.runOnce(ctx, providerConfig{name: "adapter", definition: &ir.HarnessDefinition{
+		Protocol:  ir.HarnessProtocolACP,
+		Transport: ir.HarnessTransportWebSocket,
+	}})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the remote agent "adapter"`)
+
+	managed := &harnessExecutor{step: ir.Step{Name: "review"}}
+	_, err = managed.runOnce(ctx, providerConfig{name: "opencode", managed: true, required: true})
+	assert.EqualError(t, err, `harness: untrusted step "review" cannot use the managed OpenCode service`)
+}
+
 func TestWaitForCanceledContainerRun(t *testing.T) {
 	t.Parallel()
 
@@ -1610,8 +2649,8 @@ func TestBuildHarnessContainerRunConfig_AcceptsResourceLimits(t *testing.T) {
 	applied := dockerexec.ApplyResourceLimitsToConfig(cfg, limits)
 	require.True(t, applied, "image-mode harness config must accept resource limits")
 	require.NotNil(t, cfg.Host)
-	assert.Equal(t, int64(500)*1_000_000, cfg.Host.Resources.NanoCPUs)
-	assert.Equal(t, int64(1024*1024*1024), cfg.Host.Resources.Memory)
+	assert.Equal(t, int64(500)*1_000_000, cfg.Host.NanoCPUs)
+	assert.Equal(t, int64(1024*1024*1024), cfg.Host.Memory)
 }
 
 func TestMergedContainerEnv(t *testing.T) {
@@ -1870,4 +2909,210 @@ func newHarnessTestContext(t *testing.T, dag *ir.DAG, step ir.Step, envs ...stri
 
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithEnvVars(envs...))
 	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+}
+
+const subagentReplyV2 = `[{"id":"msg-1","type":"user","text":"p","time":{"created":1}},{"id":"msg-2","type":"assistant","time":{"created":2,"completed":3},"content":[{"type":"text","text":"done"}],"finish":"stop"},{"id":"msg-3","type":"idle","outcome":"succeeded","time":{"created":4}}]`
+
+func subagentHost(t *testing.T, configure func(*managedTestHost)) *managedTestHost {
+	return newManagedTestHost(t, func(h *managedTestHost) {
+		h.v2 = true
+		h.history = subagentReplyV2
+		h.parents = map[string]string{"session-child": "session-1", "session-grandchild": "session-child"}
+		h.busy["session-other"] = true
+		if configure != nil {
+			configure(h)
+		}
+	})
+}
+
+func resumedSubagentExecutor(t *testing.T) *harnessExecutor {
+	return &harnessExecutor{prompt: "Do the work", workDir: t.TempDir(), agentSession: &ir.AgentSession{
+		Provider: "opencode", Generation: 1, SessionID: "session-1", SessionOwned: true,
+		PromptSent: true, PromptMessageID: "msg-1", State: ir.AgentSessionUnavailable,
+	}}
+}
+
+// Only sessions linked to the root by parent are part of its family.
+func TestOpenCodeFamilySelectsByParent(t *testing.T) {
+	t.Parallel()
+
+	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-grandchild"] = true })
+	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+
+	family, err := client.family(t.Context(), "session-1", true)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"session-grandchild"}, family.descendants)
+	assert.False(t, family.idle())
+	other, err := client.family(t.Context(), "session-unrelated", true)
+	require.NoError(t, err)
+	assert.True(t, other.idle(), "an unrelated session's family ignores the other active sessions")
+}
+
+// The subagent stays busy for status polls past the second in which an idle
+// root still counts as starting, so a step that overlooked the subagent would
+// succeed while it runs.
+func TestManagedOpenCodeSuccessWaitsForSubagent(t *testing.T) {
+	t.Parallel()
+
+	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+	exec := resumedSubagentExecutor(t)
+	exec.reconcileInterval = 20 * time.Millisecond
+	busyPolls := int(time.Second/exec.reconcileInterval) + 5
+	var childDone atomic.Bool
+	go func() {
+		for host.count("GET /session/status") < busyPolls {
+			time.Sleep(10 * time.Millisecond)
+		}
+		childDone.Store(true)
+		host.setBusy("session-child", false)
+	}()
+
+	stdout, err := exec.runManagedOpenCode(runtime.WithEnv(t.Context(), runtime.Env{}), providerConfig{flags: map[string]any{}}, host.config)
+
+	require.NoError(t, err)
+	require.NoError(t, cleanupStdoutSpool(stdout))
+	assert.True(t, childDone.Load(), "the step succeeded while its subagent was still active")
+	assert.Equal(t, ir.AgentSessionSucceeded, exec.GetAgentSession().State)
+	assert.NotContains(t, host.requestLog(), "POST /session/session-other/abort")
+}
+
+func TestManagedOpenCodeCancelInterruptsSubagent(t *testing.T) {
+	t.Parallel()
+
+	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+	exec := resumedSubagentExecutor(t)
+	ctx, cancel := context.WithCancel(runtime.WithEnv(t.Context(), runtime.Env{}))
+	defer cancel()
+	exec.SetProgressCallback(cancel)
+
+	_, err := exec.runManagedOpenCode(ctx, providerConfig{flags: map[string]any{}}, host.config)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, host.wasInterrupted("session-child"))
+	assert.False(t, host.isBusy("session-child"), "the subagent settled before the run returned")
+	assert.True(t, host.isBusy("session-other"), "an unrelated session is left alone")
+	assert.NotContains(t, host.requestLog(), "POST /session/session-other/abort")
+	session := exec.GetAgentSession()
+	assert.Equal(t, "aborted", session.Events[len(session.Events)-1].Status)
+}
+
+func TestManagedOpenCodeCancelUnconfirmedSubagent(t *testing.T) {
+	t.Parallel()
+
+	host := subagentHost(t, func(h *managedTestHost) {
+		h.busy["session-child"] = true
+		h.interruptStatus = http.StatusInternalServerError
+	})
+	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	err := client.interruptAndAwaitIdle(ctx, "session-1")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Contains(t, err.Error(), "active subagent sessions")
+}
+
+// Only an owned root's descendants are interrupted; an unowned root's are
+// waited on.
+func TestInterruptRootSparesDescendants(t *testing.T) {
+	t.Parallel()
+
+	for _, owned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("owned=%v", owned), func(t *testing.T) {
+			t.Parallel()
+			host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+			client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+
+			if owned {
+				// Settling takes several polls, so the deadline only bounds a
+				// hang and is not part of the outcome.
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				require.NoError(t, client.interruptAndAwaitIdle(ctx, "session-1"))
+				assert.True(t, host.wasInterrupted("session-child"))
+				return
+			}
+			// The child stays busy, so waiting ends only at the deadline.
+			ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+			defer cancel()
+			err := client.interruptRootAndAwaitIdle(ctx, "session-1")
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NotContains(t, host.requestLog(), "POST /session/session-child/abort")
+		})
+	}
+}
+
+// A background job left running by a session Dagu owns is stopped once its
+// grace period ends; a user's session is not held by its jobs.
+func TestManagedOpenCodeLeftoverJob(t *testing.T) {
+	t.Parallel()
+
+	for _, owned := range []bool{true, false} {
+		t.Run(fmt.Sprintf("owned=%v", owned), func(t *testing.T) {
+			t.Parallel()
+			host := subagentHost(t, func(h *managedTestHost) { h.shellJob = "sh_1" })
+			exec := resumedSubagentExecutor(t)
+			exec.agentSession.SessionOwned = owned
+			exec.reconcileInterval = 20 * time.Millisecond
+			exec.jobGracePeriod = 100 * time.Millisecond
+
+			stdout, err := exec.runManagedOpenCode(runtime.WithEnv(t.Context(), runtime.Env{}), providerConfig{flags: map[string]any{}}, host.config)
+
+			require.NoError(t, err)
+			require.NoError(t, cleanupStdoutSpool(stdout))
+			assert.Equal(t, ir.AgentSessionSucceeded, exec.GetAgentSession().State)
+			assert.Equal(t, owned, slices.Contains(host.requestLog(), "DELETE /shell/sh_1"))
+		})
+	}
+}
+
+// A user's root that turns busy again during cleanup runs a turn that is not
+// Dagu's, such as new user input or an earlier subagent's report.
+func TestInterruptRootSparesLaterTurn(t *testing.T) {
+	t.Parallel()
+
+	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+	ctx, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+	defer cancel()
+	go func() {
+		for host.count("GET /session/status") < 2 && ctx.Err() == nil {
+			time.Sleep(10 * time.Millisecond)
+		}
+		host.setBusy("session-1", true)
+	}()
+
+	err := client.interruptRootAndAwaitIdle(ctx, "session-1")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, 1, host.count("POST /session/session-1/abort"), "a later turn of the root was interrupted")
+}
+
+func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("owned", func(t *testing.T) {
+		t.Parallel()
+		host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+		client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+
+		require.NoError(t, settleDiscardedSession(t.Context(), client, "session-1", true))
+
+		assert.True(t, host.wasInterrupted("session-child"))
+		assert.False(t, host.isBusy("session-child"))
+	})
+	t.Run("not owned", func(t *testing.T) {
+		t.Parallel()
+		host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
+		client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+
+		err := settleDiscardedSession(ctx, client, "session-1", false)
+
+		require.ErrorContains(t, err, "may still be running")
+		assert.NotContains(t, host.requestLog(), "POST /session/session-child/abort")
+	})
 }

@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -64,6 +63,7 @@ type DirLock interface {
 
 	// Heartbeat updates the lock timestamp to prevent staleness
 	// Must be called periodically while holding the lock
+	// Returns ErrLockNotHeld once another process has taken the lock over
 	Heartbeat(ctx context.Context) error
 }
 
@@ -78,6 +78,21 @@ type LockOptions struct {
 	// OnWait is called once when Lock transitions into retry/wait mode after
 	// encountering a lock conflict.
 	OnWait func()
+
+	// OnRetryError, when set, keeps Lock waiting through errors that occur after
+	// its first attempt and receives each one. Without it, Lock returns them.
+	OnRetryError func(error)
+
+	// OnStaleTakeover, when set, is called each time the lock is acquired by
+	// replacing one that its holder left behind.
+	OnStaleTakeover func()
+
+	// ObserveHeartbeat makes a contender judge staleness by watching the holder
+	// renew the lock, timed on the contender's own clock. It removes the need
+	// for synchronized clocks and for fresh directory attributes on network
+	// filesystems. A contender always waits a full StaleThreshold, even for a
+	// lock left behind long ago.
+	ObserveHeartbeat bool
 }
 
 // LockInfo contains information about a lock
@@ -96,9 +111,23 @@ type dirLock struct {
 	ownerFile  string // name of the owner file holding fenceToken
 	mu         sync.Mutex
 
+	heartbeatFile string    // name of the heartbeat file this holder renews
+	beats         uint64    // renewals written by this holder
+	renewedAt     time.Time // when the call that last renewed the lock started
+
+	observedBeat string    // last heartbeat value seen as a contender
+	observedAt   time.Time // when observedBeat was first seen
+
+	// now is the clock that times renewals and judges staleness; tests
+	// replace it to control time.
+	now func() time.Time
+
 	// beforeStaleClaim, when set by tests, runs after a stale lock has been
 	// observed and before it is claimed.
 	beforeStaleClaim func()
+	// beforeReleaseClaim, when set by tests, runs before a holder claims its own
+	// lock instance to release it.
+	beforeReleaseClaim func()
 	// afterClaim, when set by tests, runs after a lock instance has been
 	// claimed for removal and before it is removed.
 	afterClaim func()
@@ -108,6 +137,9 @@ type dirLock struct {
 	// beforeSweep, when set by tests, runs when a takeover starts sweeping
 	// released lock directories.
 	beforeSweep func()
+	// beforeReclaim, when set by tests, runs after a late renewal and before
+	// the holder reclaims its lock.
+	beforeReclaim func()
 }
 
 var _ DirLock = (*dirLock)(nil)
@@ -125,6 +157,9 @@ const (
 	// claimedFilePrefix names the owner file after a releaser has claimed the
 	// lock instance for removal.
 	claimedFilePrefix = "claimed."
+	// heartbeatFilePrefix names the file a holder renews when contenders observe
+	// it. The suffix is unique per lock instance, like the owner file's.
+	heartbeatFilePrefix = "heartbeat."
 )
 
 // IsLockDirectoryName reports whether name is reserved for lock metadata.
@@ -149,12 +184,15 @@ func New(directory string, opts *LockOptions) DirLock {
 		targetDir: directory,
 		lockPath:  filepath.Join(directory, LockDirectoryName),
 		opts:      opts,
+		now:       time.Now,
 	}
 }
 
 // Heartbeat updates the lock's modification time to prevent it from being
 // considered stale. This is an atomic operation that should be called
-// periodically while the lock is held to keep it alive.
+// periodically while the lock is held to keep it alive. A late renewal, one
+// that ends more than StaleThreshold after the previous one started, keeps
+// the lock unless a contender that judged it stale claims it first.
 func (l *dirLock) Heartbeat(_ context.Context) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -162,11 +200,56 @@ func (l *dirLock) Heartbeat(_ context.Context) error {
 	if !l.isHeld {
 		return ErrNotLocked
 	}
+	start := l.now()
+	if err := l.renew(); err != nil {
+		return err
+	}
+	if l.now().Sub(l.renewedAt) > l.opts.StaleThreshold {
+		if err := l.reclaim(); err != nil {
+			return err
+		}
+	}
+	l.renewedAt = start
+	return nil
+}
 
+// reclaim moves this instance's owner file to a new name. A contender claims
+// a stale lock by renaming the owner file it listed before judging the lock
+// stale, so of this rename and such a claim only the first succeeds.
+func (l *dirLock) reclaim() error {
+	if l.beforeReclaim != nil {
+		l.beforeReclaim()
+	}
+	ownerFile := ownerFilePrefix + newUniqueID()
+	err := fileutil.Rename(filepath.Join(l.lockPath, l.ownerFile), filepath.Join(l.lockPath, ownerFile))
+	if err != nil {
+		if isLostClaimError(err) {
+			l.isHeld = false
+			return fmt.Errorf("%w: lock was taken over: %v", ErrLockNotHeld, err)
+		}
+		return fmt.Errorf("failed to reclaim lock: %w", err)
+	}
+	l.ownerFile = ownerFile
+	if l.heartbeatFile != "" {
+		former := l.heartbeatFile
+		l.heartbeatFile = heartbeatFileOf(ownerFile)
+		// A failure leaves contenders watching the directory timestamp until
+		// the next renewal creates the file.
+		_ = l.writeHeartbeat()
+		_ = fileutil.Remove(filepath.Join(l.lockPath, former))
+	}
+	return nil
+}
+
+// renew checks that this instance still owns the lock and renews it.
+func (l *dirLock) renew() error {
 	// Verify we still own the lock by checking the fence token
 	tokenPath := filepath.Join(l.lockPath, l.ownerFile)
 	data, err := fileutil.ReadFile(tokenPath)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("failed to read lock token: %w", err)
+		}
 		l.isHeld = false
 		return fmt.Errorf("%w: failed to read lock token: %v", ErrLockNotHeld, err)
 	}
@@ -176,12 +259,97 @@ func (l *dirLock) Heartbeat(_ context.Context) error {
 	}
 
 	// Touch the lock directory to update its modification time
-	now := time.Now()
+	now := l.now()
 	if err := os.Chtimes(l.lockPath, now, now); err != nil {
+		if os.IsNotExist(err) {
+			l.isHeld = false
+			return fmt.Errorf("%w: lock directory is gone: %v", ErrLockNotHeld, err)
+		}
 		return fmt.Errorf("failed to update lock timestamp: %w", err)
 	}
 
+	if l.heartbeatFile == "" {
+		return nil
+	}
+	if err := l.writeHeartbeat(); err != nil {
+		if os.IsNotExist(err) {
+			l.isHeld = false
+			return fmt.Errorf("%w: lock directory is gone: %v", ErrLockNotHeld, err)
+		}
+		return fmt.Errorf("failed to write lock heartbeat: %w", err)
+	}
 	return nil
+}
+
+// writeHeartbeat records a new renewal. It writes in place because a rename
+// creates a directory entry that NFS clients can miss for as long as their
+// directory cache lasts, while opening an existing file always revalidates it.
+// The value has a fixed width, so a reader of a partial write sees a changed
+// value, which only delays a takeover.
+func (l *dirLock) writeHeartbeat() error {
+	l.beats++
+	value := fmt.Sprintf("%s:%020d", l.fenceToken, l.beats)
+	path := filepath.Join(l.lockPath, l.heartbeatFile)
+	// #nosec G304 -- path is the lock directory plus a generated name.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt([]byte(value), 0)
+	return errors.Join(err, f.Close())
+}
+
+// heartbeatFileOf names the heartbeat file of the lock instance whose owner
+// file is ownerFile.
+func heartbeatFileOf(ownerFile string) string {
+	return heartbeatFilePrefix + strings.TrimPrefix(ownerFile, ownerFilePrefix)
+}
+
+// holderIsStale reports whether the holder of the lock described by info has
+// stopped renewing it.
+func (l *dirLock) holderIsStale(info os.FileInfo) bool {
+	if !l.opts.ObserveHeartbeat {
+		return l.isStaleInfo(info)
+	}
+	beat, err := l.readHolderBeat(info)
+	now := l.now()
+	if err != nil || beat != l.observedBeat || l.observedAt.IsZero() {
+		l.observedBeat = beat
+		l.observedAt = now
+		return false
+	}
+	return now.Sub(l.observedAt) > l.opts.StaleThreshold
+}
+
+// readHolderBeat returns the holder's latest renewal. A holder from a release
+// without heartbeat files renews only the directory timestamp, so that serves
+// as the value for it.
+func (l *dirLock) readHolderBeat(info os.FileInfo) (string, error) {
+	entries, err := os.ReadDir(l.lockPath)
+	if errors.Is(err, os.ErrPermission) {
+		l.restoreLockDirAccess()
+		entries, err = os.ReadDir(l.lockPath)
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), ownerFilePrefix) {
+			continue
+		}
+		// A holder that lost the lock can still write its heartbeat here, so
+		// only the current owner's file counts.
+		name := heartbeatFileOf(e.Name())
+		data, err := fileutil.ReadFile(filepath.Join(l.lockPath, name))
+		if err == nil {
+			return string(data), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		break
+	}
+	return fmt.Sprintf("mtime:%d", info.ModTime().UnixNano()), nil
 }
 
 // TryLock attempts to acquire lock without blocking
@@ -192,11 +360,12 @@ func (l *dirLock) TryLock() error {
 	if l.isHeld {
 		return nil // Already held by us
 	}
+	start := l.now()
 
 	// Check if lock exists
 	info, err := os.Stat(l.lockPath)
 	if err == nil {
-		if !l.isStaleInfo(info) {
+		if !l.holderIsStale(info) {
 			return ErrLockConflict
 		}
 		if err := l.removeStaleLock(); err != nil {
@@ -206,15 +375,21 @@ func (l *dirLock) TryLock() error {
 		// also have left released lock directories behind. Sweep them before
 		// creating the new lock, so the sweep does not eat into its lease.
 		l.removeAbandonedTempDirs()
-		return l.createLock()
+		if err := l.createLock(start); err != nil {
+			return err
+		}
+		if l.opts.OnStaleTakeover != nil {
+			l.opts.OnStaleTakeover()
+		}
+		return nil
 	} else if !os.IsNotExist(err) {
-		if isRetryableLockStateError(err) {
+		if fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to check lock status: %w", err)
 	}
 
-	return l.createLock()
+	return l.createLock(start)
 }
 
 // removeAbandonedTempDirs removes released lock directories older than the
@@ -259,7 +434,7 @@ func (l *dirLock) removeStaleLock() error {
 	if err != nil {
 		return staleLockError(err)
 	}
-	if !l.isStaleInfo(info) {
+	if !l.holderIsStale(info) {
 		return ErrLockConflict
 	}
 	if l.beforeStaleClaim != nil {
@@ -354,7 +529,7 @@ func staleLockError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, ErrLockConflict), os.IsNotExist(err), os.IsExist(err), isRetryableLockStateError(err):
+	case errors.Is(err, ErrLockConflict), os.IsNotExist(err), os.IsExist(err), fileutil.IsTransientFileError(err):
 		return ErrLockConflict
 	default:
 		return fmt.Errorf("failed to remove stale lock: %w", err)
@@ -441,13 +616,13 @@ func containsEntry(entries []os.DirEntry, name string) bool {
 
 // createLock creates the lock directory and writes this instance's owner file
 // into it. Creating the directory is exclusive, as in older releases, so a new
-// lock never replaces another one.
-func (l *dirLock) createLock() error {
+// lock never replaces another one. start is when the acquisition began.
+func (l *dirLock) createLock(start time.Time) error {
 	if err := fileutil.MkdirAll(l.targetDir, 0750); err != nil {
 		return fmt.Errorf("failed to create target directory: %w", err)
 	}
 	if err := os.Mkdir(l.lockPath, 0700); err != nil {
-		if os.IsExist(err) || isRetryableLockStateError(err) {
+		if os.IsExist(err) || fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to create lock directory: %w", err)
@@ -474,7 +649,7 @@ func (l *dirLock) createLock() error {
 		// only an empty directory never removes a held lock.
 		_ = fileutil.Remove(ownerPath)
 		_ = fileutil.Remove(l.lockPath)
-		if isRetryableLockStateError(err) {
+		if fileutil.IsTransientFileError(err) {
 			return ErrLockConflict
 		}
 		return fmt.Errorf("failed to write lock token: %w", err)
@@ -489,7 +664,7 @@ func (l *dirLock) createLock() error {
 	entries, err := os.ReadDir(l.lockPath)
 	if err != nil || !containsEntry(entries, ownerFile) || staleLockMarker(withoutEntry(entries, ownerFile)) != "" {
 		l.abandonLock(ownerPath)
-		if err != nil && !isLostClaimError(err) && !isRetryableLockStateError(err) {
+		if err != nil && !isLostClaimError(err) && !fileutil.IsTransientFileError(err) {
 			return fmt.Errorf("failed to verify lock directory: %w", err)
 		}
 		return ErrLockConflict
@@ -498,6 +673,13 @@ func (l *dirLock) createLock() error {
 	l.fenceToken = token
 	l.ownerFile = ownerFile
 	l.isHeld = true
+	l.renewedAt = start
+	if l.opts.ObserveHeartbeat {
+		l.heartbeatFile = heartbeatFileOf(ownerFile)
+		// A failure leaves contenders watching the directory timestamp until
+		// the next renewal creates the file.
+		_ = l.writeHeartbeat()
+	}
 	return nil
 }
 
@@ -509,17 +691,6 @@ func (l *dirLock) abandonLock(ownerPath string) {
 	if fileutil.Remove(ownerPath) == nil {
 		_ = fileutil.Remove(l.lockPath)
 	}
-}
-
-func isRetryableLockStateError(err error) bool {
-	if err == nil || runtime.GOOS != "windows" {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "access is denied") ||
-		strings.Contains(msg, "cannot access the file") ||
-		strings.Contains(msg, "sharing violation") ||
-		strings.Contains(msg, "used by another process")
 }
 
 // Lock acquires lock, blocking until available or context is cancelled
@@ -543,12 +714,17 @@ func (l *dirLock) Lock(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := l.TryLock(); err == nil {
+			err := l.TryLock()
+			if err == nil {
 				return nil
-			} else if err != ErrLockConflict {
+			}
+			if err == ErrLockConflict {
+				continue
+			}
+			if l.opts.OnRetryError == nil {
 				return err
 			}
-			// Continue retrying on lock conflict
+			l.opts.OnRetryError(err)
 		}
 	}
 }
@@ -557,7 +733,11 @@ func (l *dirLock) Lock(ctx context.Context) error {
 func (l *dirLock) Unlock() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.release()
+}
 
+// release releases the lock this instance holds. The caller holds l.mu.
+func (l *dirLock) release() error {
 	if !l.isHeld {
 		return nil
 	}
@@ -582,11 +762,17 @@ func (l *dirLock) Unlock() error {
 	// Claim our own instance so that only it can be removed, even if a stale
 	// takeover replaces it concurrently.
 	claimName := claimedFilePrefix + newUniqueID()
+	if l.beforeReleaseClaim != nil {
+		l.beforeReleaseClaim()
+	}
 	if err := fileutil.Rename(tokenPath, filepath.Join(l.lockPath, claimName)); err != nil {
 		if isLostClaimError(err) {
 			l.isHeld = false
 			return fmt.Errorf("%w: lock was taken over: %v", ErrLockNotHeld, err)
 		}
+		// Nothing renews the lock after a release attempt, so using it again
+		// needs a fresh acquisition.
+		l.isHeld = false
 		return fmt.Errorf("failed to remove lock directory: %w", err)
 	}
 	l.isHeld = false
@@ -685,7 +871,7 @@ func releasedLockPath(lockPath string) string {
 
 // isStaleInfo checks if a lock is stale based on file info
 func (l *dirLock) isStaleInfo(info os.FileInfo) bool {
-	age := time.Since(info.ModTime())
+	age := l.now().Sub(info.ModTime())
 	return age > l.opts.StaleThreshold
 }
 

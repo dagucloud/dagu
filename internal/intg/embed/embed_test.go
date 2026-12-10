@@ -37,6 +37,8 @@ func embeddedDirectCommandYAML(t *testing.T, commandName string) string {
 }
 
 func TestEmbeddedLocalRunYAML(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), embeddedTimeout(20*time.Second))
 	defer cancel()
 
@@ -82,6 +84,8 @@ steps:
 }
 
 func TestEmbeddedCustomExecutorRunYAML(t *testing.T) {
+	t.Parallel()
+
 	const executorType = "embedded_intg_echo"
 	dagYAML := []byte(`
 name: embedded-intg-custom-executor
@@ -127,6 +131,8 @@ steps:
 }
 
 func TestEmbeddedDistributedRunYAML(t *testing.T) {
+	t.Parallel()
+
 	coord := test.SetupCoordinator(t, test.WithStatusPersistence())
 
 	ctx, cancel := context.WithTimeout(context.Background(), embeddedTimeout(45*time.Second))

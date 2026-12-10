@@ -3,6 +3,8 @@
 
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -15,6 +17,8 @@ type IntegrationLink = {
 
 export default function IntegrationsPage(): React.ReactElement {
   const { setTitle } = React.useContext(AppBarContext);
+  const { connectionsEnabled } = useConfig();
+  const canManageWebhooks = useCanManageWebhooks();
   const { t } = useI18n();
 
   React.useEffect(() => {
@@ -22,11 +26,24 @@ export default function IntegrationsPage(): React.ReactElement {
   }, [setTitle, t]);
 
   const integrationLinks: IntegrationLink[] = [
-    {
-      to: '/webhooks',
-      label: t('navigation.webhooks'),
-      description: t('integrations.webhooksDescription'),
-    },
+    ...(connectionsEnabled
+      ? [
+          {
+            to: '/connections',
+            label: t('navigation.connections'),
+            description: t('integrations.connectionsDescription'),
+          },
+        ]
+      : []),
+    ...(canManageWebhooks
+      ? [
+          {
+            to: '/webhooks',
+            label: t('navigation.webhooks'),
+            description: t('integrations.webhooksDescription'),
+          },
+        ]
+      : []),
     {
       to: '/api-docs',
       label: t('navigation.apiReference'),

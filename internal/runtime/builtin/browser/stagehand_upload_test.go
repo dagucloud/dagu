@@ -103,7 +103,7 @@ func pageLog(t *testing.T, eng engine, want string) string {
 func TestStagehandUpload(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	invoice := receiptFiles(t, "invoice.pdf")
@@ -141,6 +141,12 @@ func TestStagehandUpload(t *testing.T) {
 			log: "quiet-input got invoice.pdf:application/pdf:19",
 		},
 	} {
+		// A click that opens no file picker is waited on only briefly.
+		pickerWait := filePickerWait
+		if tc.how == uploadNearby {
+			pickerWait = 500 * time.Millisecond
+		}
+		eng.(*stagehandEngine).filePickerWait = pickerWait
 		how, err := eng.Upload(t.Context(), tc.selector, tc.files, time.Minute)
 		require.NoError(t, err, tc.name)
 		assert.Equal(t, tc.how, how, tc.name)
@@ -151,7 +157,9 @@ func TestStagehandUpload(t *testing.T) {
 func TestStagehandUploadRefuses(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
+	// No click here opens a file picker, so the wait for one is cut short.
+	eng.(*stagehandEngine).filePickerWait = 500 * time.Millisecond
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	both := receiptFiles(t, "a.pdf", "b.pdf")
@@ -180,7 +188,7 @@ func TestStagehandUploadRefuses(t *testing.T) {
 func TestStagehandUploadInAFrame(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	_, framed := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), framed, time.Minute))
 	snap, err := eng.Snapshot(t.Context())
@@ -203,11 +211,35 @@ func TestStagehandUploadInAFrame(t *testing.T) {
 func TestStagehandOutlinesFileInputs(t *testing.T) {
 	t.Parallel()
 
-	eng := launchBrowser(t, launchOptions{Generate: (&shopModel{}).generate})
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
 	receipts, _ := serveReceipts(t)
 	require.NoError(t, eng.Goto(t.Context(), receipts, time.Minute))
 	snap, err := eng.Snapshot(t.Context())
 	require.NoError(t, err)
 	outline, _, _ := renderOutline(snap, outlineOptions{})
 	assert.Regexp(t, `\[\d+-\d+\] file input "Receipt"`, outline)
+}
+
+// An upload without into finds the page's only file input in the frames it
+// shows, as a page built of frames holds its form in one.
+func TestStagehandUploadFindsTheFileInputInAFrame(t *testing.T) {
+	t.Parallel()
+
+	pages := map[string]string{
+		"/":     `<frameset cols="30%,70%"><frame src="/menu"><frame src="/form"></frameset>`,
+		"/menu": `<p>Menu</p>`,
+		"/form": `<input id="form-input" type="file" onchange="document.getElementById('log').textContent = 'form-input got ' + [...this.files].map(f => f.name).join(',')"><pre id="log"></pre>`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, pages[r.URL.Path])
+	}))
+	t.Cleanup(server.Close)
+	eng := borrowBrowser(t, borrowOptions{Generate: (&shopModel{}).generate})
+	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+
+	how, err := eng.Upload(t.Context(), "", receiptFiles(t, "bid.pdf"), time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, uploadDirect, how)
+	pageLog(t, eng, "form-input got bid.pdf")
 }

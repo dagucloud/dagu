@@ -104,7 +104,7 @@ func renderOutline(snap pageSnapshot, opts outlineOptions) (string, bool, int) {
 	b := outlineBuilder{urls: snap.URLs}
 	b.page, _ = url.Parse(snap.URL)
 	var entries []*outlineEntry
-	for _, root := range parseSnapshotTree(snap.Tree) {
+	for _, root := range snap.roots() {
 		entries = append(entries, b.build(root)...)
 	}
 	entries = contentFirst(entries)
@@ -154,6 +154,9 @@ const fileInputRole = "input, file"
 
 var cellRoles = []string{"cell", "gridcell", "columnheader", "rowheader"}
 
+// tableRoles are the roles of the tables that hold rows of cells.
+var tableRoles = []string{"table", "grid", "treegrid"}
+
 // droppedRoles carry nothing a reader of the outline needs.
 var droppedRoles = []string{"ListMarker", "LineBreak", "InlineTextBox", "none", "presentation"}
 
@@ -178,10 +181,10 @@ func (b outlineBuilder) build(n *outlineNode) []*outlineEntry {
 	case slices.Contains(toggleRoles, n.role), slices.Contains(pressableRoles, n.role):
 		return []*outlineEntry{{line: withRef(n, withFlags(withName(n.role, n.name), n.flags)), shape: n.role}}
 	case n.role == "heading":
-		return []*outlineEntry{{line: "heading: " + clip(n.name, outlineTextRunes), shape: "heading"}}
+		return []*outlineEntry{b.heading(n)}
 	case slices.Contains(messageRoles, n.role):
 		return []*outlineEntry{{line: n.role + ": " + clip(textOf(n), outlineTextRunes), shape: n.role}}
-	case n.role == "table" || n.role == "grid" || n.role == "treegrid":
+	case slices.Contains(tableRoles, n.role):
 		return b.table(n)
 	case n.role == "row":
 		return b.row(n)
@@ -286,6 +289,21 @@ func (b outlineBuilder) row(n *outlineNode) []*outlineEntry {
 	return []*outlineEntry{{line: "row: " + clip(strings.Join(cells, " | "), outlineTextRunes), shape: "row" + shapeOf(controls), children: controls}}
 }
 
+// heading describes a heading by its text, with the controls in it under
+// it. A heading that is one link, as the titles of a list's entries often
+// are, is shown as that link, so its address and ID are not lost.
+func (b outlineBuilder) heading(n *outlineNode) *outlineEntry {
+	controls := b.controls(n)
+	shape := "heading"
+	if len(controls) > 0 {
+		shape += shapeOf(controls)
+	}
+	if links := descendants(n, "link"); len(controls) == 1 && controls[0].shape == "link" && len(links) == 1 && links[0].name == n.name {
+		return &outlineEntry{line: "heading " + controls[0].line, shape: shape}
+	}
+	return &outlineEntry{line: "heading: " + clip(n.name, outlineTextRunes), shape: shape, children: controls}
+}
+
 // item describes a list item by its text, with the controls in it under it.
 // An item that is one link, as a list of results often is, is that link.
 func (b outlineBuilder) item(n *outlineNode) *outlineEntry {
@@ -364,13 +382,20 @@ func cellsOf(row *outlineNode) []string {
 	return cells
 }
 
+// allHeaders reports whether row is a header row: its cells are all
+// headers, at least one of a column, such as a row-header corner cell
+// followed by the column headers.
 func allHeaders(row *outlineNode) bool {
+	columns := false
 	for _, cell := range row.children {
-		if slices.Contains(cellRoles, cell.role) && cell.role != "columnheader" {
+		switch {
+		case cell.role == "columnheader":
+			columns = true
+		case slices.Contains(cellRoles, cell.role) && cell.role != "rowheader":
 			return false
 		}
 	}
-	return true
+	return columns
 }
 
 // textOf joins the text a person reads in n, leaving out what was typed

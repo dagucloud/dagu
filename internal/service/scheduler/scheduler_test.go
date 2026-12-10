@@ -66,6 +66,8 @@ func TestNewRequiresDAGRunRepository(t *testing.T) {
 }
 
 func TestNewRequiresEntryReader(t *testing.T) {
+	t.Parallel()
+
 	_, err := scheduler.New(&config.Config{}, scheduler.Dependencies{
 		DAGRepository:    &persis.DAGRepository{},
 		DAGRunRepository: &persis.DAGRunRepository{},
@@ -100,11 +102,10 @@ func TestScheduler(t *testing.T) {
 		require.NoError(t, err)
 		sc.SetClock(func() time.Time { return now })
 
-		// Track restart calls via the planner's Restart function
-		var restartCount atomic.Int32
+		// The planner's Restart function hands over the first schedule time
+		// it is called with.
 		restartScheduleTimeCh := make(chan time.Time, 1)
 		sc.SetRestartFunc(func(_ context.Context, _ scheduler.DAGEntry, scheduleTime time.Time) error {
-			restartCount.Add(1)
 			select {
 			case restartScheduleTimeCh <- scheduleTime:
 			default:
@@ -115,14 +116,11 @@ func TestScheduler(t *testing.T) {
 		errCh := startSchedulerAsync(t, sc, ctx)
 		defer stopSchedulerAndWait(t, sc, errCh, ctx)
 
-		require.Eventually(t, func() bool {
-			return restartCount.Load() >= int32(1)
-		}, 5*time.Second, 10*time.Millisecond, "restart should have been called")
 		select {
 		case restartScheduleTime := <-restartScheduleTimeCh:
 			require.False(t, restartScheduleTime.IsZero())
-		default:
-			t.Fatal("restart schedule time was not recorded")
+		case <-time.After(5 * time.Second):
+			t.Fatal("restart should have been called")
 		}
 	})
 	t.Run("Start", func(t *testing.T) {
@@ -148,18 +146,27 @@ func TestScheduler(t *testing.T) {
 		require.NoError(t, err)
 		sc.SetClock(func() time.Time { return now })
 
-		var dispatchCount atomic.Int32
-		sc.SetDispatchFunc(func(_ context.Context, _ scheduler.DAGEntry, _ string, _ ir.TriggerType, _ time.Time) error {
-			dispatchCount.Add(1)
+		runIDCh := make(chan string, 1)
+		sc.SetDispatchFunc(func(_ context.Context, _ scheduler.DAGEntry, runID string, _ ir.TriggerType, _ time.Time, _ string) error {
+			select {
+			case runIDCh <- runID:
+			default:
+			}
 			return nil
 		})
 
 		errCh := startSchedulerAsync(t, sc, ctx)
 		defer stopSchedulerAndWait(t, sc, errCh, ctx)
 
-		require.Eventually(t, func() bool {
-			return dispatchCount.Load() >= int32(1)
-		}, 5*time.Second, 10*time.Millisecond, "dispatch should have been called for start schedule")
+		select {
+		case runID := <-runIDCh:
+			// With projects off, the slot's run ID hashes paths.data_dir as
+			// v2 does.
+			require.False(t, th.Config.ProjectsEnabled)
+			require.Equal(t, scheduler.GenerateSlotRunID(th.Config.Paths.DataDir, "start-dag", now), runID)
+		case <-time.After(5 * time.Second):
+			t.Fatal("dispatch should have been called for start schedule")
+		}
 	})
 	t.Run("NextTick", func(t *testing.T) {
 		th := test.SetupScheduler(t)
@@ -193,6 +200,8 @@ func TestScheduler(t *testing.T) {
 }
 
 func TestFileLockPreventsMultipleInstances(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -259,6 +268,8 @@ func TestFileLockPreventsMultipleInstances(t *testing.T) {
 }
 
 func TestScheduler_StopSchedule(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	cronParser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
@@ -279,7 +290,7 @@ func TestScheduler_StopSchedule(t *testing.T) {
 	sc, err := scheduler.New(th.Config, schedulerDependencies(th, entryReader))
 	require.NoError(t, err)
 	sc.SetClock(func() time.Time { return now })
-	sc.SetDispatchFunc(func(_ context.Context, _ scheduler.DAGEntry, _ string, _ ir.TriggerType, _ time.Time) error {
+	sc.SetDispatchFunc(func(_ context.Context, _ scheduler.DAGEntry, _ string, _ ir.TriggerType, _ time.Time, _ string) error {
 		return nil
 	})
 
@@ -304,6 +315,8 @@ func TestScheduler_StopSchedule(t *testing.T) {
 }
 
 func TestScheduler_GracefulShutdown(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	cronParser := cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow)
@@ -355,6 +368,8 @@ func TestScheduler_GracefulShutdown(t *testing.T) {
 }
 
 func TestScheduler_StopReleasesLock(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -380,6 +395,8 @@ func TestScheduler_StopReleasesLock(t *testing.T) {
 }
 
 func TestScheduler_StopAfterContextCancellation(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -425,6 +442,8 @@ func TestScheduler_StopAfterContextCancellation(t *testing.T) {
 }
 
 func TestScheduler_StopWhileWaitingForLock(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -478,6 +497,8 @@ func TestScheduler_StopWhileWaitingForLock(t *testing.T) {
 }
 
 func TestScheduler_StartFailureCleansUpPartialStartup(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
@@ -505,6 +526,8 @@ func TestScheduler_StartFailureCleansUpPartialStartup(t *testing.T) {
 }
 
 func TestSchedulerMigrationBeforeEntryReader(t *testing.T) {
+	t.Parallel()
+
 	th := setupSchedulerWithoutDAGs(t)
 	legacyFlag := filepath.Join(th.Config.Paths.SuspendFlagsDirLegacy, "alpha.suspend")
 	primaryFlag := filepath.Join(th.Config.Paths.SuspendFlagsDir, "alpha.suspend")
@@ -522,6 +545,8 @@ func TestSchedulerMigrationBeforeEntryReader(t *testing.T) {
 }
 
 func TestSchedulerMigrationFailureReleasesLock(t *testing.T) {
+	t.Parallel()
+
 	th := setupSchedulerWithoutDAGs(t)
 	legacy := th.Config.Paths.SuspendFlagsDirLegacy
 	require.NoError(t, os.MkdirAll(legacy, 0o750))
@@ -557,10 +582,14 @@ func (er *migrationEntryReader) Init(context.Context) error {
 }
 
 func TestScheduler_SelfFencesOnOwnershipLoss(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
 
 	th := setupSchedulerWithoutDAGs(t)
+	// The lock heartbeat runs every quarter of this threshold.
+	th.Config.Scheduler.LockStaleThreshold = 4 * time.Second
 	ctx := context.Background()
 
 	sc, err := scheduler.New(th.Config, schedulerDependencies(th, newMockJobManager()))
@@ -575,7 +604,7 @@ func TestScheduler_SelfFencesOnOwnershipLoss(t *testing.T) {
 	require.NoError(t, os.MkdirAll(lockDir, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(lockDir, "owner"), []byte("stolen-token"), 0600))
 
-	// The heartbeat runs every 7s; the scheduler should self-fence and stop
+	// The next heartbeat finds the lock taken; the scheduler should self-fence and stop
 	require.Eventually(t, func() bool {
 		return !sc.IsRunning()
 	}, 15*time.Second, 100*time.Millisecond, "scheduler should self-fence and stop after lock theft")
@@ -587,7 +616,7 @@ func TestScheduler_SelfFencesOnOwnershipLoss(t *testing.T) {
 
 	select {
 	case err := <-errCh:
-		require.NoError(t, err)
+		require.ErrorIs(t, err, scheduler.ErrLockLost)
 	case <-time.After(5 * time.Second):
 		t.Fatal("scheduler Start() did not return after self-fencing")
 	}

@@ -1,0 +1,73 @@
+name: Linux package repository test
+
+# Builds the apt and dnf repository as linux-packages.yaml does, from dagu
+# and Dagu Desktop packages built here around stub programs and signed with
+# a throwaway key, and installs both from it with apt and dnf, see
+# scripts/packaging/linux/check-repo.sh. Nothing is published.
+on:
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - synchronize
+      - ready_for_review
+      - converted_to_draft # cancels the run in progress
+    paths:
+      - scripts/ci/linux-package-repo.sh
+      - scripts/packaging/linux/**
+      - desktop/packaging/linux/**
+      - .goreleaser.yaml
+      - .github/workflows/linux-packages-test.yaml
+  push:
+    branches:
+      - main
+    paths:
+      - scripts/ci/linux-package-repo.sh
+      - scripts/packaging/linux/**
+      - desktop/packaging/linux/**
+      - .goreleaser.yaml
+      - .github/workflows/linux-packages-test.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Install from the package repository
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      # Builds nfpm and the stub that GoReleaser packages as dagu.
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          # A Go cache would evict the ones that every CI run restores.
+          cache: false
+
+      - name: Set up GoReleaser
+        uses: goreleaser/goreleaser-action@ec59f474b9834571250b370d4735c50f8e2d1e29 # v7.0.0
+        with:
+          version: ~> v2
+          install-only: true
+
+      - name: Install the repository tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq apt-utils createrepo-c
+          GOBIN="$RUNNER_TEMP/bin" go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Check the repository
+        run: scripts/packaging/linux/check-repo.sh

@@ -52,7 +52,7 @@ func auditToolCall[T any](
 		}
 		failureDetails := withAuditResult(details, outcome)
 		failureDetails["duration_ms"] = time.Since(start).Milliseconds()
-		failureDetails["error"] = sanitizeAuditString(err.Error(), 512)
+		failureDetails["error"] = strings.TrimSpace(err.Error())
 		logMCPAudit(ctx, api, action, failureDetails)
 		return nil, output, err
 	}
@@ -112,12 +112,12 @@ func applyMCPRequestMetadata(source *audit.SourceContext, session *mcpsdk.Server
 	if session != nil {
 		source.SessionID = session.ID()
 		if params := session.InitializeParams(); params != nil && params.ClientInfo != nil {
-			source.ClientName = sanitizeAuditString(params.ClientInfo.Name, 128)
-			source.ClientVersion = sanitizeAuditString(params.ClientInfo.Version, 64)
+			source.ClientName = strings.TrimSpace(params.ClientInfo.Name)
+			source.ClientVersion = strings.TrimSpace(params.ClientInfo.Version)
 		}
 	}
 	if extra != nil && source.ClientName == "" {
-		source.ClientName = sanitizeAuditString(extra.Header.Get("User-Agent"), 128)
+		source.ClientName = strings.TrimSpace(extra.Header.Get("User-Agent"))
 	}
 }
 
@@ -184,6 +184,9 @@ func mergeToolOutputAuditDetails(details map[string]any, output any) {
 	if valid, ok := out["valid"].(bool); ok {
 		details["valid"] = valid
 	}
+	if inviteID, ok := out["inviteId"].(string); ok && inviteID != "" {
+		details["invite_id"] = inviteID
+	}
 }
 
 func readAuditMetadata(input readInput) toolAuditMetadata {
@@ -196,13 +199,20 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 		resourceID = strings.Trim(resourceID+"/"+input.DAGRunID, "/")
 	}
 	if input.URI != "" {
-		resourceID = sanitizeAuditString(input.URI, 256)
+		resourceID = strings.TrimSpace(input.URI)
 	}
 	attrs := map[string]any{
 		"target": target,
 	}
 	if input.Name != "" {
-		attrs["dag_name"] = input.Name
+		switch target {
+		case readTargetNode:
+			attrs["node_name"] = input.Name
+		case readTargetConnection:
+			attrs["connection_name"] = input.Name
+		default:
+			attrs["dag_name"] = input.Name
+		}
 	}
 	if input.DAGRunID != "" {
 		attrs["dag_run_id"] = input.DAGRunID
@@ -212,9 +222,9 @@ func readAuditMetadata(input readInput) toolAuditMetadata {
 	}
 	if input.Path != "" {
 		if target == readTargetWorkbook {
-			attrs["workbook_path"] = sanitizeAuditString(input.Path, 512)
+			attrs["workbook_path"] = strings.TrimSpace(input.Path)
 			if resourceID == "" {
-				resourceID = sanitizeAuditString(input.Path, 256)
+				resourceID = strings.TrimSpace(input.Path)
 			}
 		} else {
 			attrs["doc_path"] = input.Path
@@ -298,6 +308,9 @@ func changeAuditMetadata(input changeInput) toolAuditMetadata {
 
 func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	action := strings.TrimSpace(input.Action)
+	if action == executeActionAddWorker {
+		return addWorkerAuditMetadata(input)
+	}
 	targetType := strings.TrimSpace(input.TargetType)
 	if targetType == "" {
 		switch {
@@ -351,6 +364,18 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	}
 }
 
+// addWorkerAuditMetadata records the invite kind of an add_worker call. It
+// records no string the caller sent, since an entry is written before the
+// caller is authorized; worker_invite_create records the address.
+func addWorkerAuditMetadata(input executeInput) toolAuditMetadata {
+	attrs := map[string]any{
+		"action":      executeActionAddWorker,
+		"reusable":    input.AddWorker.Reusable,
+		"label_count": len(input.Labels),
+	}
+	return toolAuditMetadata{Action: executeActionAddWorker, ResourceType: "worker_invite", Attributes: attrs}
+}
+
 func queryKeys(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return nil
@@ -361,7 +386,7 @@ func queryKeys(raw string) []string {
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
-		keys = append(keys, sanitizeAuditString(key, 64))
+		keys = append(keys, strings.TrimSpace(key))
 	}
 	return sortedStrings(keys)
 }
@@ -376,7 +401,7 @@ func jsonObjectKeys(raw string) []string {
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
-		keys = append(keys, sanitizeAuditString(key, 64))
+		keys = append(keys, strings.TrimSpace(key))
 	}
 	return sortedStrings(keys)
 }
@@ -389,22 +414,11 @@ func sortedStrings(values []string) []string {
 	return values
 }
 
-func sanitizeAuditString(value string, limit int) string {
-	value = strings.TrimSpace(value)
-	if limit <= 0 {
-		return value
-	}
-	runes := []rune(value)
-	if len(runes) <= limit {
-		return value
-	}
-	return string(runes[:limit])
-}
-
 func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRequest) (*mcpsdk.ReadResourceResult, error) {
-	ctx = withMCPResourceSourceContext(ctx, req)
+	ctx = withMCPResourceSourceContext(ctx, req, svc.projectsEnabled())
 	details := resourceAuditDetails(req.Params.URI)
-	logMCPAudit(ctx, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
+	audited := svc.resourceAuditContext(ctx, req.Params.URI)
+	logMCPAudit(audited, svc.api, "mcp.resource.read.received", withAuditResult(details, "received"))
 	start := time.Now()
 	text, mime, err := svc.readResourceText(ctx, req.Params.URI)
 	if err != nil {
@@ -416,14 +430,14 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 		}
 		failureDetails := withAuditResult(details, outcome)
 		failureDetails["duration_ms"] = time.Since(start).Milliseconds()
-		failureDetails["error"] = sanitizeAuditString(err.Error(), 512)
-		logMCPAudit(ctx, svc.api, action, failureDetails)
+		failureDetails["error"] = strings.TrimSpace(err.Error())
+		logMCPAudit(audited, svc.api, action, failureDetails)
 		return nil, err
 	}
 	successDetails := withAuditResult(details, "succeeded")
 	successDetails["duration_ms"] = time.Since(start).Milliseconds()
 	successDetails["mime_type"] = mime
-	logMCPAudit(ctx, svc.api, "mcp.resource.read.succeeded", successDetails)
+	logMCPAudit(audited, svc.api, "mcp.resource.read.succeeded", successDetails)
 	content := &mcpsdk.ResourceContents{
 		URI:      req.Params.URI,
 		MIMEType: mime,
@@ -435,12 +449,15 @@ func (svc *Service) readResource(ctx context.Context, req *mcpsdk.ReadResourceRe
 	return &mcpsdk.ReadResourceResult{Contents: []*mcpsdk.ResourceContents{content}}, nil
 }
 
-func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest) context.Context {
+// withMCPResourceSourceContext records a resource read in ctx. While projects
+// are on, a Wiki URI names a project, which the read's audit entries record
+// apart, so it is no workspace.
+func withMCPResourceSourceContext(ctx context.Context, req *mcpsdk.ReadResourceRequest, projects bool) context.Context {
 	source := ensureMCPSourceContext(ctx)
 	source.MCPAction = "read_resource"
 	if req != nil {
 		applyMCPRequestMetadata(source, req.Session, req.Extra)
-		if parsed, err := url.Parse(req.Params.URI); err == nil && parsed.Scheme == "dagu" && (parsed.Host == "wiki" || parsed.Host == "docs") {
+		if parsed, err := url.Parse(req.Params.URI); err == nil && !projects && parsed.Scheme == "dagu" && (parsed.Host == "wiki" || parsed.Host == "docs") {
 			segments, _ := uriPathSegments(parsed)
 			if len(segments) > 0 {
 				source.ResolvedWorkspace = segments[0]
@@ -472,7 +489,7 @@ func withMCPUnsubscribeSourceContext(ctx context.Context, req *mcpsdk.Unsubscrib
 
 func resourceAuditDetails(rawURI string) map[string]any {
 	resourceType := "resource"
-	resourceID := sanitizeAuditString(rawURI, 256)
+	resourceID := strings.TrimSpace(rawURI)
 	if parsed, err := url.Parse(rawURI); err == nil && parsed.Scheme == "ui" {
 		resourceType = "mcp_app"
 	} else if err == nil && parsed.Scheme == "dagu" {
@@ -516,6 +533,6 @@ func resourceAuditDetails(rawURI string) map[string]any {
 	}
 	return map[string]any{
 		"resource_type": resourceType,
-		"resource_id":   sanitizeAuditString(resourceID, 256),
+		"resource_id":   strings.TrimSpace(resourceID),
 	}
 }

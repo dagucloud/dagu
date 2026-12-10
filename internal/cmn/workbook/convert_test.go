@@ -114,7 +114,8 @@ func TestConvertReadsEveryRowAndReportsErrors(t *testing.T) {
 	text := exportBook(t)
 	_, err = Convert(context.Background(), text, ConvertOptions{Output: out, Types: map[string]ColumnType{"商品": TypeNumber}})
 	require.ErrorContains(t, err, `export.xlsx Sheet1!A2: expected number, found "りんご"`)
-	_, err = Convert(context.Background(), path, ConvertOptions{Output: filepath.Join(filepath.Dir(path), "missing", "out.csv")})
+	// The small book reaches the missing directory without a long read.
+	_, err = Convert(context.Background(), text, ConvertOptions{Output: filepath.Join(filepath.Dir(path), "missing", "out.csv")})
 	require.Error(t, err, "a missing output directory is an error")
 	_, err = Convert(context.Background(), filepath.Join(t.TempDir(), "none.xlsx"), ConvertOptions{Output: out})
 	var missing *NotFoundError

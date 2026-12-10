@@ -43,6 +43,7 @@ func mustCreateView(t *testing.T, api *apiv1.API, ctx context.Context, spec apig
 }
 
 func TestViewsAPI_CreateDefaultsAndActor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 
@@ -70,6 +71,7 @@ func TestViewsAPI_CreateDefaultsAndActor(t *testing.T) {
 }
 
 func TestViewsAPI_CreatePreservesColumnVisibilityAndOrder(t *testing.T) {
+	t.Parallel()
 	columns := []apigen.ViewColumn{apigen.ViewColumnFailed, apigen.ViewColumnRunning}
 	created := mustCreateView(t, newViewsTestAPI(t), context.Background(), apigen.ViewSpec{
 		Name:         "Failures",
@@ -82,6 +84,7 @@ func TestViewsAPI_CreatePreservesColumnVisibilityAndOrder(t *testing.T) {
 }
 
 func TestViewsAPI_CreateWorkflowView(t *testing.T) {
+	t.Parallel()
 	viewType := apigen.ViewSpecTypeWorkflow
 	workspaceScope := apigen.ViewWorkspaceScopeAll
 	sortField := apigen.ViewSortFieldNextRun
@@ -117,6 +120,7 @@ func TestViewsAPI_CreateWorkflowView(t *testing.T) {
 }
 
 func TestViewsAPI_CreateRunView(t *testing.T) {
+	t.Parallel()
 	viewType := apigen.ViewSpecTypeRun
 	workspaceScope := apigen.ViewWorkspaceScopeWorkspace
 	dateMode := apigen.RunDateModePreset
@@ -127,6 +131,7 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 	workspace := "production"
 	dagRunId := "019df6cf-0127-7340-bd96-d51bc1453045"
 	runStatus := "5"
+	backfill := apigen.RunBackfillFilterExclude
 	specificValue := "2026-09-15"
 	fromDate := "2026-09-15T00:00"
 	toDate := "2026-09-15T23:59"
@@ -138,6 +143,7 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 		WorkspaceScope: &workspaceScope,
 		DagRunId:       &dagRunId,
 		RunStatus:      &runStatus,
+		Backfill:       &backfill,
 		DateMode:       &dateMode,
 		DatePreset:     &datePreset,
 		SpecificPeriod: &specificPeriod,
@@ -155,6 +161,8 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 	assert.Equal(t, dagRunId, *created.DagRunId)
 	require.NotNil(t, created.RunStatus)
 	assert.Equal(t, runStatus, *created.RunStatus)
+	require.NotNil(t, created.Backfill)
+	assert.Equal(t, backfill, *created.Backfill)
 	require.NotNil(t, created.DateMode)
 	assert.Equal(t, dateMode, *created.DateMode)
 	require.NotNil(t, created.DatePreset)
@@ -174,6 +182,7 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 }
 
 func TestViewsAPI_CreateArtifactView(t *testing.T) {
+	t.Parallel()
 	viewType := apigen.ViewSpecTypeArtifact
 	workspaceScope := apigen.ViewWorkspaceScopeWorkspace
 	dateMode := apigen.RunDateModeCustom
@@ -227,6 +236,7 @@ func TestViewsAPI_CreateArtifactView(t *testing.T) {
 }
 
 func TestViewsAPI_UpdatePreservesOmittedArtifactSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
@@ -280,6 +290,7 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactSettings(t *testing.T) {
 // An explicit empty date clears the bound; the nil-preserve branches must not
 // resurrect the value the caller just cleared.
 func TestViewsAPI_UpdateClearsArtifactDateBound(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
@@ -331,6 +342,7 @@ func valueOfString(v *string) string {
 // A PUT patches: fields the request omits keep their stored value, so a
 // rename must not drop the filters the view was saved with.
 func TestViewsAPI_UpdatePreservesOmittedArtifactFilters(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
@@ -370,6 +382,7 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactFilters(t *testing.T) {
 }
 
 func TestViewsAPI_WorkflowDefaultIsSharedPerScope(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeWorkflow
@@ -405,6 +418,7 @@ func TestViewsAPI_WorkflowDefaultIsSharedPerScope(t *testing.T) {
 }
 
 func TestViewsAPI_CreateValidation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 
@@ -414,6 +428,7 @@ func TestViewsAPI_CreateValidation(t *testing.T) {
 	}{
 		{"empty name", apigen.ViewSpec{Name: "", IntervalDays: 3}},
 		{"interval too large", apigen.ViewSpec{Name: "x", IntervalDays: 31}},
+		{"invalid label filter", apigen.ViewSpec{Name: "x", IntervalDays: 3, Labels: &[]string{"env==prod"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -426,6 +441,7 @@ func TestViewsAPI_CreateValidation(t *testing.T) {
 }
 
 func TestViewsAPI_CreateRejectsEmptyColumns(t *testing.T) {
+	t.Parallel()
 	emptyColumns := []apigen.ViewColumn{}
 	resp, err := newViewsTestAPI(t).CreateView(context.Background(), apigen.CreateViewRequestObject{
 		Body: &apigen.ViewSpec{Name: "x", IntervalDays: 3, Columns: &emptyColumns},
@@ -436,6 +452,7 @@ func TestViewsAPI_CreateRejectsEmptyColumns(t *testing.T) {
 }
 
 func TestViewsAPI_CreateMissingBody(t *testing.T) {
+	t.Parallel()
 	resp, err := newViewsTestAPI(t).CreateView(context.Background(), apigen.CreateViewRequestObject{})
 	require.NoError(t, err)
 	_, ok := resp.(apigen.CreateView400JSONResponse)
@@ -443,6 +460,7 @@ func TestViewsAPI_CreateMissingBody(t *testing.T) {
 }
 
 func TestViewsAPI_GetAndList(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{Name: "V", IntervalDays: 5})
@@ -462,6 +480,7 @@ func TestViewsAPI_GetAndList(t *testing.T) {
 }
 
 func TestViewsAPI_GetNotFound(t *testing.T) {
+	t.Parallel()
 	resp, err := newViewsTestAPI(t).GetView(context.Background(), apigen.GetViewRequestObject{ViewId: "missing"})
 	require.NoError(t, err)
 	_, ok := resp.(apigen.GetView404JSONResponse)
@@ -469,6 +488,7 @@ func TestViewsAPI_GetNotFound(t *testing.T) {
 }
 
 func TestViewsAPI_UpdatePreservesCreator(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{Name: "Before", IntervalDays: 3})
@@ -491,6 +511,7 @@ func TestViewsAPI_UpdatePreservesCreator(t *testing.T) {
 }
 
 func TestViewsAPI_UpdateWithoutColumnsPreservesExistingLayout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	columns := []apigen.ViewColumn{apigen.ViewColumnRunning, apigen.ViewColumnQueued}
@@ -512,6 +533,7 @@ func TestViewsAPI_UpdateWithoutColumnsPreservesExistingLayout(t *testing.T) {
 }
 
 func TestViewsAPI_UpdatePreservesOmittedWorkflowSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeWorkflow
@@ -555,6 +577,7 @@ func TestViewsAPI_UpdatePreservesOmittedWorkflowSettings(t *testing.T) {
 }
 
 func TestViewsAPI_UpdatePreservesOmittedRunSettings(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeRun
@@ -616,6 +639,7 @@ func TestViewsAPI_UpdatePreservesOmittedRunSettings(t *testing.T) {
 }
 
 func TestViewsAPI_UpdatePreservesOmittedWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeWorkflow
@@ -647,6 +671,7 @@ func TestViewsAPI_UpdatePreservesOmittedWorkspace(t *testing.T) {
 }
 
 func TestViewsAPI_UpdateNotFound(t *testing.T) {
+	t.Parallel()
 	resp, err := newViewsTestAPI(t).UpdateView(context.Background(), apigen.UpdateViewRequestObject{
 		ViewId: "missing",
 		Body:   &apigen.ViewSpec{Name: "x", IntervalDays: 3},
@@ -657,6 +682,7 @@ func TestViewsAPI_UpdateNotFound(t *testing.T) {
 }
 
 func TestViewsAPI_Delete(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{Name: "V", IntervalDays: 3})
@@ -673,6 +699,7 @@ func TestViewsAPI_Delete(t *testing.T) {
 }
 
 func TestViewsAPI_DeleteNotFound(t *testing.T) {
+	t.Parallel()
 	resp, err := newViewsTestAPI(t).DeleteView(context.Background(), apigen.DeleteViewRequestObject{ViewId: "missing"})
 	require.NoError(t, err)
 	_, ok := resp.(apigen.DeleteView404JSONResponse)
@@ -680,6 +707,7 @@ func TestViewsAPI_DeleteNotFound(t *testing.T) {
 }
 
 func TestViewsAPI_RBAC_WriteRequiresDeveloper(t *testing.T) {
+	t.Parallel()
 	api := newViewsTestAPI(t, apiv1.WithAuthService(stubAuthService{}))
 	spec := apigen.ViewSpec{Name: "x", IntervalDays: 3}
 
@@ -695,6 +723,7 @@ func TestViewsAPI_RBAC_WriteRequiresDeveloper(t *testing.T) {
 }
 
 func TestViewsAPI_WorkspaceScopedVisibility(t *testing.T) {
+	t.Parallel()
 	api := newViewsTestAPI(t, apiv1.WithAuthService(stubAuthService{}))
 
 	// Seed three views as a full-access admin.
@@ -756,6 +785,7 @@ func TestViewsAPI_WorkspaceScopedVisibility(t *testing.T) {
 }
 
 func TestViewsAPI_ScopedDeveloperCanWriteOwnWorkspace(t *testing.T) {
+	t.Parallel()
 	api := newViewsTestAPI(t, apiv1.WithAuthService(stubAuthService{}))
 
 	// A workspace-scoped developer: global VIEWER with a developer grant on "a".
@@ -800,6 +830,7 @@ func TestViewsAPI_ScopedDeveloperCanWriteOwnWorkspace(t *testing.T) {
 }
 
 func TestViewsAPI_StoreUnavailable(t *testing.T) {
+	t.Parallel()
 	// Constructed without WithViewStore: the store is nil.
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
 	_, err := api.ListViews(context.Background(), apigen.ListViewsRequestObject{})

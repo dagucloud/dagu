@@ -9,14 +9,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -574,6 +577,14 @@ func TestToThinkingRequest(t *testing.T) {
 	})
 }
 
+// fastRetry retries a model request as often as production does, without
+// its delays.
+var fastRetry = func() llmpkg.LogicalRetryConfig {
+	cfg := llmpkg.DefaultLogicalRetryConfig()
+	cfg.InitialInterval, cfg.MaxInterval = time.Millisecond, time.Millisecond
+	return cfg
+}()
+
 type mockProvider struct {
 	chatFunc       func(ctx context.Context, req *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error)
 	chatStreamFunc func(ctx context.Context, req *llmpkg.ChatRequest) (<-chan llmpkg.StreamEvent, error)
@@ -601,6 +612,7 @@ func TestExecutor_RunSimpleForModel_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -639,6 +651,7 @@ func TestEmptyAnswerRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -672,6 +685,8 @@ func TestEmptyAnswerRetry(t *testing.T) {
 }
 
 func TestEmptyAnswerFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -679,6 +694,7 @@ func TestEmptyAnswerFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -709,6 +725,8 @@ func TestEmptyAnswerFailure(t *testing.T) {
 }
 
 func TestEmptyAnswerCancellation(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var calls atomic.Int32
@@ -734,6 +752,8 @@ func TestEmptyAnswerCancellation(t *testing.T) {
 }
 
 func TestNilChatResponseFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -757,11 +777,13 @@ func TestNilChatResponseFailure(t *testing.T) {
 }
 
 func TestUnsolicitedToolCallFails(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := false
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
 	var stdout bytes.Buffer
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
 	provider := &mockProvider{
 		chatFunc: func(context.Context, *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
 			calls.Add(1)
@@ -799,6 +821,7 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -824,6 +847,8 @@ func TestExecutor_RunSimpleForModel_RetriesStreamBeforeFirstDelta(t *testing.T) 
 }
 
 func TestEmptyStreamRetry(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := true
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -831,6 +856,7 @@ func TestEmptyStreamRetry(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -864,6 +890,8 @@ func TestEmptyStreamRetry(t *testing.T) {
 }
 
 func TestEmptyStreamFailure(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	stream := true
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream}
@@ -871,6 +899,7 @@ func TestEmptyStreamFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -943,6 +972,7 @@ func TestExecutor_ExecuteToolStep_RetriesTransientChatFailure(t *testing.T) {
 	executor := &Executor{
 		stdout: stdoutWriter(&stdout),
 		step:   ir.Step{LLM: cfg},
+		retry:  fastRetry,
 	}
 
 	provider := &mockProvider{
@@ -979,7 +1009,7 @@ func TestEmptyToolAnswer(t *testing.T) {
 	var calls atomic.Int32
 	var stdout bytes.Buffer
 	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o"}
-	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}}
+	executor := &Executor{stdout: stdoutWriter(&stdout), step: ir.Step{LLM: cfg}, retry: fastRetry}
 
 	provider := &mockProvider{
 		chatFunc: func(_ context.Context, _ *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
@@ -1002,11 +1032,8 @@ func TestEmptyToolAnswer(t *testing.T) {
 		},
 	}
 
-	registry := &ToolRegistry{
-		tools:    map[string]*toolInfo{"lookup": {Name: "lookup"}},
-		dagNames: map[string]string{"lookup": "lookup"},
-	}
-	executor.toolExecutor = NewToolExecutor(registry, "")
+	registry := agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})
+	executor.toolExecutor = agenttools.NewToolExecutor(registry, "")
 	conv := newConversation([]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}})
 	done, err := executor.executeToolStep(context.Background(), provider, cfg, nil, conv, 0)
 	require.NoError(t, err)
@@ -1015,6 +1042,27 @@ func TestEmptyToolAnswer(t *testing.T) {
 	assert.Equal(t, "tool loop done\n", stdout.String())
 	require.Len(t, conv.messages, 2)
 	assert.Equal(t, "tool loop done", conv.messages[1].Content)
+}
+
+// The tool message that an attempt adds to the conversation fits the result
+// limit of the step, the "Error: " prefix of a failed call included.
+func TestToolExecutorTakesTheStepResultLimit(t *testing.T) {
+	t.Parallel()
+
+	limit := 40
+	executor := &Executor{toolRegistry: agenttools.NewRegistryOfNames(nil)}
+	executor.toolExecutor = executor.newToolExecutor(context.Background(), "", &ir.LLMConfig{ToolResultMaxBytes: &limit})
+	conv := newConversation(nil)
+	executor.processToolCalls(context.Background(), conv, &llmpkg.ChatResponse{
+		ToolCalls: []llmpkg.ToolCall{
+			{ID: "call-1", Type: "function", Function: llmpkg.ToolCallFunction{Name: strings.Repeat("x", 200)}},
+		},
+	})
+	require.Len(t, conv.messages, 2)
+	content := conv.messages[1].Content
+	assert.LessOrEqual(t, len(content), limit)
+	assert.True(t, strings.HasPrefix(content, "Error: "), content)
+	assert.Contains(t, content, "[truncated")
 }
 
 func TestEmptyToolCallIsValid(t *testing.T) {
@@ -1042,11 +1090,8 @@ func TestEmptyToolCallIsValid(t *testing.T) {
 		},
 	}
 
-	registry := &ToolRegistry{
-		tools:    map[string]*toolInfo{"lookup": {Name: "lookup"}},
-		dagNames: map[string]string{"lookup": "lookup"},
-	}
-	executor.toolExecutor = NewToolExecutor(registry, "")
+	registry := agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})
+	executor.toolExecutor = agenttools.NewToolExecutor(registry, "")
 	tools := registry.ToLLMTools()
 	conv := newConversation([]ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}})
 	done, err := executor.executeToolStep(context.Background(), provider, cfg, tools, conv, 0)
@@ -1080,10 +1125,7 @@ func TestExecutor_ToolLoopReplaysProviderState(t *testing.T) {
 		},
 	}
 	cfg := &ir.LLMConfig{Provider: "anthropic", Model: "claude-sonnet-4-6"}
-	registry := &ToolRegistry{
-		tools:    map[string]*toolInfo{"lookup": {Name: "lookup"}},
-		dagNames: map[string]string{"lookup": "lookup"},
-	}
+	registry := agenttools.NewRegistryOfNames(map[string]string{"lookup": ""})
 	var stdout bytes.Buffer
 	executor := &Executor{stdout: &stdout, step: ir.Step{LLM: cfg}, toolRegistry: registry}
 
@@ -1207,4 +1249,39 @@ func TestMaskSecretsForProvider(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A provider's context-length refusal names how much text the files held,
+// so the work can be split.
+func TestContextTooLongNamesFilesText(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	require.NoError(t, os.WriteFile(file, []byte("some notes"), 0o600))
+	stream := false
+	cfg := &ir.LLMConfig{Provider: "openai", Model: "gpt-4o", Stream: &stream, Files: []string{file}}
+	provider := &mockProvider{
+		chatFunc: func(context.Context, *llmpkg.ChatRequest) (*llmpkg.ChatResponse, error) {
+			return nil, llmpkg.NewAPIError("openai", 400, `{"error":{"code":"context_length_exceeded","message":"This model's maximum context length is 128000 tokens."}}`)
+		},
+	}
+	executor := &Executor{
+		stdout:   io.Discard,
+		step:     ir.Step{LLM: cfg},
+		messages: []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "hello"}},
+		newProvider: func(context.Context, *ir.LLMConfig) (llmpkg.Provider, error) {
+			return provider, nil
+		},
+	}
+	ctx := chatRuntimeContext(t, nil)
+
+	err := executor.Run(ctx)
+	require.ErrorIs(t, err, llmpkg.ErrContextTooLong)
+	assert.Contains(t, err.Error(), "maximum context length is 128000 tokens")
+	assert.Regexp(t, `; the files held [1-9]\d* characters of text$`, err.Error())
+
+	cfg.Files = nil
+	err = executor.Run(ctx)
+	require.ErrorIs(t, err, llmpkg.ErrContextTooLong)
+	assert.NotContains(t, err.Error(), "the files held", "no files, nothing to split")
 }

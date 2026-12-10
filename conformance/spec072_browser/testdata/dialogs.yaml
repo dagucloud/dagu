@@ -6,11 +6,42 @@ llm:
   provider: local
   model: test-model
   base_url: ${LLM_BASE_URL}
+# The steps take turns in one browser, each answering the page's confirm as
+# its on_confirm says.
+max_active_steps: 1
 steps:
-  - id: rows
+  - id: accept
     action: browser.run
     with:
       url: ${SHOP_URL}/rows
+      browser:
+        share: rows
+      do:
+        - act: Click the Delete row button
+        - expect: {text: "Row deleted"}
+  - id: accepted
+    depends: accept
+    run: echo accepted > accepted.out
+  - id: dismiss
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/rows
+      browser:
+        share: rows
+        on_confirm: dismiss
+      do:
+        - act: Click the Delete row button
+        - expect: {text: "1 row"}
+  - id: dismissed
+    depends: dismiss
+    run: echo dismissed > dismissed.out
+  - id: fail
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/rows
+      browser:
+        share: rows
+        on_confirm: fail
       do:
         - act: Click the Delete row button
         - expect: {text: "Row deleted"}

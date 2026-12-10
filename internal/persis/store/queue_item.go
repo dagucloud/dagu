@@ -21,28 +21,70 @@ var (
 )
 
 type queueItemPayload struct {
-	FileName string       `json:"fileName"`
-	DAGRun   ir.DAGRunRef `json:"dagRun"`
-	QueuedAt time.Time    `json:"queuedAt"`
+	FileName  string                        `json:"fileName"`
+	DAGRun    ir.DAGRunRef                  `json:"dagRun"`
+	QueuedAt  time.Time                     `json:"queuedAt"`
+	Admission *queue.RetryAdmissionIdentity `json:"admission,omitempty"`
+	// Project is the ID of the project whose run the item queues, in the
+	// server-wide store; empty for the default project.
+	Project string `json:"project,omitempty"`
+	// Origin, on an item moved from another store, is "<project>/<item>":
+	// the ID of the project whose own queue held it, empty for the default
+	// project's, and the item's ID there.
+	Origin string `json:"origin,omitempty"`
 }
 
 type queueItem struct {
-	id       string
-	queue    string
-	priority queue.QueuePriority
-	queuedAt time.Time
-	dagRun   ir.DAGRunRef
-	recordID string
-	dataErr  error
+	id        string
+	queue     string
+	priority  queue.QueuePriority
+	queuedAt  time.Time
+	dagRun    ir.DAGRunRef
+	recordID  string
+	dataErr   error
+	admission *queue.RetryAdmissionIdentity
+	project   string
+	origin    string
 }
 
-var _ queue.QueuedItemData = (*queueItem)(nil)
+var (
+	_ queue.QueuedItemData = (*queueItem)(nil)
+	_ queue.ProjectItem    = (*queueItem)(nil)
+)
+
+// MovedFrom returns where the item was before it was moved, as
+// "<project>/<item>": the ID of the project whose own queue held it, empty
+// for the default project's, and the item's ID there. It returns "" for an
+// item never moved.
+func (i *queueItem) MovedFrom() string {
+	if i == nil {
+		return ""
+	}
+	return i.origin
+}
+
+// ProjectID returns the ID of the project whose run the item queues, or ""
+// for the default project.
+func (i *queueItem) ProjectID() string {
+	if i == nil {
+		return ""
+	}
+	return i.project
+}
 
 func (i *queueItem) ID() string {
 	if i == nil {
 		return ""
 	}
 	return i.id
+}
+
+func (i *queueItem) RetryAdmission() *queue.RetryAdmissionIdentity {
+	if i == nil || i.admission == nil {
+		return nil
+	}
+	identity := *i.admission
+	return &identity
 }
 
 func (i *queueItem) Data() (*ir.DAGRunRef, error) {
@@ -85,17 +127,21 @@ func queueItemFromRecord(rec *persis.Record) (*queueItem, error) {
 			priority: priority,
 			queuedAt: queuedAt,
 			recordID: rec.ID,
+			project:  payload.Project,
 			dataErr:  fmt.Errorf("queue store: invalid dag-run in %q", rec.ID),
 		}, nil
 	}
 
 	return &queueItem{
-		id:       itemID,
-		queue:    queueName,
-		priority: priority,
-		queuedAt: queuedAt,
-		dagRun:   payload.DAGRun,
-		recordID: rec.ID,
+		id:        itemID,
+		queue:     queueName,
+		priority:  priority,
+		queuedAt:  queuedAt,
+		dagRun:    payload.DAGRun,
+		recordID:  rec.ID,
+		admission: payload.Admission,
+		project:   payload.Project,
+		origin:    payload.Origin,
 	}, nil
 }
 

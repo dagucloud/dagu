@@ -24,6 +24,8 @@ import (
 //  3. SubDAG with explicit working_dir uses its own context
 //  4. SubDAG without working_dir uses its own DAG-run work directory
 func TestWorkingDirectoryResolution(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t)
 
 	// Create test directories

@@ -11,6 +11,7 @@ import (
 )
 
 func TestCompletionCommandInputErrorsDoNotMutateWaitingRun(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-input-errors"
@@ -94,12 +95,13 @@ func TestCompletionCommandInputErrorsDoNotMutateWaitingRun(t *testing.T) {
 		t.Log(tc.name)
 		result := dagu.RunWithEnv(env, tc.args...)
 		assertCompletionError(t, result, tc.parts...)
-		waitForStatus(t, dagu, env, runID, "typed_form.yaml", "Waiting")
+		dagu.WaitForStatus(env, runID, "typed_form.yaml", "Waiting")
 		dagu.ExpectNoFile("release.txt")
 	}
 }
 
 func TestNestedDuplicateJSONMemberIsRejected(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 	const runID = "spec031-nested-duplicate"
@@ -110,55 +112,61 @@ func TestNestedDuplicateJSONMemberIsRejected(t *testing.T) {
 		"--inputs-json", `{"environment":"staging","metadata":{"team":"one","team":"two"}}`,
 	)
 	assertCompletionError(t, result, "team", "duplicate", "JSON")
-	waitForStatus(t, dagu, env, runID, "additional_properties.yaml", "Waiting")
+	dagu.WaitForStatus(env, runID, "additional_properties.yaml", "Waiting")
 	dagu.ExpectNoFile("additional.txt")
 }
 
 func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
+	t.Parallel()
 	t.Run("acknowledgement rejects input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-ack-input"
 		startWaiting(t, dagu, env, runID, "acknowledgement.yaml")
 		result := complete(t, dagu, env, runID, "maintenance_started", "acknowledgement.yaml", "--input=value=yes")
 		assertCompletionError(t, result, "maintenance_started", "does not accept input")
-		waitForStatus(t, dagu, env, runID, "acknowledgement.yaml", "Waiting")
+		dagu.WaitForStatus(env, runID, "acknowledgement.yaml", "Waiting")
 	})
 
 	t.Run("maximum size", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-size"
 		startWaiting(t, dagu, env, runID, "max_output_size.yaml")
 		result := complete(t, dagu, env, runID, "size_review", "max_output_size.yaml", "--input=value=this-is-too-large")
 		assertCompletionError(t, result, "size_review", "maximum size")
-		waitForStatus(t, dagu, env, runID, "max_output_size.yaml", "Waiting")
+		dagu.WaitForStatus(env, runID, "max_output_size.yaml", "Waiting")
 	})
 
 	t.Run("different prior input", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-conflict"
 		startWaiting(t, dagu, env, runID, "concurrent.yaml")
 		first := complete(t, dagu, env, runID, "choose", "concurrent.yaml", "--input=lane=blue")
 		first.ExpectExitCode(0)
-		waitForStatus(t, dagu, env, runID, "concurrent.yaml", "Succeeded")
+		dagu.WaitForStatus(env, runID, "concurrent.yaml", "Succeeded")
 		conflict := complete(t, dagu, env, runID, "choose", "concurrent.yaml", "--input=lane=green")
 		assertCompletionError(t, conflict, "choose", "different input")
 	})
 
 	t.Run("terminal run", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		const runID = "spec031-terminal"
 		start := dagu.RunWithEnv(env, "start", "--run-id="+runID, "precondition_skipped.yaml")
 		start.ExpectExitCode(0)
-		waitForStatus(t, dagu, env, runID, "precondition_skipped.yaml", "Succeeded")
+		dagu.WaitForStatus(env, runID, "precondition_skipped.yaml", "Succeeded")
 		result := complete(t, dagu, env, runID, "skipped_review", "precondition_skipped.yaml")
 		assertCompletionError(t, result, runID, "not waiting")
 	})
 
 	t.Run("missing run", func(t *testing.T) {
+		t.Parallel()
 		dagu := harness.NewRunner(t)
 		env := sharedEnv(t)
 		result := complete(t, dagu, env, "missing-run", "maintenance_started", "acknowledgement.yaml")
@@ -167,6 +175,7 @@ func TestAcknowledgementSizeConflictAndTerminalErrors(t *testing.T) {
 }
 
 func TestCompletionRequiresLocalCLIContext(t *testing.T) {
+	t.Parallel()
 	dagu := harness.NewRunner(t)
 	env := sharedEnv(t)
 

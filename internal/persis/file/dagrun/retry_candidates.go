@@ -96,7 +96,7 @@ func (store *Store) listRetryCandidatesForDayAfterRebuild(ctx context.Context, d
 		return nil, err
 	}
 	if needsRebuild {
-		if err := rebuildRetryCandidatesForDay(ctx, dayPath, store.cache); err != nil {
+		if err := store.rebuildRetryCandidatesForDay(ctx, dayPath); err != nil {
 			return nil, err
 		}
 	}
@@ -130,7 +130,7 @@ func (store *Store) listRetryCandidatesForDayAfterRebuild(ctx context.Context, d
 			if err := markRetryCandidatesDirtyForDay(dayPath); err != nil {
 				return nil, err
 			}
-			if err := rebuildRetryCandidatesForDay(ctx, dayPath, store.cache); err != nil {
+			if err := store.rebuildRetryCandidatesForDay(ctx, dayPath); err != nil {
 				return nil, err
 			}
 			return store.listRetryCandidatesForDayAfterRebuild(ctx, dayPath, from, scan, true)
@@ -237,7 +237,7 @@ func retryCandidatesNeedRebuild(dayPath string) (bool, error) {
 	return false, fmt.Errorf("stat retry candidate directory %s: %w", candidateDir, err)
 }
 
-func rebuildRetryCandidatesForDay(ctx context.Context, dayPath string, cache *fileutil.Cache[*ir.DAGRunStatus]) error {
+func (store *Store) rebuildRetryCandidatesForDay(ctx context.Context, dayPath string) error {
 	candidateDir := filepath.Join(dayPath, retryCandidateDirName)
 	if err := fileutil.RemoveAll(candidateDir); err != nil {
 		return fmt.Errorf("remove retry candidate directory: %w", err)
@@ -261,11 +261,13 @@ func rebuildRetryCandidatesForDay(ctx context.Context, dayPath string, cache *fi
 		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), DAGRunDirPrefix) {
 			continue
 		}
-		run, err := NewDAGRun(filepath.Join(dayPath, entry.Name()))
+		// The run reads through the shared status cache, so it resolves
+		// paths as every other reader of the cache does.
+		run, err := store.dagRun(filepath.Join(dayPath, entry.Name()))
 		if err != nil {
 			continue
 		}
-		attempt, err := run.LatestAttempt(ctx, cache)
+		attempt, err := run.LatestAttempt(ctx, store.cache)
 		if err != nil {
 			continue
 		}
@@ -308,6 +310,9 @@ func (cache *retryCandidateCache) finish(scan *retryCandidateScan) {
 
 func (scan *retryCandidateScan) read(dir string, entry os.DirEntry) (*retryCandidateFile, error) {
 	path := filepath.Join(dir, entry.Name())
+	// Later scans compare the listing's view of the file, so the cache keeps
+	// that view, taken before the read: a file that changes during the read
+	// is read again by the next scan.
 	info, err := entry.Info()
 	if err != nil {
 		return nil, err
@@ -318,7 +323,7 @@ func (scan *retryCandidateScan) read(dir string, entry os.DirEntry) (*retryCandi
 		return &candidate, nil
 	}
 
-	candidate, info, err := readRetryCandidateFile(dir, entry.Name())
+	candidate, err := readRetryCandidateFile(dir, entry.Name())
 	if err != nil {
 		return nil, err
 	}
@@ -346,13 +351,13 @@ func sameRetryCandidateFile(cached, current os.FileInfo) bool {
 		cached.ModTime().Equal(current.ModTime())
 }
 
-func readRetryCandidateFile(dir, name string) (*retryCandidateFile, os.FileInfo, error) {
+func readRetryCandidateFile(dir, name string) (*retryCandidateFile, error) {
 	if filepath.Base(name) != name || !strings.HasSuffix(name, retryCandidateExt) {
-		return nil, nil, fmt.Errorf("invalid retry candidate file name %q", name)
+		return nil, fmt.Errorf("invalid retry candidate file name %q", name)
 	}
 	file, err := os.OpenInRoot(dir, name)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() {
 		_ = file.Close()
@@ -360,17 +365,13 @@ func readRetryCandidateFile(dir, name string) (*retryCandidateFile, os.FileInfo,
 
 	data, err := io.ReadAll(file)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var candidate retryCandidateFile
 	if err := json.Unmarshal(data, &candidate); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, nil, err
-	}
-	return &candidate, info, nil
+	return &candidate, nil
 }
 
 func retryCandidatePath(dayDir string, status ir.DAGRunStatus) string {
@@ -394,6 +395,7 @@ func retryCandidateRunExists(dayPath string, candidate *retryCandidateFile) (boo
 
 func isRetryCandidateStatus(status ir.DAGRunStatus) bool {
 	return status.Status == ir.Failed &&
+		!status.RetryDisabled &&
 		status.Parent.Zero() &&
 		status.AutoRetryLimit > 0 &&
 		status.ProcGroup != ""
@@ -412,6 +414,7 @@ func retryCandidateStatus(status ir.DAGRunStatus) ir.DAGRunStatus {
 		CreatedAt:            status.CreatedAt,
 		QueuedAt:             status.QueuedAt,
 		ScheduleTime:         status.ScheduleTime,
+		BackfillID:           status.BackfillID,
 		StartedAt:            status.StartedAt,
 		FinishedAt:           status.FinishedAt,
 		AutoRetryCount:       status.AutoRetryCount,

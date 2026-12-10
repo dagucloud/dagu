@@ -25,29 +25,32 @@ export function attachmentMimeType(name: string): string {
 }
 
 /**
- * Fetch a page attachment and expose it as a typed blob object URL. The URL is
- * revoked when inputs change or the consumer unmounts.
+ * Fetch a page attachment and expose it as a typed blob and its object URL.
+ * The URL is revoked when inputs change or the consumer unmounts.
  */
 export function useWikiPageAttachmentUrl(
   wikiPagePath: string | null,
   workspace: string | null,
   name: string | null
-): { url: string | null; error: boolean } {
+): { url: string | null; blob: Blob | null; error: boolean } {
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const [url, setUrl] = useState<string | null>(null);
+  const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!wikiPagePath || !name) {
       setUrl(null);
+      setBlob(null);
       setError(false);
       return;
     }
     let objectUrl: string | null = null;
     let cancelled = false;
     setUrl(null);
+    setBlob(null);
     setError(false);
 
     const load = async () => {
@@ -73,6 +76,7 @@ export function useWikiPageAttachmentUrl(
       const typed = new Blob([data], { type: attachmentMimeType(name) });
       objectUrl = URL.createObjectURL(typed);
       setUrl(objectUrl);
+      setBlob(typed);
     };
 
     void load().catch(() => {
@@ -85,5 +89,5 @@ export function useWikiPageAttachmentUrl(
     };
   }, [client, remoteNode, wikiPagePath, workspace, name]);
 
-  return { url, error };
+  return { url, blob, error };
 }

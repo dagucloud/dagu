@@ -4,6 +4,8 @@
 package coordreport
 
 import (
+	"time"
+
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -55,6 +57,12 @@ func SnapshotLogStreamer(s *LogStreamer) LogStreamerSnapshot {
 		AttemptID: s.getAttemptID(),
 		RootRef:   s.rootRef,
 	}
+}
+
+// SetLogFlushInterval sets how long buffered output of the writers that s
+// creates afterwards may wait before it is sent.
+func SetLogFlushInterval(s *LogStreamer, interval time.Duration) {
+	s.flushInterval = interval
 }
 
 // LogStreamerAttemptID returns the current attempt ID.

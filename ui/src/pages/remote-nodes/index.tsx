@@ -15,7 +15,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import dayjs from '@/lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -39,7 +39,8 @@ import { useI18n } from '@/i18n/I18nProvider';
 type RemoteNodeResponse = components['schemas']['RemoteNodeResponse'];
 type TestResult = { success: boolean; message?: string; error?: string };
 
-export default function RemoteNodesPage() {
+/** The remote Dagu instances this server connects to. */
+export default function RemoteNodesSection() {
   const { ts } = useI18n();
   const config = useConfig();
   const appBarContext = useContext(AppBarContext);
@@ -60,22 +61,15 @@ export default function RemoteNodesPage() {
     new Map()
   );
 
-  useEffect(() => {
-    appBarContext.setTitle('Remote Nodes');
-  }, [appBarContext]);
-
   const fetchRemoteNodes = useCallback(async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
       const response = await fetch(
         `${config.apiURL}/remote-nodes?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -100,16 +94,13 @@ export default function RemoteNodesPage() {
 
   const refreshRemoteNodeNames = useCallback(async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
       const response = await fetch(
         `${config.apiURL}/remote-nodes?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
       if (response.ok) {
@@ -128,7 +119,6 @@ export default function RemoteNodesPage() {
     if (!deletingNode) return;
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -136,9 +126,7 @@ export default function RemoteNodesPage() {
         `${config.apiURL}/remote-nodes/${deletingNode.id}?remoteNode=${remoteNode}`,
         {
           method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -167,7 +155,6 @@ export default function RemoteNodesPage() {
     });
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
@@ -175,9 +162,7 @@ export default function RemoteNodesPage() {
         `${config.apiURL}/remote-nodes/${node.id}/test-connection?remoteNode=${remoteNode}`,
         {
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -203,12 +188,16 @@ export default function RemoteNodesPage() {
     node.source === RemoteNodeResponseSource.store;
 
   return (
-    <div className="flex flex-col gap-4">
+    <section
+      id="remote-nodes"
+      aria-labelledby="remote-nodes-heading"
+      className="flex scroll-mt-4 flex-col gap-4"
+    >
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold tracking-[-0.01em]">
+          <h2 id="remote-nodes-heading" className="text-lg font-semibold">
             <I18nText text={'Remote Nodes'} />
-          </h1>
+          </h2>
           <p className="text-sm text-muted-foreground">
             <I18nText text={'Manage connections to remote Dagu instances'} />
           </p>
@@ -434,6 +423,6 @@ export default function RemoteNodesPage() {
           </p>
         </ConfirmModal>
       </I18nProps>
-    </div>
+    </section>
   );
 }

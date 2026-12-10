@@ -8,7 +8,11 @@ Conformance covers mail account configuration errors, `mail.search`,
 `mail.organize`, attachments, and `mail.send` and replies through password accounts against
 in-process TLS servers. OAuth token exchange with Google and Microsoft token
 endpoints belongs in unit tests, as does the Gmail API, which executor tests run
-against an in-process fake of the API.
+against an in-process fake of the API. For accounts with `connection`, conformance covers
+validation errors, the check when a step uses the account, and the bound host
+check before connecting; the `XOAUTH2` sign-in and its refresh belong in unit
+tests, since the token goes only to a server whose certificate the system
+trusts.
 
 ## Scope
 
@@ -40,11 +44,12 @@ case-insensitively; other base entries remain.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `provider` | No | `google`, `microsoft`, or `imap` (default). Sets the default servers; a `google` account with `oauth` uses the Gmail API instead ([Gmail API accounts](#gmail-api-accounts)). |
-| `imap` | For an `imap` account | `host`, `port`, `security` (`tls` or `starttls`), and `skip_tls_verify`. Overrides the provider default. |
+| `imap` | For an `imap` account | `host`, `port`, `security` (`tls` or `starttls`), and `skip_tls_verify`, `tls_cert_sha256`. Overrides the provider default. |
 | `smtp` | For `mail.send` through an `imap` account | Same fields as `imap`. |
 | `username` | No | Login name for password authentication and the user in `XOAUTH2`. Defaults to the address. |
-| `password` | Exactly one of `password` or `oauth` | Password or app password. |
-| `oauth` | Exactly one of `password` or `oauth` | OAuth credentials, below. |
+| `password` | Exactly one of `password`, `oauth`, or `connection` | Password or app password. |
+| `oauth` | Exactly one of `password`, `oauth`, or `connection` | OAuth credentials, below. |
+| `connection` | Exactly one of `password`, `oauth`, or `connection` | Experimental. A literal connection name, below. |
 
 Provider defaults:
 
@@ -65,7 +70,12 @@ secrets or profile secrets are masked as [Spec 069](069-secrets-providers.md) an
 Every connection uses TLS. `tls` connects with TLS; `starttls` upgrades the
 connection and fails when the server does not offer STARTTLS. The server
 certificate is verified unless the server block sets `skip_tls_verify: true`,
-which accepts any certificate, such as a self-signed one.
+which accepts any certificate, such as a self-signed one. Alternatively,
+`tls_cert_sha256` pins the server's leaf certificate by the SHA-256 hash of its
+DER bytes (64 hex characters, any case, colons allowed). The chain is not
+verified, and the connection fails when the certificate's hash differs. When a
+server block sets both, `tls_cert_sha256` takes precedence over
+`skip_tls_verify`: only the pinned certificate is accepted.
 
 ### Authentication
 
@@ -88,6 +98,25 @@ access token and authenticates with SASL `XOAUTH2`. A Gmail API account sends th
 access token with each API request instead. Access tokens never appear in
 logs, outputs, or run status. The action does not store a refresh token that the
 provider returns; the configured token stays in effect.
+
+`connection` names a connection ([Spec 107](107-connections.md)) in the run's
+workspace, whose access token signs in with SASL `XOAUTH2` to the account's IMAP
+and SMTP servers. It needs `experimental_connections: true`; otherwise a step
+that uses the account fails, saying connections are not enabled. Such an account:
+
+- Uses IMAP and SMTP, also with `provider: google`; the provider only sets the
+  default servers.
+- Sends the token only to a server on the connection's bound hosts, over TLS
+  with a verified certificate. A bound host without a port matches port 993 for
+  IMAP and 465 or 587 for SMTP. A server block takes no `skip_tls_verify` or
+  `tls_cert_sha256`.
+- Is checked when a step uses it, so a DAG that never does runs even when its
+  workspace lacks the connection.
+- On a server that refuses the token, refreshes it once, when the refused token is
+  still the stored one, and signs in again.
+
+The step records the connection in its node status when `with.mailbox` is a
+literal address.
 
 ### Gmail API accounts
 
@@ -248,6 +277,13 @@ fail the step when it starts, before connecting:
 
 - An account with both `password` and `oauth`, or neither:
   `mail account "<address>": set exactly one of password or oauth`.
+- An account with `connection` and `password` or `oauth`:
+  `mail account "<address>": connection cannot be combined with password or oauth`.
+- A `connection` that is a value reference, or not a valid connection name.
+- An account with `connection` whose server block sets `skip_tls_verify` or
+  `tls_cert_sha256`:
+  `mail account "<address>": imap.skip_tls_verify cannot be combined with connection`
+  (naming the field).
 - An `imap` account without `imap.host`:
   `mail account "<address>": imap.host is required`.
 - An `oauth.provider` other than `google_refresh` or `microsoft_refresh`, or a
@@ -256,6 +292,9 @@ fail the step when it starts, before connecting:
   `mail account "<address>": imap is not used by a google account with oauth, which uses the Gmail API`
   (naming the field).
 - `security` other than `tls` or `starttls`.
+- A `tls_cert_sha256` that is not 64 hex characters (colons allowed):
+  `mail account "<address>": imap.tls_cert_sha256 must be a SHA-256 fingerprint of 64 hex characters`
+  (or `smtp.` for the SMTP block).
 - `security` given as a value reference without `port`:
   `mail account "<address>": imap.port is required when imap.security is a value reference`
   (or `smtp.` for the SMTP block).
@@ -272,6 +311,9 @@ At step start, before connecting:
 - `in_reply_to` with a malformed email ID, or naming more than one email.
 - `move: folder` with no `with.folder` while an item has no `move_to`.
 - A malformed email ID.
+- An account whose `connection` is not in the run's workspace, or whose IMAP or
+  SMTP server is not on the connection's bound hosts: the error names the account
+  and the connection.
 
 At run time:
 

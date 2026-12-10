@@ -1,13 +1,9 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import {
-  components,
-  AgentTaskStatus,
-  DAGDetailsType,
-} from '@/api/v1/schema';
+import { components, AgentTaskStatus, DAGType } from '@/api/v1/schema';
 import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { AgentSpecOverview } from '../AgentSpecOverview';
@@ -17,7 +13,7 @@ describe('AgentSpecOverview', () => {
     const user = userEvent.setup();
     const dag = {
       name: 'code-quality-audit',
-      type: DAGDetailsType.agent,
+      type: DAGType.agent,
       tasks: [
         {
           name: 'confirmed-findings',

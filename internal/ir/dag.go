@@ -4,17 +4,21 @@
 package ir
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/robfig/cron/v3"
 )
@@ -105,6 +109,11 @@ type DAG struct {
 	Description string `json:"description,omitempty"`
 	// Schedule configuration for starting, stopping, and restarting the DAG.
 	Schedule []Schedule `json:"schedule,omitempty"`
+	// Calendar is the calendar of start schedules that name none.
+	Calendar string `json:"calendar,omitempty"`
+	// Dates derives dates from the run's schedule slot, in declaration
+	// order.
+	Dates []DateSpec `json:"dates,omitempty"`
 	// StopSchedule contains the cron expressions for stopping the DAG.
 	StopSchedule []Schedule `json:"stopSchedule,omitempty"`
 	// RestartSchedule contains the cron expressions for restarting the DAG.
@@ -163,6 +172,11 @@ type DAG struct {
 	// Note: This field is evaluated at build time and may contain secrets.
 	// It is excluded from JSON serialization to prevent secret leakage.
 	ParamsJSON string `json:"-"`
+	// DeferredParams names the params whose eval waits for the run: an eval
+	// that reads the run's dates or context, every eval after it, or every
+	// eval of a DAG the scheduler queued. A load without the run's values
+	// leaves them unset, and so the env built with it may lack them.
+	DeferredParams []string `json:"deferredParams,omitempty"`
 	// Steps contains the list of steps in the DAG.
 	Steps []Step `json:"steps,omitempty"`
 	// HandlerOn contains the steps to be executed on different events.
@@ -189,6 +203,9 @@ type DAG struct {
 	Delay time.Duration `json:"delay,omitempty"`
 	// RestartWait is the time to wait before restarting the DAG.
 	RestartWait time.Duration `json:"restartWait,omitempty"`
+	// RestartPolicy makes the scheduler keep a run of the DAG alive: a new run is
+	// started RestartWait after the previous one ends. See specs/080-restart-policy.md.
+	RestartPolicy RestartPolicy `json:"restartPolicy,omitempty"`
 	// MaxActiveSteps specifies the maximum concurrent steps to run in an execution.
 	MaxActiveSteps int `json:"maxActiveSteps,omitempty"`
 	// MaxActiveRuns specifies the maximum number of concurrent dag-runs.
@@ -201,10 +218,16 @@ type DAG struct {
 	HistRetentionDays int `json:"histRetentionDays,omitempty"`
 	// HistRetentionRuns is the number of dag-runs to keep in history.
 	HistRetentionRuns int `json:"histRetentionRuns,omitempty"`
+	// SlotRetentionDays is the number of days to keep the record of each
+	// schedule slot. It outlasts the run history it records.
+	SlotRetentionDays int `json:"slotRetentionDays,omitempty"`
 	// Queue is the name of the queue to assign this DAG to.
 	Queue string `json:"queue,omitempty"`
 	// RetryPolicy controls automatic DAG-level retry behavior for failed runs.
 	RetryPolicy *DAGRetryPolicy `json:"retryPolicy,omitempty"`
+	// NodeRequired makes the DAG run only bound to one inventory node, as a
+	// child of a node step or started with exactly one node (RFC 013).
+	NodeRequired bool `json:"nodeRequired,omitempty"`
 	// WorkerSelector defines labels required for worker selection in distributed execution.
 	// If specified, the DAG will only run on workers with matching labels.
 	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
@@ -214,6 +237,8 @@ type DAG struct {
 	// MaxOutputSize is the maximum size of step output to capture in bytes.
 	// Default is 1MB. Output exceeding this will return an error.
 	MaxOutputSize int `json:"maxOutputSize,omitempty"`
+	// Outputs maps result names to the step outputs they publish (Spec 106).
+	Outputs map[string]DAGOutput `json:"outputs,omitempty"`
 	// OTel contains the OpenTelemetry configuration for the DAG.
 	OTel *OTelConfig `json:"otel,omitempty"`
 	// BuildErrors contains any errors encountered while building the DAG.
@@ -239,6 +264,8 @@ type DAG struct {
 	Resources *Resources `json:"resources,omitempty"`
 	// Webhook contains DAG-level webhook trigger behavior configuration.
 	Webhook *WebhookConfig `json:"webhook,omitempty"`
+	// Watch names the folder whose arriving files each start a run.
+	Watch *WatchConfig `json:"watch,omitempty"`
 	// RegistryAuths maps registry hostnames to authentication configs.
 	// Optional: If not specified, falls back to DOCKER_AUTH_CONFIG or docker config.
 	// Credentials are evaluated at runtime. Excluded from JSON: may contain passwords.
@@ -269,8 +296,56 @@ type DAG struct {
 	Kubernetes KubernetesConfig `json:"-"`
 	// Secrets contains references to external secrets to be resolved at runtime.
 	Secrets []secretref.Ref `json:"secrets,omitempty"`
+	// CredentialRefs lists the registry refs that SSH connections read their
+	// credentials from, each named by field path. They resolve at run start
+	// and never become environment variables.
+	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
+	// SecretStepScope is true when a step is untrusted or has the key secrets.
+	// A step then gets only the secrets that its list names (Spec 103).
+	SecretStepScope bool `json:"secretStepScope,omitempty"`
+	// RunStartSecrets names the secrets that a DAG-level field that only Dagu
+	// reads refers to, such as the SSH login or smtp, and the model key of an
+	// agent DAG. In a DAG with step scope they resolve when the run starts,
+	// also on a worker (Spec 103).
+	RunStartSecrets []string `json:"runStartSecrets,omitempty"`
+	// Connections lists the connections that the DAG's steps and mail
+	// accounts name, each once. A run checks each before its first step,
+	// except those marked CheckAtUse.
+	Connections []ConnectionRef `json:"connections,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
+}
+
+// DeclaresConnections reports whether d or one of its local DAGs declares
+// a connection, or has llm.connection, which a harness step whose provider
+// is a reference takes only once the reference resolves.
+func (d *DAG) DeclaresConnections() bool {
+	if len(d.Connections) > 0 || (d.LLM != nil && d.LLM.Connection != "") {
+		return true
+	}
+	for _, child := range d.LocalDAGs {
+		if child != nil && child.DeclaresConnections() {
+			return true
+		}
+	}
+	return false
+}
+
+// ConnectionRef is a connection that a DAG names.
+type ConnectionRef struct {
+	Name string `json:"name"`
+	// Consumers are the consumers that name the connection, each once,
+	// such as http.request or a model step.
+	Consumers []string `json:"consumers,omitempty"`
+	// Servers are the services that steps call through the connection as
+	// MCP servers, each once.
+	Servers []string `json:"servers,omitempty"`
+	// Origins are the scheme and host of each literal URL that
+	// http.request steps send the connection's token to, each once.
+	Origins []string `json:"origins,omitempty"`
+	// CheckAtUse reports that only mail accounts name the connection, so a
+	// run checks it when a step uses an account, not before its first step.
+	CheckAtUse bool `json:"checkAtUse,omitempty"`
 }
 
 // EnvSpan is the half-open range [Start, End) of DAG.Env indexes.
@@ -287,9 +362,11 @@ const (
 )
 
 // ParamDef describes a single DAG parameter for API/UI consumers.
-// Name is empty for positional parameters.
+// Name is empty for positional parameters. Title is an optional
+// human-readable label for forms; Name remains the parameter identifier.
 type ParamDef struct {
 	Name        string   `json:"name,omitempty"`
+	Title       string   `json:"title,omitempty"`
 	Type        string   `json:"type,omitempty"`
 	Default     any      `json:"default,omitempty"`
 	Description string   `json:"description,omitempty"`
@@ -300,6 +377,22 @@ type ParamDef struct {
 	MinLength   *int     `json:"minLength,omitempty"`
 	MaxLength   *int     `json:"maxLength,omitempty"`
 	Pattern     *string  `json:"pattern,omitempty"`
+	// Eval computes the param when the caller gives no value. A fresh build
+	// sets it; it is not serialized.
+	Eval string `json:"-"`
+}
+
+// paramDateRef matches an eval that is one ${dates.NAME} reference.
+var paramDateRef = regexp.MustCompile(`^\$\{dates\.([A-Za-z][A-Za-z0-9_]*)\}$`)
+
+// DateName returns the date a param takes as its value: NAME when its eval
+// is one ${dates.NAME} reference.
+func (p ParamDef) DateName() (string, bool) {
+	match := paramDateRef.FindStringSubmatch(p.Eval)
+	if match == nil {
+		return "", false
+	}
+	return match[1], true
 }
 
 // WebhookConfig contains DAG-level webhook trigger behavior.
@@ -307,6 +400,16 @@ type WebhookConfig struct {
 	// ForwardHeaders is the allowlist of request headers to expose to
 	// webhook-triggered DAG runs via the WEBHOOK_HEADERS runtime variable.
 	ForwardHeaders []string `json:"forwardHeaders,omitempty"`
+}
+
+// WatchConfig names a folder whose arriving files each start a run.
+type WatchConfig struct {
+	// Path is the folder watched; a leading ~ is the home directory.
+	Path string `json:"path"`
+	// Pattern is the glob a file's name must match; empty matches every file.
+	Pattern string `json:"pattern,omitempty"`
+	// Interval is how often the folder is read.
+	Interval time.Duration `json:"interval"`
 }
 
 // ArtifactsConfig controls DAG run artifact storage.
@@ -353,11 +456,23 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ChildFile returns the file that child, a DAG that d calls, was written in.
+// A DAG defined in d's file runs from a temporary copy, so its file is d's.
+// A nil d calls only DAGs of other files.
+func (d *DAG) ChildFile(child *DAG) string {
+	if d != nil {
+		if _, local := d.LocalDAGs[child.Name]; local {
+			return cmp.Or(d.SourceFile, d.Location)
+		}
+	}
+	return cmp.Or(child.SourceFile, child.Location)
+}
+
 // HasLabel checks if the DAG has a label matching the given filter.
 // Supports both simple labels ("production") and key-value filters ("env=prod").
 func (d *DAG) HasLabel(label string) bool {
-	filter := ParseLabelFilter(label)
-	return filter.MatchesLabels(d.Labels)
+	filter, err := ParseLabelFilter(label)
+	return err == nil && filter.MatchesLabels(d.Labels)
 }
 
 // HasTag checks if the DAG has a tag matching the given filter.
@@ -375,6 +490,7 @@ func (d *DAG) Clone() *DAG {
 	if d.Consts != nil {
 		clone.Consts = maps.Clone(d.Consts)
 	}
+	clone.Outputs = maps.Clone(d.Outputs)
 	if d.Artifacts != nil {
 		artifactsCopy := *d.Artifacts
 		clone.Artifacts = &artifactsCopy
@@ -398,6 +514,10 @@ func (d *DAG) Clone() *DAG {
 		webhookCopy.ForwardHeaders = append([]string(nil), d.Webhook.ForwardHeaders...)
 		clone.Webhook = &webhookCopy
 	}
+	if d.Watch != nil {
+		watchCopy := *d.Watch
+		clone.Watch = &watchCopy
+	}
 	if d.Harness != nil {
 		clone.Harness = cloneHarnessConfig(d.Harness)
 	}
@@ -406,6 +526,9 @@ func (d *DAG) Clone() *DAG {
 	}
 	if d.Kubernetes != nil {
 		clone.Kubernetes = cloneKubernetesConfig(d.Kubernetes)
+	}
+	if d.SSH != nil {
+		clone.SSH = d.SSH.clone()
 	}
 	return &clone
 }
@@ -425,6 +548,10 @@ func (d *DAG) HasApprovalSteps() bool {
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG
 // with approval steps, which must run locally.
 var ErrWorkerSelectorApproval = errors.New("DAG with approval steps cannot be dispatched to workers")
+
+// errWorkerSelectorNodeRequired is returned when a worker selector is set on
+// a node: required DAG, whose bound node decides where it runs.
+var errWorkerSelectorNodeRequired = errors.New("a node: required DAG runs on its bound node and cannot be dispatched to workers")
 
 // ValidateWorkerSelector checks a selector given for one run: every key must
 // be a valid label key and every value a non-empty valid label value.
@@ -456,6 +583,9 @@ func (d *DAG) ApplyWorkerSelector(selector map[string]string) error {
 	if d.HasApprovalSteps() {
 		return NewValidationError("worker_selector", selector, ErrWorkerSelectorApproval)
 	}
+	if d.NodeRequired {
+		return NewValidationError("worker_selector", selector, errWorkerSelectorNodeRequired)
+	}
 	d.WorkerSelector = maps.Clone(selector)
 	d.ForceLocal = false
 	return nil
@@ -469,6 +599,36 @@ func FormatWorkerSelector(selector map[string]string) string {
 		parts = append(parts, key+": "+selector[key])
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// MatchWorkerSelector reports whether a worker's labels satisfy every entry
+// of a worker selector. Keys and values match without case, as label filters
+// do. An entry with an empty value also matches a worker without that key.
+func MatchWorkerSelector(labels, selector map[string]string) bool {
+	for key, value := range selector {
+		if !strings.EqualFold(workerLabelValue(labels, key), value) {
+			return false
+		}
+	}
+	return true
+}
+
+// workerLabelValue returns the value of the label whose key equals key
+// without case, or "" when there is none. Labels reported by workers from
+// before labels were lowercased may hold upper case, and may hold one key in
+// two cases; then the key that sorts first wins, so every check agrees.
+func workerLabelValue(labels map[string]string, key string) string {
+	if value, ok := labels[key]; ok {
+		return value
+	}
+	var match, value string
+	found := false
+	for k, v := range labels {
+		if strings.EqualFold(k, key) && (!found || k < match) {
+			match, value, found = k, v, true
+		}
+	}
+	return value
 }
 
 // HasHumanTaskSteps reports whether the DAG declares a human task. An agent
@@ -559,10 +719,175 @@ func (d *DAG) NextRun(now time.Time) time.Time {
 	return next
 }
 
+// ScheduleFire is a time at which a start schedule fires.
+type ScheduleFire struct {
+	// Time is the fire time in the schedule's time zone, or in the zone of
+	// the evaluation time when the schedule names none.
+	Time time.Time
+	// ScheduleIndex is the position of the firing schedule in DAG.Schedule.
+	ScheduleIndex int
+	// SkippedHolidays lists the holidays, since the previous fire, on which
+	// the schedule's cron expression fired but its calendar did not.
+	SkippedHolidays []Holiday
+	// BusinessDay is the listed business-day position the fire matched, or
+	// 0 when the schedule lists none.
+	BusinessDay int
+	// ExtraBusinessDay reports whether the fire falls on a business day only
+	// because its calendar lists it as one.
+	ExtraBusinessDay bool
+	// Coinciding lists the schedules active under the runtime profile in
+	// effect that are due at the same instant and start no run then.
+	Coinciding []Coincidence
+}
+
+// Coincidence is a start schedule that starts no run at an instant because an
+// active schedule preferred to it is due then too.
+type Coincidence struct {
+	// Index is the position in DAG.Schedule of the schedule that starts no run.
+	Index int
+	// PrecedingIndex is the position of the schedule that starts the run of
+	// the instant.
+	PrecedingIndex int
+}
+
+// UpcomingFires returns up to limit start-schedule fire times after from,
+// earliest first. Schedules that fire at the same instant yield one fire,
+// attributed to a one-off if present, then to the first entry of that kind.
+// Coinciding lists the schedules the scheduler would not start then while
+// profile is the runtime profile in effect. The result ignores scheduler
+// state such as suspension, pauses, and consumed one-off schedules.
+func (d *DAG) UpcomingFires(from time.Time, limit int, profile string) []ScheduleFire {
+	if limit <= 0 || len(d.Schedule) == 0 {
+		return nil
+	}
+	cursors := make([]fireCursor, len(d.Schedule))
+	for i, sched := range d.Schedule {
+		cursors[i] = nextFireCursor(sched, from)
+	}
+
+	var fires []ScheduleFire
+	for len(fires) < limit {
+		earliest := -1
+		for i, cursor := range cursors {
+			if cursor.at.IsZero() {
+				continue
+			}
+			if earliest < 0 || cursor.at.Before(cursors[earliest].at) ||
+				(cursor.at.Equal(cursors[earliest].at) && d.Schedule[i].IsOneOff() && !d.Schedule[earliest].IsOneOff()) {
+				earliest = i
+			}
+		}
+		if earliest < 0 {
+			break
+		}
+		at := cursors[earliest].at
+		sched := d.Schedule[earliest]
+		loc := sched.Location()
+		if loc == nil {
+			loc = from.Location()
+		}
+		fire := ScheduleFire{Time: at.In(loc), ScheduleIndex: earliest}
+		if bound, ok := sched.Parsed.(calendarSchedule); ok {
+			day := bound.dateOf(at)
+			fire.BusinessDay = bound.businessDay(day)
+			fire.ExtraBusinessDay = bound.calendar.IsExtraBusinessDay(day)
+		}
+		// A one-off's time carries its own offset, in which an unzoned cron
+		// would be evaluated; advance from the evaluation zone instead.
+		after := at.In(from.Location())
+		var due []int
+		for i, cursor := range cursors {
+			if cursor.at.IsZero() || cursor.at.After(at) {
+				continue
+			}
+			fire.SkippedHolidays = appendHolidays(fire.SkippedHolidays, cursor.skipped)
+			due = append(due, i)
+			cursors[i] = nextFireCursor(d.Schedule[i], after)
+		}
+		fire.Coinciding = d.coincidences(due, profile)
+		fires = append(fires, fire)
+	}
+	return fires
+}
+
+// coincidences returns the schedules of due, all due at one instant, that are
+// active under profile and start no run, because an active schedule preferred
+// to them starts it. A schedule without a profile is active under every one.
+func (d *DAG) coincidences(due []int, profile string) []Coincidence {
+	active := func(i int) bool {
+		return d.Schedule[i].Profile == "" || d.Schedule[i].Profile == profile
+	}
+	starting := -1
+	for _, i := range due {
+		if active(i) && (starting < 0 || d.takesInstantBefore(i, starting)) {
+			starting = i
+		}
+	}
+	var result []Coincidence
+	for _, j := range due {
+		if j != starting && active(j) {
+			result = append(result, Coincidence{Index: j, PrecedingIndex: starting})
+		}
+	}
+	return result
+}
+
+// takesInstantBefore reports whether schedule a starts the run of an instant
+// that schedule b is due at too: a one-off before a recurring schedule, then
+// the earlier entry.
+func (d *DAG) takesInstantBefore(a, b int) bool {
+	if oneOff := d.Schedule[a].IsOneOff(); oneOff != d.Schedule[b].IsOneOff() {
+		return oneOff
+	}
+	return a < b
+}
+
+// fireCursor is a schedule's next fire and the holidays skipped to reach it.
+type fireCursor struct {
+	at      time.Time
+	skipped []Holiday
+}
+
+func nextFireCursor(sched Schedule, after time.Time) fireCursor {
+	if bound, ok := sched.Parsed.(calendarSchedule); ok {
+		at, skipped := bound.next(after)
+		return fireCursor{at: at, skipped: skipped}
+	}
+	return fireCursor{at: sched.Next(after)}
+}
+
+// appendHolidays appends the holidays not yet listed, keeping one entry per
+// date when several schedules or candidates skip the same day.
+func appendHolidays(dst, holidays []Holiday) []Holiday {
+	for _, holiday := range holidays {
+		if !slices.ContainsFunc(dst, func(listed Holiday) bool { return listed.Date == holiday.Date }) {
+			dst = append(dst, holiday)
+		}
+	}
+	return dst
+}
+
+// HistRetention returns the retention of a DAG that declares days and runs.
+// A DAG that declares neither keeps the default: a number of runs when it is
+// a service DAG, which adds a run at each restart, and days otherwise.
+func HistRetention(days, runs int, service bool) (int, int) {
+	const (
+		defaultHistRetentionDays           = 30
+		defaultServiceDAGHistRetentionRuns = 100
+	)
+	if days != 0 || runs != 0 {
+		return days, runs
+	}
+	if service {
+		return 0, defaultServiceDAGHistRetentionRuns
+	}
+	return defaultHistRetentionDays, 0
+}
+
 // initializeDefaults sets the default values for the DAG.
 func (d *DAG) initializeDefaults() {
 	const (
-		defaultHistRetentionDays = 30
+		defaultSlotRetentionDays = 730
 		defaultMaxCleanUpTime    = 5 * time.Second
 		defaultMaxActiveRuns     = 1
 	)
@@ -573,8 +898,9 @@ func (d *DAG) initializeDefaults() {
 	if d.LogOutput == "" {
 		d.LogOutput = LogOutputSeparate
 	}
-	if d.HistRetentionDays == 0 && d.HistRetentionRuns == 0 {
-		d.HistRetentionDays = defaultHistRetentionDays
+	d.HistRetentionDays, d.HistRetentionRuns = HistRetention(d.HistRetentionDays, d.HistRetentionRuns, d.RestartPolicy.Enabled())
+	if d.SlotRetentionDays == 0 {
+		d.SlotRetentionDays = defaultSlotRetentionDays
 	}
 	if d.MaxCleanUpTime == 0 {
 		d.MaxCleanUpTime = defaultMaxCleanUpTime
@@ -607,6 +933,19 @@ func (d *DAG) ParamsMap() map[string]string {
 		}
 	}
 	return params
+}
+
+// DateNames returns the names the DAG's dates block declares, as a non-nil
+// map, so that a reference to any other name is known to be undeclared.
+func (d *DAG) DateNames() map[string]any {
+	names := make(map[string]any)
+	if d == nil {
+		return names
+	}
+	for _, spec := range d.Dates {
+		names[spec.Name] = ""
+	}
+	return names
 }
 
 // ParamDeclarations returns named parameters that can be referenced through ${params.name}.
@@ -687,6 +1026,13 @@ func (d *DAG) ProcGroup() string {
 	return d.Name
 }
 
+// QueuePerRun reports whether the queue still reads values, as the queue of a
+// definition loaded without them does. Each run then resolves its own queue,
+// and ProcGroup names none of them.
+func (d *DAG) QueuePerRun() bool {
+	return cmnvalue.HasAnyReference(d.Queue)
+}
+
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.
 func (d *DAG) SuspendFlagName() string {
@@ -737,10 +1083,8 @@ type SSHConfig struct {
 	Host string `json:"host,omitempty"`
 	// Port is the SSH port. Default is "22".
 	Port string `json:"port,omitempty"`
-	// Key is the path to the SSH private key.
-	Key string `json:"key,omitempty"`
-	// Password is the SSH password.
-	Password string `json:"password,omitempty"`
+	// SSHAuth holds the key, password, and passphrase.
+	SSHAuth
 	// StrictHostKey enables strict host key checking. Defaults to true.
 	StrictHostKey bool `json:"strictHostKey,omitempty"`
 	// KnownHostFile is the path to the known_hosts file. Defaults to ~/.ssh/known_hosts.
@@ -764,10 +1108,8 @@ type BastionConfig struct {
 	Port string `json:"port,omitempty"`
 	// User is the bastion SSH user.
 	User string `json:"user,omitempty"`
-	// Key is the path to the SSH private key for the bastion.
-	Key string `json:"key,omitempty"`
-	// Password is the SSH password for the bastion.
-	Password string `json:"password,omitempty"`
+	// SSHAuth holds the bastion's key, password, and passphrase.
+	SSHAuth
 }
 
 // S3Config contains the default S3 configuration for the DAG.
@@ -910,7 +1252,17 @@ type Schedule struct {
 	At string `json:"at,omitempty"`
 	// Profile is the runtime profile name that activates this schedule.
 	Profile string `json:"profile,omitempty"`
-	// Parsed is the parsed cron schedule.
+	// Calendar names the calendar whose business days the schedule fires
+	// on. It is empty, or CalendarNone, for a schedule without one.
+	Calendar string `json:"calendar,omitempty"`
+	// BusinessDays keeps only the fires on these business days of the
+	// month, counted from the start when positive and from the end when
+	// negative.
+	BusinessDays []int `json:"business_days,omitempty"`
+	// Params is a JSON object of literal runtime parameter overrides.
+	Params json.RawMessage `json:"params,omitempty"`
+	// Parsed is the parsed cron schedule. A calendar schedule has none until
+	// its calendar is bound.
 	Parsed cron.Schedule `json:"-"`
 	// AtTime is the parsed one-off schedule time.
 	AtTime time.Time `json:"-"`
@@ -925,17 +1277,23 @@ func (s Schedule) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(struct {
-		Kind       ScheduleKind `json:"kind,omitempty"`
-		Expression string       `json:"expression,omitempty"`
-		At         string       `json:"at,omitempty"`
-		Profile    string       `json:"profile,omitempty"`
-		Warnings   []string     `json:"warnings,omitempty"`
+		Kind         ScheduleKind    `json:"kind,omitempty"`
+		Expression   string          `json:"expression,omitempty"`
+		At           string          `json:"at,omitempty"`
+		Profile      string          `json:"profile,omitempty"`
+		Calendar     string          `json:"calendar,omitempty"`
+		BusinessDays []int           `json:"business_days,omitempty"`
+		Warnings     []string        `json:"warnings,omitempty"`
+		Params       json.RawMessage `json:"params,omitempty"`
 	}{
-		Kind:       normalized.Kind,
-		Expression: normalized.Expression,
-		At:         normalized.At,
-		Profile:    normalized.Profile,
-		Warnings:   normalized.Warnings,
+		Kind:         normalized.Kind,
+		Expression:   normalized.Expression,
+		At:           normalized.At,
+		Profile:      normalized.Profile,
+		Calendar:     normalized.Calendar,
+		BusinessDays: normalized.BusinessDays,
+		Warnings:     normalized.Warnings,
+		Params:       normalized.Params,
 	})
 }
 
@@ -943,7 +1301,9 @@ func (s Schedule) MarshalJSON() ([]byte, error) {
 // It also parses the cron expression to populate the Parsed field.
 func (s *Schedule) UnmarshalJSON(data []byte) error {
 	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&raw); err != nil {
 		return err
 	}
 	delete(raw, "warnings")
@@ -953,7 +1313,7 @@ func (s *Schedule) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	schedule, err := parseScheduleMap(raw, ScheduleParseOptions{AllowAt: true})
+	schedule, err := parseScheduleMap(raw, ScheduleParseOptions{AllowAt: true, AllowCalendar: true, AllowParams: true})
 	if err != nil {
 		return err
 	}
@@ -985,6 +1345,9 @@ type SMTPConfig struct {
 	Username string              `json:"username,omitempty"`
 	Password string              `json:"password,omitempty"`
 	OAuth    *oauthconfig.Config `json:"oauth,omitempty"`
+	// Connection names the connection whose token signs in in place of
+	// Password or OAuth.
+	Connection string `json:"connection,omitempty"`
 }
 
 // MailConfig contains the mail configuration.

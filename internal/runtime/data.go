@@ -6,6 +6,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -40,6 +41,11 @@ type NodeState struct {
 	Stdout string
 	// Stderr is the log file path for the error log (stderr).
 	Stderr string
+	// StdoutStart and StderrStart are the sizes of the Stdout and Stderr logs
+	// when the latest execution started, where its output begins. They are
+	// kept in memory only.
+	StdoutStart int64
+	StderrStart int64
 	// WorkingDir is the effective working directory used for this node execution.
 	WorkingDir string
 	// StepOutputFile is the DAGU_OUTPUT_FILE path for the current step attempt.
@@ -58,10 +64,18 @@ type NodeState struct {
 	// This is used to generate unique run IDs for repeated steps in case the node
 	// runs nested DAGs.
 	Repeated bool
+	// Continuous is true for a step that repeats without a limit.
+	Continuous bool
 	// SkippedByRetry marks a skipped node that should not block downstream
 	// execution during a retry. Edit-and-retry uses this to preserve outputs;
 	// include-downstream step retry uses it for preserved skipped join prerequisites.
 	SkippedByRetry bool
+	// SkippedByNodeList marks a step with nodes that the run's node list
+	// left with no node. It does not block downstream steps either.
+	SkippedByNodeList bool
+	// RetryNodeRunsDir is the directory of the node run records whose nodes
+	// a retry of a step with nodes keeps.
+	RetryNodeRunsDir string
 	// Error is the error that the executor encountered.
 	Error error
 	// PreconditionResults records the latest precondition evaluation.
@@ -91,6 +105,8 @@ type NodeState struct {
 	OutputsValue *string
 	// StepOutputsValue stores declared file-based outputs for ${steps.<id>.outputs.<name>} references.
 	StepOutputsValue *string
+	// MaskedOutputs names the outputs above that were stored masked.
+	MaskedOutputs *ir.MaskedOutputs
 	// HumanTaskInput stores the validated input submitted to complete a human task.
 	HumanTaskInput json.RawMessage
 	// AgentState stores the goal progress of an agent DAG. It is carried
@@ -105,8 +121,19 @@ type NodeState struct {
 	// ToolDefinitions stores the tool definitions that were available to the LLM during execution.
 	// This provides visibility into what tools/functions the LLM could call.
 	ToolDefinitions []ir.ToolDefinition
+	// SkillDefinitions stores the skills that the effective catalog offered to
+	// the LLM.
+	SkillDefinitions []ir.SkillDefinition
 	// AgentSession stores managed coding-agent state across suspended attempts.
 	AgentSession *ir.AgentSession
+	// ModelUsage is what the step's calls to models used, over every attempt
+	// of the step in this run.
+	ModelUsage *ir.StepModelUsage
+	// Connection is the connection the step's latest attempt used.
+	Connection *ir.NodeConnection
+	// ConnectionCause names the connections that caused the failure of the
+	// sub-DAG runs of the step's latest attempt.
+	ConnectionCause []string
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -176,6 +203,8 @@ type SubDAGRun struct {
 	Params string
 	// ParallelItem contains the value bound to ITEM for this child run.
 	ParallelItem string
+	// Node names the inventory node the child run is bound to.
+	Node string
 	// DAGName is the name of the executed sub-DAG.
 	// For chat tool calls, this is the tool DAG name.
 	// This field enables UI drill-down when step.call is not set.
@@ -282,6 +311,14 @@ func (d *Data) SetStatusDetails(details []ir.NodeStatusDetail) {
 	defer d.mu.Unlock()
 
 	d.inner.State.StatusDetails = append([]ir.NodeStatusDetail(nil), details...)
+}
+
+// setExecutionStart records where the latest execution's output begins in
+// the step's logs.
+func (d *Data) setExecutionStart(stdout, stderr int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.StdoutStart, d.inner.State.StderrStart = stdout, stderr
 }
 
 // SetPreconditionResults replaces the latest precondition evaluation results.
@@ -416,6 +453,16 @@ func (d *Data) setHumanTask(prompt string, artifacts []string) {
 	d.inner.Step.HumanTask = &task
 }
 
+// maskedVariables names the output variables a restore brought back masked.
+func (d *Data) maskedVariables() []string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if masked := d.inner.State.MaskedOutputs; masked != nil {
+		return masked.Variables
+	}
+	return nil
+}
+
 func (d *Data) StepInfo() cmnvalue.StepInfo {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -426,26 +473,35 @@ func (d *Data) StepInfo() cmnvalue.StepInfo {
 		ExitCode: strconv.Itoa(d.inner.State.ExitCode),
 	}
 
+	masked := d.inner.State.MaskedOutputs
+
 	// Step-scoped references use OutputValue for both string-form and object-form output.
 	if d.inner.State.OutputValue != nil {
 		value := *d.inner.State.OutputValue
 		info.Output = &value
+		info.Masked.Output = masked.HasCaptured()
 	}
 
 	// Backward-compatible fallback for previously persisted string-form outputs.
 	if info.Output == nil {
 		if value, ok := d.inner.StringFormOutputValue(); ok {
 			info.Output = &value
+			info.Masked.Output = masked.HasVariable(d.inner.Step.Output)
 		}
 	}
 	if d.inner.State.StepOutputsValue != nil {
 		value := *d.inner.State.StepOutputsValue
 		info.Outputs = &value
 		info.DeclaredOutputs = &value
+		if masked != nil {
+			info.Masked.Outputs = masked.AllPublished || len(masked.Published) > 0
+			info.Masked.Declared, info.Masked.AllDeclared = masked.Published, masked.AllPublished
+		}
 	}
 	if info.Outputs == nil && d.inner.State.OutputsValue != nil {
 		value := *d.inner.State.OutputsValue
 		info.Outputs = &value
+		info.Masked.Outputs = masked.HasCaptured()
 	}
 
 	return info
@@ -598,57 +654,20 @@ func (d *Data) SetError(err error) {
 	d.inner.State.Error = err
 }
 
-func (d *Data) ClearVariable(key string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if d.inner.State.OutputVariables == nil {
-		return
-	}
-
-	d.inner.State.OutputVariables.Delete(key)
-}
-
+// MatchExitCode reports whether the last attempt exited with one of exitCodes.
+// An attempt that failed during setup or on a masked read has no exit code
+// and never matches.
 func (d *Data) MatchExitCode(exitCodes []int) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
+	if _, ok := errors.AsType[*stepSetupError](d.inner.State.Error); ok {
+		return false
+	}
+	if _, ok := errors.AsType[*cmnvalue.MaskedReadError](d.inner.State.Error); ok {
+		return false
+	}
 	return slices.Contains(exitCodes, d.inner.State.ExitCode)
-}
-
-func (d *Data) getVariable(key string) (stringutil.KeyValue, bool) {
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	if d.inner.State.OutputVariables == nil {
-		return "", false
-	}
-
-	v, ok := d.inner.State.OutputVariables.Load(key)
-	if !ok {
-		return "", false
-	}
-
-	return stringutil.KeyValue(v.(string)), true
-}
-
-func (d *Data) getBoolVariable(key string) (bool, bool) {
-	v, ok := d.getVariable(key)
-	if !ok {
-		return false, false
-	}
-
-	return v.Bool(), true
-}
-
-func (d *Data) setBoolVariable(key string, value bool) {
-
-	if d.inner.State.OutputVariables == nil {
-		d.mu.Lock()
-		d.inner.State.OutputVariables = &collections.SyncMap{}
-		d.mu.Unlock()
-	}
-	d.inner.State.OutputVariables.Store(key, stringutil.NewKeyValue(key, strconv.FormatBool(value)).String())
 }
 
 func (d *Data) setVariable(key, value string) {
@@ -712,6 +731,22 @@ func (d *Data) setStepOutputFile(path string) {
 	d.inner.State.StepOutputFile = path
 }
 
+// ClampStartedAt moves the start of the node to notBefore when the recorded
+// start is earlier, and the finish with it when the finish would come before
+// the new start. A zero notBefore, or a node without a start, stays as it is.
+func (d *Data) ClampStartedAt(notBefore time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	started := d.inner.State.StartedAt
+	if !notBefore.IsZero() && !started.IsZero() && started.Before(notBefore) {
+		d.inner.State.StartedAt = notBefore
+		if finished := d.inner.State.FinishedAt; !finished.IsZero() && finished.Before(notBefore) {
+			d.inner.State.FinishedAt = notBefore
+		}
+	}
+}
+
 func (d *Data) stepOutputFile() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -723,7 +758,13 @@ func (d *Data) Finish() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State.FinishedAt = time.Now()
+	// A clamped start can be later than the clock, so the finish never goes
+	// before the start.
+	finished := time.Now()
+	if started := d.inner.State.StartedAt; finished.Before(started) {
+		finished = started
+	}
+	d.inner.State.FinishedAt = finished
 }
 
 func (d *Data) IncRetryCount() {
@@ -761,6 +802,13 @@ func (d *Data) IncDoneCount() {
 	d.inner.State.DoneCount++
 }
 
+func (d *Data) setDoneCount(count int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.DoneCount = count
+}
+
 func (d *Data) SetRepeated(repeated bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -768,11 +816,28 @@ func (d *Data) SetRepeated(repeated bool) {
 	d.inner.State.Repeated = repeated
 }
 
+// SetContinuous marks the node as a step that repeats without a limit.
+func (d *Data) SetContinuous(continuous bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.Continuous = continuous
+}
+
 func (d *Data) SetSkippedByRetry(skipped bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	d.inner.State.SkippedByRetry = skipped
+}
+
+// SetSkippedByNodeList marks a step with nodes that the run's node list
+// left with no node.
+func (d *Data) SetSkippedByNodeList(skipped bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.SkippedByNodeList = skipped
 }
 
 func (d *Data) IsRepeated() bool {
@@ -811,11 +876,13 @@ func (d *Data) SetWorkingDir(workingDir string) {
 	d.inner.State.WorkingDir = workingDir
 }
 
+// ClearState resets the step for another execution. It keeps what the
+// step's earlier attempts spent on models, which the run still spent.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{}
+	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
 
 	// Reset the state of the step
 	d.inner.Step = s
@@ -823,7 +890,9 @@ func (d *Data) ClearState(s ir.Step) {
 
 // clearStateForRetry resets the step for another execution but keeps its
 // push-back context. A retry re-runs the step within the same push-back cycle,
-// so the reviewer feedback still applies.
+// so the reviewer feedback still applies. What the earlier attempts spent on
+// models stays, as the run still spent it, and a step with nodes keeps the
+// records of the nodes it ran on.
 func (d *Data) clearStateForRetry(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -834,6 +903,8 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackInputs:         previous.PushBackInputs,
 		PushBackHistory:        previous.PushBackHistory,
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
+		ModelUsage:             previous.ModelUsage,
+		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 	}
 	d.inner.Step = s
 }
@@ -881,6 +952,20 @@ func (d *Data) GetToolDefinitions() []ir.ToolDefinition {
 	return d.inner.State.ToolDefinitions
 }
 
+// SetSkillDefinitions sets the skills that the effective catalog offered.
+func (d *Data) SetSkillDefinitions(skills []ir.SkillDefinition) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.SkillDefinitions = skills
+}
+
+// GetSkillDefinitions returns the skills that the effective catalog offered.
+func (d *Data) GetSkillDefinitions() []ir.SkillDefinition {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.inner.State.SkillDefinitions
+}
+
 // SetAgentSession stores managed coding-agent state on the node.
 func (d *Data) SetAgentSession(session *ir.AgentSession) {
 	d.mu.Lock()
@@ -893,6 +978,36 @@ func (d *Data) GetAgentSession() *ir.AgentSession {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return ir.CloneAgentSession(d.inner.State.AgentSession)
+}
+
+// SetModelUsage records what the step's calls to models used.
+func (d *Data) SetModelUsage(usage *ir.StepModelUsage) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.ModelUsage = ir.CloneStepModelUsage(usage)
+}
+
+// SetConnection records the connection the step's attempt used.
+func (d *Data) SetConnection(conn *ir.NodeConnection) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Connection = conn.Clone()
+}
+
+// SetConnectionCause records the connections that caused the failure of
+// the sub-DAG runs of the step's attempt.
+func (d *Data) SetConnectionCause(names []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.ConnectionCause = slices.Clone(names)
+}
+
+// ModelUsage returns a detached copy of what the step's calls to models
+// used.
+func (d *Data) ModelUsage() *ir.StepModelUsage {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return ir.CloneStepModelUsage(d.inner.State.ModelUsage)
 }
 
 // GetApprovalInputs returns a copy of the approval inputs map.

@@ -21,9 +21,9 @@ import (
 )
 
 func TestRetryAdmissionRollback(t *testing.T) {
-	for _, change := range []string{"none", "rejected", "running", "attempt", "admission"} {
+	for _, change := range []string{"none", "rejected", "running", "attempt", "attempt key", "admission", "identity", "published"} {
 		t.Run(change, func(t *testing.T) {
-			status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", Status: ir.Waiting}
+			status := &ir.DAGRunStatus{Name: "manual", DAGRunID: "run", AttemptID: "attempt", AttemptKey: "attempt-key", Status: ir.Waiting}
 			backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
 			repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
 			admission, err := queue.PrepareRetry(t.Context(), repository, nil, status, queue.EnqueueRetryOptions{})
@@ -40,8 +40,14 @@ func TestRetryAdmissionRollback(t *testing.T) {
 				backend.status.Status = ir.Running
 			case "attempt":
 				backend.status.AttemptID = "new-attempt"
+			case "attempt key":
+				backend.status.AttemptKey = "new-attempt-key"
 			case "admission":
 				backend.status.QueuedAt = "new-admission"
+			case "identity":
+				backend.status.ResumeAdmission = &ir.ResumeAdmission{ID: "new-admission"}
+			case "published":
+				backend.status.ResumeAdmission = &ir.ResumeAdmission{ID: "published-admission", Admitted: true}
 			}
 			before := cloneDAGRunStatus(backend.status)
 			err = admission.Rollback(t.Context())
@@ -81,6 +87,50 @@ func TestRetryResumeFlag(t *testing.T) {
 	assert.False(t, admission.Status.Resume)
 	require.NoError(t, admission.Rollback(t.Context()))
 	assert.True(t, backend.status.Resume)
+}
+
+func TestRetryDisabled(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   ir.Status
+		disabled bool
+		refused  bool
+	}{
+		{"failed disabled", ir.Failed, true, true},
+		{"aborted disabled", ir.Aborted, true, true},
+		{"failed ordinary", ir.Failed, false, false},
+		{"waiting disabled resumes", ir.Waiting, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status := &ir.DAGRunStatus{Name: "task", DAGRunID: "run", AttemptID: "attempt", Status: tc.status, RetryDisabled: tc.disabled}
+			backend := &stubDAGRunStore{status: cloneDAGRunStatus(status)}
+			repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+			admission, err := queue.PrepareRetry(t.Context(), repository, nil, status, queue.EnqueueRetryOptions{})
+			if tc.refused {
+				require.ErrorIs(t, err, queue.ErrRetryDisabled)
+				assert.Nil(t, admission)
+				assert.Equal(t, tc.status, backend.status.Status)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, admission)
+			assert.Equal(t, ir.Queued, admission.Status.Status)
+			assert.Equal(t, tc.disabled, admission.Status.RetryDisabled)
+		})
+	}
+}
+
+// The caller's status may be a summary that lacks the flag; the stored latest decides.
+func TestRetryDisabledStoredFlag(t *testing.T) {
+	stored := &ir.DAGRunStatus{Name: "task", DAGRunID: "run", AttemptID: "attempt", Status: ir.Failed, RetryDisabled: true}
+	backend := &stubDAGRunStore{status: cloneDAGRunStatus(stored)}
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	summary := cloneDAGRunStatus(stored)
+	summary.RetryDisabled = false
+	_, err := queue.PrepareRetry(t.Context(), repository, nil, summary, queue.EnqueueRetryOptions{AutoRetry: true})
+	require.ErrorIs(t, err, queue.ErrRetryDisabled)
+	assert.Equal(t, ir.Failed, backend.status.Status)
+	assert.Zero(t, backend.status.AutoRetryCount)
 }
 
 func TestRetryAdmissionUsesChildStorageRoot(t *testing.T) {
@@ -193,7 +243,7 @@ func TestEnqueueRetry(t *testing.T) {
 				},
 			},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-1")).
+				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityHigh, ir.NewDAGRunRef("test-dag", "run-1")).
 					Return(nil)
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -212,6 +262,40 @@ func TestEnqueueRetry(t *testing.T) {
 				assert.Zero(t, backend.status.PID)
 				assert.Zero(t, backend.status.PIDStartedAt)
 				assert.Zero(t, backend.status.LeaseAt)
+			},
+			wantQueued: true,
+		},
+		{
+			// A retried backfill run keeps its backfill ID, waits behind
+			// live runs, and is queued as a retry.
+			name: "BackfillRunKeepsIdentity",
+			dag:  &ir.DAG{Name: "test-dag"},
+			status: &ir.DAGRunStatus{
+				Name:        "test-dag",
+				DAGRunID:    "run-backfill",
+				AttemptID:   "att-backfill",
+				Status:      ir.Failed,
+				TriggerType: ir.TriggerTypeBackfill,
+				BackfillID:  "bf123456",
+			},
+			backend: &stubDAGRunStore{
+				status: &ir.DAGRunStatus{
+					Name:        "test-dag",
+					DAGRunID:    "run-backfill",
+					AttemptID:   "att-backfill",
+					Status:      ir.Failed,
+					TriggerType: ir.TriggerTypeBackfill,
+					BackfillID:  "bf123456",
+				},
+			},
+			setupQueue: func(qs *testutil.MockQueueStore) {
+				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-backfill")).
+					Return(nil)
+			},
+			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
+				require.NotNil(t, backend.status)
+				assert.Equal(t, ir.TriggerTypeRetry, backend.status.TriggerType)
+				assert.Equal(t, "bf123456", backend.status.BackfillID)
 			},
 			wantQueued: true,
 		},
@@ -237,7 +321,7 @@ func TestEnqueueRetry(t *testing.T) {
 				},
 			},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-auto")).
+				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityHigh, ir.NewDAGRunRef("test-dag", "run-auto")).
 					Return(nil)
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -269,7 +353,7 @@ func TestEnqueueRetry(t *testing.T) {
 				},
 			},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "custom-queue", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-fast-path")).
+				qs.On("Enqueue", mock.Anything, "custom-queue", queue.QueuePriorityHigh, ir.NewDAGRunRef("test-dag", "run-fast-path")).
 					Return(nil)
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -298,7 +382,7 @@ func TestEnqueueRetry(t *testing.T) {
 				},
 			},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "child-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("child-dag", "run-root")).
+				qs.On("Enqueue", mock.Anything, "child-dag", queue.QueuePriorityHigh, ir.NewDAGRunRef("child-dag", "run-root")).
 					Return(nil)
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -380,7 +464,7 @@ func TestEnqueueRetry(t *testing.T) {
 			},
 			opts: queue.EnqueueRetryOptions{AutoRetry: true, TriggerActor: &triggerActor},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-4")).
+				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityHigh, ir.NewDAGRunRef("test-dag", "run-4")).
 					Return(errors.New("enqueue error"))
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -416,7 +500,7 @@ func TestEnqueueRetry(t *testing.T) {
 				secondErr: errors.New("rollback error"),
 			},
 			setupQueue: func(qs *testutil.MockQueueStore) {
-				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityLow, ir.NewDAGRunRef("test-dag", "run-rollback-failure")).
+				qs.On("Enqueue", mock.Anything, "test-dag", queue.QueuePriorityHigh, ir.NewDAGRunRef("test-dag", "run-rollback-failure")).
 					Return(errors.New("enqueue error"))
 			},
 			assertBackend: func(t *testing.T, backend *stubDAGRunStore) {
@@ -638,6 +722,7 @@ type stubDAGRunStore struct {
 	secondErr error
 	casCalls  int
 	lastRoot  ir.DAGRunRef
+	beforeCAS func()
 }
 
 func (s *stubDAGRunStore) CompareAndSwapLatestAttemptStatus(
@@ -646,6 +731,9 @@ func (s *stubDAGRunStore) CompareAndSwapLatestAttemptStatus(
 ) (*ir.DAGRunStatus, bool, error) {
 	s.casCalls++
 	s.lastRoot = req.RootDAGRun
+	if s.beforeCAS != nil {
+		s.beforeCAS()
+	}
 	if s.casCalls == 1 && s.firstErr != nil {
 		return nil, false, s.firstErr
 	}
@@ -657,7 +745,8 @@ func (s *stubDAGRunStore) CompareAndSwapLatestAttemptStatus(
 		return nil, false, nil
 	}
 
-	if req.ExpectedAttemptID != s.status.AttemptID || req.ExpectedStatus != s.status.Status {
+	if req.ExpectedAttemptID != s.status.AttemptID || req.ExpectedStatus != s.status.Status ||
+		(req.ExpectedAttemptKey != "" && req.ExpectedAttemptKey != s.status.AttemptKey) {
 		return s.cloneStatus(), false, nil
 	}
 

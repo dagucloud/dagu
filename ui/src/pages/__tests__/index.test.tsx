@@ -5,14 +5,25 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import * as React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DAGRunActivityQueueBlockedReason, Status } from '@/api/v1/schema';
+import {
+  DAGRunActivityQueueBlockedReason,
+  RestartPolicy,
+  ServiceDAGState,
+  Status,
+  type components,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import { PeekContext } from '@/features/peek/PeekContext';
 import { WorkspaceKind } from '@/lib/workspace';
 import {
   type DAGRunActivityState,
   useDAGRunActivity,
 } from '../../features/activity/hooks/useDAGRunActivity';
+import {
+  type GettingStarted,
+  useGettingStarted,
+} from '../../features/activity/hooks/useGettingStarted';
 import type { DAGRunActivity } from '../../features/activity/lib/activityModel';
 import { useQuery } from '../../hooks/api';
 import { useSchedulerPause } from '../../hooks/useSchedulerPause';
@@ -23,12 +34,26 @@ vi.mock('../../features/activity/hooks/useDAGRunActivity', () => ({
   useDAGRunActivity: vi.fn(),
 }));
 
-vi.mock('../../features/dags/components/common', () => ({
-  CreateDAGModal: () => <button type="button">New workflow</button>,
+const serviceDAGs = vi.hoisted(() => ({
+  current: [] as components['schemas']['ServiceDAG'][],
+  error: null as unknown,
 }));
 
-vi.mock('@/features/dag-runs/components/dag-run-details', () => ({
-  DAGRunDetailsModal: () => null,
+vi.mock('@/features/service-dags/hooks/useServiceDAGs', () => ({
+  useServiceDAGs: () => ({
+    serviceDAGs: serviceDAGs.current,
+    error: serviceDAGs.error,
+  }),
+}));
+
+vi.mock('../../features/activity/hooks/useGettingStarted', () => ({
+  useGettingStarted: vi.fn(),
+}));
+
+vi.mock('../../features/dags/components/common', async () => ({
+  CreateDAGButton: (
+    await import('../../features/dags/components/common/CreateDAGButton')
+  ).default,
 }));
 
 vi.mock('@/features/dag-runs/components/common', () => ({
@@ -40,6 +65,7 @@ vi.mock('../../features/system-status/components/PathsCard', () => ({
 }));
 
 vi.mock('../../hooks/api', () => ({
+  useClient: () => ({ POST: vi.fn() }),
   useQuery: vi.fn(),
 }));
 
@@ -49,10 +75,24 @@ vi.mock('../../hooks/useSchedulerPause', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanAccessSystemStatus: vi.fn(),
+  useCanWrite: () => true,
 }));
 
 const useActivityMock = vi.mocked(useDAGRunActivity);
 const useSchedulerPauseMock = vi.mocked(useSchedulerPause);
+
+function mockGettingStarted(state: GettingStarted) {
+  vi.mocked(useGettingStarted).mockReturnValue(state);
+}
+
+const checklist: GettingStarted = {
+  status: 'visible',
+  steps: [
+    { id: 'run', done: false },
+    { id: 'create', done: false },
+  ],
+  dismiss: vi.fn(),
+};
 
 function mockScheduler(schedulerRunning: boolean | undefined) {
   useSchedulerPauseMock.mockReturnValue({
@@ -88,6 +128,13 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     gitSyncEnabled: false,
     updateAvailable: false,
     latestVersion: '',
+    upgradeCommand: '',
+    installMethod: 'binary',
+    restartRequired: false,
+    restartCommand: '',
+    restartStopsRuns: false,
+    restartCanKeepRuns: false,
+    webUpgradeAvailable: false,
     permissions: {
       writeDags: true,
       runDags: true,
@@ -120,10 +167,10 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
   };
 }
 
-function pageTree() {
+function pageTree(config: Partial<Config> = {}) {
   return (
     <MemoryRouter initialEntries={['/']}>
-      <ConfigContext.Provider value={makeConfig()}>
+      <ConfigContext.Provider value={makeConfig(config)}>
         <AppBarContext.Provider
           value={{
             title: '',
@@ -144,8 +191,8 @@ function pageTree() {
   );
 }
 
-function renderPage() {
-  return render(pageTree());
+function renderPage(config: Partial<Config> = {}) {
+  return render(pageTree(config));
 }
 
 function makeActivity(overrides: Partial<DAGRunActivity> = {}): DAGRunActivity {
@@ -206,6 +253,15 @@ const reportRuns = [1, 2, 3].map((index) => ({
   startedAt: NOW - 60 * index,
 }));
 
+// A run still going from before the window, which only the in-progress
+// list carries.
+const backfillRun = {
+  name: 'backfill',
+  dagRunId: 'backfill-1',
+  status: Status.Running,
+  startedAt: FROM - 3600,
+};
+
 const busyActivity = makeActivity({
   runs: [...reportRuns, billingFailure],
   attention: [billingFailure],
@@ -216,12 +272,15 @@ const busyActivity = makeActivity({
 describe('DashboardPage', () => {
   beforeEach(() => {
     mockDAGList([]);
+    mockGettingStarted({ status: 'hidden' });
     mockScheduler(true);
     vi.mocked(useCanAccessSystemStatus).mockReturnValue(true);
   });
 
   afterEach(() => {
     vi.clearAllMocks();
+    serviceDAGs.current = [];
+    serviceDAGs.error = null;
   });
 
   it('shows what needs attention with the failing step', () => {
@@ -237,7 +296,34 @@ describe('DashboardPage', () => {
     expect(items[1]).toHaveTextContent('Waiting for input');
     expect(
       within(items[1]!).getByRole('link', { name: /Review/ })
-    ).toHaveAttribute('href', '/dag-runs/approve/a-1?remoteNode=local');
+    ).toHaveAttribute(
+      'href',
+      '/dags/approve?remoteNode=local&run=a-1&dock=actions'
+    );
+  });
+
+  // The Overview mounts a peek host above the dashboard. Review opens the
+  // full page, where a waiting run can be acted on.
+  it('shows the runs and workflows of the panels in the peek', () => {
+    mockActivity({ activity: busyActivity });
+    const peek = { open: vi.fn(), isOpen: false };
+
+    render(pageTree(), {
+      wrapper: ({ children }) => (
+        <PeekContext.Provider value={peek}>{children}</PeekContext.Provider>
+      ),
+    });
+
+    const attention = screen.getByRole('region', { name: /Needs attention/ });
+    fireEvent.click(within(attention).getByRole('link', { name: 'billing' }));
+    expect(peek.open).toHaveBeenCalledWith({
+      dag: 'billing',
+      run: 'billing-9',
+    });
+    fireEvent.click(within(attention).getByRole('link', { name: /Review/ }));
+    expect(peek.open).not.toHaveBeenCalledWith({ dag: 'approve', run: 'a-1' });
+    fireEvent.click(screen.getByRole('link', { name: 'nightly' }));
+    expect(peek.open).toHaveBeenCalledWith({ dag: 'nightly' });
   });
 
   it('counts the runs and links each status to the window’s runs', () => {
@@ -449,15 +535,15 @@ describe('DashboardPage', () => {
 
   it('summarizes each queue instead of listing its queued runs', () => {
     // Running status text animates and reads the reduced-motion preference.
-    Object.defineProperty(window, 'matchMedia', {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
         matches: false,
         media: query,
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
-      })),
-    });
+      }))
+    );
     mockActivity({
       activity: makeActivity({
         runs: reportRuns,
@@ -554,6 +640,61 @@ describe('DashboardPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  // The lists leave out the runs of service DAGs, so a crashing one must not
+  // leave the page saying that all is clear.
+  it('lists a service DAG that keeps failing', () => {
+    serviceDAGs.current = [
+      {
+        fileName: 'worker',
+        name: 'worker',
+        restartPolicy: RestartPolicy.always,
+        restartWaitSec: 5,
+        queue: 'worker',
+        state: ServiceDAGState.failing,
+        suspended: false,
+        consecutiveFailures: 3,
+        latestRun: {
+          dagRunId: 'w-3',
+          status: Status.Failed,
+          error: 'serve: exit status 3',
+        },
+      },
+    ];
+    mockActivity({ activity: makeActivity({ runs: reportRuns }) });
+
+    renderPage();
+
+    expect(screen.queryByText(/All clear/)).toBeNull();
+    const attention = screen.getByRole('region', { name: /Needs attention/ });
+    const item = within(attention).getByRole('listitem');
+    expect(item).toHaveTextContent('worker');
+    expect(item).toHaveTextContent('3 failures in a row: serve: exit status 3');
+  });
+
+  // The panel leaves out the runs of service DAGs, so it must not say that
+  // nothing runs while one does.
+  it('says when only service DAGs are running', () => {
+    serviceDAGs.current = [
+      {
+        fileName: 'worker',
+        name: 'worker',
+        restartPolicy: RestartPolicy.always,
+        restartWaitSec: 5,
+        queue: 'worker',
+        state: ServiceDAGState.running,
+        suspended: false,
+        consecutiveFailures: 0,
+        latestRun: { dagRunId: 'w-1', status: Status.Running },
+      },
+    ];
+    mockActivity({ activity: makeActivity({ runs: reportRuns }) });
+
+    renderPage();
+
+    expect(screen.queryByText('Nothing is running.')).toBeNull();
+    expect(screen.getByText('Only service DAGs are running.')).toBeVisible();
+  });
+
   it('says all is clear when nothing needs attention', () => {
     mockActivity({ activity: makeActivity({ runs: reportRuns }) });
 
@@ -577,13 +718,76 @@ describe('DashboardPage', () => {
     expect(lanes.getByText('report')).toBeVisible();
   });
 
+  it('shows a run still going from before the window', () => {
+    mockActivity({ activity: makeActivity({ active: [backfillRun] }) });
+
+    renderPage();
+
+    const lanes = within(
+      screen.getByRole('list', { name: 'Runs by workflow' })
+    );
+    expect(lanes.getByText('backfill')).toBeVisible();
+  });
+
+  it('filters to a run still going from before the window', () => {
+    mockActivity({
+      activity: { ...busyActivity, active: [backfillRun] },
+    });
+
+    renderPage();
+    fireEvent.change(screen.getByLabelText('Filter workflows'), {
+      target: { value: 'back' },
+    });
+
+    const lanes = within(
+      screen.getByRole('list', { name: 'Runs by workflow' })
+    );
+    expect(lanes.getAllByRole('listitem')).toHaveLength(1);
+    expect(lanes.getByText('backfill')).toBeVisible();
+  });
+
+  // A picked day is that calendar day in the server's time zone, whatever the
+  // browser's. A server behind UTC catches a browser that converts the day
+  // instead of reading it in the server's zone.
+  it('shows a picked day in the server time zone, crossed by a run still going', () => {
+    const offset = -5 * 3600;
+    const dayFrom = Date.UTC(2026, 2, 1) / 1000 - offset;
+    const dayTo = dayFrom + 24 * 3600 - 1;
+    mockDAGList(['backfill']);
+    mockActivity({
+      activity: makeActivity({
+        from: dayFrom,
+        to: dayTo,
+        active: [{ ...backfillRun, startedAt: dayFrom - 3600 }],
+      }),
+    });
+
+    renderPage({ tzOffsetInSec: offset });
+    fireEvent.change(screen.getByLabelText('Date'), {
+      target: { value: '2026-03-01' },
+    });
+
+    expect(useActivityMock.mock.lastCall?.[0]).toEqual({
+      kind: 'fixed',
+      from: dayFrom,
+      to: dayTo,
+    });
+    const lanes = within(
+      screen.getByRole('list', { name: 'Runs by workflow' })
+    );
+    expect(lanes.getByText('backfill')).toBeVisible();
+  });
+
   it('invites creating the first workflow when no workflows exist', () => {
     mockActivity({ activity: makeActivity() });
 
     renderPage();
 
     expect(screen.getByText('Create your first workflow')).toBeVisible();
-    expect(screen.getByText('New workflow')).toBeVisible();
+    // All workspaces, the default selection, still allows creating one.
+    expect(
+      screen.getByRole('button', { name: 'Create new DAG' })
+    ).toBeVisible();
   });
 
   it('points at the Workflows page when workflows exist but nothing ran', () => {
@@ -599,6 +803,21 @@ describe('DashboardPage', () => {
     ).not.toBeInTheDocument();
   });
 
+  // The page leaves out the runs of service DAGs, so it must not say that
+  // nothing ran while the service DAGs cannot be read.
+  it('keeps the page when the service DAGs cannot be read', () => {
+    serviceDAGs.error = { code: 'internal_error', message: 'store is down' };
+    mockDAGList(['etl', 'backup']);
+    mockActivity({ activity: makeActivity() });
+
+    renderPage();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('store is down');
+    expect(
+      screen.queryByText(/Start a workflow from the/)
+    ).not.toBeInTheDocument();
+  });
+
   it('suggests the example workflows when only seeded examples exist', () => {
     mockDAGList(['example-01-basic-sequential']);
     mockActivity({ activity: makeActivity() });
@@ -606,6 +825,53 @@ describe('DashboardPage', () => {
     renderPage();
 
     expect(screen.getByText(/Run one of the example workflows/)).toBeVisible();
+  });
+
+  it('shows the checklist instead of the empty panels', () => {
+    mockGettingStarted(checklist);
+    mockActivity({ activity: makeActivity() });
+
+    renderPage();
+
+    expect(
+      screen.getByRole('region', { name: 'Getting started' })
+    ).toBeVisible();
+    expect(screen.getByText('No runs in the last 24 hours')).toBeVisible();
+    expect(
+      screen.queryByText('Create your first workflow')
+    ).not.toBeInTheDocument();
+  });
+
+  // A checklist that came in after the runs would push them down, and
+  // panels that it then replaces would flash on a new install.
+  it('shows the runs only once the checklist is in', () => {
+    mockGettingStarted({ status: 'pending' });
+    mockDAGList(['example-01-basic-sequential']);
+    mockActivity({ activity: makeActivity() });
+
+    renderPage();
+
+    expect(screen.getByRole('status', { name: 'Loading...' })).toBeVisible();
+    expect(
+      screen.queryByText('No runs in the last 24 hours')
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Run one of the example workflows/)
+    ).not.toBeInTheDocument();
+  });
+
+  it('puts the checklist above the lanes', () => {
+    mockGettingStarted(checklist);
+    mockActivity({ activity: busyActivity });
+
+    renderPage();
+
+    const lanes = screen.getByRole('list', { name: 'Runs by workflow' });
+    expect(
+      screen
+        .getByRole('region', { name: 'Getting started' })
+        .compareDocumentPosition(lanes) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('explains when the node cannot serve activity', () => {

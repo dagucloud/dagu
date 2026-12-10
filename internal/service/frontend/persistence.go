@@ -4,19 +4,30 @@
 package frontend
 
 import (
+	"context"
+	"sync/atomic"
+
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/notification"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/publicwebhook"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
@@ -27,6 +38,7 @@ import (
 type Stores struct {
 	WorkspaceBaseConfig  dagsettings.BaseConfigProvider
 	BaseConfig           dagsettings.BaseConfigStore
+	Calendar             persis.CalendarStore
 	AuthService          *authservice.Service
 	UserStore            authmodel.UserStore
 	AuthSetupRequired    bool
@@ -47,5 +59,65 @@ type Stores struct {
 	Audit                audit.Store
 	Event                *eventstore.Service
 	View                 view.Store
+	Inventory            inventory.Store
+	HostKeys             inventory.HostKeyStore
+	WorkerNodes          inventory.WorkerNodeStore
 	PublicWebhooks       publicwebhook.Store
+	// Projects is the project registry. It is nil while projects are off.
+	Projects project.Registry
+	// Connections keeps OAuth apps and connections. It is nil without
+	// encrypted storage or while connections are off, as Connect,
+	// ToolCatalog, and ConnectEvents are.
+	Connections connection.Store
+	// StoredConnections opens the connections that an earlier run stored,
+	// or returns nil when there are none. It is set while connections are
+	// off, so workspace deletes and renames still check them.
+	StoredConnections func() (connection.Store, error)
+	// Connect runs connect sessions.
+	Connect *connect.Engine
+	// ToolCatalog reads the tool catalogs of connections. It is the
+	// process's one reader, which Connect's probes also save through.
+	ToolCatalog *toolcatalog.Reader
+	// ConnectEvents receives what Connect reports.
+	ConnectEvents *ConnectEvents
+	// NotificationConnections hands out the notification connection and
+	// its tokens to the process's notification service. Its broker caches
+	// tokens, so a burst of notifications reads the token state once.
+	NotificationConnections broker.Connections
+	// RecordConnectionStatus records a status change that this process
+	// made to a connection or an OAuth app.
+	RecordConnectionStatus func(context.Context, broker.StatusChange)
+	// ProjectLifecycle creates and deletes the registry's projects. It is
+	// nil while projects are off.
+	ProjectLifecycle apiv1.ProjectLifecycle
+	// ProjectWiki returns the wiki of a registered project other than the
+	// default one. It is nil while projects are off.
+	ProjectWiki func(project.Project) wiki.PageStore
+	// ProjectWikiDir returns the wiki directory of a registered project
+	// other than the default one, whether or not it exists yet. The pages of
+	// a project migrated from a v2 workspace stay in the default wiki
+	// directory until it does. It is nil while projects are off.
+	ProjectWikiDir func(context.Context, project.Project) (string, error)
+	// BoundUser is the desktop user of the desktop service under builtin
+	// authentication. It is nil otherwise.
+	BoundUser *authservice.BoundUser
+}
+
+// ConnectEvents passes the reports of a connect engine, which the stores
+// build before the API exists, to the handler that the server sets. A
+// report that comes before the handler is set is dropped.
+type ConnectEvents struct {
+	revoked atomic.Pointer[func(context.Context, connect.Revocation)]
+}
+
+// Revoked passes r to the handler that HandleRevoked set.
+func (e *ConnectEvents) Revoked(ctx context.Context, r connect.Revocation) {
+	if fn := e.revoked.Load(); fn != nil {
+		(*fn)(ctx, r)
+	}
+}
+
+// HandleRevoked sets the handler of Revoked.
+func (e *ConnectEvents) HandleRevoked(fn func(context.Context, connect.Revocation)) {
+	e.revoked.Store(&fn)
 }

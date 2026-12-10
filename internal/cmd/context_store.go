@@ -288,6 +288,25 @@ func (s *cliContextStore) Use(_ context.Context, name string) error {
 	return s.writeCurrentLocked(name)
 }
 
+// hasStoredContexts reports whether dir, a context store directory, holds a
+// stored context, whose API key the store key encrypts.
+func hasStoredContexts(dir string) (bool, error) {
+	entries, err := fileutil.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && filepath.Ext(name) == fileExtension && name != currentFileName+fileExtension {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // validateStoredName reports whether name may address a context file in the
 // store directory. Reserved names and anything that does not resolve to a flat
 // file name directly inside the directory are rejected. Every caller must pass

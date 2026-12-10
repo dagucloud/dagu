@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
@@ -51,6 +53,12 @@ func newActivityFixture(t *testing.T) *activityFixture {
 // addRun saves a run that started at start and ran for duration.
 func (f *activityFixture) addRun(name, id string, status ir.Status, start time.Time, duration time.Duration, nodes ...*ir.Node) {
 	f.t.Helper()
+	f.addTriggeredRun(name, id, ir.TriggerTypeManual, status, start, duration, nodes...)
+}
+
+// addTriggeredRun saves a run that the trigger started.
+func (f *activityFixture) addTriggeredRun(name, id string, trigger ir.TriggerType, status ir.Status, start time.Time, duration time.Duration, nodes ...*ir.Node) {
+	f.t.Helper()
 	ctx := f.t.Context()
 	dag := &ir.DAG{Name: name}
 	attempt, err := f.repository.CreateAttempt(ctx, dag, start, id, persis.DAGRunCreateAttemptOptions{})
@@ -60,6 +68,7 @@ func (f *activityFixture) addRun(name, id string, status ir.Status, start time.T
 	runStatus.DAGRunID = id
 	runStatus.AttemptID = attempt.ID()
 	runStatus.Status = status
+	runStatus.TriggerType = trigger
 	runStatus.StartedAt = start.Format(time.RFC3339)
 	if duration > 0 {
 		runStatus.FinishedAt = start.Add(duration).Format(time.RFC3339)
@@ -87,6 +96,21 @@ func (f *activityFixture) page(from, to time.Time, cursor *string) openapiv1.DAG
 	return openapiv1.DAGRunActivity(activity)
 }
 
+// Small bounds let a test fill an activity page or the live-run reads with a
+// few saved runs.
+const (
+	testActivityPageSize     = 4
+	testActivityLiveRunReads = 3
+)
+
+// withSmallBounds lowers the fixture's page size and live-run reads to the
+// test bounds.
+func (f *activityFixture) withSmallBounds() *activityFixture {
+	f.api.activityPageLimit = testActivityPageSize
+	f.api.activityLiveReads = testActivityLiveRunReads
+	return f
+}
+
 // addRuns saves count succeeded runs of name, one a minute from start.
 func (f *activityFixture) addRuns(name string, count int, start time.Time) {
 	f.t.Helper()
@@ -105,22 +129,24 @@ func runIDs(runs []openapiv1.DAGRunActivityRun) []string {
 
 // Older pages list only runs; the summaries come with the first page.
 func TestDAGRunActivityPagesRunsNewestFirst(t *testing.T) {
-	f := newActivityFixture(t)
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
 	f.queueRun(queueStore, "nightly", "nightly-1", day.Add(-2*time.Hour))
-	f.addRuns("ping", activityPageSize+2, day.Add(time.Hour))
+	f.addRuns("ping", testActivityPageSize+2, day.Add(time.Hour))
 	f.addRun("ping", "outside", ir.Succeeded, day.Add(-time.Hour), time.Second)
 	f.addRun("train", "train-1", ir.Running, day.Add(-time.Minute), 0)
 
 	first := f.activity(day, day.Add(24*time.Hour))
 
-	require.Len(t, first.Runs, activityPageSize)
-	assert.Equal(t, "ping-101", first.Runs[0].DagRunId)
+	newest := testActivityPageSize + 1
+	require.Len(t, first.Runs, testActivityPageSize)
+	assert.Equal(t, fmt.Sprintf("ping-%03d", newest), first.Runs[0].DagRunId)
 	assert.Equal(t, "ping", first.Runs[0].Name)
-	assert.Equal(t, day.Add(time.Hour+101*time.Minute).Unix(), valueOf(first.Runs[0].StartedAt))
-	assert.Equal(t, "ping-002", first.Runs[activityPageSize-1].DagRunId)
+	assert.Equal(t, day.Add(time.Hour+time.Duration(newest)*time.Minute).Unix(), valueOf(first.Runs[0].StartedAt))
+	assert.Equal(t, "ping-002", first.Runs[testActivityPageSize-1].DagRunId)
 	require.NotNil(t, first.NextCursor)
 	require.Len(t, first.Queues, 1)
 
@@ -136,7 +162,8 @@ func TestDAGRunActivityPagesRunsNewestFirst(t *testing.T) {
 // A DAG whose latest run failed needs attention even when newer runs of other
 // DAGs push that run off the first page. A DAG that recovered does not.
 func TestDAGRunActivityListsFailingLatestRuns(t *testing.T) {
-	f := newActivityFixture(t)
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	f.addRun("stale", "stale-1", ir.Failed, day.Add(-time.Hour), time.Second)
 	f.addRun("report", "report-1", ir.Failed, day.Add(time.Hour), time.Second)
@@ -146,7 +173,7 @@ func TestDAGRunActivityListsFailingLatestRuns(t *testing.T) {
 		&ir.Node{Step: ir.Step{Name: "load"}, Status: ir.NodeFailed, Error: "\x1b[31mconnection refused\x1b[0m\nretry later"},
 	)
 	f.addRun("ping", "ping-1", ir.Aborted, day.Add(4*time.Hour), time.Second)
-	f.addRuns("tick", activityPageSize, day.Add(5*time.Hour))
+	f.addRuns("tick", testActivityPageSize, day.Add(5*time.Hour))
 
 	activity := f.activity(day, day.Add(24*time.Hour))
 
@@ -161,10 +188,11 @@ func TestDAGRunActivityListsFailingLatestRuns(t *testing.T) {
 // Runs in progress come from the first page and from each DAG's latest run, so
 // a waiting run, which has no process, stays listed after newer runs.
 func TestDAGRunActivityListsActiveRuns(t *testing.T) {
-	f := newActivityFixture(t)
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	f.addRun("approve", "approve-1", ir.Waiting, day.Add(time.Hour), 0)
-	f.addRuns("tick", activityPageSize, day.Add(2*time.Hour))
+	f.addRuns("tick", testActivityPageSize, day.Add(2*time.Hour))
 	f.addRun("train", "train-1", ir.Running, day.Add(20*time.Hour), 0)
 
 	activity := f.activity(day, day.Add(24*time.Hour))
@@ -186,10 +214,11 @@ func (p aliveProcs) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, er
 // Runs that started before the window appear while their process lives, up
 // to a bound on the status files read for them.
 func TestDAGRunActivityListsLiveRunsFromBeforeWindow(t *testing.T) {
-	f := newActivityFixture(t)
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	var refs []ir.DAGRunRef
-	for i := range activityLiveRunReads + 1 {
+	for i := range testActivityLiveRunReads + 1 {
 		id := fmt.Sprintf("train-%02d", i)
 		f.addRun("train", id, ir.Running, day.Add(-time.Hour).Add(time.Duration(i)*time.Second), 0)
 		refs = append(refs, ir.NewDAGRunRef("train", id))
@@ -198,13 +227,41 @@ func TestDAGRunActivityListsLiveRunsFromBeforeWindow(t *testing.T) {
 
 	activity := f.activity(day, day.Add(24*time.Hour))
 
-	require.Len(t, activity.Active, activityLiveRunReads)
+	require.Len(t, activity.Active, testActivityLiveRunReads)
 	assert.Equal(t, "train-00", activity.Active[0].DagRunId)
 	assert.Equal(t, "train", activity.Active[0].Name)
 	assert.Empty(t, activity.Runs)
 }
 
+// Live runs of the DAGs that the activity leaves out spend none of the bound on
+// status reads, so the other live runs still appear.
+func TestDAGRunActivityLeftOutLiveRunsCostNoReads(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t).withSmallBounds()
+	f.serviceDAGs("svc")
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	var refs []ir.DAGRunRef
+	for i := range testActivityLiveRunReads {
+		id := fmt.Sprintf("svc-%02d", i)
+		f.addRun("svc", id, ir.Running, day.Add(-time.Hour).Add(time.Duration(i)*time.Second), 0)
+		refs = append(refs, ir.NewDAGRunRef("svc", id))
+	}
+	f.addRun("train", "train-1", ir.Running, day.Add(-time.Hour), 0)
+	f.api.procRepository = aliveProcs{refs: append(refs, ir.NewDAGRunRef("train", "train-1"))}
+
+	from, to := day.Unix(), day.Add(24*time.Hour).Unix()
+	exclude := true
+	resp, err := f.api.GetDAGRunActivity(t.Context(), openapiv1.GetDAGRunActivityRequestObject{
+		Params: openapiv1.GetDAGRunActivityParams{FromDate: &from, ToDate: &to, ExcludeServiceDAGRuns: &exclude},
+	})
+	require.NoError(t, err)
+	activity, ok := resp.(openapiv1.GetDAGRunActivity200JSONResponse)
+	require.True(t, ok)
+	assert.Equal(t, []string{"train-1"}, runIDs(activity.Active))
+}
+
 func TestDAGRunActivityRejectsInvalidWindows(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	now := time.Now()
 	tests := []struct {
@@ -235,6 +292,7 @@ func TestDAGRunActivityRejectsInvalidWindows(t *testing.T) {
 // A live window ends at the next 96th of its length, so it stays the same,
 // and so does its payload, until that step passes.
 func TestDAGRunActivityAlignsLiveWindow(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	now := time.Date(2026, 3, 2, 10, 7, 30, 0, time.UTC)
 
@@ -246,6 +304,7 @@ func TestDAGRunActivityAlignsLiveWindow(t *testing.T) {
 }
 
 func TestDAGRunActivityStreamTakesOnlyLiveWindows(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 
 	require.NoError(t, f.api.ValidateDAGRunActivityQuery(t.Context(), "hours=6"))
@@ -288,6 +347,7 @@ func (f *activityFixture) queueRun(queueStore queue.QueueStore, name, id string,
 // Queues with work are listed on the first page, the one whose next run has
 // waited longest first.
 func TestDAGRunActivityListsQueuesLongestWaitFirst(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
@@ -318,6 +378,7 @@ func TestDAGRunActivityListsQueuesLongestWaitFirst(t *testing.T) {
 // A run in line without a queue time does not hide the wait of the runs
 // behind it.
 func TestDAGRunActivityQueueWaitSkipsRunsWithoutQueueTime(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
@@ -334,6 +395,7 @@ func TestDAGRunActivityQueueWaitSkipsRunsWithoutQueueTime(t *testing.T) {
 
 // Queue lines count only the runs the Overview's filters select.
 func TestDAGRunActivityQueuesFollowTheFilters(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
@@ -374,6 +436,7 @@ func notRunnable(status openapiv1.DAGRunConditionStatus, reason string) ir.DAGRu
 // A queue says why its runs cannot start when a run in line records that no
 // worker can take it, even behind a run that only waits for room.
 func TestDAGRunActivityReportsQueuesBlockedByWorkers(t *testing.T) {
+	t.Parallel()
 	f := newActivityFixture(t)
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
@@ -406,12 +469,9 @@ func TestDAGRunActivityReportsQueuesBlockedByWorkers(t *testing.T) {
 // Once the scan budget runs out, later queues are not listed as if they
 // held no work.
 func TestDAGRunActivityLeavesOutQueuesItCouldNotRead(t *testing.T) {
-	// Not parallel: this test lowers the package-level scan bounds.
-	original := activityQueueScan
-	activityQueueScan = queueScan{total: 3, perQueue: 3}
-	t.Cleanup(func() { activityQueueScan = original })
-
+	t.Parallel()
 	f := newActivityFixture(t)
+	f.api.activityQueueBounds = queueScan{total: 3, perQueue: 3}
 	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
 	f.api.queueStore = queueStore
 	now := time.Now().Truncate(time.Second)
@@ -432,12 +492,9 @@ func TestDAGRunActivityLeavesOutQueuesItCouldNotRead(t *testing.T) {
 // Queue lines read a bounded number of running runs, local and distributed.
 // Past the bound, a queue's running count is a lower bound.
 func TestDAGRunActivityBoundsRunningReads(t *testing.T) {
-	// Not parallel: this test lowers the package-level scan bounds.
-	original := activityQueueScan
-	activityQueueScan = queueScan{total: 200, perQueue: 5, running: 3}
-	t.Cleanup(func() { activityQueueScan = original })
-
+	t.Parallel()
 	f := newActivityFixture(t)
+	f.api.activityQueueBounds = queueScan{total: 200, perQueue: 5, running: 3}
 	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	var refs []ir.DAGRunRef
 	for i := range 2 {
@@ -473,12 +530,9 @@ func (s *countingQueueStore) ListCursor(ctx context.Context, name, cursor string
 
 // Counting backlogs loads only the queued records the scan may count.
 func TestDAGRunActivityLoadsOnlyTheQueuedRecordsItCounts(t *testing.T) {
-	// Not parallel: this test lowers the package-level scan bounds.
-	original := activityQueueScan
-	activityQueueScan = queueScan{total: 7, perQueue: 5}
-	t.Cleanup(func() { activityQueueScan = original })
-
+	t.Parallel()
 	f := newActivityFixture(t)
+	f.api.activityQueueBounds = queueScan{total: 7, perQueue: 5}
 	queueStore := &countingQueueStore{QueueStore: store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))}
 	f.api.queueStore = queueStore
 	now := time.Now().Truncate(time.Second)
@@ -510,6 +564,7 @@ func (d diskSample) DiskUsedPercent() (float64, bool) {
 // The first page warns of a nearly full data disk, and only to callers who
 // may view system status.
 func TestDAGRunActivityWarnsOfANearlyFullDisk(t *testing.T) {
+	t.Parallel()
 	now := time.Now().Truncate(time.Second)
 	from, to := now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix()
 	read := func(f *activityFixture, ctx context.Context) *int {
@@ -533,4 +588,89 @@ func TestDAGRunActivityWarnsOfANearlyFullDisk(t *testing.T) {
 	f.api.authService = struct{ AuthService }{}
 	viewer := auth.WithUser(t.Context(), &auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()})
 	assert.Nil(t, read(f, viewer), "a viewer cannot view system status")
+}
+
+// serviceDAGs saves service DAGs with these names, whose runs the activity
+// leaves out on request.
+func (f *activityFixture) serviceDAGs(names ...string) {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	for _, name := range names {
+		spec := "restart_policy: always\nrestart_wait_sec: 5\nsteps:\n  - run: echo hi\n"
+		require.NoError(f.t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(spec), 0o600))
+	}
+	f.api.dagRepository = testutil.NewFileDAGRepository(dir, filedag.WithSkipExamples(true))
+}
+
+// A service DAG restarts without end, so on request every run of it stays
+// out of the timeline, the failing DAGs and the runs in progress, whoever
+// started it. A restart run of a DAG that is no longer a service DAG stays in.
+func TestDAGRunActivityLeavesOutServiceDAGRunsOnRequest(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	f.serviceDAGs("svc-a", "svc-b")
+	day := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
+	f.addRun("job", "job-1", ir.Succeeded, day.Add(time.Hour), time.Second)
+	f.addTriggeredRun("former", "former-1", ir.TriggerTypeRestart, ir.Succeeded, day.Add(90*time.Minute), time.Second)
+	f.addRun("svc-a", "svc-a-1", ir.Failed, day.Add(2*time.Hour), time.Second)
+	f.addTriggeredRun("svc-b", "svc-b-1", ir.TriggerTypeRestart, ir.Running, day.Add(3*time.Hour), 0)
+
+	read := func(exclude bool) openapiv1.DAGRunActivity {
+		from, to := day.Unix(), day.Add(24*time.Hour).Unix()
+		resp, err := f.api.GetDAGRunActivity(t.Context(), openapiv1.GetDAGRunActivityRequestObject{
+			Params: openapiv1.GetDAGRunActivityParams{FromDate: &from, ToDate: &to, ExcludeServiceDAGRuns: &exclude},
+		})
+		require.NoError(t, err)
+		activity, ok := resp.(openapiv1.GetDAGRunActivity200JSONResponse)
+		require.True(t, ok)
+		return openapiv1.DAGRunActivity(activity)
+	}
+
+	all := read(false)
+	assert.ElementsMatch(t, []string{"job-1", "former-1", "svc-a-1", "svc-b-1"}, runIDs(all.Runs))
+	assert.Equal(t, []string{"svc-a-1"}, runIDs(all.Attention))
+	assert.Equal(t, []string{"svc-b-1"}, runIDs(all.Active))
+
+	without := read(true)
+	assert.ElementsMatch(t, []string{"job-1", "former-1"}, runIDs(without.Runs))
+	assert.Empty(t, without.Attention)
+	assert.Empty(t, without.Active)
+
+	// The live stream takes the same switch.
+	data, err := f.api.GetDAGRunActivityData(t.Context(), "excludeServiceDAGRuns=true")
+	require.NoError(t, err)
+	assert.IsType(t, openapiv1.DAGRunActivity{}, data)
+	_, err = f.api.GetDAGRunActivityData(t.Context(), "excludeServiceDAGRuns=maybe")
+	require.Error(t, err)
+}
+
+// The queue of a service DAG flips between a run and a wait, so on request
+// the activity leaves it out of the queues that it lists.
+func TestDAGRunActivityLeavesOutTheQueuesOfServiceDAGsOnRequest(t *testing.T) {
+	t.Parallel()
+	f := newActivityFixture(t)
+	f.serviceDAGs("svc")
+	queueStore := store.NewQueueStore(file.NewCollection(filepath.Join(t.TempDir(), "queue")))
+	f.api.queueStore = queueStore
+	now := time.Now().Truncate(time.Second)
+	f.queueRun(queueStore, "etl", "etl-1", now.Add(-time.Minute))
+	f.queueRun(queueStore, "svc", "svc-1", now.Add(-10*time.Second))
+
+	read := func(exclude bool) []string {
+		from, to := now.Add(-time.Hour).Unix(), now.Add(time.Hour).Unix()
+		resp, err := f.api.GetDAGRunActivity(t.Context(), openapiv1.GetDAGRunActivityRequestObject{
+			Params: openapiv1.GetDAGRunActivityParams{FromDate: &from, ToDate: &to, ExcludeServiceDAGRuns: &exclude},
+		})
+		require.NoError(t, err)
+		activity, ok := resp.(openapiv1.GetDAGRunActivity200JSONResponse)
+		require.True(t, ok)
+		names := make([]string, 0, len(activity.Queues))
+		for _, queue := range activity.Queues {
+			names = append(names, queue.Name)
+		}
+		return names
+	}
+
+	assert.ElementsMatch(t, []string{"etl", "svc"}, read(false))
+	assert.Equal(t, []string{"etl"}, read(true))
 }

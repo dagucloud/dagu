@@ -35,6 +35,14 @@ type EnqueueRequest struct {
 	TriggerActor   string
 	ParallelItem   string
 	WorkerSelector map[string]string
+	// ScheduleTime and ScheduleWindow name the parent's schedule slot, which
+	// the child inherits.
+	ScheduleTime   string
+	ScheduleWindow ir.ScheduleWindow
+	// TargetNodes is the parent's node list, which the child keeps.
+	TargetNodes []string
+	// Location is the file the DAG was written in. DAG.Location is empty.
+	Location string
 }
 
 // EnqueueResult describes the persisted state after queue admission.
@@ -63,6 +71,26 @@ type SubWorkflowRequest struct {
 	// PassedEnv holds resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
 	PassedEnv []string
+	// ScheduleTime and ScheduleWindow name the parent's schedule slot, which
+	// the child inherits.
+	ScheduleTime   string
+	ScheduleWindow ir.ScheduleWindow
+	// Node names the node the child run is bound to (RFC 013).
+	Node string
+	// TargetWorkerID names the worker the child run runs on: the worker node
+	// it is bound to. Only a dispatch to that worker runs it.
+	TargetWorkerID string
+	// NodeStep names the parent's command step that the child runs alone,
+	// for a command step with nodes. DAG then holds the parent's definition,
+	// which the runner narrows to that step (ir.DAG.NodeStepChild).
+	NodeStep string
+	// TargetNodes is the parent's node list, which narrows the child's steps
+	// with nodes too (RFC 013 §Narrowing a run).
+	TargetNodes []string
+	// ConfirmRecord asks the runner to name, in RunStatus.AttemptID, the
+	// attempt whose status the run lookup reads back after a fresh run. A
+	// runner that does not check leaves AttemptID empty.
+	ConfirmRecord bool
 }
 
 // SubWorkflowRetryRequest describes a child workflow step retry.

@@ -1,0 +1,12 @@
+working_dir: .
+labels: [workspace=ops]
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: work-api
+steps:
+  - name: other
+    run: echo executed > executed.txt
+  - id: notify
+    action: mail.send
+    with: {from: ops@example.com, to: team@example.com, subject: hi, message: hello}

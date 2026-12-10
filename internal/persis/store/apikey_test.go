@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -108,12 +109,14 @@ func TestAPIKeyUpdate(t *testing.T) {
 
 	key.Description = "updated desc"
 	key.Role = auth.RoleViewer
+	key.ProjectGrants = []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleDeveloper}}
 	require.NoError(t, s.Update(ctx, key))
 
 	got, err := s.GetByID(ctx, key.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "updated desc", got.Description)
 	assert.Equal(t, auth.RoleViewer, got.Role)
+	assert.Equal(t, key.ProjectGrants, got.ProjectGrants)
 }
 
 func TestAPIKeyUpdatePreservesCredentialAndLatestUsage(t *testing.T) {
@@ -332,4 +335,73 @@ func TestAPIKeyIndexRebuiltOnStartup(t *testing.T) {
 	got, err := s2.GetByDigest(ctx, "digest-k2")
 	require.NoError(t, err)
 	assert.Equal(t, "id-k2", got.ID)
+}
+
+// A key that another process removed frees its name and digest.
+func TestAPIKeyCreateAfterRemovalElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	s, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, s.Create(ctx, newKey("ci")))
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	require.NoError(t, other.Delete(ctx, "id-ci"))
+
+	again := newKey("ci")
+	again.ID = "id-ci-again"
+	require.NoError(t, s.Create(ctx, again))
+	got, err := s.GetByDigest(ctx, again.KeyDigest)
+	require.NoError(t, err)
+	assert.Equal(t, again.ID, got.ID)
+}
+
+// deleteOnGet is a collection whose first read of a record is followed by
+// its deletion by another process.
+type deleteOnGet struct {
+	persis.Collection
+	other *store.APIKeyStore
+	once  sync.Once
+}
+
+func (c *deleteOnGet) Get(ctx context.Context, id string) (*persis.Record, error) {
+	rec, err := c.Collection.Get(ctx, id)
+	c.once.Do(func() { _ = c.other.Delete(ctx, id) })
+	return rec, err
+}
+
+// An update of a key that another process deleted after the update read it
+// does not bring the key back.
+func TestAPIKeyUpdateAfterDeleteElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("ci")
+	require.NoError(t, other.Create(ctx, key))
+	s, err := store.NewAPIKeyStore(&deleteOnGet{Collection: col, other: other})
+	require.NoError(t, err)
+
+	key.Description = "renamed"
+	require.ErrorIs(t, s.Update(ctx, key), auth.ErrAPIKeyNotFound)
+	_, err = other.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+}
+
+// Recording a use of a key that another process deleted after the record
+// read it does not bring the key back.
+func TestAPIKeyUpdateLastUsedAfterDeleteElsewhere(t *testing.T) {
+	ctx := context.Background()
+	col := testutil.NewMemoryBackend().Collection("api_keys")
+	other, err := store.NewAPIKeyStore(col)
+	require.NoError(t, err)
+	key := newKey("ci")
+	require.NoError(t, other.Create(ctx, key))
+	s, err := store.NewAPIKeyStore(&deleteOnGet{Collection: col, other: other})
+	require.NoError(t, err)
+
+	err = s.UpdateLastUsed(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
+	_, err = other.GetByID(ctx, key.ID)
+	require.ErrorIs(t, err, auth.ErrAPIKeyNotFound)
 }

@@ -1,0 +1,25 @@
+working_dir: .
+env:
+  - CUSTOMER: ${CUSTOMER}
+  - LLM_BASE_URL: ${LLM_BASE_URL}
+steps:
+  - action: chat.completion
+    with:
+      prompt: help the customer
+      provider: local
+      model: test-model
+      base_url: $LLM_BASE_URL
+      dags:
+        - name: refund
+          params:
+            CUSTOMER_ID: ${CUSTOMER}
+            AMOUNT:
+              from_ai:
+                description: Amount to refund, in euros
+---
+name: refund
+description: Refund a customer
+params: [CUSTOMER_ID, AMOUNT]
+steps:
+  - run: echo "refund $AMOUNT to $CUSTOMER_ID"
+    output: RESULT

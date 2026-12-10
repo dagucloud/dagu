@@ -77,7 +77,7 @@ func (f publicWebhookFixture) webhookID(t *testing.T, dagName string) string {
 }
 
 func TestWebhooksPublicURL(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	ctx := context.Background()
 	dagName := "public_url_test"
@@ -139,7 +139,7 @@ func TestWebhooksPublicURL(t *testing.T) {
 }
 
 func TestWebhooksPublicURLNeedsDaguCloud(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	server := setupWebhookTestServer(t)
 	f := publicWebhookFixture{server: server, token: getWebhookAdminToken(t, server)}
 	f.webhook(t, "public_offline_test")
@@ -150,7 +150,7 @@ func TestWebhooksPublicURLNeedsDaguCloud(t *testing.T) {
 // A plan holds only so many public URLs: past its limit a new one is
 // refused, and one Dagu Cloud leaves out shows as over the limit.
 func TestWebhooksPublicURLPlanLimit(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	ctx := context.Background()
 	f.webhook(t, "public_first")
@@ -160,7 +160,7 @@ func TestWebhooksPublicURLPlanLimit(t *testing.T) {
 	f.enable(t, "public_second", http.StatusOK)
 
 	require.NoError(t, f.relay.SetStatus(ctx, publicwebhook.Status{
-		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{"public_second"},
+		Connected: true, URL: relayURL, MaxHooks: 1, LeftOut: []string{f.webhookID(t, "public_second")},
 	}))
 	assert.Equal(t, api.WebhookPublicStateActive, f.public(t, "public_first").State)
 	assert.Equal(t, api.WebhookPublicStateOverLimit, f.public(t, "public_second").State)
@@ -170,7 +170,7 @@ func TestWebhooksPublicURLPlanLimit(t *testing.T) {
 }
 
 func TestWebhooksPublicSender(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	dagName := "public_sender_test"
 	f.webhook(t, dagName)
@@ -197,7 +197,7 @@ func TestWebhooksPublicSender(t *testing.T) {
 
 // Developers see a public URL; only admins change it.
 func TestWebhooksPublicURLAdminOnly(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	dagName := "public_admin_test"
 	f.webhook(t, dagName)
@@ -223,7 +223,7 @@ func TestWebhooksPublicURLAdminOnly(t *testing.T) {
 // Renaming a DAG keeps its webhook's public URL and deliveries; deleting the
 // DAG removes them.
 func TestWebhooksPublicURLFollowsTheDAG(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	ctx := context.Background()
 	f.webhook(t, "public_rename_old")
@@ -255,7 +255,7 @@ func TestWebhooksPublicURLFollowsTheDAG(t *testing.T) {
 // A rename that cannot finish leaves the webhook with the DAG, and one onto a
 // name whose webhook was left behind is refused before anything moves.
 func TestWebhooksRenameKeepsWebhookWithTheDAG(t *testing.T) {
-	webhookParallel(t)
+	t.Parallel()
 	f := setupPublicWebhooks(t)
 	f.webhook(t, "rename_source")
 	createTestDAG(t, f.server, f.token, "rename_taken")
@@ -282,4 +282,18 @@ func TestWebhooksRenameKeepsWebhookWithTheDAG(t *testing.T) {
 	f.server.Client().Post("/api/v1/dags/rename_plain/rename", api.RenameDAGJSONRequestBody{
 		NewFileName: "rename_orphan",
 	}).WithBearerToken(f.token).ExpectStatus(http.StatusConflict).Send(t)
+
+	// A name reserved for test files is refused before the webhook moves, so
+	// the webhook is not even touched.
+	details := func() api.WebhookDetails {
+		var details api.WebhookDetails
+		f.server.Client().Get("/api/v1/dags/rename_source/webhook").
+			WithBearerToken(f.token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+		return details
+	}
+	before := details()
+	f.server.Client().Post("/api/v1/dags/rename_source/rename", api.RenameDAGJSONRequestBody{
+		NewFileName: "rename_source.test",
+	}).WithBearerToken(f.token).ExpectStatus(http.StatusBadRequest).Send(t)
+	assert.Equal(t, before.UpdatedAt, details().UpdatedAt)
 }

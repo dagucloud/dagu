@@ -13,10 +13,7 @@ import (
 	"strings"
 )
 
-const (
-	webhookPayloadParam = "WEBHOOK_PAYLOAD"
-	webhookPayloadFile  = "WEBHOOK_PAYLOAD_FILE"
-)
+const webhookPayloadParam = "WEBHOOK_PAYLOAD"
 
 // stepPayload is what a webhook run's steps see of the request body.
 type stepPayload struct {
@@ -25,9 +22,9 @@ type stepPayload struct {
 	// paramsJSON, when set, replaces DAG_PARAMS_JSON, which then leaves the
 	// body out too.
 	paramsJSON *string
-	// fileEnv is the WEBHOOK_PAYLOAD_FILE entry, empty for a run without a
+	// file is the path of WEBHOOK_PAYLOAD_FILE, empty for a run without a
 	// webhook body.
-	fileEnv string
+	file string
 	// cleanup removes the payload file.
 	cleanup func()
 }
@@ -53,7 +50,7 @@ func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 		cleanup()
 		return stepPayload{}, fmt.Errorf("failed to write webhook payload file: %w", err)
 	}
-	result := stepPayload{params: params, fileEnv: webhookPayloadFile + "=" + path, cleanup: cleanup}
+	result := stepPayload{params: params, file: path, cleanup: cleanup}
 	if len(params[i]) >= maxEnvEntry() {
 		result.params = slices.Delete(slices.Clone(params), i, i+1)
 		result.paramsJSON = withoutParam(paramsJSON, webhookPayloadParam)

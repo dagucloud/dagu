@@ -13,6 +13,20 @@ import (
 
 var topicTypePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
+// dagHistoryWithBackfill is the one query a DAG history topic takes: it
+// lists the DAG's backfill runs too.
+const dagHistoryWithBackfill = "includeBackfill=true"
+
+// dagRunChangesIdentifier is the one identifier of the change feed topic. It
+// is not empty so that a server that does not know the topic type answers
+// unsupported_topic for this topic alone; an empty identifier fails the whole
+// subscription there.
+const dagRunChangesIdentifier = "all"
+
+// connectionAttentionIdentifier is the only identifier of the connection
+// attention topic, whose subscribers each see their own workspaces.
+const connectionAttentionIdentifier = "all"
+
 // ParsedTopic is the canonical representation of a topic string.
 type ParsedTopic struct {
 	Type       TopicType
@@ -51,7 +65,7 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 	identifier = strings.TrimSpace(identifier)
 
 	switch topicType {
-	case TopicTypeDAGRuns, TopicTypeDAGRunActivity, TopicTypeQueues, TopicTypeDAGsList, TopicTypeWikiTree, TopicTypeLegacyDocTree:
+	case TopicTypeDAGRuns, TopicTypeDAGRunActivity, TopicTypeQueues, TopicTypeDAGsList, TopicTypeServiceDAGs, TopicTypeWikiTree, TopicTypeLegacyDocTree:
 		identifier = strings.TrimPrefix(identifier, "?")
 		return parseAndSanitizeQuery(identifier)
 	case TopicTypeDAGRunLogs, TopicTypeWikiPage, TopicTypeLegacyDoc:
@@ -71,15 +85,29 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 			return pathPart, nil
 		}
 		return pathPart + "?" + queryPart, nil
-	case TopicTypeDAG, TopicTypeDAGHistory:
-		if identifier == "" {
-			return "", fmt.Errorf("topic %q requires an identifier", topicType)
+	case TopicTypeDAG:
+		return canonicalizeDAGFile(topicType, identifier)
+	case TopicTypeDAGHistory:
+		fileName, query, hasQuery := strings.Cut(identifier, "?")
+		fileName, err := canonicalizeDAGFile(topicType, fileName)
+		if err != nil || !hasQuery {
+			return fileName, err
 		}
-		if err := ir.ValidateDAGName(identifier); err != nil {
-			return "", fmt.Errorf("invalid DAG file name: %w", err)
+		if query != dagHistoryWithBackfill {
+			return "", fmt.Errorf("topic %q takes only %s", topicType, dagHistoryWithBackfill)
+		}
+		return fileName + "?" + query, nil
+	case TopicTypeDAGRunChanges:
+		if identifier != dagRunChangesIdentifier {
+			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunChangesIdentifier)
 		}
 		return identifier, nil
-	case TopicTypeDAGRun, TopicTypeSubDAGRun, TopicTypeStepLog, TopicTypeQueueItems:
+	case TopicTypeConnectionAttention:
+		if identifier != connectionAttentionIdentifier {
+			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, connectionAttentionIdentifier)
+		}
+		return identifier, nil
+	case TopicTypeDAGRun, TopicTypeSubDAGRun, TopicTypeStepLog, TopicTypeQueueItems, TopicTypeBackfill:
 		if identifier == "" {
 			return "", fmt.Errorf("topic %q requires an identifier", topicType)
 		}
@@ -92,4 +120,14 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 		}
 		return identifier, nil
 	}
+}
+
+func canonicalizeDAGFile(topicType TopicType, fileName string) (string, error) {
+	if fileName == "" {
+		return "", fmt.Errorf("topic %q requires an identifier", topicType)
+	}
+	if err := ir.ValidateDAGName(fileName); err != nil {
+		return "", fmt.Errorf("invalid DAG file name: %w", err)
+	}
+	return fileName, nil
 }

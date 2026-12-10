@@ -22,6 +22,7 @@ import (
 // Runtime-param resolution rebuilds the DAG from its YAML. The task handed to
 // the coordinator must still carry the request's selector, not the YAML's.
 func TestStartDispatchCarriesPerRunWorkerSelectorAfterResolution(t *testing.T) {
+	t.Parallel()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: routed
 params:
   - KEY: fallback
@@ -48,9 +49,34 @@ steps:
 	require.Equal(t, map[string]string{"zone": "b"}, recorder.dispatched[0].WorkerSelector)
 }
 
+// A narrowed start reaches the coordinator with its node list.
+func TestStartDispatchCarriesTargetNodes(t *testing.T) {
+	t.Parallel()
+	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: narrowed
+worker_selector:
+  zone: a
+steps:
+  - name: restart
+    run: echo restart
+    nodes: web
+`)
+	recorder := &retryCoordinatorRecorder{dispatchErr: errors.New("recorded")}
+	api.coordinatorCli = recorder
+
+	_, err := api.startDAGRunWithOptions(t.Context(), dag, startDAGRunOptions{
+		dagRunID:    "run-narrowed",
+		targetNodes: []string{"web01"},
+	})
+	require.ErrorContains(t, err, "recorded")
+
+	require.Len(t, recorder.dispatched, 1)
+	require.Equal(t, []string{"web01"}, recorder.dispatched[0].TargetNodes)
+}
+
 // A run of selected steps is seeded from the resolved DAG, so the selector
 // must be put back on it before the seed is persisted and dispatched.
 func TestSelectedStepsCarryPerRunWorkerSelector(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	api, dag := setupEditRetryAPI(t, t.TempDir(), `name: routed_steps
 params:
@@ -65,7 +91,7 @@ steps:
 	api.coordinatorCli = recorder
 	require.NoError(t, dag.ApplyWorkerSelector(map[string]string{"zone": "b"}))
 
-	err := api.startSelectedSteps(ctx, dag, selectedStepsStart{
+	_, err := api.startSelectedSteps(ctx, dag, selectedStepsStart{
 		selection:      stepSelection{steps: []string{"second"}},
 		params:         "KEY=hello",
 		dagRunID:       "run-steps",
@@ -86,6 +112,7 @@ steps:
 // A reschedule from the snapshot keeps the selector the run was routed
 // with. The snapshot's YAML alone would not: the selector never lived in it.
 func TestRescheduleKeepsPerRunWorkerSelector(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	tmpDir := t.TempDir()
 	api, dag := setupEditRetryAPI(t, tmpDir, `name: routed_again

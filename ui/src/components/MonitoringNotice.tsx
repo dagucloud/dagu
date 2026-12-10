@@ -31,12 +31,9 @@ export function MonitoringNotice() {
   );
   const [choosing, setChoosing] = useState(false);
 
-  if (
-    !online ||
-    !shouldAskMonitoring(monitoring) ||
-    monitoring?.noticeDismissed
-  )
-    return null;
+  const asking =
+    shouldAskMonitoring(monitoring) && !monitoring?.noticeDismissed;
+  if (!online || !asking) return null;
 
   async function dismiss() {
     setChoosing(false);

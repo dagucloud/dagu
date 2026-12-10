@@ -29,6 +29,7 @@ const (
 	CategoryRemoteNode   Category = "remote_node"
 	CategoryWorkspace    Category = "workspace"
 	CategorySecret       Category = "secret"
+	CategoryConnection   Category = "connection"
 	CategoryMCP          Category = "mcp"
 )
 
@@ -56,6 +57,10 @@ type Entry struct {
 	ResourceID string `json:"resource_id,omitempty"`
 	// Workspace is the canonical workspace used for audit filtering.
 	Workspace string `json:"workspace,omitempty"`
+	// ProjectID is the ID of the project the action was in, if any.
+	ProjectID string `json:"project_id,omitempty"`
+	// Project is the name of that project when the action happened.
+	Project string `json:"project,omitempty"`
 	// CredentialID identifies the credential independently of the subject.
 	CredentialID string `json:"credential_id,omitempty"`
 	// CredentialType is api_key, jwt, basic, oidc, or none.
@@ -70,6 +75,8 @@ type Entry struct {
 	Details string `json:"details,omitempty"`
 	// IPAddress is the IP address from which the action was performed.
 	IPAddress string `json:"ip_address,omitempty"`
+	// Masked reports that the store masked the entry before writing it.
+	Masked bool `json:"masked,omitempty"`
 }
 
 // NewEntry creates a new audit entry with a generated ID and current timestamp.

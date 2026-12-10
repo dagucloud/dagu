@@ -23,6 +23,55 @@ type DAGWatermark struct {
 	SkipSuccessResetAt       time.Time                      `json:"skipSuccessResetAt"`
 	OneOffs                  map[string]OneOffScheduleState `json:"oneOffs,omitempty"`
 	NextRun                  *time.Time                     `json:"nextRun,omitempty"`
+	// LastSlot is the latest start-schedule slot that came due, and what the
+	// scheduler did with it; nil before any slot came due.
+	LastSlot *ScheduleSlot `json:"lastSlot,omitempty"`
+	// FirstSeen is when the scheduler first tracked the DAG. It is set once
+	// and never changes.
+	FirstSeen time.Time `json:"firstSeen,omitzero"`
+}
+
+// ScheduleSlot is a start-schedule slot that came due, and what came of it.
+type ScheduleSlot struct {
+	At      time.Time   `json:"at"`
+	Outcome SlotOutcome `json:"outcome"`
+}
+
+// SlotOutcome is what the scheduler did with a start-schedule slot.
+type SlotOutcome string
+
+const (
+	// SlotDispatched: a run was started or enqueued for the slot.
+	SlotDispatched SlotOutcome = "dispatched"
+	// SlotRunning: skipped because a run of the DAG was in progress.
+	SlotRunning SlotOutcome = "running"
+	// SlotQueued: skipped because a run of the DAG was queued.
+	SlotQueued SlotOutcome = "queued"
+	// SlotDone: skipped because a run already started at or after the slot.
+	SlotDone SlotOutcome = "done"
+	// SlotSucceeded: skipped because the slot's previous run succeeded and
+	// the DAG skips after success.
+	SlotSucceeded SlotOutcome = "succeeded"
+	// SlotOverlap: a catch-up slot dropped by the DAG's overlap policy.
+	SlotOverlap SlotOutcome = "overlap"
+	// SlotFailed: checking or dispatching the run failed.
+	SlotFailed SlotOutcome = "failed"
+	// SlotPlanned: chosen to run, with its dispatch not yet settled.
+	SlotPlanned SlotOutcome = "planned"
+	// SlotMissed: came due while no scheduler ran, and was not caught up.
+	SlotMissed SlotOutcome = "missed"
+)
+
+// Settled reports whether the slot ran, or was skipped on purpose.
+func (o SlotOutcome) Settled() bool {
+	switch o {
+	case SlotFailed, SlotPlanned, SlotMissed:
+		return false
+	case SlotDispatched, SlotRunning, SlotQueued, SlotDone, SlotSucceeded, SlotOverlap:
+		return true
+	default:
+		return true
+	}
 }
 
 // OneOffScheduleStatus is the persisted state of a one-off schedule.
@@ -44,7 +93,17 @@ type OneOffScheduleState struct {
 // must not retain or mutate the provided state.
 type Store interface {
 	Load(ctx context.Context) (*State, error)
+	// LoadDAG returns a copy of one DAG's watermark, zero when the state
+	// holds none, without copying the others.
+	LoadDAG(ctx context.Context, dag string) (DAGWatermark, error)
 	Save(ctx context.Context, state *State) error
+	// LoadCatchup returns the catch-up slots SaveCatchup last saved, by DAG
+	// name, and none when none were saved or the saved ones are corrupt.
+	// Load and LoadDAG do not read them.
+	LoadCatchup(ctx context.Context) (map[string][]time.Time, error)
+	// SaveCatchup replaces the saved catch-up slots. It must not retain or
+	// mutate slots.
+	SaveCatchup(ctx context.Context, slots map[string][]time.Time) error
 }
 
 // Clone returns a deep copy of state.
@@ -68,10 +127,15 @@ func CloneDAGWatermark(watermark DAGWatermark) DAGWatermark {
 		LastScheduledTime:        watermark.LastScheduledTime,
 		StartScheduleFingerprint: watermark.StartScheduleFingerprint,
 		SkipSuccessResetAt:       watermark.SkipSuccessResetAt,
+		FirstSeen:                watermark.FirstSeen,
 	}
 	if watermark.NextRun != nil {
 		nextRun := *watermark.NextRun
 		cloned.NextRun = &nextRun
+	}
+	if watermark.LastSlot != nil {
+		slot := *watermark.LastSlot
+		cloned.LastSlot = &slot
 	}
 	if len(watermark.OneOffs) > 0 {
 		cloned.OneOffs = make(map[string]OneOffScheduleState, len(watermark.OneOffs))

@@ -34,6 +34,10 @@ const (
 	ServiceNameCoordinator ServiceName = "coordinator"
 	// ServiceNameScheduler is the name of the scheduler service
 	ServiceNameScheduler ServiceName = "scheduler"
+	// ServiceNameServer is the name of the web server, which registers
+	// while projects are on so that a project delete waits for it to
+	// release the project.
+	ServiceNameServer ServiceName = "server"
 )
 
 // ServiceStatus represents the operational status of a service instance
@@ -74,4 +78,31 @@ type HostInfo struct {
 	Status ServiceStatus
 	// StartedAt is when the service instance was started
 	StartedAt time.Time
+	// ReleasedProjects lists the delete marks (project.Project.DeleteMark)
+	// of the projects whose stores the instance has released.
+	ReleasedProjects []string
+	// TLS is TLSBuiltin for a coordinator that serves built-in TLS, and empty
+	// otherwise.
+	TLS string
+}
+
+// TLSBuiltin is the TLS of a coordinator that serves built-in TLS.
+const TLSBuiltin = "builtin"
+
+// RefreshObserver calls a function each time a process refreshes an entry
+// it registers.
+type RefreshObserver interface {
+	// OnRefresh calls fn each time this process refreshes the entry it
+	// registers for serviceName. A later call replaces fn.
+	OnRefresh(serviceName ServiceName, fn func(context.Context))
+}
+
+// ProjectReleaseRecorder records which projects' stores a process has
+// released.
+type ProjectReleaseRecorder interface {
+	// SetReleasedProjects records marks, the delete marks of the projects
+	// whose stores this process has released, in the entry of each service
+	// it registers, now or later. Each call replaces the marks the last one
+	// recorded.
+	SetReleasedProjects(ctx context.Context, marks []string) error
 }

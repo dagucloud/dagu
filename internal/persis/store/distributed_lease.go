@@ -89,6 +89,50 @@ func (s *DAGRunLeaseStore) Upsert(ctx context.Context, lease dispatch.DAGRunLeas
 	})
 }
 
+func (s *DAGRunLeaseStore) RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error) {
+	id := distributedRecordKey(attemptKey)
+	var requested bool
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		requested = false
+		existing, err := s.col.Get(ctx, id)
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var lease dispatch.DAGRunLease
+		if err := persis.Decode(existing, &lease); err != nil {
+			return fmt.Errorf("dag-run lease store: decode %q: %w", attemptKey, err)
+		}
+		if lease.CertificateID == "" || lease.CertificateID != certificateID {
+			return nil
+		}
+		requested = true
+		if lease.StopRequested {
+			return nil
+		}
+		lease.StopRequested = true
+		data, err := persis.Encode(lease)
+		if err != nil {
+			return err
+		}
+		// The swap fails when another write came after the read, so the
+		// mark lands only on the lease that named the certificate. A lease
+		// deleted meanwhile, as when its run ended, needs no mark.
+		err = s.col.CompareAndSwap(ctx, id, existing.Data, data)
+		if errors.Is(err, persis.ErrNotFound) {
+			requested = false
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return false, err
+	}
+	return requested, nil
+}
+
 // Touch sets LastHeartbeatAt = observedAt. Returns ErrDAGRunLeaseNotFound
 // when the lease is gone (initially or via concurrent delete).
 func (s *DAGRunLeaseStore) Touch(ctx context.Context, attemptKey string, observedAt time.Time) error {
@@ -125,14 +169,15 @@ func (s *DAGRunLeaseStore) Delete(ctx context.Context, attemptKey string) error 
 }
 
 func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLease, error) {
-	if current.AttemptKey != incoming.AttemptKey ||
+	if current.AttemptKey != incoming.AttemptKey || current.Project != incoming.Project ||
 		(current.DAGRun != (ir.DAGRunRef{}) && incoming.DAGRun != (ir.DAGRunRef{}) && current.DAGRun != incoming.DAGRun) ||
 		(!current.Root.Zero() && !incoming.Root.Zero() && current.Root != incoming.Root) ||
 		(current.AttemptID != "" && incoming.AttemptID != "" && current.AttemptID != incoming.AttemptID) ||
 		(current.WorkerID != "" && incoming.WorkerID != "" && current.WorkerID != incoming.WorkerID) ||
 		(current.ProfileName != "" && incoming.ProfileName != "" && current.ProfileName != incoming.ProfileName) ||
 		(current.ClaimToken != "" && incoming.ClaimToken != "" && current.ClaimToken != incoming.ClaimToken) ||
-		(current.WorkspaceBundleDigest != "" && incoming.WorkspaceBundleDigest != "" && current.WorkspaceBundleDigest != incoming.WorkspaceBundleDigest) {
+		(current.WorkspaceBundleDigest != "" && incoming.WorkspaceBundleDigest != "" && current.WorkspaceBundleDigest != incoming.WorkspaceBundleDigest) ||
+		(current.CertificateID != "" && incoming.CertificateID != "" && current.CertificateID != incoming.CertificateID) {
 		return dispatch.DAGRunLease{}, dispatch.ErrDAGRunLeaseConflict
 	}
 	if current.DAGRun == (ir.DAGRunRef{}) {
@@ -166,9 +211,13 @@ func mergeDAGRunLease(current, incoming dispatch.DAGRunLease) (dispatch.DAGRunLe
 	if current.WorkspaceBundleDigest == "" {
 		current.WorkspaceBundleDigest = incoming.WorkspaceBundleDigest
 	}
+	// A lease keeps the certificate it was created with, also none, so a
+	// later write cannot make a lease that named none a removed
+	// certificate's.
 	if current.ClaimedAt == 0 {
 		current.ClaimedAt = incoming.ClaimedAt
 	}
+	current.StopRequested = current.StopRequested || incoming.StopRequested
 	current.LastHeartbeatAt = max(current.LastHeartbeatAt, incoming.LastHeartbeatAt)
 	return current, nil
 }

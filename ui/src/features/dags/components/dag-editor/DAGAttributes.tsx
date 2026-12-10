@@ -3,16 +3,29 @@
  *
  * @module features/dags/components/dag-editor
  */
-import dayjs from '@/lib/dayjs';
-import { Calendar, CheckSquare, Settings, Tag } from 'lucide-react';
+import {
+  AlertTriangle,
+  Calendar,
+  CheckSquare,
+  Settings,
+  Tag,
+  Variable,
+} from 'lucide-react';
 import { components } from '../../../../api/v1/schema';
 import { Badge } from '@/components/ui/badge';
-import {
-  getScheduleKey,
-  getScheduleLabel,
-  parseNextRun,
-} from '../../../../lib/dagSchedule';
+import { RelativeTime } from '@/components/ui/relative-time';
 import { useI18n } from '@/i18n/I18nProvider';
+import {
+  describeScheduleCoincidence,
+  formatFireTime,
+  formatParamOverrides,
+  getRestartValue,
+  getScheduleKey,
+  getScheduleSummary,
+  isServiceDAG,
+  parseNextRun,
+} from '@/lib/dagSchedule';
+import { envVariableNames, visibleLabels } from './workflowLabels';
 import { I18nText } from '@/i18n/I18nText';
 
 /**
@@ -23,63 +36,140 @@ type Props = {
   dag: components['schemas']['DAGDetails'];
 };
 
+type Schedule = components['schemas']['Schedule'];
+
+/** Overrides shown on a badge; its title lists them all. */
+const BADGE_OVERRIDES = 2;
+
 /**
- * DAGAttributes displays the configuration of a DAG, such as its schedule,
- * parameters and run limits.
+ * The next run in the zone of its schedule, as the server writes it, with
+ * its offset, and how soon it comes.
+ */
+function NextRun({ time, locale }: { time: string; locale: string }) {
+  const lang = locale === 'zh-CN' ? 'zh-cn' : locale;
+  const shown = formatFireTime(time, 'YYYY-MM-DD HH:mm:ss Z', lang);
+  return (
+    <>
+      {shown} (<RelativeTime timestamp={time} absolute={shown} />)
+    </>
+  );
+}
+
+/** The full entry of a schedule badge: its time, every override, and a warning. */
+function badgeTitle(schedule: Schedule, coincidence?: string): string {
+  return [
+    schedule.kind === 'at' ? schedule.at : schedule.expression,
+    ...Object.entries(schedule.paramOverrides ?? {}).map(
+      ([name, value]) => `${name}: ${value}`
+    ),
+    coincidence,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/**
+ * DAGAttributes displays the configuration of a DAG, such as its schedule
+ * with its next run, its parameters and its run limits. The canvas also
+ * draws the schedule as a launcher, but not for a graph without a start
+ * step, such as an agent DAG.
  */
 function DAGAttributes({ dag }: Props) {
-  const { locale } = useI18n();
+  const { ts, locale } = useI18n();
+  const labels = visibleLabels(dag);
+  const envNames = envVariableNames(dag.env);
   const nextRun = parseNextRun(dag.nextRun);
+  const lang = locale === 'zh-CN' ? 'zh-cn' : locale;
+  const coincidenceOf = (index: number) =>
+    describeScheduleCoincidence(
+      index,
+      dag.scheduleCoincidences,
+      dag.schedule ?? [],
+      ts,
+      lang
+    );
 
   return (
     <div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Schedule */}
-        <div className="space-y-1 md:col-span-2">
-          <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
-            <Calendar className="h-4 w-4" />
-            <span><I18nText text={"Schedule"} /></span>
-          </div>
-
-          {!dag.schedule?.length ? (
-            <div className="text-sm text-muted-foreground italic">
-              <I18nText text={"No schedule defined"} />
+        {!!dag.schedule?.length && (
+          <div className="space-y-1 md:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
+              <Calendar className="h-4 w-4" />
+              <span>{ts('Schedule')}</span>
             </div>
-          ) : (
-            <div className="space-y-2">
-              <div className="flex flex-wrap gap-2">
-                {dag.schedule?.map((schedule, index) => (
+            <div className="flex flex-wrap gap-2">
+              {dag.schedule.map((schedule, index) => {
+                const overrides = formatParamOverrides(
+                  schedule.paramOverrides,
+                  BADGE_OVERRIDES
+                );
+                const coincidence = coincidenceOf(index);
+                return (
                   <Badge
                     key={getScheduleKey(schedule, index)}
                     variant="outline"
-                    title={
-                      schedule.kind === 'at'
-                        ? schedule.at || undefined
-                        : schedule.expression || undefined
-                    }
-                    className="max-w-full justify-start bg-primary/10 px-2.5 py-1 text-primary border-primary/30 whitespace-nowrap normal-case tracking-normal"
+                    title={badgeTitle(schedule, coincidence) || undefined}
+                    className="h-auto max-w-full justify-start gap-1 whitespace-normal break-words bg-primary/10 px-2.5 py-1 text-primary border-primary/30 normal-case tracking-normal"
                   >
-                    {getScheduleLabel(schedule)}
+                    {coincidence && (
+                      <AlertTriangle
+                        className="h-3.5 w-3.5 shrink-0 text-warning"
+                        role="img"
+                        aria-label={coincidence}
+                      />
+                    )}
+                    <span>
+                      {getScheduleSummary(schedule)}
+                      {overrides && (
+                        <span className="font-mono text-primary/80">
+                          {' · '}
+                          {overrides}
+                        </span>
+                      )}
+                    </span>
                   </Badge>
-                ))}
-              </div>
-
-              <div className="text-sm text-muted-foreground">
-                <span className="font-medium text-foreground"><I18nText text={"Next run:"} /></span>{' '}
-                {nextRun
-                  ? `${dayjs(nextRun).format('YYYY-MM-DD HH:mm:ss')} (${dayjs(nextRun).locale(locale === 'zh-CN' ? 'zh-cn' : locale).fromNow()})`
-                  : <I18nText text="No upcoming run" />}
-              </div>
+                );
+              })}
             </div>
-          )}
-        </div>
+            <div className="text-sm text-muted-foreground">
+              <span className="font-medium text-foreground">
+                {ts('Next run:')}
+              </span>{' '}
+              {nextRun && dag.nextRun ? (
+                <NextRun time={dag.nextRun} locale={locale} />
+              ) : (
+                ts('No upcoming run')
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Restart policy, in the place of a schedule */}
+        {isServiceDAG(dag) && (
+          <div className="space-y-1 md:col-span-2">
+            <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
+              <Calendar className="h-4 w-4" />
+              <span>{ts('Schedule')}</span>
+            </div>
+            <Badge
+              variant="outline"
+              className="h-auto max-w-full justify-start whitespace-normal break-words bg-primary/10 px-2.5 py-1 text-primary border-primary/30 normal-case tracking-normal"
+            >
+              <I18nText text={'Restart'} />: {getRestartValue(dag)}
+            </Badge>
+          </div>
+        )}
 
         {/* Parameters */}
         {dag.params && dag.params.length > 0 && (
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
               <Tag className="h-4 w-4" />
-              <span><I18nText text={"Parameters"} /></span>
+              <span>
+                <I18nText text={'Parameters'} />
+              </span>
             </div>
 
             <div className="flex flex-wrap gap-2">
@@ -96,12 +186,60 @@ function DAGAttributes({ dag }: Props) {
           </div>
         )}
 
-        {/* Max Active Runs */}
+        {/* Labels */}
+        {labels.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
+              <Tag className="h-4 w-4" />
+              <span>
+                <I18nText text={'Labels'} />
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {labels.map((label) => (
+                <Badge
+                  key={label}
+                  variant="outline"
+                  className="h-auto max-w-full whitespace-normal wrap-anywhere bg-muted text-foreground/90 px-2.5 py-1"
+                >
+                  {label}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Environment variables: names only, a value may be a secret */}
+        {envNames.length > 0 && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
+              <Variable className="h-4 w-4" />
+              <span>
+                <I18nText text={'Environment variables'} />
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {envNames.map((name) => (
+                <Badge
+                  key={name}
+                  variant="outline"
+                  className="h-auto max-w-full whitespace-normal wrap-anywhere bg-muted font-mono text-foreground/90 px-2.5 py-1 normal-case tracking-normal"
+                >
+                  {name}
+                </Badge>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Max Active Steps: maxActiveRuns is ignored for local queues */}
         {dag.maxActiveSteps && (
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
               <Settings className="h-4 w-4" />
-              <span><I18nText text={"Max Active Runs"} /></span>
+              <span>{ts('Max Active Steps')}</span>
             </div>
 
             <div className="font-medium text-foreground">
@@ -115,7 +253,9 @@ function DAGAttributes({ dag }: Props) {
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground mb-2">
               <CheckSquare className="h-4 w-4" />
-              <span><I18nText text={"Preconditions"} /></span>
+              <span>
+                <I18nText text={'Preconditions'} />
+              </span>
             </div>
 
             <div className="space-y-2">

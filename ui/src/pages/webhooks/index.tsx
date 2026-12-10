@@ -29,8 +29,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useCanManageWebhooks } from '@/contexts/AuthContext';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
@@ -100,7 +103,7 @@ export default function WebhooksPage() {
     enabled: boolean;
   } | null>(null);
   const [newToken, setNewToken] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy, reset: resetCopied } = useCopyFeedback();
 
   // Set page title
   useEffect(() => {
@@ -108,22 +111,27 @@ export default function WebhooksPage() {
   }, [appBarContext]);
 
   const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
     return {
-      Authorization: `Bearer ${token}`,
+      ...getSessionHeaders(),
       'Content-Type': 'application/json',
     };
   }, []);
 
-  const getRemoteNodeParam = useCallback(() => {
-    return appBarContext.selectedRemoteNode || 'local';
-  }, [appBarContext.selectedRemoteNode]);
+  // The webhooks of the project shown.
+  const project = useRequestProject();
+  const getRequestQuery = useCallback(() => {
+    const query = new URLSearchParams({
+      remoteNode: appBarContext.selectedRemoteNode || 'local',
+    });
+    if (project) query.set('project', project);
+    return query.toString();
+  }, [appBarContext.selectedRemoteNode, project]);
 
   const fetchWebhooks = useCallback(async () => {
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/webhooks?remoteNode=${remoteNode}`,
+        `${config.apiURL}/webhooks?${requestQuery}`,
         { headers: getAuthHeaders() }
       );
 
@@ -138,7 +146,7 @@ export default function WebhooksPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [config.apiURL, getAuthHeaders, getRemoteNodeParam]);
+  }, [config.apiURL, getAuthHeaders, getRequestQuery]);
 
   useEffect(() => {
     fetchWebhooks();
@@ -152,9 +160,9 @@ export default function WebhooksPage() {
     if (!togglingWebhook) return;
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(togglingWebhook.webhook.dagName)}/webhook/toggle?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -180,9 +188,9 @@ export default function WebhooksPage() {
 
     try {
       setError(null);
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(regeneratingWebhook.dagName)}/webhook/regenerate?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -209,9 +217,9 @@ export default function WebhooksPage() {
     if (!deletingWebhook) return;
 
     try {
-      const remoteNode = getRemoteNodeParam();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?remoteNode=${remoteNode}`,
+        `${config.apiURL}/dags/${encodeURIComponent(deletingWebhook.dagName)}/webhook?${requestQuery}`,
         {
           method: 'DELETE',
           headers: getAuthHeaders(),
@@ -231,21 +239,16 @@ export default function WebhooksPage() {
     }
   };
 
-  const handleCopyToken = async () => {
-    if (!newToken) return;
-    try {
-      await navigator.clipboard.writeText(newToken);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard API may be unavailable in some contexts (e.g., HTTP, permissions)
+  const handleCopyToken = () => {
+    if (newToken) {
+      void copy(newToken);
     }
   };
 
   const handleCloseTokenModal = () => {
     setNewToken(null);
     setRegeneratingWebhook(null);
-    setCopied(false);
+    resetCopied();
   };
 
   const navigateToDAG = (dagName: string) => {

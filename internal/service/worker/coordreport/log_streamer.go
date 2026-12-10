@@ -60,6 +60,8 @@ type LogStreamer struct {
 	rootRef   ir.DAGRunRef
 	owner     serviceregistry.HostInfo
 	mu        sync.RWMutex
+	// flushInterval is how long buffered output may wait before it is sent.
+	flushInterval time.Duration
 
 	schedulerMu     sync.RWMutex
 	schedulerWriter *schedulerLogWriter
@@ -87,6 +89,8 @@ func NewLogStreamer(
 		attemptID: attemptID,
 		rootRef:   rootRef,
 		owner:     target,
+
+		flushInterval: logFlushInterval,
 	}
 }
 
@@ -349,7 +353,7 @@ func (w *stepLogWriter) FlushIfDue() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if w.closed || (len(w.buffer) == 0 && len(w.remoteBuffer) == 0) || time.Since(w.pendingSince) < logFlushInterval {
+	if w.closed || (len(w.buffer) == 0 && len(w.remoteBuffer) == 0) || time.Since(w.pendingSince) < w.streamer.flushInterval {
 		return nil
 	}
 	if err := w.flushLocked(); err != nil {
@@ -643,7 +647,7 @@ func (w *schedulerLogWriter) cancelStream() {
 func (w *schedulerLogWriter) runFlushLoop() {
 	defer close(w.flushFinished)
 
-	ticker := time.NewTicker(logFlushInterval)
+	ticker := time.NewTicker(w.streamer.flushInterval)
 	defer ticker.Stop()
 
 	for {

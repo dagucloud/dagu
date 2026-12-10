@@ -15,12 +15,12 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatcontent"
+	"github.com/dagucloud/dagu/v2/internal/llm/providers/chatusage"
 )
 
 const (
 	providerName        = "local"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -44,6 +44,7 @@ func New(cfg llm.Config) (llm.Provider, error) {
 	if cfg.BaseURL == "" {
 		cfg.BaseURL = llm.DefaultBaseURL(llm.ProviderLocal)
 	}
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
 
 	return &Provider{
 		config:     cfg,
@@ -82,11 +83,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	result := &llm.ChatResponse{
 		Content:      choice.Message.Content,
 		FinishReason: choice.FinishReason,
-		Usage: llm.Usage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		},
+		Usage:        resp.Usage.LLM(),
 	}
 
 	// Extract tool calls if present
@@ -199,6 +196,12 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 	// Users needing reasoning with specific models (DeepSeek-R1, etc.) should
 	// configure model-specific parameters through the model's native interface.
 
+	// Ask for token usage in the final stream chunk; OpenAI-compatible servers
+	// (Ollama, vLLM, llama.cpp, ...) only send it when requested.
+	if stream {
+		chatReq.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
+
 	return json.Marshal(chatReq)
 }
 
@@ -223,6 +226,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
+	var finishReason string
 
 	for scanner.Scan() {
 		select {
@@ -237,13 +241,12 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
-			events <- llm.StreamEvent{Done: true, Usage: usage}
+			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 			return
 		}
 
@@ -252,17 +255,26 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		// Capture usage if present
-		if chunk.Usage != nil {
-			usage = &llm.Usage{
-				PromptTokens:     chunk.Usage.PromptTokens,
-				CompletionTokens: chunk.Usage.CompletionTokens,
-				TotalTokens:      chunk.Usage.TotalTokens,
-			}
+		// A failure after the status was sent arrives as an error chunk
+		// that ends the stream.
+		if err := llm.StreamError(providerName, chunk.Error); err != nil {
+			events <- llm.StreamEvent{Error: err, Done: true}
+			return
 		}
 
-		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
-			events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+		// Capture usage if present
+		if chunk.Usage != nil {
+			chunkUsage := chunk.Usage.LLM()
+			usage = &chunkUsage
+		}
+
+		if len(chunk.Choices) > 0 {
+			if chunk.Choices[0].FinishReason != "" {
+				finishReason = chunk.Choices[0].FinishReason
+			}
+			if chunk.Choices[0].Delta.Content != "" {
+				events <- llm.StreamEvent{Delta: chunk.Choices[0].Delta.Content}
+			}
 		}
 	}
 
@@ -272,7 +284,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	}
 
 	// If we get here without [DONE], still signal completion
-	events <- llm.StreamEvent{Done: true, Usage: usage}
+	events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 }
 
 // API request/response types (OpenAI-compatible)
@@ -308,6 +320,10 @@ type toolCallFunction struct {
 	Arguments string `json:"arguments"`
 }
 
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
 type chatCompletionRequest struct {
 	Model       string    `json:"model"`
 	Messages    []message `json:"messages"`
@@ -318,6 +334,8 @@ type chatCompletionRequest struct {
 	Stream      bool      `json:"stream,omitempty"`
 	Tools       []tool    `json:"tools,omitempty"`
 	ToolChoice  any       `json:"tool_choice,omitempty"`
+
+	StreamOptions *streamOptions `json:"stream_options,omitempty"`
 }
 
 type responseMessage struct {
@@ -336,18 +354,15 @@ type chatCompletionResponse struct {
 		Message      responseMessage `json:"message"`
 		FinishReason string          `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	Usage chatusage.Usage `json:"usage"`
 }
 
 type streamChunk struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Created int64  `json:"created"`
-	Model   string `json:"model"`
+	Error   json.RawMessage `json:"error,omitempty"`
+	ID      string          `json:"id"`
+	Object  string          `json:"object"`
+	Created int64           `json:"created"`
+	Model   string          `json:"model"`
 	Choices []struct {
 		Index int `json:"index"`
 		Delta struct {
@@ -356,9 +371,5 @@ type streamChunk struct {
 		} `json:"delta"`
 		FinishReason string `json:"finish_reason,omitempty"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage,omitempty"`
+	Usage *chatusage.Usage `json:"usage,omitempty"`
 }

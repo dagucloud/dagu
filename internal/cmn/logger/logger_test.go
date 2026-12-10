@@ -6,7 +6,9 @@ package logger
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 )
@@ -394,5 +396,92 @@ func TestLogger_JSONFormatSourceLocation(t *testing.T) {
 	// Should contain this test file
 	if !strings.Contains(output, "logger_test.go") {
 		t.Errorf("Expected JSON log to contain logger_test.go, but got: %s", output)
+	}
+}
+
+// A logger built with WithConsoleFrom writes its console output to the
+// console a test set in the context, beside its run writer, and not to
+// stderr; without a test console it writes to stderr.
+// It replaces os.Stderr, so it does not run in parallel.
+func TestLogger_ConsoleFrom(t *testing.T) {
+	var console, run bytes.Buffer
+	ctx := WithTestConsole(context.Background(), &console)
+	stderr := captureStderr(t, func() {
+		NewLogger(WithRunWriter(&run), WithConsoleFrom(ctx)).Info("run started")
+	})
+	if !strings.Contains(console.String(), "run started") {
+		t.Fatalf("console = %q, want the record", console.String())
+	}
+	if !strings.Contains(run.String(), "run started") {
+		t.Fatalf("run writer = %q, want the record", run.String())
+	}
+	if stderr != "" {
+		t.Fatalf("stderr = %q, want nothing", stderr)
+	}
+
+	stderr = captureStderr(t, func() {
+		NewLogger(WithConsoleFrom(context.Background())).Info("run started")
+	})
+	if !strings.Contains(stderr, "run started") {
+		t.Fatalf("stderr = %q, want the record", stderr)
+	}
+}
+
+// captureStderr returns what fn writes to os.Stderr, which it points at a
+// temporary file while fn runs.
+func captureStderr(t *testing.T, fn func()) string {
+	t.Helper()
+	file, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := os.Stderr
+	os.Stderr = file
+	defer func() { os.Stderr = original }()
+	fn()
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// A masked logger masks the message, attributes of every kind, attributes
+// added with With, and free-form writes, in debug mode too.
+func TestLogger_WithMasking(t *testing.T) {
+	for _, debug := range []bool{false, true} {
+		var output bytes.Buffer
+		opts := []Option{WithFormat("text"), WithRunWriter(&output), WithQuiet()}
+		if debug {
+			opts = append(opts, WithDebug())
+		}
+		hide := func(secret string) func(string) string {
+			return func(s string) string { return strings.ReplaceAll(s, secret, "*******") }
+		}
+		ctx := WithLogger(context.Background(), NewLogger(opts...))
+		ctx = WithMasking(ctx, hide("s3cret"))
+		ctx = WithValues(ctx, slog.String("step", "use s3cret"))
+		// A run nested in another masks the secrets of both.
+		ctx = WithMasking(ctx, hide("t0ken"))
+
+		Info(ctx, "connect with s3cret",
+			slog.Any("err", errors.New("dial s3cret")),
+			slog.Group("conn", slog.String("dsn", "postgres://s3cret@db")),
+			slog.Any("payload", []byte("body s3cret")),
+			slog.Int("retry", 1),
+		)
+		FromContext(ctx).Write("raw s3cret t0ken")
+
+		if strings.Contains(output.String(), "s3cret") || strings.Contains(output.String(), "t0ken") {
+			t.Errorf("debug=%v: log holds a secret: %s", debug, output.String())
+		}
+		for _, want := range []string{"connect with *******", "dial *******", "postgres://*******@db", "use *******", "body *******", "retry=1", "raw ******* *******"} {
+			if !strings.Contains(output.String(), want) {
+				t.Errorf("debug=%v: log is missing %q: %s", debug, want, output.String())
+			}
+		}
 	}
 }

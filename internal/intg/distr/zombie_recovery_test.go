@@ -32,6 +32,7 @@ import (
 const (
 	testStaleHeartbeatThreshold = 2 * time.Second
 	testStaleLeaseThreshold     = 3 * time.Second
+	testDispatchReservationTTL  = 3 * time.Second
 	testZombieDetectorInterval  = 500 * time.Millisecond
 )
 
@@ -57,6 +58,8 @@ func rollingReplacementLogCommand(before, after, releasePath string) string {
 // TestDistributedRun_WorkerCrash_MarkedFailed verifies that a hard-killed
 // worker causes its claim-bound parent and inline sub-DAG to fail.
 func TestDistributedRun_WorkerCrash_MarkedFailed(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
 	runningTimeout := 15 * time.Second
@@ -123,20 +126,28 @@ steps:
 }
 
 func TestDistributedRun_AckedTaskWithoutInitialStatus_MarkedFailedAndCleansLease(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	testDistributedRunAckedTaskWithoutInitialStatus(t)
 }
 
 func TestDistributedRun_DelayedAfterAck_DoesNotExecuteAfterStaleCleanup(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	testDistributedRunDelayedAfterAckDoesNotExecute(t)
 }
 
 func TestDistributedSubDAG_StaleLeaseMarkedFailedAndCleansLease(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	testDistributedSubDAGStaleLeaseMarkedFailedAndCleansLease(t)
 }
 
 // TestDistributedRun_HeartbeatRefreshKeepsQuietRunAlive verifies that inline
 // sub-DAGs remain running past the lease threshold while their claim is alive.
 func TestDistributedRun_HeartbeatRefreshKeepsQuietRunAlive(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
 	freshWindow := 2 * time.Second
@@ -227,7 +238,13 @@ steps:
 	assert.Greater(t, lease.LastHeartbeatAt, initialLease)
 	assert.WithinDuration(t, time.Now(), time.UnixMilli(lease.LastHeartbeatAt), freshWindow)
 
-	time.Sleep(leaseObservationWindow)
+	// A lease refreshed past the stale threshold shows the run outlived it.
+	require.Eventually(t, func() bool {
+		current, err := f.coord.DAGRunLeaseStore.Get(f.coord.Context, status.AttemptKey)
+		return err == nil && current != nil &&
+			time.Duration(current.LastHeartbeatAt-initialLease)*time.Millisecond > leaseObservationWindow
+	}, distrTestTimeout(leaseObservationWindow+heartbeatRefreshTimeout), 100*time.Millisecond,
+		"heartbeat should keep refreshing the lease past the stale threshold")
 	status, subRuns, ok := readRunningInlineSubDAGs(f, 2)
 	require.True(t, ok, "inline sub-DAGs should remain active beyond the stale threshold")
 	require.Len(t, subRuns, 2)
@@ -239,6 +256,8 @@ steps:
 }
 
 func TestDistributedRun_CoordinatorRollingReplacementPreservesActiveRun(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	// Leave enough lease headroom for graceful coordinator drain and the next
 	// owner-bound heartbeat after the replacement starts.
@@ -360,6 +379,8 @@ steps:
 // TestDistributedRun_QueueConcurrency_ActiveRunCounted verifies that a running
 // distributed run with fresh heartbeats continues to block the next queued item.
 func TestDistributedRun_QueueConcurrency_ActiveRunCounted(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	heartbeatThreshold := testStaleHeartbeatThreshold
 	leaseThreshold := testStaleLeaseThreshold
 	completionTimeout := 30 * time.Second
@@ -481,6 +502,8 @@ steps:
 // distributed run completes, both the DAG run status and queue state are
 // consistent: run shows Succeeded, queue has no active entries.
 func TestDistributedRun_StatusAndQueueConsistency(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	f := newTestFixture(t, `
 type: graph
 name: consistency-test
@@ -525,6 +548,8 @@ steps:
 // TestDistributedRun_CoordinatorOwnsSharedLease verifies that distributed runs
 // create a shared lease while active and remove it after completion.
 func TestDistributedRun_CoordinatorOwnsSharedLease(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	releaseFile := filepath.Join(t.TempDir(), "lease-stamp.release")
 	t.Cleanup(func() {
 		_ = os.WriteFile(releaseFile, []byte("ok"), 0600)

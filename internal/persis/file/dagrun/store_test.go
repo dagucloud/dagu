@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -22,6 +24,8 @@ import (
 )
 
 func TestStoreWritesCurrentDAGRunFileCompatibilityLayout(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	workRoot := filepath.Join(baseDir, ".dag-run-work")
@@ -177,7 +181,91 @@ func TestStoreWritesCurrentDAGRunFileCompatibilityLayout(t *testing.T) {
 	assert.Equal(t, childStatus.AttemptID, foundChildStatus.AttemptID)
 }
 
+// A DAG named after a Windows device stores and finds its runs on every
+// system. Linux and macOS keep the directory that earlier versions wrote, so
+// the runs stored there are still found.
+func TestStoreDeviceNamedDAG(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"con", "nul"} {
+		t.Run(name, func(t *testing.T) {
+			th := setupTestRepository(t)
+			dag := th.DAG(name)
+			ts := time.Date(2026, 5, 27, 1, 2, 3, 0, time.UTC)
+			th.CreateAttemptWithDAG(t, ts, "device-run", ir.Succeeded, dag.DAG)
+
+			attempt, err := th.Repository.FindAttempt(th.Context, ir.NewDAGRunRef(name, "device-run"))
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(th.Context)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Succeeded, status.Status)
+
+			if runtime.GOOS != "windows" {
+				assert.DirExists(t, filepath.Join(th.TmpDir, name, "dag-runs", "2026", "05", "27", "dag-run_20260527_010203Z_device-run"))
+			}
+		})
+	}
+}
+
+// Windows drops a trailing dot from a directory name, so etl. must not find
+// or join the runs of etl.
+func TestStoreKeepsTrailingDotDAGApart(t *testing.T) {
+	t.Parallel()
+
+	th := setupTestRepository(t)
+	ts := time.Date(2026, 5, 27, 1, 2, 3, 0, time.UTC)
+	th.CreateAttemptWithDAG(t, ts, "etl-run", ir.Succeeded, th.DAG("etl").DAG)
+
+	_, err := th.Repository.FindAttempt(th.Context, ir.NewDAGRunRef("etl.", "etl-run"))
+	require.Error(t, err)
+
+	th.CreateAttemptWithDAG(t, ts, "dot-run", ir.Succeeded, th.DAG("etl.").DAG)
+	_, err = th.Repository.FindAttempt(th.Context, ir.NewDAGRunRef("etl", "dot-run"))
+	require.Error(t, err)
+}
+
+// Windows 11 accepts a device name such as con as a directory, so earlier
+// versions stored a DAG's runs under its raw name. They are still found, also
+// once the run history of the DAG exists.
+func TestStoreFindsRunsUnderRawDeviceName(t *testing.T) {
+	t.Parallel()
+
+	th := setupTestRepository(t)
+	dag := th.DAG("con")
+	ts := time.Date(2026, 5, 27, 1, 2, 3, 0, time.UTC)
+	th.CreateAttemptWithDAG(t, ts, "raw-run", ir.Succeeded, dag.DAG)
+	if dir := dagDirName(dag.Name); dir != dag.Name {
+		require.NoError(t, fileutil.Rename(filepath.Join(th.TmpDir, dir), filepath.Join(th.TmpDir, dag.Name)))
+	}
+
+	assertFound := func() {
+		t.Helper()
+		attempt, err := th.Repository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, "raw-run"))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		assert.Equal(t, ir.Succeeded, status.Status)
+	}
+	assertFound()
+	require.NoError(t, os.MkdirAll(th.Backend.RunHistoryDir(dag.Name), 0o750))
+	assertFound()
+}
+
+// The run history of a DAG sits beside its dag-runs directory, which the
+// retention prunes, under the same DAG directory name.
+func TestRunHistoryDir(t *testing.T) {
+	t.Parallel()
+
+	base := t.TempDir()
+	store := NewStore(base)
+	assert.Equal(t, filepath.Join(base, "svc", "run-history"), store.RunHistoryDir("svc"))
+	assert.Equal(t, filepath.Join(base, dagDirName("a/b c"), "run-history"), store.RunHistoryDir("a/b c"))
+	assert.Equal(t, filepath.Dir(NewDataRoot(base, "svc").dagRunsDir), filepath.Dir(store.RunHistoryDir("svc")))
+}
+
 func TestWorkDirStoreUsesSeparateRoot(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	workRoot := t.TempDir()
 	store := NewWorkDirStore(workRoot, filepath.Join(t.TempDir(), "dag-runs"))
@@ -217,6 +305,8 @@ func TestWorkDirStoreUsesSeparateRoot(t *testing.T) {
 }
 
 func TestWorkDirStorePrunesDAGDir(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	workRoot := t.TempDir()
 	store := NewWorkDirStore(workRoot, filepath.Join(t.TempDir(), "dag-runs"))
@@ -244,6 +334,8 @@ func TestWorkDirStorePrunesDAGDir(t *testing.T) {
 }
 
 func TestStoreRetriesLegacySubDAGRunInSameDirectory(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	store := NewStore(baseDir, WithArtifactDir(filepath.Join(baseDir, "artifacts")))
@@ -296,6 +388,8 @@ func TestStoreRetriesLegacySubDAGRunInSameDirectory(t *testing.T) {
 }
 
 func TestRepository(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RecentStatuses", func(t *testing.T) {
 		th := setupTestRepository(t)
 
@@ -938,6 +1032,8 @@ func TestListRootCanceledContext(t *testing.T) {
 }
 
 func TestListStatuses(t *testing.T) {
+	t.Parallel()
+
 	t.Run("FilterByTimeRange", func(t *testing.T) {
 		th := setupTestRepository(t)
 
@@ -1085,6 +1181,8 @@ func TestListStatuses(t *testing.T) {
 }
 
 func TestLatestStatusTimezone(t *testing.T) {
+	t.Parallel()
+
 	paris, err := time.LoadLocation("Europe/Paris")
 	require.NoError(t, err)
 
@@ -1113,6 +1211,8 @@ func TestLatestStatusTimezone(t *testing.T) {
 }
 
 func TestListStatuses_RemainingCountWithFilters(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 
 	ts := time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -1139,11 +1239,15 @@ func TestListStatuses_RemainingCountWithFilters(t *testing.T) {
 }
 
 func TestFormatUnixToRFC3339(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, "", formatUnixToRFC3339(0))
 	assert.Equal(t, "2024-01-15T12:00:00Z", formatUnixToRFC3339(1705320000))
 }
 
 func TestResolveStatus_FastPath(t *testing.T) {
+	t.Parallel()
+
 	store := &Store{}
 	ctx := context.Background()
 
@@ -1166,7 +1270,7 @@ func TestResolveStatus_FastPath(t *testing.T) {
 		},
 	}
 
-	status := store.resolveStatus(ctx, dagRun, nil, nil, nil, false)
+	status := store.resolveStatus(ctx, dagRun, store.cache, nil, nil, nil, false)
 	require.NotNil(t, status)
 	assert.Equal(t, "test-dag", status.Name)
 	assert.Equal(t, "test-run", status.DAGRunID)
@@ -1183,6 +1287,8 @@ func TestResolveStatus_FastPath(t *testing.T) {
 }
 
 func TestResolveStatus_FastPath_StatusFilterReject(t *testing.T) {
+	t.Parallel()
+
 	store := &Store{}
 	ctx := context.Background()
 
@@ -1194,11 +1300,13 @@ func TestResolveStatus_FastPath_StatusFilterReject(t *testing.T) {
 
 	// Filter only for Failed — should reject Succeeded.
 	statusesFilter := map[ir.Status]struct{}{ir.Failed: {}}
-	status := store.resolveStatus(ctx, dagRun, nil, nil, statusesFilter, true)
+	status := store.resolveStatus(ctx, dagRun, store.cache, nil, nil, statusesFilter, true)
 	assert.Nil(t, status)
 }
 
 func TestResolveStatus_FastPath_LabelFilterReject(t *testing.T) {
+	t.Parallel()
+
 	store := &Store{}
 	ctx := context.Background()
 
@@ -1209,12 +1317,14 @@ func TestResolveStatus_FastPath_LabelFilterReject(t *testing.T) {
 		},
 	}
 
-	labelFilters := []ir.LabelFilter{ir.ParseLabelFilter("env=prod")}
-	status := store.resolveStatus(ctx, dagRun, labelFilters, nil, nil, false)
+	labelFilters := mustParseLabelFilters(t, "env=prod")
+	status := store.resolveStatus(ctx, dagRun, store.cache, labelFilters, nil, nil, false)
 	assert.Nil(t, status)
 }
 
 func TestResolveStatus_StandardPath(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 
 	ts := time.Date(2021, 6, 1, 0, 0, 0, 0, time.UTC)
@@ -1232,27 +1342,29 @@ func TestResolveStatus_StandardPath(t *testing.T) {
 	require.NotEmpty(t, dagRuns)
 
 	// Standard path (no summary) with matching label filter.
-	labelFilters := []ir.LabelFilter{ir.ParseLabelFilter("env=prod")}
-	status := store.resolveStatus(ctx, dagRuns[0], labelFilters, nil, nil, false)
+	labelFilters := mustParseLabelFilters(t, "env=prod")
+	status := store.resolveStatus(ctx, dagRuns[0], store.cache, labelFilters, nil, nil, false)
 	require.NotNil(t, status, "should resolve status via standard path with matching label")
 
 	// Standard path with non-matching label filter.
-	labelFilters = []ir.LabelFilter{ir.ParseLabelFilter("env=staging")}
-	status = store.resolveStatus(ctx, dagRuns[0], labelFilters, nil, nil, false)
+	labelFilters = mustParseLabelFilters(t, "env=staging")
+	status = store.resolveStatus(ctx, dagRuns[0], store.cache, labelFilters, nil, nil, false)
 	assert.Nil(t, status, "should reject via standard path when label doesn't match")
 
 	// Standard path with matching status filter.
 	statusFilter := map[ir.Status]struct{}{ir.Succeeded: {}}
-	status = store.resolveStatus(ctx, dagRuns[0], nil, nil, statusFilter, true)
+	status = store.resolveStatus(ctx, dagRuns[0], store.cache, nil, nil, statusFilter, true)
 	require.NotNil(t, status, "should resolve via standard path with matching status")
 
 	// Standard path with non-matching status filter.
 	statusFilter = map[ir.Status]struct{}{ir.Failed: {}}
-	status = store.resolveStatus(ctx, dagRuns[0], nil, nil, statusFilter, true)
+	status = store.resolveStatus(ctx, dagRuns[0], store.cache, nil, nil, statusFilter, true)
 	assert.Nil(t, status, "should reject via standard path when status doesn't match")
 }
 
 func TestResolveStatus_StandardPath_NoAttempt(t *testing.T) {
+	t.Parallel()
+
 	store := &Store{}
 	ctx := context.Background()
 
@@ -1264,11 +1376,13 @@ func TestResolveStatus_StandardPath_NoAttempt(t *testing.T) {
 	dagRun, err := NewDAGRun(dagRunDir)
 	require.NoError(t, err)
 
-	status := store.resolveStatus(ctx, dagRun, nil, nil, nil, false)
+	status := store.resolveStatus(ctx, dagRun, store.cache, nil, nil, nil, false)
 	assert.Nil(t, status, "should return nil when no attempts exist")
 }
 
 func TestListStatuses_WithAllHistoryBypassesDefaultTodayWindow(t *testing.T) {
+	t.Parallel()
+
 	th := setupTestRepository(t)
 
 	oldTs := time.Now().UTC().Add(-48 * time.Hour)
@@ -1285,6 +1399,8 @@ func TestListStatuses_WithAllHistoryBypassesDefaultTodayWindow(t *testing.T) {
 }
 
 func TestListStatusesPage(t *testing.T) {
+	t.Parallel()
+
 	t.Run("IndexPathPreservesRunSummary", func(t *testing.T) {
 		th := setupTestRepository(t)
 
@@ -1498,4 +1614,74 @@ func TestListStatusesPage(t *testing.T) {
 		require.Len(t, page2.Items, 1)
 		assert.Equal(t, "run-0", page2.Items[0].DAGRunID)
 	})
+}
+
+// When the existing runs cannot be read, a run ID may already be taken, so a
+// new attempt must not be created under it.
+func TestCreateAttemptLookupError(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("relies on directory permissions being enforced")
+	}
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	workRoot := filepath.Join(baseDir, ".dag-run-work")
+	store := NewStore(baseDir)
+	repository := persis.NewDAGRunRepository(store, NewWorkDirStore(workRoot, baseDir), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	dag := &ir.DAG{Name: "guarded"}
+	ts := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+
+	_, err := repository.CreateAttempt(ctx, dag, ts, "first", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	years, err := filepath.Glob(filepath.Join(baseDir, "*", "dag-runs", "2026"))
+	require.NoError(t, err)
+	require.Len(t, years, 1)
+	yearDir := years[0]
+	require.NoError(t, os.Chmod(yearDir, 0))
+	t.Cleanup(func() { _ = os.Chmod(yearDir, 0750) })
+
+	// A later year is writable, so only the failed lookup can stop this.
+	_, err = repository.CreateAttempt(ctx, dag, ts.AddDate(1, 0, 0), "first", persis.DAGRunCreateAttemptOptions{})
+	require.ErrorContains(t, err, "failed to check for an existing dag-run")
+}
+
+// A unique attempt ID is refused once an attempt of the run holds it with a
+// status, while an attempt that never wrote one leaves the ID free.
+func TestCreateAttemptUniqueAttemptID(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := persis.NewDAGRunRepository(NewStore(baseDir), NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir), persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "unique"}
+	ts := time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC)
+	create := func(at time.Time, retry bool) (dagrun.Attempt, error) {
+		return repository.CreateAttempt(ctx, dag, at, "run-1", persis.DAGRunCreateAttemptOptions{
+			Retry: retry, AttemptID: "a1b2c3", UniqueAttemptID: true,
+		})
+	}
+
+	_, err := create(ts, false)
+	require.NoError(t, err)
+	attempt, err := create(ts.Add(time.Second), true)
+	require.NoError(t, err, "an attempt without a status does not hold its ID")
+
+	require.NoError(t, attempt.Open(ctx))
+	runStatus := ir.InitialStatus(dag)
+	runStatus.DAGRunID = "run-1"
+	runStatus.AttemptID = attempt.ID()
+	require.NoError(t, attempt.Write(ctx, runStatus))
+	require.NoError(t, attempt.Close(ctx))
+
+	_, err = create(ts.Add(2*time.Second), true)
+	require.ErrorIs(t, err, dagrun.ErrAttemptIDExists)
+}
+
+func mustParseLabelFilters(t *testing.T, terms ...string) []ir.LabelFilter {
+	t.Helper()
+	filters, err := ir.ParseLabelFilters(terms)
+	require.NoError(t, err)
+	return filters
 }

@@ -10,8 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	nethttp "net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,16 +28,30 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
-var _ executor.Executor = (*http)(nil)
+const executorType = "http"
+
+// maxRedirects is the number of redirects a request follows.
+const maxRedirects = 10
+
+var (
+	_ executor.Executor          = (*http)(nil)
+	_ executor.ExitCoder         = (*http)(nil)
+	_ executor.SecretMaskerAware = (*http)(nil)
+)
 
 type http struct {
 	stdout    io.Writer
 	stderr    io.Writer
+	client    *resty.Client
 	req       *resty.Request
 	reqCancel context.CancelFunc
 	url       string
 	method    string
 	cfg       *httpConfig
+	exitCode  int
+	// maskSecrets masks a token in the step's logs from the moment the
+	// step takes it; nil outside a step.
+	maskSecrets func(...string)
 }
 
 type httpConfig struct {
@@ -51,11 +69,20 @@ type httpConfig struct {
 	Output        string            `json:"output" mapstructure:"output"`
 	JSON          bool              `json:"json" mapstructure:"json"`
 	SkipTLSVerify bool              `json:"skip_tls_verify" mapstructure:"skip_tls_verify"`
+	// StatusExitCodes maps a non-2xx status code or class (e.g. "404", "5xx")
+	// to the step exit code. An exact code wins over a class. A status mapped
+	// to 0 is a success; an unmapped one exits 1.
+	StatusExitCodes map[string]int `json:"status_exit_codes,omitzero" mapstructure:"status_exit_codes"`
+	// Connection names the connection whose token the request carries in
+	// place of an Authorization header.
+	Connection string `json:"connection" mapstructure:"connection"`
 }
 
+// httpJSONResult is the stdout of format: json. A silent success leaves
+// StatusCode and Headers unset, so the output holds only the body.
 type httpJSONResult struct {
-	StatusCode int                 `json:"status_code"`
-	Headers    map[string][]string `json:"headers"`
+	StatusCode int                 `json:"status_code,omitzero"`
+	Headers    map[string][]string `json:"headers,omitzero"`
 	Body       any                 `json:"body,omitempty"`
 	Output     string              `json:"output,omitempty"`
 }
@@ -66,12 +93,25 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if err := decodeHTTPConfigFromString(ctx, step.Script, &reqCfg); err != nil {
 			return nil, err
 		}
+		// A run declares only the connections that with names.
+		if reqCfg.Connection != "" {
+			return nil, errors.New("http executor: connection must be set in with")
+		}
 	} else if step.ExecutorConfig.Config != nil {
 		if err := decodeHTTPConfig(
 			step.ExecutorConfig.Config, &reqCfg,
 		); err != nil {
 			return nil, err
 		}
+	}
+	if err := validateStatusExitCodes(reqCfg.StatusExitCodes); err != nil {
+		return nil, err
+	}
+	if err := reqCfg.checkConnection(); err != nil {
+		return nil, err
+	}
+	if err := checkConnectionTarget(step); err != nil {
+		return nil, err
 	}
 
 	// Extract method and url from Commands field.
@@ -129,35 +169,45 @@ func newHTTP(ctx context.Context, step ir.Step) (executor.Executor, error) {
 			InsecureSkipVerify: true, // nolint:gosec
 		})
 	}
-	req := client.R().SetContext(ctx)
-	if len(reqCfg.Headers) > 0 {
-		req = req.SetHeaders(reqCfg.Headers)
-	}
-	if len(reqCfg.Query) > 0 {
-		req = req.SetQueryParams(reqCfg.Query)
-	}
-	if len(reqCfg.Form) > 0 {
-		req = req.SetMultipartFormData(reqCfg.Form)
-	}
-	if len(reqCfg.Files) > 0 {
-		req = req.SetFiles(reqCfg.Files)
-	}
-	if len(reqCfg.Form) == 0 && len(reqCfg.Files) == 0 {
-		req = req.SetBody([]byte(reqCfg.Body))
-	}
-	if reqCfg.Output != "" {
-		req = req.SetDoNotParseResponse(true)
-	}
 
 	return &http{
 		stdout:    os.Stdout,
 		stderr:    os.Stderr,
-		req:       req,
+		client:    client,
+		req:       newRequest(ctx, client, &reqCfg),
 		reqCancel: cancel,
 		method:    method,
 		url:       url,
 		cfg:       &reqCfg,
+		// A failure exits 1 unless status_exit_codes maps the response status.
+		exitCode: 1,
 	}, nil
+}
+
+// newRequest builds the request that cfg describes on client. Multipart
+// fields are read as the request is sent, so a request sent again is built
+// anew.
+func newRequest(ctx context.Context, client *resty.Client, cfg *httpConfig) *resty.Request {
+	req := client.R().SetContext(ctx)
+	if len(cfg.Headers) > 0 {
+		req = req.SetHeaders(cfg.Headers)
+	}
+	if len(cfg.Query) > 0 {
+		req = req.SetQueryParams(cfg.Query)
+	}
+	if len(cfg.Form) > 0 {
+		req = req.SetMultipartFormData(cfg.Form)
+	}
+	if len(cfg.Files) > 0 {
+		req = req.SetFiles(cfg.Files)
+	}
+	if len(cfg.Form) == 0 && len(cfg.Files) == 0 {
+		req = req.SetBody([]byte(cfg.Body))
+	}
+	if cfg.Output != "" {
+		req = req.SetDoNotParseResponse(true)
+	}
+	return req
 }
 
 func (e *http) SetStdout(out io.Writer) {
@@ -166,6 +216,10 @@ func (e *http) SetStdout(out io.Writer) {
 
 func (e *http) SetStderr(out io.Writer) {
 	e.stderr = out
+}
+
+func (e *http) SetSecretMasker(mask func(...string)) {
+	e.maskSecrets = mask
 }
 
 func (e *http) Kill(_ os.Signal) error {
@@ -185,19 +239,26 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 		body = rsp.Body()
 	}
 
-	if !rsp.IsSuccess() || !e.cfg.Silent {
+	if !e.succeeded(rsp) || !e.cfg.Silent {
 		httpJSONResultData.Headers = rsp.Header()
 		httpJSONResultData.StatusCode = rsp.StatusCode()
 	}
 
-	if e.cfg.Output != "" && rsp.IsSuccess() {
+	if e.cfg.Output != "" && e.succeeded(rsp) {
 		httpJSONResultData.Output = e.cfg.Output
+	} else if noContentStatus(rsp.StatusCode()) && len(body) == 0 {
+		// 204 and 205 have no message body, so there is no JSON value to parse.
 	} else {
 		if err = json.Unmarshal(body, &httpJSONResultData.Body); err != nil {
-			if e.cfg.Output == "" || rsp.IsSuccess() {
+			// Only a successful response must carry JSON; a failed one keeps
+			// its body as text so the step reports the status failure.
+			if e.succeeded(rsp) {
 				return err
 			}
 			httpJSONResultData.Body = string(body)
+		} else if httpJSONResultData.Body == nil {
+			// Keep a JSON null body as "body": null; omitempty drops a nil any.
+			httpJSONResultData.Body = json.RawMessage("null")
 		}
 	}
 
@@ -213,7 +274,7 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 }
 
 func (e *http) writeTextPrefix(rsp *resty.Response) error {
-	if !rsp.IsSuccess() || !e.cfg.Silent {
+	if !e.succeeded(rsp) || !e.cfg.Silent {
 		if _, err := e.stdout.Write([]byte(rsp.Status() + "\n")); err != nil {
 			return err
 		}
@@ -290,12 +351,17 @@ func (e *http) isJSONFormat() bool {
 	return e.cfg.Format == "json" || e.cfg.JSON
 }
 
+// noContentStatus reports 204 and 205, which must not include a message body.
+func noContentStatus(status int) bool {
+	return status == nethttp.StatusNoContent || status == nethttp.StatusResetContent
+}
+
 func (e *http) hasFileOutput() bool {
 	return e.cfg.Output != ""
 }
 
-func (e *http) Run(_ context.Context) error {
-	rsp, err := e.req.Execute(strings.ToUpper(e.method), e.url)
+func (e *http) Run(ctx context.Context) error {
+	rsp, err := e.send(ctx)
 	if err != nil {
 		return err
 	}
@@ -306,8 +372,8 @@ func (e *http) Run(_ context.Context) error {
 		if err = e.writeFileOutputResult(rsp); err != nil {
 			return err
 		}
-		if !rsp.IsSuccess() {
-			return fmt.Errorf("%w: %d", errHTTPStatusCode, resCode)
+		if !e.succeeded(rsp) {
+			return e.statusError(resCode)
 		}
 		return nil
 	}
@@ -322,10 +388,96 @@ func (e *http) Run(_ context.Context) error {
 		}
 	}
 
-	if !rsp.IsSuccess() {
-		return fmt.Errorf("%w: %d", errHTTPStatusCode, resCode)
+	if !e.succeeded(rsp) {
+		return e.statusError(resCode)
 	}
 	return nil
+}
+
+// send sends the request. Through a connection, a request whose token the
+// server refused with HTTP 401 is sent once more with the token the source
+// returns (Spec 107 §Rejected Tokens).
+func (e *http) send(ctx context.Context) (*resty.Response, error) {
+	method := strings.ToUpper(e.method)
+	if e.cfg.Connection == "" {
+		return e.req.Execute(method, e.url)
+	}
+	auth, err := newConnectionAuth(ctx, e.cfg.Connection, e.url, e.client.GetClient().Transport, e.maskSecrets)
+	if err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	e.client.SetTransport(auth)
+	e.client.SetRedirectPolicy(resty.FlexibleRedirectPolicy(maxRedirects), resty.RedirectPolicyFunc(auth.checkRedirect))
+	rsp, err := e.req.Execute(method, e.url)
+	// A 401 after a redirect answers a request the server may have taken
+	// already, such as a POST that a 303 turned into a GET, so only a 401
+	// to the first request is resent.
+	if err != nil || rsp.StatusCode() != nethttp.StatusUnauthorized || auth.redirected() {
+		return rsp, originOnly(err)
+	}
+	if body := rsp.RawBody(); body != nil {
+		_ = body.Close()
+	}
+	if err := auth.renew(ctx); err != nil {
+		return nil, fmt.Errorf("http.request: %w", err)
+	}
+	rsp, err = newRequest(e.req.Context(), e.client, e.cfg).Execute(method, e.url)
+	return rsp, originOnly(err)
+}
+
+// absoluteURL matches an absolute URL in an error's text.
+var absoluteURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
+
+// originOnly cuts each URL that err names to its scheme and host, since a
+// redirect's target, such as a pre-signed link, can grant access by
+// itself. A Location that does not parse is left out, as it may be
+// relative.
+func originOnly(err error) error {
+	uerr, ok := errors.AsType[*neturl.Error](err)
+	if !ok {
+		return err
+	}
+	uerr.URL = origin(uerr.URL)
+	msg := uerr.Err.Error()
+	if strings.Contains(msg, "failed to parse Location header") {
+		msg = "failed to parse the redirect's Location header"
+	}
+	uerr.Err = &redactedError{msg: absoluteURL.ReplaceAllStringFunc(msg, origin), err: uerr.Err}
+	return err
+}
+
+// redactedError is err with its text replaced by msg.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// succeeded reports whether rsp has a 2xx status or one that status_exit_codes
+// maps to 0.
+func (e *http) succeeded(rsp *resty.Response) bool {
+	if rsp.IsSuccess() {
+		return true
+	}
+	code, ok := resolveStatusExitCode(e.cfg.StatusExitCodes, rsp.StatusCode())
+	return ok && code == 0
+}
+
+// statusError returns the error for a failed response and records the exit
+// code status_exit_codes maps its status to.
+func (e *http) statusError(status int) error {
+	if code, ok := resolveStatusExitCode(e.cfg.StatusExitCodes, status); ok {
+		e.exitCode = code
+	}
+	return fmt.Errorf("%w: %d", errHTTPStatusCode, status)
+}
+
+// ExitCode implements executor.ExitCoder. It reports the exit code of a failed
+// run: the status_exit_codes mapping of the response status, or 1.
+func (e *http) ExitCode() int {
+	return e.exitCode
 }
 
 func (e *http) writeFileOutputResult(rsp *resty.Response) error {
@@ -335,7 +487,7 @@ func (e *http) writeFileOutputResult(rsp *resty.Response) error {
 	}
 	defer func() { _ = body.Close() }()
 
-	if rsp.IsSuccess() {
+	if e.succeeded(rsp) {
 		if err := e.writeFileResult(rsp, body); err != nil {
 			return err
 		}
@@ -388,6 +540,55 @@ func decodeHTTPConfig(dat map[string]any, cfg *httpConfig) error {
 	return md.Decode(dat)
 }
 
+// validateStatusExitCodes checks a status_exit_codes map. Keys must be a numeric
+// status code (300-599) or a status class (3xx-5xx); values must be 0-255.
+func validateStatusExitCodes(m map[string]int) error {
+	for key, code := range m {
+		if !validStatusKey(key) {
+			return fmt.Errorf("http status_exit_codes: invalid key %q (use a code 300-599 or a class 3xx-5xx)", key)
+		}
+		if code < 0 || code > 255 {
+			return fmt.Errorf("http status_exit_codes: value for %q must be 0-255, got %d", key, code)
+		}
+	}
+	return nil
+}
+
+// validStatusKey reports whether key is a single status code (300-599) or a
+// class (3xx-5xx).
+func validStatusKey(key string) bool {
+	if len(key) != 3 {
+		return false
+	}
+	if key[1] == 'x' && key[2] == 'x' {
+		return key[0] >= '3' && key[0] <= '5'
+	}
+	for _, c := range key {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	n := int(key[0]-'0')*100 + int(key[1]-'0')*10 + int(key[2]-'0')
+	return n >= 300 && n <= 599
+}
+
+// resolveStatusExitCode returns the configured exit code for status, preferring
+// an exact code over a class (4xx, 5xx, ...). The second result reports whether
+// a mapping was found.
+func resolveStatusExitCode(m map[string]int, status int) (int, bool) {
+	if m == nil {
+		return 0, false
+	}
+	if code, ok := m[strconv.Itoa(status)]; ok {
+		return code, true
+	}
+	class := strconv.Itoa(status/100) + "xx"
+	if code, ok := m[class]; ok {
+		return code, true
+	}
+	return 0, false
+}
+
 func decodeHTTPConfigFromString(_ context.Context, source string, target *httpConfig) error {
 	if len(source) > 0 {
 		if err := json.Unmarshal([]byte(source), target); err != nil {
@@ -407,5 +608,11 @@ func splitMethodURL(cmdWithArgs string) (string, string) {
 }
 
 func init() {
-	executor.RegisterExecutor("http", newHTTP, nil, registry.ExecutorCapabilities{Command: true, Script: true})
+	executor.RegisterExecutor(executorType, newHTTP, validateStep, registry.ExecutorCapabilities{
+		Command:           true,
+		Script:            true,
+		PathInputs:        []string{"output", "files"},
+		Connection:        func(_ *ir.DAG, step ir.Step) string { return stepConnection(step) },
+		AcceptsConnection: acceptsProvider,
+	})
 }

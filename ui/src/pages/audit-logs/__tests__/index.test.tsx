@@ -14,6 +14,7 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { AuthProvider } from '@/contexts/AuthContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import AuditLogsPage, { getQuickFilterValue } from '..';
+import { AuditEntryDetailsDrawer } from '../AuditEntryDetailsDrawer';
 
 const auditEntry = {
   id: 'audit-001',
@@ -62,6 +63,13 @@ function makeConfig(): Config {
     gitSyncEnabled: false,
     updateAvailable: false,
     latestVersion: '',
+    upgradeCommand: '',
+    installMethod: 'binary',
+    restartRequired: false,
+    restartCommand: '',
+    restartStopsRuns: false,
+    restartCanKeepRuns: false,
+    webUpgradeAvailable: false,
     permissions: {
       writeDags: true,
       runDags: true,
@@ -193,6 +201,28 @@ describe('AuditLogsPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('names the project of an action in a project', async () => {
+    stubAuditResponse({
+      ...auditEntry,
+      workspace: 'platform-team',
+      projectId: 'f3a1c2d4-0000-4000-8000-000000000001',
+      project: 'payments',
+    } as typeof auditEntry);
+    renderPage();
+
+    const row = (await screen.findByText('notification_route_set_update'))
+      .closest('tr') as HTMLElement;
+    expect(within(row).getByText('payments')).toBeInTheDocument();
+    expect(within(row).queryByText('platform-team')).not.toBeInTheDocument();
+
+    fireEvent.click(row);
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Audit entry',
+    });
+    const label = within(dialog).getByText('Project');
+    expect(label.nextElementSibling).toHaveTextContent('payments');
+  });
+
   it('shows and copies the complete raw audit entry', async () => {
     renderPage();
 
@@ -213,6 +243,32 @@ describe('AuditLogsPage', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
       JSON.stringify(auditEntry, null, 2)
     );
+  });
+
+  // The Copied label belongs to the entry that was copied, so it clears when
+  // the drawer shows another entry.
+  it('clears the copied label when the drawer shows another entry', async () => {
+    const config = makeConfig();
+    const renderDrawer = (entry: typeof auditEntry) => (
+      <ConfigContext.Provider value={config}>
+        <AuditEntryDetailsDrawer
+          entry={entry}
+          open
+          onOpenChange={() => undefined}
+        />
+      </ConfigContext.Provider>
+    );
+    const { rerender } = render(renderDrawer(auditEntry));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy JSON' }));
+    expect(
+      await screen.findByRole('button', { name: 'Copied' })
+    ).toBeInTheDocument();
+
+    rerender(renderDrawer({ ...auditEntry, id: 'audit-002' }));
+    expect(
+      await screen.findByRole('button', { name: 'Copy JSON' })
+    ).toBeInTheDocument();
   });
 
   it('opens the focused audit row with the keyboard', async () => {

@@ -4,10 +4,12 @@
 package value
 
 import (
+	"context"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // referenceKind classifies a placeholder found in a value string.
@@ -39,22 +41,34 @@ type StepOutputReference struct {
 	Path       []string
 }
 
-// scanReferences classifies strict references and eval refs.
-func scanReferences(raw string) []reference {
+// StepTextReference is a reference that inserts text a step produced, as opposed
+// to metadata such as its exit code or the path of its log.
+type StepTextReference struct {
+	// Expression is the reference as written.
+	Expression string
+	// StepName is the step the reference reads.
+	StepName string
+	// Field is the top-level output field read. It is empty for the whole output.
+	Field string
+}
+
+// scanReferences classifies strict references and eval refs. When escapes is
+// set, a reference whose dollar carries a backslash escape is skipped.
+func scanReferences(raw string, escapes bool) []reference {
 	if raw == "" {
 		return nil
 	}
 
 	refs := make([]reference, 0)
 	for _, loc := range bindingRefPattern.FindAllStringSubmatchIndex(raw, -1) {
-		if isEscapedDollar(raw, loc[0]) {
+		if escapes && isEscapedDollar(raw, loc[0]) {
 			continue
 		}
 		expr := strings.TrimSpace(raw[loc[2]:loc[3]])
 		refs = append(refs, classifyBracedReference(raw[loc[0]:loc[1]], expr, loc[0], loc[1]))
 	}
 	for _, loc := range referencePattern.FindAllStringSubmatchIndex(raw, -1) {
-		if isEscapedDollar(raw, loc[0]) {
+		if escapes && isEscapedDollar(raw, loc[0]) {
 			continue
 		}
 		if loc[0]+1 < len(raw) && raw[loc[0]+1] == '{' {
@@ -83,7 +97,13 @@ func scanReferences(raw string) []reference {
 
 // HasValueReference reports whether raw contains a supported value-reference form.
 func HasValueReference(raw string) bool {
-	for _, ref := range scanReferences(raw) {
+	return Field{}.HasValueReference(raw)
+}
+
+// HasValueReference reports whether raw, read as a value of the field,
+// contains a supported value-reference form.
+func (f Field) HasValueReference(raw string) bool {
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
 		if ref.Kind == referenceStrict || ref.Kind == referenceEval {
 			return true
 		}
@@ -91,9 +111,159 @@ func HasValueReference(raw string) bool {
 	return false
 }
 
+// HasAnyReference reports whether raw contains an unescaped ${...}, $NAME, or
+// $N reference anywhere in the text, in any form value resolution may expand.
+func HasAnyReference(raw string) bool {
+	for _, loc := range reVarSubstitution.FindAllStringIndex(raw, -1) {
+		if !isEscapedDollar(raw, loc[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// EnvReferenceNames returns the environment names that raw refers to with
+// ${NAME}, $NAME, ${NAME:-word}, ${#NAME} or ${env.NAME}, including those in
+// the word, in order and without duplicates. An escaped dollar is not a
+// reference. A quoted reference counts, because the text can reach a shell
+// that expands it.
+func EnvReferenceNames(raw string) []string {
+	var names []string
+	seen := make(map[string]struct{})
+	add := func(name string) {
+		if name == "" {
+			return
+		}
+		if _, ok := seen[name]; ok {
+			return
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
+		if isEscapedDollar(raw, loc[0]) {
+			continue
+		}
+		switch {
+		case loc[2] >= 0:
+			addBracedEnvNames(raw[loc[2]:loc[3]], add)
+		case loc[4] >= 0:
+			add(raw[loc[4]:loc[5]])
+		}
+	}
+	return names
+}
+
+// ParamReferenceNames returns the param names that raw refers to with
+// ${params.NAME} or a path below it, such as ${params.NAME.key}, in order and
+// without duplicates. An escaped dollar and the unbraced $params.NAME are not
+// references.
+func ParamReferenceNames(raw string) []string {
+	var names []string
+	for _, ref := range scanReferences(raw, true) {
+		if !ref.Braced || (ref.Kind != referenceStrict && ref.Kind != referenceEval) {
+			continue
+		}
+		if ref.Namespace != "params" || len(ref.Segments) < 2 {
+			continue
+		}
+		name := leadingEnvName(ref.Segments[1])
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// InsertedEnvNames returns the environment names whose value Dagu may write
+// into the text of raw, in order and without duplicates: the names of
+// EnvReferenceNames, and a variable read by a path, such as ${NAME.key}. When
+// shellReadsNames is set, a plain $NAME, with no braces and no path, is not
+// one: Dagu leaves it to the POSIX shell that runs the text, which reads the
+// value from its environment.
+func InsertedEnvNames(raw string, shellReadsNames bool) []string {
+	if shellReadsNames {
+		raw = withoutPlainShellVariables(raw)
+	}
+	names := EnvReferenceNames(raw)
+	for _, ref := range scanReferences(raw, true) {
+		if ref.Kind != referenceEval {
+			continue
+		}
+		if name, _, ok := referenceParts(ref.Raw); ok && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// withoutPlainShellVariables returns raw without each $NAME that has no braces
+// and no path.
+func withoutPlainShellVariables(raw string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range reVarSubstitution.FindAllStringSubmatchIndex(raw, -1) {
+		if loc[4] < 0 {
+			continue
+		}
+		end := loc[1]
+		if end+1 < len(raw) && raw[end] == '.' && !unicode.IsSpace(rune(raw[end+1])) {
+			continue
+		}
+		b.WriteString(raw[last:loc[0]])
+		last = end
+	}
+	b.WriteString(raw[last:])
+	return b.String()
+}
+
+// addBracedEnvNames adds the names that the expression of a braced reference
+// refers to: its leading name, and the names in its word, such as B in
+// ${A:-$B}. The expression stops at the first closing brace, so a nested
+// braced reference in it, such as ${B in ${A:-${B}}, has no closing brace.
+func addBracedEnvNames(expr string, add func(string)) {
+	expr = strings.TrimSpace(expr)
+	// ${#NAME} is the length of NAME, so it refers to NAME.
+	expr = strings.TrimPrefix(expr, "#")
+	if after, ok := strings.CutPrefix(expr, "env."); ok {
+		expr = after
+	}
+	name := leadingEnvName(expr)
+	// A dotted expression other than env.NAME names another scope.
+	if name != "" && (len(name) == len(expr) || expr[len(name)] != '.') {
+		add(name)
+	}
+	word := expr[len(name):]
+	nested := len(word)
+	for i := 0; i+1 < len(word); i++ {
+		if word[i] == '$' && word[i+1] == '{' && !isEscapedDollar(word, i) {
+			nested = i
+			break
+		}
+	}
+	for _, n := range EnvReferenceNames(word[:nested]) {
+		add(n)
+	}
+	if nested < len(word) {
+		addBracedEnvNames(word[nested+2:], add)
+	}
+}
+
+// leadingEnvName returns the longest prefix of expr that is an environment
+// name.
+func leadingEnvName(expr string) string {
+	for i, r := range expr {
+		if r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return expr[:i]
+	}
+	return expr
+}
+
 // HasReferenceToNamespace reports whether raw references one of the named scopes.
 func HasReferenceToNamespace(raw string, namespaces ...string) bool {
-	for _, ref := range scanReferences(raw) {
+	for _, ref := range scanReferences(raw, true) {
 		if ref.Kind != referenceStrict && ref.Kind != referenceEval {
 			continue
 		}
@@ -102,6 +272,30 @@ func HasReferenceToNamespace(raw string, namespaces ...string) bool {
 		}
 	}
 	return false
+}
+
+// HasReferenceToPath reports whether raw references one of the named values,
+// such as context.run.scheduled_at, by its path or a legacy alias.
+func HasReferenceToPath(raw string, paths ...string) bool {
+	for _, ref := range scanReferences(raw, true) {
+		if ref.Kind != referenceStrict && ref.Kind != referenceEval {
+			continue
+		}
+		path := strings.TrimRightFunc(ref.Expr, isPathTerminator)
+		if canonical, ok := legacyBuiltinContextAliases[path]; ok {
+			path = canonical
+		}
+		if slices.Contains(paths, path) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPathTerminator reports whether r ends an unbraced reference's path,
+// such as a quote or a comma that follows it.
+func isPathTerminator(r rune) bool {
+	return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
 }
 
 // plainReferenceName matches an unqualified environment name.
@@ -134,7 +328,7 @@ func IsExactRef(token string) bool {
 }
 
 func parseExactRef(token string) (reference, bool) {
-	refs := scanReferences(token)
+	refs := scanReferences(token, true)
 	if len(refs) != 1 {
 		return reference{}, false
 	}
@@ -147,7 +341,7 @@ func parseExactRef(token string) (reference, bool) {
 	}
 
 	switch ref.Namespace {
-	case "consts", "env", "steps", "foreach", "inputs", "outputs", "context":
+	case "consts", "env", "steps", "foreach", "inputs", "outputs", "context", "dates", "node":
 		return ref, true
 	case "params":
 		// The aggregate ${params} form is JSON data, not a named value reference.
@@ -213,7 +407,13 @@ func IsStepOutputReferenceToken(token string) bool {
 
 // HasStepRuntimeOutputReference reports whether raw reads an attempt result from stepID.
 func HasStepRuntimeOutputReference(raw, stepID string) bool {
-	for _, ref := range scanReferences(raw) {
+	return Field{}.HasStepRuntimeOutputReference(raw, stepID)
+}
+
+// HasStepRuntimeOutputReference reports whether raw, read as a value of the
+// field, reads an attempt result from stepID.
+func (f Field) HasStepRuntimeOutputReference(raw, stepID string) bool {
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
 		if ref.Kind != referenceEval {
 			continue
 		}
@@ -224,6 +424,107 @@ func HasStepRuntimeOutputReference(raw, stepID string) bool {
 		return true
 	}
 	return false
+}
+
+// StepDependencyReference identifies a reference that may require an upstream
+// producer. An empty RuntimePath denotes a canonical declared-output reference;
+// a nonempty path denotes a legacy attempt-output or JSON environment reference.
+type StepDependencyReference struct {
+	StepName    string
+	RuntimePath string
+}
+
+// StepDependencyReferences collects canonical and legacy dependency references
+// in one scan, respecting the field's dollar-escape policy.
+func (f Field) StepDependencyReferences(raw string) []StepDependencyReference {
+	var out []StepDependencyReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if ref.StepOutput != nil {
+			out = append(out, StepDependencyReference{StepName: ref.StepOutput.StepName})
+			continue
+		}
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if ok && isStepRuntimeOutputPath(path) {
+			out = append(out, StepDependencyReference{StepName: name, RuntimePath: path})
+		}
+	}
+	return out
+}
+
+// ResolvesLegacyStepReference checks a collected legacy reference with the
+// field's normal lookup, including its JSON environment fallback. It does not
+// evaluate command substitutions or the rest of the prompt.
+func (r Resolver) ResolvesLegacyStepReference(ctx context.Context, field Field, ref StepDependencyReference) bool {
+	ctx = r.withRuntimeEnv(ctx)
+	lookup := newResolver(ctx, buildOptions(r.optionsFor(policyForField(field))))
+	_, ok := lookup.resolveReference(ctx, ref.StepName, ref.RuntimePath)
+	return ok
+}
+
+// StepTextReferences returns the references in raw, read as a value of the
+// field, that insert text a step produced.
+func (f Field) StepTextReferences(raw string) []StepTextReference {
+	var out []StepTextReference
+	for _, ref := range scanReferences(raw, f.escapesDollar()) {
+		if ref.StepOutput != nil {
+			out = append(out, StepTextReference{
+				Expression: ref.Raw,
+				StepName:   ref.StepOutput.StepName,
+				Field:      ref.StepOutput.Path[0],
+			})
+			continue
+		}
+		if ref.Kind != referenceEval {
+			continue
+		}
+		name, path, ok := referenceParts(ref.Raw)
+		if !ok {
+			continue
+		}
+		if field, ok := stepTextPathField(path); ok {
+			out = append(out, StepTextReference{Expression: ref.Raw, StepName: name, Field: field})
+		}
+	}
+	return out
+}
+
+// stepTextPathField reports whether a step reference path reads produced text,
+// and returns its top-level field, if it names one.
+func stepTextPathField(path string) (string, bool) {
+	for _, prefix := range []string{".outputs", ".output"} {
+		rest, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			continue
+		}
+		switch {
+		case rest == "" || rest[0] == ':' || rest[0] == '[':
+			return "", true
+		case rest[0] == '.':
+			field, _, _ := strings.Cut(rest[1:], ".")
+			field, _, _ = strings.Cut(field, "[")
+			return field, true
+		}
+	}
+	return "", false
+}
+
+// unqualifiedItemFieldReferences returns each unescaped ${alias.field} token in
+// raw: a foreach item field written without the foreach namespace. Only fields
+// that ${foreach.alias.field} accepts unquoted are reported.
+func unqualifiedItemFieldReferences(raw, alias string, escapes bool) []string {
+	var tokens []string
+	for _, ref := range scanReferences(raw, escapes) {
+		if ref.Kind != referenceEval || !ref.Braced || ref.Raw != "${"+ref.Expr+"}" {
+			continue
+		}
+		if len(ref.Segments) == 2 && ref.Segments[0] == alias && validItemFieldSegment(ref.Segments[1]) {
+			tokens = append(tokens, ref.Raw)
+		}
+	}
+	return tokens
 }
 
 func isStepRuntimeOutputPath(path string) bool {
@@ -271,6 +572,24 @@ func validOutputPathSegment(segment string) bool {
 			continue
 		}
 		return false
+	}
+	return true
+}
+
+// validItemFieldSegment reports whether segment names a foreach item field
+// without quoting: a letter or underscore followed by letters, marks, digits,
+// or underscores, in any script.
+func validItemFieldSegment(segment string) bool {
+	if segment == "" {
+		return false
+	}
+	for i, r := range segment {
+		switch {
+		case unicode.IsLetter(r) || r == '_':
+		case i > 0 && (unicode.IsMark(r) || unicode.IsDigit(r)):
+		default:
+			return false
+		}
 	}
 	return true
 }

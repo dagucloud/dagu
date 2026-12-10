@@ -59,6 +59,7 @@ func (r *stepLogArchiveResponse) writeTo(w http.ResponseWriter) error {
 
 func (r *stepLogArchiveResponse) writeArchive(w io.Writer) error {
 	archive := zip.NewWriter(w)
+	siblings := runStepNames(r.status)
 	for i, node := range r.status.NodesInRunOrder() {
 		if node == nil {
 			continue
@@ -93,7 +94,7 @@ func (r *stepLogArchiveResponse) writeArchive(w io.Writer) error {
 			}
 		}
 		if node.Step.ExecutorConfig.Type == ir.ExecutorTypeForeach {
-			if err := r.writeForeachDir(archive, directory, foreachStepDir(node)); err != nil {
+			if err := r.writeForeachDir(archive, directory, foreachStepDir(foreachStep{Node: node, siblings: siblings})); err != nil {
 				return err
 			}
 		}
@@ -203,6 +204,18 @@ func isStepLogDownload(r *http.Request, apiBasePath string) bool {
 		(len(parts) == 7 && parts[2] == "sub-dag-runs" && strings.Join(parts[4:], "/") == "steps/log/download")
 }
 
+// streamsResponse matches requests whose response streams with no total
+// time limit: downloads and node event streams.
+func streamsResponse(r *http.Request, apiBasePath string) bool {
+	return isDownload(r, apiBasePath) || isNodeEventStream(r, apiBasePath)
+}
+
+// isDownload matches the downloads whose size has no small bound: log
+// downloads and skill ZIP downloads.
+func isDownload(r *http.Request, apiBasePath string) bool {
+	return isLogDownload(r, apiBasePath) || isSkillDownload(r, apiBasePath)
+}
+
 // isLogDownload matches scheduler, step, and all-step log downloads.
 func isLogDownload(r *http.Request, apiBasePath string) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -215,9 +228,9 @@ func isLogDownload(r *http.Request, apiBasePath string) bool {
 func logDownloadDeadline(apiBasePath string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isLogDownload(r, apiBasePath) {
+			if streamsResponse(r, apiBasePath) {
 				if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-					logger.Error(r.Context(), "Failed to clear log download deadline", tag.Error(err))
+					logger.Error(r.Context(), "Failed to clear streamed response deadline", tag.Error(err))
 				}
 			}
 			next.ServeHTTP(w, r)

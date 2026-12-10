@@ -14,6 +14,8 @@ import (
 )
 
 func TestHealthServer(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StartStop", func(t *testing.T) {
 		hs := newHealthServerWithAddr("127.0.0.1:0")
 		ctx := context.Background()

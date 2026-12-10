@@ -1,0 +1,239 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What pages of the window may reach: their own origin, and other pages
+//! only in the default browser, after a native confirmation that names
+//! them (RFC 033 §Desktop window).
+
+use std::ffi::OsStr;
+use std::io;
+use std::thread;
+
+use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult};
+use tauri::{AppHandle, Url};
+
+use super::{TITLE, is_window_url};
+
+/// The Content-Security-Policy of every page: fetches, images, fonts,
+/// frames, and workers stay on the window's origin, and only Tauri's IPC,
+/// which stays in the process, is added. The UI needs inline scripts and
+/// styles and eval, which reach no other origin.
+#[cfg(not(windows))]
+pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+    connect-src 'self' ipc:; \
+    script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; \
+    object-src 'none'; base-uri 'self'; form-action 'self'";
+#[cfg(windows)]
+pub(super) const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; \
+    connect-src 'self' https://ipc.localhost; \
+    script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; \
+    object-src 'none'; base-uri 'self'; form-action 'self'";
+
+const OPEN: &str = "Open";
+const CANCEL: &str = "Cancel";
+
+/// Where a page may go.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Destination {
+    /// A page of the window's origin.
+    Window,
+    /// A page that only the default browser opens.
+    Browser,
+    /// Nowhere, such as a file or a script URL.
+    Nowhere,
+}
+
+/// Returns where a page may go to open url.
+pub(super) fn destination(url: &Url) -> Destination {
+    if is_window_url(url) {
+        Destination::Window
+    } else if matches!(url.scheme(), "http" | "https" | "mailto") {
+        Destination::Browser
+    } else {
+        Destination::Nowhere
+    }
+}
+
+/// Reports whether path is one of routes under the API at api_path. A `*`
+/// in a route stands for one path segment, and a trailing slash of path
+/// does not count.
+pub(super) fn is_api_route(path: &str, api_path: &str, routes: &[&str]) -> bool {
+    let Some(route) = path.strip_prefix(api_path.trim_end_matches('/')) else {
+        return false;
+    };
+    let route = route.strip_suffix('/').unwrap_or(route);
+    routes.iter().any(|pattern| {
+        let mut segments = route.split('/');
+        let matched = pattern.split('/').all(|expected| {
+            segments.next().is_some_and(|segment| {
+                segment == expected || (expected == "*" && !segment.is_empty())
+            })
+        });
+        matched && segments.next().is_none()
+    })
+}
+
+/// Asks whether to open url in the default browser, naming it, and opens it
+/// when the user agrees.
+pub(super) fn offer_browser(app: &AppHandle, url: &Url) {
+    let url = url.to_string();
+    let message = format!("Open this page in your browser?\n\n{url}");
+    let buttons = MessageButtons::OkCancelCustom(OPEN.to_owned(), CANCEL.to_owned());
+    ask(app, message, buttons, move |result| {
+        if chose(&result, OPEN)
+            && let Err(err) = open(&url)
+        {
+            eprintln!("Dagu Desktop: cannot open the browser: {err}");
+        }
+    });
+}
+
+/// Shows a native dialog with message and buttons, and passes the answer to
+/// then on a thread of its own.
+pub(crate) fn ask(
+    app: &AppHandle,
+    message: String,
+    buttons: MessageButtons,
+    then: impl FnOnce(MessageDialogResult) + Send + 'static,
+) {
+    // Dialogs start on the main thread, as the OS toolkits require.
+    let _ = app.run_on_main_thread(move || {
+        let answer = AsyncMessageDialog::new()
+            .set_title(TITLE)
+            .set_description(message)
+            .set_buttons(buttons)
+            .show();
+        thread::spawn(move || then(tauri::async_runtime::block_on(answer)));
+    });
+}
+
+/// Reports whether result is the button labeled label of OkCancelCustom,
+/// which rfd reports as Ok on Linux.
+pub(crate) fn chose(result: &MessageDialogResult, label: &str) -> bool {
+    match result {
+        MessageDialogResult::Ok => true,
+        MessageDialogResult::Custom(chosen) => chosen == label,
+        _ => false,
+    }
+}
+
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
+#[cfg(target_os = "macos")]
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
+    run_opener(std::process::Command::new("/usr/bin/open").arg(target.as_ref()))
+}
+
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
+#[cfg(all(unix, not(target_os = "macos")))]
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
+    run_opener(std::process::Command::new("xdg-open").arg(target.as_ref()))
+}
+
+#[cfg(unix)]
+fn run_opener(command: &mut std::process::Command) -> io::Result<()> {
+    let status = command.status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!("the opener exited with {status}")));
+    }
+    Ok(())
+}
+
+/// Opens target, an http, https, or mailto URL or an absolute path, with
+/// the app the user chose for it, such as the default browser.
+#[cfg(windows)]
+pub(crate) fn open(target: impl AsRef<OsStr>) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr;
+
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+    };
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    /// ShellExecuteW returns a value above this on success.
+    const SHELL_EXECUTE_ERROR_MAX: isize = 32;
+
+    let wide = |text: &OsStr| -> Vec<u16> { text.encode_wide().chain([0]).collect() };
+    let (verb, file) = (wide(OsStr::new("open")), wide(target.as_ref()));
+    // Shell extensions that open the URL may use COM.
+    // SAFETY: the call has no preconditions; a success is undone below.
+    let initialized = unsafe {
+        CoInitializeEx(
+            ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    } >= 0;
+    // SAFETY: verb and file are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if initialized {
+        // SAFETY: CoInitializeEx succeeded on this thread.
+        unsafe { CoUninitialize() };
+    }
+    if result as isize <= SHELL_EXECUTE_ERROR_MAX {
+        return Err(io::Error::other(format!(
+            "ShellExecuteW failed with {}",
+            result as isize
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::start_url;
+    use super::*;
+
+    #[test]
+    fn destination_keeps_pages_on_the_window_origin() {
+        let url = |text: &str| Url::parse(text).unwrap();
+
+        assert_eq!(
+            destination(&start_url().join("/dag-runs?x=1").unwrap()),
+            Destination::Window
+        );
+        // A blank window that the page would fill later opens nowhere, so
+        // the page offers its link instead.
+        assert_eq!(destination(&url("about:blank")), Destination::Nowhere);
+        assert_eq!(
+            destination(&url("https://dagu.sh/docs")),
+            Destination::Browser
+        );
+        assert_eq!(
+            destination(&url("mailto:a@example.com")),
+            Destination::Browser
+        );
+        assert_eq!(
+            destination(&url("http://localhost:8080/")),
+            Destination::Browser
+        );
+        for nowhere in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,x",
+        ] {
+            assert_eq!(
+                destination(&url(nowhere)),
+                Destination::Nowhere,
+                "{nowhere}"
+            );
+        }
+        assert!(CONTENT_SECURITY_POLICY.contains("default-src 'self';"));
+        assert!(!CONTENT_SECURITY_POLICY.contains('*'));
+    }
+}

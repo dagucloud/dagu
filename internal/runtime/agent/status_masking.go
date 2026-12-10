@@ -7,29 +7,88 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
-	"strconv"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 func (a *Agent) maskStatusSecrets(status *ir.DAGRunStatus) {
-	if a.secretMasker == nil {
+	masker := a.statusSecretMasker()
+	if masker == nil {
 		return
 	}
 
 	for _, node := range status.Nodes {
-		maskNodeSecrets(a.secretMasker, node)
+		maskNodeSecrets(masker, node)
 	}
-	maskNodeSecrets(a.secretMasker, status.OnInit)
-	maskNodeSecrets(a.secretMasker, status.OnExit)
-	maskNodeSecrets(a.secretMasker, status.OnSuccess)
-	maskNodeSecrets(a.secretMasker, status.OnFailure)
-	maskNodeSecrets(a.secretMasker, status.OnAbort)
-	maskNodeSecrets(a.secretMasker, status.OnWait)
-	status.Error = a.secretMasker.MaskString(status.Error)
+	maskNodeSecrets(masker, status.OnInit)
+	maskNodeSecrets(masker, status.OnExit)
+	maskNodeSecrets(masker, status.OnSuccess)
+	maskNodeSecrets(masker, status.OnFailure)
+	maskNodeSecrets(masker, status.OnAbort)
+	maskNodeSecrets(masker, status.OnWait)
+	status.Error = masker.MaskString(status.Error)
+}
+
+// statusSecretMasker returns the masker of the status. It also covers each
+// registry secret value that a step fetched when it started (Spec 103).
+func (a *Agent) statusSecretMasker() *masking.Masker {
+	a.secretMaskerMu.Lock()
+	defer a.secretMaskerMu.Unlock()
+	if fetched := a.runSecrets.Pairs(); len(fetched) != a.maskedFetched {
+		a.secretMasker = newStatusSecretMasker(append(slices.Clone(a.statusSecrets), fetched...))
+		a.maskedFetched = len(fetched)
+	}
+	return a.secretMasker
+}
+
+// maskSecrets returns text with each secret of the status masked.
+func (a *Agent) maskSecrets(text string) string {
+	if masker := a.statusSecretMasker(); masker != nil {
+		return masker.MaskString(text)
+	}
+	return text
+}
+
+// maskRunError returns err with each secret of the status masked in its
+// text. The result unwraps to err, so errors.Is and errors.As still match.
+func (a *Agent) maskRunError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	masked := a.maskSecrets(text)
+	if masked == text {
+		return err
+	}
+	return &maskedError{err: err, text: masked}
+}
+
+// maskedError is an error whose text holds each secret only masked.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+
+func (e *maskedError) Unwrap() error { return e.err }
+
+// inheritedSecrets returns, as NAME=value, the secrets a child run inherits
+// from the scope of its parent run.
+func inheritedSecrets(entries []cmnvalue.EnvEntry) []string {
+	var secrets []string
+	for _, entry := range entries {
+		if entry.Source == cmnvalue.EnvSourceSecret {
+			secrets = append(secrets, entry.Key+"="+entry.Value)
+		}
+	}
+	return secrets
 }
 
 // newStatusSecretMasker returns a masker for run status. Stored outputs are
@@ -74,11 +133,29 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.Step = maskStepSecrets(masker, node.Step)
 	node.Error = masker.MaskString(node.Error)
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
-	node.OutputVariables = maskOutputVariables(masker, node.OutputVariables)
-	node.OutputValue = maskStringPointer(masker, node.OutputValue)
-	node.OutputsValue = maskOutputDocument(masker, node.OutputsValue)
-	node.StepOutputsValue = maskStepOutputs(masker, node)
-	node.AgentSession = maskAgentSession(masker, node.AgentSession)
+	// A node is masked on every status write, and text masked earlier no
+	// longer changes, so the record starts from the earlier one.
+	masked := node.MaskedOutputs.Clone()
+	if masked == nil {
+		masked = &ir.MaskedOutputs{}
+	}
+	if node.OutputVariables != nil {
+		node.OutputVariables = maskOutputVariables(masker, node.OutputVariables, masked)
+	}
+	outputValue := maskStringPointer(masker, node.OutputValue)
+	outputsValue := maskOutputDocument(masker, node.OutputsValue)
+	if changed(node.OutputValue, outputValue) || changed(node.OutputsValue, outputsValue) {
+		masked.Captured = true
+	}
+	node.OutputValue = outputValue
+	node.OutputsValue = outputsValue
+	stepOutputsValue := maskStepOutputs(masker, node)
+	names, all := changedOutputNames(node.StepOutputsValue, stepOutputsValue)
+	masked.Published = append(masked.Published, names...)
+	masked.AllPublished = masked.AllPublished || all
+	node.StepOutputsValue = stepOutputsValue
+	node.MaskedOutputs = maskedRecord(masked)
+	node.AgentSession = ir.MaskAgentSession(node.AgentSession, masker.MaskString)
 }
 
 // maskStepOutputs masks the outputs a step published. Human-task outputs are
@@ -91,86 +168,14 @@ func maskStepOutputs(masker *masking.Masker, node *ir.Node) *string {
 	return maskOutputDocument(masker, node.StepOutputsValue)
 }
 
-// maskOutputDocument masks a stored JSON output document. Plain replacement
-// can split a JSON token, such as a secret matching a number; such a document
-// is masked value by value instead, so a run that reuses it can still read it.
-// It never keeps secret text that plain replacement masks.
+// maskOutputDocument masks a stored JSON output document, keeping it JSON,
+// so a run that reuses it can still read it.
 func maskOutputDocument(masker *masking.Masker, value *string) *string {
-	masked := maskStringPointer(masker, value)
-	if masked == nil || *masked == *value || json.Valid([]byte(*masked)) || !json.Valid([]byte(*value)) {
-		return masked
-	}
-	decoder := json.NewDecoder(strings.NewReader(*value))
-	decoder.UseNumber()
-	var decoded any
-	if err := decoder.Decode(&decoded); err != nil {
-		return masked
-	}
-	var buf bytes.Buffer
-	encoder := json.NewEncoder(&buf)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(maskJSONValue(masker, decoded)); err != nil {
-		return masked
-	}
-	document := strings.TrimSuffix(buf.String(), "\n")
-	// A secret spanning JSON values is in no single decoded value, so
-	// re-encoding writes it back out.
-	if masker.MaskString(document) != document {
-		return masked
-	}
-	return &document
-}
-
-// maskJSONValue masks secrets in decoded JSON. A number, boolean, or null
-// holding a secret becomes the masked string.
-func maskJSONValue(masker *masking.Masker, value any) any {
-	switch typed := value.(type) {
-	case string:
-		return masker.MaskString(typed)
-	case json.Number:
-		return maskJSONLiteral(masker, typed.String(), typed)
-	case bool:
-		return maskJSONLiteral(masker, strconv.FormatBool(typed), typed)
-	case nil:
-		return maskJSONLiteral(masker, "null", nil)
-	case []any:
-		masked := make([]any, len(typed))
-		for i, item := range typed {
-			masked[i] = maskJSONValue(masker, item)
-		}
-		return masked
-	case map[string]any:
-		masked := make(map[string]any, len(typed))
-		for key, item := range typed {
-			masked[masker.MaskString(key)] = maskJSONValue(masker, item)
-		}
-		return masked
-	default:
-		return value
-	}
-}
-
-// maskJSONLiteral returns the masked text of a JSON literal holding a secret,
-// and value otherwise.
-func maskJSONLiteral(masker *masking.Masker, literal string, value any) any {
-	if masked := masker.MaskString(literal); masked != literal {
-		return masked
-	}
-	return value
-}
-
-// maskAgentSession masks the displayed text of an agent session. Answers are
-// kept because a resumed step reads them back from status.
-func maskAgentSession(masker *masking.Masker, session *ir.AgentSession) *ir.AgentSession {
-	if session == nil {
+	if value == nil {
 		return nil
 	}
-	masked := ir.CloneAgentSession(session)
-	masked.LastError = masker.MaskString(masked.LastError)
-	for i := range masked.Events {
-		masked.Events[i].Content = masker.MaskString(masked.Events[i].Content)
-	}
-	return masked
+	masked := masker.MaskJSON(*value)
+	return &masked
 }
 
 func maskNodeStatusDetails(masker *masking.Masker, details []ir.NodeStatusDetail) []ir.NodeStatusDetail {
@@ -184,21 +189,93 @@ func maskNodeStatusDetails(masker *masking.Masker, details []ir.NodeStatusDetail
 	return masked
 }
 
-func maskOutputVariables(masker *masking.Masker, values *collections.SyncMap) *collections.SyncMap {
+// maskedRecord returns masked with its names deduplicated, or nil when
+// masking changed no output.
+func maskedRecord(masked *ir.MaskedOutputs) *ir.MaskedOutputs {
+	masked.Variables = uniqueNames(masked.Variables)
+	masked.Published = uniqueNames(masked.Published)
+	if len(masked.Variables) == 0 && len(masked.Published) == 0 && !masked.AllPublished && !masked.Captured {
+		return nil
+	}
+	return masked
+}
+
+func uniqueNames(names []string) []string {
+	names = slices.DeleteFunc(names, func(name string) bool { return name == "" })
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+func changed(before, after *string) bool {
+	return before != nil && after != nil && *before != *after
+}
+
+func maskOutputVariables(masker *masking.Masker, values *collections.SyncMap, masked *ir.MaskedOutputs) *collections.SyncMap {
 	if values == nil {
 		return nil
 	}
-	masked := &collections.SyncMap{}
+	result := &collections.SyncMap{}
 	values.Range(func(key, value any) bool {
 		text, ok := value.(string)
 		if !ok {
-			masked.Store(key, value)
+			result.Store(key, value)
 			return true
 		}
-		masked.Store(key, masker.MaskString(text))
+		maskedText := masker.MaskString(text)
+		// The stored text is NAME=value, and a restore reads the value after
+		// the first "=", so only a changed value counts.
+		_, original, _ := strings.Cut(text, "=")
+		if _, restored, ok := strings.Cut(maskedText, "="); !ok || restored != original {
+			name, _ := key.(string)
+			masked.Variables = append(masked.Variables, name)
+		}
+		result.Store(key, maskedText)
 		return true
 	})
-	return masked
+	return result
+}
+
+// changedOutputNames returns the top-level names of the published outputs whose
+// text masking changed, and whether the names cannot be trusted: the document
+// is not an object, or masking changed a key or the number of keys.
+func changedOutputNames(before, after *string) ([]string, bool) {
+	if before == nil || after == nil || *before == *after {
+		return nil, false
+	}
+	var old, now map[string]json.RawMessage
+	if json.Unmarshal([]byte(*before), &old) != nil || json.Unmarshal([]byte(*after), &now) != nil || len(old) != len(now) {
+		return nil, true
+	}
+	var names []string
+	for name, raw := range old {
+		current, ok := now[name]
+		if !ok {
+			return nil, true
+		}
+		if !sameJSON(raw, current) {
+			names = append(names, name)
+		}
+	}
+	return names, false
+}
+
+// sameJSON reports whether two encoded values decode to the same value. The
+// masking fallback re-encodes a whole document, which reorders and respaces
+// values it did not mask.
+func sameJSON(a, b json.RawMessage) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	decode := func(raw json.RawMessage) (any, bool) {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var value any
+		err := decoder.Decode(&value)
+		return value, err == nil
+	}
+	left, okLeft := decode(a)
+	right, okRight := decode(b)
+	return okLeft && okRight && reflect.DeepEqual(left, right)
 }
 
 func maskStepSecrets(masker *masking.Masker, step ir.Step) ir.Step {

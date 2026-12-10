@@ -1,9 +1,14 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { LicenseMonitoringLevel, type components } from '@/api/v1/schema';
+import {
+  LicenseAuditLevel,
+  LicenseMonitoringLevel,
+  LicenseRemoteAccessLevel,
+  type components,
+} from '@/api/v1/schema';
 import type { LicenseStatus } from '@/contexts/ConfigContext';
-import type { StaticTranslationValues } from '@/i18n/staticMessages';
+import type { StaticTranslationValues } from '@/i18n/translateStatic';
 import { LICENSE_CONSOLE_URL } from './constants';
 import dayjs from './dayjs';
 
@@ -64,6 +69,16 @@ export function isFreeLicense(license: LicenseStatus): boolean {
 }
 
 /**
+ * Reports whether an environment variable supplies the license, so the UI can
+ * neither replace nor remove it.
+ */
+export function isLicenseManagedByEnv(license: LicenseStatus): boolean {
+  return license.connectedVia
+    ? license.connectedVia === 'env'
+    : license.source === 'env';
+}
+
+/**
  * Reports whether any license, free included, is valid or in its grace
  * period.
  */
@@ -98,11 +113,28 @@ export function licensePlanName(license: LicenseStatus): string {
   return plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : 'Licensed';
 }
 
+/** The highest role each remote access level gives calls from Dagu Cloud. */
+export const remoteMCPRoleLabels: Record<LicenseRemoteAccessLevel, string> = {
+  [LicenseRemoteAccessLevel.off]: 'Off: MCP calls are refused',
+  [LicenseRemoteAccessLevel.viewer]: 'Viewer: read DAGs, runs, and logs',
+  [LicenseRemoteAccessLevel.operator]: 'Operator: also run DAGs',
+  [LicenseRemoteAccessLevel.developer]:
+    'Developer: also edit DAGs and run any command',
+};
+
+/** Which audit entries each audit level sends, as a short label. */
+export const auditLevelLabels: Record<LicenseAuditLevel, string> = {
+  [LicenseAuditLevel.off]: 'Off',
+  [LicenseAuditLevel.changes]: 'Every entry but successful reads',
+  [LicenseAuditLevel.all]: 'Every entry',
+};
+
 /** What each monitoring level reports, as a short label. */
 export const monitoringLevelLabels: Record<LicenseMonitoringLevel, string> = {
   [LicenseMonitoringLevel.off]: 'Off',
   [LicenseMonitoringLevel.health]: 'Health only',
   [LicenseMonitoringLevel.runs]: 'Health and run status',
+  [LicenseMonitoringLevel.errors]: 'Health, run status, and error messages',
 };
 
 /** Names the plan as a plan ("Team plan"), or "Community" without one. */
@@ -185,8 +217,27 @@ export function licenseDaysLeft(
   return Math.max(0, Math.ceil(dayjs(expiry).diff(dayjs(now), 'day', true)));
 }
 
+/**
+ * The base URL of the Dagu Console the license checks in with, or the public
+ * console when the license names none.
+ */
+export function consoleBaseURL(license: LicenseStatus): string {
+  try {
+    // consoleUrl is the console's servers page, under its base URL.
+    const url = new URL(license.consoleUrl ?? '');
+    return url.origin + url.pathname.replace(/\/servers$/, '');
+  } catch {
+    return LICENSE_CONSOLE_URL;
+  }
+}
+
+/** Dagu Console's page that sets where the workspace's alerts go. */
+export function consoleAlertsURL(license: LicenseStatus): string {
+  return `${consoleBaseURL(license)}/notifications`;
+}
+
 export function licenseLink(
-  action: 'trial' | 'plans' | 'manage',
+  action: 'plans' | 'manage',
   content: string
 ): string {
   const url = new URL(
@@ -196,10 +247,5 @@ export function licenseLink(
   url.searchParams.set('medium', 'product');
   url.searchParams.set('content', content);
   url.searchParams.set('deployment', 'self-hosted');
-  if (action === 'trial') {
-    url.pathname = '/signup';
-    url.searchParams.set('intent', 'license-trial');
-    url.searchParams.set('plan', 'trial');
-  }
   return url.toString();
 }

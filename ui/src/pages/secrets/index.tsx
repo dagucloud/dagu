@@ -43,6 +43,7 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanManageSecrets } from '@/contexts/AuthContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import dayjs from '@/lib/dayjs';
@@ -73,6 +74,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { InlineLoadError } from '@/components/PageStates';
+import { SecretValueInput } from './SecretValueInput';
 
 type SecretResponse = components['schemas']['SecretResponse'];
 type CreateSecretRequest = components['schemas']['CreateSecretRequest'];
@@ -177,6 +179,9 @@ function isProfileBackingSecret(secret: SecretResponse): boolean {
 }
 
 export function SecretRefsSection(): React.ReactNode {
+  // While projects are on, the selected project's secrets stand in for
+  // Global ones.
+  const projectLabel = useProjectLabel();
   const client = useClient();
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
@@ -325,7 +330,14 @@ export function SecretRefsSection(): React.ReactNode {
             </I18nProps>
             <SelectContent>
               <SelectItem value={SECRET_GLOBAL_SCOPE}>
-                <I18nText text={'Global'} />
+                {projectLabel ? (
+                  <I18nText
+                    text={'{project} project'}
+                    values={{ project: projectLabel }}
+                  />
+                ) : (
+                  <I18nText text={'Global'} />
+                )}
               </SelectItem>
               {(appBarContext.workspaces ?? []).map((workspace) => (
                 <SelectItem key={workspace.id} value={workspace.name}>
@@ -779,18 +791,13 @@ function SecretFormDialog({
               <Label htmlFor="secret-value">
                 <I18nText text={'Value'} />
               </Label>
-              <Input
+              <SecretValueInput
+                key={String(open)}
                 id="secret-value"
                 value={form.value}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    value: event.target.value,
-                  }))
+                onChange={(value) =>
+                  setForm((current) => ({ ...current, value }))
                 }
-                type="password"
-                autoComplete="new-password"
-                className="h-9"
               />
             </div>
           ) : null}
@@ -934,13 +941,11 @@ function RotateSecretDialog({
             <Label htmlFor="rotate-secret-value">
               <I18nText text={'Value'} />
             </Label>
-            <Input
+            <SecretValueInput
+              key={secret?.id ?? ''}
               id="rotate-secret-value"
               value={value}
-              onChange={(event) => setValue(event.target.value)}
-              type="password"
-              autoComplete="new-password"
-              className="h-9"
+              onChange={setValue}
             />
           </div>
           <DialogFooter>

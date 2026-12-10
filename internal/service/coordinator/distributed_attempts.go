@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -23,6 +24,9 @@ type attemptOwnershipConfig struct {
 	ActiveRunStore      dispatch.ActiveDistributedRunStore
 	StaleLeaseThreshold time.Duration
 	Now                 func() time.Time
+	// CallerCertificateID returns the worker certificate a call carries, or
+	// "" for none.
+	CallerCertificateID func(context.Context) string
 }
 
 type attemptOwnership struct {
@@ -31,6 +35,7 @@ type attemptOwnership struct {
 	activeRunStore      dispatch.ActiveDistributedRunStore
 	staleLeaseThreshold time.Duration
 	now                 func() time.Time
+	callerCertificateID func(context.Context) string
 }
 
 var errProfileMismatch = errors.New("runtime profile does not match the active attempt")
@@ -46,6 +51,7 @@ func newAttemptOwnership(cfg attemptOwnershipConfig) *attemptOwnership {
 		activeRunStore:      cfg.ActiveRunStore,
 		staleLeaseThreshold: cfg.StaleLeaseThreshold,
 		now:                 now,
+		callerCertificateID: cfg.CallerCertificateID,
 	}
 }
 
@@ -55,6 +61,8 @@ func (h *Handler) attemptOwnership() *attemptOwnership {
 		LeaseStore:          h.dagRunLeaseStore,
 		ActiveRunStore:      h.activeDistributedRunStore,
 		StaleLeaseThreshold: h.staleLeaseThreshold,
+		Now:                 func() time.Time { return h.clock().UTC() },
+		CallerCertificateID: h.callerCertificateID,
 	})
 }
 
@@ -70,7 +78,7 @@ func (o *attemptOwnership) statusDecision(
 	if !sameAttemptStatus(latest, incoming) {
 		return false, remoteAttemptRejectedSuperseded
 	}
-	if !isTerminalRunStatus(latest.Status) {
+	if !latest.Status.IsTerminal() {
 		return true, ""
 	}
 	claimKey := opts.ClaimKey
@@ -141,10 +149,10 @@ func (h *Handler) leaseProfileName(
 }
 
 func (h *Handler) rootProfileName(ctx context.Context, root ir.DAGRunRef) (string, error) {
-	if h.dagRunRepository == nil {
+	if h.stores(ctx).DAGRunRepository == nil {
 		return "", nil
 	}
-	attempt, err := h.dagRunRepository.FindAttempt(ctx, root)
+	attempt, err := h.stores(ctx).DAGRunRepository.FindAttempt(ctx, root)
 	if err != nil {
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) || errors.Is(err, dagrun.ErrCorruptedStatusData) {
 			return "", nil
@@ -298,6 +306,16 @@ func (o *attemptOwnership) upsertLeaseFromStatus(
 		Owner:           o.owner,
 		ClaimedAt:       now.UnixMilli(),
 		LastHeartbeatAt: now.UnixMilli(),
+		Project:         scopeOf(ctx),
+	}
+	// A lease written again names the certificate that accepted the run, so
+	// the worker's later calls for the run pass: the reporting worker's, or
+	// else the one the run's status records.
+	lease.CertificateID = status.CertificateID
+	if o.callerCertificateID != nil {
+		if id := o.callerCertificateID(ctx); id != "" {
+			lease.CertificateID = id
+		}
 	}
 	if existing, err := o.leaseStore.Get(ctx, attemptKey); err == nil && existing != nil {
 		lease.ClaimedAt = existing.ClaimedAt
@@ -403,6 +421,7 @@ func (o *attemptOwnership) upsertActiveFromStatus(
 		WorkerID:   workerID,
 		Status:     runStatus.Status,
 		UpdatedAt:  o.now().UnixMilli(),
+		Project:    scopeOf(ctx),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run",
@@ -417,9 +436,12 @@ func (o *attemptOwnership) recordTaskClaim(
 	ctx context.Context,
 	task *coordinatorv1.Task,
 	workerID string,
+	certificateID string,
 ) error {
 	now := o.now()
-	if err := o.leaseStore.Upsert(ctx, o.leaseFromTask(task, workerID, now)); err != nil {
+	lease := o.leaseFromTask(task, workerID, now)
+	lease.CertificateID = certificateID
+	if err := o.leaseStore.Upsert(ctx, lease); err != nil {
 		return err
 	}
 	o.upsertActiveFromTask(ctx, task, workerID, now)
@@ -455,6 +477,7 @@ func (o *attemptOwnership) upsertActiveFromTask(
 		WorkerID:  workerID,
 		Status:    ir.Queued,
 		UpdatedAt: now.UnixMilli(),
+		Project:   convert.ProtoToProjectScope(task.GetProject()),
 	}
 	if err := o.activeRunStore.Upsert(ctx, record); err != nil {
 		logger.Warn(ctx, "Failed to upsert active distributed run from task claim",
@@ -502,6 +525,7 @@ func (o *attemptOwnership) leaseFromTask(
 		WorkspaceBundleDigest: task.WorkspaceBundleDigest,
 		ClaimedAt:             now.UnixMilli(),
 		LastHeartbeatAt:       now.UnixMilli(),
+		Project:               convert.ProtoToProjectScope(task.GetProject()),
 	}
 }
 
@@ -585,12 +609,8 @@ func (o *attemptOwnership) indexedRunMatchesStatus(
 	return true
 }
 
-func isTerminalRunStatus(status ir.Status) bool {
-	return status != ir.NotStarted && !status.IsActive()
-}
-
 func isCancellableTerminalRunStatus(status ir.Status) bool {
-	return isTerminalRunStatus(status) && !status.IsSuccess()
+	return status.IsTerminal() && !status.IsSuccess()
 }
 
 func sameAttemptStatus(current, incoming *ir.DAGRunStatus) bool {

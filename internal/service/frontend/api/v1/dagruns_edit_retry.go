@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -112,6 +113,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	opts, err := editRetryOptionsFromBody(request.Body)
 	if err != nil {
@@ -148,6 +152,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 	if err := a.ensureDAGRunIDUnique(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
 		return nil, err
 	}
+	if err := a.checkServiceRunOfDefinition(ctx, plan.editedDAG, plan.newDAGRunID); err != nil {
+		return nil, err
+	}
 
 	queued, err := a.launchEditRetryDAGRun(ctx, plan)
 	if err != nil {
@@ -167,6 +174,9 @@ func (a *API) EditRetryDAGRun(ctx context.Context, request api.EditRetryDAGRunRe
 func (a *API) authorizeEditRetryPlan(ctx context.Context, plan *editRetryPlan) error {
 	if err := a.requireEditRetryPermissions(ctx, plan); err != nil {
 		return err
+	}
+	if err := queue.CheckRetryable(plan.sourceStatus); err != nil {
+		return retryDisabledError(err)
 	}
 	profileName, err := a.inheritedRunProfileName(ctx, plan.sourceStatus.ProfileName)
 	if err != nil {
@@ -275,6 +285,9 @@ func (a *API) buildEditRetryPlan(
 	if status == nil {
 		return nil, nil, fmt.Errorf("failed to read status: status data is nil")
 	}
+	if err := rejectEphemeralRun(status, "edited"); err != nil {
+		return nil, nil, err
+	}
 	if status.Status.IsActive() || status.Status == ir.NotStarted {
 		return nil, nil, badEditRetryRequest(fmt.Sprintf("dag-run %s is %s and cannot be edit-retried", sourceDAGRunID, status.Status.String()))
 	}
@@ -377,6 +390,7 @@ func (a *API) loadEditedRetryDAG(
 
 	resolved, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
 		return nil, []string{err.Error()}, nil
@@ -533,8 +547,12 @@ func (a *API) launchEditRetryDAGRun(ctx context.Context, plan *editRetryPlan) (q
 		source:      plan.sourceStatus,
 		params:      plan.params,
 		profileName: plan.profileName,
-		triggerType: ir.TriggerTypeRetry,
+		// A retry of a backfill run stays a backfill run.
+		triggerType: queue.ExecutionTriggerType(plan.sourceStatus),
+		backfillID:  plan.sourceStatus.BackfillID,
 		enqueue:     true,
+		targetNodes: plan.sourceStatus.TargetNodes,
+		nodeList:    plan.sourceStatus.NodeList,
 	})
 }
 

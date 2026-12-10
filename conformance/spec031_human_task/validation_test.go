@@ -80,6 +80,7 @@ func TestHumanTaskChildDAGBoundary(t *testing.T) {
 	cases := []string{"parent_dag_run.yaml", "parent_dag_enqueue.yaml", "parent_parallel.yaml", "multi_document_human.yaml"}
 	for _, file := range cases {
 		t.Run(file, func(t *testing.T) {
+			t.Parallel()
 			dagu := harness.NewRunner(t)
 			result := dagu.Run("start", "--run-id=spec031-child-boundary", file)
 			result.ExpectNonZeroExitCode()

@@ -27,6 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 var (
@@ -67,6 +69,9 @@ type itemResult struct {
 	Status  string            `json:"status"`
 	Outputs map[string]string `json:"outputs,omitempty"`
 	Error   string            `json:"error,omitempty"`
+	// err is the body run's error behind Error, so the step's error keeps
+	// what kind of failure it was.
+	err error
 }
 
 type aggregateOutput struct {
@@ -127,6 +132,10 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 	e.statusDetails = foreachStatusDetails(items, results, e.step.Foreach.Key != "")
 	e.outcome = summarize(results, dispatchErr)
 	if err := e.writeAggregate(results); err != nil {
+		if errors.Is(e.outcome.err, untrusted.ErrRunAborted) {
+			// The run still stops.
+			err = errors.Join(e.outcome.err, err)
+		}
 		e.outcome.err = err
 		return err
 	}
@@ -136,10 +145,12 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 // summarize decides what a run reports. A run every item body failed, or
 // one cut short, is an error; a run some item bodies failed is not, since
 // the work of the others is done and published, and DetermineNodeStatus
-// reports it as partially succeeded.
+// reports it as partially succeeded. A body that stopped its run (Spec 103)
+// stops the run of the step too.
 func summarize(results []itemResult, dispatchErr error) runOutcome {
 	outcome := runOutcome{total: len(results)}
 	var first string
+	var read, runAborted error
 	for _, result := range results {
 		// An item a cancellation kept from starting neither succeeded nor
 		// failed; the cancellation itself decides the outcome.
@@ -147,6 +158,12 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 			continue
 		}
 		outcome.failed++
+		if found, ok := errors.AsType[*cmnvalue.MaskedReadError](result.err); ok && read == nil {
+			read = found
+		}
+		if runAborted == nil && errors.Is(result.err, untrusted.ErrRunAborted) {
+			runAborted = fmt.Errorf("item %q: %w", result.Key, result.err)
+		}
 		if first == "" {
 			first = result.Error
 			if first == "" {
@@ -155,15 +172,33 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 		}
 	}
 	switch {
+	case runAborted != nil:
+		// The stop of the other items is not a cancellation of the step.
+		outcome.err = runAborted
 	case dispatchErr != nil:
 		// A cancelled run is aborted; a run that hit its deadline failed.
 		outcome.cancelled = errors.Is(dispatchErr, context.Canceled)
 		outcome.err = dispatchErr
 	case outcome.total > 0 && outcome.failed == outcome.total:
-		outcome.err = fmt.Errorf("all %d item bodies failed; first error: %s", outcome.total, first)
+		outcome.err = &bodiesError{
+			msg:  fmt.Sprintf("all %d item bodies failed; first error: %s", outcome.total, first),
+			read: read,
+		}
 	}
 	return outcome
 }
+
+// bodiesError reports that every item body failed. It wraps a masked read
+// in any body, which fails the step the same way on every attempt, but no
+// other body error: a body's timeout or cancellation is not the step's.
+type bodiesError struct {
+	msg  string
+	read error
+}
+
+func (e *bodiesError) Error() string { return e.msg }
+
+func (e *bodiesError) Unwrap() error { return e.read }
 
 // DetermineNodeStatus implements NodeStatusDeterminer: a run some item
 // bodies failed is partially succeeded, so the steps after the loop run
@@ -242,7 +277,7 @@ func (e *foreachExecutor) expandItems(ctx context.Context) ([]expandedItem, erro
 	for idx, value := range values {
 		key := strconv.Itoa(idx)
 		if cfg.Key != "" {
-			itemCtx, err := contextWithItemScope(ctx, cfg.As, idx, "", value)
+			itemCtx, err := contextWithItemScope(ctx, e.step.Name, cfg.As, idx, "", value)
 			if err != nil {
 				return nil, err
 			}
@@ -320,6 +355,8 @@ func (e *foreachExecutor) runItems(ctx context.Context, items []expandedItem) ([
 		maxConcurrent = ir.DefaultMaxConcurrent
 	}
 
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, maxConcurrent)
 	var dispatchErr error
@@ -337,6 +374,10 @@ dispatch:
 			defer wg.Done()
 			defer func() { <-sem }()
 			results[item.index] = e.runItem(ctx, item)
+			if errors.Is(results[item.index].err, untrusted.ErrRunAborted) {
+				// The body stopped its run, so no other item body runs.
+				stop()
+			}
 		}(item)
 	}
 	wg.Wait()
@@ -350,7 +391,7 @@ dispatch:
 
 func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemResult {
 	logDir := filepath.Join(e.stepDir, strconv.Itoa(item.index))
-	recorder := newItemRecorder(logDir, item)
+	recorder := newItemRecorder(ctx, logDir, item)
 	// An item that fails before its body runs is still recorded, so the
 	// record and the aggregate agree on it.
 	failed := func(err error) itemResult {
@@ -358,7 +399,7 @@ func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemRe
 		return itemResult{Index: item.index, Key: item.key, Status: ir.NodeFailed.String(), Error: err.Error()}
 	}
 
-	itemCtx, err := contextWithItemScope(ctx, e.step.Foreach.As, item.index, item.key, item.value)
+	itemCtx, err := contextWithItemScope(ctx, e.step.Name, e.step.Foreach.As, item.index, item.key, item.value)
 	if err != nil {
 		return failed(err)
 	}
@@ -382,10 +423,22 @@ func (e *foreachExecutor) runItem(ctx context.Context, item expandedItem) itemRe
 	err = runner.Run(itemCtx, plan, progressCh)
 	close(progressCh)
 	<-recorded
+	// The body's steps are not saved with the run, so what they used on
+	// models counts toward the foreach step.
+	modelusage.FromContext(ctx).Add(bodyModelUsage(plan))
 
 	result := e.itemResult(itemCtx, plan, item, err, runner.Status(itemCtx, plan))
 	recorder.finished(ctx, recordedItemStatus(ctx, result), result.Error)
 	return result
+}
+
+// bodyModelUsage sums what an item's body steps used on models.
+func bodyModelUsage(plan *runtime.Plan) []ir.ModelUsage {
+	var total []ir.ModelUsage
+	for _, node := range plan.Nodes() {
+		total = ir.MergeModelUsage(total, node.ModelUsage().Total()...)
+	}
+	return total
 }
 
 // itemResult turns a body run's outcome into the item's aggregate entry.
@@ -395,7 +448,7 @@ func (e *foreachExecutor) itemResult(ctx context.Context, plan *runtime.Plan, it
 		if runErr != nil {
 			message = runErr.Error()
 		}
-		return itemResult{Index: item.index, Key: item.key, Status: ir.NodeFailed.String(), Error: message}
+		return itemResult{Index: item.index, Key: item.key, Status: ir.NodeFailed.String(), Error: message, err: runErr}
 	}
 
 	outputs, err := e.collectOutputs(ctx, plan)
@@ -470,7 +523,9 @@ func resolveStringValue(ctx context.Context, raw, key string) (string, error) {
 	return value, nil
 }
 
-func contextWithItemScope(ctx context.Context, alias string, index int, key string, item any) (context.Context, error) {
+// contextWithItemScope returns ctx with the scope of the item at index of
+// the foreach step named stepName.
+func contextWithItemScope(ctx context.Context, stepName, alias string, index int, key string, item any) (context.Context, error) {
 	env := runtime.GetEnv(ctx)
 	scope := env.Scope
 	if scope == nil {
@@ -486,9 +541,46 @@ func contextWithItemScope(ctx context.Context, alias string, index int, key stri
 	if err != nil {
 		return ctx, fmt.Errorf("failed to serialize foreach item scope: %w", err)
 	}
+	env.ForeachParentEntries = stepLocalEntries(scope)
 	env.Scope = scope.WithEntry("foreach", string(data), cmnvalue.EnvSourceStepEnv)
 	env.Foreach = cmnvalue.Values(payload)
+	// An item nested in another extends that item's identity. The quoted
+	// name keeps one step's item apart from another's whose name holds
+	// brackets.
+	env.ForeachItem += fmt.Sprintf("%q[%d]", stepName, index)
 	return runtime.WithEnv(ctx, env), nil
+}
+
+// stepLocalEntries returns the entries of scope that a foreach step holds on
+// its own account: its env and the output variables visible to it. Values Dagu
+// sets for each step, such as the step name and the trace context, are left
+// out so that a body step keeps its own.
+func stepLocalEntries(scope *cmnvalue.EnvScope) []cmnvalue.EnvEntry {
+	names := scope.AllBySource(cmnvalue.EnvSourceStepEnv)
+	maps.Copy(names, scope.AllBySource(cmnvalue.EnvSourceOutput))
+
+	entries := make([]cmnvalue.EnvEntry, 0, len(names))
+	for name := range names {
+		if runenv.IsNonTransferableRunEnvKey(name) || isTraceContextKey(name) {
+			continue
+		}
+		// Only the entry that wins the scope counts: a step-local value
+		// shadowed by another source is not what the foreach step reads.
+		entry, ok := scope.GetEntry(name)
+		if !ok || !isStepLocalSource(entry.Source) {
+			continue
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func isStepLocalSource(source cmnvalue.EnvSource) bool {
+	return source == cmnvalue.EnvSourceStepEnv || source == cmnvalue.EnvSourceOutput
+}
+
+func isTraceContextKey(name string) bool {
+	return name == runenv.EnvKeyTraceParent || name == runenv.EnvKeyTraceState
 }
 
 func containsUnresolvedSupportedReference(value string) bool {
@@ -545,12 +637,14 @@ func (e *foreachExecutor) resolveStepDir(ctx context.Context) (string, func(), e
 	env := runtime.GetEnv(ctx)
 	if env.Scope != nil {
 		if stdout, ok := env.Scope.Get(runenv.EnvKeyDAGRunStepStdoutFile); ok && stdout != "" {
-			return logpath.ForeachStepDir(stdout, e.step.Name), keep, nil
+			// Each attempt logs to a new directory, so nothing was stored there
+			// under an earlier name.
+			return logpath.ForeachStepDir(filepath.Dir(stdout), e.step.Name, nil), keep, nil
 		}
 	}
 	rCtx := runtime.GetDAGContext(ctx)
 	if rCtx.DAGRunLogDir != "" {
-		return filepath.Join(rCtx.DAGRunLogDir, logpath.ForeachLogDirName, fileutil.SafeName(e.step.Name)), keep, nil
+		return logpath.ForeachStepDir(rCtx.DAGRunLogDir, e.step.Name, nil), keep, nil
 	}
 	dir, err := os.MkdirTemp("", scratchLogDirPrefix)
 	if err != nil {

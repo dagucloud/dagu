@@ -11,6 +11,9 @@ import (
 	"text/tabwriter"
 
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/spf13/cobra"
 )
 
@@ -19,9 +22,9 @@ func Sync() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Git sync operations",
-		Long: `Manage Git synchronization for workflows, Wiki content, and supporting files.
+		Long: `Manage Git synchronization for workflows, Wiki content, calendars, and supporting files.
 
-Git sync synchronizes workflows, Wiki content, and supporting files with a remote Git repository.
+Git sync synchronizes workflows, Wiki content, calendars, and supporting files with a remote Git repository.
 This enables version control, collaboration, and backup of your workflow definitions.
 
 Available Commands:
@@ -143,7 +146,7 @@ func syncPull() *cobra.Command {
 			Short: "Pull changes from remote",
 			Long: `Pull changes from the remote Git repository.
 
-This command applies remote workflows, Wiki content, and supporting files locally.
+This command applies remote workflows, Wiki content, calendars, and supporting files locally.
 
 Example:
   dagu sync pull`,
@@ -180,6 +183,9 @@ func runSyncPull(ctx *Context, _ []string) error {
 		}
 		if len(result.Conflicts) > 0 {
 			fmt.Printf("  Conflicts: %d sync items (require resolution)\n", len(result.Conflicts))
+		}
+		if result.InventoriesUpdated {
+			fmt.Println("  Node inventories updated")
 		}
 	} else {
 		fmt.Printf("Pull completed with issues: %s\n", result.Message)
@@ -662,11 +668,73 @@ func runSyncMove(ctx *Context, args []string) error {
 	return nil
 }
 
+// projectSyncExclusions returns the paths that git_sync, whose settings are
+// global, leaves out by the git sync settings each project has stored.
+func projectSyncExclusions(ctx *Context, global *gitsync.Config) ([]string, error) {
+	projects, err := projectregistry.New(ctx.Config.Paths.DataDir).List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("read the project registry: %w", err)
+	}
+	var syncs []*gitsync.Config
+	for _, p := range projects {
+		// A project marked deleting keeps its path out until it is gone.
+		if strings.EqualFold(p.Name, project.DefaultName) {
+			continue
+		}
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, p.Name)
+		if err != nil {
+			return nil, err
+		}
+		store, err := settings.GitSyncStore()
+		if err != nil {
+			return nil, err
+		}
+		// Settings whose credentials do not decrypt still name the
+		// project's repository and path.
+		projectSync, err := store.Get(ctx)
+		if err != nil && projectSync == nil {
+			return nil, fmt.Errorf("project %q: %w", p.Name, err)
+		}
+		// A delete removes the settings before the registry entry, so a
+		// deleting project without them may still own files.
+		if p.Deleting && projectSync == nil {
+			return nil, fmt.Errorf("project %q is being deleted; run the command again once the delete has ended", p.Name)
+		}
+		syncs = append(syncs, projectSync)
+	}
+	return gitsync.ExcludedPaths(ctx.Config, global, syncs), nil
+}
+
 // newSyncService creates a new GitSync service from the context configuration.
 func newSyncService(ctx *Context) (gitsync.Service, error) {
 	syncCfg := gitsync.NewConfigFromGlobal(ctx.Config.GitSync)
 	if !syncCfg.Enabled {
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
-	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.DataDir), nil
+	opts := []gitsync.ServiceOption{
+		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
+		// The locks of DAG files are the same in every project's store.
+		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
+	}
+	if syncCfg.InventoryPath != "" {
+		// git_sync belongs to the default project, whatever project the
+		// command addresses.
+		settings, err := file.NewProjectSettings(ctx.Config, ctx.serverStores, project.DefaultName)
+		if err != nil {
+			return nil, err
+		}
+		inventories, err := settings.InventoryStore()
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithInventories(inventories))
+	}
+	if ctx.Config.ProjectsEnabled {
+		excluded, err := projectSyncExclusions(ctx, syncCfg)
+		if err != nil {
+			return nil, err
+		}
+		opts = append(opts, gitsync.WithExcludedPaths(func(*gitsync.Config) ([]string, error) { return excluded, nil }))
+	}
+	return gitsync.NewService(syncCfg, ctx.Config.Paths.DAGsDir, ctx.Config.Paths.WikiDir, ctx.Config.Paths.CalendarsDir, ctx.Config.Paths.DataDir, opts...), nil
 }

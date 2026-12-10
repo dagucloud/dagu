@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Status, StatusLabel, TriggerType, ViewColumn } from '@/api/v1/schema';
 import { KanbanColumn } from '../KanbanColumn';

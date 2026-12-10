@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -18,8 +17,7 @@ func TestResolver(t *testing.T) {
 	t.Parallel()
 	t.Run("AppHomeDirectory", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := fileutil.MustTempDir("test")
-		defer os.RemoveAll(tmpDir)
+		tmpDir := t.TempDir()
 
 		_ = os.Setenv("TEST_APP_HOME", filepath.Join(tmpDir, config.AppSlug))
 		paths, err := config.ResolvePaths("TEST_APP_HOME", filepath.Join(tmpDir, ".dagu"), config.XDGConfig{})
@@ -28,6 +26,7 @@ func TestResolver(t *testing.T) {
 		assert.Equal(t, config.Paths{
 			ConfigDir:             filepath.Join(tmpDir, config.AppSlug),
 			DAGsDir:               filepath.Join(tmpDir, config.AppSlug, "dags"),
+			ProjectsDir:           filepath.Join(tmpDir, config.AppSlug, "projects"),
 			SuspendFlagsDir:       filepath.Join(tmpDir, config.AppSlug, "data", "suspend"),
 			LegacySuspendFlagsDir: filepath.Join(tmpDir, config.AppSlug, "suspend"),
 			DataDir:               filepath.Join(tmpDir, config.AppSlug, "data"),
@@ -37,6 +36,7 @@ func TestResolver(t *testing.T) {
 			AdminLogsDir:          filepath.Join(tmpDir, config.AppSlug, "logs/admin"),
 			EventStoreDir:         filepath.Join(tmpDir, config.AppSlug, "logs/admin/events"),
 			BaseConfigFile:        filepath.Join(tmpDir, config.AppSlug, "base.yaml"),
+			CalendarsDir:          filepath.Join(tmpDir, config.AppSlug, "calendars"),
 		}, paths)
 	})
 	t.Run("AppHomeDirectoryRelativePath", func(t *testing.T) {
@@ -47,7 +47,7 @@ func TestResolver(t *testing.T) {
 
 		// Set a relative path
 		_ = os.Setenv("TEST_APP_HOME_REL", "tmp")
-		defer os.Unsetenv("TEST_APP_HOME_REL")
+		defer func() { require.NoError(t, os.Unsetenv("TEST_APP_HOME_REL")) }()
 		paths, err := config.ResolvePaths("TEST_APP_HOME_REL", "", config.XDGConfig{})
 		require.NoError(t, err)
 
@@ -57,8 +57,7 @@ func TestResolver(t *testing.T) {
 	})
 	t.Run("UnifiedHomeDirectory", func(t *testing.T) {
 		t.Parallel()
-		tmpDir := fileutil.MustTempDir("test")
-		defer os.RemoveAll(tmpDir)
+		tmpDir := t.TempDir()
 
 		legacyPath := filepath.Join(tmpDir, "."+config.AppSlug)
 		err := os.MkdirAll(legacyPath, os.ModePerm)
@@ -70,6 +69,7 @@ func TestResolver(t *testing.T) {
 		assert.Equal(t, config.Paths{
 			ConfigDir:             legacyPath,
 			DAGsDir:               filepath.Join(legacyPath, "dags"),
+			ProjectsDir:           filepath.Join(legacyPath, "projects"),
 			SuspendFlagsDir:       filepath.Join(legacyPath, "data", "suspend"),
 			LegacySuspendFlagsDir: filepath.Join(legacyPath, "suspend"),
 			DataDir:               filepath.Join(legacyPath, "data"),
@@ -79,14 +79,14 @@ func TestResolver(t *testing.T) {
 			AdminLogsDir:          filepath.Join(legacyPath, "logs", "admin"),
 			EventStoreDir:         filepath.Join(legacyPath, "logs", "admin", "events"),
 			BaseConfigFile:        filepath.Join(legacyPath, "base.yaml"),
+			CalendarsDir:          filepath.Join(legacyPath, "calendars"),
 			Notices:               []string{config.ExistingHomeDirNoticePrefix + legacyPath + "."},
 		}, paths)
 	})
 	t.Run("XDGCONFIGHOME", func(t *testing.T) {
 		t.Parallel()
 		// Use temp directories for cross-platform compatibility
-		tmpDir := fileutil.MustTempDir("test")
-		defer os.RemoveAll(tmpDir)
+		tmpDir := t.TempDir()
 
 		dataHome := filepath.Join(tmpDir, "share")
 		configHome := filepath.Join(tmpDir, "config")
@@ -99,6 +99,7 @@ func TestResolver(t *testing.T) {
 		assert.Equal(t, config.Paths{
 			ConfigDir:             filepath.Join(configHome, config.AppSlug),
 			DAGsDir:               filepath.Join(configHome, config.AppSlug, "dags"),
+			ProjectsDir:           filepath.Join(configHome, config.AppSlug, "projects"),
 			SuspendFlagsDir:       filepath.Join(dataHome, config.AppSlug, "data", "suspend"),
 			LegacySuspendFlagsDir: filepath.Join(dataHome, config.AppSlug, "suspend"),
 			DataDir:               filepath.Join(dataHome, config.AppSlug, "data"),
@@ -108,6 +109,7 @@ func TestResolver(t *testing.T) {
 			AdminLogsDir:          filepath.Join(dataHome, config.AppSlug, "logs", "admin"),
 			EventStoreDir:         filepath.Join(dataHome, config.AppSlug, "logs", "admin", "events"),
 			BaseConfigFile:        filepath.Join(configHome, config.AppSlug, "base.yaml"),
+			CalendarsDir:          filepath.Join(configHome, config.AppSlug, "calendars"),
 		}, paths)
 	})
 }

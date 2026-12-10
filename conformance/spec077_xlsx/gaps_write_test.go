@@ -10,6 +10,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/text/encoding/japanese"
 )
 
 // TestXlsxWriteSources covers where xlsx.write takes rows from: JSON text
@@ -197,6 +198,32 @@ func TestXlsxUpdateRowsRules(t *testing.T) {
 	require.Nil(t, out.Rows[2]["Reviewed"], "the skipped row and the untouched row get no literal")
 }
 
+// TestXlsxUpdateRowsEmpty covers an update_rows run with nothing pending: an
+// empty rows list succeeds with or without set, changes no cell, and adds
+// no set column the header row lacks.
+func TestXlsxUpdateRowsEmpty(t *testing.T) {
+	t.Parallel()
+	dagu := harness.NewRunner(t)
+	dagu.Run("start", "update_rows_empty.yaml").ExpectExitCode(0)
+
+	var out struct {
+		Changes        changes          `json:"changes"`
+		DefaultChanges changes          `json:"default_changes"`
+		Headers        []string         `json:"headers"`
+		Rows           []map[string]any `json:"rows"`
+	}
+	readJSON(t, dagu, "out.json", &out)
+	for _, c := range []changes{out.Changes, out.DefaultChanges} {
+		require.Zero(t, c.RowsUpdated)
+		require.Zero(t, c.RowsAppended)
+		require.Zero(t, c.ColumnsAdded)
+		require.Zero(t, c.CellsChanged)
+	}
+	require.Equal(t, []string{"Invoice No", "Status"}, out.Headers, "no set column is added")
+	require.Len(t, out.Rows, 1)
+	require.Equal(t, "Open", out.Rows[0]["Status"])
+}
+
 // TestXlsxUpdateRowsErrors covers the runtime errors of update_rows and
 // that a refused update leaves the workbook as it was.
 func TestXlsxUpdateRowsErrors(t *testing.T) {
@@ -251,4 +278,40 @@ func TestXlsxSheetCopyThenAppend(t *testing.T) {
 	var second out
 	readJSON(t, dagu, "out.json", &second)
 	require.Equal(t, out{Sheets: []string{"Template", "2026-10"}, Warnings: []string{`sheet "2026-10" already exists; nothing copied`}, Count: 4, Headers: []string{"item", "amount"}}, second)
+}
+
+// TestXlsxInputEncodingDetected covers the input encoding of xlsx.write
+// without encoding: a Shift_JIS CSV, as Excel on Japanese Windows saves
+// one, is detected; a file in neither encoding fails naming it; and with
+// encoding: utf-8 a file that is not UTF-8 fails rather than being written
+// as replacement characters.
+func TestXlsxInputEncodingDetected(t *testing.T) {
+	t.Parallel()
+	sjis, err := japanese.ShiftJIS.NewEncoder().Bytes([]byte("氏名,金額\n山田太郎,1200\n"))
+	require.NoError(t, err)
+
+	detected := harness.NewRunner(t)
+	detected.WriteFile("detect_input.csv", string(sjis))
+	detected.Run("start", "input_detect.yaml").ExpectExitCode(0)
+	var back struct {
+		Headers []string         `json:"headers"`
+		Rows    []map[string]any `json:"rows"`
+	}
+	readJSON(t, detected, "out.json", &back)
+	require.Equal(t, []string{"氏名", "金額"}, back.Headers, "Shift_JIS is detected")
+	require.Equal(t, "山田太郎", back.Rows[0]["氏名"])
+
+	strict := harness.NewRunner(t)
+	strict.WriteFile("detect_input.csv", string(sjis))
+	result := strict.Run("start", "input_utf8_strict.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains("detect_input.csv: not valid UTF-8")
+	strict.ExpectNoFile("strict.xlsx")
+
+	neither := harness.NewRunner(t)
+	neither.WriteFile("neither_input.csv", "a,b\n\x81 ,2\n")
+	result = neither.Run("start", "input_detect_neither.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains("neither_input.csv: not valid UTF-8 or Shift_JIS")
+	neither.ExpectNoFile("neither.xlsx")
 }

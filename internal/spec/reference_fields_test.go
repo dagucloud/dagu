@@ -4,11 +4,15 @@
 package spec_test
 
 import (
+	"context"
 	"testing"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
@@ -20,6 +24,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 		Shell:      "${consts.shell}",
 		ShellArgs:  []string{"${consts.shell_arg}"},
 		WorkingDir: "${consts.workdir}",
+		Queue:      "${consts.queue}",
 		Preconditions: []*ir.Condition{
 			{Condition: "${env.READY}"},
 			{Eval: "${params.root_eval}", Expected: "ready"},
@@ -158,7 +163,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 							APIKeyName: "${env.MODEL_API_KEY}",
 						},
 					},
-					Tools: []string{"${consts.llm_tool}"},
+					ToolEntries: []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "${consts.llm_tool}", DAG: "${consts.llm_tool}", NameFromDAG: true}},
 				},
 				Messages: []ir.PromptMessage{
 					{Content: "${env.MESSAGE_CONTENT}"},
@@ -182,6 +187,7 @@ func TestReferenceFieldsEmitsValidationPathSet(t *testing.T) {
 		"shell",
 		"shell_args[0]",
 		"working_dir",
+		"queue",
 		"preconditions[0].condition",
 		"preconditions[1].eval",
 		"container.exec",
@@ -286,6 +292,48 @@ func TestReferenceFieldsIncludesHumanTaskArtifacts(t *testing.T) {
 	assert.Contains(t, got, "steps[0].with.artifacts[1]")
 }
 
+// A nested path input reads a backslash as path text whether the map holding
+// it decoded from YAML or was built as a map[string]string.
+func TestReferenceFieldsReadNestedPathInputs(t *testing.T) {
+	t.Parallel()
+
+	const executorType = "reference_fields_nested_path"
+	registry.RegisterExecutorCapabilities(executorType, registry.ExecutorCapabilities{
+		PathInputs: []string{"import.input_file"},
+	})
+	t.Cleanup(func() { registry.UnregisterExecutorCapabilities(executorType) })
+
+	const raw = `in\${steps.read.outputs.rows}`
+	tests := []struct {
+		name     string
+		imported any
+	}{
+		{name: "AnyMap", imported: map[string]any{"input_file": raw, "table": raw}},
+		{name: "StringMap", imported: map[string]string{"input_file": raw, "table": raw}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			dag := &ir.DAG{Steps: []ir.Step{{
+				Name: "load",
+				ExecutorConfig: ir.ExecutorConfig{
+					Type:   executorType,
+					Config: map[string]any{"import": tt.imported},
+				},
+			}}}
+
+			refs := make(map[string]int)
+			for _, field := range spec.ReferenceFields(dag) {
+				refs[field.Path] = len(field.Field.StepOutputReferences(field.Value))
+			}
+			assert.Equal(t, 1, refs["steps[0].with.import.input_file"])
+			assert.Equal(t, 0, refs["steps[0].with.import.table"])
+		})
+	}
+}
+
 // Only a numeric comparison resolves a reference in expected, so only that form
 // belongs in the reference set. Reporting a literal or regex pattern would
 // describe a resolution that never happens.
@@ -317,4 +365,51 @@ func TestReferenceFieldsIncludesOnlyNumericExpected(t *testing.T) {
 	assert.NotContains(t, paths, "steps[0].preconditions[2].expected")
 	assert.Equal(t, "num:<${params.low}", paths["steps[0].preconditions[3].expected_any[0]"])
 	assert.NotContains(t, paths, "steps[0].preconditions[3].expected_any[1]")
+}
+
+func TestReportValueReferenceNoticesIncludesQueue(t *testing.T) {
+	t.Parallel()
+
+	unresolvedDAG, err := spec.LoadYAML(context.Background(), []byte(`
+queue: "bench-${consts.missing}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var collector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(unresolvedDAG, &collector)
+	notices := collector.Notices()
+	require.Len(t, notices, 1)
+	assert.Equal(t, "queue", notices[0].FieldPath)
+	assert.Equal(t, "${consts.missing}", notices[0].Token)
+
+	declaredDAG, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - DEVICE_ID
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var declaredCollector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(declaredDAG, &declaredCollector)
+	declaredNotices := declaredCollector.Notices()
+	require.Len(t, declaredNotices, 1)
+	assert.Equal(t, "queue", declaredNotices[0].FieldPath)
+	assert.Equal(t, cmnvalue.NoticeClassRuntimeOnly, declaredNotices[0].Class)
+
+	defaultedDAG, err := spec.LoadYAML(context.Background(), []byte(`
+params:
+  - DEVICE_ID: unit-01
+queue: "bench-${params.DEVICE_ID}"
+steps:
+  - run: "true"
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	var defaultedCollector cmnvalue.ValueReferenceNoticeCollector
+	spec.ReportValueReferenceNotices(defaultedDAG, &defaultedCollector)
+	assert.Empty(t, defaultedCollector.Notices())
 }

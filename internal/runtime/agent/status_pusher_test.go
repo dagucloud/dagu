@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,15 +43,15 @@ func TestPushStatusUsesBoundedContext(t *testing.T) {
 	pusher := &blockingStatusPusher{errCh: make(chan error, 1)}
 	a := &Agent{statusPusher: pusher}
 
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	startedAt := time.Now()
 	go func() {
-		a.pushStatus(parentCtx, ir.DAGRunStatus{})
-		close(done)
+		done <- a.pushStatus(parentCtx, ir.DAGRunStatus{})
 	}()
 
 	select {
-	case <-done:
+	case err := <-done:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 	case <-time.After(time.Second):
 		t.Fatal("pushStatus did not return after its timeout")
 	}
@@ -110,26 +112,26 @@ func TestRecordCurrentStatusPreservesSnapshotOrder(t *testing.T) {
 		statusPusher: pusher,
 	}
 
-	firstDone := make(chan struct{})
+	firstDone := make(chan error, 1)
 	go func() {
-		a.recordCurrentStatus(t.Context(), nil)
-		close(firstDone)
+		_, err := a.recordCurrentStatus(t.Context(), nil)
+		firstDone <- err
 	}()
 	<-pusher.firstStarted
 
 	node.SetSubRuns([]runtime.SubDAGRun{{DAGRunID: "child-run", DAGName: "child"}})
 	secondStarted := make(chan struct{})
-	secondDone := make(chan struct{})
+	secondDone := make(chan error, 1)
 	go func() {
 		close(secondStarted)
-		a.recordCurrentStatus(t.Context(), nil)
-		close(secondDone)
+		_, err := a.recordCurrentStatus(t.Context(), nil)
+		secondDone <- err
 	}()
 
 	<-secondStarted
 	close(pusher.releaseFirst)
-	<-firstDone
-	<-secondDone
+	require.NoError(t, <-firstDone)
+	require.NoError(t, <-secondDone)
 
 	statuses := pusher.recordedStatuses()
 	require.Len(t, statuses, 2)
@@ -189,6 +191,51 @@ func TestRecordCurrentStatusWithheldWhileTerminalDelayed(t *testing.T) {
 
 	// Without a notification to wait for, the same status is published.
 	a.dag.MailOn = nil
+	_, err = a.recordCurrentStatus(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, pusher.count())
+}
+
+type unusedStepSecrets struct{}
+
+func (unusedStepSecrets) ResolveStepReference(context.Context, string, secretref.Ref) (string, error) {
+	return "", nil
+}
+
+// Spec 103: a handler that runs after the steps fetches its registry secret
+// while the attempt holds its lease, which a terminal status ends. The
+// terminal status stays unpublished until the handlers have run.
+func TestRecordCurrentStatusWithheldForHandlerSecret(t *testing.T) {
+	step := ir.Step{Name: "done"}
+	plan, err := runtime.NewPlan(step)
+	require.NoError(t, err)
+	plan.Nodes()[0].SetStatus(ir.NodeSucceeded)
+
+	reg := secretref.Ref{Name: "REG", Ref: "prod/reg"}
+	pusher := &recordingStatusPusher{}
+	a := &Agent{
+		dag: &ir.DAG{
+			Name:            "handler-secret",
+			Steps:           []ir.Step{step},
+			Secrets:         []secretref.Ref{reg},
+			SecretStepScope: true,
+			HandlerOn:       ir.HandlerOn{Exit: &ir.Step{Name: "onExit", Secrets: []string{"REG"}}},
+		},
+		dagRunID:     "run-1",
+		rootDAGRun:   ir.NewDAGRunRef("handler-secret", "run-1"),
+		plan:         plan,
+		runner:       runtime.New(&runtime.Config{}),
+		statusPusher: pusher,
+		runSecrets:   runctx.NewRunSecrets([]secretref.Ref{reg}, unusedStepSecrets{}),
+	}
+
+	status, err := a.recordCurrentStatus(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, status.Status)
+	require.Zero(t, pusher.count(), "terminal status was published before the handler fetched its secret")
+
+	// A handler that lists no deferred secret does not hold the status back.
+	a.dag.HandlerOn.Exit.Secrets = nil
 	_, err = a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
 	require.Equal(t, 1, pusher.count())

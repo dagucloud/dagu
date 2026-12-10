@@ -5,6 +5,8 @@ package scheduler
 
 import (
 	"context"
+	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
@@ -33,11 +35,16 @@ func NewWithHooksForTest(
 		deps.SchedulerPauseStore,
 		schedulerHooks{onLockWait: hooks.OnLockWait},
 		nil,
+		configScope(cfg),
 	)
 }
 
 func (s *RetryScanner) ScanForTest(ctx context.Context) error {
 	return s.scan(ctx)
+}
+
+func UnlaunchableExecutableForTest(t *testing.T) string {
+	return unlaunchableExecutable(t)
 }
 
 func LocalLaunchFailedForTest(err error) bool {
@@ -46,4 +53,20 @@ func LocalLaunchFailedForTest(err error) bool {
 
 func NewStartupExecutionErrorForTest(err error) error {
 	return newStartupExecutionError(err)
+}
+
+// WithQueueScanItemLimitForTest bounds one queue scan to limit items, so a
+// test can fill a scan window without queueing the production limit.
+func WithQueueScanItemLimitForTest(limit int) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.scanItemLimit = limit
+	}
+}
+
+// WithQueueFallbackIntervalForTest sets how long a parked queue scan waits
+// before it scans again without a wake.
+func WithQueueFallbackIntervalForTest(interval time.Duration) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.fallbackInterval = interval
+	}
 }

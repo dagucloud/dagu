@@ -38,23 +38,23 @@ func TestValidateStepOutputReferenceNotices(t *testing.T) {
 	}{
 		{
 			file:        "unknown_step_id.yaml",
-			stderrParts: []string{"${steps.build.outputs.image}", "reason=unknown_step_id", "steps[0].run"},
+			stderrParts: []string{"${steps.build.outputs.image}", "(reason: unknown_step_id)", "steps[0].run"},
 		},
 		{
 			file:        "self_reference.yaml",
-			stderrParts: []string{"${steps.build.outputs.image}", "reason=self_reference", "steps[0].run"},
+			stderrParts: []string{"${steps.build.outputs.image}", "(reason: self_reference)", "steps[0].run"},
 		},
 		{
 			file:        "unknown_output_name.yaml",
-			stderrParts: []string{"${steps.build.outputs.tag}", "reason=unknown_output_name", "steps[1].run"},
+			stderrParts: []string{"${steps.build.outputs.tag}", "(reason: unknown_output_name)", "steps[1].run"},
 		},
 		{
 			file:        "namespace_root_env.yaml",
-			stderrParts: []string{"${steps.build.outputs.image}", "reason=namespace_unavailable", "env[0]"},
+			stderrParts: []string{"${steps.build.outputs.image}", "(reason: namespace_unavailable)", "env[0]"},
 		},
 		{
 			file:        "namespace_handler.yaml",
-			stderrParts: []string{"${steps.build.outputs.image}", "reason=namespace_unavailable", "handler_on.success.run"},
+			stderrParts: []string{"${steps.build.outputs.image}", "(reason: namespace_unavailable)", "handler_on.success.run"},
 		},
 	}
 	for _, tc := range noticeCases {
@@ -132,6 +132,12 @@ func TestRuntimeStepOutputReferenceResolution(t *testing.T) {
 			file:    "outputs_write_publishes_step_outputs.yaml",
 			output:  "outputs-write.txt",
 			content: "write-v1\n",
+		},
+		{
+			name:    "number outputs insert as base-10 decimal text",
+			file:    "number_output_inserted_in_decimal_form.yaml",
+			output:  "number-output.txt",
+			content: "1045000\n1000000\n0.25\n",
 		},
 		{
 			name:    "escaped and unsupported text is preserved",

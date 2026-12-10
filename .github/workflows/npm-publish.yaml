@@ -12,7 +12,8 @@ on:
 
 env:
   VERSION: ${{ github.event.release.tag_name || inputs.version }}
-  NODE_VERSION: "22"
+  # Trusted publishing (OIDC) needs npm 11.5.1 or later, which Node 24 bundles.
+  NODE_VERSION: "24"
 
 permissions:
   contents: read
@@ -160,6 +161,7 @@ jobs:
 
           # All assets are now .tar.gz
           tar -xzf "/tmp/${ASSET_NAME}" dagu || tar -xzf "/tmp/${ASSET_NAME}" dagu.exe
+          tar -xzf "/tmp/${ASSET_NAME}" -C .. THIRD-PARTY-NOTICES.txt
 
           # Verify binary exists
           if [[ "$PLATFORM" == "win32" ]]; then
@@ -183,7 +185,6 @@ jobs:
       - name: Publish to NPM
         env:
           PACKAGE_NAME: ${{ matrix.package }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           cd "npm/${PACKAGE_NAME}"
           set -o pipefail
@@ -302,8 +303,6 @@ jobs:
             fi
             exit 1
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # Verify the published packages
   verify-packages:

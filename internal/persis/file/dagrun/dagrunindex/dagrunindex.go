@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -84,7 +86,10 @@ type Entry struct {
 	AutoRetryMaxInterval time.Duration
 	ProcGroup            string
 	DefinitionID         string
+	BackfillID           string
+	RetryDisabled        bool
 	ArchiveDir           string
+	Dates                []ir.DateValue
 	latestStatusSize     int64
 	latestStatusModTime  int64
 	runDirModTime        int64
@@ -249,6 +254,9 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 			AutoRetryMaxInterval: status.AutoRetryMaxInterval,
 			ProcGroup:            status.ProcGroup,
 			DefinitionID:         status.DAGDefinitionID(),
+			BackfillID:           status.BackfillID,
+			RetryDisabled:        status.RetryDisabled,
+			Dates:                status.Dates,
 			ArchiveDir:           status.ArchiveDir,
 			latestStatusSize:     statusInfo.Size(),
 			latestStatusModTime:  statusInfo.ModTime().UnixNano(),
@@ -598,6 +606,9 @@ func writeIndex(dayDir string, entries []Entry) error {
 			AutoRetryMaxInterval: int64(e.AutoRetryMaxInterval),
 			ProcGroup:            e.ProcGroup,
 			DefinitionId:         e.DefinitionID,
+			BackfillId:           e.BackfillID,
+			RetryDisabled:        e.RetryDisabled,
+			DatesJson:            encodeDates(e.Dates),
 			ArchiveDir:           e.ArchiveDir,
 		})
 	}
@@ -651,6 +662,9 @@ func protoToEntry(pe *indexv1.DAGRunIndexEntry) Entry {
 		AutoRetryMaxInterval: time.Duration(pe.AutoRetryMaxInterval),
 		ProcGroup:            pe.ProcGroup,
 		DefinitionID:         pe.DefinitionId,
+		BackfillID:           pe.BackfillId,
+		RetryDisabled:        pe.RetryDisabled,
+		Dates:                decodeDates(pe.DatesJson),
 		ArchiveDir:           pe.ArchiveDir,
 		latestStatusSize:     pe.LatestStatusSize,
 		latestStatusModTime:  pe.LatestStatusModTime,
@@ -726,28 +740,52 @@ func parseTimeToUnix(s string) int64 {
 	return t.Unix()
 }
 
-// parseStatusFile reads the status file. This is a local wrapper to avoid
-// importing the parent dagrun package (which would create a circular dependency).
-// It reads the file and finds the last valid JSON line.
-// Keep in sync with internal/dagrun/runstatus.go:StatusFromJSON if the format changes.
+// parseStatusFile returns the newest status in the status file.
 func parseStatusFile(filePath string) (*ir.DAGRunStatus, error) {
-	data, err := fileutil.ReadFile(filePath)
+	f, err := fileutil.Open(filePath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		_ = f.Close()
+	}()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	// Walk backwards to find the last valid status line.
-	for _, line := range slices.Backward(lines) {
-		line := strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		status, err := ir.StatusFromJSON(line)
-		if err == nil {
-			return status, nil
-		}
+	latest, err := statusfile.ReadLatest(context.Background(), f, info.Size())
+	if errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("no valid status found in %s", filePath)
 	}
+	if err != nil {
+		return nil, err
+	}
+	return latest.Status, nil
+}
 
-	return nil, fmt.Errorf("no valid status found in %s", filePath)
+// encodeDates writes a run's dates for the index, or nothing when it has
+// none.
+func encodeDates(dates []ir.DateValue) string {
+	if len(dates) == 0 {
+		return ""
+	}
+	data, err := json.Marshal(dates)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// decodeDates reads a run's dates from the index. An entry written before
+// the index kept dates has none, as its run recorded none.
+func decodeDates(data string) []ir.DateValue {
+	if data == "" {
+		return nil
+	}
+	var dates []ir.DateValue
+	if err := json.Unmarshal([]byte(data), &dates); err != nil {
+		return nil
+	}
+	return dates
 }

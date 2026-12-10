@@ -13,6 +13,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // Options configures the upgrade operation.
@@ -57,17 +58,49 @@ const (
 	InstallMethodBinary
 	InstallMethodHomebrew
 	InstallMethodSnap
-	InstallMethodDocker
+	InstallMethodContainer
 	InstallMethodGoInstall
+	InstallMethodDesktop
+	InstallMethodApt
+	InstallMethodDnf
+	InstallMethodManagedCopy
 )
 
+// installOwnerFile is the marker in the folder of the executable that names
+// who installed it and updates it.
+const installOwnerFile = "install-owner"
+
+// installOwnerMethods are the install methods an install-owner marker can
+// name. The marker holds the method's name.
+var installOwnerMethods = []InstallMethod{
+	InstallMethodDesktop,
+	InstallMethodApt,
+	InstallMethodDnf,
+	InstallMethodManagedCopy,
+}
+
+// containerMarkerFiles are created inside containers by Docker and Podman.
+var containerMarkerFiles = []string{"/.dockerenv", "/run/.containerenv"}
+
 var installMethodNames = map[InstallMethod]string{
-	InstallMethodUnknown:   "unknown",
-	InstallMethodBinary:    "binary",
-	InstallMethodHomebrew:  "homebrew",
-	InstallMethodSnap:      "snap",
-	InstallMethodDocker:    "docker",
-	InstallMethodGoInstall: "go install",
+	InstallMethodUnknown:     "unknown",
+	InstallMethodBinary:      "binary",
+	InstallMethodHomebrew:    "homebrew",
+	InstallMethodSnap:        "snap",
+	InstallMethodContainer:   "container",
+	InstallMethodGoInstall:   "go install",
+	InstallMethodDesktop:     "desktop",
+	InstallMethodApt:         "apt",
+	InstallMethodDnf:         "dnf",
+	InstallMethodManagedCopy: "managed-copy",
+}
+
+var installMethodUpgradeCommands = map[InstallMethod]string{
+	InstallMethodUnknown:   "dagu upgrade",
+	InstallMethodBinary:    "dagu upgrade",
+	InstallMethodHomebrew:  "brew upgrade dagu",
+	InstallMethodSnap:      "snap refresh dagu",
+	InstallMethodGoInstall: "go install github.com/dagucloud/dagu/v2/cmd@latest",
 }
 
 // String returns a human-readable name for the install method.
@@ -78,11 +111,27 @@ func (m InstallMethod) String() string {
 	return "unknown"
 }
 
-// DetectInstallMethod checks how dagu was installed.
+// UpgradeCommand returns the shell command that updates an installation made
+// this way, or "" when no single command applies.
+func (m InstallMethod) UpgradeCommand() string {
+	return installMethodUpgradeCommands[m]
+}
+
+// DetectInstallMethod checks how dagu was installed. An install-owner marker
+// in the folder of the executable, or in Contents/Resources for an
+// executable in Contents/MacOS of a macOS app bundle, decides it before any
+// other sign.
 func DetectInstallMethod() InstallMethod {
 	execPath, err := GetExecutablePath()
 	if err != nil {
 		return InstallMethodUnknown
+	}
+	return detectInstallMethod(execPath)
+}
+
+func detectInstallMethod(execPath string) InstallMethod {
+	if method, ok := installOwner(installOwnerDir(execPath)); ok {
+		return method
 	}
 
 	// Homebrew: path contains "/Cellar/" or "/homebrew/"
@@ -95,9 +144,8 @@ func DetectInstallMethod() InstallMethod {
 		return InstallMethodSnap
 	}
 
-	// Docker: /.dockerenv exists
-	if _, err := os.Stat("/.dockerenv"); err == nil {
-		return InstallMethodDocker
+	if runningInContainer() {
+		return InstallMethodContainer
 	}
 
 	// Go install: path in GOPATH/bin or GOBIN
@@ -113,18 +161,75 @@ func DetectInstallMethod() InstallMethod {
 	return InstallMethodBinary
 }
 
-// CanSelfUpgrade returns true if dagu can perform a self-upgrade.
+// installOwnerDir returns the folder that holds the install-owner marker of
+// the executable at execPath. Contents/MacOS of a signed macOS app bundle
+// holds only code, so the marker of an executable there lies in
+// Contents/Resources.
+func installOwnerDir(execPath string) string {
+	dir := filepath.Dir(execPath)
+	contents := filepath.Dir(dir)
+	if filepath.Base(dir) == "MacOS" && filepath.Base(contents) == "Contents" &&
+		strings.HasSuffix(filepath.Dir(contents), ".app") {
+		return filepath.Join(contents, "Resources")
+	}
+	return dir
+}
+
+// installOwner returns the install method that the install-owner marker in
+// dir names. A missing marker, or one with any other content, names none.
+func installOwner(dir string) (InstallMethod, bool) {
+	data, err := fileutil.ReadFile(filepath.Join(dir, installOwnerFile))
+	if err != nil {
+		return InstallMethodUnknown, false
+	}
+	value := strings.TrimSpace(string(data))
+	for _, method := range installOwnerMethods {
+		if method.String() == value {
+			return method, true
+		}
+	}
+	return InstallMethodUnknown, false
+}
+
+// runningInContainer reports whether dagu runs in an application container,
+// which is updated by pulling a new image rather than replacing its binary.
+func runningInContainer() bool {
+	// Kubernetes sets this in every pod, whichever container runtime runs it.
+	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
+		return true
+	}
+	for _, marker := range containerMarkerFiles {
+		if _, err := os.Stat(marker); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// CanSelfUpgrade returns true if dagu can perform a self-upgrade. Otherwise it
+// also returns how to update this installation instead.
 func CanSelfUpgrade() (bool, string) {
-	method := DetectInstallMethod()
+	return canSelfUpgrade(DetectInstallMethod())
+}
+
+func canSelfUpgrade(method InstallMethod) (bool, string) {
 	switch method {
 	case InstallMethodHomebrew:
-		return false, "Installed via Homebrew. Use 'brew upgrade dagu' instead."
+		return false, fmt.Sprintf("Installed via Homebrew. Use '%s' instead.", method.UpgradeCommand())
 	case InstallMethodSnap:
-		return false, "Installed via Snap. Use 'snap refresh dagu' instead."
-	case InstallMethodDocker:
-		return false, "Running in Docker. Pull the latest image instead."
+		return false, fmt.Sprintf("Installed via Snap. Use '%s' instead.", method.UpgradeCommand())
+	case InstallMethodContainer:
+		return false, "Running in a container. Pull the latest image instead."
 	case InstallMethodGoInstall:
-		return false, "Installed via go install. Use 'go install github.com/dagucloud/dagu/v2/cmd@latest' instead."
+		return false, fmt.Sprintf("Installed via go install. Use '%s' instead.", method.UpgradeCommand())
+	case InstallMethodDesktop:
+		return false, "Installed with Dagu Desktop. Update from Dagu Desktop."
+	case InstallMethodApt:
+		return false, "Installed with apt. Update with apt."
+	case InstallMethodDnf:
+		return false, "Installed with dnf. Update with dnf."
+	case InstallMethodManagedCopy:
+		return false, "Managed by Dagu Desktop. Update from Dagu Desktop."
 	case InstallMethodUnknown, InstallMethodBinary:
 		return true, ""
 	}
@@ -247,7 +352,8 @@ func FetchReleaseInfo(ctx context.Context, opts Options) (*ReleaseInfo, error) {
 	}, nil
 }
 
-// UpgradeWithReleaseInfo performs the upgrade using pre-fetched release information.
+// UpgradeWithReleaseInfo performs the upgrade using pre-fetched release
+// information. A nil store skips recording the result for update notices.
 func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo, store CacheStore) (*Result, error) {
 	result := &Result{
 		CurrentVersion:         config.Version,
@@ -355,12 +461,14 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 	}
 
 	// Update cache with new version info
-	_ = store.Save(&UpgradeCheckCache{
-		LastCheck:       time.Now(),
-		CurrentVersion:  info.Release.TagName,
-		LatestVersion:   info.Release.TagName,
-		UpdateAvailable: false,
-	})
+	if store != nil {
+		_ = store.Save(&UpgradeCheckCache{
+			LastCheck:       time.Now(),
+			CurrentVersion:  info.Release.TagName,
+			LatestVersion:   info.Release.TagName,
+			UpdateAvailable: false,
+		})
+	}
 
 	return result, nil
 }

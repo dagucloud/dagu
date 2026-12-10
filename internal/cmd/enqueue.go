@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/spf13/cobra"
 )
 
@@ -39,7 +40,7 @@ Examples:
 	)
 }
 
-var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, noReuseFlag}
+var enqueueFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, queueFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, noReuseFlag}
 
 func runEnqueue(ctx *Context, args []string) error {
 	if ctx.IsRemote() {
@@ -64,19 +65,30 @@ func runEnqueue(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to get queue override: %w", err)
 	}
 
-	dag, _, err := loadDAGWithParams(ctx, args, false)
+	dag, _, err := loadDAGWithParams(ctx, args, false, spec.WithQueue(queueOverride))
 	if err != nil {
 		return err
 	}
 
-	if queueOverride != "" {
-		dag.Queue = queueOverride
-	}
 	if err := applyWorkerLabelsOverride(ctx, dag); err != nil {
 		return err
 	}
 
 	if err := parseAndAppendLabels(ctx, dag); err != nil {
+		return err
+	}
+	nodeNames, err := nodeFlagValues(ctx)
+	if err != nil {
+		return err
+	}
+	targetNodes, err := narrowRun(ctx, dag, nodeNames)
+	if err != nil {
+		return err
+	}
+	// The queued run keeps the worker node it is bound to, and needs no
+	// coordinator until it leaves the queue.
+	worker, err := readBoundWorker(ctx, dag, targetNodes, true, "")
+	if err != nil {
 		return err
 	}
 
@@ -89,26 +101,37 @@ func runEnqueue(ctx *Context, args []string) error {
 		return fmt.Errorf("failed to get trigger actor: %w", err)
 	}
 
-	scheduleTime, err := parseScheduleTimeParam(ctx)
-	if err != nil {
-		return err
-	}
 	profileName, err := runtimeProfileNameParam(ctx)
 	if err != nil {
 		return err
 	}
+	slot, err := runSlotParams(ctx, dag, profileName, false)
+	if err != nil {
+		return err
+	}
+	slot = withDefaultSlot(ctx, dag, profileName, slot)
+	dates, err := slotDates(ctx, dag, profileName, slot)
+	if err != nil {
+		return err
+	}
+	reportRunDates(ctx, slot, dates)
 	noReuse, err := ctx.Command.Flags().GetBool("no-reuse")
 	if err != nil {
 		return fmt.Errorf("failed to read no-reuse: %w", err)
 	}
 
 	return enqueueDAGRun(ctx, dag, runID, runOptions{
-		triggerType:  triggerType,
-		triggerActor: triggerActor,
-		scheduleTime: scheduleTime,
-		profileName:  profileName,
-		definitionID: dagDefinitionIDFromEnv(),
-		noReuse:      noReuse,
+		triggerType:    triggerType,
+		triggerActor:   triggerActor,
+		scheduleTime:   slot.scheduleTime,
+		scheduleWindow: slot.window,
+		dates:          dates,
+		defaultSlot:    slot.isDefault,
+		profileName:    profileName,
+		definitionID:   dagDefinitionIDFromEnv(),
+		noReuse:        noReuse,
+		targetNodes:    targetNodes,
+		boundWorker:    worker,
 	})
 }
 
@@ -118,6 +141,9 @@ func runEnqueue(ctx *Context, args []string) error {
 func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) error {
 	dag.Location = ""
 
+	if err := ctx.checkLibraryEnqueue(); err != nil {
+		return fmt.Errorf("%w; run it with dagu start instead", err)
+	}
 	if !ctx.Config.Queues.Enabled {
 		return fmt.Errorf("queues are disabled in configuration")
 	}
@@ -128,19 +154,28 @@ func enqueueDAGRun(ctx *Context, dag *ir.DAG, dagRunID string, opts runOptions) 
 		return fmt.Errorf("DAG %q with ID %q already exists", dag.Name, dagRunID)
 	}
 
+	if err := ctx.DAGRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+		return err
+	}
+
 	queued, err := intake.EnqueueRun(ctx.Context, intake.QueueRequest{
 		DAGRunRepository:        ctx.Persistence.DAGRunRepository,
 		QueueStore:              ctx.Persistence.QueueStore,
 		DAG:                     dag,
 		DAGRunID:                dagRunID,
-		LogBaseDir:              ctx.Config.Paths.LogDir,
-		ArtifactBaseDir:         ctx.Config.Paths.ArtifactDir,
+		LogBaseDir:              ctx.projectPaths().LogDir,
+		ArtifactBaseDir:         ctx.projectPaths().ArtifactDir,
 		TriggerType:             opts.triggerType,
 		TriggerActor:            opts.triggerActor,
 		ScheduleTime:            opts.scheduleTime,
+		ScheduleWindow:          opts.scheduleWindow,
+		Dates:                   opts.dates,
+		DefaultSlot:             opts.defaultSlot,
 		ProfileName:             opts.profileName,
 		DefinitionID:            opts.definitionID,
 		NoReuse:                 opts.noReuse,
+		TargetNodes:             opts.targetNodes,
+		BoundWorker:             opts.boundWorker,
 		ProceedOnStatusCloseErr: true,
 	})
 	if err != nil {

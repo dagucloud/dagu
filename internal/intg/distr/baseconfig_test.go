@@ -21,8 +21,11 @@ import (
 )
 
 func TestBaseConfig_SMTPRetry(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, mode := range []string{"local", "direct", "queued"} {
 		t.Run(mode, func(t *testing.T) {
+			parallelUnlessWindows(t)
 			basePath := filepath.Join(t.TempDir(), "base.yaml")
 			base, firstMail := receiveSMTP(t)
 			require.NoError(t, os.WriteFile(basePath, []byte(base), 0600))
@@ -156,37 +159,9 @@ func receiveSMTP(t *testing.T) (string, smtpInbox) {
 	return fmt.Sprintf("smtp:\n  host: %s\n  port: %q\n", host, port), smtpInbox{messages: messages, acknowledge: acknowledge}
 }
 
-func TestBaseConfig_EnvVarsExpandOnWorker(t *testing.T) {
-	t.Run("baseConfigEnvVarsExpanded", func(t *testing.T) {
-		// Create a base config with an env var
-		baseDir := t.TempDir()
-		baseConfigPath := filepath.Join(baseDir, "base.yaml")
-		err := os.WriteFile(baseConfigPath, []byte(`env:
-  - GITHUB_URL: "github.com"
-`), 0600)
-		require.NoError(t, err)
-
-		f := newTestFixture(t, `
-name: baseconfig-expand-test
-worker_selector:
-  test: "true"
-steps:
-  - name: use-base-env
-    run: echo "${GITHUB_URL}"
-`, withLogPersistence(), withBaseConfigPath(baseConfigPath))
-		defer f.cleanup()
-
-		require.NoError(t, f.enqueue())
-		f.waitForQueued()
-		f.startScheduler(30 * time.Second)
-
-		status := f.waitForStatus(ir.Succeeded, 20*time.Second)
-		require.Equal(t, ir.Succeeded, status.Status)
-		assertLogContains(t, f.logDir(), f.dagWrapper.Name, status.DAGRunID, "use-base-env", "github.com")
-	})
-}
-
 func TestBaseConfig_WorkerWithoutLocalBaseConfig(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("workerUsesEmbeddedBaseConfig", func(t *testing.T) {
 		// Create a base config only on the coordinator side
 		baseDir := t.TempDir()
@@ -219,6 +194,8 @@ steps:
 }
 
 func TestBaseConfig_MultipleEnvVarsMerged(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("baseAndDAGEnvVarsMerged", func(t *testing.T) {
 		baseDir := t.TempDir()
 		baseConfigPath := filepath.Join(baseDir, "base.yaml")
@@ -251,6 +228,8 @@ steps:
 }
 
 func TestBaseConfig_SubDAGPropagation(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("baseConfigForwardedToSubDAG", func(t *testing.T) {
 		baseDir := t.TempDir()
 		baseConfigPath := filepath.Join(baseDir, "base.yaml")

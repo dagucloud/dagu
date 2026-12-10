@@ -343,6 +343,86 @@ func TestConfig_Validate(t *testing.T) {
 		require.NoError(t, cfg.Validate())
 	})
 
+	// gRPC metadata carries only printable ASCII, so a token with a line
+	// break would fail every coordinator call.
+	t.Run("PeerTokenWithLineBreak", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Core.Peer.Token = "first\nsecond"
+		err := cfg.Validate()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "peer.token")
+		assert.NotContains(t, err.Error(), "second")
+
+		cfg.Core.Peer.Token = "printable-Token_123"
+		require.NoError(t, cfg.Validate())
+	})
+
+	t.Run("PeerCAConflicts", func(t *testing.T) {
+		t.Parallel()
+		const (
+			bothCAs    = "use the built-in CA (peer.ca_cert_file, peer.ca_key_file) or your own certificates (peer.cert_file, peer.key_file, peer.client_ca_file), not both"
+			skipVerify = "peer.skip_tls_verify turns off the check that peer.ca_cert_file makes: remove one"
+		)
+		tests := []struct {
+			name    string
+			peer    Peer
+			wantErr string
+		}{
+			{name: "CACertWithCert", peer: Peer{CACertFile: "ca.crt", CertFile: "peer.crt"}, wantErr: bothCAs},
+			{name: "CAKeyWithKey", peer: Peer{CAKeyFile: "ca.key", KeyFile: "peer.key"}, wantErr: bothCAs},
+			{name: "CACertWithClientCA", peer: Peer{CACertFile: "ca.crt", ClientCaFile: "client-ca.crt"}, wantErr: bothCAs},
+			{name: "CACertWithSkipVerify", peer: Peer{CACertFile: "ca.crt", SkipTLSVerify: true}, wantErr: skipVerify},
+			{name: "CAPair", peer: Peer{CACertFile: "ca.crt", CAKeyFile: "ca.key"}},
+			{name: "OwnCertificates", peer: Peer{CertFile: "peer.crt", KeyFile: "peer.key", ClientCaFile: "client-ca.crt", SkipTLSVerify: true}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				cfg := validBaseConfig()
+				cfg.Core.Peer = tt.peer
+				err := cfg.Validate()
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.EqualError(t, err, tt.wantErr)
+			})
+		}
+	})
+
+	t.Run("WorkerInviteConflicts", func(t *testing.T) {
+		t.Parallel()
+		tests := []struct {
+			name    string
+			peer    Peer
+			wantErr string
+		}{
+			{name: "InsecureTrue", peer: Peer{Insecure: true}, wantErr: "worker.invite needs TLS: remove peer.insecure: true"},
+			{name: "CertFile", peer: Peer{Insecure: true, InsecureUnset: true, CertFile: "peer.crt"}, wantErr: "worker.invite needs the built-in CA: remove peer.cert_file or the invite"},
+			{name: "KeyFile", peer: Peer{KeyFile: "peer.key"}, wantErr: "worker.invite needs the built-in CA: remove peer.key_file or the invite"},
+			{name: "ClientCAFile", peer: Peer{ClientCaFile: "ca.crt"}, wantErr: "worker.invite needs the built-in CA: remove peer.client_ca_file or the invite"},
+			{name: "SkipTLSVerify", peer: Peer{SkipTLSVerify: true}, wantErr: "worker.invite needs the built-in CA: remove peer.skip_tls_verify: true or the invite"},
+			{name: "InsecureUnset", peer: Peer{Insecure: true, InsecureUnset: true}},
+			{name: "InsecureFalse", peer: Peer{}},
+			{name: "PeerToken", peer: Peer{Insecure: true, InsecureUnset: true, Token: "token"}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				cfg := validBaseConfig()
+				cfg.Core.Peer = tt.peer
+				cfg.Worker.Invite = "dagu1.pin.secret"
+				err := cfg.Validate()
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.EqualError(t, err, tt.wantErr)
+			})
+		}
+	})
+
 	t.Run("BuiltinAuth_TokenTTLAboveMaximum", func(t *testing.T) {
 		t.Parallel()
 		cfg := validBaseConfig()
@@ -1120,6 +1200,15 @@ func TestFindQueueConfig(t *testing.T) {
 		assert.Equal(t, 2, result.MaxActiveRuns)
 	})
 
+}
+
+func TestQueueLimit(t *testing.T) {
+	t.Parallel()
+
+	cfg := &Config{Queues: Queues{Enabled: true, Config: []QueueConfig{{Name: "shared", MaxActiveRuns: 3}, {Name: "unset"}}}}
+	assert.Equal(t, 3, cfg.QueueLimit("shared"))
+	assert.Equal(t, 1, cfg.QueueLimit("unset"), "a configured queue runs at least one")
+	assert.Equal(t, 1, cfg.QueueLimit("etl"), "a DAG's own queue runs one at a time")
 }
 
 func TestBrowserClientCertificateValidate(t *testing.T) {

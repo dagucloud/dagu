@@ -1,0 +1,8 @@
+steps:
+  - id: each
+    foreach:
+      items: [a, b]
+      steps:
+        - id: body
+          untrusted: true
+          run: ./scripts/test.sh

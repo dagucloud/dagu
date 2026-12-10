@@ -839,10 +839,7 @@ func validateSecurityContext(field string, securityContext *SecurityContext) err
 	if err := validateCapabilities(field+".capabilities", securityContext.Capabilities); err != nil {
 		return err
 	}
-	if err := validateSeccompProfile(field+".seccomp_profile", securityContext.SeccompProfile); err != nil {
-		return err
-	}
-	return nil
+	return validateSeccompProfile(field+".seccomp_profile", securityContext.SeccompProfile)
 }
 
 func validatePodSecurityContext(field string, podSecurityContext *PodSecurityContext) error {
@@ -878,10 +875,7 @@ func validatePodSecurityContext(field string, podSecurityContext *PodSecurityCon
 			return fmt.Errorf("%s.sysctls[%d].value: required", field, i)
 		}
 	}
-	if err := validateSeccompProfile(field+".seccomp_profile", podSecurityContext.SeccompProfile); err != nil {
-		return err
-	}
-	return nil
+	return validateSeccompProfile(field+".seccomp_profile", podSecurityContext.SeccompProfile)
 }
 
 func validateAffinity(field string, affinity *Affinity) error {
@@ -908,10 +902,7 @@ func validateAffinity(field string, affinity *Affinity) error {
 	if err := validatePodAffinityRules(field+".pod_affinity", affinity.PodAffinity); err != nil {
 		return err
 	}
-	if err := validatePodAffinityRules(field+".pod_anti_affinity", affinity.PodAntiAffinity); err != nil {
-		return err
-	}
-	return nil
+	return validatePodAffinityRules(field+".pod_anti_affinity", affinity.PodAntiAffinity)
 }
 
 func validatePodAffinityRules(field string, affinity *PodAffinity) error {
@@ -1971,14 +1962,4 @@ func constSchema(value any) *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Const: &value,
 	}
-}
-
-//go:fix inline
-func intPtr(v int) *int {
-	return new(v)
-}
-
-//go:fix inline
-func floatPtr(v float64) *float64 {
-	return new(v)
 }

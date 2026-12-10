@@ -335,10 +335,10 @@ func ApplyResourceLimits(host *container.HostConfig, limits *ir.ResourceLimits) 
 		return false
 	}
 	if limits.CPUMillis > 0 {
-		host.Resources.NanoCPUs = limits.CPUMillis * 1_000_000
+		host.NanoCPUs = limits.CPUMillis * 1_000_000
 	}
 	if limits.MemoryBytes > 0 {
-		host.Resources.Memory = limits.MemoryBytes
+		host.Memory = limits.MemoryBytes
 	}
 	return limits.CPUMillis > 0 || limits.MemoryBytes > 0
 }

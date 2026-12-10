@@ -651,9 +651,9 @@ steps:
     with:
       method: GET
       url: http://example.com
-      key: value
-      map:
-        foo: bar
+      silent: true
+      headers:
+        X-Test: value
 `)
 		dag, err := spec.LoadYAML(context.Background(), data)
 		require.NoError(t, err)
@@ -663,9 +663,9 @@ steps:
 		assert.Equal(t, map[string]any{
 			"method": "GET",
 			"url":    "http://example.com",
-			"key":    "value",
-			"map": map[string]any{
-				"foo": "bar",
+			"silent": true,
+			"headers": map[string]any{
+				"X-Test": "value",
 			},
 		}, th.Steps[0].ExecutorConfig.Config)
 	})
@@ -983,6 +983,7 @@ func TestBuildStepRepeatPolicy(t *testing.T) {
 		wantBackoff     float64
 		wantMaxInterval time.Duration
 		wantNoCondition bool
+		wantOnLimit     ir.RepeatOnLimit
 	}{
 		{
 			name: "RepeatPolicyBasic",
@@ -1171,6 +1172,74 @@ steps:
 			wantCondition:   "echo done",
 			wantExpected:    "done",
 		},
+		{
+			name: "RepeatPolicyWhileNoCondition",
+			yaml: `
+steps:
+  - name: "while-no-condition"
+    run: "echo test"
+    repeat_policy:
+      repeat: "while"
+      interval_sec: 10
+`,
+			wantMode:        ir.RepeatModeWhile,
+			wantInterval:    10 * time.Second,
+			wantNoCondition: true,
+		},
+		{
+			name: "RepeatPolicyUntilNoCondition",
+			yaml: `
+steps:
+  - name: "until-no-condition"
+    run: "echo test"
+    repeat_policy:
+      repeat: "until"
+      interval_sec: 10
+      limit: 3
+`,
+			wantMode:        ir.RepeatModeUntil,
+			wantInterval:    10 * time.Second,
+			wantLimit:       3,
+			wantNoCondition: true,
+		},
+		{
+			name: "RepeatPolicyUntilOnLimitFail",
+			yaml: `
+steps:
+  - name: "until-on-limit-fail"
+    run: "echo test"
+    repeat_policy:
+      repeat: until
+      condition: "pending"
+      expected: "done"
+      limit: 2
+      on_limit: fail
+`,
+			wantMode:      ir.RepeatModeUntil,
+			wantLimit:     2,
+			wantCondition: "pending",
+			wantExpected:  "done",
+			wantOnLimit:   ir.RepeatOnLimitFail,
+		},
+		{
+			name: "RepeatPolicyUntilOnLimitSucceed",
+			yaml: `
+steps:
+  - name: "until-on-limit-succeed"
+    run: "echo test"
+    repeat_policy:
+      repeat: until
+      condition: "pending"
+      expected: "done"
+      limit: 2
+      on_limit: succeed
+`,
+			wantMode:      ir.RepeatModeUntil,
+			wantLimit:     2,
+			wantCondition: "pending",
+			wantExpected:  "done",
+			wantOnLimit:   "",
+		},
 	}
 
 	for _, tt := range repeatPolicyTests {
@@ -1200,6 +1269,7 @@ steps:
 			if tt.wantMaxInterval > 0 {
 				assert.Equal(t, tt.wantMaxInterval, rp.MaxInterval)
 			}
+			assert.Equal(t, tt.wantOnLimit, rp.OnLimit)
 		})
 	}
 	// RepeatPolicy error tests
@@ -1221,28 +1291,60 @@ steps:
 			errContains: "invalid value for repeat: 'invalid'",
 		},
 		{
-			name: "RepeatPolicyWhileNoCondition",
+			name: "RepeatPolicyInvalidOnLimit",
 			yaml: `
 steps:
-  - name: "while-no-condition"
+  - name: "invalid-on-limit"
     run: "echo test"
     repeat_policy:
-      repeat: "while"
-      interval_sec: 10
+      repeat: until
+      condition: "pending"
+      expected: "done"
+      limit: 2
+      on_limit: abort
 `,
-			errContains: "repeat mode 'while' requires either 'condition' or 'exit_code' to be specified",
+			errContains: `repeat_policy.on_limit must be "fail" or "succeed"`,
 		},
 		{
-			name: "RepeatPolicyUntilNoCondition",
+			name: "RepeatPolicyOnLimitFailRequiresUntilCondition",
 			yaml: `
 steps:
-  - name: "until-no-condition"
+  - name: "on-limit-fail-while"
     run: "echo test"
     repeat_policy:
-      repeat: "until"
-      interval_sec: 10
+      repeat: while
+      condition: "pending"
+      expected: "done"
+      limit: 2
+      on_limit: fail
 `,
-			errContains: "repeat mode 'until' requires either 'condition' or 'exit_code' to be specified",
+			errContains: "repeat_policy.on_limit: fail requires repeat: until with a condition",
+		},
+		{
+			name: "RepeatPolicyOnLimitValidatedWithoutMode",
+			yaml: `
+steps:
+  - name: "no-mode-invalid-on-limit"
+    run: "echo test"
+    repeat_policy:
+      limit: 2
+      on_limit: abort
+`,
+			errContains: `repeat_policy.on_limit must be "fail" or "succeed"`,
+		},
+		{
+			name: "RepeatPolicyOnLimitFailRequiresLimit",
+			yaml: `
+steps:
+  - name: "on-limit-fail-no-limit"
+    run: "echo test"
+    repeat_policy:
+      repeat: until
+      condition: "pending"
+      expected: "done"
+      on_limit: fail
+`,
+			errContains: "repeat_policy.on_limit: fail requires a limit",
 		},
 		{
 			name: "RepeatPolicyInvalidType",
@@ -3882,9 +3984,7 @@ steps:
 `
 		ctx := context.Background()
 		// Set PATH env var for substitution test
-		origPath := os.Getenv("PATH")
-		defer func() { os.Setenv("PATH", origPath) }()
-		os.Setenv("PATH", "/usr/bin")
+		t.Setenv("PATH", "/usr/bin")
 
 		dag, err := spec.LoadYAML(ctx, []byte(yaml))
 		require.NoError(t, err)
@@ -4565,7 +4665,7 @@ steps:
 		require.NoError(t, err)
 
 		require.NotNil(t, dag.LLM)
-		assert.Equal(t, []string{"helper-dag"}, dag.LLM.Tools)
+		assert.Equal(t, []ir.ToolEntry{{Kind: ir.ToolEntryDAG, Name: "helper-dag", DAG: "helper-dag", NameFromDAG: true}}, dag.LLM.ToolEntries)
 		require.NotNil(t, dag.LLM.WebSearch)
 		assert.True(t, dag.LLM.WebSearch.Enabled)
 		require.NotNil(t, dag.LLM.WebSearch.MaxUses)
@@ -4573,7 +4673,7 @@ steps:
 
 		require.Len(t, dag.Steps, 1)
 		require.NotNil(t, dag.Steps[0].LLM)
-		assert.Equal(t, []string{"helper-dag"}, dag.Steps[0].LLM.Tools)
+		assert.Equal(t, dag.LLM.ToolEntries, dag.Steps[0].LLM.ToolEntries)
 		require.NotNil(t, dag.Steps[0].LLM.WebSearch)
 		assert.True(t, dag.Steps[0].LLM.WebSearch.Enabled)
 		require.NotNil(t, dag.Steps[0].LLM.WebSearch.MaxUses)

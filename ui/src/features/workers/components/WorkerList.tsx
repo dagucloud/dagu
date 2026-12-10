@@ -4,7 +4,12 @@ import type { components } from '../../../api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
 import { cn } from '../../../lib/utils';
 import WorkerHealth from './WorkerHealth';
+import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
+import { PeekLink } from '@/features/peek/PeekLink';
+import { runningTaskRoot } from '../../dag-runs/lib/dagRunUrls';
 import { I18nText } from '@/i18n/I18nText';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
+import { countWorkersBehind, WorkerVersion } from './WorkerVersion';
 
 type Worker = components['schemas']['Worker'];
 type RunningTask = components['schemas']['RunningTask'];
@@ -13,15 +18,9 @@ interface WorkerListProps {
   workers: Worker[];
   isLoading: boolean;
   errors?: string[];
-  onTaskClick?: (task: RunningTask) => void;
 }
 
-function WorkerList({
-  workers,
-  isLoading,
-  errors,
-  onTaskClick,
-}: WorkerListProps) {
+function WorkerList({ workers, isLoading, errors }: WorkerListProps) {
   const [expandedWorkers, setExpandedWorkers] = React.useState<Set<string>>(
     new Set()
   );
@@ -72,8 +71,23 @@ function WorkerList({
     );
   }
 
+  const behind = countWorkersBehind(workers);
+
   return (
     <div className="divide-y">
+      {behind > 0 && (
+        <div className="px-3 py-2 flex items-center gap-2 text-xs text-warning">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+          <I18nTemplate
+            text={
+              behind === 1
+                ? '{count} worker runs an older Dagu version than the server.'
+                : '{count} workers run an older Dagu version than the server.'
+            }
+            values={{ count: behind }}
+          />
+        </div>
+      )}
       {workers.map((worker) => {
         const isExpanded = expandedWorkers.has(worker.id);
         const hasRunningTasks =
@@ -108,6 +122,7 @@ function WorkerList({
               {/* Worker ID */}
               <div className="flex-1 min-w-0">
                 <div className="font-mono text-sm truncate">{worker.id}</div>
+                <WorkerVersion worker={worker} />
               </div>
 
               {/* Labels */}
@@ -165,11 +180,7 @@ function WorkerList({
                     />
                   </div>
                   {worker.runningTasks.map((task: RunningTask) => (
-                    <TaskRow
-                      key={task.dagRunId}
-                      task={task}
-                      onTaskClick={onTaskClick}
-                    />
+                    <TaskRow key={task.dagRunId} task={task} />
                   ))}
                 </div>
               </div>
@@ -195,7 +206,7 @@ function UtilizationBar({ busy, total }: { busy: number; total: number }) {
       <div className="h-1.5 bg-muted rounded-full overflow-hidden">
         <div
           className={cn(
-            'h-full transition-all duration-300',
+            'h-full transition-[width,background-color] duration-300',
             percentage >= 90
               ? 'bg-error'
               : percentage >= 70
@@ -213,13 +224,8 @@ function UtilizationBar({ busy, total }: { busy: number; total: number }) {
   );
 }
 
-function TaskRow({
-  task,
-  onTaskClick,
-}: {
-  task: RunningTask;
-  onTaskClick?: (task: RunningTask) => void;
-}) {
+function TaskRow({ task }: { task: RunningTask }) {
+  const remoteNode = useRemoteNode();
   const duration = React.useMemo(() => {
     if (!task.startedAt) return '';
     const start = new Date(task.startedAt).getTime();
@@ -234,30 +240,12 @@ function TaskRow({
   const isNestedTask =
     task.rootDagRunName && task.rootDagRunName !== task.dagName;
 
-  const handleClick = (e: React.MouseEvent) => {
-    if (e.metaKey || e.ctrlKey) {
-      // Open in new tab
-      let url: string;
-      if (task.parentDagRunName && task.parentDagRunId) {
-        const searchParams = new URLSearchParams();
-        searchParams.set('subDAGRunId', task.dagRunId);
-        searchParams.set('dagRunId', task.parentDagRunId);
-        searchParams.set('dagRunName', task.parentDagRunName);
-        url = `/dag-runs/${task.parentDagRunName}/${task.parentDagRunId}?${searchParams.toString()}`;
-      } else {
-        url = `/dag-runs/${task.dagName}/${task.dagRunId}`;
-      }
-      window.open(url, '_blank');
-    } else if (onTaskClick) {
-      // Open modal
-      onTaskClick(task);
-    }
-  };
-
+  const root = runningTaskRoot(task);
   return (
-    <div
+    <PeekLink
+      peek={{ dag: root.name, run: root.dagRunId, subRun: root.subDAGRunId }}
+      remoteNode={remoteNode}
       className="flex items-center gap-3 p-1.5 rounded bg-background/50 cursor-pointer hover:bg-background/80 transition-colors"
-      onClick={handleClick}
     >
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />
       <div className="flex-1 min-w-0">
@@ -286,7 +274,7 @@ function TaskRow({
       <div className="text-xs text-muted-foreground whitespace-nowrap">
         {duration}
       </div>
-    </div>
+    </PeekLink>
   );
 }
 

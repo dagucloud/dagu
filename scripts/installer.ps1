@@ -90,6 +90,9 @@ $Script:UninstallCopilotFiles = @()
 $Script:UninstallPathScopes = @()
 $Script:UninstallServicePresent = $false
 $Script:UninstallMultipleInstallsConfirmed = $false
+# Paths the caller chose. Empty means the default for the chosen setup.
+$Script:RequestedInstallDir = $InstallDir
+$Script:RequestedDaguHome = ""
 
 function Write-Section {
     param([string]$Message)
@@ -184,8 +187,12 @@ function Choose-OperationMode {
     if (Confirm-Choice "Install or repair Dagu now?" $true) {
         $script:Uninstall = $false
     }
-    else {
+    elseif (Confirm-Choice "Uninstall Dagu instead?" $false) {
         $script:Uninstall = $true
+    }
+    else {
+        Write-Info "No changes were made."
+        exit 0
     }
 }
 
@@ -371,14 +378,18 @@ function Resolve-Defaults {
     elseif (-not $ServiceScope) {
         $script:ServiceScope = "user"
     }
-    if (-not $InstallDir) {
-        if ($Service -eq "yes") {
-            $script:InstallDir = Join-Path ${env:ProgramFiles} "Dagu"
-        } else {
-            $script:InstallDir = Join-Path $env:LOCALAPPDATA "Programs\dagu"
-        }
+    if ($Script:RequestedInstallDir) {
+        $script:InstallDir = $Script:RequestedInstallDir
     }
-    if ($Service -eq "yes") {
+    elseif ($Service -eq "yes") {
+        $script:InstallDir = Join-Path ${env:ProgramFiles} "Dagu"
+    } else {
+        $script:InstallDir = Join-Path $env:LOCALAPPDATA "Programs\dagu"
+    }
+    if ($Script:RequestedDaguHome) {
+        $script:DaguHome = $Script:RequestedDaguHome
+    }
+    elseif ($Service -eq "yes") {
         $script:DaguHome = Join-Path $env:ProgramData "Dagu"
     } else {
         $script:DaguHome = Join-Path $env:LOCALAPPDATA "Dagu"
@@ -386,7 +397,9 @@ function Resolve-Defaults {
     $script:DaguExe = Join-Path $InstallDir "dagu.exe"
     $script:ServiceWrapperExe = Join-Path $InstallDir "dagu-service.exe"
     $script:ServiceConfigXml = Join-Path $InstallDir "dagu-service.xml"
-    $script:ServiceUrl = "http://$HostAddress`:$Port"
+    # 0.0.0.0 listens on every address, but Windows cannot connect to it.
+    $urlHost = if ($HostAddress -eq "0.0.0.0") { "127.0.0.1" } else { $HostAddress }
+    $script:ServiceUrl = "http://$urlHost`:$Port"
     if ($SkillsDir.Count -gt 0) {
         $script:SkillMode = "explicit"
     }
@@ -494,7 +507,9 @@ function Discover-UninstallArtifacts {
     }
 
     $cmd = Get-Command dagu.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($cmd -and $cmd.Source) {
+    # A Scoop shim sits next to a .shim file in the shims directory that every
+    # Scoop app shares, so neither the shim nor that PATH entry is removed.
+    if ($cmd -and $cmd.Source -and -not (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($cmd.Source, ".shim")))) {
         Add-UniqueItem ([ref]$Script:UninstallInstallPaths) $cmd.Source
         Add-UniqueItem ([ref]$Script:UninstallPathScopes) (Split-Path -Parent $cmd.Source)
     }
@@ -763,6 +778,17 @@ function Invoke-Uninstall {
                 try { Stop-Service -Name $Script:ServiceName -Force -ErrorAction SilentlyContinue } catch {}
                 & sc.exe delete $Script:ServiceName | Out-Null
             }
+            # A service that could not be removed must keep its wrapper and
+            # config, or it would start at the next boot with nothing left to
+            # remove it with. Windows drops a deleted service only once every
+            # handle to it is closed, so give it a moment.
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Service -Name $Script:ServiceName -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $deadline)) {
+                Start-Sleep -Seconds 1
+            }
+            if (Get-Service -Name $Script:ServiceName -ErrorAction SilentlyContinue) {
+                throw "The $($Script:ServiceName) Windows service is still registered, so its files were left in place. Stop whatever holds the service open, then run the uninstall again."
+            }
         }
     }
     foreach ($path in $Script:UninstallInstallPaths) {
@@ -832,21 +858,43 @@ function Invoke-InstallerWizard {
         return
     }
 
+    # Each prompt defaults to the value from the parameters, so pressing Enter keeps it.
     Write-Section "Recommended setup"
-    $script:Service = if (Confirm-Choice "Install Dagu as a background service?" $true) { "yes" } else { "no" }
+    $script:Service = if (Confirm-Choice "Install Dagu as a background service?" ($Service -eq "yes")) { "yes" } else { "no" }
     if ($script:Service -eq "yes") {
         $script:ServiceScope = "system"
     } else {
         $script:ServiceScope = "user"
     }
-    $script:HostAddress = if (Confirm-Choice "Open Dagu only on this computer?" $true) { "127.0.0.1" } else { "0.0.0.0" }
+    if (Confirm-Choice "Open Dagu only on this computer?" ($HostAddress -eq "127.0.0.1")) {
+        $script:HostAddress = "127.0.0.1"
+    }
+    elseif ($HostAddress -eq "127.0.0.1") {
+        $script:HostAddress = "0.0.0.0"
+    }
     $script:Port = Read-Default "Web UI port" $Port
-    $script:InstallDir = Read-Default "Install directory" $InstallDir
+    # A path the user accepts as offered stays a default, so it still follows
+    # the service choice if elevation is declined later.
+    Resolve-Defaults
+    $installDirAnswer = Read-Default "Install directory" $InstallDir
+    if ($installDirAnswer -ne $InstallDir) {
+        $script:RequestedInstallDir = $installDirAnswer
+    }
     if ($script:Service -eq "yes") {
-        $script:DaguHome = Read-Default "Dagu data directory" $DaguHome
-        $script:AdminUsername = Read-Default "Initial admin username" $(if ($AdminUsername) { $AdminUsername } else { "admin" })
-        if (-not $AdminPassword) {
-            $script:AdminPassword = Read-PasswordConfirm "Initial admin password"
+        $dataDirAnswer = Read-Default "Dagu data directory" $DaguHome
+        if ($dataDirAnswer -ne $DaguHome) {
+            $script:RequestedDaguHome = $dataDirAnswer
+        }
+        # The server creates the initial admin only while it has no users, so
+        # initial credentials are ignored for a data directory that holds users.
+        if (-not $AdminUsername -and -not $AdminPassword -and (Test-Path (Join-Path $dataDirAnswer "data\users\*.json"))) {
+            Write-Info "Keeping the existing accounts in $dataDirAnswer."
+        }
+        else {
+            $script:AdminUsername = Read-Default "Initial admin username" $(if ($AdminUsername) { $AdminUsername } else { "admin" })
+            if (-not $AdminPassword) {
+                $script:AdminPassword = Read-PasswordConfirm "Initial admin password"
+            }
         }
     }
     if ($DetectedSkillTargets -gt 0 -and $SkillsDir.Count -eq 0) {
@@ -869,19 +917,25 @@ function Test-IsAdmin {
     return $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# A single-quoted PowerShell literal keeps every character of a value.
+function ConvertTo-PsLiteral {
+    param([string]$Value)
+    return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Value) + "'"
+}
+
 function Get-ForwardArgs {
     $argsList = @()
-    if ($Version) { $argsList += @("-Version", $Version) }
-    if ($InstallDir) { $argsList += @("-InstallDir", $InstallDir) }
-    if ($Service) { $argsList += @("-Service", $Service) }
-    if ($ServiceScope) { $argsList += @("-ServiceScope", $ServiceScope) }
-    if ($HostAddress) { $argsList += @("-HostAddress", $HostAddress) }
-    if ($Port) { $argsList += @("-Port", $Port) }
-    if ($CoordinatorPort) { $argsList += @("-CoordinatorPort", $CoordinatorPort) }
-    foreach ($dir in $SkillsDir) { $argsList += @("-SkillsDir", $dir) }
-    if ($AdminUsername) { $argsList += @("-AdminUsername", $AdminUsername) }
-    if ($AdminPassword) { $argsList += @("-AdminPassword", $AdminPassword) }
-    if ($OpenBrowser) { $argsList += @("-OpenBrowser", $OpenBrowser) }
+    if ($Version) { $argsList += @("-Version", (ConvertTo-PsLiteral $Version)) }
+    if ($InstallDir) { $argsList += @("-InstallDir", (ConvertTo-PsLiteral $InstallDir)) }
+    if ($Service) { $argsList += @("-Service", (ConvertTo-PsLiteral $Service)) }
+    if ($ServiceScope) { $argsList += @("-ServiceScope", (ConvertTo-PsLiteral $ServiceScope)) }
+    if ($HostAddress) { $argsList += @("-HostAddress", (ConvertTo-PsLiteral $HostAddress)) }
+    if ($Port) { $argsList += @("-Port", (ConvertTo-PsLiteral $Port)) }
+    if ($CoordinatorPort) { $argsList += @("-CoordinatorPort", (ConvertTo-PsLiteral $CoordinatorPort)) }
+    if ($SkillsDir.Count -gt 0) { $argsList += @("-SkillsDir", (($SkillsDir | ForEach-Object { ConvertTo-PsLiteral $_ }) -join ",")) }
+    if ($AdminUsername) { $argsList += @("-AdminUsername", (ConvertTo-PsLiteral $AdminUsername)) }
+    if ($AdminPassword) { $argsList += @("-AdminPassword", (ConvertTo-PsLiteral $AdminPassword)) }
+    if ($OpenBrowser) { $argsList += @("-OpenBrowser", (ConvertTo-PsLiteral $OpenBrowser)) }
     if ($ServiceOnly) { $argsList += "-ServiceOnly" }
     if ($Uninstall) { $argsList += "-Uninstall" }
     if ($PurgeData) { $argsList += "-PurgeData" }
@@ -890,6 +944,17 @@ function Get-ForwardArgs {
     if ($DryRun) { $argsList += "-DryRun" }
     if ($VerboseMode) { $argsList += "-VerboseMode" }
     return $argsList
+}
+
+# Start-Process joins its arguments with spaces, which would split a path
+# such as C:\Program Files\Dagu, so the arguments travel as literals inside
+# an encoded command instead.
+function Start-ElevatedInstaller {
+    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
+    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
+    $command = "& $(ConvertTo-PsLiteral $tmpScript) $((Get-ForwardArgs) -join ' ')"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process -Verb RunAs powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -EncodedCommand $encoded" | Out-Null
 }
 
 function Ensure-ElevatedForService {
@@ -911,10 +976,7 @@ function Ensure-ElevatedForService {
         return
     }
 
-    $argsList = Get-ForwardArgs
-    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
-    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
-    Start-Process -Verb RunAs powershell -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmpScript) + $argsList | Out-Null
+    Start-ElevatedInstaller
     exit 0
 }
 
@@ -953,10 +1015,7 @@ function Ensure-ElevatedForUninstall {
         throw "Windows uninstall requires elevation for the detected service or machine-scoped install."
     }
 
-    $argsList = Get-ForwardArgs
-    $tmpScript = Join-Path $env:TEMP ("dagu-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
-    [IO.File]::WriteAllText($tmpScript, $Script:InstallerSource, [Text.Encoding]::UTF8)
-    Start-Process -Verb RunAs powershell -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $tmpScript) + $argsList | Out-Null
+    Start-ElevatedInstaller
     exit 0
 }
 
@@ -1018,6 +1077,7 @@ function Install-DaguBinary {
             return
         }
         New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
+        Stop-RunningService
         Move-Item -Path $sourceExe -Destination $DaguExe -Force
         Write-Success "Installed Dagu to $DaguExe"
     }
@@ -1060,7 +1120,11 @@ function Install-WinSWWrapper {
         return
     }
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Invoke-Download -Url (Get-WinSWDownloadUrl) -OutFile $ServiceWrapperExe
+    # Download first, so a failed download leaves a running service running.
+    $download = "$ServiceWrapperExe.download"
+    Invoke-Download -Url (Get-WinSWDownloadUrl) -OutFile $download
+    Stop-RunningService
+    Move-Item -Path $download -Destination $ServiceWrapperExe -Force
     Write-Success "Downloaded the Windows service wrapper"
 }
 
@@ -1102,10 +1166,35 @@ function Write-ServiceXml {
     }
     New-Item -ItemType Directory -Force -Path $DaguHome | Out-Null
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    if (Test-Path $ServiceConfigXml) {
-        Copy-Item $ServiceConfigXml "$ServiceConfigXml.$((Get-Date).ToString('yyyyMMddHHmmss')).bak"
-    }
     Set-Content -Path $ServiceConfigXml -Value $xml -Encoding UTF8
+}
+
+# The service runs as LocalSystem and runs the DAGs it finds in its data
+# directory, so only SYSTEM and Administrators may change that directory.
+# ProgramData would otherwise let every local user add files to it. A custom
+# data directory keeps the permissions its owner chose, and an existing one
+# is left alone: changing it would rewrite the permissions of every file in it.
+function Protect-ServiceDataDirectory {
+    if ($DryRun -or $DaguHome -ne (Join-Path $env:ProgramData "Dagu")) {
+        return
+    }
+    & icacls.exe $DaguHome /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not restrict access to $DaguHome (icacls exit code $LASTEXITCODE)."
+    }
+}
+
+# A running service holds dagu.exe and its wrapper open, so neither can be
+# replaced until it stops.
+function Stop-RunningService {
+    if ($Service -ne "yes" -or $DryRun) {
+        return
+    }
+    $existing = Get-Service -Name $Script:ServiceName -ErrorAction SilentlyContinue
+    if ($existing -and $existing.Status -ne "Stopped") {
+        Write-Info "Stopping the $($Script:ServiceName) service to replace its files"
+        Stop-Service -Name $Script:ServiceName -Force
+    }
 }
 
 function Invoke-WinSW {
@@ -1163,7 +1252,18 @@ function Install-WindowsService {
         return
     }
     Install-WinSWWrapper
+    # Back up only here: the later rewrite that drops the bootstrap password
+    # would otherwise leave a backup that still holds it. A file a failed run
+    # left with the password is not backed up either.
+    if (-not $DryRun -and (Test-Path $ServiceConfigXml) -and
+        -not (Select-String -LiteralPath $ServiceConfigXml -Pattern "INITIAL_ADMIN_PASSWORD" -SimpleMatch -Quiet)) {
+        Copy-Item $ServiceConfigXml "$ServiceConfigXml.$((Get-Date).ToString('yyyyMMddHHmmss')).bak"
+    }
+    $newDataDir = -not (Test-Path -LiteralPath $DaguHome)
     Write-ServiceXml -IncludeBootstrap
+    if ($newDataDir) {
+        Protect-ServiceDataDirectory
+    }
     if ($DryRun) {
         Write-Info "Would install and start the Dagu Windows service"
         return
@@ -1216,7 +1316,7 @@ function Verify-Bootstrap {
             try { Invoke-WinSW stop } catch {}
             throw "The Dagu service did not become healthy at $ServiceUrl and has been stopped. Check the logs in $(Join-Path $DaguHome 'logs')."
         }
-        Write-WarnMessage "No initial admin credentials were provided. Open $ServiceUrl/setup to finish the first-time setup."
+        Write-WarnMessage "No initial admin credentials were provided. If Dagu has no admin yet, open $ServiceUrl/setup to create one."
         return
     }
     if (-not (Wait-ForHealth)) {
@@ -1322,6 +1422,10 @@ function Show-Summary {
     elseif ($Service -eq "yes") {
         Write-Host ("First-time setup".PadRight(20) + "$ServiceUrl/setup")
     }
+    if ($Service -eq "yes") {
+        Write-Host ("Workflows".PadRight(20) + (Join-Path $DaguHome "dags"))
+        Write-Host ("Free monitoring".PadRight(20) + "$ServiceUrl/license#monitoring")
+    }
 }
 
 Show-Banner
@@ -1335,7 +1439,7 @@ if ($Uninstall) {
     Ensure-ElevatedForUninstall
     Show-UninstallPlan
     Invoke-Uninstall
-    if (Test-UninstallHasAnything) {
+    if (-not $DryRun -and (Test-UninstallHasAnything)) {
         Show-UninstallSummary
     }
     return

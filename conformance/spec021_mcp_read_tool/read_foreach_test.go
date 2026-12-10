@@ -32,6 +32,7 @@ func requireForeachRead(t *testing.T, result *mcpsdk.CallToolResult, target, uri
 // A failing foreach item is diagnosed by walking run -> foreachUri ->
 // foreach_items -> foreach_item -> step_log with item and bodyStepName.
 func TestReadForeachDrillDown(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	// Each item exits with its own value, so item 3 fails and item 0 succeeds
 	// under every shell the runner may pick.

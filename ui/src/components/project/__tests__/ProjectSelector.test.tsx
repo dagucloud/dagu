@@ -1,0 +1,250 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import React from 'react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProjectState, UserRole } from '@/api/v1/schema';
+import {
+  useLeaveGuardHost,
+  type LeaveGuard,
+} from '@/contexts/LeaveGuardHostContext';
+import {
+  ProjectProvider,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
+import type { Project } from '@/lib/project';
+import { ProjectSelector } from '../ProjectSelector';
+
+const clientGET = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/api', () => ({
+  useClient: () => ({ GET: clientGET }),
+}));
+
+function project(name: string, displayName: string): Project {
+  return {
+    name,
+    displayName,
+    createdAt: '2026-01-01T00:00:00Z',
+    state: ProjectState.active,
+    role: UserRole.developer,
+  };
+}
+
+const OPS = project('ops', 'Operations');
+const INFRA = project('infra', 'Infrastructure Team');
+
+function Location(): React.ReactElement {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+      <button type="button" onClick={() => navigate('/queues')}>
+        Queues
+      </button>
+    </>
+  );
+}
+
+// A page with a draft, which registers its leave guard as the editor does.
+function DraftPage({ guard }: { guard: LeaveGuard }): null {
+  const host = useLeaveGuardHost();
+  React.useEffect(() => host?.register(guard), [host, guard]);
+  return null;
+}
+
+function renderSelector(
+  path: string,
+  overrides: Partial<ProjectContextValue> = {},
+  guard?: LeaveGuard
+) {
+  const selectProject = vi.fn();
+  const value: ProjectContextValue = {
+    enabled: true,
+    projects: [OPS, INFRA],
+    loaded: true,
+    error: null,
+    project: 'ops',
+    selectProject,
+    refresh: vi.fn(),
+    ...overrides,
+  };
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <ProjectProvider value={value}>
+        <ProjectSelector />
+        <Location />
+        {guard && <DraftPage guard={guard} />}
+      </ProjectProvider>
+    </MemoryRouter>
+  );
+  return { selectProject };
+}
+
+async function choose(displayName: string): Promise<void> {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('combobox', { name: 'Project' }));
+  await user.click(screen.getByRole('option', { name: displayName }));
+}
+
+function location(): string {
+  return screen.getByTestId('location').textContent ?? '';
+}
+
+describe('ProjectSelector', () => {
+  beforeEach(() => {
+    clientGET.mockReset();
+    clientGET.mockResolvedValue({ response: { status: 200 } });
+  });
+
+  it('shows nothing to a user who sees one project', () => {
+    renderSelector('/dags', { projects: [OPS] });
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  });
+
+  it('lists the projects by display name', async () => {
+    renderSelector('/dags');
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent(
+      'Operations'
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'Project' }));
+    expect(
+      screen.getAllByRole('option').map((option) => option.textContent)
+    ).toEqual(['Operations', 'Infrastructure Team']);
+  });
+
+  it('keeps a workflow page that the other project has', async () => {
+    const { selectProject } = renderSelector('/dags/etl/spec?run=r1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
+      params: {
+        path: { fileName: 'etl' },
+        query: { remoteNode: 'local', project: 'infra' },
+      },
+    });
+    expect(location()).toBe('/dags/etl/spec');
+  });
+
+  // The sidebar shows local; the page reads the workflow on edge.
+  it('keeps the node of a workflow page', async () => {
+    renderSelector('/dags/etl?remoteNode=edge&run=r1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dags/etl?remoteNode=edge'));
+    expect(clientGET).toHaveBeenCalledWith('/dags/{fileName}', {
+      params: {
+        path: { fileName: 'etl' },
+        query: { remoteNode: 'edge', project: 'infra' },
+      },
+    });
+  });
+
+  // The draft is made while the other project is still being checked; the
+  // guard leaves only when there is no draft, as the editor's does.
+  it('asks a page with a draft first, and stays when the user keeps it', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    clientGET.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    let draft = false;
+    const guard = vi.fn<LeaveGuard>((leave) => {
+      if (!draft) leave();
+    });
+    const { selectProject } = renderSelector('/dags/etl', {}, guard);
+    await choose('Infrastructure Team');
+    draft = true;
+    answer({ response: { status: 200 } });
+
+    await waitFor(() => expect(guard).toHaveBeenCalledTimes(1));
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(location()).toBe('/dags/etl');
+
+    // The user accepts that the draft is lost.
+    guard.mock.calls[0]![0]();
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+  });
+
+  it('drops a switch whose check answers after the user left the page', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    clientGET.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { selectProject } = renderSelector('/dags/etl');
+    await choose('Infrastructure Team');
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Queues' }));
+    answer({ response: { status: 200 } });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(selectProject).not.toHaveBeenCalled();
+    expect(location()).toBe('/queues');
+  });
+
+  it('shows the workflow list when the other project lacks the workflow', async () => {
+    clientGET.mockResolvedValue({ response: { status: 404 } });
+    const { selectProject } = renderSelector('/dags/etl');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(location()).toBe('/dags');
+  });
+
+  it('leaves the log of a run for its workflow', async () => {
+    renderSelector('/dags/etl/dagRun-log');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dags/etl'));
+  });
+
+  // A wiki link may end in .md; the page is named without it.
+  it('keeps a wiki page that the other project has', async () => {
+    const { selectProject } = renderSelector('/wiki/ops/deploy.md');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('infra'));
+    expect(clientGET).toHaveBeenCalledWith('/wiki/page', {
+      params: {
+        query: { remoteNode: 'local', project: 'infra', path: 'ops/deploy' },
+      },
+    });
+    expect(location()).toBe('/wiki/ops/deploy.md');
+  });
+
+  it('shows the run list instead of a run of the project shown before', async () => {
+    renderSelector('/dag-runs/etl/r1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dag-runs'));
+    expect(clientGET).not.toHaveBeenCalled();
+  });
+
+  it('keeps a list page and its filters, but not the project of a link', async () => {
+    renderSelector('/dag-runs?status=4&project=ops');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/dag-runs?status=4'));
+  });
+
+  it('says why a user sees no project', () => {
+    renderSelector('/dags', { projects: [] });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'You have no role in any project.'
+    );
+  });
+
+  it('says why the projects failed to load, and reads them again', async () => {
+    const refresh = vi.fn();
+    renderSelector('/dags', { error: new Error('server down'), refresh });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Projects failed to load: server down'
+    );
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Retry' }));
+    expect(refresh).toHaveBeenCalled();
+  });
+});

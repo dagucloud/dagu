@@ -4,6 +4,10 @@
 // Package ref defines references to external secrets.
 package ref
 
+// ProviderConnection is the provider that exports a connection's access
+// token. Its key is the connection's name.
+const ProviderConnection = "connection"
+
 // Ref identifies a secret that is resolved at DAG execution time.
 type Ref struct {
 	// Name is the environment variable name to set.

@@ -1,0 +1,397 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package coordinator
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/project"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/workspace"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+const (
+	connectionAccessDenied = "connection access denied"
+	// connectionField is the YAML key of every field that declares a
+	// connection.
+	connectionField = "connection"
+	// connectionErrorDomain is the domain of the error details that a
+	// connection token answer carries.
+	connectionErrorDomain = "dagu.connection"
+)
+
+// legacyConnectionConsumers are the connection consumers that a worker ran
+// before workers reported them.
+var legacyConnectionConsumers = []string{spec.ConnectionConsumerMCP, spec.ConnectionConsumerSecret}
+
+// ConnectionNeedsAttentionReason is the error detail reason of a token
+// answer for a connection that needs reconnecting or whose app is invalid.
+const ConnectionNeedsAttentionReason = "CONNECTION_NEEDS_ATTENTION"
+
+// ConnectionTokenClient answers, for a run on a worker, the connections its
+// DAG declares.
+type ConnectionTokenClient interface {
+	// ResolveConnectionToken sends req to owner, or to any coordinator when
+	// owner is empty. An error from the coordinator keeps its gRPC status.
+	ResolveConnectionToken(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error)
+}
+
+func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	if !emptyCoordinatorOwner(owner) && !completeCoordinatorOwner(owner) {
+		return nil, fmt.Errorf("connection token owner coordinator endpoint is incomplete")
+	}
+	var resp *coordinatorv1.ResolveConnectionTokenResponse
+	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+		var err error
+		resp, err = client.client.ResolveConnectionToken(ctx, req)
+		if err != nil {
+			return err
+		}
+		if resp == nil {
+			return fmt.Errorf("coordinator %s returned empty connection token response", member.ID)
+		}
+		return nil
+	}
+	var err error
+	if completeCoordinatorOwner(owner) {
+		err = cli.callOwner(ctx, owner, false, call)
+	} else {
+		var members []serviceregistry.HostInfo
+		if members, err = cli.getCoordinatorMembers(ctx); err == nil {
+			err = cli.attemptCall(ctx, members, call)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return resp, nil
+}
+
+// ResolveConnectionToken answers a connection that the DAG of an attempt
+// dispatched to the calling worker declares, resolved in the attempt's
+// project while projects are on, and otherwise in the DAG's workspace. The
+// notification connection, which belongs to neither, never resolves.
+func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
+	// Only the coordinator's switch counts for a run on a worker, so the
+	// refusal names the coordinator.
+	if !h.connectionsEnabled {
+		return nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: connections are not enabled on the coordinator; set experimental_connections: true on it to use them", req.GetConnection())
+	}
+	if h.connectionStore == nil || h.connectionTokens == nil {
+		return nil, status.Error(codes.Unavailable, "connection store is not configured")
+	}
+	if req.GetConnection() == "" {
+		return nil, status.Error(codes.InvalidArgument, "connection is required")
+	}
+	ctx, dag, err := h.connectionDAG(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	ref, ok := declaredConnection(dag, req.GetConnection())
+	// A harness.run step whose provider is a reference declares the model
+	// connection that it takes from llm only once the reference resolves,
+	// and then checks it against its CLI, so it asks only for the binding.
+	byReference := !ok && req.GetCheckOnly() && spec.ReferenceModelConnection(dag, req.GetConnection())
+	if !ok && !byReference {
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
+	if byReference {
+		ref = ir.ConnectionRef{Name: req.GetConnection()}
+	}
+	owner, ok := h.connectionOwner(ctx, dag)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "connection %q: the DAG's workspace labels name no single valid workspace", ref.Name)
+	}
+	key := connection.Key{Workspace: owner, Name: ref.Name}
+
+	if req.GetCheckOnly() && !byReference {
+		if err := h.admitConnection(ctx, owner, ref); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+	}
+	conn, err := h.connectionStore.Get(ctx, key)
+	// The exception covers model connections alone, so for any other name the
+	// answer is the denial of an undeclared connection, which tells a missing
+	// connection from none of another provider.
+	if byReference && (errors.Is(err, connection.ErrNotFound) || (err == nil && !conn.Provider.HoldsModelKey())) {
+		return nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
+	if err != nil {
+		return nil, connectionRPCError(fmt.Errorf("connection %q: %w", ref.Name, err), codes.Internal)
+	}
+	// A model connection's key stays with the coordinator, so no worker
+	// gets a token or a binding of one. A check that admission passed, for
+	// model steps alone, answers its provider.
+	if conn.Provider.HoldsModelKey() {
+		if !req.GetCheckOnly() {
+			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrModelConnection)
+		}
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{
+			Provider: string(conn.Provider), ModelProtocols: modelProtocols(conn),
+		}}, nil
+	}
+	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
+	if req.GetCheckOnly() {
+		return resp, nil
+	}
+
+	// At least a second, so a token never expires before its answer is read.
+	minTTL := time.Duration(max(req.GetMinTtlSeconds(), 1)) * time.Second
+	var expiresIn time.Duration
+	if rejected := req.GetRejectedToken(); rejected != "" {
+		resp.AccessToken, expiresIn, err = h.connectionTokens.Rejected(ctx, conn, req.GetResource(), rejected, minTTL)
+	} else {
+		resp.AccessToken, expiresIn, err = h.connectionTokens.Token(ctx, conn, req.GetResource(), minTTL)
+	}
+	if err != nil {
+		return nil, connectionRPCError(err, codes.Internal)
+	}
+	resp.ExpiresInSeconds = expiresInSeconds(expiresIn)
+	// Only a token answer reads the account, so admission reads no token
+	// state (Spec 107 §Admission Checks).
+	resp.Binding.Account = h.connectionAccount(ctx, conn)
+	return resp, nil
+}
+
+// connectionOwner returns the owner of the connections of a run of dag in
+// the project ctx addresses: the project while projects are on, and
+// otherwise the DAG's workspace, secretpkg.GlobalWorkspace for a DAG without
+// the label. It reports false when the run has no owner, as for a DAG whose
+// workspace labels name no single valid workspace.
+func (h *Handler) connectionOwner(ctx context.Context, dag *ir.DAG) (string, bool) {
+	if h.projectsEnabled {
+		name := h.stores(ctx).Name
+		if scopeOf(ctx) == (dispatch.ProjectScope{}) {
+			name = project.DefaultName
+		}
+		return name, name != ""
+	}
+	ws, state := workspace.WorkspaceLabelFromLabels(dag.Labels)
+	return secretpkg.NormalizeWorkspace(ws), state != workspace.WorkspaceLabelInvalid
+}
+
+// admitConnection admits ref among the connections of owner, as
+// connectionOwner returns it.
+func (h *Handler) admitConnection(ctx context.Context, owner string, ref ir.ConnectionRef) error {
+	err := connection.Admit(ctx, h.connectionStore, owner, ref.Name, ref.Consumers, ref.Servers, ref.Origins)
+	if h.projectsEnabled && errors.Is(err, connection.ErrNotFound) {
+		return fmt.Errorf("%w: %q in project %q", connection.ErrNotFound, ref.Name, owner)
+	}
+	return err
+}
+
+// connectionAccount returns the account that conn acts as. A token state
+// that cannot be read leaves it empty, since the account is only shown.
+func (h *Handler) connectionAccount(ctx context.Context, conn *connection.Connection) string {
+	state, err := h.connectionStore.TokenState(ctx, conn)
+	if err != nil {
+		logger.Debug(ctx, "Failed to read the account of a connection", tag.Name(conn.Name), tag.Error(err))
+		return ""
+	}
+	return state.Account
+}
+
+// connectionDAG returns the DAG that req acts for, of an attempt whose lease
+// the calling worker holds and that was dispatched to it, with ctx
+// addressing the attempt's project. A coordinator that cannot check leases
+// fails as Internal, since FailedPrecondition tells the worker that the
+// connection needs reconnecting. A child the run reaches only by a
+// reference is denied with the reason.
+func (h *Handler) connectionDAG(ctx context.Context, req *coordinatorv1.ResolveConnectionTokenRequest) (context.Context, *ir.DAG, error) {
+	// Such a call is refused whatever the lease holds, so it is refused
+	// before the lease is read and tells nothing about the attempt.
+	if req.GetClaimToken() == "" && h.callerCertificate(ctx) == nil {
+		return ctx, nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: %s: a worker on the peer token must send the attempt's claim token; upgrade the worker", req.GetConnection(), connectionAccessDenied)
+	}
+	lease, err := h.heldLease(ctx, req.GetWorkerId(), req.GetAttemptKey(), req.GetAttemptId(), connectionAccessDenied)
+	if err != nil {
+		return ctx, nil, notReconnect(err)
+	}
+	if !h.dispatchedToCaller(ctx, lease, req.GetClaimToken()) {
+		return ctx, nil, status.Error(codes.PermissionDenied, connectionAccessDenied)
+	}
+	// The request names no project: the attempt's lease tells it.
+	ctx, err = h.inProject(ctx, lease.Project)
+	if err != nil {
+		return ctx, nil, notReconnect(err)
+	}
+	attempt, err := h.authorizedAttempt(ctx, lease, connectionAccessDenied)
+	if err != nil {
+		return ctx, nil, notReconnect(err)
+	}
+	dag, err := h.authorizedDAG(ctx, attempt, req.GetDagName(), connectionAccessDenied)
+	if status.Code(err) == codes.PermissionDenied {
+		return ctx, nil, status.Errorf(codes.PermissionDenied,
+			"connection %q: %s: DAG %q is not a child the run names as written, and a child named by a reference cannot use connections on the worker that runs its parent; name the child as written or give it a worker_selector",
+			req.GetConnection(), connectionAccessDenied, req.GetDagName())
+	}
+	if err != nil {
+		return ctx, nil, notReconnect(err)
+	}
+	return ctx, dag, nil
+}
+
+// notReconnect turns FailedPrecondition, which tells a worker that the
+// connection needs reconnecting, into Internal.
+func notReconnect(err error) error {
+	if status.Code(err) == codes.FailedPrecondition {
+		return status.Error(codes.Internal, status.Convert(err).Message())
+	}
+	return err
+}
+
+// dispatchedToCaller reports whether the call comes from the worker that
+// lease's attempt was dispatched to: one that sends the claim token issued
+// with the attempt, or that carries the worker certificate that accepted
+// it. Every worker on the peer token shares that credential, so such a
+// worker proves the dispatch only by the claim token.
+func (h *Handler) dispatchedToCaller(ctx context.Context, lease *dispatch.DAGRunLease, claimToken string) bool {
+	if lease.ClaimToken != "" && subtle.ConstantTimeCompare([]byte(lease.ClaimToken), []byte(claimToken)) == 1 {
+		return true
+	}
+	cert := h.callerCertificate(ctx)
+	return cert != nil && lease.CertificateID != "" && lease.CertificateID == cert.Subject.CommonName
+}
+
+// workerConnectionConsumers returns the connection consumers a worker runs:
+// those it reports, or, for a worker that reports only that it asks for
+// tokens, those that workers ran before they reported them. Such a worker
+// sends no claim token, so it proves its attempts only with a worker
+// certificate, and on the peer token runs none.
+func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []string, tokens bool) []string {
+	switch {
+	case len(reported) > 0:
+		return reported
+	case tokens && h.callerCertificate(ctx) != nil:
+		return legacyConnectionConsumers
+	}
+	return nil
+}
+
+// taskConnectionConsumers returns the connection consumers that the
+// definition of task and its local DAGs use. The load runs no eval, so it
+// has no side effect. A definition that fails to load uses none here;
+// preparing its attempt reports the failure.
+func taskConnectionConsumers(ctx context.Context, task *coordinatorv1.Task) []string {
+	// Every field that declares a connection is named connection, so a
+	// definition without the word declares none and is not loaded. A
+	// double-quoted YAML key can spell the word with escapes, which need a
+	// backslash.
+	if !mayDeclareConnections(task.Definition) && !mayDeclareConnections(task.BaseConfig) {
+		return nil
+	}
+	// Only the connections are read, so the load reads no skill.
+	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead()}
+	if task.BaseConfig != "" {
+		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
+	}
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	if err != nil {
+		return nil
+	}
+	return spec.ConnectionConsumers(dag)
+}
+
+func mayDeclareConnections(yaml string) bool {
+	return strings.Contains(yaml, connectionField) || strings.Contains(yaml, `\`)
+}
+
+// declaredConnection returns the connection named name that dag declares.
+func declaredConnection(dag *ir.DAG, name string) (ir.ConnectionRef, bool) {
+	for _, ref := range dag.Connections {
+		if ref.Name == name {
+			return ref, true
+		}
+	}
+	return ir.ConnectionRef{}, false
+}
+
+func connectionBinding(conn *connection.Connection) *coordinatorv1.ConnectionBinding {
+	binding := &coordinatorv1.ConnectionBinding{
+		Provider:         string(conn.Provider),
+		BoundHosts:       conn.AllBoundHosts(),
+		Resource:         conn.Resource,
+		AllowTokenExport: conn.AllowTokenExport,
+	}
+	for _, svc := range conn.Services {
+		binding.Services = append(binding.Services, &coordinatorv1.ConnectionService{Name: svc.Name, Access: string(svc.Access)})
+	}
+	return binding
+}
+
+// modelProtocols returns the names of the protocols that the model
+// connection conn serves, sorted.
+func modelProtocols(conn *connection.Connection) []string {
+	if conn.Model == nil {
+		return nil
+	}
+	protocols := make([]string, 0, len(conn.Model.Protocols))
+	for protocol := range conn.Model.Protocols {
+		protocols = append(protocols, string(protocol))
+	}
+	slices.Sort(protocols)
+	return protocols
+}
+
+// expiresInSeconds rounds up, and answers 1 for a token already past its
+// expiry, so only a token without an expiry answers 0.
+func expiresInSeconds(d time.Duration) int64 {
+	switch {
+	case d == 0:
+		return 0
+	case d < 0:
+		return 1
+	}
+	return int64((d + time.Second - 1) / time.Second)
+}
+
+// connectionRPCError maps err to a status. fallback is the code of an error
+// of no known kind.
+func connectionRPCError(err error, fallback codes.Code) error {
+	code := fallback
+	switch {
+	case errors.Is(err, connection.ErrNotFound):
+		code = codes.NotFound
+	case errors.Is(err, broker.ErrReconnectRequired):
+		code = codes.FailedPrecondition
+	case errors.Is(err, connection.ErrInvalid):
+		code = codes.InvalidArgument
+	case errors.Is(err, context.Canceled):
+		code = codes.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		code = codes.DeadlineExceeded
+	}
+	st := status.New(code, err.Error())
+	// A detail, which an older worker ignores, tells a broken connection
+	// from a pending one.
+	if errors.Is(err, broker.ErrNeedsAttention) {
+		if detailed, detailErr := st.WithDetails(&errdetails.ErrorInfo{Reason: ConnectionNeedsAttentionReason, Domain: connectionErrorDomain}); detailErr == nil {
+			st = detailed
+		}
+	}
+	return st.Err()
+}

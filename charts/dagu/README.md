@@ -101,6 +101,17 @@ Coordinator replicas must share the same `ReadWriteMany` volume. The durable lea
 
 Upgrades replace one coordinator at a time without creating surge replicas. With two or more replicas, at least one coordinator remains available throughout the rollout; with one replica, the replacement causes a brief coordinator outage. During the first upgrade from a version that fenced traffic by process ID, an older pod may temporarily reject traffic for work accepted by a newer pod. Workers retry final status, log, and artifact delivery through the available replicas during that mixed-version window.
 
+The scheduler also defaults to one replica. Set two replicas to keep a standby ready:
+
+```yaml
+scheduler:
+  replicas: 2
+```
+
+Scheduler replicas share the same `ReadWriteMany` volume and compete for one lock. The replica holding the lock schedules runs and consumes queues. The others wait, and one of them takes over when the lock is released or stops being renewed.
+
+Image tag `2.26.0` and earlier have a known limitation: a scheduler that stalls past `scheduler.lock_stale_threshold` can dispatch once more after a standby has taken over, so one schedule slot can run twice. Later releases stop dispatching before the lock can be taken over.
+
 Worker pools use their existing ephemeral `/data` volumes for per-run work, so the separate work root requires no additional volume. Custom deployments that instead share a durable work root across execution processes must drain those processes before upgrading from the nested work-directory layout. Old and new versions must not execute the same run concurrently during that transition.
 
 Install with those values:
@@ -112,6 +123,95 @@ helm upgrade --install dagu dagu/dagu \
   --values distributed-values.yaml \
   --wait
 ```
+
+### Peer TLS
+
+In distributed mode with Dagu releases after 2.27.0, the coordinator serves TLS and plaintext gRPC on port 50055, and the scheduler and UI, which share its data volume, connect over TLS with no setting. Earlier images connect without TLS, as before, and ignore `peer.existingCASecret`. A network path that cannot carry TLS, such as a sidecar proxy that expects plaintext gRPC, falls back to plaintext and keeps working. The chart does not generate the CA itself, so `helm template` renders the same output on every run.
+
+Worker pods do not share the data volume, so they connect without TLS until they get an invite or the CA. With Dagu 2.28.0 and later, an invite is simpler: the coordinator keeps its CA, and each worker pod gets its own worker certificate. Create a reusable invite in the UI pod, which shares the coordinator's data volume:
+
+```bash
+kubectl --namespace dagu exec deploy/dagu-ui -- \
+  dagu worker invite --config /etc/dagu/dagu.yaml --reusable \
+  --address dagu-coordinator:50055
+```
+
+The invite is the line after `Invite (reusable, ...)`. Store it in a Secret under the key `invite`, and name the Secret in `worker.inviteSecret`:
+
+```bash
+kubectl --namespace dagu create secret generic dagu-worker-invite \
+  --from-literal=invite='<the invite>'
+```
+
+```yaml
+worker:
+  inviteSecret: dagu-worker-invite
+```
+
+A new worker pod starts with an empty data volume, so it enrolls with the invite at each start; a single-use invite works for one pod only. Workers on an invite never fall back to plaintext, so a sidecar proxy in their path must pass TLS through. **Delete** under **Invites** on System Status stops new pods from joining, and pods that joined keep their certificates. The chart refuses `worker.inviteSecret` when `extraEnv` sets your own certificate files or `DAGU_WORKER_INVITE`, or sets `DAGU_PEER_INSECURE` or `DAGU_PEER_SKIP_TLS_VERIFY` to true.
+
+To move worker pods to TLS with the CA instead, store a CA in a Secret with the keys `ca.crt` and `ca.key`, and name it in `peer.existingCASecret`:
+
+```bash
+dagu peer init --out ./dagu-peer
+kubectl --namespace dagu create secret generic dagu-peer-ca \
+  --from-file=ca.crt=./dagu-peer/ca.crt \
+  --from-file=ca.key=./dagu-peer/ca.key
+```
+
+```yaml
+peer:
+  existingCASecret: dagu-peer-ca
+```
+
+Keep `podSecurityContext.fsGroup` set to the Dagu user's group so the pods can read the Secret. Until the coordinator restarts with the Secret's CA, pods that already use it fail their coordinator calls. Leave the value empty when `extraEnv` sets `DAGU_PEER_CERT_FILE` for your own certificates; the chart refuses to render both.
+
+Workers outside the cluster need the coordinator's port. Set `coordinator.service.type` to `LoadBalancer` or `NodePort`; the UI Ingress does not carry this traffic. `coordinator.service.annotations` takes provider-specific settings, such as those for an internal load balancer. Clients check a fixed certificate name, so the load balancer passes TCP through and needs no certificate.
+
+```yaml
+coordinator:
+  service:
+    type: LoadBalancer
+    annotations: {}
+```
+
+With Dagu releases after 2.27.0, set Dagu's `coordinator.require_token: true` through `extraEnv` as `DAGU_COORDINATOR_REQUIRE_TOKEN` before you expose the port outside the cluster, so the coordinator accepts only calls that carry the peer token. Set `peer.existingCASecret` as well, so worker pods in the cluster send the token over TLS. To keep every pod on TLS with no fallback to plaintext, also set `DAGU_PEER_INSECURE` to `false` in `extraEnv`; a network path that cannot carry TLS then fails instead. Set the token for every pod as `DAGU_PEER_TOKEN` from your own Secret, such as one made from the `token` file `dagu peer init` writes. `extraEnv` applies to every Dagu pod, so the coordinator, scheduler, UI, and workers use the same token:
+
+```bash
+kubectl --namespace dagu create secret generic dagu-peer-token \
+  --from-file=token=./dagu-peer/token
+```
+
+```yaml
+extraEnv:
+  - name: DAGU_COORDINATOR_REQUIRE_TOKEN
+    value: "true"
+  - name: DAGU_PEER_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: dagu-peer-token
+        key: token
+```
+
+Workers outside the cluster set the same value in `peer.token`. Give them the `ca.crt` from the `peer.existingCASecret` Secret too, and set `peer.ca_cert_file` to that file with `peer.insecure: false`, so they use TLS and never fall back to plaintext:
+
+```yaml
+peer:
+  token: "<the token>"
+  ca_cert_file: /etc/dagu/ca.crt
+  insecure: false
+```
+
+### Graceful Shutdown
+
+Stopping a pod ends the DAG runs inside it, and an upgrade stops every pod. Set `shutdown.drainTimeoutSeconds` to let them finish first: a stopping pod then starts no new runs and waits up to that long for its running runs. Runs still going at the end stop as before. Each pod's `terminationGracePeriodSeconds` becomes the drain plus room for cleanup.
+
+```yaml
+shutdown:
+  drainTimeoutSeconds: 300
+```
+
+In standalone mode an upgrade waits for the drain, because only one pod can use the data volume, so give `helm upgrade --wait` a `--timeout` longer than the drain plus the time the new pod takes to become ready, such as `--timeout 10m` for a 300-second drain. A worker pod's grace period is the drain plus `worker.shutdownTimeoutSeconds` (Dagu's default is 60) plus 15 seconds; set that value rather than `DAGU_WORKER_SHUTDOWN_TIMEOUT` in `extraEnv`, so both agree. In distributed mode, the server and scheduler pods carry only runs that stay local, and each worker pod drains its own runs. The default, `0`, stops runs at once and leaves the grace period at the Kubernetes default. Image tag `2.26.0` and earlier do not drain.
 
 ## Configuration
 
@@ -243,6 +343,28 @@ workerSelector:
   gpu: "true"
 ```
 
+Each worker pod reports `<pod name>@<pid>` as its worker ID. A Deployment replaces its pods with new names on every rollout, so these workers are not nodes and leave no offline nodes behind. To keep a pool's worker ID across rollouts, give the pool a stable `workerId`; Dagu releases after 2.27.0 list such a worker as a worker node, with its labels, in `dagu nodes list` and on the Nodes page. One ID names one worker, so the chart refuses a `workerId` on a pool with more than one replica, and the same ID on two pools:
+
+```yaml
+workerPools:
+  gpu:
+    replicas: 1
+    workerId: gpu-01
+    labels:
+      gpu: "true"
+```
+
+Such a pool uses the `Recreate` strategy, so a rollout stops the old pod before it starts the new one. A pod deleted by hand is replaced at once, so for its termination grace period two pods can report the same ID.
+
+Chart versions before 2.0.9 set the worker ID to the pod name. After an upgrade, worker IDs change from `<pod>` to `<pod>@<pid>`.
+
+The Deployment of an existing pool keeps the `rollingUpdate` settings that Kubernetes filled in, which the `Recreate` strategy forbids, so an upgrade that adds `workerId` to the pool fails with `spec.strategy.rollingUpdate: Forbidden`. Switch the pool's strategy in one request before the upgrade. The Deployment is `<fullname>-worker-<pool>`, such as `dagu-worker-gpu` for a release named `dagu`:
+
+```bash
+kubectl patch deployment dagu-worker-gpu --namespace dagu --type=json \
+  -p='[{"op":"replace","path":"/spec/strategy/type","value":"Recreate"},{"op":"remove","path":"/spec/strategy/rollingUpdate"}]'
+```
+
 ### Cross-Origin Browser Access
 
 Cross-origin browser access is disabled by default. This does not affect the bundled Dagu UI because it uses the same origin as the API. To allow a separate browser application to call Dagu, list its exact origins:
@@ -255,6 +377,20 @@ config:
 ```
 
 Set `config.corsAllowedOrigins: ["*"]` only when any website should be allowed to call the API. Wildcard CORS does not allow credentials and is especially risky with `auth.mode: none`.
+
+### Allowed Host Names
+
+Where no credential is needed (every request with `auth.mode: none`, and first-admin setup), Dagu answers to IP addresses, single-label names, names under the special-use domains `localhost`, `local` (including `svc.cluster.local`), `internal`, `test`, `example`, `invalid`, `alt`, `home.arpa`, and `service.arpa`, the `config.publicUrl` host, and listed names. It also answers to its own hostname (in Kubernetes, the pod's single-label name) and to a connected Tailscale tunnel's name. This blocks DNS-rebinding pages, which need a name that public DNS answers for. The chart adds `ingress.host` when the chart ingress is enabled. List any other name Dagu is reached under:
+
+```yaml
+config:
+  allowedHosts:
+    - dagu.example.com
+    - .corp.example.com # the domain and its subdomains
+    - .lan # a private domain no standard reserves
+```
+
+`["*"]` accepts every host name and turns the check off for those requests, so any website can then reach a Dagu with `auth.mode: none`, or a fresh install's setup, through DNS rebinding. Use it only when Dagu is not reachable from users' browsers.
 
 ### IP Access Allowlist
 
@@ -356,7 +492,7 @@ auth:
   mode: "builtin"  # Options: "none", "basic", "builtin" (default)
   builtin:
     token:
-      secret: ""               # optional: auto-generated at {data_dir}/auth/token_secret
+      secret: ""               # optional: generated when empty
       ttl: "24h"
 ```
 

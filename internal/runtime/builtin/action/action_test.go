@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,22 +78,52 @@ func TestResolveSourceBundleCachesByResolvedSHA(t *testing.T) {
 	require.NoError(t, err)
 
 	toolsDir := t.TempDir()
-	root, resolved, err := cloneGitSource(ctx, repoDir, "v1", resolveOptions{
+	bundle, err := cloneGitSource(ctx, repoDir, "v1", resolveOptions{
 		ToolsDir: toolsDir,
 	})
 	require.NoError(t, err)
 
 	repoKey := hashRef(gitURL(repoDir))
-	assert.Equal(t, filepath.Join(toolsDir, "actions", "source", repoKey, sha), root)
-	assert.Equal(t, sha, resolved)
-	assert.FileExists(t, filepath.Join(root, manifestFileName))
+	assert.Equal(t, filepath.Join(toolsDir, "actions", "source", repoKey, sha), bundle.RootDir)
+	assert.Equal(t, sha, bundle.ResolvedRef)
+	assert.FileExists(t, filepath.Join(bundle.RootDir, manifestFileName))
 
 	// A pinned commit remains usable when the source repository is unavailable.
-	require.NoError(t, os.Rename(filepath.Join(repoDir, ".git"), filepath.Join(repoDir, ".git-offline")))
-	cached, cachedSHA, err := cloneGitSource(ctx, repoDir, sha, resolveOptions{ToolsDir: toolsDir})
+	takeGitActionRepoOffline(t, repoDir)
+	cached, err := cloneGitSource(ctx, repoDir, sha, resolveOptions{ToolsDir: toolsDir})
 	require.NoError(t, err)
-	assert.Equal(t, root, cached)
-	assert.Equal(t, sha, cachedSHA)
+	assert.Equal(t, bundle.RootDir, cached.RootDir)
+	assert.Equal(t, sha, cached.ResolvedRef)
+}
+
+// A version that names a tag runs the commit it resolved to last time when
+// the source repository cannot be reached, and follows the tag while it can.
+func TestCloneGitSourceUsesLastResolvedCommitOffline(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repoDir := writeGitActionRepo(t)
+	opts := resolveOptions{ToolsDir: t.TempDir()}
+	_, err := cloneGitSource(ctx, repoDir, "v1", opts)
+	require.NoError(t, err)
+
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("moved\n"), 0o600))
+	commitGitActionRepo(t, repoDir, "move v1")
+	require.NoError(t, runGit(ctx, repoDir, "tag", "--force", "v1"))
+	moved, err := gitRevParse(ctx, repoDir)
+	require.NoError(t, err)
+
+	online, err := cloneGitSource(ctx, repoDir, "v1", opts)
+	require.NoError(t, err)
+	assert.Equal(t, moved, online.ResolvedRef)
+	assert.False(t, online.Offline)
+
+	takeGitActionRepoOffline(t, repoDir)
+	offline, err := cloneGitSource(ctx, repoDir, "v1", opts)
+	require.NoError(t, err)
+	assert.Equal(t, online.RootDir, offline.RootDir)
+	assert.Equal(t, moved, offline.ResolvedRef)
+	assert.True(t, offline.Offline)
 }
 
 func TestResolvePackagePrefixRejectsTraversal(t *testing.T) {
@@ -287,14 +318,27 @@ func writeGitActionRepo(t *testing.T) string {
 	dir := t.TempDir()
 	require.NoError(t, runGit(ctx, dir, "init"))
 	writeManifestOnly(t, dir, "git-action")
+	commitGitActionRepo(t, dir, "initial action")
+	require.NoError(t, runGit(ctx, dir, "tag", "v1"))
+	return dir
+}
+
+func commitGitActionRepo(t *testing.T, dir, message string) {
+	t.Helper()
+	ctx := context.Background()
 	require.NoError(t, runGit(ctx, dir, "add", "."))
 	require.NoError(t, runGit(ctx, dir,
 		"-c", "user.name=Dagu Test",
 		"-c", "user.email=dagu-test@example.com",
-		"commit", "-m", "initial action",
+		"commit", "-m", message,
 	))
-	require.NoError(t, runGit(ctx, dir, "tag", "v1"))
-	return dir
+}
+
+// takeGitActionRepoOffline makes the repository unreachable to git, as a
+// remote is when the network is down.
+func takeGitActionRepoOffline(t *testing.T, dir string) {
+	t.Helper()
+	require.NoError(t, fileutil.Rename(filepath.Join(dir, ".git"), filepath.Join(dir, ".git-offline")))
 }
 
 func writeManifestOnly(t *testing.T, dir, name string) {

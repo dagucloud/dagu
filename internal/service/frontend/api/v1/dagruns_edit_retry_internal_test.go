@@ -190,6 +190,96 @@ func TestEditRetryDAGRun_DispatchesSeededRetryWithSkippedOutputs(t *testing.T) {
 	require.True(t, previousStatus.Nodes[0].SkippedByRetry)
 }
 
+// An edit-retry of a backfill run is still the backfill's: it keeps the
+// backfill ID and the trigger type backfill.
+func TestEditRetryDAGRun_RefusesRetryDisabledRun(t *testing.T) {
+	ctx := context.Background()
+	api, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
+	seedEditRetrySourceAttemptWithProfileName(t, ctx, api.dagRunRepository, dag, "source-run", "", ir.WithRetryDisabled(true))
+
+	_, err := api.EditRetryDAGRun(ctx, openapiv1.EditRetryDAGRunRequestObject{
+		Name:     dag.Name,
+		DagRunId: "source-run",
+		Body: &openapiv1.EditRetryDAGRunJSONRequestBody{
+			DagRunId: ptrOf("edit-run"),
+			Spec:     editRetryEditedYAMLWithWorkerSelector(),
+		},
+	})
+
+	var apiErr *Error
+	require.ErrorAs(t, err, &apiErr)
+	require.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+	_, err = api.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "edit-run"))
+	require.Error(t, err)
+}
+
+func TestEditRetryDAGRun_KeepsBackfillIdentity(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	api, dag := setupEditRetryAPI(t, tmpDir, editRetrySourceYAML())
+	seedEditRetrySourceAttemptWithProfileName(t, ctx, api.dagRunRepository, dag, "source-run", "",
+		ir.WithTriggerType(ir.TriggerTypeBackfill), ir.WithBackfillID("bf123456"))
+	api.coordinatorCli = &retryCoordinatorRecorder{}
+
+	_, err := api.EditRetryDAGRun(ctx, openapiv1.EditRetryDAGRunRequestObject{
+		Name:     dag.Name,
+		DagRunId: "source-run",
+		Body: &openapiv1.EditRetryDAGRunJSONRequestBody{
+			DagRunId: ptrOf("edit-run"),
+			Spec:     editRetryEditedYAMLWithWorkerSelector(),
+		},
+	})
+	require.NoError(t, err)
+
+	attempt, err := api.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "edit-run"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "bf123456", status.BackfillID)
+	require.Equal(t, ir.TriggerTypeBackfill, status.TriggerType)
+}
+
+// An edit-retry of a narrowed run keeps the list and its record, also when the
+// edited DAG selects workers (RFC 013 §Narrowing a run).
+func TestEditRetryDAGRun_KeepsNodeList(t *testing.T) {
+	ctx := context.Background()
+	api, dag := setupEditRetryAPI(t, t.TempDir(), editRetrySourceYAML())
+	record := &ir.NodeListRecord{Skipped: true, Ran: true}
+	seedEditRetrySourceAttemptWithProfileName(t, ctx, api.dagRunRepository, dag, "source-run", "",
+		ir.WithTargetNodes([]string{"web01"}), ir.WithNodeListRecord(record))
+	// The run waits in a queue, so the test reads it without launching it.
+	api.config.Queues.Enabled = true
+	api.config.Queues.Config = []config.QueueConfig{{Name: dag.ProcGroup(), MaxActiveRuns: 1}}
+	api.queueStore = persiststore.NewQueueStore(testutil.NewMemoryBackend().Collection("queue"))
+
+	editRetry := func(runID, spec string) error {
+		_, err := api.EditRetryDAGRun(ctx, openapiv1.EditRetryDAGRunRequestObject{
+			Name:     dag.Name,
+			DagRunId: "source-run",
+			Body:     &openapiv1.EditRetryDAGRunJSONRequestBody{DagRunId: ptrOf(runID), Spec: spec},
+		})
+		return err
+	}
+
+	require.NoError(t, editRetry("edit-run", editRetryEditedYAML()))
+	attempt, err := api.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "edit-run"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"web01"}, status.TargetNodes)
+	require.Equal(t, record, status.NodeList)
+
+	require.NoError(t, editRetry("edit-run-workers", editRetryEditedYAMLWithWorkerSelector()))
+	attempt, err = api.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "edit-run-workers"))
+	require.NoError(t, err)
+	status, err = attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"web01"}, status.TargetNodes)
+	snapshot, err := attempt.ReadDAG(ctx)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"region": "apac"}, snapshot.WorkerSelector)
+}
+
 func TestEditRetryDAGRun_RejectsDistributedBuildWorkflow(t *testing.T) {
 	ctx := context.Background()
 	tmpDir := t.TempDir()
@@ -440,6 +530,7 @@ func TestEditRetryDAGRun_RejectsIneligibleRequestedSkipStep(t *testing.T) {
 }
 
 func TestLoadInlineDAGDoesNotFreezeProcessWorkingDir(t *testing.T) {
+	// Not parallel: this test changes the process working directory.
 	ctx := context.Background()
 	oldRunWorkDir, err := os.MkdirTemp("", "dagu-inline-old-workdir-*")
 	require.NoError(t, err)
@@ -508,6 +599,9 @@ steps:
 	require.True(t, rescheduledDAG.WorkingDirExplicit)
 }
 
+// setupEditRetryAPI returns an API that keeps runs under tmpDir. The edit
+// retry tests stay serial: an edit retry writes its spec under the system
+// temp directory at a path named by the run ID, and the tests share run IDs.
 func setupEditRetryAPI(t *testing.T, tmpDir string, yamlContent string) (*API, *ir.DAG) {
 	t.Helper()
 
@@ -552,16 +646,17 @@ func seedEditRetrySourceAttemptWithProfileName(
 	dag *ir.DAG,
 	dagRunID string,
 	profileName string,
+	extra ...ir.StatusOption,
 ) {
 	t.Helper()
 	attempt, err := repository.CreateAttempt(ctx, dag, time.Now().Add(-2*time.Minute), dagRunID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 
-	opts := []ir.StatusOption{
+	opts := append([]ir.StatusOption{
 		ir.WithAttemptID(attempt.ID()),
 		ir.WithFinishedAt(time.Now().Add(-time.Minute)),
 		ir.WithError("consume failed"),
-	}
+	}, extra...)
 	if profileName != "" {
 		opts = append(opts, ir.WithRuntimeProfile(profileName, "", nil))
 	}

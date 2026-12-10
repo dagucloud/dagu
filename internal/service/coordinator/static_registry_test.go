@@ -13,6 +13,8 @@ import (
 )
 
 func TestNewStaticRegistry(t *testing.T) {
+	t.Parallel()
+
 	t.Run("valid addresses", func(t *testing.T) {
 		addresses := []string{
 			"coordinator-1:50055",
@@ -136,6 +138,8 @@ func TestNewStaticRegistry(t *testing.T) {
 }
 
 func TestStaticRegistry_GetServiceMembers(t *testing.T) {
+	t.Parallel()
+
 	addresses := []string{"coordinator-1:50055"}
 	registry, err := NewStaticRegistry(addresses)
 	require.NoError(t, err)
@@ -155,6 +159,8 @@ func TestStaticRegistry_GetServiceMembers(t *testing.T) {
 }
 
 func TestStaticRegistry_NoOps(t *testing.T) {
+	t.Parallel()
+
 	addresses := []string{"coordinator-1:50055"}
 	registry, err := NewStaticRegistry(addresses)
 	require.NoError(t, err)
@@ -176,6 +182,8 @@ func TestStaticRegistry_NoOps(t *testing.T) {
 }
 
 func TestParseAddress(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name        string
 		addr        string

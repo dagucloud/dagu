@@ -5,11 +5,12 @@ Status: Draft.
 ## Scope
 
 This spec defines the MCP endpoint, authentication contract, API-key surface
-acceptance, and `dagu://` resource reads exposed by Dagu.
+acceptance, `dagu://` resource reads, and the bundled skill that Dagu serves
+through the MCP Skills extension.
 
 This spec does not define the MCP tool specs (`dagu_read`, `dagu_change`, or
-`dagu_execute`), prompts, subscriptions, audit events, Web UI behavior, storage
-internals, or MCP SDK internals.
+`dagu_execute`), prompts, subscription semantics, audit events, Web UI
+behavior, storage internals, or MCP SDK internals.
 
 ## Goal
 
@@ -33,9 +34,24 @@ Rules:
 - Requests sent to any other path are outside this spec.
 - The endpoint must not expose filesystem paths or storage paths as MCP route
   structure.
-- While a standalone event stream (`GET`) is open, the server writes an SSE
-  comment immediately after the response headers and again at intervals of no
-  more than 30 seconds. Clients ignore SSE comments.
+- The endpoint serves MCP protocol revision `2026-07-28` and the earlier
+  revisions the server supports.
+- A request whose `Mcp-Protocol-Version` header names `2026-07-28` or a later
+  revision is served without a session. `server/discover` lists `2026-07-28`
+  in `supportedVersions`, and responses carry no `Mcp-Session-Id`.
+- A client on an earlier revision initializes a session, and its later
+  requests carry the session's `Mcp-Session-Id`.
+- A session ends once none of its requests has been in flight for one hour. An
+  open standalone event stream (`GET`) is a request in flight. A request that
+  carries the `Mcp-Session-Id` of an ended session receives `404 Not Found`, and
+  the client initializes a new session.
+- A client gets the same tools, resources, prompts, and resource update
+  notifications on every revision. On `2026-07-28` it receives the
+  notifications on a `subscriptions/listen` stream.
+- While an event stream is open, whether a standalone event stream (`GET`) or a
+  `subscriptions/listen` stream, the server writes an SSE comment immediately
+  after the response headers and again at intervals of no more than 30
+  seconds. Clients ignore SSE comments.
 
 ### Authentication
 
@@ -77,11 +93,12 @@ Rules:
 
 ### Resource URI Model
 
-Dagu MCP resources use the `dagu` URI scheme.
+Dagu MCP resources use the `dagu` URI scheme, except the skill files that
+[Skills](#skills) defines.
 
 URI identity rules:
 
-- Resource URIs must use the `dagu` scheme.
+- Resource URIs outside [Skills](#skills) must use the `dagu` scheme.
 - The URI host identifies the resource family.
 - Path segments identify a resource inside that family.
 - DAG names, DAG-run IDs, and reference topic names that contain URI-reserved
@@ -120,10 +137,11 @@ Supported resource families:
 | DAG collection | `dagu://dags` | `application/json` | DAG summaries visible to the caller. |
 | DAG spec | `dagu://dags/{name}/spec` | `application/yaml` | Current YAML specification for the named DAG. |
 | Run collection | `dagu://runs` | `application/json` | DAG-run summaries visible to the caller. |
-| Run details | `dagu://runs/{name}/{dagRunId}` | `application/json` | Current DAG-run details for the named DAG run. |
+| Run details | `dagu://runs/{name}/{dagRunId}` | `application/json` | Current DAG-run details for the named DAG run, plus the run's `outputs`, `outputsOmitted`, and `outputsError` fields under the Spec 021 rules. These fields sit at the top level of the JSON body beside `dagRunDetails`, not inside it, and are absent when Spec 021 leaves them out. |
 | Run logs | `dagu://runs/{name}/{dagRunId}/logs` | `application/json` | Current log data for the named DAG run. |
 | Step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one DAG-run step. |
-| Child run details | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | Current details for a child DAG run addressed under its root run. |
+| Child run details | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | Current details for a child DAG run addressed under its root run, plus top-level `outputs`, `outputsOmitted`, and `outputsError` fields beside `dagRunDetails`, as for run details. |
+| Child run logs | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/logs` | `application/json` | Current scheduler log of a child DAG run addressed under its root run, in the run log model. |
 | Child step log | `dagu://runs/{name}/{dagRunId}/sub/{subRunId}/steps/{stepName}/logs` | `application/json` | Current stdout and stderr data for one child-run step. |
 | Foreach items | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach` | `application/json` | Items of a foreach step with the status each body run reached. |
 | Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
@@ -153,6 +171,82 @@ Rules:
   collection, run detail, or run log resources.
 - Run log and step log resources may accept query parameters supported by the
   Dagu log reader.
+
+### Projects
+
+While `experimental_projects` is on ([Spec 102](102-projects.md)), DAGs,
+runs, and Wiki pages belong to a project, and MCP addresses them as the
+API does:
+
+- Every DAG and run resource takes the `project` query parameter, a project
+  name matched without regard to case, and `library=true` for the library
+  DAGs that run in the project and their runs there. Without `project`, a
+  resource addresses the default project. The parameters select the
+  project; they do not change the identity of the resource inside it.
+- Every DAG and run URI that a tool result or a resource returns carries
+  the `project` and `library` parameters of the call that made it, so it
+  reads back the same project. A result of a search of every project names
+  its own project.
+- Wiki URIs are `dagu://wiki/{project}` for a project's page tree and
+  `dagu://wiki/{project}/{path}` for a page. `dagu://wiki` is the default
+  project's page tree. No workspace narrows a project's Wiki: a page of a
+  v2 workspace in the default project is addressed by its path, such as
+  `ops/runbook`.
+- A resource of a project the caller cannot see is not found, as for a
+  project that does not exist. A resource of a project whose stores are not
+  open fails as unavailable.
+- Reference resources and skills belong to no project.
+- The tool descriptions, the tool reference topics, and the prompts state
+  these rules.
+
+While `experimental_projects` is off, no URI takes `project` or `library`,
+and the first segment of a Wiki URI names a workspace.
+
+### Skills
+
+Dagu serves the skill embedded in its binary through the MCP Skills extension
+(`io.modelcontextprotocol/skills`, base protocol revision `2026-07-28`). The
+Agent Skills specification defines the skill format.
+
+Capability rules:
+
+- The server declares `"io.modelcontextprotocol/skills": {}` in the
+  `extensions` field of its capabilities.
+- The server does not declare `directoryRead` and does not implement
+  `resources/directory/read`.
+
+Skill rules:
+
+- The server serves one skill, `dagu`: the `SKILL.md` and `references/*.md`
+  files embedded in the Dagu binary.
+- The server does not serve the skills directory that Spec 096 defines.
+- Each file of the skill is a resource at `skill://dagu/{path}`, where `{path}`
+  is the file path relative to the skill directory with `/` separators.
+- Skill file resources have MIME type `text/markdown` and are read with
+  `resources/read`. They accept no query parameters.
+- The `skill://dagu/SKILL.md` resource takes its `name` and `description` from
+  the `SKILL.md` frontmatter.
+- The skill content changes only when the Dagu binary changes and is the same
+  for every caller.
+
+Method rules:
+
+- `skills/list` returns one `Skill` entry for `skill://dagu/SKILL.md`. The
+  listing is a single page and carries no `nextCursor`.
+- The entry's `frontmatter` is the `SKILL.md` YAML frontmatter as a JSON
+  object, with every field the file holds.
+- The entry's `resources` lists every file of the skill once, `SKILL.md`
+  included, with a `sha256:{hex}` digest of its bytes and its size in bytes.
+- `skills/get` with `uri` set to `skill://dagu/SKILL.md` returns the same entry
+  under `skill`.
+- `skills/list` and `skills/get` results carry `resultType: "complete"`,
+  `cacheScope: "public"`, and `ttlMs: 3600000`. Reads of skill files carry the
+  same `cacheScope` and `ttlMs`.
+- `skills/get` with any other `uri`, and `skills/list` with a `cursor`, fail
+  with JSON-RPC error `-32602` (Invalid params). These errors are JSON-RPC
+  errors, not Dagu MCP error objects.
+- The `dagu://reference` resources and `dagu_read target=reference` stay
+  available for clients that do not support the extension.
 
 ## Errors
 
@@ -256,6 +350,13 @@ Run log resource with a log-reader query:
 
 ```text
 dagu://runs/nightly-report/20260701T010000Z/logs?tail=100
+```
+
+Bundled skill files:
+
+```text
+skill://dagu/SKILL.md
+skill://dagu/references/cli.md
 ```
 
 An API key with only this accepted surface can be used at the MCP endpoint:

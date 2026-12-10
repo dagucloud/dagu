@@ -300,12 +300,12 @@ This document outlines the design principles and guidelines for the Dagu UI base
 
 ### Color & Styling
 - **Consistent Metadata Styling**: Use uniform backgrounds for similar information
-  - Example: `bg-slate-200 dark:bg-slate-700` for metadata blocks
+  - Example: `bg-muted` for metadata blocks
 - **Subtle Borders**: Use `border` class consistently, avoid thick borders
 - **Text Hierarchy**: Use size and weight, not excessive color variation
-  - Primary text: `text-slate-800 dark:text-slate-200`
-  - Secondary text: `text-slate-600 dark:text-slate-400`
-  - Muted text: `text-slate-500 dark:text-slate-500`
+  - Primary text: `text-foreground`
+  - Secondary and muted text: `text-muted-foreground`
+- **Theme Tokens**: Use semantic tokens, not palette classes such as `text-slate-*`; they follow dark mode without `dark:` variants
 
 ### Layout Principles
 - **Flexbox First**: Use flexbox for dynamic layouts that fill available space
@@ -403,6 +403,12 @@ This document outlines the design principles and guidelines for the Dagu UI base
 **CRITICAL: All API calls MUST include the `remoteNode` parameter.**
 
 Dagu supports managing workflows across multiple remote nodes. Every API endpoint that interacts with DAGs, services, or system resources must include the `remoteNode` query parameter to ensure the request is routed to the correct node.
+
+Exception: the node inventory endpoints (`/nodes`, `/node-labels`, `/inventories`, `/inventory-imports`, `/node-connection-tests`, and `/node-host-keys`) serve only the server the browser talks to. They declare no `remoteNode`, and the Nodes page renders nothing while a remote node is selected (RFC 012 §API).
+
+Exception: deleting a worker invite (`DELETE /workers/invites/{inviteId}`) and removing a worker (`POST /workers/removals`) serve only the server the browser talks to and declare no `remoteNode`. On a remote node the workers and invites lists still read with `remoteNode` but offer no Delete, Remove, or Stop runs now (Spec 108 §Workers Page).
+
+Exception: `POST /workers/invites` creates an invite on the local server only and declares no `remoteNode`. The Add worker dialog sends it without one and is disabled while a remote node is selected.
 
 #### Pattern for `useQuery` hooks:
 ```tsx

@@ -125,6 +125,11 @@ type UserStore interface {
 
 	// Count returns the total number of users.
 	Count(ctx context.Context) (int64, error)
+
+	// RemoveProjectGrants removes every user's grant on the project with
+	// the given ID. Each user changes only as read last, so an account
+	// change made meanwhile is kept.
+	RemoveProjectGrants(ctx context.Context, projectID string) error
 }
 
 // UserPatch contains independently updateable account fields.
@@ -132,8 +137,10 @@ type UserPatch struct {
 	Username        *string
 	Role            *Role
 	WorkspaceAccess *WorkspaceAccess
-	PasswordHash    *string
-	IsDisabled      *bool
+	// ProjectGrants, when non-nil, replaces the user's project grants.
+	ProjectGrants *[]ProjectGrant
+	PasswordHash  *string
+	IsDisabled    *bool
 }
 
 // AuthorizationSyncResult describes an atomic authorization synchronization.
@@ -146,15 +153,24 @@ type AuthorizationSyncResult struct {
 	PreviousRole Role
 	// PreviousWorkspaceAccess is the workspace policy observed immediately before synchronization.
 	PreviousWorkspaceAccess *WorkspaceAccess
+	// PreviousProjectGrants are the project grants observed immediately before synchronization.
+	PreviousProjectGrants []ProjectGrant
 }
 
 // AuthorizationSyncUserStore atomically synchronizes externally managed authorization.
 type AuthorizationSyncUserStore interface {
 	UserStore
 
-	// SyncAuthorization updates role and, when non-nil, workspace access on an enabled user.
+	// SyncAuthorization updates role and, when non-nil, workspace access and project grants
+	// on an enabled user. Project grants compare without regard to order.
 	// It returns the current user and the authorization state observed under the same lock.
-	SyncAuthorization(ctx context.Context, id string, role Role, workspaceAccess *WorkspaceAccess) (AuthorizationSyncResult, error)
+	SyncAuthorization(
+		ctx context.Context,
+		id string,
+		role Role,
+		workspaceAccess *WorkspaceAccess,
+		projectGrants *[]ProjectGrant,
+	) (AuthorizationSyncResult, error)
 }
 
 // APIKeyStore defines the interface for API key persistence operations.
@@ -190,6 +206,12 @@ type APIKeyStore interface {
 
 	// UpdateLastUsed records recent API key use without persisting more than once per minute.
 	UpdateLastUsed(ctx context.Context, id string) error
+
+	// RemoveProjectGrants removes every key's grant on the project with the
+	// given ID, and deletes each key left with no role: no project grant
+	// and no server-wide role. Each key changes only as read last, so a
+	// change made meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string) error
 }
 
 // WebhookStore defines the interface for webhook persistence operations.

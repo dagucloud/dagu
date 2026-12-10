@@ -48,11 +48,7 @@ func TestShouldEnableProgress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Save and restore env
-			oldEnv := os.Getenv("DISABLE_PROGRESS")
-			defer os.Setenv("DISABLE_PROGRESS", oldEnv)
-
-			os.Setenv("DISABLE_PROGRESS", tt.envDisable)
+			t.Setenv("DISABLE_PROGRESS", tt.envDisable)
 
 			// Note: We can't easily test the terminal check in unit tests
 			// The actual shouldEnableProgress also checks isTerminal(os.Stderr)
@@ -72,10 +68,9 @@ func TestShouldEnableProgress(t *testing.T) {
 
 func TestConfigureLoggerForProgress(t *testing.T) {
 	// Create a temporary log file
-	tmpFile, err := os.CreateTemp("", "test-log-*.log")
+	tmpFile, err := os.CreateTemp(t.TempDir(), "test-log-*.log")
 	require.NoError(t, err)
-	defer os.Remove(tmpFile.Name())
-	defer tmpFile.Close()
+	t.Cleanup(func() { require.NoError(t, tmpFile.Close()) })
 
 	tests := []struct {
 		name      string

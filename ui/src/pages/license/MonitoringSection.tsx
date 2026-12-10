@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useState, type ReactNode } from 'react';
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Info } from 'lucide-react';
 import { LicenseMonitoringLevel } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
@@ -39,7 +39,8 @@ function formatReport(report: string): string {
 /**
  * Shows what this server reports to Dagu Console, when it last did, and the
  * last report itself, and lets an administrator change or stop it unless the
- * configuration fixes it. A server that stopped reporting is called out, and
+ * configuration fixes it. While it reports, it says where the alerts go and
+ * links to the console page that sets them. A server that stopped reporting is called out, and
  * so is a pause in Dagu Console storing its finished runs.
  */
 export function MonitoringSection({
@@ -49,6 +50,8 @@ export function MonitoringSection({
   onRetry,
   onChoose,
   onTurnOff,
+  alertsURL,
+  alertChannels,
 }: {
   monitoring?: LicenseMonitoring;
   now: number;
@@ -56,6 +59,10 @@ export function MonitoringSection({
   onRetry: () => void;
   onChoose: () => void;
   onTurnOff: () => Promise<void>;
+  /** Dagu Console's page that sets where the alerts go. */
+  alertsURL: string;
+  /** Whether the plan sends alerts to channels such as Slack, not only email. */
+  alertChannels: boolean;
 }) {
   const { ts } = useI18n();
   const [showReport, setShowReport] = useState(false);
@@ -65,7 +72,8 @@ export function MonitoringSection({
     monitoring !== undefined && monitoring.level !== LicenseMonitoringLevel.off;
   const stale = monitoringStale(monitoring, now);
   const runsPaused =
-    monitoring?.level === LicenseMonitoringLevel.runs &&
+    (monitoring?.level === LicenseMonitoringLevel.runs ||
+      monitoring?.level === LicenseMonitoringLevel.errors) &&
     monitoring.runsPausedUntil !== undefined &&
     dayjs(monitoring.runsPausedUntil).valueOf() > now;
 
@@ -87,7 +95,8 @@ export function MonitoringSection({
 
   return (
     <section
-      className="card-obsidian p-4 space-y-3"
+      id="monitoring"
+      className="card-obsidian p-4 space-y-3 scroll-mt-4"
       aria-labelledby="license-monitoring"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -97,7 +106,7 @@ export function MonitoringSection({
           </h2>
           <p className="text-xs text-muted-foreground">
             {ts(
-              "Dagu Console shows this server's health on its Servers page. With run status, it also emails the workspace's owners and admins when a workflow fails."
+              "Dagu Console shows this server's health on its Servers page and alerts when the server goes down. With run status, it also alerts when a workflow fails."
             )}
           </p>
         </div>
@@ -154,6 +163,27 @@ export function MonitoringSection({
                   )}
                 </span>
               </Row>
+              {reporting && (
+                <Row label={ts('Alerts')}>
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    {ts(
+                      alertChannels
+                        ? 'Email, Slack, Teams, PagerDuty, and webhooks'
+                        : "Email to the workspace's owners and admins"
+                    )}
+                    <Button asChild size="xs" variant="outline">
+                      <a
+                        href={alertsURL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {ts('Manage alerts')}
+                        <ExternalLink aria-hidden="true" />
+                      </a>
+                    </Button>
+                  </span>
+                </Row>
+              )}
               {(reporting || monitoring.lastReport) && (
                 <Row label={ts('Last report')}>
                   <span className="flex flex-wrap items-center justify-between gap-2">
@@ -195,6 +225,23 @@ export function MonitoringSection({
                     'YYYY-MM-DD HH:mm'
                   ),
                 })}
+              </p>
+            )}
+            {reporting && monitoring.lastRefusal && (
+              <p className="text-sm text-warning flex items-start gap-2">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                {ts(
+                  'Dagu Console refused the report sent at {time}: {reason}',
+                  {
+                    time: dayjs(monitoring.lastRefusalAt).format(
+                      'YYYY-MM-DD HH:mm'
+                    ),
+                    reason: monitoring.lastRefusal,
+                  }
+                )}
               </p>
             )}
             {monitoring.configured && (

@@ -26,10 +26,10 @@ func (d *mockDriver) Connect(_ context.Context, _ *Config) (*sql.DB, func() erro
 func (d *mockDriver) AcquireAdvisoryLock(_ context.Context, _ *sql.DB, _ string) (func() error, error) {
 	return nil, nil
 }
-func (d *mockDriver) ConvertNamedParams(query string, params map[string]any) (string, []any, error) {
+func (d *mockDriver) ConvertNamedParams(query string, _ map[string]any) (string, []any, error) {
 	return query, nil, nil
 }
-func (d *mockDriver) BuildInsertQuery(table string, columns []string, rowCount int, onConflict, conflictTarget string, updateColumns []string) string {
+func (d *mockDriver) BuildInsertQuery(_ string, _ []string, _ int, _, _ string, _ []string) string {
 	return ""
 }
 

@@ -1,0 +1,6 @@
+smtp:
+  host: smtp.example.com
+  username: ops@example.com
+  connection: ${MAIL_CONNECTION}
+steps:
+  - run: "true"

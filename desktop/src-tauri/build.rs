@@ -1,0 +1,42 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// The commands of the app. Each window may call only those that its
+/// capability grants: the window of Dagu those of the stream adapter and of
+/// downloads (`capabilities/window.json`, RFC 033 §Desktop window), and
+/// Settings and the welcome panel their own (`capabilities/settings.json`,
+/// `capabilities/welcome.json`). The app has `install_cli` and
+/// `set_up_mcp_client` only on macOS and Linux.
+const COMMANDS: &[&str] = &[
+    "open_event_source",
+    "open_web_socket",
+    "send_web_socket",
+    "close_stream",
+    "post_stream",
+    "pull_stream",
+    "save_download",
+    "save_file",
+    "read_settings",
+    "save_port",
+    "save_coordinator",
+    "show_peer_token",
+    "show_browser_password",
+    "change_browser_password",
+    "remove_app",
+    "show_notices",
+    "read_welcome",
+    "keep_credentials",
+    "install_cli",
+    "set_up_mcp_client",
+];
+
+fn main() {
+    let mut commands = COMMANDS.to_vec();
+    // The probe of a test build (feature probe) adds its own.
+    if std::env::var_os("CARGO_FEATURE_PROBE").is_some() {
+        commands.push("probe");
+    }
+    let manifest = tauri_build::AppManifest::new().commands(commands.leak());
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("failed to run the Tauri build script");
+}

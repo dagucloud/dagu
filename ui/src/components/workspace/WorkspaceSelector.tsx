@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useId, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { Folders, Plus, Trash2 } from 'lucide-react';
@@ -33,8 +33,10 @@ interface Props {
   workspaces: WorkspaceResponse[];
   workspaceSelection: WorkspaceSelection;
   onSelectWorkspace: (selection: WorkspaceSelection) => void;
-  onCreate: (name: string) => void;
-  onDelete: (id: string) => void;
+  /** Rejects with the reason shown to the user when the create fails. */
+  onCreate: (name: string) => Promise<void>;
+  /** Rejects with the reason shown to the user when the delete fails. */
+  onDelete: (id: string) => Promise<void>;
   canWrite?: boolean;
   variant?: 'toolbar' | 'sidebar';
   collapsed?: boolean;
@@ -52,9 +54,16 @@ export function WorkspaceSelector({
 }: Props): React.ReactElement {
   const { t } = useI18n();
   const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const createErrorId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const createStateRef = useRef<'idle' | 'submitted' | 'cancelled'>('idle');
+  // Identifies the current create attempt. A request that completes after
+  // its input was cancelled or reopened must not change the newer one.
+  const createAttemptRef = useRef(0);
   const selection = sanitizeWorkspaceSelection(workspaceSelection);
   const selectedValue =
     selection.kind === WorkspaceKind.workspace && selection.workspace
@@ -63,30 +72,100 @@ export function WorkspaceSelector({
         ? DEFAULT_VALUE
         : ALL_VALUE;
 
-  const handleCreate = useCallback(() => {
+  const failureMessage = useCallback(
+    (err: unknown) =>
+      err instanceof Error && err.message
+        ? err.message
+        : t('common.requestFailed'),
+    [t]
+  );
+
+  const closeCreate = useCallback(() => {
+    setIsCreating(false);
+    setCreateError(null);
+  }, []);
+
+  const openCreate = useCallback(() => {
+    createAttemptRef.current += 1;
+    createStateRef.current = 'idle';
+    setCreateError(null);
+    setIsCreating(true);
+  }, []);
+
+  const cancelCreate = useCallback(() => {
+    createAttemptRef.current += 1;
+    createStateRef.current = 'cancelled';
+    closeCreate();
+  }, [closeCreate]);
+
+  // A failed create keeps the input open with the reason, so the name can be
+  // corrected and submitted again.
+  const handleCreate = useCallback(async () => {
     if (createStateRef.current !== 'idle') return;
     createStateRef.current = 'submitted';
     const name = sanitizeWorkspaceName(inputRef.current?.value ?? '');
-    if (name) {
-      onCreate(name);
+    if (!name) {
+      closeCreate();
+      return;
     }
-    setIsCreating(false);
-  }, [onCreate]);
+    const attempt = ++createAttemptRef.current;
+    setCreateError(null);
+    try {
+      await onCreate(name);
+    } catch (err) {
+      if (createAttemptRef.current !== attempt) return;
+      createStateRef.current = 'idle';
+      setCreateError(failureMessage(err));
+      inputRef.current?.focus();
+      return;
+    }
+    if (createAttemptRef.current === attempt) closeCreate();
+  }, [closeCreate, failureMessage, onCreate]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        handleCreate();
+        void handleCreate();
       }
       if (e.key === 'Escape') {
         e.preventDefault();
-        createStateRef.current = 'cancelled';
-        setIsCreating(false);
+        cancelCreate();
       }
     },
-    [handleCreate]
+    [cancelCreate, handleCreate]
   );
+
+  // Leaving the input after a failure dismisses it rather than sending the
+  // same name again.
+  const handleBlur = useCallback(() => {
+    if (createError) {
+      cancelCreate();
+      return;
+    }
+    void handleCreate();
+  }, [cancelCreate, createError, handleCreate]);
+
+  const dismissDelete = useCallback(() => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  }, [deleting]);
+
+  // A failed delete keeps the dialog open with the reason.
+  const handleDelete = useCallback(async () => {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDelete(deleteTarget);
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(failureMessage(err));
+    } finally {
+      setDeleting(false);
+    }
+  }, [deleteTarget, deleting, failureMessage, onDelete]);
 
   const selectedWs =
     selection.kind === WorkspaceKind.workspace
@@ -105,10 +184,7 @@ export function WorkspaceSelector({
   if (isCreating) {
     return (
       <div
-        className={cn(
-          'flex items-center gap-1',
-          variant === 'sidebar' && 'px-1'
-        )}
+        className={cn('flex flex-col gap-1', variant === 'sidebar' && 'px-1')}
       >
         <Input
           ref={inputRef}
@@ -118,9 +194,21 @@ export function WorkspaceSelector({
             variant === 'sidebar' ? 'w-full h-9' : 'w-40'
           )}
           placeholder={t('common.workspaceName')}
+          aria-invalid={!!createError}
+          aria-describedby={createError ? createErrorId : undefined}
+          onChange={() => setCreateError(null)}
           onKeyDown={handleKeyDown}
-          onBlur={handleCreate}
+          onBlur={handleBlur}
         />
+        {createError && (
+          <p
+            id={createErrorId}
+            role="alert"
+            className="text-xs text-destructive whitespace-normal break-words"
+          >
+            {createError}
+          </p>
+        )}
       </div>
     );
   }
@@ -137,8 +225,7 @@ export function WorkspaceSelector({
           value={selectedValue}
           onValueChange={(v) => {
             if (v === NEW_VALUE) {
-              createStateRef.current = 'idle';
-              setIsCreating(true);
+              openCreate();
             } else if (v === ALL_VALUE) {
               handleSelect({ kind: WorkspaceKind.all });
             } else if (v === DEFAULT_VALUE) {
@@ -236,13 +323,17 @@ export function WorkspaceSelector({
         title={t('common.deleteWorkspace')}
         buttonText={t('common.delete')}
         visible={!!deleteTarget}
-        dismissModal={() => setDeleteTarget(null)}
-        onSubmit={() => {
-          if (deleteTarget) onDelete(deleteTarget);
-          setDeleteTarget(null);
-        }}
+        dismissModal={dismissDelete}
+        cancelDisabled={deleting}
+        submitDisabled={deleting}
+        onSubmit={() => void handleDelete()}
       >
         <p className="text-sm">{t('common.deleteWorkspaceConfirm')}</p>
+        {deleteError && (
+          <p role="alert" className="text-sm text-destructive">
+            {deleteError}
+          </p>
+        )}
       </ConfirmModal>
     </>
   );

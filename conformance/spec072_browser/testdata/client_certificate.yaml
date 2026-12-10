@@ -2,16 +2,21 @@ working_dir: .
 env:
   - LLM_BASE_URL: ${LLM_BASE_URL}
   - UPSTREAM_PROXY: ${UPSTREAM_PROXY}
+  - SIGN_IN_PROXY: ${SIGN_IN_PROXY}
   - CERT_PASSPHRASE: ${CERT_PASSPHRASE}
 llm:
   provider: local
   model: test-model
   base_url: ${LLM_BASE_URL}
+# The steps run one at a time. The first three take turns in one browser,
+# which presents client.p12 to mtls.test and guards every other site.
+max_active_steps: 1
 steps:
   - id: portal
     action: browser.run
     with:
       browser:
+        share: guarded
         proxy: ${UPSTREAM_PROXY}
         client_certificates:
           - hosts: [mtls.test]
@@ -21,3 +26,63 @@ steps:
       do:
         - goto: https://mtls.test/
         - expect: {text: "Hello client-1"}
+  # A site no certificate names that requires one.
+  - id: required
+    action: browser.run
+    with:
+      browser:
+        share: guarded
+        proxy: ${UPSTREAM_PROXY}
+        client_certificates:
+          - hosts: [mtls.test]
+            pfx_file: client.p12
+            passphrase: ${CERT_PASSPHRASE}
+            ca_file: ca.pem
+      do:
+        - goto: https://required.test/
+  # A site that asks for a certificate but opens without one.
+  - id: optional
+    action: browser.run
+    with:
+      browser:
+        share: guarded
+        proxy: ${UPSTREAM_PROXY}
+        client_certificates:
+          - hosts: [mtls.test]
+            pfx_file: client.p12
+            passphrase: ${CERT_PASSPHRASE}
+            ca_file: ca.pem
+      do:
+        - goto: https://optional.test/
+        - expect: {text: "Hello anonymous"}
+  # A certificate another CA issued, which mtls.test does not accept.
+  - id: rejected
+    action: browser.run
+    with:
+      browser:
+        proxy: ${UPSTREAM_PROXY}
+        client_certificates:
+          - hosts: [mtls.test]
+            pfx_file: other.p12
+            passphrase: ${CERT_PASSPHRASE}
+            ca_file: ca.pem
+      do:
+        - goto: https://mtls.test/
+        - expect: {text: "Hello client-1"}
+  # A device proxy that asks every client but a browser to sign in. The
+  # browser does not trust the site's CA, so the step only opens it.
+  - id: fallback
+    action: browser.run
+    with:
+      browser:
+        proxy: ${SIGN_IN_PROXY}
+        client_certificates:
+          - hosts: [mtls.test]
+            pfx_file: client.p12
+            passphrase: ${CERT_PASSPHRASE}
+            ca_file: ca.pem
+      do:
+        - goto: https://other.test/
+  - id: opened
+    depends: [portal, optional, fallback]
+    run: echo opened > opened.out

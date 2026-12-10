@@ -18,6 +18,7 @@ import (
 	stagehand "github.com/browserbase/stagehand/packages/sdk-go/v4"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/browserhost/certproxy"
+	"github.com/dagucloud/dagu/v2/internal/browserhost/writegate"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 )
@@ -137,26 +138,63 @@ func (l stagehandLauncher) confirmUserAgent(ctx context.Context, opts launchOpti
 		warnUserAgent(opts, err)
 		return started, nil
 	}
-	if known.Product == version.Product {
+	check := checkUserAgent(known, version, sent)
+	if check == userAgentHolds {
 		return started, nil
 	}
 	learned := headedFrom(key, version)
-	if sent != "" {
-		// The browser sends the user agent it was given, so it cannot tell
-		// its own.
+	if check == userAgentFromProbe {
 		if learned, err = learnUserAgent(ctx, opts, key); err != nil {
 			warnUserAgent(opts, err)
 			return started, nil
 		}
 	}
 	keepLearned(opts, learned)
-	if !opts.Headless || learned.UserAgent == cmp.Or(sent, version.UserAgent) {
+	if !restartsWith(opts.Headless, learned, sent, version) {
 		return started, nil
 	}
 	if err := started.end(ctx); err != nil {
 		return startedBrowser{}, fmt.Errorf("start the browser again with its user agent: %w", err)
 	}
 	return l.start(ctx, opts, learned.UserAgent)
+}
+
+// userAgentCheck is how a launch learns the user agent its executable sends
+// with a window, once the browser it started reports its version.
+type userAgentCheck int
+
+const (
+	// userAgentHolds is a browser of the version the kept user agent was
+	// learned from.
+	userAgentHolds userAgentCheck = iota
+	// userAgentFromVersion is a browser that sends its own user agent, which
+	// tells the one it sends with a window.
+	userAgentFromVersion
+	// userAgentFromProbe is a browser that sends the user agent it was given,
+	// so it cannot tell its own: a browser started for it alone tells it.
+	userAgentFromProbe
+)
+
+// checkUserAgent tells how a launch learns the user agent of a browser that
+// it started sending sent and that reports version, against the user agent
+// kept as known. An executable updated since known was learned is asked
+// again.
+func checkUserAgent(known headedUserAgent, version browserhost.Version, sent string) userAgentCheck {
+	switch {
+	case known.Product == version.Product:
+		return userAgentHolds
+	case sent != "":
+		return userAgentFromProbe
+	default:
+		return userAgentFromVersion
+	}
+}
+
+// restartsWith reports whether a browser started sending sent, which reports
+// version, starts again to send learned: only a browser without a window
+// does, and only when learned is not what it sends.
+func restartsWith(headless bool, learned headedUserAgent, sent string, version browserhost.Version) bool {
+	return headless && learned.UserAgent != cmp.Or(sent, version.UserAgent)
 }
 
 // learnUserAgent starts the executable of opts without a window, on a
@@ -170,25 +208,31 @@ func learnUserAgent(ctx context.Context, opts launchOptions, key string) (headed
 	// A browser that just exited can still hold profile files open for a
 	// moment on Windows.
 	defer func() { _ = fileutil.RemoveAll(dir) }()
-	port, err := freeLoopbackPort()
+	started, err := onFreePort(func(port int) (startedBrowser, error) {
+		cdpURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+		browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
+			ExecutablePath:  opts.Executable,
+			Headless:        true,
+			Port:            port,
+			UserDataDir:     dir,
+			ChromiumSandbox: new(!opts.NoSandbox),
+		})
+		if err != nil {
+			err = errors.Join(fmt.Errorf("start the browser: %w", err), endUnstartedBrowser(ctx, nil, cdpURL, dir))
+			return startedBrowser{}, markPortTaken(err, port)
+		}
+		if err := confirmLaunched(ctx, browser, cdpURL, dir); err != nil {
+			return startedBrowser{}, err
+		}
+		return startedBrowser{browser: browser, cdpURL: cdpURL}, nil
+	})
 	if err != nil {
 		return headedUserAgent{}, err
 	}
-	cdpURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	browser, err := stagehand.LaunchLocalBrowser(ctx, &stagehand.LocalBrowserLaunchOptions{
-		ExecutablePath:  opts.Executable,
-		Headless:        true,
-		Port:            port,
-		UserDataDir:     dir,
-		ChromiumSandbox: new(!opts.NoSandbox),
-	})
-	if err != nil {
-		return headedUserAgent{}, errors.Join(fmt.Errorf("start the browser: %w", err), endUnstartedBrowser(ctx, nil, cdpURL, dir))
-	}
 	version, err := boundCall(ctx, unstartedCallTimeout, func(ctx context.Context) (browserhost.Version, error) {
-		return browserhost.BrowserVersion(ctx, cdpURL)
+		return browserhost.BrowserVersion(ctx, started.cdpURL)
 	})
-	if endErr := (startedBrowser{browser: browser, cdpURL: cdpURL}).end(ctx); endErr != nil && opts.Warn != nil {
+	if endErr := started.end(ctx); endErr != nil && opts.Warn != nil {
 		opts.Warn("end the browser that told its user agent: " + endErr.Error())
 	}
 	if err != nil {
@@ -218,10 +262,13 @@ type startedBrowser struct {
 	// proxy presents the browser's client certificates; nil when it presents
 	// none.
 	proxy *certproxy.Handle
+	// gate decides the browser's writes; nil without a gate.
+	gate *writegate.Handle
 }
 
-// end terminates the browser, waiting for its processes to exit so its
-// profile is free, and then its certificate proxy.
+// end asks the browser to exit and terminates one that does not, waiting
+// for its processes to exit so its profile is free, and then terminates its
+// certificate proxy and its write gate.
 func (b startedBrowser) end(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
@@ -229,7 +276,8 @@ func (b startedBrowser) end(ctx context.Context) error {
 		return browserhost.BrowserProcessID(ctx, b.cdpURL)
 	})
 	startedAt, _ := procutil.StartTime(pid)
-	return errors.Join(closeBrowser(ctx, pid, startedAt, b.browser.Close), killCertProxy(b.proxy))
+	exitLaunchedBrowser(ctx, browserHandle{CDPURL: b.cdpURL, BrowserPID: pid, BrowserStartedAt: startedAt})
+	return errors.Join(closeBrowser(ctx, pid, startedAt, b.browser.Close), killCertProxy(b.proxy), killWriteGate(b.gate))
 }
 
 // warnOnce returns warn reporting each message once, as a browser started

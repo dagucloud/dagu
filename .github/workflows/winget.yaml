@@ -1,0 +1,139 @@
+name: WinGet
+
+# Submits the Windows installer of a stable release to microsoft/winget-pkgs,
+# from the manifests in scripts/packaging/windows/winget. The release workflow
+# calls it apart from the jobs that complete a release, so a rejected
+# submission leaves the release whole. A manual run submits a stable release
+# that the release workflow did not submit.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag, such as v2.1.0"
+        required: true
+        type: string
+    secrets:
+      # A classic token with the public_repo scope. wingetcreate forks
+      # microsoft/winget-pkgs to the token's account and opens the pull
+      # request from there. While it is unset, nothing is uploaded or
+      # submitted.
+      WINGET_GITHUB_TOKEN:
+        required: false
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Stable release tag to submit, such as v2.1.0"
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  # WinGet refuses an installer whose hash differs from the one in its
+  # catalog, and a manual rebuild replaces dagu-windows-amd64-setup.exe.
+  # WinGet installs a copy instead, which this job uploads once per release
+  # and never replaces.
+  freeze:
+    name: Freeze the WinGet installer
+    # WinGet gets stable releases only, as the release workflow decides.
+    if: ${{ !contains(inputs.tag, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: winget-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      installer-url: ${{ steps.freeze.outputs.installer-url }}
+    steps:
+      - name: Upload the installer copy
+        id: freeze
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [ -z "$WINGET_GITHUB_TOKEN" ]; then
+            echo "WINGET_GITHUB_TOKEN is not set, so nothing is submitted."
+            exit 0
+          fi
+          source="dagu-windows-amd64-setup.exe"
+          asset="dagu_${RELEASE_TAG#v}_windows_amd64_setup.exe"
+          asset_id() {
+            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+              --jq ".assets[] | select(.name == \"$1\") | .id"
+          }
+          if [ -z "$(asset_id "$asset")" ]; then
+            # A rebuild renames the installer aside for a moment, so retry. A
+            # failed download can leave part of the file behind, so only a
+            # download that succeeded counts.
+            downloaded=""
+            for _ in {1..6}; do
+              if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+                --pattern "$source" --dir "$RUNNER_TEMP" --clobber; then
+                downloaded=1
+                break
+              fi
+              sleep 10
+            done
+            if [ -z "$downloaded" ]; then
+              echo "::error::${source} could not be downloaded from ${RELEASE_TAG}"
+              exit 1
+            fi
+            # A failed upload can leave a partial asset, so the copy gets its
+            # final name only once it is complete.
+            staging="${RUNNER_TEMP}/${asset}.uploading"
+            mv "${RUNNER_TEMP}/${source}" "$staging"
+            gh release upload "$RELEASE_TAG" "$staging" --repo "$GITHUB_REPOSITORY" --clobber
+            gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/assets/$(asset_id "${asset}.uploading")" \
+              -f name="$asset" --jq '.name'
+          fi
+          echo "installer-url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/${asset}" >> "$GITHUB_OUTPUT"
+
+  submit:
+    name: Submit to WinGet
+    needs: freeze
+    if: needs.freeze.outputs.installer-url != ''
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out code
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      # The manifests carry the hash of the copy as WinGet downloads it.
+      # Release assets can be replaced, so the bytes of wingetcreate are
+      # pinned. Bump WINGETCREATE_VERSION and WINGETCREATE_SHA256 together.
+      - name: Submit the manifests
+        shell: pwsh
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          INSTALLER_URL: ${{ needs.freeze.outputs.installer-url }}
+          WINGETCREATE_VERSION: 1.28.1.0
+          WINGETCREATE_SHA256: 63d980ba79e97042395bd6eb5992c2db9e01e9e7a8a22958a95c288f27310413
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $installer = Join-Path $env:RUNNER_TEMP "dagu-setup.exe"
+          Invoke-WebRequest -OutFile $installer -Uri $env:INSTALLER_URL
+          $sha256 = (Get-FileHash -Algorithm SHA256 $installer).Hash
+
+          $manifests = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP "manifests")
+          foreach ($template in Get-ChildItem scripts/packaging/windows/winget/*.yaml) {
+            $manifest = (Get-Content -Raw $template).Replace('$VERSION', $version).Replace('$INSTALLER_URL', $env:INSTALLER_URL).Replace('$INSTALLER_SHA256', $sha256)
+            Set-Content -NoNewline -Path (Join-Path $manifests $template.Name) -Value $manifest
+          }
+
+          $exe = Join-Path $env:RUNNER_TEMP "wingetcreate.exe"
+          Invoke-WebRequest -OutFile $exe `
+            -Uri "https://github.com/microsoft/winget-create/releases/download/v$env:WINGETCREATE_VERSION/wingetcreate.exe"
+          if ((Get-FileHash -Algorithm SHA256 $exe).Hash -ne $env:WINGETCREATE_SHA256) {
+            throw "wingetcreate.exe does not match WINGETCREATE_SHA256."
+          }
+          & $exe submit --no-open --prtitle "Dagu.Dagu version $version" $manifests.FullName
+          if ($LASTEXITCODE -ne 0) {
+            throw "wingetcreate submit failed with exit code $LASTEXITCODE."
+          }

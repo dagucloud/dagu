@@ -8,12 +8,14 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { translate, type TranslationKey } from '@/i18n/messages';
 import { Home } from 'lucide-react';
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 
 type BreadcrumbItemData = {
   label: string;
@@ -34,14 +36,19 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/incident-providers': 'navigation.incidentConnections',
   '/incident-policies': 'navigation.incidentRouting',
   '/dags': 'navigation.workflows',
+  '/library': 'navigation.library',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
+  '/calendars': 'navigation.calendars',
+  '/connections': 'navigation.connections',
+  '/nodes': 'navigation.nodes',
   '/wiki': 'navigation.wiki',
   '/queues': 'navigation.queues',
   '/dag-runs': 'navigation.executions',
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
   '/users': 'navigation.users',
+  '/projects': 'navigation.projects',
   '/administration': 'navigation.administration',
   '/remote-nodes': 'navigation.remoteNodes',
   '/api-keys': 'navigation.apiKeys',
@@ -50,11 +57,13 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/event-logs': 'navigation.events',
   '/audit-logs': 'navigation.auditLogs',
   '/license': 'navigation.license',
+  '/settings': 'navigation.settings',
   '/git-sync': 'navigation.gitSync',
 };
 
 // Top-level routes that exist but have no static label above.
 const UNLABELED_ROUTE_ROOTS = new Set([
+  'backfills',
   'docs',
   'login',
   'profiles',
@@ -84,9 +93,22 @@ function humanizePathSegment(segment: string): string {
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
+// Workflow page sections that have a catalog name. The others are shown as
+// their path segment.
+const DAG_SECTION_KEYS: Record<string, TranslationKey> = {
+  executions: 'navigation.executions',
+  wiki: 'navigation.wiki',
+  notifications: 'navigation.notifications',
+  incidents: 'navigation.incidents',
+  webhook: 'navigation.webhooks',
+};
+
 export function getBreadcrumbItems(
   pathname: string,
-  t: Translate = (key) => translate('en', key)
+  t: Translate = (key) => translate('en', key),
+  search = '',
+  connectionsEnabled = false,
+  projectsEnabled = false
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -111,9 +133,80 @@ export function getBreadcrumbItems(
       });
     }
     if (segments[2]) {
+      const sectionKey = DAG_SECTION_KEYS[segments[2]];
       items.push({
-        label: humanizePathSegment(segments[2]),
+        label: sectionKey ? t(sectionKey) : humanizePathSegment(segments[2]),
         to: `/dags/${segments[1]}/${segments[2]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'calendars') {
+    // A calendar page on another node keeps that node in its crumbs.
+    const remoteNode = new URLSearchParams(search).get('remoteNode');
+    const query = remoteNode
+      ? `?remoteNode=${encodeURIComponent(remoteNode)}`
+      : '';
+    items.push({ label: t('navigation.calendars'), to: `/calendars${query}` });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/calendars/${segments[1]}${query}`,
+      });
+    }
+    return items;
+  }
+
+  // While connections are off, their pages do not exist.
+  if (segments[0] === 'connections' && !connectionsEnabled) {
+    items.push({ label: t('navigation.pageNotFound'), to: normalized });
+    return items;
+  }
+
+  // While projects are off, their pages do not exist.
+  if (
+    (segments[0] === 'projects' || segments[0] === 'library') &&
+    !projectsEnabled
+  ) {
+    items.push({ label: t('navigation.pageNotFound'), to: normalized });
+    return items;
+  }
+
+  if (normalized === '/projects/migration-report') {
+    items.push(
+      { label: t('navigation.administration'), to: '/administration' },
+      { label: t('navigation.projects'), to: '/projects' },
+      { label: t('navigation.migrationReport'), to: normalized }
+    );
+    return items;
+  }
+
+  if (segments[0] === 'library') {
+    items.push({ label: t('navigation.library'), to: '/library' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/library/${segments[1]}`,
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'connections') {
+    // A connection's name is unique only in its workspace.
+    const workspace = new URLSearchParams(search).get('workspace');
+    const query = workspace
+      ? `?workspace=${encodeURIComponent(workspace)}`
+      : '';
+    items.push({
+      label: t('navigation.connections'),
+      to: `/connections${query}`,
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/connections/${segments[1]}${query}`,
       });
     }
     return items;
@@ -121,17 +214,16 @@ export function getBreadcrumbItems(
 
   if (segments[0] === 'dag-runs') {
     items.push({ label: t('navigation.executions'), to: '/dag-runs' });
+    return items;
+  }
+
+  // A backfill has no list page of its own: it sits with the runs it makes.
+  if (segments[0] === 'backfills') {
+    items.push({ label: t('navigation.executions'), to: '/dag-runs' });
     if (segments[1]) {
-      const dagName = decodePathSegment(segments[1]);
       items.push({
-        label: dagName,
-        to: `/dag-runs?name=${encodeURIComponent(dagName)}`,
-      });
-    }
-    if (segments[2]) {
-      items.push({
-        label: decodePathSegment(segments[2]),
-        to: `/dag-runs/${segments[1]}/${segments[2]}`,
+        label: decodePathSegment(segments[1]),
+        to: `/backfills/${segments[1]}`,
       });
     }
     return items;
@@ -167,11 +259,13 @@ export function getBreadcrumbItems(
   if (
     [
       'users',
+      'projects',
       'administration',
       'remote-nodes',
       'api-keys',
       'terminal',
       'license',
+      'settings',
       'git-sync',
     ].includes(segments[0] ?? '')
   ) {
@@ -303,10 +397,19 @@ export function ContentNavigation({
   pathname: string;
 }): React.ReactElement {
   const { t } = useI18n();
-  const items = getBreadcrumbItems(pathname, t);
+  const { search } = useLocation();
+  const connectionsEnabled = useConfig().connectionsEnabled === true;
+  const { enabled: projectsEnabled } = useProjects();
+  const items = getBreadcrumbItems(
+    pathname,
+    t,
+    search,
+    connectionsEnabled,
+    projectsEnabled
+  );
 
   return (
-    <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 backdrop-blur md:flex">
+    <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">
       <Button asChild variant="ghost" size="icon-sm" className="shrink-0">
         <Link to="/home" aria-label={t('navigation.contentHome')}>
           <Home className="h-4 w-4" />

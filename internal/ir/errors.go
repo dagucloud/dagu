@@ -14,6 +14,9 @@ import (
 var (
 	ErrNameTooLong                         = errors.New("name must be less than 40 characters")
 	ErrNameInvalidChars                    = errors.New("name must only contain alphanumeric characters, dashes, dots, and underscores")
+	ErrQueueNameInvalidChars               = errors.New("queue name must not be '.' or '..', or contain path separators or control characters")
+	ErrQueueNameUnresolved                 = errors.New("queue name must not contain an unresolved ${...} reference")
+	ErrQueueNameUndeclaredParam            = errors.New("queue name reads a param the DAG does not declare")
 	ErrInvalidSchedule                     = errors.New("invalid schedule")
 	ErrScheduleMustBeStringOrArray         = errors.New("schedule must be a string or an array of strings")
 	ErrInvalidScheduleType                 = errors.New("invalid schedule type")
@@ -114,9 +117,16 @@ type ValidationError struct {
 	Field string
 	Value any
 	Err   error
+	// Located marks an Err whose message names the place it is about, so
+	// the error, and a ValidationError that wraps it directly, reads as that
+	// message alone.
+	Located bool
 }
 
 func (e *ValidationError) Error() string {
+	if e.located() {
+		return e.Err.Error()
+	}
 	if e.Value == nil {
 		return fmt.Sprintf("field '%s': %v", e.Field, e.Err)
 	}
@@ -125,6 +135,16 @@ func (e *ValidationError) Error() string {
 
 func (e *ValidationError) Unwrap() error {
 	return e.Err
+}
+
+// located reports whether Located is set on e or on the validation error
+// that e wraps directly.
+func (e *ValidationError) located() bool {
+	if e.Located {
+		return true
+	}
+	inner, ok := e.Err.(*ValidationError)
+	return ok && inner.located()
 }
 
 // NewValidationError wraps an error with field context so other packages can build LoadError instances.

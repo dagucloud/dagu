@@ -1,10 +1,65 @@
 working_dir: .
 env:
   - SHOP_URL: ${SHOP_URL}
+  - LLM_BASE_URL: ${LLM_BASE_URL}
+llm:
+  provider: local
+  model: test-model
+  base_url: ${LLM_BASE_URL}
+# The steps take turns in one browser, each on a page the shop serves as a
+# bot check.
+max_active_steps: 1
 steps:
+  - id: aws_waf
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/captcha
+      browser:
+        share: checks
+        allowed_domains: ["127.0.0.1"]
+      do:
+        - expect: {text: "Orders", within: 1s}
+  - id: recaptcha
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/recaptcha
+      browser:
+        share: checks
+        # A challenge frame's site is not reached.
+        allowed_domains: ["127.0.0.1"]
+      do:
+        - expect: {text: "Orders", within: 1s}
   - id: orders
     action: browser.run
     with:
       url: ${SHOP_URL}/guarded
+      browser:
+        share: checks
       do:
-        - expect: {text: "Orders", within: 1s}
+        - extract:
+            instruction: Every order the table lists
+            schema:
+              type: object
+              properties:
+                orders:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      number: {type: string}
+                    required: [number]
+              required: [orders]
+  - id: record
+    depends: orders
+    run: echo "${steps.orders.outputs.orders}" > orders.out
+  - id: passing
+    action: browser.run
+    with:
+      url: ${SHOP_URL}/passing
+      browser:
+        share: checks
+      do:
+        - expect: {text: "Widget Checkout"}
+  - id: passed
+    depends: passing
+    run: echo passed > passed.out

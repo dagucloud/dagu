@@ -16,11 +16,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 )
 
 // observationLogLines bounds how much of a step's output is reported back to the
@@ -51,6 +53,10 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		r.failAgent(ctx, plan, agentNode, err, progressCh)
 		return
 	}
+	// The agent resolves its own fields with its env, which holds no secret
+	// in a DAG with step scope (Spec 103). Each action takes its own scope
+	// from the run context, so that context stays whole.
+	agentCtx = WithDAGContext(agentCtx, GetDAGContext(ctx))
 	agentNode.SetStatus(ir.NodeRunning)
 	if err := r.prepareNode(agentCtx, agentNode); err != nil {
 		r.failAgent(agentCtx, plan, agentNode, err, progressCh)
@@ -91,6 +97,10 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		func(msgs []ir.LLMMessage) []ir.LLMMessage {
 			return MaskSecretsForProvider(agentCtx, msgs)
 		})
+	// The agent's own decisions count toward the agent node; the steps it
+	// runs count toward their own nodes, so only the planner gets this
+	// meter.
+	agentMeter := modelusage.NewMeter(agentNode.ModelUsage())
 
 	// A run that suspended mid-batch resumes here. No result from the batch is
 	// reported until every waiting member has finished.
@@ -165,7 +175,8 @@ func (r *Runner) runAgentLoop(ctx context.Context, plan *Plan, progressCh chan P
 		}
 
 		decisions, err := planner.Next(
-			agentCtx, state, observationKeepRecent, dag.AgentObservationMaxBytes())
+			modelusage.WithMeter(agentCtx, agentMeter), state, observationKeepRecent, dag.AgentObservationMaxBytes())
+		agentNode.SetModelUsage(agentMeter.Snapshot())
 		if err != nil {
 			r.failAgent(agentCtx, plan, agentNode, err, progressCh)
 			if state.ObservationAging {
@@ -464,15 +475,15 @@ func (r *Runner) runAgentAction(
 
 	actionCtx, err := r.setupVariables(ctx, plan, node)
 	if err != nil {
-		node.MarkError(err)
+		node.MarkError(preferMaskedRead(actionCtx, node, err))
 		r.report(ctx, progressCh, node)
-		recordActionEvent(state, decision.ToolCallID, decision.Step, attempt, node)
+		recordActionEvent(ctx, state, decision.ToolCallID, decision.Step, attempt, node)
 		state.Append(observe(ctx, node, decision.ToolCallID))
 		return false, nil
 	}
 
 	r.executeAgentAction(actionCtx, plan, node, progressCh)
-	recordActionEvent(state, decision.ToolCallID, decision.Step, attempt, node)
+	recordActionEvent(ctx, state, decision.ToolCallID, decision.Step, attempt, node)
 
 	// The agent has taken responsibility for the outcome: it is reported as
 	// an observation, not as a run-level error. Leaving the error set would make
@@ -495,6 +506,7 @@ func (r *Runner) runAgentAction(
 // recordActionEvent puts one run of a step on the decision timeline, carrying
 // the status and timing the UI needs to render it.
 func recordActionEvent(
+	ctx context.Context,
 	state *agentloop.State,
 	toolCallID string,
 	step string,
@@ -514,7 +526,7 @@ func recordActionEvent(
 		event.FinishedAt = stringutil.FormatTime(nodeState.FinishedAt)
 	}
 	if nodeState.Error != nil {
-		event.Reason = nodeState.Error.Error()
+		event.Reason = maskRunSecrets(ctx, nodeState.Error.Error())
 	}
 	// The child run this attempt produced, so the timeline can link to it.
 	if len(nodeState.SubRuns) > 0 {
@@ -564,6 +576,7 @@ func (r *Runner) executeAgentAction(ctx context.Context, plan *Plan, node *Node,
 	}
 
 	if err := r.prepareNode(ctx, node); err != nil {
+		err = preferMaskedRead(ctx, node, err)
 		r.setLastError(err)
 		node.MarkError(err)
 		r.report(ctx, progressCh, node)
@@ -790,8 +803,26 @@ func toolResult(ctx context.Context, toolCallID, content string) ir.LLMMessage {
 	return ir.LLMMessage{
 		Role:       ir.LLMRoleTool,
 		ToolCallID: toolCallID,
-		Content:    limitAgentObservation(content, maxBytes),
+		Content:    limitAgentObservation(maskRunSecrets(ctx, content), maxBytes),
 	}
+}
+
+// maskRunSecrets masks the value of each secret of the run (Spec 103) before
+// text enters the agent state, which the run persists, shows, and sends to the
+// model. The values are the secrets resolved when the run started and each
+// registry secret that a step fetched when it started; a later process that
+// resumes the run does not know a fetched one. Callers mask before cutting
+// text to length, so a cut cannot leave part of a value.
+func maskRunSecrets(ctx context.Context, text string) string {
+	rCtx := GetDAGContext(ctx)
+	pairs := rCtx.RunSecrets.Pairs()
+	for name, value := range rCtx.EnvScope.AllSecrets() {
+		pairs = append(pairs, name+"="+value)
+	}
+	if len(pairs) == 0 {
+		return text
+	}
+	return masking.NewMasker(masking.SourcedEnvVars{Secrets: pairs}).MaskString(text)
 }
 
 func limitAgentObservation(content string, maxBytes int) string {

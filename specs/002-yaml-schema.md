@@ -41,32 +41,168 @@ steps:
 Validation command:
 
 ```sh
-dagu validate <path/to/dag_file>
+dagu validate <DAG file, DAG name, or directory>...
 ```
 
 Rules:
 
-- `<path/to/dag_file>` is the YAML file to validate.
+- The command takes one or more arguments. Each one selects files to validate.
+- A file argument selects that file.
+- A directory argument is read as a DAGs directory. It selects the DAG files
+  that DAG discovery finds in it with the `dag_discovery` settings of the
+  loaded configuration, the files the server loads as DAGs: files whose
+  names end in `.yaml` or `.yml` and are not test files, only at its top
+  unless `dag_discovery.recursive` is on. With `dag_discovery.recursive`,
+  discovery skips directories whose names start with `.`, the directories
+  that `dag_discovery.skip_directories` names, the directories `workspaces`
+  and `skills` directly under it (also `Skills` where a file system that
+  ignores case serves it for `skills`), and a nested project DAG directory or
+  library. A file symbolic link is selected as `dag_discovery.symlinks`
+  allows, and a link whose target is gone is judged by where its target path
+  points. The base config of the project whose DAG directory holds a file is
+  not selected. A directory argument may be a symbolic link to a directory.
+  A directory or file in it that discovery cannot read is an invalid
+  argument.
+  These are the rules by which `dagu test` selects DAG files
+  ([Spec 101](101-workflow-tests.md)), so both commands agree on which files
+  under a directory are DAGs. A file argument is validated as given,
+  wherever it lies.
+- A directory argument also selects the child DAG files that its selected
+  files call, and the ones those call, also in a directory that DAG
+  discovery leaves out, by the rules of DAGs without tests in
+  [Spec 101](101-workflow-tests.md). A child file that cannot be read is an
+  error of the file that calls it: `step <step>: child DAG <name>: <error>`.
+  A file argument does not select the child DAGs it calls, also when
+  another selected file calls it, unless a directory argument also selects
+  that file.
+- A directory argument in which no DAG file is found is an invalid argument,
+  so a mistyped path does not pass. The error names the directory:
+  `workflows/ has no DAG file`.
+- An argument that is not an existing path is a DAG name. It resolves in the
+  DAGs directory of the loaded configuration, with `.yaml` appended unless the
+  name ends in `.yaml` or `.yml`. A name that resolves to no file is selected
+  and reported as an invalid file, as a missing file argument is.
+- A test file is a file whose name ends in `.test.yaml` or `.test.yml`. It is
+  not a DAG. A test file argument is an invalid argument, and its error names
+  it as a test file: `release.test.yaml: a test file is not a DAG; run it with
+  dagu test`.
+- A file that more than one argument selects is validated once, also when the
+  arguments reach it through a symbolic link or a name that differs only in
+  case.
+- Files are validated in lexicographic order of their paths, with `/` as the
+  separator, and then the child DAG files in the order they are found.
+- Every selected file is validated, even after one is invalid.
+- A file in a project's DAG directory is validated with that project's base
+  config, as it runs ([Spec 102](102-projects.md)).
 - The command validates the YAML stream and the root fields listed in this spec.
 - The command must not execute steps.
 - The command does not validate behavior owned by later specs except where those specs explicitly extend validation.
 
 Output:
 
+```text
+$ dagu validate workflows/
+ERROR  workflows/cleanup.yaml: Step "backup": unknown field "depnds". Did you mean "depends"?
+WARN   workflows/legacy.yaml: Step "fetch": command is deprecated. Use run.
+
+DAGs: 4 valid, 1 invalid, 1 with warnings
+```
+
 | Condition | Exit code | Stdout | Stderr |
 | --- | --- | --- | --- |
-| Success | `0` | Empty. | Empty, or deprecation warnings. |
-| Failure | Non-zero | Empty. | Validation error. |
+| Every selected file is valid | `0` | Empty. | Empty, or warnings, notes, and the summary. |
+| A selected file is invalid | `1` | Empty. | One line for each error of each invalid file, the warnings and notes of the valid ones, and the summary. |
+| The arguments are invalid | `2` | Empty. | The error. No file is validated. |
 
-Validation failures must not print command usage text. A successful validation
-writes nothing to stderr beyond one deprecation warning for each deprecated
-construct the file uses, and each warning must name the replacement.
+Rules:
+
+- Each finding is a line on stderr that starts with a label in a column
+  seven characters wide, then `<file>: `, then its message:
+  - `ERROR  <file>: <error>` for each error of an invalid file;
+  - `WARN   <file>: <warning>` for each warning of a valid file;
+  - `NOTE   <file>: <note>` for each note of a valid file.
+- `<file>` is the file argument as given, or the path under a directory
+  argument. For a DAG name it is the name or the file the name resolved to.
+  For a child DAG file below the directory of the file that calls it, it is
+  the caller's directory as named joined with the child's path below it,
+  such as `workflows/etl/daily.yaml`; for a child elsewhere it is its
+  absolute path.
+- An error or warning whose text spans lines continues on lines indented by
+  seven spaces, so they align with `<file>`, without blank lines.
+- Validation failures must not print command usage text.
+- A file has one warning for each deprecated construct it uses, which names
+  the construct and its replacement:
+  `Step "fetch": command is deprecated. Use run.` The construct is named by
+  where it is: `Step "<step>"` for a step, `handler_on.<event>` for a
+  handler, and `DAG` for a root field. `<step>` is the step's `id`, else its
+  `name`, else its position in `steps` counted from 1. A construct in a
+  later document is followed by ` of DAG "<name>"`.
+- A file also warns when it is a library DAG with a schedule, which never
+  starts a run, and for each value-reference notice of the defect class
+  ([Spec 003](003-value-resolution.md)). A value-reference notice ends with
+  its reason: `<message> (reason: <reason>).`
+- A note is a value-reference notice of the runtime-only class, written with
+  `--show-unresolved`, or an inferred dependency of
+  [Spec 007](007-value-resolution-steps.md), written with `-v`
+  (`--verbose`): `<producer> -> <consumer> is inferred from <field path>.`
+- `--quiet` leaves out every warning and note.
+- When more than one file is validated, a blank line and the summary end
+  stderr: `DAGs: <valid> valid`, followed by `, <invalid> invalid` when a
+  file is invalid and `, <warned> with warnings` when a file has a warning.
+  `<valid>` counts the files without an error, those with a warning
+  included. A single validated file has no summary, so a valid DAG with
+  nothing to report writes nothing. `--quiet` leaves out the summary.
+
+Unknown fields:
+
+- Each key that a field does not define is an error of its own:
+  `<location>: unknown field "<key>".`, followed by a hint when one
+  applies. The error does not include the value of the field.
+- `<location>` names the field the key is in: `Step "<step>"` for a step,
+  `handler_on.<event>` for a handler, `DAG` for the root of the document,
+  and the field path for another field, such as `smtp`, `defaults`, or
+  `container`. A field below a step follows its step:
+  `Step "backup" retry_policy`. `<step>` is as for warnings above.
+- A key that an earlier version of the schema used gives its replacement:
+  a camelCase key `Did you mean "<snake_case key>"?`, and a removed key a
+  sentence that names what replaces it, such as
+  `It is no longer supported; use "preconditions".`
+- Otherwise the hint is `Did you mean "<field>"?` with the key of the field
+  that is closest to `<key>` by Damerau-Levenshtein distance, counting the
+  swap of two adjacent characters as one edit, when that distance is at
+  most 2 and at most a third of the length of `<key>`. Of keys at the same
+  distance, the first in lexicographic order is named. No hint follows when
+  no key is that close.
+- In a file of one document, an error does not name the document.
+
+Color:
+
+- `dagu validate` colors its output on stderr, and `dagu test` its text
+  report on stdout ([Spec 101](101-workflow-tests.md)), only when that
+  stream is a terminal, or when `FORCE_COLOR` or `CLICOLOR_FORCE` is set to
+  a non-empty value other than `0` or `false`.
+- `NO_COLOR` set to a non-empty value turns color off, also when
+  `FORCE_COLOR` or `CLICOLOR_FORCE` is set.
+- `TERM=dumb` turns off the color of a terminal. `FORCE_COLOR` or
+  `CLICOLOR_FORCE` still turns color on under it.
+- No CI variable, such as `GITHUB_ACTIONS`, turns color on. Piped and
+  redirected output, CI logs included, has no escape sequences unless
+  `FORCE_COLOR` or `CLICOLOR_FORCE` asks for them.
+- Color changes no text: without its ANSI escape sequences, colored output
+  is the plain output.
+- `ERROR` is bold red and `WARN` bold yellow, and the rest of their lines
+  keeps the default color. A `NOTE` line is dim.
+- Each count of the summary is bold. Unless it is `0`, the valid count is
+  green, the invalid count red, and the count with warnings yellow. The
+  rest of the summary keeps the default color.
 
 ## Documents
 
 Rules:
 
-- The entrypoint document must not define `name`.
+- The entrypoint document must not define `name`. `dagu validate` rejects one.
+  Commands that run a DAG accept it and use it as the DAG name, so DAGs
+  written before this rule keep running.
 - Every later document must define `name`.
 - Later document names identify local sub-DAGs inside the same YAML file.
 - Later documents are not executed by `dagu start` unless an execution spec references them as sub-DAGs.
@@ -95,9 +231,10 @@ Accepted root fields:
 | `consts` | No | Immutable literal values. |
 | `defaults` | No | Default step settings. |
 | `steps` | Yes | Executable steps. |
+| `outputs` | No | Named results mapped to step outputs; Spec 106. |
 | `type` | No | Step scheduling mode: `graph`, `chain`, or `agent`. `controller` is a deprecated alias for `agent`. |
 | `tasks` | Only with `type: agent` | Goals an Agent DAG run must satisfy. |
-| `handler_on` | No | Lifecycle handler steps. |
+| `handler_on` | No | Lifecycle handler steps. A selected-steps run without a graph end step skips all but `init` (Spec 013). |
 | `preconditions` | No | Workflow start conditions. |
 | `retry_policy` | No | Workflow retry policy. |
 | `timeout_sec` | No | Workflow timeout in seconds. |
@@ -136,7 +273,9 @@ Validation must fail when:
 - The entrypoint document defines `name`.
 - A later document omits `name`.
 - Two DAG documents use the same `name`.
-- A document contains an unknown root field.
+- A document contains an unknown root field, or a step or another field
+  contains a key it does not define. See Unknown fields under
+  [Command](#command).
 - A document contains duplicate root keys.
 
 Validation errors should identify the invalid field path when possible.
@@ -176,7 +315,7 @@ steps:
     run: echo child
 ```
 
-Invalid unknown root field:
+Invalid unknown root field, reported as `DAG: unknown field "unknown".`:
 
 ```yaml
 unknown: true

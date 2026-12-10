@@ -4,6 +4,21 @@ import type { components } from '../../../api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
 import { cn } from '../../../lib/utils';
 import WorkerHealth from '../../workers/components/WorkerHealth';
+import { countWorkersBehind } from '../../workers/components/WorkerVersion';
+import { WorkerConnection } from '../../workers/components/WorkerConnection';
+import {
+  WorkerActionsNote,
+  WorkerRemovalProgress,
+  WorkerRemoveAction,
+} from '../../workers/components/WorkerRemoval';
+import {
+  AddWorker,
+  AddWorkerDialog,
+  useCanAddWorker,
+} from '../../workers/add-worker/AddWorker';
+import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
+import { buildRunningTaskURL } from '../../dag-runs/lib/dagRunUrls';
+import { useOpenPage } from '../../dag-runs/lib/useOpenPage';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -14,19 +29,16 @@ interface WorkersSummaryProps {
   workers: Worker[];
   isLoading: boolean;
   errors?: string[];
-  onTaskClick?: (task: RunningTask) => void;
 }
 
-function WorkersSummary({
-  workers,
-  isLoading,
-  errors,
-  onTaskClick,
-}: WorkersSummaryProps) {
+function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
   const { ts } = useI18n();
   const [expandedWorkers, setExpandedWorkers] = React.useState<Set<string>>(
     new Set()
   );
+  // A plaintext worker's line opens Add worker for the invite it needs.
+  const [adding, setAdding] = React.useState(false);
+  const onAddWorker = useCanAddWorker() ? () => setAdding(true) : undefined;
 
   const toggleExpanded = (workerId: string) => {
     setExpandedWorkers((prev) => {
@@ -72,15 +84,17 @@ function WorkersSummary({
       busyPollers,
       totalTasks,
       utilization,
+      behind: countWorkersBehind(workers),
     };
   }, [workers]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header with metrics */}
-      <div className="flex flex-shrink-0 items-center gap-2 border-b px-3 py-2">
+      {/* Header with metrics. They keep a 16rem basis, so a narrow row puts
+          the action below them. */}
+      <div className="flex flex-shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
         <Activity className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
           <div className="flex items-baseline gap-1">
             <span className="text-sm font-light tabular-nums text-foreground">
               {metrics.totalWorkers}
@@ -94,7 +108,9 @@ function WorkersSummary({
             <span className="text-sm font-light tabular-nums text-foreground">
               {metrics.busyPollers}/{metrics.totalPollers}
             </span>
-            <span><I18nText text={"pollers"} /></span>
+            <span>
+              <I18nText text={'pollers'} />
+            </span>
           </div>
           <div className="flex items-baseline gap-1">
             <span className="text-sm font-light tabular-nums text-foreground">
@@ -106,16 +122,33 @@ function WorkersSummary({
             <span className="text-sm font-light tabular-nums text-foreground">
               {metrics.utilization}%
             </span>
-            <span><I18nText text={"util"} /></span>
+            <span>
+              <I18nText text={'util'} />
+            </span>
           </div>
+          {metrics.behind > 0 && (
+            <span className="text-warning">
+              {ts('{count} on an older version', { count: metrics.behind })}
+            </span>
+          )}
+        </div>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <AddWorker workers={workers} refreshFailed={!!errors?.length} />
         </div>
       </div>
+      {adding && (
+        <AddWorkerDialog
+          workers={workers}
+          refreshFailed={!!errors?.length}
+          onClose={() => setAdding(false)}
+        />
+      )}
 
       {/* Worker list */}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {isLoading && workers.length === 0 ? (
           <div className="flex flex-1 items-center justify-center py-6 text-sm text-muted-foreground">
-            <I18nText text={"Loading workers..."} />
+            <I18nText text={'Loading workers...'} />
           </div>
         ) : errors && errors.length > 0 ? (
           <div className="p-2 text-sm text-warning">
@@ -125,10 +158,13 @@ function WorkersSummary({
           </div>
         ) : workers.length === 0 ? (
           <div className="flex flex-1 items-center justify-center py-6 text-sm text-muted-foreground">
-            <I18nText text={"No workers connected"} />
+            <I18nText text={'No workers connected'} />
           </div>
         ) : (
-          <div className="divide-y">
+          // The list is a container: the Connection column shows only where
+          // the list is wide enough, and a narrower list shows the connection
+          // under the worker ID.
+          <div className="@container divide-y">
             {workers.map((worker) => {
               const isExpanded = expandedWorkers.has(worker.id);
               const hasRunningTasks =
@@ -159,39 +195,55 @@ function WorkersSummary({
 
                     <WorkerHealth healthStatus={worker.healthStatus} />
 
-                    <div className="flex-1 min-w-0 font-mono text-sm truncate">
-                      {worker.id}
+                    {/* Labels take at most half of this column so the ID stays visible. */}
+                    <div className="flex min-w-0 flex-1 flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                      <div className="min-w-0 sm:flex-1">
+                        {/* A long ID wraps instead of being cut, also with
+                            Remove under it. */}
+                        <div className="font-mono text-sm break-all">
+                          {worker.id}
+                        </div>
+                        <div className="@5xl:hidden">
+                          <WorkerConnection
+                            worker={worker}
+                            onAddWorker={onAddWorker}
+                          />
+                        </div>
+                        <WorkerRemovalProgress worker={worker} />
+                        <WorkerRemoveAction worker={worker} layout="inline" />
+                      </div>
+
+                      <div className="flex min-w-0 flex-wrap gap-1 sm:max-w-[50%] sm:justify-end">
+                        {worker.labels &&
+                          Object.entries(worker.labels)
+                            .sort(
+                              ([keyA], [keyB]) =>
+                                Number(keyA === 'os' || keyA === 'arch') -
+                                Number(keyB === 'os' || keyB === 'arch')
+                            )
+                            .map(([key, value]) => (
+                              <span
+                                key={key}
+                                className="max-w-full truncate px-1.5 py-0.5 rounded text-xs font-medium bg-accent"
+                                title={`${key}=${value}`}
+                              >
+                                {key}={value}
+                              </span>
+                            ))}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1">
-                      {worker.labels &&
-                        Object.entries(worker.labels)
-                          .sort(
-                            ([keyA], [keyB]) =>
-                              Number(keyA === 'os' || keyA === 'arch') -
-                              Number(keyB === 'os' || keyB === 'arch')
-                          )
-                          .slice(0, 2)
-                          .map(([key, value]) => (
-                            <span
-                              key={key}
-                              className="px-1.5 py-0.5 rounded text-xs font-medium bg-accent"
-                            >
-                              {key}={value}
-                            </span>
-                          ))}
-                      {worker.labels &&
-                        Object.keys(worker.labels).length > 2 && (
-                          <span className="text-xs text-muted-foreground">
-                            +{Object.keys(worker.labels).length - 2}
-                          </span>
-                        )}
+                    <div className="hidden w-56 min-w-0 @5xl:block">
+                      <WorkerConnection
+                        worker={worker}
+                        onAddWorker={onAddWorker}
+                      />
                     </div>
 
                     <div className="w-20 flex items-center gap-1">
                       <div className="flex-1 h-1 bg-muted rounded-full overflow-hidden">
                         <div
-                          className="h-full transition-all bg-foreground/40"
+                          className="h-full transition-[width] bg-foreground/40"
                           style={{ width: `${utilization}%` }}
                         />
                       </div>
@@ -210,22 +262,21 @@ function WorkersSummary({
                       fallback="Never"
                       compact
                     />
+
+                    <WorkerRemoveAction worker={worker} layout="column" />
                   </div>
 
                   {isExpanded && hasRunningTasks && (
                     <div className="bg-muted/20 border-t px-8 py-2 space-y-1">
                       {worker.runningTasks.map((task: RunningTask) => (
-                        <TaskRow
-                          key={task.dagRunId}
-                          task={task}
-                          onTaskClick={onTaskClick}
-                        />
+                        <TaskRow key={task.dagRunId} task={task} />
                       ))}
                     </div>
                   )}
                 </div>
               );
             })}
+            <WorkerActionsNote workers={workers} />
           </div>
         )}
       </div>
@@ -233,13 +284,9 @@ function WorkersSummary({
   );
 }
 
-function TaskRow({
-  task,
-  onTaskClick,
-}: {
-  task: RunningTask;
-  onTaskClick?: (task: RunningTask) => void;
-}) {
+function TaskRow({ task }: { task: RunningTask }) {
+  const remoteNode = useRemoteNode();
+  const openPage = useOpenPage();
   const duration = React.useMemo(() => {
     if (!task.startedAt) return '';
     const start = new Date(task.startedAt).getTime();
@@ -251,23 +298,10 @@ function TaskRow({
     return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
   }, [task.startedAt]);
 
+  // A task opens its run on the workflow page; Cmd or Ctrl opens a new tab.
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (e.metaKey || e.ctrlKey) {
-      let url: string;
-      if (task.parentDagRunName && task.parentDagRunId) {
-        const searchParams = new URLSearchParams();
-        searchParams.set('subDAGRunId', task.dagRunId);
-        searchParams.set('dagRunId', task.parentDagRunId);
-        searchParams.set('dagRunName', task.parentDagRunName);
-        url = `/dag-runs/${task.parentDagRunName}/${task.parentDagRunId}?${searchParams.toString()}`;
-      } else {
-        url = `/dag-runs/${task.dagName}/${task.dagRunId}`;
-      }
-      window.open(url, '_blank');
-    } else if (onTaskClick) {
-      onTaskClick(task);
-    }
+    openPage(buildRunningTaskURL(task, remoteNode), e);
   };
 
   return (

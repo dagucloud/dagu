@@ -4,6 +4,7 @@
 package sse
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -12,9 +13,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 )
 
@@ -25,18 +28,64 @@ type TopicMutationRequest struct {
 	Remove    []string `json:"remove"`
 }
 
+// localOnlyTopicTypes are the topics that a stream for a remote node refuses.
+// Their data is kept by each server for itself, and a remote node would
+// read it with the credential this server stores for it.
+var localOnlyTopicTypes = map[TopicType]bool{
+	TopicTypeConnectionAttention: true,
+}
+
+// maxTopicMutationBytes bounds the topic mutation body read before it is
+// passed to a remote node.
+const maxTopicMutationBytes = 1 << 20
+
+// projectQueryParams are the stream parameters that name its project.
+var projectQueryParams = []string{"project", "library"}
+
 // MultiplexHandler serves the multiplexed SSE stream and topic mutation API.
 type MultiplexHandler struct {
 	mux          *Multiplexer
 	nodeResolver *remotenode.Resolver
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error)
 }
 
 // NewMultiplexHandler creates a handler for multiplexed SSE endpoints.
-func NewMultiplexHandler(mux *Multiplexer, nodeResolver *remotenode.Resolver) *MultiplexHandler {
+// resolveScope, when set, resolves the project that the parameters of a
+// stream name for the caller of ctx: it returns the scope of the project's
+// topics, empty for the default project, and the context that the topics
+// of the stream fetch with. Its error closes the stream's project topics
+// to that caller. A nil resolveScope serves every stream the default
+// scope.
+func NewMultiplexHandler(
+	mux *Multiplexer,
+	nodeResolver *remotenode.Resolver,
+	resolveScope func(ctx context.Context, query url.Values) (string, context.Context, error),
+) *MultiplexHandler {
 	return &MultiplexHandler{
 		mux:          mux,
 		nodeResolver: nodeResolver,
+		resolveScope: resolveScope,
 	}
+}
+
+// scopeOf resolves the project that query names for the caller of ctx.
+func (h *MultiplexHandler) scopeOf(ctx context.Context, query url.Values) (streamScope, context.Context) {
+	scope := streamScope{query: url.Values{}}
+	for _, param := range projectQueryParams {
+		if values, ok := query[param]; ok {
+			scope.query[param] = values
+		}
+	}
+	if h.resolveScope == nil {
+		return scope, ctx
+	}
+	key, scoped, err := h.resolveScope(ctx, scope.query)
+	if err != nil {
+		scope.err = err
+		return scope, ctx
+	}
+	scope.key = key
+	return scope, scoped
 }
 
 // HandleStream opens the multiplexed SSE stream.
@@ -47,6 +96,10 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 
 	remoteNode := r.URL.Query().Get("remoteNode")
 	if remoteNode != "" && remoteNode != "local" {
+		if namesLocalOnlyTopic(parseInitialTopics(r.URL.Query())) {
+			writeLocalOnlyTopicError(w)
+			return
+		}
 		h.proxyStreamToRemoteNode(w, r, remoteNode)
 		return
 	}
@@ -57,7 +110,8 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	result, err := h.mux.createSession(r.Context(), w, parseInitialTopics(r.URL.Query()), lastEventID)
+	scope, ctx := h.scopeOf(r.Context(), r.URL.Query())
+	result, err := h.mux.createScopedSession(ctx, w, parseInitialTopics(r.URL.Query()), lastEventID, scope)
 	if err != nil {
 		http.Error(w, "unable to open SSE stream", http.StatusServiceUnavailable)
 		return
@@ -67,7 +121,16 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 	if err := result.session.writeControl(result.control); err != nil {
 		return
 	}
-	result.session.bootstrapTopics(r.Context(), lastEventID, result.topics)
+	started := time.Now()
+	result.session.bootstrapTopics(ctx, lastEventID, result.topics)
+	// No heartbeat checks the caller while the first snapshots are read,
+	// so snapshots read for longer than a heartbeat are checked before any
+	// is sent.
+	if check := h.mux.recheckStream; check != nil && time.Since(started) >= h.mux.heartbeatInterval {
+		if errors.Is(h.mux.recheckSession(ctx, result.session, check), ErrUnauthenticated) {
+			return
+		}
+	}
 	_ = result.session.Serve(r.Context())
 }
 
@@ -75,6 +138,23 @@ func (h *MultiplexHandler) HandleStream(w http.ResponseWriter, r *http.Request) 
 func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Request) {
 	remoteNode := r.URL.Query().Get("remoteNode")
 	if remoteNode != "" && remoteNode != "local" {
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxTopicMutationBytes))
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request", "unreadable request body")
+			return
+		}
+		// A body this server cannot read is refused, so that the node never
+		// reads topics that this check did not see.
+		var req TopicMutationRequest
+		if err := json.Unmarshal(body, &req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_request", "invalid JSON request body")
+			return
+		}
+		if namesLocalOnlyTopic(req.Add) {
+			writeLocalOnlyTopicError(w)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		h.proxyTopicMutationToRemoteNode(w, r, remoteNode)
 		return
 	}
@@ -91,7 +171,23 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	result, err := h.mux.mutateSession(r.Context(), req.SessionID, req.Add, req.Remove)
+	session, err := h.mux.getSession(req.SessionID)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, "unknown_session", "unknown_session")
+		return
+	}
+	if err := h.checkMutationProject(r.URL.Query(), session); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	scopeErr := h.checkMutationScope(r.Context(), session)
+	// The topics that a mutation adds are checked and read as the stream's
+	// caller, as its other topics are, so a stream never shows what its own
+	// caller may not read. The mutation's request still bounds the reads.
+	ctx, cancel := context.WithCancel(session.fetchCtx)
+	defer cancel()
+	defer context.AfterFunc(r.Context(), cancel)()
+	result, err := h.mux.mutate(ctx, session, req.Add, req.Remove, scopeErr)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrUnknownSession):
@@ -108,11 +204,90 @@ func (h *MultiplexHandler) HandleTopicMutation(w http.ResponseWriter, r *http.Re
 
 	if len(result.added) > 0 {
 		if session, sessionErr := h.mux.getSession(req.SessionID); sessionErr == nil {
-			session.bootstrapTopics(r.Context(), 0, result.added)
+			session.bootstrapTopics(ctx, 0, result.added)
 		}
 	}
 
 	writeJSON(w, result.statusCode, result.response)
+}
+
+// checkMutationProject refuses a topic mutation whose parameters name a
+// project other than the one its stream serves. Every topic of a stream
+// belongs to the stream's project, so a mutation may only repeat it.
+func (h *MultiplexHandler) checkMutationProject(query url.Values, session *streamSession) error {
+	if h.resolveScope == nil {
+		return nil
+	}
+	for _, param := range projectQueryParams {
+		values, ok := query[param]
+		if !ok {
+			continue
+		}
+		stream := session.scope.query[param]
+		if param == "project" {
+			// No project names the default one.
+			values, stream = namedProject(values), namedProject(stream)
+		}
+		if !slices.EqualFunc(values, stream, strings.EqualFold) {
+			return fmt.Errorf("the stream of this session serves %s; open a stream with %s=%s to watch topics there",
+				describeProject(session.scope.query), param, strings.Join(values, ","))
+		}
+	}
+	return nil
+}
+
+// namedProject returns the project values of a query, with the default
+// project's name for none.
+func namedProject(values []string) []string {
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return []string{project.DefaultName}
+	}
+	return values
+}
+
+// describeProject names the project that the stream parameters query name.
+func describeProject(query url.Values) string {
+	name := query.Get("project")
+	if name == "" {
+		name = project.DefaultName
+	}
+	desc := fmt.Sprintf("project %q", name)
+	if library := query.Get("library"); library != "" {
+		desc += " with library=" + library
+	}
+	return desc
+}
+
+// checkMutationScope resolves the project of session again for the caller
+// of a topic mutation, whose access may differ from the stream's, and tells
+// why the mutation may not add project topics.
+func (h *MultiplexHandler) checkMutationScope(ctx context.Context, session *streamSession) error {
+	scope, _ := h.scopeOf(ctx, session.scope.query)
+	if scope.err != nil {
+		return scope.err
+	}
+	if session.scope.err != nil {
+		return fmt.Errorf("the stream opened while %s could not be served; open a new stream", describeProject(session.scope.query))
+	}
+	if scope.key != session.scope.key {
+		return fmt.Errorf("the stream's %s was deleted or replaced since the stream opened; open a new stream", describeProject(session.scope.query))
+	}
+	return nil
+}
+
+// namesLocalOnlyTopic reports whether raw names a topic of
+// localOnlyTopicTypes.
+func namesLocalOnlyTopic(raw []string) bool {
+	for _, topic := range raw {
+		if parsed, err := ParseTopic(topic); err == nil && localOnlyTopicTypes[parsed.Type] {
+			return true
+		}
+	}
+	return false
+}
+
+func writeLocalOnlyTopicError(w http.ResponseWriter) {
+	writeJSONError(w, http.StatusForbidden, "forbidden", "connection topics are kept by each server and cannot be read from a remote node")
 }
 
 func parseLastEventID(r *http.Request) (uint64, error) {
@@ -137,7 +312,14 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		return
 	}
 
-	req, err := newRemoteEventRequest(r.Context(), http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
+	// The node serves the stream with its own credential, so the caller's
+	// are checked here at each heartbeat, as a local stream's are.
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	if h.mux.recheckStream != nil {
+		go recheckProxy(ctx, h.mux.heartbeatInterval, h.mux.recheckStream, cancel)
+	}
+	req, err := newRemoteEventRequest(ctx, http.MethodGet, node, "/events/stream", r.URL.Query(), nil)
 	if err != nil {
 		http.Error(w, "failed to create proxy request", http.StatusInternalServerError)
 		return
@@ -169,6 +351,24 @@ func (h *MultiplexHandler) proxyStreamToRemoteNode(w http.ResponseWriter, r *htt
 		return
 	}
 	streamResponse(w, flusher, resp.Body)
+}
+
+// recheckProxy calls check at each interval until ctx ends, and cancel once
+// a check fails: a proxied stream cannot end single topics.
+func recheckProxy(ctx context.Context, interval time.Duration, check func(context.Context) error, cancel func()) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := check(ctx); err != nil {
+				cancel()
+				return
+			}
+		}
+	}
 }
 
 func (h *MultiplexHandler) proxyTopicMutationToRemoteNode(w http.ResponseWriter, r *http.Request, nodeName string) {

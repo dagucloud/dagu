@@ -22,6 +22,8 @@ import (
 )
 
 func TestWaitStepApproval(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("WaitStepEntersWaitStatus", func(t *testing.T) {
 		t.Parallel()
 
@@ -132,6 +134,8 @@ steps:
 }
 
 func TestApprovalField(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	t.Run("ApprovalFieldOnCommandStep", func(t *testing.T) {
 		t.Parallel()
 
@@ -338,6 +342,8 @@ steps:
 }
 
 func TestApprovalPushBackExposesHistoricalFeedbackEnvAcrossRewoundScope(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	const username = "reviewer"
 	const password = "secretpass123"
 

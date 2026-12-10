@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -52,6 +53,27 @@ type ExecutorCapabilities struct {
 	// DAG shows each message as a warning. It also receives steps that fail
 	// validation and need not report what validation already does.
 	ConfigWarnings func(step ir.Step) []string
+	// PathInputs lists the with keys whose values name filesystem paths. A
+	// backslash in those values is path text, never a Dagu escape marker.
+	PathInputs []string
+	// SideEffectFree indicates whether the executor reads only its resolved
+	// with fields and the run's values, and writes only its stdout, stderr,
+	// and outputs. A workflow test runs such an action for real unless the
+	// test mocks it.
+	SideEffectFree bool
+	// ActionPublishesOutputs reports whether the step's operation publishes
+	// named outputs of its own, which the run collects. It is nil when no
+	// operation of the executor publishes any.
+	ActionPublishesOutputs func(step ir.Step) bool
+	// Connection returns the name of the connection whose token the step
+	// of dag sends, or "" when it uses none or names it only through a
+	// value known at run time. Dagu gets the token before the step's output
+	// is set up, so that the step's logs and outputs mask it. dag may be nil.
+	Connection func(dag *ir.DAG, step ir.Step) string
+	// AcceptsConnection reports whether the step takes a connection of
+	// provider. Dagu gets no token for a step whose connection it refuses,
+	// and the step reports the refusal. Nil takes every provider.
+	AcceptsConnection func(provider connection.Provider) bool
 }
 
 // executorCapabilitiesRegistry is a typed registry of executor capabilities.
@@ -137,6 +159,17 @@ func ScriptResolution(ctx context.Context, s ir.Step) cmnvalue.CommandContext {
 		return caps.CommandContext(ctx, s)
 	}
 	return cmnvalue.CommandContext{}
+}
+
+// ConfigField returns the field that resolves the step's with object at path.
+func ConfigField(s ir.Step, path string) cmnvalue.Field {
+	return cmnvalue.ExecutorConfigField(path).WithPathKeys(PathInputs(s)...)
+}
+
+// PathInputs returns the with keys of the step's executor whose values name
+// filesystem paths.
+func PathInputs(s ir.Step) []string {
+	return executorCapabilities.Get(s.ExecutorConfig.Type).PathInputs
 }
 
 // StepConfigWarnings returns the configuration warnings the step's executor

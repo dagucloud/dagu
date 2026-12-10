@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,9 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -43,6 +47,14 @@ const (
 const sshServerDockerfile = `FROM alpine:3
 RUN apk add --no-cache openssh bash
 `
+
+// The SSH server image is built once per test process. A build moves the
+// image tag, and the daemon can briefly have no image under the tag, so a
+// parallel test creating a container from it would fail.
+var (
+	sshServerImageOnce sync.Once
+	errSSHServerImage  error
+)
 
 // sshServerContainer holds info about a running SSH server container
 type sshServerContainer struct {
@@ -90,6 +102,8 @@ func (s *sshServerContainer) sshPasswordConfig(shell string) string {
 
 // TestSSHExecutorIntegration tests SSH executor with a real SSH server in Docker
 func TestSSHExecutorIntegration(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -663,17 +677,180 @@ steps:
 
 }
 
+// TestSSHCredentialsFromSecrets authenticates with keys, passphrases, and
+// passwords read from the secret registry instead of from disk.
+func TestSSHCredentialsFromSecrets(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	if testing.Short() {
+		t.Skip("Skipping integration test in short mode")
+	}
+	requireLinuxContainerRuntime(t)
+
+	th := test.Setup(t)
+	dockerClient := requireDockerClient(t)
+	sshServer := startSSHServer(t, th, dockerClient)
+	defer stopSSHServer(t, dockerClient, sshServer)
+	waitForSSHReady(t, sshServer)
+
+	keyPEM, err := os.ReadFile(sshServer.keyPath)
+	require.NoError(t, err)
+	const passphrase = "open sesame"
+	// Encrypting the key takes about a second under the race detector.
+	encryptedKey := encryptSSHKey(t, keyPEM, passphrase)
+	newResolver := func() *countingSecretResolver {
+		return &countingSecretResolver{values: map[string]string{
+			"ssh/key":           string(keyPEM),
+			"ssh/encrypted-key": encryptedKey,
+			"ssh/passphrase":    passphrase,
+			"ssh/password":      sshTestPass,
+		}}
+	}
+	run := func(t *testing.T, resolver *countingSecretResolver, dagConfig string) {
+		t.Helper()
+		th := test.Setup(t)
+		dag := th.DAG(t, dagConfig)
+		dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
+		dag.AssertOutputs(t, map[string]any{"OUT": "authenticated"})
+	}
+
+	t.Run("DAGLevelKey", func(t *testing.T) {
+		resolver := newResolver()
+		run(t, resolver, fmt.Sprintf(`ssh:
+  host: 127.0.0.1
+  port: "%s"
+  user: %s
+  strict_host_key: false
+  key: {secret: ssh/key}
+steps:
+  - action: ssh.run
+    with:
+      command: echo authenticated
+    output: OUT
+`, sshServer.hostPort, sshTestUser))
+		require.Equal(t, 1, resolver.count("ssh/key"))
+	})
+
+	t.Run("StepLevelEncryptedKeyWithPassphrase", func(t *testing.T) {
+		run(t, newResolver(), fmt.Sprintf(`steps:
+  - action: ssh.run
+    with:
+      host: 127.0.0.1
+      port: "%s"
+      user: %s
+      strict_host_key: false
+      key: {secret: ssh/encrypted-key}
+      passphrase: {secret: ssh/passphrase}
+      command: echo authenticated
+    output: OUT
+`, sshServer.hostPort, sshTestUser))
+	})
+
+	t.Run("BastionKeyAndTargetPassword", func(t *testing.T) {
+		run(t, newResolver(), fmt.Sprintf(`ssh:
+  host: 127.0.0.1
+  port: "22"
+  user: %s
+  strict_host_key: false
+  password: {secret: ssh/password}
+  bastion:
+    host: 127.0.0.1
+    port: "%s"
+    user: %s
+    key: {secret: ssh/encrypted-key}
+    passphrase: {secret: ssh/passphrase}
+steps:
+  - action: ssh.run
+    with:
+      command: echo authenticated
+    output: OUT
+`, sshTestUser, sshServer.hostPort, sshTestUser))
+	})
+
+	// Each foreach item opens its own connection, and all of them read the
+	// one value resolved at run start.
+	t.Run("ForeachResolvesOnce", func(t *testing.T) {
+		resolver := newResolver()
+		th := test.Setup(t)
+		dag := th.DAG(t, fmt.Sprintf(`steps:
+  - id: each
+    foreach:
+      items: [a, b, c]
+      steps:
+        - id: remote
+          action: ssh.run
+          with:
+            host: 127.0.0.1
+            port: "%s"
+            user: %s
+            strict_host_key: false
+            key: {secret: ssh/key}
+            command: echo ${foreach.item}
+`, sshServer.hostPort, sshTestUser))
+		dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
+		require.Equal(t, 1, resolver.count("ssh/key"))
+	})
+}
+
+// countingSecretResolver resolves registry refs from a map and counts the
+// lookups of each ref.
+type countingSecretResolver struct {
+	mu     sync.Mutex
+	values map[string]string
+	calls  map[string]int
+}
+
+func (r *countingSecretResolver) ResolveReference(_ context.Context, ref secretref.Ref) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.calls == nil {
+		r.calls = make(map[string]int)
+	}
+	r.calls[ref.Ref]++
+	value, ok := r.values[ref.Ref]
+	if !ok {
+		return "", secretpkg.ErrNotFound
+	}
+	return value, nil
+}
+
+func (r *countingSecretResolver) CheckReferenceAccessibility(context.Context, secretref.Ref) error {
+	return nil
+}
+
+func (r *countingSecretResolver) count(ref string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls[ref]
+}
+
+// encryptSSHKey returns the OpenSSH private key keyPEM protected by
+// passphrase.
+func encryptSSHKey(t *testing.T, keyPEM []byte, passphrase string) string {
+	t.Helper()
+
+	key, err := ssh.ParseRawPrivateKey(keyPEM)
+	require.NoError(t, err)
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(key, "", []byte(passphrase))
+	require.NoError(t, err)
+	return string(pem.EncodeToMemory(block))
+}
+
 // startSSHServer creates and starts an SSH server container
 func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *sshServerContainer {
 	t.Helper()
 
 	ctx := th.Context
 
-	// Get Docker info for platform
-	platform, err := currentDockerPlatform(ctx, dockerClient)
-	require.NoError(t, err, "failed to get docker info")
-
-	buildSSHServerImage(t, ctx, dockerClient, platform)
+	sshServerImageOnce.Do(func() {
+		platform, err := currentDockerPlatform(ctx, dockerClient)
+		if err != nil {
+			errSSHServerImage = fmt.Errorf("get docker info: %w", err)
+			return
+		}
+		errSSHServerImage = buildSSHServerImage(ctx, dockerClient, platform)
+	})
+	require.NoError(t, errSSHServerImage, "failed to build SSH server image")
 
 	// Create temp directory for SSH keys
 	keyDir := t.TempDir()
@@ -688,7 +865,7 @@ func startSSHServer(t *testing.T, th test.Helper, dockerClient *client.Client) *
 	require.NoError(t, err, "failed to read public key")
 
 	// Create container config
-	containerName := fmt.Sprintf("dagu-ssh-test-%d", time.Now().UnixNano())
+	containerName := "dagu-ssh-test-" + rand.Text()
 
 	// Setup script to configure SSH server
 	// Uses shell variables to reduce repetition
@@ -758,27 +935,33 @@ exec /usr/sbin/sshd -D -e
 	}
 }
 
-func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client.Client, platform specs.Platform) {
-	t.Helper()
-
+func buildSSHServerImage(ctx context.Context, dockerClient *client.Client, platform specs.Platform) error {
 	var buildContext bytes.Buffer
 	tarWriter := tar.NewWriter(&buildContext)
-	require.NoError(t, tarWriter.WriteHeader(&tar.Header{
+	if err := tarWriter.WriteHeader(&tar.Header{
 		Name: "Dockerfile",
 		Mode: 0600,
 		Size: int64(len(sshServerDockerfile)),
-	}))
-	_, err := tarWriter.Write([]byte(sshServerDockerfile))
-	require.NoError(t, err)
-	require.NoError(t, tarWriter.Close())
+	}); err != nil {
+		return err
+	}
+	if _, err := tarWriter.Write([]byte(sshServerDockerfile)); err != nil {
+		return err
+	}
+	if err := tarWriter.Close(); err != nil {
+		return err
+	}
 
+	// A cached base image is used as-is: re-checking the registry on every
+	// build counts against the Docker Hub pull rate limit.
 	result, err := dockerClient.ImageBuild(ctx, &buildContext, client.ImageBuildOptions{
-		Tags:       []string{sshServerImage},
-		Remove:     true,
-		PullParent: true,
-		Platforms:  []specs.Platform{platform},
+		Tags:      []string{sshServerImage},
+		Remove:    true,
+		Platforms: []specs.Platform{platform},
 	})
-	require.NoError(t, err, "failed to build SSH server image")
+	if err != nil {
+		return err
+	}
 	defer func() { _ = result.Body.Close() }()
 
 	var output strings.Builder
@@ -787,11 +970,13 @@ func buildSSHServerImage(t *testing.T, ctx context.Context, dockerClient *client
 		var message jsonstream.Message
 		err = decoder.Decode(&message)
 		if errors.Is(err, io.EOF) {
-			break
+			return nil
 		}
-		require.NoError(t, err, "failed to read SSH server image build output")
+		if err != nil {
+			return fmt.Errorf("read build output: %w", err)
+		}
 		if message.Error != nil {
-			require.NoError(t, message.Error, "failed to build SSH server image:\n%s", output.String())
+			return fmt.Errorf("%w\n%s", message.Error, output.String())
 		}
 		output.WriteString(message.Stream)
 		output.WriteString(message.Status)
@@ -845,7 +1030,7 @@ func waitForSSHReady(t *testing.T, server *sshServerContainer) {
 
 	require.Eventually(t, func() bool {
 		return trySSHConnection(t, addr, config)
-	}, 30*time.Second, time.Second, "SSH server failed to become ready on port %s", server.hostPort)
+	}, 30*time.Second, 100*time.Millisecond, "SSH server failed to become ready on port %s", server.hostPort)
 
 	t.Logf("SSH server ready on port %s", server.hostPort)
 }

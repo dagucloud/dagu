@@ -1,0 +1,6 @@
+{
+  "identifier": "welcome",
+  "description": "The commands of the welcome panel, which only its window may call.",
+  "windows": ["welcome"],
+  "permissions": ["allow-read-welcome", "allow-keep-credentials", "allow-install-cli"]
+}

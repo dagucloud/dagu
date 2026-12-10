@@ -1,4 +1,5 @@
 {{- if eq .Values.deploymentMode "distributed" }}
+{{- $workerIds := dict }}
 {{- range $poolName, $pool := .Values.workerPools }}
 {{- $dataSizeLimit := dig "dataVolume" "sizeLimit" "" $pool }}
 {{- $resources := default (dict) $pool.resources }}
@@ -17,6 +18,16 @@
 {{- if gt (len $poolName) 54 }}
 {{- fail (printf "invalid workerPool name %q: must not exceed 54 characters" $poolName) }}
 {{- end }}
+{{- with $pool.workerId }}
+{{- /* Pods of a Deployment share the pool's ID, so only one may run. */}}
+{{- if gt (int $pool.replicas) 1 }}
+{{- fail (printf "workerPool %q sets workerId, so its replicas must be 0 or 1" $poolName) }}
+{{- end }}
+{{- if hasKey $workerIds (lower .) }}
+{{- fail (printf "workerPool %q sets workerId %q, which another pool also sets" $poolName .) }}
+{{- end }}
+{{- $_ := set $workerIds (lower .) true }}
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -28,6 +39,11 @@ metadata:
     dagu.sh/worker-pool: {{ $poolName }}
 spec:
   replicas: {{ $pool.replicas }}
+  {{- if $pool.workerId }}
+  # The replacement pod takes the same worker ID, so the old pod stops first.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "dagu.selectorLabels" $ | nindent 6 }}
@@ -45,6 +61,12 @@ spec:
       # Disable Kubernetes Service env var injection to avoid overriding
       # dagu config values (e.g., scheduler.port) with Service URLs
       enableServiceLinks: false
+      {{- $workerShutdown := $.Values.worker.shutdownTimeoutSeconds }}
+      {{- if or $.Values.shutdown.drainTimeoutSeconds $workerShutdown }}
+      # Room for the drain, then for worker.shutdown_timeout (60s unless set)
+      # and the worker's own cleanup.
+      terminationGracePeriodSeconds: {{ add (int $.Values.shutdown.drainTimeoutSeconds) (int (default 60 $workerShutdown)) 15 }}
+      {{- end }}
       serviceAccountName: {{ include "dagu.serviceAccountName" $ }}
       {{- with $.Values.podSecurityContext }}
       securityContext:
@@ -74,10 +96,27 @@ spec:
           env:
             - name: DAGU_HOME
               value: /data
+{{- with $pool.workerId }}
             - name: DAGU_WORKER_ID
+              value: {{ . | quote }}
+{{- end }}
+{{- with $.Values.worker.inviteSecret }}
+            # The data volume starts empty, so each new pod enrolls with the
+            # reusable invite.
+            - name: DAGU_WORKER_INVITE
               valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: invite
+{{- end }}
+{{- with $.Values.shutdown.drainTimeoutSeconds }}
+            - name: DAGU_SIGNAL_DRAIN_TIMEOUT
+              value: {{ printf "%ds" (int .) | quote }}
+{{- end }}
+{{- with $.Values.worker.shutdownTimeoutSeconds }}
+            - name: DAGU_WORKER_SHUTDOWN_TIMEOUT
+              value: {{ printf "%ds" (int .) | quote }}
+{{- end }}
 {{- with include "dagu.extraEnv" $ }}
 {{ . | nindent 12 }}
 {{- end }}
@@ -90,6 +129,9 @@ spec:
               mountPath: /data
             - name: config
               mountPath: /etc/dagu
+{{- with include "dagu.peerCAVolumeMount" $ }}
+{{- . | nindent 12 }}
+{{- end }}
 {{- with $.Values.extraVolumeMounts }}
 {{ toYaml . | nindent 12 }}
 {{- end }}
@@ -99,9 +141,10 @@ spec:
               port: health
             initialDelaySeconds: 10
             periodSeconds: 10
+          # A rollout waits for pods that reached a coordinator.
           readinessProbe:
             httpGet:
-              path: /health
+              path: {{ include "dagu.workerReadyPath" $ }}
               port: health
             initialDelaySeconds: 5
             periodSeconds: 5
@@ -133,6 +176,9 @@ spec:
         - name: config
           configMap:
             name: {{ include "dagu.componentName" (dict "root" $ "component" "config") }}
+{{- with include "dagu.peerCAVolume" (dict "root" $) }}
+{{- . | nindent 8 }}
+{{- end }}
 {{- with $.Values.extraVolumes }}
 {{ toYaml . | nindent 8 }}
 {{- end }}

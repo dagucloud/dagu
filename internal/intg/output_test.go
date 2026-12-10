@@ -7,13 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,6 +34,8 @@ func outputsTestParallel(t *testing.T) {
 }
 
 func TestLargeOutput_128KB(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	th := test.Setup(t)
 
 	// Load DAG that reads a 128KB file
@@ -279,6 +282,8 @@ func runOutputsCollectionCase(t *testing.T, tc outputsCollectionCase) {
 }
 
 func TestOutputsCollection(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	for _, tc := range outputsCollectionCases {
 		t.Run(tc.name, func(t *testing.T) {
 			runOutputsCollectionCase(t, tc.outputsCollectionCase)
@@ -542,21 +547,36 @@ steps:
 	require.JSONEq(t, `{"verdict":"clean"}`, *status.Nodes[0].OutputsValue)
 }
 
+// decisionRequest is one call the fake decision provider received.
+type decisionRequest struct {
+	body []byte
+	err  error
+	auth string
+}
+
 func TestDecisionOutputs(t *testing.T) {
 	outputsTestParallel(t)
 	for _, mode := range []string{"success", "failure", "retry", "retry_limit"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			const response = `{"model":"jev-test","id":"decision-secret","answers":{"refund":{"type":"noul","noul":0.9}},"usage":{"input_tokens":10,"output_tokens":2,"cost":0.0000042,"sequence":9007199254740993,"estimate":1.2300e+19}}`
-			var calls atomic.Int32
+			var (
+				mu       sync.Mutex
+				requests []decisionRequest
+			)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var body map[string]any
-				assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-				// The authored state reaches the provider verbatim, credential
-				// included: the same endpoint already receives it as a bearer token.
-				assert.Equal(t, map[string]any{"message": []any{"Refund please", float64(2)}, "secret": "decision-secret"}, body["state"])
-				assert.Equal(t, "Bearer decision-secret", r.Header.Get("Authorization"))
-				call := calls.Add(1)
+				// A loopback port freed by another test or process can be handed
+				// to this server while a client still targets it, so only the
+				// decision endpoint is answered and recorded.
+				if r.Method != http.MethodPost || r.URL.Path != "/decisions" {
+					http.NotFound(w, r)
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				mu.Lock()
+				requests = append(requests, decisionRequest{body: body, err: err, auth: r.Header.Get("Authorization")})
+				call := len(requests)
+				mu.Unlock()
 				if mode == "retry_limit" && call == 1 {
 					_, _ = fmt.Fprint(w, `{"padding":"`+strings.Repeat("x", 1024)+`",`+response[1:])
 					return
@@ -599,6 +619,23 @@ steps:
 				require.Error(t, err)
 			} else {
 				require.NoError(t, err)
+			}
+			wantCalls := 2
+			if mode == "success" {
+				wantCalls = 1
+			}
+			mu.Lock()
+			recorded := requests
+			mu.Unlock()
+			require.Len(t, recorded, wantCalls)
+			for _, req := range recorded {
+				require.NoError(t, req.err)
+				var body map[string]any
+				require.NoError(t, json.Unmarshal(req.body, &body))
+				// The authored state reaches the provider verbatim, credential
+				// included: the same endpoint already receives it as a bearer token.
+				assert.Equal(t, map[string]any{"message": []any{"Refund please", float64(2)}, "secret": "decision-secret"}, body["state"])
+				assert.Equal(t, "Bearer decision-secret", req.auth)
 			}
 			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 			require.NoError(t, err)

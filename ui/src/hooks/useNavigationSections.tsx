@@ -3,21 +3,26 @@
 
 import {
   Activity,
-  AlertTriangle,
   Bell,
+  Blocks,
   BookOpen,
   ClipboardList,
   FileCode2,
+  CalendarDays,
   FileCog,
+  Folders,
   Gauge,
   GitBranch,
   History,
   KeyRound,
   Layers,
+  Library,
   Network,
   Package,
+  Plug,
   ScrollText,
   Server,
+  Settings,
   SlidersHorizontal,
   SquareTerminal,
   Users,
@@ -36,6 +41,8 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { roleAtLeast } from '@/lib/workspaceAccess';
 
@@ -46,6 +53,11 @@ export type NavigationLink = {
   icon: React.ReactNode;
   /** Paths that also mark this link active; defaults to `to` and its children. */
   activePaths?: string[];
+  /**
+   * Pages reached through this link's page. The sidebar shows only this link,
+   * active on any of them; the command palette lists each.
+   */
+  subpages?: NavigationLink[];
 };
 
 export type NavigationSection<T = NavigationLink> = {
@@ -66,15 +78,20 @@ export function useNavigationSections(): {
   const config = useConfig();
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
+  const projectRole = useProjectRole();
+  const { enabled: projectsOn } = useProjects();
+  const remoteNode = useRemoteNode();
+  // While projects are on, these pages work on the selected project.
+  const projectScopedRole =
+    projectRole !== undefined ? projectRole : (user?.role ?? null);
   const canWrite =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canManageNotifications =
     config.authMode !== 'builtin'
       ? config.permissions.writeDags
-      : roleAtLeast(user?.role ?? null, UserRole.developer);
-  const canManageIncidents = canManageNotifications;
+      : roleAtLeast(projectScopedRole, UserRole.developer);
   const canAccessSystemStatus = useCanAccessSystemStatus();
   const canAccessGitSync = useCanAccessGitSync();
   const canManageWebhooks = useCanManageWebhooks();
@@ -95,6 +112,16 @@ export function useNavigationSections(): {
       text: t('navigation.workflows'),
       icon: <Network size={16} />,
     },
+    // The server reads the library on this node alone.
+    ...(projectsOn && remoteNode === 'local'
+      ? [
+          {
+            to: '/library',
+            text: t('navigation.library'),
+            icon: <Library size={16} />,
+          },
+        ]
+      : []),
     {
       to: '/dag-runs',
       text: t('navigation.executions'),
@@ -123,16 +150,21 @@ export function useNavigationSections(): {
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
         },
-        canViewEventLogs && {
-          to: '/event-logs',
-          text: t('navigation.events'),
-          icon: <ScrollText size={16} />,
-        },
-        canViewAuditLogs && {
-          to: '/audit-logs',
-          text: t('navigation.auditLogs'),
-          icon: <ClipboardList size={16} />,
-        },
+        canViewEventLogs &&
+          withSubpages(
+            {
+              to: '/event-logs',
+              text: t('navigation.events'),
+              icon: <ScrollText size={16} />,
+            },
+            [
+              canViewAuditLogs && {
+                to: '/audit-logs',
+                text: t('navigation.auditLogs'),
+                icon: <ClipboardList size={16} />,
+              },
+            ]
+          ),
         canManageNotifications && {
           to: '/notifications',
           text: t('navigation.notifications'),
@@ -141,16 +173,6 @@ export function useNavigationSections(): {
             '/notifications',
             '/notification-rules',
             '/notification-channels',
-          ],
-        },
-        canManageIncidents && {
-          to: '/incidents',
-          text: t('navigation.incidents'),
-          icon: <AlertTriangle size={16} />,
-          activePaths: [
-            '/incidents',
-            '/incident-providers',
-            '/incident-policies',
           ],
         },
       ],
@@ -164,53 +186,87 @@ export function useNavigationSections(): {
           text: t('navigation.profilesSecrets'),
           icon: <SlidersHorizontal size={16} />,
         },
+        withSubpages(
+          {
+            to: '/integrations',
+            text: t('navigation.integrations'),
+            icon: <Blocks size={16} />,
+          },
+          [
+            config.connectionsEnabled === true && {
+              to: '/connections',
+              text: t('navigation.connections'),
+              icon: <Plug size={16} />,
+            },
+            canManageWebhooks && {
+              to: '/webhooks',
+              text: t('navigation.webhooks'),
+              icon: <Webhook size={16} />,
+            },
+            {
+              to: '/api-docs',
+              text: t('navigation.apiReference'),
+              icon: <FileCode2 size={16} />,
+            },
+          ]
+        ),
         canWrite && {
           to: '/base-config',
           text: t('navigation.baseConfig'),
           icon: <FileCog size={16} />,
         },
-        canManageWebhooks && {
-          to: '/webhooks',
-          text: t('navigation.webhooks'),
-          icon: <Webhook size={16} />,
+        {
+          to: '/calendars',
+          text: t('navigation.calendars'),
+          icon: <CalendarDays size={16} />,
         },
+        {
+          to: '/nodes',
+          text: t('navigation.nodes'),
+          icon: <Server size={16} />,
+        },
+        // While projects are on, each project can set up its own sync.
         canAccessGitSync &&
-          config.gitSyncEnabled && {
+          (config.gitSyncEnabled || projectsOn) && {
             to: '/git-sync',
             text: t('navigation.gitSync'),
             icon: <GitBranch size={16} />,
           },
-        {
-          to: '/api-docs',
-          text: t('navigation.apiReference'),
-          icon: <FileCode2 size={16} />,
-        },
-      ],
-    },
-    isAdmin && {
-      key: 'administration',
-      label: t('navigation.administration'),
-      items: [
-        config.authMode === 'builtin' && {
-          to: '/users',
-          text: t('navigation.users'),
-          icon: <Users size={16} />,
-        },
-        config.authMode === 'builtin' && {
-          to: '/api-keys',
-          text: t('navigation.apiKeys'),
-          icon: <KeyRound size={16} />,
-        },
-        {
-          to: '/remote-nodes',
-          text: t('navigation.remoteNodes'),
-          icon: <Server size={16} />,
-        },
-        config.terminalEnabled && {
-          to: '/terminal',
-          text: t('navigation.terminal'),
-          icon: <SquareTerminal size={16} />,
-        },
+        isAdmin &&
+          withSubpages(
+            {
+              to: '/administration',
+              text: t('navigation.administration'),
+              icon: <Settings size={16} />,
+            },
+            [
+              projectsOn && {
+                to: '/projects',
+                text: t('navigation.projects'),
+                icon: <Folders size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/users',
+                text: t('navigation.users'),
+                icon: <Users size={16} />,
+              },
+              config.authMode === 'builtin' && {
+                to: '/api-keys',
+                text: t('navigation.apiKeys'),
+                icon: <KeyRound size={16} />,
+              },
+              {
+                to: '/settings',
+                text: t('navigation.settings'),
+                icon: <Settings size={16} />,
+              },
+              config.terminalEnabled && {
+                to: '/terminal',
+                text: t('navigation.terminal'),
+                icon: <SquareTerminal size={16} />,
+              },
+            ]
+          ),
       ],
     },
   ];
@@ -229,5 +285,20 @@ export function useNavigationSections(): {
         ),
       }))
       .filter((section) => section.items.length > 0),
+  };
+}
+
+/** Groups the visible pages under a link, which is active on any of them. */
+function withSubpages(
+  link: NavigationLink,
+  pages: (NavigationLink | false)[]
+): NavigationLink {
+  const subpages = pages.filter(
+    (page): page is NavigationLink => page !== false
+  );
+  return {
+    ...link,
+    activePaths: [link.to, ...subpages.map((page) => page.to)],
+    subpages,
   };
 }

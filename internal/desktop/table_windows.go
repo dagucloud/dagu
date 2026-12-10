@@ -124,15 +124,15 @@ func (e *uiaElements) Rows(ctx context.Context, container Selector, columns []st
 	default:
 	}
 	return readAlone(ctx, "rows", func(w *uiaWorker) ([][]string, error) {
-		return w.readRows(ctx, container, columns, maxRows)
+		return w.readRows(ctx, e.scope, container, columns, maxRows)
 	})
 }
 
-// readRows resolves the container in the front window and reads its cells,
-// stopping if ctx ends so an abandoned read does not keep calling the
-// application.
-func (w *uiaWorker) readRows(ctx context.Context, container Selector, columns []string, maxRows int) ([][]string, error) {
-	top, err := w.frontWindow()
+// readRows resolves the container in the front window, or the window scope
+// names, and reads its cells, stopping if ctx ends so an abandoned read does
+// not keep calling the application.
+func (w *uiaWorker) readRows(ctx context.Context, scope *WindowID, container Selector, columns []string, maxRows int) ([][]string, error) {
+	top, err := w.top(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -183,25 +183,6 @@ func (w *uiaWorker) readRows(ctx context.Context, container Selector, columns []
 		out = append(out, row)
 	}
 	return out, nil
-}
-
-// columnIndexes maps each wanted column name to its grid column, by the
-// header that names it, comparing as a person reads. A column with no
-// header is a miss.
-func columnIndexes(columns, headers []string) ([]int, error) {
-	byName := make(map[string]int, len(headers))
-	for i, head := range headers {
-		byName[NormalizeText(head)] = i
-	}
-	indexes := make([]int, len(columns))
-	for i, column := range columns {
-		index, ok := byName[NormalizeText(column)]
-		if !ok {
-			return nil, fmt.Errorf("%w: no column is headed %q", ErrNotFound, column)
-		}
-		indexes[i] = index
-	}
-	return indexes, nil
 }
 
 // nodeByPath returns the live element at a path in a read subtree.

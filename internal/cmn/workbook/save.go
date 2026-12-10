@@ -72,22 +72,21 @@ func openOrCreate(path, password, sheet string) (w *file, created bool, err erro
 // to is replaced rather than the link. A sharing violation, or a rename
 // another program's hold on the workbook refuses, becomes LockedError.
 func (w *file) save(inPlace bool) error {
-	if inPlace {
-		return classifyError(w.path, w.f.SaveAs(w.path))
-	}
-	// excelize chooses the container format from the extension, so the
-	// temporary name keeps it.
-	return replaceAtomically(w.path, filepath.Ext(w.base), func(tmp string) error {
-		return w.f.SaveAs(tmp)
-	})
+	// The file is opened here rather than by excelize's SaveAs, which
+	// refuses paths over excelize.MaxFilePathLength that the filesystem
+	// allows. excelize chooses the container format from the extension of
+	// its Path, which SaveAs would have set, so a new workbook learns its
+	// target here.
+	w.f.Path = w.path
+	return writeFileAtomic(w.path, inPlace, func(out io.Writer) error { return w.f.Write(out) })
 }
 
 // replaceAtomically fills a short temporary name beside target and renames
 // it over target, keeping the target's permission bits and following a
 // symbolic link so the file it points to is replaced. The temporary name
-// keeps ext, and stays short so a long name near the filesystem limit still
-// gets a valid temporary name.
-func replaceAtomically(path, ext string, fill func(tmp string) error) error {
+// stays short so a long name near the filesystem limit still gets a valid
+// temporary name.
+func replaceAtomically(path string, fill func(tmp string) error) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
@@ -96,7 +95,7 @@ func replaceAtomically(path, ext string, fill func(tmp string) error) error {
 	if _, err := rand.Read(suffix[:]); err != nil {
 		return err
 	}
-	tmp := filepath.Join(filepath.Dir(target), ".dagu-"+hex.EncodeToString(suffix[:])+ext)
+	tmp := filepath.Join(filepath.Dir(target), ".dagu-"+hex.EncodeToString(suffix[:]))
 	if err := fill(tmp); err != nil {
 		_ = os.Remove(tmp)
 		return classifyError(path, err)
@@ -107,6 +106,29 @@ func replaceAtomically(path, ext string, fill func(tmp string) error) error {
 	if err := os.Rename(tmp, target); err != nil {
 		_ = os.Remove(tmp)
 		return classifyRenameError(path, target, err)
+	}
+	return nil
+}
+
+// checkOutput checks the separate workbook a writer saves to instead of
+// path: it must be a workbook, a different file from path, and not held
+// open by another program. verb names what leaving output out does, for
+// the error that refuses path itself.
+func checkOutput(path, output, verb string, warn func(string)) error {
+	if err := CheckExtension(output); err != nil {
+		return fmt.Errorf("output: %w", err)
+	}
+	if sameFile(path, output) {
+		return fmt.Errorf("%s: output must be a different file from path; leave output out to %s the workbook in place", Base(path), verb)
+	}
+	if _, err := os.Stat(output); err == nil {
+		warning, err := checkLockFile(output)
+		if err != nil {
+			return err
+		}
+		if warning != "" {
+			warn(warning)
+		}
 	}
 	return nil
 }
@@ -136,10 +158,10 @@ func withLock[T any](ctx context.Context, path string, opts LockOptions, attempt
 
 // writeFileAtomic writes a file through write. With inPlace the target is
 // written directly; otherwise write fills a temporary file in the target's
-// directory that is renamed over the target the way save does.
+// directory that is renamed over the target, as replaceAtomically does.
 func writeFileAtomic(target string, inPlace bool, write func(io.Writer) error) error {
 	fill := func(name string) error {
-		f, err := os.Create(name) //nolint:gosec // the path is the output file the step names
+		f, err := os.Create(name) //nolint:gosec // the path is the file the step names
 		if err != nil {
 			return err
 		}
@@ -152,7 +174,5 @@ func writeFileAtomic(target string, inPlace bool, write func(io.Writer) error) e
 	if inPlace {
 		return classifyError(target, fill(target))
 	}
-	// A text file needs no extension on its temporary name, and a long
-	// one would push the name past what the filesystem allows.
-	return replaceAtomically(target, "", fill)
+	return replaceAtomically(target, fill)
 }

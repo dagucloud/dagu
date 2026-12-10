@@ -15,8 +15,10 @@ import (
 // The three profile layers apply in order: global defaults, then workspace
 // defaults (overriding global), then the explicitly selected profile
 // (overriding workspace). A run only picks up workspace defaults when its
-// DAG carries a `workspace` label naming that workspace.
-func TestLayeredDefaultsPrecedence(t *testing.T) {
+// DAG carries a `workspace` label naming that workspace, so a run naming a
+// workspace with no configured defaults, or naming none at all, still
+// applies global defaults and the selected profile.
+func TestLayeredDefaults(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
@@ -36,36 +38,18 @@ func TestLayeredDefaultsPrecedence(t *testing.T) {
 	setVariable(t, server, noAuth, "selected", "SELECTED_ONLY_VAR", "selected-only-value")
 
 	spec := "steps:\n  - command: echo \"$PRECEDENCE_VAR $GLOBAL_ONLY_VAR $WORKSPACE_ONLY_VAR $SELECTED_ONLY_VAR\"\n"
-	output := runInlineSpec(t, server, noAuth, spec, "layered-defaults-dag", "selected", []string{"workspace=acme"})
-
-	require.Contains(t, output, "workspace-value global-only-value selected-value selected-only-value")
-}
-
-// A run naming a workspace with no configured defaults, or naming none at
-// all, still applies global defaults and the selected profile.
-func TestAbsentWorkspaceDefaults(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t)
-	const noAuth = ""
-
-	setVariable(t, server, noAuth, "_global", "GLOBAL_VAR", "global-value")
-
-	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileRequest{Name: "selected"}).
-		ExpectStatus(http.StatusCreated).Send(t)
-	setVariable(t, server, noAuth, "selected", "SELECTED_VAR", "selected-value")
-
-	spec := "steps:\n  - command: echo \"$GLOBAL_VAR $SELECTED_VAR\"\n"
 	for _, tc := range []struct {
 		name   string
 		labels []string
+		want   string
 	}{
-		{"no-workspace", nil},
-		{"unconfigured-workspace", []string{"workspace=unconfigured"}},
+		{"acme-workspace", []string{"workspace=acme"}, "workspace-value global-only-value selected-value selected-only-value"},
+		{"no-workspace", nil, "global-value global-only-value selected-value selected-only-value"},
+		{"unconfigured-workspace", []string{"workspace=unconfigured"}, "global-value global-only-value selected-value selected-only-value"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := runInlineSpec(t, server, noAuth, spec, tc.name, "selected", tc.labels)
-			require.Contains(t, output, "global-value selected-value")
+			require.Contains(t, output, tc.want)
 		})
 	}
 }
@@ -87,4 +71,35 @@ func TestProfileSecretIsMasked(t *testing.T) {
 
 	require.Contains(t, output, "*******")
 	require.NotContains(t, output, "profile-secret-value")
+}
+
+// A DAG secrets: entry with the env provider reads profile entries: a global
+// default secret and a selected profile variable. The run fails before any
+// step starts when an env secret's key is unset, so success shows both
+// resolved; their values are masked as DAG secrets.
+func TestEnvSecretReadsProfileEntries(t *testing.T) {
+	t.Parallel()
+
+	server, token := setupBuiltinAuthServer(t)
+
+	setSecret(t, server, token, "_global", "GLOBAL_PROF_SECRET", "global-secret-value")
+	withAuth(server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileRequest{Name: "selected"}), token).
+		ExpectStatus(http.StatusCreated).Send(t)
+	setVariable(t, server, token, "selected", "SELECTED_VAR", "selected-value")
+
+	spec := `secrets:
+  - name: FROM_GLOBAL
+    provider: env
+    key: GLOBAL_PROF_SECRET
+  - name: FROM_SELECTED
+    provider: env
+    key: SELECTED_VAR
+steps:
+  - command: echo "values are $FROM_GLOBAL $FROM_SELECTED"
+`
+	output := runInlineSpec(t, server, token, spec, "env-secret-profile-dag", "selected", nil)
+
+	require.Contains(t, output, "values are ******* *******")
+	require.NotContains(t, output, "global-secret-value")
+	require.NotContains(t, output, "selected-value")
 }

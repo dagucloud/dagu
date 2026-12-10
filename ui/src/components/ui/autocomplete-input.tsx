@@ -6,22 +6,26 @@ import { cn } from '@/lib/utils';
 import * as React from 'react';
 
 interface AutocompleteInputProps {
+  id?: string;
   value: string;
   onValueChange: (value: string) => void;
   suggestions: string[];
   placeholder?: string;
   'aria-label'?: string;
   className?: string;
+  disabled?: boolean;
   onEnterPress?: () => void;
 }
 
 function AutocompleteInput({
+  id,
   value,
   onValueChange,
   suggestions,
   placeholder,
   'aria-label': ariaLabel,
   className,
+  disabled,
   onEnterPress,
 }: AutocompleteInputProps) {
   const [isOpen, setIsOpen] = React.useState(false);
@@ -78,6 +82,11 @@ function AutocompleteInput({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     switch (e.key) {
       case 'Enter':
+        // The Enter that ends an IME composition confirms the text. Safari
+        // sends it with keyCode 229 and isComposing false.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) {
+          break;
+        }
         e.preventDefault();
         if (isOpen && highlightedValue !== null && highlightedIndex >= 0) {
           selectSuggestion(highlightedValue);
@@ -140,12 +149,14 @@ function AutocompleteInput({
   return (
     <div ref={containerRef} className="relative">
       <Input
+        id={id}
         type="text"
         value={value}
         onChange={handleInputChange}
         onKeyDown={handleKeyDown}
         onFocus={handleInputFocus}
         placeholder={placeholder}
+        disabled={disabled}
         role="combobox"
         aria-label={ariaLabel ?? placeholder}
         aria-expanded={isOpen && filteredSuggestions.length > 0}

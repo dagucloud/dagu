@@ -81,22 +81,14 @@ steps:
 	require.NoError(t, attempt.Write(th.Context, initialStatus))
 	require.NoError(t, attempt.Close(th.Context))
 
-	sc, err := scheduler.New(th.Config, scheduler.Dependencies{
-		EntryReader:         th.EntryReader,
-		DAGRunManager:       th.DAGRunMgr,
-		DAGRepository:       th.DAGRepository,
-		DAGRunRepository:    th.DAGRunRepository,
-		QueueStore:          th.QueueStore,
-		ProcRepository:      th.ProcRepository,
-		ServiceRegistry:     th.ServiceRegistry,
-		CoordinatorClient:   th.CoordinatorCli,
-		SchedulerStateStore: stateStore,
+	sc, err := th.NewSchedulerInstance(t, func(deps *scheduler.Dependencies) {
+		deps.SchedulerStateStore = stateStore
 	})
 	require.NoError(t, err)
 	sc.SetClock(func() time.Time { return scheduledAt })
 
 	var dispatchCount atomic.Int32
-	sc.SetDispatchFunc(func(context.Context, scheduler.DAGEntry, string, ir.TriggerType, time.Time) error {
+	sc.SetDispatchFunc(func(context.Context, scheduler.DAGEntry, string, ir.TriggerType, time.Time, string) error {
 		dispatchCount.Add(1)
 		return nil
 	})
@@ -189,6 +181,8 @@ steps:
 // Scheduled runs load dotenv files the same way manual runs do (#2934),
 // including a working_dir resolved from base-config env (#2140).
 func TestOneOffScheduleLoadsDotenv(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	tmpDir := t.TempDir()
 	dagsDir := filepath.Join(tmpDir, "dags")
 	appDir := filepath.Join(tmpDir, "app")

@@ -7,10 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -34,18 +40,52 @@ const (
 	ErrMsgOtherConditionFailed = "other condition failed to evaluate"
 )
 
+// errScriptedNotMet is the outcome of a condition that a ConditionOverride
+// scripts as not met.
+var errScriptedNotMet = fmt.Errorf("%w: scripted as not met", ErrConditionNotMet)
+
+// ConditionOverride scripts, for a workflow test, the conditions that would
+// run a command (see ir.Condition.RunsCommand), and bounds the steps that
+// repeat without a limit. Each scripted outcome holds after negate applies.
+// Every other condition evaluates as written.
+type ConditionOverride interface {
+	// DAGPrecondition returns whether the DAG-level preconditions that run a
+	// command are met, or nil when they run as written.
+	DAGPrecondition() *bool
+	// Precondition returns whether the step's preconditions that run a
+	// command are met, or nil when they run as written. LifecycleHandler
+	// reports from ctx whether the step is a lifecycle handler.
+	Precondition(ctx context.Context, step ir.Step) *bool
+	// RepeatCondition returns whether the step's repeat condition, when it
+	// runs a command, is met after the step's latest execution, or nil when
+	// it runs as written.
+	RepeatCondition(step ir.Step) *bool
+	// ContinuousLimit returns how many executions a step that repeats
+	// without a limit runs before it stops, or false when it repeats as
+	// written. A limit of 0 stops the run with an UnboundedRepeatError
+	// before the step starts.
+	ContinuousLimit(step ir.Step) (limit int, ok bool)
+}
+
 // EvaluateConditions evaluates conditions and returns their runtime results.
 func EvaluateConditions(ctx context.Context, shell []string, conditions []*ir.Condition) ([]ir.ConditionResult, error) {
+	return evaluateConditions(ctx, shell, conditions, nil)
+}
+
+// evaluateConditions is EvaluateConditions with every condition that runs a
+// command taking the outcome scripted holds, when it is not nil.
+func evaluateConditions(ctx context.Context, shell []string, conditions []*ir.Condition, scripted *bool) ([]ir.ConditionResult, error) {
 	results := conditionResults(conditions)
 	var lastErr, evalErr error
 
 	for i := range conditions {
-		if err := EvalCondition(ctx, shell, conditions[i]); err != nil {
+		if err := evalScriptedCondition(ctx, shell, conditions[i], scripted); err != nil {
 			results[i].Error = err.Error()
 			lastErr = err
 			if evalErr == nil && !errors.Is(err, ErrConditionNotMet) {
 				evalErr = err
 			}
+			logConditionFailure(ctx, conditions[i], err)
 		}
 	}
 
@@ -79,6 +119,24 @@ func EvaluateConditions(ctx context.Context, shell []string, conditions []*ir.Co
 	return results, err
 }
 
+// logConditionFailure logs a failed condition under the field it was authored
+// in, so the run log names each failing condition. Checks cut short by abort or
+// timeout are not logged, as the interruption decides the outcome.
+func logConditionFailure(ctx context.Context, c *ir.Condition, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	field := tag.String("condition", c.Condition)
+	if c.Eval != "" {
+		field = tag.String("eval", c.Eval)
+	}
+	msg := "Condition failed to evaluate"
+	if errors.Is(err, ErrConditionNotMet) {
+		msg = "Condition was not met"
+	}
+	logger.Info(ctx, msg, field, tag.Error(err))
+}
+
 func conditionResults(conditions []*ir.Condition) []ir.ConditionResult {
 	if len(conditions) == 0 {
 		return nil
@@ -95,8 +153,26 @@ func conditionResults(conditions []*ir.Condition) []ir.ConditionResult {
 // EvalCondition evaluates the condition and returns the actual value.
 // It returns an error if the evaluation failed or the condition is invalid.
 // If c.Negate is true, the result is inverted: the condition passes when it
-// would normally fail, and vice versa.
+// would normally fail, and vice versa. The run's secrets are masked in the
+// returned error.
 func EvalCondition(ctx context.Context, shell []string, c *ir.Condition) error {
+	return maskConditionError(ctx, evalCondition(ctx, shell, c))
+}
+
+// evalScriptedCondition returns the outcome scripted holds for a condition
+// that runs a command, without running it, and evaluates any other
+// condition.
+func evalScriptedCondition(ctx context.Context, shell []string, c *ir.Condition, scripted *bool) error {
+	if scripted == nil || !c.RunsCommand() {
+		return EvalCondition(ctx, shell, c)
+	}
+	if *scripted {
+		return nil
+	}
+	return errScriptedNotMet
+}
+
+func evalCondition(ctx context.Context, shell []string, c *ir.Condition) error {
 	var err error
 	switch {
 	case len(c.ExpectedPatterns()) > 0 && (c.Condition != "" || c.Eval != ""):
@@ -124,6 +200,42 @@ func EvalCondition(ctx context.Context, shell []string, c *ir.Condition) error {
 	return err
 }
 
+// maskedConditionError is a condition error whose message has the run's
+// secrets masked. The original error stays reachable for errors.Is.
+type maskedConditionError struct {
+	msg string
+	err error
+}
+
+func (e *maskedConditionError) Error() string { return e.msg }
+
+func (e *maskedConditionError) Unwrap() error { return e.err }
+
+// maskConditionError masks the run's secrets in err, as condition errors quote
+// resolved values and are logged and persisted with the run. Values are quoted
+// with %q, so the escaped form of each secret is masked too.
+func maskConditionError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	rCtx, ok := LookupDAGContext(ctx)
+	if !ok {
+		return err
+	}
+	var secrets []string
+	for name, value := range rCtx.EnvScope.AllSecrets() {
+		secrets = append(secrets, name+"="+value)
+		if quoted := strconv.Quote(value); quoted[1:len(quoted)-1] != value {
+			secrets = append(secrets, name+"="+quoted[1:len(quoted)-1])
+		}
+	}
+	msg := masking.NewMasker(masking.SourcedEnvVars{Secrets: secrets}).MaskString(err.Error())
+	if msg == err.Error() {
+		return err
+	}
+	return &maskedConditionError{msg: msg, err: err}
+}
+
 // matchCondition evaluates the condition and checks if it matches any of the
 // expected patterns. It returns an error if the condition was not met.
 func matchCondition(ctx context.Context, shell []string, c *ir.Condition) error {
@@ -137,7 +249,7 @@ func matchCondition(ctx context.Context, shell []string, c *ir.Condition) error 
 
 	evaluatedVal, err := resolveRuntimeString(ctx, raw, field)
 	if err != nil {
-		return fmt.Errorf("failed to evaluate the value: Error=%v", err)
+		return fmt.Errorf("failed to evaluate the value: Error=%w", err)
 	}
 
 	patterns := c.ExpectedPatterns()
@@ -285,9 +397,9 @@ func runShellCommand(ctx context.Context, shell []string, commandToRun string, w
 	args := make([]string, len(shell)-1)
 	copy(args, shell[1:])
 	args = appendShellCommandFlag(shell[0], args)
-	args = append(args, commandToRun)
+	args = append(args, withPowerShellCoreModules(shell[0], commandToRun))
 	cmd := exec.CommandContext(ctx, shell[0], args...) // nolint:gosec
-	prepareConditionCommand(cmd)
+	prepareConditionCommand(ctx, cmd)
 	cmd.Env = append(cmd.Env, AllEnvs(ctx)...)
 	if workingDir != "" {
 		cmd.Dir = workingDir
@@ -296,6 +408,20 @@ func runShellCommand(ctx context.Context, shell []string, commandToRun string, w
 		return commandCheckError(ctx, err)
 	}
 	return nil
+}
+
+// withPowerShellCoreModules imports the core modules before a PowerShell
+// command, as a step script does, so its first cmdlet does not make Windows
+// PowerShell analyze every installed module. A using directive must be the
+// first statement, so such a command runs unchanged.
+func withPowerShellCoreModules(shell, command string) string {
+	if !cmdutil.IsPowerShell(shell) {
+		return command
+	}
+	if fields := strings.Fields(command); len(fields) > 0 && strings.EqualFold(fields[0], "using") {
+		return command
+	}
+	return cmdutil.PowerShellImportCoreModules + "; " + command
 }
 
 func appendShellCommandFlag(shell string, args []string) []string {
@@ -331,7 +457,7 @@ func hasShellCommandFlag(shell string, args []string) bool {
 
 func runDirectCommand(ctx context.Context, commandToRun string, workingDir string) error {
 	cmd := exec.CommandContext(ctx, commandToRun)
-	prepareConditionCommand(cmd)
+	prepareConditionCommand(ctx, cmd)
 	cmd.Env = append(cmd.Env, AllEnvs(ctx)...)
 	if workingDir != "" {
 		cmd.Dir = workingDir
@@ -342,25 +468,49 @@ func runDirectCommand(ctx context.Context, commandToRun string, workingDir strin
 	return nil
 }
 
+// conditionOutputWaitDelay bounds how long a check whose output is kept waits,
+// after it exits, for a process it left running to release that output.
+const conditionOutputWaitDelay = time.Second
+
+// conditionOutputKey carries the writer that receives a command check's output.
+type conditionOutputKey struct{}
+
+// withConditionOutput makes the command checks run under ctx write their
+// stdout and stderr to out.
+func withConditionOutput(ctx context.Context, out io.Writer) context.Context {
+	return context.WithValue(ctx, conditionOutputKey{}, out)
+}
+
 // prepareConditionCommand groups the check's process and points the context
 // kill at that group, so abort or timeout also reaps children the check
-// spawned. Stdout and stderr stay unset: the result is the exit status alone,
-// and without output pipes a lingering descendant cannot delay it.
-func prepareConditionCommand(cmd *exec.Cmd) {
+// spawned. Stdout and stderr stay unset unless ctx carries an output writer:
+// the result is the exit status alone, and without output pipes a lingering
+// descendant cannot delay it. With a writer, a lingering descendant delays it
+// by at most conditionOutputWaitDelay, after which its output is dropped.
+func prepareConditionCommand(ctx context.Context, cmd *exec.Cmd) {
 	cmdutil.SetupCommand(cmd)
 	cmd.Cancel = func() error {
 		return cmdutil.TerminateProcessGroup(cmd, cmdutil.ForceTermination())
+	}
+	if out, ok := ctx.Value(conditionOutputKey{}).(io.Writer); ok && out != nil {
+		cmd.Stdout = out
+		cmd.Stderr = out
+		cmd.WaitDelay = conditionOutputWaitDelay
 	}
 }
 
 // commandCheckError classifies a failed command-check run. A context that is
 // canceled or past its deadline means the check was interrupted by abort or
 // timeout rather than answered no, so the error propagates as an evaluation
-// error for the owning DAG or step. Any other failure, including a non-zero
-// exit and a process that never started, is a not-met result.
+// error for the owning DAG or step. A check that exited zero while a process
+// it left running held its output is met. Any other failure, including a
+// non-zero exit and a process that never started, is a not-met result.
 func commandCheckError(ctx context.Context, err error) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return fmt.Errorf("%w: %w", errConditionInterrupted, ctxErr)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return nil
 	}
 	return fmt.Errorf("%w: %s", ErrConditionNotMet, err)
 }

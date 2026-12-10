@@ -461,7 +461,8 @@ func TestResolverShellCommandFieldInlinesSafeHomeRelativeScopeVars(t *testing.T)
 	ctx := context.Background()
 	scope := value.NewEnvScope(nil, false).
 		WithEntry("TEST_FILE", "~/.dagu-test-file", value.EnvSourceDAGEnv).
-		WithEntry("UNSAFE_FILE", "~/$(printf unsafe)", value.EnvSourceDAGEnv)
+		WithEntry("UNSAFE_FILE", "~/$(printf unsafe)", value.EnvSourceDAGEnv).
+		WithEntry("KEY_FILE", "~/.ssh/id_deploy", value.EnvSourceSecret)
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
 	command := value.CommandContext{
 		Target:          value.CommandTargetLocal,
@@ -469,10 +470,11 @@ func TestResolverShellCommandFieldInlinesSafeHomeRelativeScopeVars(t *testing.T)
 		ShellConfigured: true,
 	}
 
-	got, err := resolver.String(ctx, "touch $TEST_FILE $UNSAFE_FILE", value.ShellCommandField("steps[0].run", command))
+	// A secret never enters the command text, even in a home-relative shape.
+	got, err := resolver.String(ctx, "touch $TEST_FILE $UNSAFE_FILE $KEY_FILE", value.ShellCommandField("steps[0].run", command))
 
 	require.NoError(t, err)
-	assert.Equal(t, "touch ~/.dagu-test-file $UNSAFE_FILE", got)
+	assert.Equal(t, "touch ~/.dagu-test-file $UNSAFE_FILE $KEY_FILE", got)
 }
 
 func TestResolverPowerShellCommandFieldExpandsDaguScopeVars(t *testing.T) {
@@ -522,6 +524,97 @@ func TestResolverStepArtifactOutputExpandsVarAfterWindowsSeparator(t *testing.T)
 
 	require.NoError(t, err)
 	assert.Equal(t, `C:\tmp\prepared-output.log`, got)
+}
+
+// A backslash in a path field is a Windows separator rather than an escape
+// marker, so every reference form after it resolves. Ordinary fields keep
+// the escape.
+func TestResolverPathFieldResolvesReferenceAfterBackslash(t *testing.T) {
+	ctx := context.Background()
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("NAME", "order-1.txt", value.EnvSourceStepEnv)
+	resolver := value.NewResolver(
+		value.StaticScope{},
+		value.RuntimeScope{Params: value.Values{"name": "prod"}, Env: scope},
+	)
+
+	tests := []struct {
+		name  string
+		raw   string
+		field value.Field
+		want  string
+	}{
+		{name: "StdoutParam", raw: `C:\out\${params.name}.log`, field: value.StepArtifactOutputField("stdout"), want: `C:\out\prod.log`},
+		{name: "StepDirEnvReference", raw: `C:\work\${env.NAME}`, field: value.StepDirField("working_dir"), want: `C:\work\order-1.txt`},
+		{name: "DotenvUnqualifiedEnv", raw: `C:\cfg\${NAME}`, field: value.DotenvPathField("dotenv[0]"), want: `C:\cfg\order-1.txt`},
+		{name: "EvenRunKeptAsWritten", raw: `C:\out\\${params.name}`, field: value.StructuredOutputPathField("output.x.path"), want: `C:\out\\prod`},
+		{name: "OrdinaryFieldEscapes", raw: `C:\done\${NAME}`, field: value.WorkflowField("value"), want: `C:\done${NAME}`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := resolver.String(ctx, tt.raw, tt.field)
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// Only the keys an object field names as paths read a backslash as path
+// text; the other keys keep the escape, and nested keys are named with dots.
+func TestResolverObjectPathKeys(t *testing.T) {
+	ctx := context.Background()
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("NAME", "order-1.txt", value.EnvSourceStepEnv)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+	field := value.ExecutorConfigField("with").WithPathKeys("destination", "import.input_file", "files.report")
+
+	got, err := resolver.Object(ctx, map[string]any{
+		"destination": `C:\done\${NAME}`,
+		"content":     `\${NAME}`,
+		"overwrite":   true,
+		"mode":        nil,
+		"import": map[string]any{
+			"input_file": `C:\in\${NAME}`,
+			"table":      `\${NAME}`,
+		},
+		"files": map[string]string{
+			"report": `C:\r\${NAME}`,
+			"note":   `\${NAME}`,
+		},
+	}, field)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"destination": `C:\done\order-1.txt`,
+		"content":     "${NAME}",
+		"overwrite":   true,
+		"mode":        nil,
+		"import": map[string]any{
+			"input_file": `C:\in\order-1.txt`,
+			"table":      "${NAME}",
+		},
+		"files": map[string]string{
+			"report": `C:\r\order-1.txt`,
+			"note":   "${NAME}",
+		},
+	}, got)
+}
+
+func TestPathFieldReadsReferenceAfterBackslash(t *testing.T) {
+	raw := `C:\out\${steps.build.outputs.image}`
+	path := value.StepArtifactOutputField("stdout")
+	ordinary := value.WorkflowField("value")
+
+	refs := path.StepOutputReferences(raw)
+	require.Len(t, refs, 1)
+	assert.Equal(t, "build", refs[0].StepName)
+	assert.True(t, path.HasValueReference(raw))
+	assert.True(t, path.HasStepRuntimeOutputReference(`C:\out\${build.outputs.image}`, "build"))
+
+	assert.Empty(t, ordinary.StepOutputReferences(raw))
+	assert.False(t, ordinary.HasValueReference(raw))
 }
 
 func TestResolverPowerShellCommandFieldPreservesEnvMemberAccess(t *testing.T) {
@@ -714,4 +807,132 @@ func TestStepOutputReferencesKeepsNarrowGrammar(t *testing.T) {
 			assert.Equal(t, tt.wantPath, refs[0].Path)
 		})
 	}
+}
+
+// A value that may read the process environment, such as a log path, never
+// resolves Dagu's own credentials: not by name, not by a path into one, and
+// not when shell parsing gives way to the plain fallback.
+func TestResolverProcessEnvironmentHidesDaguCredentials(t *testing.T) {
+	t.Setenv("DAGU_LICENSE", `{"sub":"licensee"}`)
+	t.Setenv("DAGU_HOME", "/srv/dagu")
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{})
+
+	for raw, want := range map[string]string{
+		"${DAGU_HOME}/${DAGU_LICENSE}":    "/srv/dagu/${DAGU_LICENSE}",
+		"${DAGU_LICENSE.sub}":             "${DAGU_LICENSE.sub}",
+		"${DAGU_HOME}/${DAGU_LICENSE} $(": "/srv/dagu/${DAGU_LICENSE} $(",
+	} {
+		got, err := resolver.String(context.Background(), raw, value.LogPathField("log_dir"))
+		require.NoError(t, err, raw)
+		assert.Equal(t, want, got, raw)
+	}
+}
+
+// A run's dates resolve by name. Outside a run, a date the DAG declares is
+// only unavailable, while an undeclared one is a defect.
+func TestResolverDates(t *testing.T) {
+	t.Parallel()
+
+	declared := value.Values{"target_day": "", "window_days": ""}
+	ctx := context.Background()
+	field := value.WorkflowField("steps[0].run")
+
+	run := value.NewResolver(
+		value.StaticScope{Dates: declared},
+		value.RuntimeScope{Dates: value.Values{"target_day": "2026-11-09", "window_days": `["2026-11-09"]`}},
+	)
+	got, err := run.String(ctx, "load ${dates.target_day} ${dates.window_days}", field)
+	require.NoError(t, err)
+	assert.Equal(t, `load 2026-11-09 ["2026-11-09"]`, got)
+	ref, err := run.ResolveRef(ctx, "${dates.target_day}", field)
+	require.NoError(t, err)
+	assert.Equal(t, "2026-11-09", ref)
+
+	for _, tc := range []struct {
+		token string
+		class value.ValueReferenceNoticeClass
+	}{
+		{token: "${dates.target_day}", class: value.NoticeClassRuntimeOnly},
+		{token: "${dates.missing}", class: value.NoticeClassDefect},
+	} {
+		var collector value.ValueReferenceNoticeCollector
+		inspect := value.NewResolver(value.StaticScope{Dates: declared}, value.RuntimeScope{},
+			value.WithValueReferenceNotices(&collector))
+		got, err := inspect.String(ctx, tc.token, field)
+		require.NoError(t, err)
+		assert.Equal(t, tc.token, got)
+		notices := collector.Notices()
+		require.Len(t, notices, 1, tc.token)
+		assert.Equal(t, tc.class, notices[0].Class, tc.token)
+	}
+}
+
+// A bound run reads its node's fields and labels. Outside one, a node
+// reference is kept with a runtime-only notice.
+func TestResolverNode(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	field := value.WorkflowField("steps[0].run")
+	node := &value.BoundNode{
+		Name: "web01", Host: "10.0.1.11", Port: "2222", User: "deploy", Description: "Tokyo web",
+		Labels: map[string]string{"role": "web", "gpu.type": "a100", "canary": ""},
+	}
+
+	bound := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Node: node})
+	for ref, want := range map[string]string{
+		"${node.name}":                  "web01",
+		"${node.host}":                  "10.0.1.11",
+		"${node.port}":                  "2222",
+		"${node.user}":                  "deploy",
+		"${node.description}":           "Tokyo web",
+		"${node.labels}":                "canary,gpu.type=a100,role=web",
+		"${node.labels.role}":           "web",
+		"${node.labels.canary}":         "",
+		`${node.labels."gpu.type"}`:     "a100",
+		"ssh ${node.user}@${node.host}": "ssh deploy@10.0.1.11",
+	} {
+		got, err := bound.String(ctx, ref, field)
+		require.NoError(t, err, ref)
+		assert.Equal(t, want, got, ref)
+	}
+	assert.EqualError(t, field.CheckNodeReferences("restart ${node.labels.role} ${node.labels.zone}", node), `node "web01" has no label "zone"`)
+	assert.NoError(t, field.CheckNodeReferences(`${node.labels."gpu.type"} \${node.labels.zone}`, node))
+	// In a bound run every braced node path is the node's, so one the
+	// namespace does not define fails instead of reaching the node as text.
+	// Shell variables named node, as $node or ${node}, are not node paths.
+	assert.EqualError(t, field.CheckNodeReferences("restart ${node.nmae}", node), `${node.nmae} names no node field: name, host, port, user, description, or labels; escape it as \${node.nmae} to keep the text`)
+	assert.EqualError(t, field.CheckNodeReferences("${node.labels.gpu.type}", node), `${node.labels.gpu.type} names no node label; quote a key with a dot, as ${node.labels."gpu.type"}`)
+	assert.NoError(t, field.CheckNodeReferences("for node in a b; do echo ${node} $node.log; done", node))
+	// A backslash in a path field separates the path, so the reference is read.
+	assert.EqualError(t, value.StepArtifactOutputField("steps[0].stdout").CheckNodeReferences(`C:\logs\${node.labels.zone}.log`, node), `node "web01" has no label "zone"`)
+
+	var collector value.ValueReferenceNoticeCollector
+	unbound := value.NewResolver(value.StaticScope{}, value.RuntimeScope{}, value.WithValueReferenceNotices(&collector))
+	got, err := unbound.String(ctx, "drain ${node.name}", field)
+	require.NoError(t, err)
+	assert.Equal(t, "drain ${node.name}", got)
+	notices := collector.Notices()
+	require.Len(t, notices, 1)
+	assert.Equal(t, value.NoticeClassRuntimeOnly, notices[0].Class)
+}
+
+// Outside a bound run, a variable named node keeps the reading it had before
+// the node namespace, a JSON path into its value. Inside one, the node wins.
+func TestResolverNodeVariable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	field := value.WorkflowField("steps[1].run")
+	env := value.NewEnvScope(nil, false).WithEntry("node", `{"name":"n1"}`, value.EnvSourceOutput)
+
+	unbound := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: env})
+	got, err := unbound.String(ctx, "${node.name}", field)
+	require.NoError(t, err)
+	assert.Equal(t, "n1", got)
+
+	bound := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: env, Node: &value.BoundNode{Name: "web01"}})
+	got, err = bound.String(ctx, "${node.name}", field)
+	require.NoError(t, err)
+	assert.Equal(t, "web01", got)
 }

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { UserAuthProvider, UserRole } from '@/api/v1/schema';
 import { UserMenu } from '../UserMenu';
@@ -48,6 +48,10 @@ describe('UserMenu', () => {
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it('does not offer password changes to OIDC users', async () => {
     const user = userEvent.setup();
     renderMenu(UserAuthProvider.oidc);
@@ -80,5 +84,25 @@ describe('UserMenu', () => {
     expect(
       screen.getByRole('menuitem', { name: 'Change Password' })
     ).toBeVisible();
+  });
+
+  // The window acts as one user; password changes are in the browser.
+  it('offers neither sign out nor password changes in a desktop session', async () => {
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+    });
+    const user = userEvent.setup();
+    renderMenu(UserAuthProvider.builtin);
+
+    await user.click(screen.getByRole('button', { name: 'test-user' }));
+
+    expect(screen.getByText(UserRole.viewer)).toBeVisible();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Change Password' })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Sign Out' })
+    ).not.toBeInTheDocument();
   });
 });

@@ -43,6 +43,9 @@ type appLogger struct {
 	guardedHandler *guardedHandler
 	quiet          bool
 	debug          bool
+	// mask, when set, rewrites each message and attribute value before it
+	// is written.
+	mask func(string) string
 }
 
 type Config struct {
@@ -51,6 +54,7 @@ type Config struct {
 	writer    io.Writer
 	quiet     bool
 	runWriter bool
+	console   io.Writer
 }
 
 type Option func(*Config)
@@ -81,6 +85,16 @@ func WithRunWriter(w io.Writer) Option {
 	return func(o *Config) {
 		o.writer = w
 		o.runWriter = true
+	}
+}
+
+// WithConsoleFrom writes the logger's console output where ctx directs it:
+// to stderr, unless a test set another console with WithTestConsole.
+func WithConsoleFrom(ctx context.Context) Option {
+	return func(o *Config) {
+		if w, ok := ctx.Value(consoleKey{}).(io.Writer); ok {
+			o.console = w
+		}
 	}
 }
 
@@ -126,7 +140,11 @@ func NewLogger(opts ...Option) Logger {
 	)
 
 	if !cfg.quiet {
-		consoleHandler := newHandler(os.Stderr, cfg.format, handlerOpts)
+		var console io.Writer = os.Stderr
+		if cfg.console != nil {
+			console = cfg.console
+		}
+		consoleHandler := newHandler(console, cfg.format, handlerOpts)
 		handlers = append(handlers, consoleHandler)
 	}
 
@@ -360,6 +378,7 @@ func (a *appLogger) With(attrs ...slog.Attr) Logger {
 		guardedHandler: a.guardedHandler,
 		quiet:          a.quiet,
 		debug:          a.debug,
+		mask:           a.mask,
 	}
 }
 
@@ -370,10 +389,14 @@ func (a *appLogger) WithGroup(name string) Logger {
 		guardedHandler: a.guardedHandler,
 		quiet:          a.quiet,
 		debug:          a.debug,
+		mask:           a.mask,
 	}
 }
 
 func (a *appLogger) Write(msg string) {
+	if a.mask != nil {
+		msg = a.mask(msg)
+	}
 	// write to the standard output
 	if !a.quiet {
 		_, _ = fmt.Fprintf(os.Stdout, "%s\n", msg)

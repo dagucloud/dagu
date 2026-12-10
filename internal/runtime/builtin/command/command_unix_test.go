@@ -96,10 +96,12 @@ func runCommandParentDeathHelper(t *testing.T) {
 	pidFile := filepath.Join(tmpDir, "script.pid")
 	readyFile := filepath.Join(tmpDir, "helper.ready")
 
+	// The redirect creates the file before echo writes the PID, so the script
+	// renames a finished file into place for the existence check below.
 	step := ir.Step{
 		Name: "parent-death",
 		Dir:  tmpDir,
-		Script: "echo $$ > " + pidFile + "\n" +
+		Script: "echo $$ > " + pidFile + ".tmp && mv " + pidFile + ".tmp " + pidFile + "\n" +
 			"while true; do sleep 1; done\n",
 	}
 
@@ -187,6 +189,50 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 
 		err = exec.Run(ctx)
 		require.ErrorIs(t, err, errStoppedBeforeStart)
+		require.NoFileExists(t, marker)
+	})
+
+	// A FIFO as stdin holds Run in its setup until the FIFO is opened for
+	// writing, so the stop lands after Run has begun and before the start.
+	t.Run("TerminationDuringSetupSkipsTheCommand", func(t *testing.T) {
+		dir := t.TempDir()
+		workDir := filepath.Join(dir, "work")
+		stdin := filepath.Join(dir, "stdin")
+		marker := filepath.Join(dir, "ran")
+		require.NoError(t, syscall.Mkfifo(stdin, 0o600))
+		ctx := setupTestContext(t, nil, ir.Step{})
+		env := runtime.GetEnv(ctx)
+		env.WorkingDir = workDir
+		ctx = runtime.WithEnv(ctx, env)
+		exec, err := NewCommand(ctx, ir.Step{
+			Name:     "touch",
+			Stdin:    stdin,
+			Commands: []ir.CommandEntry{{Command: "touch", Args: []string{marker}, CmdWithArgs: "touch " + marker}},
+		})
+		require.NoError(t, err)
+
+		runErr := make(chan error, 1)
+		go func() { runErr <- exec.Run(ctx) }()
+		// Run creates the working directory, then waits to open stdin.
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(workDir)
+			return err == nil
+		}, 5*time.Second, time.Millisecond)
+
+		stopped := make(chan error, 1)
+		go func() { stopped <- exec.Kill(syscall.SIGTERM) }()
+		select {
+		case err := <-stopped:
+			require.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stop waited for the command's setup")
+		}
+		// O_RDWR does not wait for a reader, and lets Run open stdin.
+		fifo, err := os.OpenFile(stdin, os.O_RDWR, 0)
+		require.NoError(t, err)
+		defer func() { _ = fifo.Close() }()
+
+		require.ErrorIs(t, <-runErr, errStoppedBeforeStart)
 		require.NoFileExists(t, marker)
 	})
 

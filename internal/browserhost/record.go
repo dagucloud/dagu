@@ -50,6 +50,7 @@ const (
 	recordFileMode     = 0o600
 	recordDirMode      = 0o700
 	sessionLockSuffix  = ".lock"
+	sharedRecordPrefix = "share-"
 )
 
 // SessionRetention is how long a browser session's history is kept after
@@ -89,6 +90,15 @@ type Record struct {
 	CertProxyPID       int    `json:"certProxyPid,omitempty"`
 	CertProxyStartedAt int64  `json:"certProxyStartedAt,omitempty"`
 
+	// WriteGateURL locates the gate deciding the browser's writes;
+	// WriteGatePID and WriteGateStartedAt identify its process. A browser
+	// whose gate is gone sends writes nothing decides, so it is closed.
+	// WriteGateSeq is the last of the gate's events reported.
+	WriteGateURL       string `json:"writeGateUrl,omitempty"`
+	WriteGatePID       int    `json:"writeGatePid,omitempty"`
+	WriteGateStartedAt int64  `json:"writeGateStartedAt,omitempty"`
+	WriteGateSeq       int64  `json:"writeGateSeq,omitempty"`
+
 	// OwnerPID and OwnerStartedAt identify the process driving a running
 	// browser, so a crashed owner can be detected even after PID reuse.
 	OwnerPID       int   `json:"ownerPid,omitempty"`
@@ -98,6 +108,9 @@ type Record struct {
 	Cursor int `json:"cursor"`
 	// Outputs holds values extracted before the step detached.
 	Outputs map[string]any `json:"outputs,omitempty"`
+	// Downloads holds the absolute paths of the files saved before the step
+	// detached, in the order they finished.
+	Downloads []string `json:"downloads,omitempty"`
 	// ReplayPending and ReplayUsed carry the step's replay cache changes
 	// across the wait: the act operations it recorded or dropped, applied
 	// only if the step succeeds, and the recordings it replayed, as they
@@ -113,10 +126,21 @@ type Record struct {
 	Interactive json.RawMessage `json:"interactive,omitempty"`
 }
 
-// RecordID returns the record identifier for a step of a DAG run.
-func RecordID(dagRunID, stepName string) string {
-	sum := sha256.Sum256([]byte(dagRunID + "\x00" + stepName))
+// RecordID returns the record identifier for a step of a DAG run. item
+// identifies the foreach item whose body runs the step, so the items of one
+// foreach each have a record of their own; it is empty for a step outside a
+// foreach body.
+func RecordID(dagRunID, item, stepName string) string {
+	sum := sha256.Sum256([]byte(dagRunID + "\x00" + item + "\x00" + stepName))
 	return hex.EncodeToString(sum[:16])
+}
+
+// SharedRecordID returns the record identifier for the browser the steps of
+// a DAG run share under name. Its prefix keeps it apart from every
+// RecordID, which is hexadecimal alone.
+func SharedRecordID(dagRunID, name string) string {
+	sum := sha256.Sum256([]byte(dagRunID + "\x00" + name))
+	return sharedRecordPrefix + hex.EncodeToString(sum[:16])
 }
 
 // Store persists browser session records as private files.

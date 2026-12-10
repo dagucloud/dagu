@@ -155,20 +155,8 @@ func writeCellsOnce(ctx context.Context, path string, opts WriteCellsOptions) (*
 		warn(warning)
 	}
 	if opts.Output != "" {
-		if err := CheckExtension(opts.Output); err != nil {
-			return nil, fmt.Errorf("output: %w", err)
-		}
-		if sameFile(path, opts.Output) {
-			return nil, fmt.Errorf("%s: output must be a different file from path; leave output out to fill the workbook in place", Base(path))
-		}
-		if _, statErr := os.Stat(opts.Output); statErr == nil {
-			warning, err := checkLockFile(opts.Output)
-			if err != nil {
-				return nil, err
-			}
-			if warning != "" {
-				warn(warning)
-			}
+		if err := checkOutput(path, opts.Output, "fill", warn); err != nil {
+			return nil, err
 		}
 		result.Path = opts.Output
 	}
@@ -219,6 +207,7 @@ func writeCellsOnce(ctx context.Context, path string, opts WriteCellsOptions) (*
 			continue
 		}
 		touched[reg.Sheet] = true
+		w.editCell(reg.Sheet, reg.C1, reg.R1)
 		if changedRows[reg.Sheet] == nil {
 			changedRows[reg.Sheet] = map[int]bool{}
 		}
@@ -243,7 +232,13 @@ func writeCellsOnce(ctx context.Context, path string, opts WriteCellsOptions) (*
 	if opts.DryRun {
 		return result, nil
 	}
+	if err := w.invalidateFormulaCaches(); err != nil {
+		return nil, err
+	}
 	if opts.Output != "" {
+		if err := ensureParentDir(opts.Output); err != nil {
+			return nil, err
+		}
 		w.path, w.base = opts.Output, Base(opts.Output)
 	}
 	if err := w.save(opts.InPlace); err != nil {

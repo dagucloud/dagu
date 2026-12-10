@@ -1,0 +1,9 @@
+steps:
+  - id: verify
+    untrusted: true
+    run: ./scripts/test.sh
+    outputs:
+      - name: verdict
+  - id: gate
+    depends: [verify]
+    run: echo ${steps.verify.outputs.verdict}

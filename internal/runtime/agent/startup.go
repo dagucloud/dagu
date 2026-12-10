@@ -13,13 +13,19 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
 type startupResolution struct {
 	env               runtimeenv.Result
 	envErr            error
 	secrets           []string
+	credentials       map[string]string
+	deferredSecrets   []secretref.Ref
 	secretErr         error
+	binding           *nodeBinding
+	nodeErr           error
+	connectionErr     error
 	profileValues     resolvedProfileValues
 	profileErr        error
 	profileName       string
@@ -41,6 +47,13 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		profileStore:            a.profileStore,
 		secretStore:             a.secretStore,
 		secretReferenceResolver: a.secretReferenceResolver,
+		connectionChecker:       a.connectionChecker,
+		dagRunMgr:               a.dagRunMgr,
+		boundNode:               a.boundNode,
+		workerID:                a.workerID,
+		nodeSelector:            a.nodeSelector,
+		secretValues:            a.secretValues,
+		testSideEffects:         a.testSideEffects,
 	}
 	resolved := make(chan startupResolution, 1)
 	go func() {
@@ -58,14 +71,31 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		if ctx.Err() != nil {
 			return
 		}
-		result.secrets, result.secretErr = snapshot.resolveSecrets(ctx)
-		if ctx.Err() != nil {
-			return
-		}
 		result.profileValues, result.profileErr = snapshot.resolveProfile(ctx)
 		result.profileName = snapshot.profileName
 		result.profileResolvedAt = snapshot.profileResolvedAt
 		result.profileEntries = snapshot.profileEntries
+		// Secrets read profile entries. After a profile failure they are
+		// skipped, so the profile error is the one reported.
+		if result.profileErr != nil || ctx.Err() != nil {
+			return
+		}
+		// Connections are checked first, since a connection secret takes
+		// its token from a checked connection.
+		result.connectionErr = snapshot.checkConnections(ctx)
+		if result.connectionErr != nil || ctx.Err() != nil {
+			return
+		}
+		result.secrets, result.deferredSecrets, result.secretErr = snapshot.resolveSecrets(ctx, result.profileValues)
+		if result.secretErr != nil || ctx.Err() != nil {
+			return
+		}
+		// A bound run reads its node's credentials with the DAG's.
+		result.binding, result.nodeErr = snapshot.lookupBoundNode(ctx)
+		if result.nodeErr != nil || ctx.Err() != nil {
+			return
+		}
+		result.credentials, result.secretErr = snapshot.resolveCredentialRefs(ctx, result.binding)
 	}()
 	select {
 	case result := <-resolved:

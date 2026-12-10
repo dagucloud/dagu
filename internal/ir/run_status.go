@@ -4,9 +4,12 @@
 package ir
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,6 +46,7 @@ func InitialStatus(dag *DAG) DAGRunStatus {
 	return DAGRunStatus{
 		Name:                 dag.Name,
 		Status:               NotStarted,
+		ModelUsageRecorded:   true,
 		PID:                  PID(0),
 		Nodes:                NewNodesFromSteps(dag.Steps),
 		OnInit:               newNodeOrNil(dag.HandlerOn.Init),
@@ -95,6 +99,44 @@ func NoMatchingWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 			"No healthy worker matches the required worker selector.", checkedAt),
 	}
 }
+
+// NoConnectionWorkerConditions are the conditions a run of a DAG that
+// declares connections waits under when its matching workers are too old to
+// hand out connection tokens. The scheduler's queue and the coordinator
+// write the same pair.
+func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoConnectionWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoConnectionWorkerReadyMessage, checkedAt),
+	}
+}
+
+// NoProjectWorkerConditions are the conditions a run of a project other
+// than the default one waits under when every matching worker runs a Dagu
+// version without projects, or has projects off. The scheduler's queue and
+// the coordinator write the same pair.
+func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoProjectWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoProjectWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoProjectWorkerConditions.
+const (
+	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
+	NoProjectWorkerReadyMessage    = "No healthy matching worker runs other projects' runs. Upgrade the matching workers and turn projects on."
+)
+
+// Messages of NoConnectionWorkerConditions.
+const (
+	NoConnectionWorkerRunnableMessage = "The DAG-run cannot start because it declares connections, which no healthy matching worker supports. Upgrade the matching workers."
+	NoConnectionWorkerReadyMessage    = "No healthy matching worker supports connections. Upgrade the matching workers."
+)
 
 // NoAvailableWorkerConditions are the conditions a run waits under when no
 // healthy distributed worker exists at all.
@@ -203,25 +245,52 @@ type DAGRunStatus struct {
 	TriggerActor string            `json:"triggerActor,omitempty"`
 	// Resume marks a queued checkpoint resume. Retry planning honors it only
 	// while the attempt is queued, so retries of finished runs reset as usual.
-	Resume         bool                   `json:"resume,omitempty"`
-	WorkerID       string                 `json:"workerId,omitempty"`
-	PID            PID                    `json:"pid,omitempty"`
-	PIDStartedAt   int64                  `json:"pidStartedAt,omitempty"`
-	Nodes          []*Node                `json:"nodes,omitempty"`
-	AgentSessions  []AgentSessionResource `json:"agentSessions,omitempty"`
-	OnInit         *Node                  `json:"onInit,omitempty"`
-	OnExit         *Node                  `json:"onExit,omitempty"`
-	OnSuccess      *Node                  `json:"onSuccess,omitempty"`
-	OnFailure      *Node                  `json:"onFailure,omitempty"`
-	OnAbort        *Node                  `json:"onAbort,omitempty"`
-	OnWait         *Node                  `json:"onWait,omitempty"`
-	CreatedAt      int64                  `json:"createdAt,omitempty"`
-	QueuedAt       string                 `json:"queuedAt,omitempty"`
-	ScheduleTime   string                 `json:"scheduleTime,omitempty"`
-	StartedAt      string                 `json:"startedAt,omitempty"`
-	FinishedAt     string                 `json:"finishedAt,omitempty"`
-	AutoRetryCount int                    `json:"autoRetryCount,omitempty"`
-	AutoRetryLimit int                    `json:"autoRetryLimit,omitempty"`
+	Resume          bool                   `json:"resume,omitempty"`
+	ResumeAdmission *ResumeAdmission       `json:"resumeAdmission,omitempty"`
+	WorkerID        string                 `json:"workerId,omitempty"`
+	PID             PID                    `json:"pid,omitempty"`
+	PIDStartedAt    int64                  `json:"pidStartedAt,omitempty"`
+	Nodes           []*Node                `json:"nodes,omitempty"`
+	AgentSessions   []AgentSessionResource `json:"agentSessions,omitempty"`
+	// ModelUsageRecorded marks a status written by an engine that records
+	// each step's model usage, so a run that shows none used no model
+	// rather than ran before the engine recorded it.
+	ModelUsageRecorded bool   `json:"modelUsageRecorded,omitempty"`
+	OnInit             *Node  `json:"onInit,omitempty"`
+	OnExit             *Node  `json:"onExit,omitempty"`
+	OnSuccess          *Node  `json:"onSuccess,omitempty"`
+	OnFailure          *Node  `json:"onFailure,omitempty"`
+	OnAbort            *Node  `json:"onAbort,omitempty"`
+	OnWait             *Node  `json:"onWait,omitempty"`
+	CreatedAt          int64  `json:"createdAt,omitempty"`
+	QueuedAt           string `json:"queuedAt,omitempty"`
+	ScheduleTime       string `json:"scheduleTime,omitempty"`
+	// IntervalStart, NextScheduledAt, and ScheduleTimezone describe the
+	// window the run's schedule slot owns. See ScheduleWindow.
+	IntervalStart    string `json:"intervalStart,omitempty"`
+	NextScheduledAt  string `json:"nextScheduledAt,omitempty"`
+	ScheduleTimezone string `json:"scheduleTimezone,omitempty"`
+	// Dates are the run's dates, resolved from its DAG's dates block when
+	// the run was created.
+	Dates []DateValue `json:"dates,omitempty"`
+	// DefaultSlot reports that ScheduleTime is the default slot of a run
+	// started without one, rather than a slot it named or was fired for.
+	DefaultSlot bool `json:"defaultSlot,omitempty"`
+	// BackfillID names the backfill that started the run. Retries keep it.
+	BackfillID string `json:"backfillId,omitempty"`
+	// TriggerSubject names the external subject that owns the run, such as an
+	// A2A task. Later attempts keep it.
+	TriggerSubject *TriggerSubject `json:"triggerSubject,omitempty"`
+	// A2AContextID is the A2A contextId the client supplied. Later attempts
+	// keep it.
+	A2AContextID string `json:"a2aContextId,omitempty"`
+	// RetryDisabled refuses any retry of the run once it is terminal.
+	// Later attempts keep it.
+	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
+	StartedAt      string `json:"startedAt,omitempty"`
+	FinishedAt     string `json:"finishedAt,omitempty"`
+	AutoRetryCount int    `json:"autoRetryCount,omitempty"`
+	AutoRetryLimit int    `json:"autoRetryLimit,omitempty"`
 	// AutoRetryInterval is stored as a duration snapshot for retry scanner decisions.
 	AutoRetryInterval time.Duration `json:"autoRetryInterval,omitempty"`
 	AutoRetryBackoff  float64       `json:"autoRetryBackoff,omitempty"`
@@ -229,15 +298,27 @@ type DAGRunStatus struct {
 	AutoRetryMaxInterval time.Duration `json:"autoRetryMaxInterval,omitempty"`
 	ProcGroup            string        `json:"procGroup,omitempty"`
 	DefinitionID         string        `json:"definitionId,omitempty"`
+	// DefinitionDigest identifies the YAML the run ran, as DefinitionDigest
+	// computes it.
+	DefinitionDigest string `json:"definitionDigest,omitempty"`
 	// SuspendFlagName is retained for histories written before DefinitionID was introduced.
-	SuspendFlagName    string                `json:"suspendFlagName,omitempty"`
-	Log                string                `json:"log,omitempty"`
-	WorkingDir         string                `json:"workingDir,omitempty"`
-	ArchiveDir         string                `json:"archiveDir,omitempty"`
-	Error              string                `json:"error,omitempty"`
-	Params             string                `json:"params,omitempty"`
-	ParamsList         []string              `json:"paramsList,omitempty"`
-	ParallelItem       string                `json:"parallelItem,omitempty"`
+	SuspendFlagName string   `json:"suspendFlagName,omitempty"`
+	Log             string   `json:"log,omitempty"`
+	WorkingDir      string   `json:"workingDir,omitempty"`
+	ArchiveDir      string   `json:"archiveDir,omitempty"`
+	Error           string   `json:"error,omitempty"`
+	Params          string   `json:"params,omitempty"`
+	ParamsList      []string `json:"paramsList,omitempty"`
+	ParallelItem    string   `json:"parallelItem,omitempty"`
+	BoundNode       string   `json:"boundNode,omitempty"`
+	// BoundWorker names the worker node a run was started bound to, so a
+	// later dispatch of the run goes to that worker or is refused, never
+	// to a node that has taken the name since.
+	BoundWorker string `json:"boundWorker,omitempty"`
+	// CertificateID is the worker certificate that accepted the run on a
+	// worker, or empty. It outlives the run's lease, so a report after the
+	// run ended is checked against it.
+	CertificateID      string                `json:"certificateId,omitempty"`
 	ProfileName        string                `json:"profileName,omitempty"`
 	ProfileResolvedAt  string                `json:"profileResolvedAt,omitempty"`
 	ProfileEntries     []RuntimeProfileEntry `json:"profileEntries,omitempty"`
@@ -246,7 +327,107 @@ type DAGRunStatus struct {
 	Preconditions      []ConditionResult     `json:"preconditions,omitempty"`
 	Labels             []string              `json:"labels,omitempty"`
 	LeaseAt            int64                 `json:"leaseAt,omitempty"` // Unix millis; stamped by coordinator on observed run liveness
+
+	// TargetNodes narrows the run's steps with nodes to the nodes it names
+	// (RFC 013 §Narrowing a run). Empty for a run that is not narrowed.
+	TargetNodes []string `json:"targetNodes,omitempty"`
+	// NodeList records what the steps with nodes of a narrowed run, and of
+	// its dag.run child runs, did with the list, so a retry continues it. Nil
+	// for a run that is not narrowed, and for a child run.
+	NodeList *NodeListRecord `json:"nodeList,omitempty"`
+
+	// Ephemeral marks a run that leaves no trace: it is stored apart from the
+	// history, is not listed, emits no events, and is removed after it ends.
+	Ephemeral bool `json:"ephemeral,omitempty"`
+
+	// SkipHandlers marks a selected-steps run whose selection has no graph end
+	// step. The run, and every retry of it, does not call the end-of-run
+	// handlers of the DAG.
+	SkipHandlers bool `json:"skipHandlers,omitempty"`
+
+	// ReusedInputs records, for each skipped step of a selected-steps run,
+	// where its carried outputs come from. The order is the DAG step order.
+	ReusedInputs []ReusedInput `json:"reusedInputs,omitempty"`
 }
+
+// NodeListRecord is what the steps with nodes of a narrowed run did with its
+// node list (RFC 013 §Narrowing a run).
+type NodeListRecord struct {
+	// Skipped is set once the list named none of a step's matched nodes.
+	Skipped bool `json:"skipped,omitempty"`
+	// Ran is set once a step ran on a listed node.
+	Ran bool `json:"ran,omitempty"`
+}
+
+// ReusedInputVia tells how the outputs of a skipped step reached a run.
+type ReusedInputVia string
+
+const (
+	// ReusedInputViaRun marks outputs carried from a finished run named by the
+	// request (outputsFromRunId, or outputsFromRuns for one step).
+	ReusedInputViaRun ReusedInputVia = "run"
+	// ReusedInputViaCache marks outputs that the request supplied, with the run they were captured from.
+	ReusedInputViaCache ReusedInputVia = "cache"
+)
+
+// ReusedInput is the provenance of the outputs of one skipped step.
+type ReusedInput struct {
+	// Step is the name of the skipped step.
+	Step string `json:"step"`
+	// RunID is the run the outputs come from. That run may no longer exist.
+	RunID string `json:"runId"`
+	// CapturedAt is when the outputs were captured, in the format of the run
+	// timestamps. It is empty when unknown.
+	CapturedAt string `json:"capturedAt,omitempty"`
+	// StartedAt and FinishedAt are the times that the step had in the run the
+	// outputs come from, in the format of the run timestamps. They are empty
+	// when unknown, and for outputs that a request supplied.
+	StartedAt  string         `json:"startedAt,omitempty"`
+	FinishedAt string         `json:"finishedAt,omitempty"`
+	Via        ReusedInputVia `json:"via"`
+	// Changes lists what had changed for the step since the run the outputs
+	// come from, when the request consented to reuse them anyway. It is empty
+	// when nothing changed.
+	Changes []StepChange `json:"changes,omitempty"`
+}
+
+// ResumeAdmission identifies one checkpoint's queue publication. The publisher
+// records ID when marking the run Queued, before the queue item becomes
+// visible, and writes nothing further to the run's status after hand-off.
+// Admitted is set by the dispatcher before dispatching or removing the item
+// (or by older publishers before this change); it records acknowledgement, not
+// that execution has started or succeeded, and is retained after dequeue so a
+// repeated completion cannot recreate an item already accepted by a dispatcher.
+type ResumeAdmission struct {
+	ID       string `json:"id"`
+	Admitted bool   `json:"admitted,omitempty"`
+}
+
+// StepChange names what changed for a step since a run that it carries
+// outputs from.
+type StepChange string
+
+const (
+	// StepChangeStep marks a change of the step's own definition.
+	StepChangeStep StepChange = "step"
+	// StepChangeDependency marks a change of a step it depends on.
+	StepChangeDependency StepChange = "dependency"
+	// StepChangeParams marks other resolved parameters.
+	StepChangeParams StepChange = "params"
+	// StepChangeProfile marks another runtime profile.
+	StepChangeProfile StepChange = "profile"
+	// StepChangeBaseConfig marks other values of the base config.
+	StepChangeBaseConfig StepChange = "baseConfig"
+	// StepChangeSettings marks a change of the DAG's definition other than its
+	// steps.
+	StepChangeSettings StepChange = "settings"
+	// StepChangeCarried marks a step that, in the run, took outputs from a
+	// changed step, or depends on a step that did.
+	StepChangeCarried StepChange = "carried"
+	// StepChangeUnknown marks a run whose definition cannot be compared, such
+	// as one that keeps no definition.
+	StepChangeUnknown StepChange = "unknown"
+)
 
 // EffectiveClaimKey returns ClaimKey, falling back to AttemptKey when no claim
 // is recorded.
@@ -270,6 +451,25 @@ func NormalizeDAGRunConditions(status *DAGRunStatus) {
 		return
 	}
 	status.Conditions = nil
+}
+
+// ScheduleWindow returns the window the run's schedule slot owns.
+func (st *DAGRunStatus) ScheduleWindow() ScheduleWindow {
+	return ScheduleWindow{
+		Start:    parseWindowInstant(st.IntervalStart),
+		Next:     parseWindowInstant(st.NextScheduledAt),
+		Timezone: st.ScheduleTimezone,
+	}
+}
+
+// NeverStarted reports whether the run ended or stopped before it started,
+// as one cancelled while queued. A retry follows an attempt that ran, so a
+// run whose retry was cancelled before it started did start.
+func (st *DAGRunStatus) NeverStarted() bool {
+	if st.TriggerType == TriggerTypeRetry {
+		return false
+	}
+	return st.Status == NotStarted || (st.Status == Aborted && st.StartedAt == "")
 }
 
 // DAGRun returns a reference to the dag-run associated with this status
@@ -349,6 +549,36 @@ func (st *DAGRunStatus) ErrorText() string {
 	return stringutil.StripANSI(text)
 }
 
+// ConnectionCause returns the connections that caused a failed run: the
+// connections of its failed steps, when each of them failed on a connection
+// that needs attention or ran sub-DAG runs that such connections failed
+// (Spec 107 §Run Records). It returns nil for any other run, including one
+// that failed before its first step.
+func (st *DAGRunStatus) ConnectionCause() []string {
+	if st == nil || st.Status != Failed {
+		return nil
+	}
+	var names []string
+	for _, node := range st.NodesInRunOrder() {
+		if node == nil || node.Status != NodeFailed {
+			continue
+		}
+		cause := node.ConnectionCause
+		if node.Connection != nil && node.Connection.Failure == ConnectionNeedsAttention {
+			cause = append(slices.Clone(cause), node.Connection.Name)
+		}
+		if len(cause) == 0 {
+			return nil
+		}
+		for _, name := range cause {
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
+}
+
 // pendingStepRetriesFromNodes extracts pending parent-managed step retries from
 // a DAG status snapshot.
 func pendingStepRetriesFromNodes(nodes []*Node) []PendingStepRetry {
@@ -404,6 +634,26 @@ func (st *DAGRunStatus) NodeByName(name string) (*Node, error) {
 		}
 	}
 	return nil, fmt.Errorf("node %s not found", name)
+}
+
+// StoredStatus returns the status as a status file stores it: each node keeps
+// an output repeated under its other output fields once. Reading it back with
+// StatusFromJSON restores every field. The status passed in is not changed.
+func StoredStatus(st DAGRunStatus) DAGRunStatus {
+	stored := st
+	if st.Nodes != nil {
+		stored.Nodes = make([]*Node, len(st.Nodes))
+		for i, node := range st.Nodes {
+			stored.Nodes[i] = storedNode(node)
+		}
+	}
+	stored.OnInit = storedNode(st.OnInit)
+	stored.OnExit = storedNode(st.OnExit)
+	stored.OnSuccess = storedNode(st.OnSuccess)
+	stored.OnFailure = storedNode(st.OnFailure)
+	stored.OnAbort = storedNode(st.OnAbort)
+	stored.OnWait = storedNode(st.OnWait)
+	return stored
 }
 
 // StatusFromJSON deserializes a JSON string into a Status object
@@ -505,4 +755,20 @@ func pendingStepRetryForNode(stepName string, node *Node) (PendingStepRetry, boo
 		StepName: stepName,
 		Interval: interval,
 	}, true
+}
+
+// DefinitionDigest identifies a DAG's YAML: two runs of the same YAML have
+// the same digest. It is empty for no YAML.
+func DefinitionDigest(yaml []byte) string {
+	if len(yaml) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(yaml)
+	return hex.EncodeToString(sum[:8])
+}
+
+// TriggerSubject identifies the external subject a run was started for.
+type TriggerSubject struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
 }

@@ -5,6 +5,7 @@ package spec_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
@@ -163,6 +165,21 @@ func TestRebuildFromYAML_EmptyYAML(t *testing.T) {
 
 	assert.Same(t, dag, result)
 	assert.Equal(t, "Default", result.Queue)
+}
+
+// A run admitted with a queue override is rebuilt when it starts. The queue
+// template it bypassed, which its params cannot resolve, must not fail it.
+func TestRebuildFromYAML_KeepsAdmittedQueue(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	yaml := []byte("params:\n  DEVICE_ID: dev-1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - run: echo ok\n")
+	dag, err := spec.LoadYAML(ctx, yaml, spec.WithParams("DEVICE_ID=usb/1"), spec.WithQueue("manual"))
+	require.NoError(t, err)
+
+	restored, err := spec.RebuildFromYAML(ctx, dag, spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs))
+	require.NoError(t, err)
+	assert.Equal(t, "manual", restored.Queue)
 }
 
 func TestRebuildFromYAML_ParamsOverrideReplacesSnapshotParams(t *testing.T) {
@@ -423,4 +440,99 @@ steps:
 
 	assert.Contains(t, restored.Env, "DECLARED=from-yaml")
 	assert.Contains(t, restored.Env, "SNAPSHOT_ONLY=kept")
+}
+
+// The params whose eval waits for the run get their values from its dates
+// and context, and so do the env entries and later params that read them.
+func TestEvaluateDeferredParams(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+dates:
+  target_day: -1d
+params:
+  - name: day
+    eval: "${dates.target_day}"
+  - name: target
+    eval: "/data/$day"
+env:
+  - DAY: ${params.day}
+steps:
+  - run: echo ${params.target}
+`)
+	dag, err := spec.LoadYAML(context.Background(), yaml)
+	require.NoError(t, err)
+	require.Equal(t, []string{"day", "target"}, dag.DeferredParams)
+
+	dates := []ir.DateValue{{Name: "target_day", Value: "2026-11-09"}}
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, dates, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"day=2026-11-09", "target=/data/2026-11-09"}, evaluated.Params)
+	assert.JSONEq(t, `{"day":"2026-11-09","target":"/data/2026-11-09"}`, evaluated.ParamsJSON)
+	assert.Contains(t, evaluated.Env, "DAY=2026-11-09")
+	assert.Empty(t, evaluated.DeferredParams)
+}
+
+// A param given an empty value keeps it, and its eval does not run, when the
+// params that wait for the run get their values.
+func TestEvaluateDeferredParams_EmptyValue(t *testing.T) {
+	t.Parallel()
+
+	marker := filepath.Join(t.TempDir(), "eval.ran")
+	yaml := []byte(fmt.Sprintf(`
+params:
+  - name: env
+    default: prod
+  - name: service
+    eval: ${params.env}-api
+  - name: stamp
+    eval: $(touch %s)
+steps:
+  - run: echo ${params.service}
+`, marker))
+	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(spec.QuoteRuntimeParams([]string{"stamp="}, nil)), spec.DeferAllParamEvals())
+	require.NoError(t, err)
+	require.Equal(t, []string{"service"}, dag.DeferredParams)
+
+	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, cmnvalue.BuiltinContext{})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"env=prod", "service=prod-api", "stamp="}, evaluated.Params)
+	assert.NoFileExists(t, marker)
+}
+
+// A snapshot queued before its params were evaluated, as the scheduler
+// queues one, gets them when the run rebuilds it, and so does the env that
+// reads them.
+func TestRebuildFromYAML_EvaluatesParamsQueuedUnevaluated(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+params:
+  - name: mode
+    default: full
+  - name: stamp
+    eval: "${params.mode}-x"
+env:
+  - DERIVED: ${params.stamp}
+steps:
+  - run: echo ${params.stamp}
+`)
+	queued, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(""), spec.DeferParamEvals())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mode=full"}, queued.Params)
+	require.Equal(t, []string{"stamp"}, queued.DeferredParams)
+
+	data, err := json.Marshal(queued)
+	require.NoError(t, err)
+	var snapshot ir.DAG
+	require.NoError(t, json.Unmarshal(data, &snapshot))
+	require.Equal(t, []string{"stamp"}, snapshot.DeferredParams)
+
+	rebuilt, err := spec.RebuildFromYAML(context.Background(), &snapshot, queued.Params)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"mode=full", "stamp=full-x"}, rebuilt.Params)
+	assert.Contains(t, rebuilt.Env, "DERIVED=full-x")
+	assert.Empty(t, rebuilt.DeferredParams)
 }

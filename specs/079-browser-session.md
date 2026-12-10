@@ -130,7 +130,8 @@ on the command line. A value given as `{"env": NAME}` is read from the
 environment on that command and every later one, which then require it,
 and is masked like a secret in everything the session reports. A literal
 value serves its own command only and is not masked. No value is ever kept
-in the session's state. An instruction that holds a secret value is
+in the session's state, only the salted digest of one an act's actions
+never used. An instruction that holds a secret value is
 refused, and an act whose recorded actions hold a variable's value is not
 exported for replay.
 
@@ -151,7 +152,9 @@ labels, selects with their choice and options, file inputs, buttons,
 checkboxes, links with their addresses, messages, and tables and lists by
 their columns and rows. Each element an operation can act on shows its ID in
 brackets, and a link to the page's own site shows its path; a list item that
-is one link shows only the link. The page's own content comes first, and the
+is one link shows only the link, and a heading that is one link, as a list's
+entry titles often are, shows as that link. The links and buttons inside any
+other heading show under it. The page's own content comes first, and the
 site's header, menus, sidebars, and footer after it, so a limit on the
 outline leaves out menus rather than content. A run of more than five alike
 rows shows the first three and counts the rest. Text typed into fields is
@@ -174,7 +177,11 @@ Unless `--dry-run` is given, export writes the recordings of the acts and
 uploads to the replay cache of the named DAG and step on this host, keyed by
 their places in the step's `with.do`, so the step's first run replays them
 without a model request when it meets the pages the session met, and heals
-as usual when it does not. Export runs the checks the step gets when its DAG
+as usual when it does not. An act whose actions never used a variable its
+instruction names keeps a salted digest of the value the session gave it,
+so the step replays it only while that variable has that value (Spec 072);
+one the session recorded without the digest is exported with a warning and
+no recording. Export runs the checks the step gets when its DAG
 loads and warns about an act or upload with no recording, about a page
 reached outside the exported operations, and about each upload, whose files
 are those the session was given until the step names what each run

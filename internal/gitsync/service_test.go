@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sync"
@@ -35,8 +36,21 @@ func newTestService(t *testing.T, cfg *Config) (*serviceImpl, string) {
 	dataDir := filepath.Join(tempDir, "data")
 	require.NoError(t, os.MkdirAll(dagsDir, 0755))
 	require.NoError(t, os.MkdirAll(dataDir, 0755))
-	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, wikiDir), dataDir)
+	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, wikiDir), "", dataDir)
 	return svc.(*serviceImpl), dagsDir
+}
+
+// An auto-sync interval too long for a duration, as a setting saved before
+// the API bounded it may hold, must not crash the server when the sync
+// starts: Start creates the ticker in the loop that Stop waits for.
+func TestService_StartWithOverlongInterval(t *testing.T) {
+	t.Parallel()
+	cfg := &Config{Enabled: true, Repository: "r", Branch: "main",
+		AutoSync: AutoSyncConfig{Enabled: true, Interval: math.MaxInt}}
+	impl, _ := newTestService(t, cfg)
+
+	require.NoError(t, impl.Start(t.Context()))
+	require.NoError(t, impl.Stop())
 }
 
 func TestSelectRepoWikiDirCompatibility(t *testing.T) {
@@ -278,6 +292,69 @@ func TestSyncItemKindForIDAssets(t *testing.T) {
 	assert.Equal(t, SyncItemKindWikiPage, SyncItemKindForID("wiki/.attachments"))
 }
 
+func TestSyncItemKindForIDCalendars(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, SyncItemKindCalendar, SyncItemKindForID("calendars/jp-banking"))
+	// Only a valid calendar name directly in the folder is a calendar file.
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("calendars/nested/jp"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("calendars/jp.banking"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("calendars"))
+}
+
+func TestScanLocalCalendars(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	calendarsPath := filepath.Join(tempDir, "calendars-root")
+	require.NoError(t, os.MkdirAll(filepath.Join(calendarsPath, "nested"), 0755))
+	for _, name := range []string{"jp.yaml", "notes.yml", "jp.banking.yaml", filepath.Join("nested", "x.yaml")} {
+		require.NoError(t, os.WriteFile(filepath.Join(calendarsPath, name), []byte("holidays: []\n"), 0600))
+	}
+
+	s := &serviceImpl{
+		dagsDir:      tempDir,
+		wikiDir:      filepath.Join(tempDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: calendarsPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Len(t, state.Items, 1)
+	item := state.Items["calendars/jp"]
+	require.NotNil(t, item)
+	assert.Equal(t, SyncItemKindCalendar, item.Kind)
+	assert.Equal(t, StatusUntracked, item.Status)
+	assert.Equal(t, ".yaml", item.FileExtension)
+}
+
+// Calendars live outside the DAGs directory, so they are listed even before
+// that directory exists.
+func TestScanLocalCalendarsWithoutDAGsDir(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	calendarsPath := filepath.Join(tempDir, "calendars")
+	require.NoError(t, os.MkdirAll(calendarsPath, 0755))
+	require.NoError(t, os.WriteFile(filepath.Join(calendarsPath, "jp.yaml"), []byte("holidays: []\n"), 0600))
+
+	dagsDir := filepath.Join(tempDir, "dags")
+	s := &serviceImpl{
+		dagsDir:      dagsDir,
+		wikiDir:      filepath.Join(dagsDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: calendarsPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Contains(t, state.Items, "calendars/jp")
+	assert.Equal(t, StatusUntracked, state.Items["calendars/jp"].Status)
+}
+
 func TestIsValidAssetItemID(t *testing.T) {
 	t.Parallel()
 
@@ -304,6 +381,7 @@ func TestNormalizeTrackedItemsKeepsAssetKind(t *testing.T) {
 		"wiki/.attachments/page/logo.png": {Kind: SyncItemKindWikiPageAsset, Status: StatusSynced},
 		"wiki/guides/deploy":              {Kind: SyncItemKindWikiPage, Status: StatusSynced},
 		"scripts/run.sh":                  {Kind: SyncItemKindFile, Status: StatusSynced},
+		"calendars/jp":                    {Kind: SyncItemKindCalendar, Status: StatusSynced},
 		"bogus":                           {Kind: SyncItemKind("mystery"), Status: StatusSynced},
 	}}
 	normalizeTrackedItems(state)
@@ -311,7 +389,23 @@ func TestNormalizeTrackedItemsKeepsAssetKind(t *testing.T) {
 	require.Contains(t, state.Items, "wiki/.attachments/page/logo.png")
 	assert.Equal(t, SyncItemKindWikiPageAsset, state.Items["wiki/.attachments/page/logo.png"].Kind)
 	assert.Equal(t, SyncItemKindFile, state.Items["scripts/run.sh"].Kind)
+	assert.Equal(t, SyncItemKindCalendar, state.Items["calendars/jp"].Kind)
 	assert.NotContains(t, state.Items, "bogus")
+}
+
+// A record without a kind predates calendar items, when a calendars/ ID
+// named a DAG. Keeping that kind lets a pull move the DAG copy aside.
+func TestNormalizeTrackedItemsInfersLegacyKinds(t *testing.T) {
+	t.Parallel()
+
+	state := &State{Items: map[string]*SyncItemState{
+		"calendars/jp":  {Status: StatusSynced},
+		"wiki/guides/a": {Status: StatusSynced},
+	}}
+	normalizeTrackedItems(state)
+
+	assert.Equal(t, SyncItemKindDAG, state.Items["calendars/jp"].Kind)
+	assert.Equal(t, SyncItemKindWikiPage, state.Items["wiki/guides/a"].Kind)
 }
 
 func TestIsSyncableRepoFile(t *testing.T) {
@@ -481,7 +575,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -508,7 +602,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -535,7 +629,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -568,7 +662,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -601,7 +695,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -628,7 +722,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -656,7 +750,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -679,7 +773,7 @@ func TestReconcile_BackwardCompatibility(t *testing.T) {
 		Enabled:    true,
 		Repository: "host.com/org/repo",
 		Branch:     "main",
-	}, dagsDir, filepath.Join(dagsDir, legacyDocsDir), dataDir)
+	}, dagsDir, filepath.Join(dagsDir, legacyDocsDir), "", dataDir)
 	impl := svc.(*serviceImpl)
 
 	// Save old state without PreviousStatus/MissingAt fields
@@ -758,7 +852,7 @@ func TestSummaryPriority_MissingBetweenConflictAndPending(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dagsDir, 0755))
 	require.NoError(t, os.MkdirAll(dataDir, 0755))
 
-	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, legacyDocsDir), dataDir)
+	svc := NewService(cfg, dagsDir, filepath.Join(dagsDir, legacyDocsDir), "", dataDir)
 	impl := svc.(*serviceImpl)
 
 	t.Run("missing overrides pending", func(t *testing.T) {
@@ -959,7 +1053,7 @@ func TestStatCacheRestart(t *testing.T) {
 	require.NoError(t, os.WriteFile(filePath, edited, 0600))
 	require.NoError(t, os.Chtimes(filePath, modTime, modTime))
 
-	restarted := NewService(s.cfg, dagsDir, s.wikiDir, s.dataDir)
+	restarted := NewService(s.cfg, dagsDir, s.wikiDir, s.calendarsDir, s.dataDir)
 	status, err := restarted.GetStatus(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, StatusModified, status.Items["my-dag"].Status)
@@ -1444,6 +1538,17 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 	err = impl.Move(context.Background(), "task", "wiki/.attachments/page/task", "", false)
 	require.ErrorAs(t, err, &validationErr)
 	assert.Equal(t, "newItemId", validationErr.Field)
+
+	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
+		"calendars/jp": {Kind: SyncItemKindCalendar, Status: StatusSynced},
+	}}))
+	for _, newID := range []string{"jp", "calendars/nested/jp"} {
+		err = impl.Move(context.Background(), "calendars/jp", newID, "", false)
+		require.ErrorAs(t, err, &validationErr, newID)
+		assert.Equal(t, "newItemId", validationErr.Field)
+	}
+	err = impl.Move(context.Background(), "task", "calendars/task", "", false)
+	require.ErrorAs(t, err, &validationErr)
 }
 
 func TestMove_ConflictSource_WithoutForce_Rejected(t *testing.T) {
@@ -1531,4 +1636,42 @@ func TestMove_InvalidDAGID_Rejected(t *testing.T) {
 	err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
+}
+
+func TestSyncItemKindForIDA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, SyncItemKindA2APublishing, SyncItemKindForID("a2a/incident-diagnostics"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/nested/x"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/not.valid"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a"))
+}
+
+func TestScanLocalA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	a2aPath := filepath.Join(tempDir, "agents")
+	require.NoError(t, os.MkdirAll(filepath.Join(a2aPath, "nested"), 0755))
+	for _, name := range []string{"ops.yaml", "ops.yml", "bad.id.yaml", filepath.Join("nested", "x.yaml")} {
+		require.NoError(t, os.WriteFile(filepath.Join(a2aPath, name), []byte("dag: ops\n"), 0600))
+	}
+
+	s := &serviceImpl{
+		dagsDir:      tempDir,
+		wikiDir:      filepath.Join(tempDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: filepath.Join(tempDir, "calendars"),
+		a2aDir:       a2aPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Len(t, state.Items, 1)
+	item := state.Items["a2a/ops"]
+	require.NotNil(t, item)
+	assert.Equal(t, SyncItemKindA2APublishing, item.Kind)
+	assert.Equal(t, StatusUntracked, item.Status)
+	assert.Equal(t, ".yaml", item.FileExtension)
 }

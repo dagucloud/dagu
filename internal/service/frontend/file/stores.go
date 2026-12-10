@@ -13,69 +13,98 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/statusevent"
+	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filebaseconfig "github.com/dagucloud/dagu/v2/internal/persis/file/baseconfig"
+	filecalendar "github.com/dagucloud/dagu/v2/internal/persis/file/calendar"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/chatbridge"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// NewStores creates the file-backed stores used by the frontend service.
-func NewStores(ctx context.Context, cfg *config.Config, backend persis.Backend) (frontend.Stores, error) {
+// NewStores creates the file-backed stores used by the frontend service from
+// the stores every project shares and the stores of the project it serves.
+func NewStores(
+	ctx context.Context,
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	project *persisfile.ProjectSettings,
+) (frontend.Stores, error) {
 	stores := frontend.Stores{}
 
 	if cfg.EventStore.Enabled {
-		store, err := fileeventstore.New(cfg.Paths.EventStoreDir)
+		store, err := fileeventstore.New(project.Paths.EventStoreDir)
 		if err != nil {
 			return frontend.Stores{}, fmt.Errorf("failed to initialize event store: %w", err)
 		}
 		stores.Event = eventstore.New(store)
 	}
 
-	dagSettingsStore, err := persisfile.NewDAGSettingsStore(
-		cfg,
-		backend.Collection(persis.CollectionDAGSettings),
-	)
+	dagSettingsStore, err := project.DAGSettingsStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create DAG settings store", tag.Error(err))
 	} else {
 		stores.DAGSettings = dagSettingsStore
 	}
-	stores.Profile = persisfile.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles))
+	stores.Profile = project.ProfileStore(ctx)
 
-	if err := initStores(ctx, cfg, backend, &stores); err != nil {
+	if err := initStores(ctx, cfg, server, project, &stores); err != nil {
 		return frontend.Stores{}, err
 	}
-	initEncryptedStores(ctx, cfg, backend, &stores)
+	initEncryptedStores(ctx, cfg, server, project, &stores)
 	return stores, nil
 }
 
-func initStores(ctx context.Context, cfg *config.Config, backend persis.Backend, stores *frontend.Stores) error {
+func initStores(
+	ctx context.Context,
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	project *persisfile.ProjectSettings,
+	stores *frontend.Stores,
+) error {
 	// Base config edits change every DAG definition, so they signal the
 	// scheduler on other hosts the same way DAG edits do.
-	changeMarker := filedag.NewChangeMarker(persisfile.DAGChangeMarkerPath(cfg))
+	changeMarker := filedag.NewChangeMarker(project.DAGChangeMarkerPath())
 	stores.WorkspaceBaseConfig = func(workspaceName string) (dagsettings.BaseConfigStore, error) {
 		return filebaseconfig.New(
-			workspace.BaseConfigPath(cfg.Paths.DAGsDir, workspaceName),
+			workspace.BaseConfigPath(project.Paths.DAGsDir, workspaceName),
 			filebaseconfig.WithSkipDefault(true),
 			filebaseconfig.WithOnChange(changeMarker.Bump),
 		)
+	}
+	// Calendar edits change the business days of the DAGs that use them.
+	if cfg.Paths.CalendarsDir != "" {
+		calendarStore, err := server.CalendarStore(filecalendar.WithOnChange(changeMarker.Bump))
+		if err != nil {
+			return fmt.Errorf("failed to create calendar store: %w", err)
+		}
+		stores.Calendar = calendarStore
 	}
 	if cfg.Paths.BaseConfig != "" {
 		baseConfigStore, err := filebaseconfig.New(cfg.Paths.BaseConfig, filebaseconfig.WithOnChange(changeMarker.Bump))
@@ -86,26 +115,46 @@ func initStores(ctx context.Context, cfg *config.Config, backend persis.Backend,
 		}
 	}
 
+	if cfg.ProjectsEnabled {
+		stores.Projects = projectregistry.New(cfg.Paths.DataDir)
+	}
+
+	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
-		builtinAuth, err := newBuiltinAuth(ctx, cfg, backend)
+		builtinAuth, err := newBuiltinAuth(ctx, cfg, server, project)
 		if err != nil {
 			return fmt.Errorf("failed to initialize builtin auth service: %w", err)
 		}
 		stores.AuthService = builtinAuth.service
 		stores.UserStore = builtinAuth.userStore
+		apiKeyStore = builtinAuth.apiKeyStore
 		stores.AuthSetupRequired = builtinAuth.setupRequired
-		stores.PublicWebhooks = store.NewPublicWebhookStore(backend.Collection(persis.CollectionPublicWebhooks))
+		stores.BoundUser = builtinAuth.boundUser
+		stores.PublicWebhooks = server.PublicWebhookStore()
 	}
 
-	stores.Secret = persisfile.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets))
+	stores.Secret = project.SecretStore(ctx)
 
 	wikiStore, err := newWikiStore(cfg)
 	if err != nil {
 		return fmt.Errorf("failed to create Wiki store: %w", err)
 	}
 	stores.Wiki = wikiStore
+	var wikis *projectWikis
+	if cfg.ProjectsEnabled && wikiStore != nil {
+		// The API addresses the default project's wiki.
+		wikis = newProjectWikis(cfg, stores.Projects, wikiStore)
+		stores.Wiki = wikis.defaults
+		stores.ProjectWiki = wikis.projectStore
+		stores.ProjectWikiDir = wikis.dirOf
+	}
+	if cfg.ProjectsEnabled {
+		// A delete edits the grants through the stores the API serves, so
+		// their indexes stay current.
+		stores.ProjectLifecycle = newProjectLifecycle(cfg, server, stores.Projects, wikis, stores.UserStore, apiKeyStore)
+	}
 
-	workspaceStore, err := newWorkspaceStore(cfg, backend.Collection(persis.CollectionWorkspaces))
+	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {
 		logger.Warn(ctx, "Failed to create workspace store", tag.Error(err))
 	} else {
@@ -113,26 +162,41 @@ func initStores(ctx context.Context, cfg *config.Config, backend persis.Backend,
 	}
 
 	if cfg.Server.Audit.Enabled {
-		auditStore, err := fileaudit.New(fileaudit.Dir(cfg.Paths.AdminLogsDir), cfg.Server.Audit.RetentionDays)
+		// Without a secret store, no entry is marked masked, so none is sent.
+		auditStore, err := server.AuditStore(cfg.Server.Audit.RetentionDays,
+			fileaudit.WithMasker(audit.NewMasker(stores.Secret)))
 		if err != nil {
 			return fmt.Errorf("failed to initialize audit service: failed to create audit store: %w", err)
 		}
 		stores.Audit = auditStore
 	}
 
-	stores.View = store.NewViewStore(backend.Collection(persis.CollectionViews))
+	stores.View = project.ViewStore()
 
-	dagPinStore, err := store.NewDAGPinStore(backend.Collection(persis.CollectionDAGPins))
+	hostKeyStore, err := project.HostKeyStore()
+	if err != nil {
+		return fmt.Errorf("failed to create host key store: %w", err)
+	}
+	stores.HostKeys = hostKeyStore
+	inventoryStore, err := project.CachedInventoryStore()
+	if err != nil {
+		return fmt.Errorf("failed to create inventory store: %w", err)
+	}
+	stores.Inventory = inventoryStore
+	workerNodeStore, err := server.WorkerNodeStore()
+	if err != nil {
+		return fmt.Errorf("failed to create worker node store: %w", err)
+	}
+	stores.WorkerNodes = workerNodeStore
+
+	dagPinStore, err := project.DAGPinStore()
 	if err != nil {
 		return fmt.Errorf("failed to create DAG pin store: %w", err)
 	}
 	stores.DAGPins = dagPinStore
 
 	if cfg.Server.CheckUpdates {
-		upgradeStore, err := persisfile.NewUpgradeCheckStore(
-			cfg,
-			backend.Collection(persis.CollectionUpgradeCheck),
-		)
+		upgradeStore, err := server.UpgradeCheckStore()
 		if err != nil {
 			logger.Warn(ctx, "Failed to create upgrade check store", tag.Error(err))
 		} else {
@@ -148,15 +212,11 @@ func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
 		return nil, nil
 	}
 	opts := []filewiki.Option{filewiki.WithLegacyLayout(cfg.Paths.WikiDirLegacy)}
-	if cfg.Paths.DataDir != "" {
-		dataDir, err := selectWikiStoragePath(
-			filepath.Join(cfg.Paths.DataDir, "wiki"),
-			filepath.Join(cfg.Paths.DataDir, "docs"),
-			cfg.Paths.WikiDirLegacy,
-		)
-		if err != nil {
-			return nil, fmt.Errorf("wiki store: %w", err)
-		}
+	dataDir, err := wikiDataDir(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("wiki store: %w", err)
+	}
+	if dataDir != "" {
 		opts = append(opts, filewiki.WithDataDir(dataDir))
 	}
 	wikiStore, err := filewiki.New(cfg.Paths.WikiDir, opts...)
@@ -164,6 +224,19 @@ func newWikiStore(cfg *config.Config) (*filewiki.Store, error) {
 		return nil, fmt.Errorf("wiki store: %w", err)
 	}
 	return wikiStore, nil
+}
+
+// wikiDataDir returns the directory in paths.data_dir that holds the
+// default wiki's revisions and attachments, or "" without a data directory.
+func wikiDataDir(cfg *config.Config) (string, error) {
+	if cfg.Paths.DataDir == "" {
+		return "", nil
+	}
+	return selectWikiStoragePath(
+		filepath.Join(cfg.Paths.DataDir, "wiki"),
+		filepath.Join(cfg.Paths.DataDir, "docs"),
+		cfg.Paths.WikiDirLegacy,
+	)
 }
 
 func selectWikiStoragePath(canonical, legacy string, preferLegacy bool) (string, error) {
@@ -198,7 +271,7 @@ func storePathExists(path string) (bool, error) {
 	return false, fmt.Errorf("inspect %s: %w", path, err)
 }
 
-func newWorkspaceStore(cfg *config.Config, col persis.Collection) (*store.WorkspaceStore, error) {
+func newWorkspaceStore(cfg *config.Config, server *persisfile.ServerStores) (*store.WorkspaceStore, error) {
 	dir := cfg.Paths.WorkspacesDir
 	if dir == "" {
 		return nil, fmt.Errorf("workspace store: WorkspacesDir cannot be empty")
@@ -206,66 +279,175 @@ func newWorkspaceStore(cfg *config.Config, col persis.Collection) (*store.Worksp
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("workspace store: create directory %s: %w", dir, err)
 	}
-	return store.NewWorkspaceStore(col)
+	return server.WorkspaceStore()
 }
 
-func initEncryptedStores(ctx context.Context, cfg *config.Config, backend persis.Backend, stores *frontend.Stores) {
-	encKey, err := crypto.ResolveKey(cfg.Paths.DataDir)
+func initEncryptedStores(
+	ctx context.Context,
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	project *persisfile.ProjectSettings,
+	stores *frontend.Stores,
+) {
+	encryptor, err := server.Encryptor()
 	if err != nil {
-		logger.Warn(ctx, "Failed to resolve encryption key for encrypted stores", tag.Error(err))
-		logger.Warn(ctx, "Notification settings store is disabled because encrypted storage is not available")
-		logger.Warn(ctx, "Incident settings store is disabled because encrypted storage is not available")
-		return
-	}
-	encryptor, err := crypto.NewEncryptor(encKey)
-	if err != nil {
-		logger.Warn(ctx, "Failed to create encryptor for encrypted stores", tag.Error(err))
+		logger.Warn(ctx, "Failed to prepare encryption for encrypted stores", tag.Error(err))
 		logger.Warn(ctx, "Notification settings store is disabled because encrypted storage is not available")
 		logger.Warn(ctx, "Incident settings store is disabled because encrypted storage is not available")
 		return
 	}
 
-	remoteNodeStore, err := newRemoteNodeStore(
-		cfg,
-		backend.Collection(persis.CollectionRemoteNodes),
-		encryptor,
-	)
+	if cfg.ConnectionsEnabled {
+		connectEvents := &frontend.ConnectEvents{}
+		connections, connectEngine, err := newConnectEngine(cfg, server, encryptor, connectEvents, stores)
+		if err != nil {
+			logger.Warn(ctx, "Failed to create connect engine", tag.Error(err))
+		} else {
+			stores.Connections = connections
+			stores.Connect = connectEngine
+			stores.ConnectEvents = connectEvents
+		}
+	} else {
+		stores.StoredConnections = server.StoredConnectionStore
+	}
+
+	remoteNodeStore, err := newRemoteNodeStore(cfg, server, encryptor)
 	if err != nil {
 		logger.Warn(ctx, "Failed to create remote node store", tag.Error(err))
 	} else {
 		stores.RemoteNode = remoteNodeStore
 	}
 
-	notificationStore, err := persisfile.NewNotificationStore(
-		backend.Collection(persis.CollectionNotifications),
-		encryptor,
-	)
+	notificationStore, err := project.NotificationStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create notification settings store", tag.Error(err))
 	} else {
 		stores.Notification = notificationStore
-		stateFile := filepath.Join(cfg.Paths.DataDir, "notifications", "monitor-state.json")
+		stateFile := project.NotificationStateFile()
 		stores.NotificationState = filemonitor.NewStateStore(stateFile)
 		stores.NewNotificationLease = newMonitorLease(stateFile)
 	}
 
-	incidentStore, err := persisfile.NewIncidentStore(
-		backend.Collection(persis.CollectionIncidents),
-		encryptor,
-	)
+	incidentStore, err := project.IncidentStore()
 	if err != nil {
 		logger.Warn(ctx, "Failed to create incident settings store", tag.Error(err))
 	} else {
 		stores.Incident = incidentStore
-		stateFile := filepath.Join(cfg.Paths.DataDir, "incidents", "monitor-state.json")
+		stateFile := project.IncidentStateFile()
 		stores.IncidentState = filemonitor.NewStateStore(stateFile)
 		stores.NewIncidentLease = newMonitorLease(stateFile)
 	}
 }
 
+// connectionEventsOf returns the service that receives the status changes
+// of the connections that owner holds. While projects are on, those of a
+// project other than the default one go to that project's store, where
+// its notification monitor sends them through its routes. The rest, and
+// the changes of apps and of the notification connection, go to server,
+// the default project's.
+func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
+	if server == nil || !cfg.ProjectsEnabled || owner == "" || strings.EqualFold(owner, project.DefaultName) {
+		return server
+	}
+	paths, err := persisfile.ProjectStorePaths(cfg, owner)
+	if err != nil {
+		slog.Default().Warn("Failed to find the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	store, err := fileeventstore.New(paths.EventStoreDir)
+	if err != nil {
+		slog.Default().Warn("Failed to open the event store of a connection's project", slog.String("project", owner), tag.Error(err))
+		return nil
+	}
+	return eventstore.New(store)
+}
+
+// newConnectEngine returns the server's connection store and an engine
+// that runs connect sessions over it and reports to events. Providers
+// register as they are added. It sets the process's one tool catalog
+// reader, which the engine's probes save through, in stores. The status
+// changes that the server's broker, engine, and API make are recorded in
+// the event store and audit log of stores.
+func newConnectEngine(
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	encryptor *crypto.Encryptor,
+	events *frontend.ConnectEvents,
+	stores *frontend.Stores,
+) (connection.Store, *connect.Engine, error) {
+	connections, err := server.ConnectionStore()
+	if err != nil {
+		return nil, nil, err
+	}
+	serverEvents := stores.Event
+	recorder := statusevent.New(statusevent.Config{
+		Store: func() (connection.Store, error) { return connections, nil },
+		Events: func(owner string) *eventstore.Service {
+			return connectionEventsOf(cfg, serverEvents, owner)
+		},
+		Audit:  auditOpener(stores.Audit),
+		Source: eventstore.Source{Service: eventstore.SourceServiceServer},
+	})
+	stores.RecordConnectionStatus = recorder.Record
+	// The server runs long, so its broker caches no token: a reconnect or
+	// a status change reaches the next request.
+	tokens, err := broker.New(broker.Config{
+		Store:          connections,
+		Locks:          server.ConnectionLocks(),
+		OnStatusChange: recorder.Record,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.NotificationConnections, err = mailauth.NewNotificationConnections(connections, server.ConnectionLocks(), recorder.Record)
+	if err != nil {
+		return nil, nil, err
+	}
+	catalog, err := toolcatalog.New(toolcatalog.Config{
+		Store:  connections,
+		Locks:  server.ConnectionCatalogLocks(),
+		Lister: toolcatalog.NewMCPLister(tokens, nil),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	googleProvider, err := google.New(google.Config{Catalog: catalog})
+	if err != nil {
+		return nil, nil, err
+	}
+	engine, err := connect.New(connect.Config{
+		Store: connections,
+		Locks: server.ConnectionLocks(),
+		Providers: map[connection.Provider]connect.Provider{
+			connection.ProviderGoogle: googleProvider,
+			connection.ProviderOAuth2: generic.New(),
+			connection.ProviderMCP:    mcpauth.New(),
+		},
+		Encryptor:       encryptor,
+		Tokens:          tokens,
+		AnyUserConfirms: cfg.Server.Auth.Mode == config.AuthModeNone,
+		OnStatusChange:  recorder.Record,
+		OnRevoke:        events.Revoked,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	stores.ToolCatalog = catalog
+	return connections, engine, nil
+}
+
+// auditOpener returns a Config.Audit over store, or nil while audit
+// logging is off.
+func auditOpener(store audit.Store) func() (audit.Store, error) {
+	if store == nil {
+		return nil
+	}
+	return func() (audit.Store, error) { return store, nil }
+}
+
 func newRemoteNodeStore(
 	cfg *config.Config,
-	col persis.Collection,
+	server *persisfile.ServerStores,
 	encryptor *crypto.Encryptor,
 ) (*store.RemoteNodeStore, error) {
 	dir := cfg.Paths.RemoteNodesDir
@@ -275,7 +457,7 @@ func newRemoteNodeStore(
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("remote-node store: create directory %s: %w", dir, err)
 	}
-	return store.NewRemoteNodeStore(col, encryptor)
+	return server.RemoteNodeStore(encryptor)
 }
 
 func newMonitorLease(stateFile string) func() chatbridge.Lease {
@@ -296,40 +478,37 @@ func newMonitorLease(stateFile string) func() chatbridge.Lease {
 type builtinAuth struct {
 	service       *authservice.Service
 	userStore     authmodel.UserStore
+	apiKeyStore   authmodel.APIKeyStore
 	setupRequired bool
+	boundUser     *authservice.BoundUser
 }
 
-func newBuiltinAuth(ctx context.Context, cfg *config.Config, backend persis.Backend) (builtinAuth, error) {
+func newBuiltinAuth(
+	ctx context.Context,
+	cfg *config.Config,
+	server *persisfile.ServerStores,
+	project *persisfile.ProjectSettings,
+) (builtinAuth, error) {
 	tokenSecret, err := resolveTokenSecret(ctx, cfg)
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to resolve token secret: %w", err)
 	}
 
-	userStore, err := store.NewUserStore(backend.Collection(persis.CollectionUsers))
+	userStore, err := server.UserStore()
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to create user store: %w", err)
 	}
 
-	apiKeyStore, err := store.NewAPIKeyStore(backend.Collection(persis.CollectionAPIKeys))
+	apiKeyStore, err := server.APIKeyStore()
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to create API key store: %w", err)
 	}
 
-	var webhookEncryptor *crypto.Encryptor
-	encKey, encErr := crypto.ResolveKey(cfg.Paths.DataDir)
+	webhookEncryptor, encErr := server.Encryptor()
 	if encErr != nil {
-		logger.Warn(ctx, "Failed to resolve encryption key for webhook store", tag.Error(encErr))
-	} else {
-		webhookEncryptor, encErr = crypto.NewEncryptor(encKey)
-		if encErr != nil {
-			logger.Warn(ctx, "Failed to create encryptor for webhook store", tag.Error(encErr))
-		}
+		logger.Warn(ctx, "Failed to prepare encryption for webhook store", tag.Error(encErr))
 	}
-	webhookStore, err := store.NewWebhookStore(
-		backend.Collection(persis.CollectionWebhooks),
-		backend.Collection(persis.CollectionWebhookDAGClaims),
-		webhookEncryptor,
-	)
+	webhookStore, err := project.WebhookStore(webhookEncryptor)
 	if err != nil {
 		return builtinAuth{}, fmt.Errorf("failed to create webhook store: %w", err)
 	}
@@ -378,8 +557,26 @@ func newBuiltinAuth(ctx context.Context, cfg *config.Config, backend persis.Back
 		setupRequired = false
 	}
 
+	boundUser, err := newBoundUser(cfg, server, userStore)
+	if err != nil {
+		return builtinAuth{}, fmt.Errorf("failed to read the desktop user: %w", err)
+	}
+
 	logger.Info(ctx, "Builtin auth initialized", slog.Bool("setupRequired", setupRequired))
-	return builtinAuth{service: authSvc, userStore: userStore, setupRequired: setupRequired}, nil
+	return builtinAuth{service: authSvc, userStore: userStore, apiKeyStore: apiKeyStore, setupRequired: setupRequired, boundUser: boundUser}, nil
+}
+
+// newBoundUser returns the desktop user of the desktop service, bound as
+// the Dagu Desktop settings record, and nil for any other server.
+func newBoundUser(cfg *config.Config, server *persisfile.ServerStores, users authmodel.UserStore) (*authservice.BoundUser, error) {
+	if cfg.Desktop == nil || !cfg.Desktop.Service {
+		return nil, nil
+	}
+	var binding *authservice.Binding
+	if recorded := cfg.Desktop.User; recorded != nil {
+		binding = &authservice.Binding{StoreID: recorded.StoreID, UserID: recorded.UserID}
+	}
+	return authservice.NewBoundUser(users, server.UserStoreIdentity(), binding)
 }
 
 func resolveTokenSecret(ctx context.Context, cfg *config.Config) (authmodel.TokenSecret, error) {

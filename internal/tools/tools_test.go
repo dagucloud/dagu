@@ -53,13 +53,73 @@ func TestToolsetHashChangesWithPlatform(t *testing.T) {
 		}},
 	}
 
-	linuxHash, err := ToolsetHash(cfg, "linux/amd64")
+	linuxHash, snapshot, err := ToolsetHash(cfg, "linux/amd64")
 	require.NoError(t, err)
-	windowsHash, err := ToolsetHash(cfg, "windows/amd64")
+	require.Nil(t, snapshot)
+	windowsHash, _, err := ToolsetHash(cfg, "windows/amd64")
 	require.NoError(t, err)
 
 	assert.NotEmpty(t, linuxHash)
 	assert.NotEqual(t, linuxHash, windowsHash)
+}
+
+func TestToolsetHashLocalRegistry(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "registry.yaml")
+	cfg := &ir.ToolConfig{Registry: &ir.ToolRegistry{Type: "local", Path: path}}
+	require.NoError(t, os.WriteFile(path, []byte("first"), 0o600))
+	first, snapshot, err := ToolsetHash(cfg, "linux/amd64")
+	require.NoError(t, err)
+	require.Equal(t, "first", string(snapshot))
+	again, _, err := ToolsetHash(cfg, "linux/amd64")
+	require.NoError(t, err)
+	require.Equal(t, first, again)
+	require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
+	changed, _, err := ToolsetHash(cfg, "linux/amd64")
+	require.NoError(t, err)
+	require.NotEqual(t, first, changed)
+	require.Equal(t, "first", string(snapshot))
+	require.NoError(t, os.Remove(path))
+	_, _, err = ToolsetHash(cfg, "linux/amd64")
+	require.Error(t, err)
+}
+
+// The documented limit must reject oversized files instead of hashing a prefix.
+func TestToolsetHashLocalRegistryLimit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		size      int64
+		wantError bool
+	}{
+		{"at limit", 16 << 20, false}, {"over limit", (16 << 20) + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "registry.yaml")
+			file, err := os.Create(path)
+			require.NoError(t, err)
+			require.NoError(t, file.Truncate(tc.size))
+			require.NoError(t, file.Close())
+			cfg := &ir.ToolConfig{Registry: &ir.ToolRegistry{Type: "local", Path: path}}
+			hash, snapshot, err := ToolsetHash(cfg, "linux/amd64")
+			if tc.wantError {
+				require.ErrorContains(t, err, "exceeds")
+				require.Empty(t, hash)
+				require.Nil(t, snapshot)
+			} else {
+				require.NoError(t, err)
+				require.NotEmpty(t, hash)
+				require.Len(t, snapshot, int(tc.size))
+			}
+		})
+	}
+}
+
+func TestToolsetHashLocalRegistryDirectory(t *testing.T) {
+	t.Parallel()
+	_, _, err := ToolsetHash(&ir.ToolConfig{Registry: &ir.ToolRegistry{Type: "local", Path: t.TempDir()}}, "linux/amd64")
+	require.ErrorContains(t, err, "not a regular file")
 }
 
 func TestEnvVarsExposeAquaToolset(t *testing.T) {
@@ -197,4 +257,71 @@ func (f *fakeInstaller) Install(_ context.Context, cfg *ir.ToolConfig, opts Inst
 	f.cfg = cfg
 	f.opts = opts
 	return f.manifest, f.err
+}
+
+func TestPrepareDAGAllowsInferredSkillToolsWithUnrelatedExecutors(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"docker", "ssh", "k8s", "kubernetes"} {
+		t.Run(typ, func(t *testing.T) {
+			dag := &ir.DAG{
+				Tools: &ir.ToolConfig{
+					Provider: "aqua",
+					Packages: []ir.ToolPackage{{
+						Package:                  "nodejs/node",
+						Version:                  ir.HarnessSkillNodeVersion,
+						InferredForHarnessSkills: true,
+					}},
+				},
+				Steps: []ir.Step{
+					{Name: "local", ExecutorConfig: ir.ExecutorConfig{Type: "harness"}},
+					{Name: "unrelated", ExecutorConfig: ir.ExecutorConfig{Type: typ}},
+				},
+			}
+			installer := &fakeInstaller{}
+			_, err := PrepareDAG(context.Background(), dag, installer, InstallOptions{}, "")
+			require.NoError(t, err)
+			require.Equal(t, 1, installer.calls)
+			dag.Tools.Packages = append(dag.Tools.Packages, ir.ToolPackage{Package: "jqlang/jq", Version: "jq-1.7.1"})
+			require.Error(t, ValidateDAGSupported(dag))
+		})
+	}
+}
+
+type mixedToolInstaller struct {
+	configs []*ir.ToolConfig
+}
+
+func (f *mixedToolInstaller) Install(_ context.Context, cfg *ir.ToolConfig, _ InstallOptions) (*Manifest, error) {
+	f.configs = append(f.configs, cfg)
+	root := "/cache/explicit"
+	if len(cfg.Packages) == 2 {
+		root = "/cache/combined"
+	}
+	return &Manifest{
+		RootDir:      "/cache/root",
+		BinDir:       root + "/bin",
+		Config:       root + "/aqua.yaml",
+		ManifestFile: root + "/manifest.json",
+	}, nil
+}
+
+func TestPrepareDAGSeparatesMixedSkillTools(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Tools: &ir.ToolConfig{Provider: "aqua", Packages: []ir.ToolPackage{
+		{Package: "jqlang/jq", Version: "jq-1.7.1"},
+		{Package: "nodejs/node", Version: ir.HarnessSkillNodeVersion, InferredForHarnessSkills: true},
+	}}}
+	installer := &mixedToolInstaller{}
+	envs, err := PrepareDAG(t.Context(), dag, installer, InstallOptions{}, "/ambient")
+	require.NoError(t, err)
+	require.Len(t, installer.configs, 2)
+	require.Len(t, installer.configs[0].Packages, 2)
+	require.Len(t, installer.configs[1].Packages, 1)
+	require.Equal(t, "jqlang/jq", installer.configs[1].Packages[0].Package)
+	require.Len(t, dag.Tools.Packages, 2)
+	require.Contains(t, envs, "PATH=/cache/explicit/bin"+string(os.PathListSeparator)+"/ambient")
+	require.Contains(t, envs, EnvManifest+"=/cache/explicit/manifest.json")
+	require.Contains(t, envs, HarnessSkillEnvPrefix+"PATH=/cache/combined/bin"+string(os.PathListSeparator)+"/ambient")
+	require.Contains(t, envs, HarnessSkillEnvPrefix+EnvManifest+"=/cache/combined/manifest.json")
+	require.True(t, IsManagedEnvKey(HarnessSkillEnvPrefix+EnvManifest))
 }

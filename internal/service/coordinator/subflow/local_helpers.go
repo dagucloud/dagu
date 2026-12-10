@@ -17,35 +17,50 @@ import (
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 )
 
-func materializeLocalWorkspace(req executor.SubWorkflowRequest) (string, string, func(), error) {
+// localWorkspace is a workspace bundle extracted for a local child run. The
+// zero value is a child run without a workspace.
+type localWorkspace struct {
+	// tempDir holds the extracted files; cleanup removes it.
+	tempDir string
+	// dir is the workspace root inside tempDir.
+	dir string
+	// dagPath is the child DAG file inside dir.
+	dagPath string
+}
+
+// cleanup removes the extracted files, if any.
+func (w localWorkspace) cleanup() {
+	if w.tempDir != "" {
+		_ = fileutil.RemoveAll(w.tempDir)
+	}
+}
+
+func materializeLocalWorkspace(req executor.SubWorkflowRequest) (localWorkspace, error) {
 	if req.Workspace == nil {
-		return "", "", nil, fmt.Errorf("missing workspace for run %q", req.RunID)
+		return localWorkspace{}, fmt.Errorf("missing workspace for run %q", req.RunID)
 	}
 	desc := req.Workspace.Descriptor
 	dagPath, err := workspacebundle.NormalizeRelativePath(desc.DAGPath)
 	if err != nil {
-		return "", "", nil, fmt.Errorf("invalid workspace DAG path for run %q: %w", req.RunID, err)
+		return localWorkspace{}, fmt.Errorf("invalid workspace DAG path for run %q: %w", req.RunID, err)
 	}
 	desc.DAGPath = dagPath
 
 	tmp, err := os.MkdirTemp("", "dagu-workspace-*")
 	if err != nil {
-		return "", "", nil, fmt.Errorf("create local workspace: %w", err)
+		return localWorkspace{}, fmt.Errorf("create local workspace: %w", err)
 	}
-	cleanup := func() {
-		_ = fileutil.RemoveAll(tmp)
+	workspace := localWorkspace{tempDir: tmp, dir: filepath.Join(tmp, "workspace")}
+	if err := workspacebundle.Extract(req.Workspace.Archive, workspace.dir, desc, workspacebundle.DefaultLimits()); err != nil {
+		workspace.cleanup()
+		return localWorkspace{}, fmt.Errorf("materialize workspace for run %q: %w", req.RunID, err)
 	}
-	dest := filepath.Join(tmp, "workspace")
-	if err := workspacebundle.Extract(req.Workspace.Archive, dest, desc, workspacebundle.DefaultLimits()); err != nil {
-		cleanup()
-		return "", "", nil, fmt.Errorf("materialize workspace for run %q: %w", req.RunID, err)
+	workspace.dagPath = filepath.Join(workspace.dir, filepath.FromSlash(dagPath))
+	if !workspacebundle.IsPathWithin(workspace.dir, workspace.dagPath) {
+		workspace.cleanup()
+		return localWorkspace{}, fmt.Errorf("workspace DAG path escapes workspace for run %q", req.RunID)
 	}
-	target := filepath.Join(dest, filepath.FromSlash(dagPath))
-	if !workspacebundle.IsPathWithin(dest, target) {
-		cleanup()
-		return "", "", nil, fmt.Errorf("workspace DAG path escapes workspace for run %q", req.RunID)
-	}
-	return dest, target, cleanup, nil
+	return workspace, nil
 }
 
 func localCancelSignal(intent executor.SubWorkflowCancelIntent) os.Signal {

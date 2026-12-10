@@ -6,9 +6,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +22,7 @@ import (
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -34,7 +40,12 @@ import (
 
 const testConnectTimeout = 5 * time.Second
 
+// sessionRevision is a protocol revision whose clients initialize a session.
+const sessionRevision = "2025-11-25"
+
 func TestServerExposesCompactToolSurface(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -51,6 +62,8 @@ func TestServerExposesCompactToolSurface(t *testing.T) {
 }
 
 func TestChangeToolRenamesAndDeletesDAG(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, store.Create(ctx, "mcp-original", []byte(`
@@ -86,6 +99,16 @@ steps:
 	})
 	require.True(t, conflict.IsError)
 	require.Equal(t, changeErrorConflict, structuredMap(t, conflict)["code"])
+
+	// The preview refuses a name reserved for test files, as the API does.
+	reserved := callTool(t, ctx, session, toolChange, changeInput{
+		Type:    changeTypeRenameDAG,
+		Name:    "mcp-original",
+		NewName: "mcp-original.test",
+	})
+	require.True(t, reserved.IsError)
+	require.Equal(t, changeErrorInvalidToolInput, structuredMap(t, reserved)["code"])
+	require.Equal(t, persis.ValidateNewDAGName("mcp-original.test").Error(), structuredMap(t, reserved)["message"])
 
 	rename := changeInput{
 		Type:    changeTypeRenameDAG,
@@ -132,6 +155,8 @@ steps:
 }
 
 func TestDAGChangeInputValidation(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		input     string
@@ -194,6 +219,16 @@ func TestDAGChangeInputValidation(t *testing.T) {
 			wantField: changeFieldNewName,
 		},
 		{
+			name:      "rename reserves the test suffix",
+			input:     `{"type":"rename_dag","name":"old","newName":"old.test"}`,
+			wantField: changeFieldNewName,
+		},
+		{
+			name:      "upsert reserves the test suffix",
+			input:     `{"type":"upsert_dag","name":"new.test","spec":"steps: []"}`,
+			wantField: changeFieldName,
+		},
+		{
 			name:      "delete rejects spec",
 			input:     `{"type":"delete_dag","name":"old","spec":"steps: []"}`,
 			wantField: changeFieldSpec,
@@ -202,7 +237,7 @@ func TestDAGChangeInputValidation(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			input, changeErr := parseChangeToolInput(json.RawMessage(test.input))
+			input, changeErr := parseChangeToolInput(json.RawMessage(test.input), false)
 			if test.wantField == "" {
 				require.Nil(t, changeErr)
 				require.Equal(t, changeModePreview, input.Mode)
@@ -216,6 +251,8 @@ func TestDAGChangeInputValidation(t *testing.T) {
 }
 
 func TestDAGProfileChanges(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "profile-dag", []byte("name: profile-dag\nsteps: []\n")))
@@ -304,6 +341,8 @@ func TestDAGProfileChanges(t *testing.T) {
 }
 
 func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "workspace-dag", []byte("name: workspace-dag\nlabels: [workspace=ops]\nsteps: []\n")))
@@ -349,6 +388,8 @@ func TestReadDAGProfileUsesWorkspaceDefault(t *testing.T) {
 }
 
 func TestProfileScopedScheduleWarning(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
@@ -392,14 +433,14 @@ func TestRetryRequiresStepNameForIncludeDownstream(t *testing.T) {
 
 	_, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","includeDownstream":true}`,
-	))
+	), false)
 	require.NotNil(t, executeErr)
 	require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 	require.Equal(t, executeFieldStepName, executeErr.Field)
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"example","dagRunId":"run-1","stepName":"build","includeDownstream":true}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.True(t, input.IncludeDownstream)
 
@@ -434,18 +475,30 @@ func TestExecuteInputValidation(t *testing.T) {
 		{name: "enqueue rejects step name", input: `{"action":"enqueue","name":"etl","stepName":"build"}`, wantField: executeFieldStepName},
 		{name: "retry rejects params", input: `{"action":"retry","name":"etl","dagRunId":"run-1","params":"x=1"}`, wantField: executeFieldParams},
 		{name: "retry rejects disabled no reuse", input: `{"action":"retry","name":"etl","dagRunId":"run-1","noReuse":false}`, wantField: executeFieldNoReuse},
+		{name: "retry rejects profile", input: `{"action":"retry","name":"etl","dagRunId":"run-1","profile":"prod"}`, wantField: executeFieldProfile},
 		{name: "stop rejects step name", input: `{"action":"stop","name":"etl","dagRunId":"run-1","stepName":"build"}`, wantField: executeFieldStepName},
 		{name: "stop rejects disabled downstream", input: `{"action":"stop","name":"etl","dagRunId":"run-1","includeDownstream":false}`, wantField: executeFieldIncludeDownstream},
 		{name: "stop rejects empty labels", input: `{"action":"stop","name":"etl","dagRunId":"run-1","labels":[]}`, wantField: executeFieldLabels},
+		{name: "retry rejects target nodes", input: `{"action":"retry","name":"etl","dagRunId":"run-1","targetNodes":["web01"]}`, wantField: executeFieldTargetNodes},
+		{name: "target nodes must be strings", input: `{"action":"start","name":"etl","targetNodes":"web01"}`, wantField: executeFieldTargetNodes},
 		{name: "wait timeout requires wait", input: `{"action":"start","name":"etl","waitTimeoutSeconds":30}`, wantField: executeFieldWaitTimeoutSeconds},
 		{name: "wait timeout rejects zero", input: `{"action":"start","name":"etl","wait":true,"waitTimeoutSeconds":0}`, wantField: executeFieldWaitTimeoutSeconds},
 		{name: "wait timeout range", input: `{"action":"start","name":"etl","wait":true,"waitTimeoutSeconds":301}`, wantField: executeFieldWaitTimeoutSeconds},
 		{name: "params must be string or object", input: `{"action":"start","name":"etl","params":[1]}`, wantField: executeFieldParams},
+		{name: "approve requires step name", input: `{"action":"approve","name":"etl","dagRunId":"run-1"}`, wantField: executeFieldStepName},
+		{name: "reject requires dagRunId", input: `{"action":"reject","name":"etl","stepName":"gate"}`, wantField: executeFieldDAGRunID},
+		{name: "push back requires run target", input: `{"action":"push_back","targetType":"dag","name":"etl","dagRunId":"run-1","stepName":"gate"}`, wantField: executeFieldTargetType},
+		{name: "inputs must be object", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","inputs":"ticket=1"}`, wantField: executeFieldInputs},
+		{name: "reject rejects inputs", input: `{"action":"reject","name":"etl","dagRunId":"run-1","stepName":"gate","inputs":{}}`, wantField: executeFieldInputs},
+		{name: "approve rejects reason", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","reason":"no"}`, wantField: executeFieldReason},
+		{name: "approve rejects downstream", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","includeDownstream":true}`, wantField: executeFieldIncludeDownstream},
+		{name: "retry rejects attempt ID", input: `{"action":"retry","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldAttemptID},
+		{name: "stop rejects sub-DAG run ID", input: `{"action":"stop","name":"etl","dagRunId":"run-1","subDAGRunId":"child-1"}`, wantField: executeFieldSubDAGRunID},
 	}
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input))
+			_, executeErr := parseExecuteToolInput(json.RawMessage(test.input), false)
 			require.NotNil(t, executeErr)
 			require.Equal(t, executeErrorInvalidToolInput, executeErr.Code)
 			require.Equal(t, test.wantField, executeErr.Field)
@@ -458,37 +511,39 @@ func TestExecuteInputDefaultsAndParams(t *testing.T) {
 
 	input, executeErr := parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":{"TARGET":"orders","LIMIT":10}}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeDAG, input.TargetType)
 	require.JSONEq(t, `{"TARGET":"orders","LIMIT":10}`, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"start","name":"etl","params":"  KEY=value  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, "KEY=value", input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"retry","name":"etl","dagRunId":"run-1","params":"  "}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Empty(t, input.Params)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"enqueue","name":"inline","spec":"steps: []"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeInlineSpec, input.TargetType)
 
 	input, executeErr = parseExecuteToolInput(json.RawMessage(
 		`{"action":"stop","name":"etl","dagRunId":"run-1"}`,
-	))
+	), false)
 	require.Nil(t, executeErr)
 	require.Equal(t, executeTargetTypeRun, input.TargetType)
 }
 
 func TestExecuteToolSupportsNoReuse(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -507,6 +562,125 @@ func TestExecuteToolSupportsNoReuse(t *testing.T) {
 	require.True(t, *enqueueBody.NoReuse)
 }
 
+// A selected profile reaches both launch request bodies, and an omitted one
+// leaves the server's default profile resolution untouched.
+func TestExecuteToolSupportsProfile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	session := connectTestClient(t, ctx, NewServer(nil))
+
+	result, err := session.ListTools(ctx, nil)
+	require.NoError(t, err)
+	schema, err := json.Marshal(findTool(t, result.Tools, toolExecute).InputSchema)
+	require.NoError(t, err)
+	require.Contains(t, string(schema), `"profile"`)
+
+	input, executeErr := parseExecuteToolInput(json.RawMessage(
+		`{"action":"enqueue","name":"etl","profile":"  parent-example  "}`,
+	), false)
+	require.Nil(t, executeErr)
+	require.Equal(t, "parent-example", input.Profile)
+
+	startBody := executeBody(input)
+	require.NotNil(t, startBody.Profile)
+	require.Equal(t, "parent-example", string(*startBody.Profile))
+
+	queuedBody := enqueueBody(input)
+	require.NotNil(t, queuedBody.Profile)
+	require.Equal(t, "parent-example", string(*queuedBody.Profile))
+
+	require.Nil(t, executeBody(executeInput{Name: "etl"}).Profile)
+	require.Nil(t, enqueueBody(executeInput{Name: "etl"}).Profile)
+}
+
+// Every launch handler receives the selected profile: a profile the server
+// does not know is refused before the run is created, for stored DAGs and
+// inline specs alike.
+func TestExecuteLaunchHandlersForwardProfile(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	require.NoError(t, dagStore.Create(ctx, "profile-run", []byte("name: profile-run\nsteps:\n  - run: echo hello\n")))
+	profileStore, err := persiststore.NewProfileStore(persisttestutil.NewMemoryBackend().Collection(persis.CollectionProfiles))
+	require.NoError(t, err)
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true, config.PermissionWriteDAGs: true}
+	api := frontendapi.New(
+		dagStore,
+		testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{}),
+		nil,
+		nil,
+		runtime.Manager{},
+		cfg,
+		nil,
+		nil,
+		prometheus.NewRegistry(),
+		nil,
+		frontendapi.WithProfileStore(profileStore),
+	)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	for _, action := range []string{executeActionStart, executeActionEnqueue} {
+		for _, target := range []map[string]any{
+			{"targetType": executeTargetTypeDAG, "name": "profile-run"},
+			{"targetType": executeTargetTypeInlineSpec, "name": "inline-profile", "spec": "steps:\n  - run: echo hello\n"},
+		} {
+			arguments := map[string]any{"action": action, "profile": "missing"}
+			maps.Copy(arguments, target)
+			result := callTool(t, ctx, session, toolExecute, arguments)
+			require.True(t, result.IsError, "%s %s", action, target["targetType"])
+			output := structuredMap(t, result)
+			require.Equal(t, executeErrorResourceNotFound, output["code"], "%s %s", action, target["targetType"])
+			require.Equal(t, "runtime profile missing not found", output["message"], "%s %s", action, target["targetType"])
+		}
+	}
+}
+
+// While the service admits no run, a start, an enqueue, or a retry returns
+// the message that the API refuses it with, for stored DAGs and inline specs
+// alike.
+func TestExecuteRefusedWhileAdmissionClosed(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	require.NoError(t, dagStore.Create(ctx, "held", []byte("name: held\nsteps:\n  - run: echo hello\n")))
+	cfg := &config.Config{}
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true, config.PermissionWriteDAGs: true}
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	api := frontendapi.New(
+		dagStore,
+		testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{}),
+		nil,
+		nil,
+		runtime.Manager{},
+		cfg,
+		nil,
+		nil,
+		prometheus.NewRegistry(),
+		nil,
+		frontendapi.WithAdmission(gate),
+	)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	for _, arguments := range []map[string]any{
+		{"action": executeActionStart, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeDAG, "name": "held"},
+		{"action": executeActionStart, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionEnqueue, "targetType": executeTargetTypeInlineSpec, "name": "inline", "spec": "steps:\n  - run: echo hello\n"},
+		{"action": executeActionRetry, "name": "held", "dagRunId": "run-1"},
+	} {
+		result := callTool(t, ctx, session, toolExecute, arguments)
+		require.True(t, result.IsError, "%v", arguments)
+		output := structuredMap(t, result)
+		require.Equal(t, executeErrorResourceUnavailable, output["code"], "%v", arguments)
+		require.Equal(t, "Dagu is stopping and admits no new runs", output["message"], "%v", arguments)
+	}
+}
+
 func TestExecuteBodiesUseRequestedDAGName(t *testing.T) {
 	t.Parallel()
 
@@ -521,6 +695,8 @@ func TestExecuteBodiesUseRequestedDAGName(t *testing.T) {
 }
 
 func TestServerAdvertisesSupportedCapabilities(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -532,9 +708,36 @@ func TestServerAdvertisesSupportedCapabilities(t *testing.T) {
 	apps, ok := result.Capabilities.Extensions[mcpAppsExtensionURI].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, []any{mcpAppMIMEType}, apps["mimeTypes"])
+	require.Equal(t, map[string]any{}, result.Capabilities.Extensions[skillsExtensionID])
+}
+
+// Agents follow the reference topics the instructions name, so each one
+// must resolve to a readable resource.
+func TestInstructionsNameReadableReferences(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	session := connectTestClient(t, ctx, NewServer(nil))
+
+	matches := regexp.MustCompile(`target=reference name=([a-z-]+)`).
+		FindAllStringSubmatch(session.InitializeResult().Instructions, -1)
+	topics := make([]string, 0, len(matches))
+	for _, match := range matches {
+		topics = append(topics, match[1])
+	}
+	require.Equal(t, []string{"authoring", "feedback"}, topics)
+
+	for _, topic := range topics {
+		got, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "dagu://reference/" + topic})
+		require.NoError(t, err)
+		require.Len(t, got.Contents, 1)
+		require.NotEmpty(t, got.Contents[0].Text)
+	}
 }
 
 func TestServerExposesMCPAppRunInspector(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -565,6 +768,8 @@ func TestServerExposesMCPAppRunInspector(t *testing.T) {
 }
 
 func TestServerExposesStepLogResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -576,7 +781,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 
 	const expectedURI = "dagu://runs/demo%20dag/run%2F1/steps/build%2Foutput/logs"
 	require.Equal(t, expectedURI, stepLogURI("demo dag", "run/1", "build/output"))
-	input, readErr := parseReadResourceURI(expectedURI)
+	input, readErr := parseReadResourceURI(expectedURI, false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetStepLog, input.Target)
 	require.Equal(t, "demo dag", input.Name)
@@ -588,7 +793,7 @@ func TestServerExposesStepLogResource(t *testing.T) {
 		"name":"demo dag",
 		"dagRunId":"run/1",
 		"stepName":"build/output"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, expectedURI, input.URI)
 }
@@ -598,7 +803,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 
 	valid := []string{"tail=10000", "head=10000", "offset=10001&limit=10000", "limit=10", "stream=stderr", "tail=5&stream=stdout"}
 	for _, query := range valid {
-		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		input, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.Nil(t, readErr, query)
 		require.Equal(t, readTargetStepLog, input.Target)
 		require.Equal(t, query, input.Query)
@@ -617,7 +822,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"unknown=1",
 	}
 	for _, query := range invalid {
-		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?" + query)
+		_, readErr := parseReadResourceURI("dagu://runs/demo/run-1/steps/main/logs?"+query, false)
 		require.NotNil(t, readErr, query)
 		require.Equal(t, readErrorInvalidResourceURI, readErr.Code, query)
 	}
@@ -628,7 +833,7 @@ func TestStepLogQueryValidation(t *testing.T) {
 		"dagRunId":"run-1",
 		"stepName":"main",
 		"query":"tail=25&stream=stderr"
-	}`))
+	}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, "dagu://runs/demo/run-1/steps/main/logs?tail=25&stream=stderr", input.URI)
 
@@ -638,6 +843,8 @@ func TestStepLogQueryValidation(t *testing.T) {
 }
 
 func TestReadToolValidatesDAGQuery(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name      string
 		query     string
@@ -655,7 +862,7 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 			payload, err := json.Marshal(readInput{Target: readTargetDAGs, Query: test.query})
 			require.NoError(t, err)
 
-			input, readErr := parseReadToolInput(payload)
+			input, readErr := parseReadToolInput(payload, false)
 			if test.wantError {
 				require.NotNil(t, readErr)
 				require.Equal(t, readErrorInvalidToolInput, readErr.Code)
@@ -668,30 +875,170 @@ func TestReadToolValidatesDAGQuery(t *testing.T) {
 	}
 }
 
-func TestHTTPHandlerServesStreamableMCP(t *testing.T) {
+// A client that speaks only 2026-07-28, such as ChatGPT, stops when
+// server/discover leaves that revision out, so the handler serves that
+// revision without a session. Clients on earlier revisions keep the session
+// they initialize. Both get the same tools, resources, and subscriptions.
+func TestHTTPHandlerServesEveryRevision(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		version     string
+		withSession bool
+	}{
+		{version: sessionRevision, withSession: true},
+		{version: sessionlessRevision, withSession: false},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
+			defer cancel()
+			httpServer := httptest.NewServer(NewHTTPHandler(nil))
+			t.Cleanup(httpServer.Close)
+
+			session := connectHTTPTestClient(t, ctx, httpServer.URL, tc.version, nil, false)
+			require.Equal(t, tc.version, session.InitializeResult().ProtocolVersion)
+			require.Equal(t, tc.withSession, session.ID() != "")
+			require.True(t, session.InitializeResult().Capabilities.Resources.Subscribe)
+
+			result, err := session.ListTools(ctx, nil)
+			require.NoError(t, err)
+			require.Len(t, result.Tools, 3)
+			resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+			require.NoError(t, err)
+			require.Len(t, resource.Contents, 1)
+		})
+	}
+}
+
+// A sessionless client cannot cancel a call with a notification, which comes
+// in a request of its own, so the call ends when its request ends.
+func TestHTTPHandlerEndsASessionlessCallWithItsRequest(t *testing.T) {
+	t.Parallel()
+
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil)
+	started, ended := make(chan struct{}), make(chan struct{})
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			close(started)
+			<-ctx.Done()
+			close(ended)
+			return &mcpsdk.CallToolResult{}, nil, nil
+		})
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "block",
+			"arguments": map[string]any{},
+			"_meta": map[string]any{
+				mcpsdk.MetaKeyProtocolVersion:    sessionlessRevision,
+				mcpsdk.MetaKeyClientInfo:         map[string]any{"name": "dagu-mcp-test", "version": "v0.0.0"},
+				mcpsdk.MetaKeyClientCapabilities: map[string]any{},
+			},
+		},
+	})
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", sessionlessRevision)
+	req.Header.Set("Mcp-Method", "tools/call")
+	req.Header.Set("Mcp-Name", "block")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		newHTTPHandler(server, sseHeartbeatInterval, sessionIdleTimeout).ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool did not start")
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool kept running after its request ended")
+	}
+	<-served
+}
+
+// Each call from Dagu Cloud stands alone, so the handler keeps no sessions
+// and offers no subscriptions.
+func TestCloudHandlerIsStateless(t *testing.T) {
+	t.Parallel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), testConnectTimeout)
 	defer cancel()
-	httpServer := httptest.NewServer(NewHTTPHandler(nil))
+	httpServer := httptest.NewServer(NewCloudHandler(nil, func(context.Context) bool { return false }))
 	t.Cleanup(httpServer.Close)
 
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-cloud-test", Version: "v0.0.0"}, nil)
 	session, err := client.Connect(ctx, &mcpsdk.StreamableClientTransport{
 		Endpoint:             httpServer.URL,
 		DisableStandaloneSSE: true,
 	}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
+	require.Empty(t, session.ID())
+	require.False(t, session.InitializeResult().Capabilities.Resources.Subscribe)
 
 	result, err := session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	require.Len(t, result.Tools, 3)
 
-	resource, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: runInspectorURI})
+	res, err := http.Get(httpServer.URL)
 	require.NoError(t, err)
-	require.Len(t, resource.Contents, 1)
+	_ = res.Body.Close()
+	require.Equal(t, http.StatusMethodNotAllowed, res.StatusCode)
+}
+
+// Turning remote access off ends the calls in flight, so a tool's work must
+// end with its request even in protocol versions where the SDK keeps it going.
+func TestCloudHandlerEndsAToolWithItsRequest(t *testing.T) {
+	t.Parallel()
+
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: "test", Version: "v0.0.0"}, nil)
+	started, ended := make(chan struct{}), make(chan struct{})
+	mcpsdk.AddTool(server, &mcpsdk.Tool{Name: "block"},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ struct{}) (*mcpsdk.CallToolResult, any, error) {
+			close(started)
+			<-ctx.Done()
+			close(ended)
+			return &mcpsdk.CallToolResult{}, nil, nil
+		})
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mcp",
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"block","arguments":{}}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		newCloudHandler(server).ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool did not start")
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(testConnectTimeout):
+		t.Fatal("the tool kept running after its request ended")
+	}
+	<-served
 }
 
 func TestServerExposesReferenceResourcesAndPrompts(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -723,6 +1070,12 @@ func TestServerExposesReferenceResourcesAndPrompts(t *testing.T) {
 	require.Contains(t, authoring.Contents[0].Text, "target=dag_profile")
 	require.Contains(t, authoring.Contents[0].Text, "output_schema answers through a forced respond tool")
 
+	feedback, err := session.ReadResource(ctx, &mcpsdk.ReadResourceParams{URI: "dagu://reference/feedback"})
+	require.NoError(t, err)
+	require.Len(t, feedback.Contents, 1)
+	require.Contains(t, feedback.Contents[0].Text, issuesURL+"/new?title=")
+	require.Contains(t, feedback.Contents[0].Text, "Dagu version "+config.Version)
+
 	prompts, err := session.ListPrompts(ctx, nil)
 	require.NoError(t, err)
 	names := make([]string, 0, len(prompts.Prompts))
@@ -737,6 +1090,8 @@ func TestServerExposesReferenceResourcesAndPrompts(t *testing.T) {
 }
 
 func TestReadToolListsAndReadsAltDAGsDir(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	altDir := t.TempDir()
@@ -779,6 +1134,8 @@ func TestReadToolListsAndReadsAltDAGsDir(t *testing.T) {
 }
 
 func TestReferenceCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -802,6 +1159,8 @@ func TestReferenceCollectionResource(t *testing.T) {
 }
 
 func TestRunsCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, dagStore.Create(ctx, "run-dag", []byte("name: run-dag\nsteps: []\n")))
@@ -853,6 +1212,8 @@ func TestRunsCollectionResource(t *testing.T) {
 }
 
 func TestDAGsCollectionResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	baseDir := t.TempDir()
 	altDir := t.TempDir()
@@ -932,6 +1293,8 @@ func assertCollectionQueryEncoding(t *testing.T, ctx context.Context, session *m
 }
 
 func TestReadToolCanReadReferenceResource(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -946,6 +1309,8 @@ func TestReadToolCanReadReferenceResource(t *testing.T) {
 }
 
 func TestPromptMentionsPreviewBeforeApply(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -964,6 +1329,8 @@ func TestPromptMentionsPreviewBeforeApply(t *testing.T) {
 }
 
 func TestWikiPagePromptsIncludeRequiredUpsertFields(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	session := connectTestClient(t, ctx, NewServer(nil))
 
@@ -1034,6 +1401,8 @@ func TestRankNameSuggestions(t *testing.T) {
 }
 
 func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	require.NoError(t, store.Create(ctx, "nightly-report", []byte("name: nightly-report\nsteps: []\n")))
@@ -1049,26 +1418,89 @@ func TestReadToolNotFoundSuggestsCloseDAGNames(t *testing.T) {
 	require.Equal(t, []any{"nightly-report"}, details["didYouMean"])
 }
 
+// A run that is stored but holds no status yet exists, so reading it or
+// acting on it is unavailable. Only a run that is not stored is not found.
+func TestRunWithoutStatusIsUnavailable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	cfg.Paths.DAGRunsDir = filepath.Join(dataDir, "dag-runs")
+	cfg.Paths.ProcDir = filepath.Join(dataDir, "proc")
+	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
+	runs := persisfile.NewDAGRunRepository(cfg)
+	procs := persisfile.NewProcRepository(cfg)
+	dags := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
+	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	session := connectTestClient(t, ctx, NewServer(api))
+
+	create := func(name, runID string, root ir.DAGRunRef, write bool) {
+		dag := &ir.DAG{Name: name}
+		attempt, err := runs.CreateAttempt(ctx, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		if write {
+			status := ir.InitialStatus(dag)
+			status.DAGRunID = runID
+			status.AttemptID = attempt.ID()
+			status.Status = ir.Succeeded
+			require.NoError(t, attempt.Write(ctx, status))
+		}
+		require.NoError(t, attempt.Close(ctx))
+	}
+	create("parent_dag", "parent", ir.DAGRunRef{}, true)
+	create("parent_dag", "sub", ir.NewDAGRunRef("parent_dag", "parent"), false)
+	create("statusless_dag", "only", ir.DAGRunRef{}, false)
+
+	for _, tc := range []struct {
+		input readInput
+		want  string
+	}{
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "only"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "statusless_dag", DAGRunID: "latest"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "sub"}, readErrorResourceUnavailable},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "absent"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "never_ran", DAGRunID: "latest"}, readErrorResourceNotFound},
+		{readInput{Target: readTargetRun, Name: "parent_dag", DAGRunID: "parent", SubRunID: "absent"}, readErrorResourceNotFound},
+	} {
+		result := callTool(t, ctx, session, toolRead, tc.input)
+		require.True(t, result.IsError, tc.input)
+		output := structuredMap(t, result)
+		require.Equal(t, tc.want, output["code"], tc.input)
+		if tc.want == readErrorResourceUnavailable {
+			require.NotContains(t, output["message"], "not found", tc.input)
+		}
+	}
+
+	result := callTool(t, ctx, session, toolExecute, map[string]any{
+		"action": executeActionRetry, "targetType": executeTargetTypeRun, "name": "statusless_dag", "dagRunId": "only",
+	})
+	require.True(t, result.IsError)
+	require.Equal(t, executeErrorResourceUnavailable, structuredMap(t, result)["code"])
+}
+
 func TestDAGSearchInputValidation(t *testing.T) {
 	t.Parallel()
 
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"postgres","limit":10}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, readTargetDAGSearch, input.Target)
 	require.Equal(t, "postgres", input.Search)
 	require.Equal(t, "all", input.Workspace)
 	require.Equal(t, 10, input.Limit)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readErrorInvalidToolInput, readErr.Code)
 	require.Equal(t, readFieldSearch, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","prefix":"guides"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldPrefix, readErr.Field)
 
-	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`))
+	_, readErr = parseReadToolInput(json.RawMessage(`{"target":"dag_search","search":"x","query":"page=1"}`), false)
 	require.NotNil(t, readErr)
 	require.Equal(t, readFieldQuery, readErr.Field)
 }
@@ -1079,10 +1511,12 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 	stepError := "exit status 1"
 	queuedAt := "2026-08-23T01:00:00Z"
 	params := `{"TARGET":"orders"}`
+	attemptID := "attempt-1"
 	raw := daguapi.GetDAGRunDetails200JSONResponse{
 		DagRunDetails: daguapi.DAGRunDetails{
 			Name:        "etl",
 			DagRunId:    "run-1",
+			AttemptId:   &attemptID,
 			Status:      2,
 			StatusLabel: "failed",
 			StartedAt:   "2026-08-23T01:00:05Z",
@@ -1118,6 +1552,7 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 	require.Equal(t, "run-1", data["dagRunId"])
 	require.Equal(t, "dagu://runs/etl/run-1", data["uri"])
 	require.Equal(t, "dagu://runs/etl/run-1/logs", data["logsUri"])
+	require.Equal(t, attemptID, data["attemptId"])
 	require.Equal(t, "2026-08-23T01:00:05Z", data["startedAt"])
 	require.Equal(t, "2026-08-23T01:00:09Z", data["finishedAt"])
 	require.Equal(t, queuedAt, data["queuedAt"])
@@ -1313,6 +1748,34 @@ func TestNormalizeRunDetailsFlagsPendingHumanTaskResume(t *testing.T) {
 	require.NotContains(t, steps[0], "humanTask")
 }
 
+// A run that fails before any step starts records why only on the run, so
+// the run details must carry that error.
+func TestNormalizeRunDetailsReportsRunError(t *testing.T) {
+	t.Parallel()
+
+	runErr := "command failed: fork/exec /tmp/dagu: no such file or directory"
+	raw := daguapi.GetDAGRunDetails200JSONResponse{
+		DagRunDetails: daguapi.DAGRunDetails{
+			Name:        "release",
+			DagRunId:    "run-3",
+			Status:      daguapi.StatusFailed,
+			StatusLabel: "failed",
+			Error:       &runErr,
+			Nodes: []daguapi.Node{
+				{
+					Step:        daguapi.Step{Name: "build"},
+					Status:      daguapi.NodeStatusNotStarted,
+					StatusLabel: "not_started",
+				},
+			},
+		},
+	}
+
+	data, err := normalizeRunDetails(raw, runAddress{})
+	require.NoError(t, err)
+	require.Equal(t, runErr, data["error"])
+}
+
 func TestHasWaitingStep(t *testing.T) {
 	t.Parallel()
 
@@ -1391,11 +1854,34 @@ func TestNormalizeRunListIncludesTimestampsAndCursor(t *testing.T) {
 	require.NotContains(t, items[1], "finishedAt")
 }
 
+// Fire times keep the offset of the zone each schedule runs in, so an agent
+// can read the wall-clock time a run starts.
+func TestNormalizeDAGDetailsIncludesUpcomingRuns(t *testing.T) {
+	t.Parallel()
+
+	tokyo := time.FixedZone("JST", 9*60*60)
+	raw := daguapi.GetDAGDetails200JSONResponse{
+		Dag: &daguapi.DAGDetails{
+			Name:     "payroll",
+			Schedule: &[]daguapi.Schedule{{Expression: "CRON_TZ=Asia/Tokyo 0 9 25 * *"}},
+			UpcomingRuns: &[]daguapi.UpcomingRun{
+				{Time: time.Date(2027, 1, 25, 9, 0, 0, 0, tokyo), Timezone: "Asia/Tokyo"},
+				{Time: time.Date(2027, 2, 25, 9, 0, 0, 0, tokyo), Timezone: "Asia/Tokyo"},
+			},
+		},
+	}
+
+	data, err := normalizeDAGDetails(raw, "payroll")
+	require.NoError(t, err)
+	require.Equal(t, []string{"2027-01-25T09:00:00+09:00", "2027-02-25T09:00:00+09:00"}, data["upcomingRuns"])
+}
+
 func TestNormalizeDAGListIncludesSummaryFields(t *testing.T) {
 	t.Parallel()
 
 	description := "Nightly ETL"
 	nextRun := time.Date(2026, 8, 24, 2, 0, 0, 0, time.UTC)
+	restartPolicy := daguapi.RestartPolicyAlways
 	raw := daguapi.ListDAGs200JSONResponse{
 		Dags: []daguapi.DAGFile{
 			{
@@ -1417,17 +1903,18 @@ func TestNormalizeDAGListIncludesSummaryFields(t *testing.T) {
 				},
 			},
 			{FileName: "never-ran", Dag: daguapi.DAG{Name: "never-ran"}},
+			{FileName: "worker", Dag: daguapi.DAG{Name: "worker", RestartPolicy: &restartPolicy}},
 		},
-		Pagination: daguapi.Pagination{CurrentPage: 1, TotalPages: 1, TotalRecords: 2},
+		Pagination: daguapi.Pagination{CurrentPage: 1, TotalPages: 1, TotalRecords: 3},
 	}
 
 	data, err := normalizeDAGList(raw)
 	require.NoError(t, err)
-	require.Equal(t, daguapi.Pagination{CurrentPage: 1, TotalPages: 1, TotalRecords: 2}, data["pagination"])
+	require.Equal(t, daguapi.Pagination{CurrentPage: 1, TotalPages: 1, TotalRecords: 3}, data["pagination"])
 
 	items, ok := data["items"].([]map[string]any)
 	require.True(t, ok)
-	require.Len(t, items, 2)
+	require.Len(t, items, 3)
 
 	require.Equal(t, "etl", items[0]["name"])
 	require.Equal(t, description, items[0]["description"])
@@ -1442,9 +1929,14 @@ func TestNormalizeDAGListIncludesSummaryFields(t *testing.T) {
 	require.Equal(t, "never-ran", items[1]["name"])
 	require.NotContains(t, items[1], "latestRun")
 	require.NotContains(t, items[1], "description")
+	require.NotContains(t, items[1], "restartPolicy")
+
+	require.Equal(t, "always", items[2]["restartPolicy"])
 }
 
 func TestRunLogsURIWithQueryPreservesQuery(t *testing.T) {
+	t.Parallel()
+
 	require.Equal(t,
 		"dagu://runs/demo%20dag/run%2F1/logs?node=step%201&tail=true",
 		runLogsURIWithQuery("demo dag", "run/1", "node=step%201&tail=true"),
@@ -1524,6 +2016,8 @@ func TestWatchStateObserveStopsOnEveryTerminalStatus(t *testing.T) {
 }
 
 func TestRunWatcherStopsAfterPersistentErrors(t *testing.T) {
+	t.Parallel()
+
 	const uri = "dagu://runs/missing/run-1"
 	svc := &Service{
 		watchers:          map[string]*resourceWatcher{uri: {id: 1}},
@@ -1556,6 +2050,12 @@ func TestRunWatcherStopsAfterPersistentErrors(t *testing.T) {
 
 func connectTestClient(t *testing.T, ctx context.Context, server *mcpsdk.Server) *mcpsdk.ClientSession {
 	t.Helper()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
+	return connectClient(t, ctx, server, client)
+}
+
+func connectClient(t *testing.T, ctx context.Context, server *mcpsdk.Server, client *mcpsdk.Client) *mcpsdk.ClientSession {
+	t.Helper()
 
 	ctx, cancel := context.WithTimeout(ctx, testConnectTimeout)
 	t.Cleanup(cancel)
@@ -1565,7 +2065,6 @@ func connectTestClient(t *testing.T, ctx context.Context, server *mcpsdk.Server)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = serverSession.Close() })
 
-	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "dagu-mcp-test", Version: "v0.0.0"}, nil)
 	clientSession, err := client.Connect(ctx, clientTransport, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = clientSession.Close() })
@@ -1614,7 +2113,7 @@ func TestForeachResourceURIs(t *testing.T) {
 		{uri: addr.subRunAddress("child").foreachItemsURI("each"), target: readTargetForeachItems, subRunID: "child", linkName: "sub_dag_run_foreach_items", queryAllow: true},
 		{uri: addr.subRunAddress("child").foreachStepLogURI("each", "0", "body"), target: readTargetStepLog, subRunID: "child", item: "0", bodyStep: "body", linkName: "sub_dag_run_foreach_step_log", queryAllow: true},
 	} {
-		input, readErr := parseReadResourceURI(tc.uri)
+		input, readErr := parseReadResourceURI(tc.uri, false)
 		require.Nil(t, readErr, tc.uri)
 		require.Equal(t, tc.target, input.Target, tc.uri)
 		require.Equal(t, "demo dag", input.Name)
@@ -1629,19 +2128,19 @@ func TestForeachResourceURIs(t *testing.T) {
 		require.Len(t, links, 1)
 		require.Equal(t, tc.linkName, links[0].name)
 
-		_, readErr = parseReadResourceURI(tc.uri + "?page=2")
+		_, readErr = parseReadResourceURI(tc.uri+"?page=2", false)
 		require.Equal(t, tc.queryAllow && tc.target == readTargetForeachItems, readErr == nil, tc.uri)
 	}
 
 	// Target mode builds the same URIs and insists on item and bodyStepName together.
-	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`))
+	input, readErr := parseReadToolInput(json.RawMessage(`{"target":"foreach_items","name":"demo dag","dagRunId":"run/1","stepName":"each","query":"status=failed&perPage=10"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachItemsURI("each")+"?status=failed&perPage=10", input.URI)
 	query := foreachItemsQuery(input.Query)
 	require.Equal(t, "failed", query.Status)
 	require.Equal(t, 10, query.PerPage)
 
-	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`))
+	input, readErr = parseReadToolInput(json.RawMessage(`{"target":"step_log","name":"demo dag","dagRunId":"run/1","stepName":"each","item":"0","bodyStepName":"body step"}`), false)
 	require.Nil(t, readErr)
 	require.Equal(t, addr.foreachStepLogURI("each", "0", "body step"), input.URI)
 
@@ -1654,8 +2153,91 @@ func TestForeachResourceURIs(t *testing.T) {
 		`{"target":"foreach_items","name":"demo","dagRunId":"run-1","stepName":"each","query":"perPage=501"}`,
 		`{"target":"run","name":"demo","dagRunId":"run-1","item":"0"}`,
 	} {
-		_, readErr := parseReadToolInput(json.RawMessage(raw))
+		_, readErr := parseReadToolInput(json.RawMessage(raw), false)
 		require.NotNil(t, readErr, raw)
 		require.Equal(t, readErrorInvalidToolInput, readErr.Code, raw)
 	}
+}
+
+func runOutputs(attemptID string, values map[string]string) *ir.DAGRunOutputs {
+	return &ir.DAGRunOutputs{Metadata: ir.OutputsMetadata{AttemptID: attemptID}, Outputs: values}
+}
+
+func TestBoundedRunOutputs(t *testing.T) {
+	t.Parallel()
+
+	require.Nil(t, boundedRunOutputs(nil, "a1", nil))
+	require.Nil(t, boundedRunOutputs(runOutputs("a1", map[string]string{}), "a1", nil))
+
+	require.Equal(t, map[string]any{"outputs": map[string]string{"count": "3", "greeting": "hello"}},
+		boundedRunOutputs(runOutputs("a1", map[string]string{"greeting": "hello", "count": "3"}), "a1", nil))
+
+	require.Equal(t, map[string]any{"outputsError": "outputs could not be read"},
+		boundedRunOutputs(nil, "a1", errors.New("error reading outputs: open /data/outputs.json: permission denied")))
+
+	// Outputs of another attempt are not the returned attempt's outputs.
+	fields := boundedRunOutputs(runOutputs("a2", map[string]string{"greeting": "hello"}), "a1", nil)
+	require.NotContains(t, fields, "outputs")
+	require.Contains(t, fields["outputsError"], "attempt a2")
+}
+
+// A value over a limit is left out whole and counted; the values kept are
+// never cut.
+func TestBoundedRunOutputsLimits(t *testing.T) {
+	t.Parallel()
+
+	big := strings.Repeat("x", runOutputValueMaxBytes+1)
+	fields := boundedRunOutputs(runOutputs("", map[string]string{"big": big, "small": "ok"}), "a1", nil)
+	require.Equal(t, map[string]any{"outputs": map[string]string{"small": "ok"}, "outputsOmitted": 1}, fields)
+
+	many := make(map[string]string)
+	for i := range runOutputsMaxCount + 5 {
+		many[fmt.Sprintf("k%03d", i)] = "v"
+	}
+	fields = boundedRunOutputs(runOutputs("a1", many), "a1", nil)
+	require.Len(t, fields["outputs"], runOutputsMaxCount)
+	require.Equal(t, 5, fields["outputsOmitted"])
+
+	value := strings.Repeat("y", runOutputValueMaxBytes)
+	large := make(map[string]string)
+	for i := range 10 {
+		large[fmt.Sprintf("k%d", i)] = value
+	}
+	fields = boundedRunOutputs(runOutputs("a1", large), "a1", nil)
+	kept := fields["outputs"].(map[string]string)
+	total := 0
+	for key, v := range kept {
+		require.Equal(t, value, v)
+		total += len(key) + len(v)
+	}
+	require.LessOrEqual(t, total, runOutputsMaxBytes)
+	require.Equal(t, 10-len(kept), fields["outputsOmitted"])
+
+	// When no value fits, there is no outputs field, only the count.
+	fields = boundedRunOutputs(runOutputs("a1", map[string]string{"big": big}), "a1", nil)
+	require.Equal(t, map[string]any{"outputsOmitted": 1}, fields)
+}
+
+// A run resource keeps the REST body and adds the output fields next to
+// dagRunDetails. Without outputs, or for an unexpected response, the body is
+// returned as it is.
+func TestWithRunOutputs(t *testing.T) {
+	t.Parallel()
+
+	attemptID := "a1"
+	details := daguapi.GetDAGRunDetails200JSONResponse{DagRunDetails: daguapi.DAGRunDetails{AttemptId: &attemptID}}
+
+	require.Equal(t, details, withRunOutputs(frontendapi.DAGRunDetailsWithOutputs{Details: details}))
+	require.Equal(t, "other", withRunOutputs(frontendapi.DAGRunDetailsWithOutputs{
+		Details: "other",
+		Outputs: runOutputs("a1", map[string]string{"greeting": "hello"}),
+	}))
+
+	require.Equal(t, map[string]any{
+		"dagRunDetails": details.DagRunDetails,
+		"outputs":       map[string]string{"greeting": "hello"},
+	}, withRunOutputs(frontendapi.DAGRunDetailsWithOutputs{
+		Details: details,
+		Outputs: runOutputs("a1", map[string]string{"greeting": "hello"}),
+	}))
 }

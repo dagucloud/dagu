@@ -22,7 +22,6 @@ const (
 	// Endpoint format: /models/{model}:generateContent
 	generateContentPath = "/models/%s:generateContent"
 	streamContentPath   = "/models/%s:streamGenerateContent"
-	streamPrefix        = "data: "
 )
 
 func init() {
@@ -121,11 +120,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	// Calculate usage
 	var usage llm.Usage
 	if resp.UsageMetadata != nil {
-		usage = llm.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
+		usage = resp.UsageMetadata.llm()
 	}
 
 	result := &llm.ChatResponse{
@@ -517,25 +512,28 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		// Gemini streaming uses SSE format with "data: " prefix
-		if !strings.HasPrefix(line, streamPrefix) {
+		// Gemini streaming uses SSE format
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var chunk generateContentResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
 
+		// A failure after the status was sent arrives as an error chunk
+		// that ends the stream.
+		if err := llm.StreamError(providerName, chunk.Error); err != nil {
+			events <- llm.StreamEvent{Error: err, Done: true}
+			return
+		}
+
 		// Capture usage if present
 		if chunk.UsageMetadata != nil {
-			usage = &llm.Usage{
-				PromptTokens:     chunk.UsageMetadata.PromptTokenCount,
-				CompletionTokens: chunk.UsageMetadata.CandidatesTokenCount,
-				TotalTokens:      chunk.UsageMetadata.TotalTokenCount,
-			}
+			chunkUsage := chunk.UsageMetadata.llm()
+			usage = &chunkUsage
 		}
 
 		// Extract text content
@@ -549,7 +547,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage}
+				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
 				return
 			}
 		}
@@ -665,6 +663,7 @@ type responsePart struct {
 }
 
 type generateContentResponse struct {
+	Error      json.RawMessage `json:"error,omitempty"`
 	Candidates []struct {
 		Content struct {
 			Parts []responsePart `json:"parts"`
@@ -677,9 +676,5 @@ type generateContentResponse struct {
 			Probability string `json:"probability"`
 		} `json:"safetyRatings"`
 	} `json:"candidates"`
-	UsageMetadata *struct {
-		PromptTokenCount     int `json:"promptTokenCount"`
-		CandidatesTokenCount int `json:"candidatesTokenCount"`
-		TotalTokenCount      int `json:"totalTokenCount"`
-	} `json:"usageMetadata"`
+	UsageMetadata *usageMetadata `json:"usageMetadata"`
 }

@@ -16,7 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/a2apub"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -44,6 +46,10 @@ const (
 	wikiDir       = "wiki"
 	legacyDocsDir = "docs"
 	baseConfigID  = "base"
+	// calendarsDir is the repository folder of business calendar files.
+	calendarsDir = "calendars"
+	// a2aDir is the repository folder of A2A publishing files.
+	a2aDir = "a2a"
 
 	// wikiPageAssetsDirName is the reserved subtree holding page attachments.
 	wikiPageAssetsDirName = ".attachments"
@@ -60,6 +66,12 @@ const (
 	// file extension so names inside one attachment
 	// directory differ only by extension.
 	SyncItemKindWikiPageAsset SyncItemKind = "doc-asset"
+	// SyncItemKindCalendar is a business calendar file. Its ID is the
+	// calendar name in the calendars folder.
+	SyncItemKindCalendar SyncItemKind = "calendar"
+	// SyncItemKindA2APublishing is an A2A publishing file. Its ID is the
+	// agent ID in the a2a folder.
+	SyncItemKindA2APublishing SyncItemKind = "a2a-publishing"
 )
 
 // SyncItemKindForID derives the item type from its normalized ID.
@@ -71,7 +83,27 @@ func SyncItemKindForID(id string) SyncItemKind {
 	if hasWikiPrefix(id, "") {
 		return SyncItemKindWikiPage
 	}
+	if isCalendarItemID(id) {
+		return SyncItemKindCalendar
+	}
+	if isA2AItemID(id) {
+		return SyncItemKindA2APublishing
+	}
 	return SyncItemKindDAG
+}
+
+// isCalendarItemID reports whether an item ID names a calendar file: a
+// valid calendar name directly in the calendars folder.
+func isCalendarItemID(id string) bool {
+	name, ok := strings.CutPrefix(normalizeDAGIDSeparators(id), calendarsDir+"/")
+	return ok && ir.ValidateCalendarName(name) == nil
+}
+
+// isA2AItemID reports whether an item ID names a publishing file: a valid
+// agent ID directly in the a2a folder.
+func isA2AItemID(id string) bool {
+	name, ok := strings.CutPrefix(normalizeDAGIDSeparators(id), a2aDir+"/")
+	return ok && a2apub.ValidateID(name) == nil
 }
 
 func hasWikiPrefix(id, suffix string) bool {
@@ -132,6 +164,9 @@ type State struct {
 
 	// Branch is the branch being synced.
 	Branch string `json:"branch"`
+
+	// Path is the path in the repository that the last pull synced.
+	Path string `json:"path,omitempty"`
 
 	// LastSyncAt is the timestamp of the last successful sync.
 	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
@@ -210,6 +245,10 @@ type SyncItemState struct {
 
 	// LastStatSize is the file size used for stat-before-hash optimization.
 	LastStatSize *int64 `json:"lastStatSize,omitempty"`
+
+	// HandedOff marks an item whose path another sync took over while its
+	// local file could not be removed yet.
+	HandedOff bool `json:"handedOff,omitempty"`
 }
 
 // StateManager manages the sync state persistence.
@@ -272,8 +311,13 @@ func normalizeTrackedItems(state *State) {
 		}
 		switch itemState.Kind {
 		case "":
+			// A record without a kind predates calendar and publishing items,
+			// so a calendars/ or a2a/ ID in it names a DAG.
 			itemState.Kind = SyncItemKindForID(itemID)
-		case SyncItemKindDAG, SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindFile:
+			if itemState.Kind == SyncItemKindCalendar || itemState.Kind == SyncItemKindA2APublishing {
+				itemState.Kind = SyncItemKindDAG
+			}
+		case SyncItemKindDAG, SyncItemKindWikiPage, SyncItemKindWikiPageAsset, SyncItemKindFile, SyncItemKindCalendar, SyncItemKindA2APublishing:
 		default:
 			delete(state.Items, itemID)
 		}

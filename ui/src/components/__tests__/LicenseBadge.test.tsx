@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { SWRConfig } from 'swr';
 import {
+  LicenseAuditLevel,
   LicenseMonitoringLevel,
   LicenseStatusResponseConnectedVia,
 } from '@/api/v1/schema';
@@ -64,6 +65,7 @@ const minutesAgo = (minutes: number) =>
   new Date(now.getTime() - minutes * 60_000).toISOString();
 const reporting = (lastReportAt?: string): LicenseMonitoring => ({
   level: LicenseMonitoringLevel.runs,
+  auditLevel: LicenseAuditLevel.off,
   configured: false,
   chosen: true,
   noticeDismissed: false,
@@ -159,7 +161,7 @@ describe('license presentation', () => {
   it('provides keyboard-accessible details and a direct management link', async () => {
     renderLicense({ expiry: '2027-01-01T00:00:00Z' });
     const link = screen.getByRole('link', { name: 'Plan & features' });
-    expect(link).toHaveAttribute('href', '/license');
+    expect(link).toHaveAttribute('href', '/settings');
     expect(link).toHaveTextContent(/^Team plan$/);
     await userEvent.tab();
     const tooltip = await screen.findByRole('tooltip');
@@ -184,26 +186,27 @@ describe('license presentation', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('tags trial and comparison links with the feature entry point', () => {
-    renderLicense({ community: true, valid: false });
-    const link = new URL(
-      screen
-        .getByRole('link', { name: 'Start free trial' })
-        .getAttribute('href')!
-    );
-    expect(link.origin + link.pathname).toBe('https://console.dagu.sh/signup');
-    expect(Object.fromEntries(link.searchParams)).toEqual({
-      source: 'dagu-ui',
-      medium: 'product',
-      content: 'audit',
-      deployment: 'self-hosted',
-      intent: 'license-trial',
-      plan: 'trial',
-    });
+  // A Community server starts its trial by connecting with it chosen; one on
+  // free monitoring starts it from its page in Dagu Console.
+  it('starts the trial where this server can start it', () => {
+    const view = renderLicense({ community: true, valid: false });
+    expect(
+      screen.getByRole('link', { name: 'Start free trial' })
+    ).toHaveAttribute('href', '/settings#monitoring');
     expect(screen.getByRole('link', { name: 'View plans' })).toHaveAttribute(
       'href',
-      expect.stringContaining('https://dagu.sh/pricing?')
+      expect.stringContaining('content=audit')
     );
+    view.unmount();
+
+    renderLicense({
+      plan: 'free',
+      features: [],
+      consoleUrl: 'https://console.dagu.sh/servers?server=srv-1',
+    });
+    expect(
+      screen.getByRole('link', { name: 'Start free trial' })
+    ).toHaveAttribute('href', 'https://console.dagu.sh/servers?server=srv-1');
   });
 
   it('offers renewal when a paid license expires', () => {

@@ -51,14 +51,20 @@ func (s stubWorkspaceStore) Delete(context.Context, string) error {
 const testBundleHash = "0123456789abcdef"
 
 func TestFormatAssetVersionUsesBundleHashForDevBuilds(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, "0.0.0-"+testBundleHash, formatAssetVersion("0.0.0", testBundleHash))
 }
 
 func TestFormatAssetVersionSupportsEmptyVersion(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, testBundleHash, formatAssetVersion("", testBundleHash))
 }
 
 func TestFormatAssetVersionFallsBackToVersionWithoutBundleHash(t *testing.T) {
+	t.Parallel()
+
 	assert.Equal(t, "1.2.3", formatAssetVersion("1.2.3", ""))
 }
 
@@ -78,6 +84,8 @@ func TestCurrentAssetVersionUsesReleaseVersionAndBundleHashWhenSet(t *testing.T)
 }
 
 func TestDefaultFunctionsExposeInitialWorkspacesJSON(t *testing.T) {
+	t.Parallel()
+
 	createdAt := time.Date(2026, time.March, 1, 10, 0, 0, 0, time.UTC)
 	updatedAt := time.Date(2026, time.March, 2, 10, 0, 0, 0, time.UTC)
 	funcs := defaultFunctions(&funcsConfig{
@@ -137,25 +145,81 @@ func TestDefaultFunctionsExposeLicensedTrustedProxyLogin(t *testing.T) {
 	assert.Equal(t, "false", enabled())
 }
 
-func TestBaseTemplateEscapesProxyButtonLabelForJavaScript(t *testing.T) {
-	t.Parallel()
+type stubUpdateChecker struct {
+	status UpdateStatus
+}
 
-	const label = `</script><script>alert("injected")</script>`
-	tmpl, err := template.New("base").Funcs(defaultFunctions(&funcsConfig{
-		ProxyEnabled:     true,
-		ProxyButtonLabel: label,
-	})).ParseFS(assetsFS, "templates/base.gohtml")
+func (s stubUpdateChecker) UpdateStatus() UpdateStatus {
+	return s.status
+}
+
+func renderBaseTemplate(t *testing.T, cfg *funcsConfig) string {
+	t.Helper()
+
+	tmpl, err := template.New("base").Funcs(defaultFunctions(cfg)).ParseFS(assetsFS, "templates/base.gohtml")
 	require.NoError(t, err)
 	tmpl, err = tmpl.Parse(`{{define "content"}}{{end}}`)
 	require.NoError(t, err)
 
 	var output bytes.Buffer
 	require.NoError(t, tmpl.ExecuteTemplate(&output, "base", nil))
-	assert.NotContains(t, output.String(), label)
-	assert.NotContains(t, output.String(), `</script><script>alert`)
+	return output.String()
+}
+
+func TestBaseTemplateEscapesProxyButtonLabelForJavaScript(t *testing.T) {
+	t.Parallel()
+
+	const label = `</script><script>alert("injected")</script>`
+	output := renderBaseTemplate(t, &funcsConfig{
+		ProxyEnabled:     true,
+		ProxyButtonLabel: label,
+	})
+	assert.NotContains(t, output, label)
+	assert.NotContains(t, output, `</script><script>alert`)
+}
+
+func TestBaseTemplateRendersUpdateStatus(t *testing.T) {
+	t.Parallel()
+
+	output := renderBaseTemplate(t, &funcsConfig{
+		UpdateChecker: stubUpdateChecker{status: UpdateStatus{
+			UpdateAvailable:    true,
+			LatestVersion:      "v2.1.0",
+			UpgradeCommand:     "brew upgrade dagu",
+			InstallMethod:      "homebrew",
+			RestartRequired:    true,
+			RestartCommand:     `</script><script>alert("injected")</script>`,
+			RestartStopsRuns:   true,
+			RestartCanKeepRuns: true,
+		}},
+	})
+
+	assert.Contains(t, output, `updateAvailable: "true" === "true"`)
+	assert.Contains(t, output, `latestVersion: "v2.1.0"`)
+	assert.Contains(t, output, `upgradeCommand: "brew upgrade dagu"`)
+	assert.Contains(t, output, `installMethod: "homebrew"`)
+	assert.Contains(t, output, `restartRequired: "true" === "true"`)
+	assert.Contains(t, output, `restartStopsRuns: "true" === "true"`)
+	assert.Contains(t, output, `restartCanKeepRuns: "true" === "true"`)
+	assert.NotContains(t, output, `</script><script>alert`)
+}
+
+func TestBaseTemplateRendersUpdateStatusWithoutChecker(t *testing.T) {
+	t.Parallel()
+
+	output := renderBaseTemplate(t, &funcsConfig{})
+
+	assert.Contains(t, output, `updateAvailable: "false" === "true"`)
+	assert.Contains(t, output, `upgradeCommand: ""`)
+	assert.Contains(t, output, `restartRequired: "false" === "true"`)
+	assert.Contains(t, output, `restartCommand: ""`)
+	assert.Contains(t, output, `restartStopsRuns: "false" === "true"`)
+	assert.Contains(t, output, `restartCanKeepRuns: "false" === "true"`)
 }
 
 func TestDefaultFunctionsExposeLicenseGraceEndsAt(t *testing.T) {
+	t.Parallel()
+
 	expiry := time.Date(2026, time.March, 15, 12, 0, 0, 0, time.UTC)
 
 	t.Run("uses claims grace days when present", func(t *testing.T) {
@@ -191,6 +255,34 @@ func TestDefaultFunctionsExposeLicenseGraceEndsAt(t *testing.T) {
 	})
 }
 
+// A license date built from a JWT claim is in the server's local zone, so the
+// rendered value must name the same instant whatever that zone is.
+func TestDefaultFunctionsKeepLicenseDateInstants(t *testing.T) {
+	t.Parallel()
+
+	expiry := time.Date(2026, time.March, 15, 20, 0, 0, 0, time.UTC)
+	graceDays := 30
+	var checker license.State
+	checker.Update(&license.LicenseClaims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(expiry.In(time.FixedZone("UTC+9", 9*60*60))),
+		},
+		GraceDays: &graceDays,
+	}, "tok")
+	funcs := defaultFunctions(&funcsConfig{LicenseChecker: &checker})
+
+	for name, want := range map[string]time.Time{
+		"licenseExpiry":      expiry,
+		"licenseGraceEndsAt": expiry.AddDate(0, 0, graceDays),
+	} {
+		fn, ok := funcs[name].(func() string)
+		require.True(t, ok)
+		got, err := time.Parse(time.RFC3339, fn())
+		require.NoError(t, err)
+		assert.True(t, want.Equal(got), "%s: want %s, got %s", name, want, got)
+	}
+}
+
 func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	t.Setenv("DAGU_LICENSE", "invalid-license-token")
 	t.Setenv("DAGU_LICENSE_KEY", "")
@@ -205,4 +297,15 @@ func TestDefaultFunctionsExposeConfiguredLicenseFailure(t *testing.T) {
 	licenseError, ok := funcs["licenseError"].(func() string)
 	require.True(t, ok)
 	assert.Contains(t, licenseError(), "License token verification failed")
+}
+
+// The page tells the UI whether projects are on, so it chooses between the
+// project and workspace selectors before its first request.
+func TestBaseTemplateRendersProjectsSwitch(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{ProjectsEnabled: true}),
+		`projectsEnabled: "true" === "true"`)
+	assert.Contains(t, renderBaseTemplate(t, &funcsConfig{}),
+		`projectsEnabled: "false" === "true"`)
 }

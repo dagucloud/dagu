@@ -1,0 +1,8 @@
+working_dir: .
+steps:
+  - id: whoami
+    action: mcp.call
+    with:
+      connection: tracker
+      tool: whoami
+    stdout: whoami.out

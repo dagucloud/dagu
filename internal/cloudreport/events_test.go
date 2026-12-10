@@ -35,8 +35,8 @@ import (
 // testRecordedAt is when the first event of a test is recorded.
 var testRecordedAt = time.Date(2026, 10, 10, 9, 0, 0, 0, time.UTC)
 
-// Reports carry the top-level runs that finished and the runs in progress,
-// without updates, the runs of sub-DAGs, errors, or logs.
+// Reports carry the top-level runs that finished, with their steps, and the
+// runs in progress, without updates, the runs of sub-DAGs, errors, or logs.
 func TestReportRuns(t *testing.T) {
 	t.Parallel()
 
@@ -59,9 +59,11 @@ func TestReportRuns(t *testing.T) {
 	failed.Log = "/var/log/dagu/etl.log"
 	failed.Params = "token=secret"
 	failed.Nodes = []*ir.Node{
-		{Step: ir.Step{Name: "extract"}, Status: ir.NodeSucceeded},
-		{Step: ir.Step{Name: "load"}, Status: ir.NodeFailed, Error: "db.internal: connection refused"},
-		{Step: ir.Step{Name: "notify"}, Status: ir.NodeFailed},
+		{Step: ir.Step{Name: "extract"}, Status: ir.NodeSucceeded, StartedAt: "2026-10-10T09:00:00Z", FinishedAt: "2026-10-10T09:01:00Z"},
+		{Step: ir.Step{Name: "load", Depends: []string{"extract", "extract"}}, Status: ir.NodeFailed, Error: "db.internal: connection refused",
+			StartedAt: "2026-10-10T09:01:00Z", FinishedAt: "2026-10-10T09:04:00Z", RetryCount: 2},
+		{Step: ir.Step{Name: "notify", InferredDepends: []ir.InferredDependency{{Step: "load", Field: "rows"}}},
+			Status: ir.NodeFailed, StartedAt: "-", FinishedAt: "-"},
 	}
 	failed.OnFailure = &ir.Node{Step: ir.Step{Name: "on_failure"}, Status: ir.NodeFailed}
 	dir.emit(eventstore.TypeDAGRunFailed, failed)
@@ -92,7 +94,14 @@ func TestReportRuns(t *testing.T) {
 		{
 			"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "failed",
 			"trigger_type": "webhook", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
-			"finished_at": "2026-10-10T09:05:00Z", "failed_steps": ["load", "notify", "on_failure"]
+			"finished_at": "2026-10-10T09:05:00Z", "failed_steps": ["load", "notify", "on_failure"],
+			"steps": [
+				{"name": "extract", "status": "succeeded", "start": 0, "took": 60},
+				{"name": "load", "status": "failed", "start": 60, "took": 180, "retries": 2, "depends": [0]},
+				{"name": "notify", "status": "failed", "depends": [1]}
+			],
+			"handlers": {"onFailure": {"status": "failed"}},
+			"steps_total": 3
 		}
 	]`, string(finished.Finished))
 	assert.NotEmpty(t, finished.Cursor)
@@ -118,6 +127,47 @@ func TestReportRuns(t *testing.T) {
 	next := nextReport(t, clock, console)
 	assert.Equal(t, finishedReport{}, decodeFinished(t, next))
 	assert.JSONEq(t, wantActive, decodeActive(t, next).json(t))
+}
+
+// At the errors level, a failed run also carries why it failed: the errors
+// of its failed steps without terminal escapes, each cut to its end, where
+// the error says what went wrong; or the run's own error when no step says.
+// A run that partly succeeded carries none.
+func TestReportRunsWithErrors(t *testing.T) {
+	t.Parallel()
+
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	_, clock := newEventReporterAt(t, console.credentials, dir, testClockStart, config.ReportErrors)
+
+	failed := etlRun(ir.Failed)
+	failed.Error = "the run failed"
+	failed.Nodes = []*ir.Node{
+		{Step: ir.Step{Name: "load"}, Status: ir.NodeFailed, Error: "exit status 1\nrecent stderr (tail):\n\x1b[31mconnection refused\x1b[0m"},
+		{Step: ir.Step{Name: "copy"}, Status: ir.NodeFailed, Error: strings.Repeat("é", 2000) + "\nError: disk full"},
+		{Step: ir.Step{Name: "notify"}, Status: ir.NodeFailed},
+	}
+	dir.emit(eventstore.TypeDAGRunFailed, failed)
+	timedOut := etlRun(ir.Failed)
+	timedOut.DAGRunID, timedOut.AttemptID, timedOut.Error = "run-2", "attempt-2", "the run timed out"
+	dir.emit(eventstore.TypeDAGRunFailed, timedOut)
+	partly := etlRun(ir.PartiallySucceeded)
+	partly.DAGRunID, partly.AttemptID = "run-3", "attempt-3"
+	partly.Nodes = []*ir.Node{{Step: ir.Step{Name: "optional"}, Status: ir.NodeFailed, Error: "skipped data"}}
+	dir.emit(eventstore.TypeDAGRunPartiallySucceeded, partly)
+
+	report, _ := clock.nextReport(console)
+	var runs []finishedRun
+	require.NoError(t, json.Unmarshal(decodeFinished(t, report).Finished, &runs))
+	require.Len(t, runs, 3)
+	assert.Empty(t, runs[2].Errors, "a run that partly succeeded did not fail")
+	require.Len(t, runs[0].Errors, 2, "a step without an error says nothing, and the run's own error waits")
+	assert.Equal(t, stepError{Step: "load", Message: "exit status 1\nrecent stderr (tail):\nconnection refused"}, runs[0].Errors[0])
+	assert.Equal(t, "copy", runs[0].Errors[1].Step)
+	assert.LessOrEqual(t, len(runs[0].Errors[1].Message), maxErrorBytes)
+	assert.True(t, strings.HasPrefix(runs[0].Errors[1].Message, "…é"), "a message is cut between characters")
+	assert.True(t, strings.HasSuffix(runs[0].Errors[1].Message, "Error: disk full"))
+	assert.Equal(t, []stepError{{Message: "the run timed out"}}, runs[1].Errors)
 }
 
 // A read that finds only events that reports leave out still moves the
@@ -440,8 +490,12 @@ func TestReportRunsBacklog(t *testing.T) {
 
 	dir := newEventDir(t)
 	console := newFakeConsole(t)
-	clock := startEventReporter(t, console, dir, testClockStart)
-	ids := dir.emitSucceeded(2*maxFinishedRuns + 1)
+	// Reports of a few runs show the cap without a backlog of thousands.
+	const perReport = 5
+	feed := newEventFeed(dir.events(), nil)
+	feed.maxRuns = perReport
+	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
+	ids := dir.emitSucceeded(2*perReport + 1)
 	dir.collect()
 
 	var batches [][]string
@@ -452,7 +506,7 @@ func TestReportRunsBacklog(t *testing.T) {
 		waits = append(waits, passed)
 	}
 
-	assert.Equal(t, [][]string{ids[:maxFinishedRuns], ids[maxFinishedRuns : 2*maxFinishedRuns], ids[2*maxFinishedRuns:], nil}, batches)
+	assert.Equal(t, [][]string{ids[:perReport], ids[perReport : 2*perReport], ids[2*perReport:], nil}, batches)
 	assert.Equal(t, []time.Duration{maxStartDelay / 2, 5 * time.Second, 5 * time.Second, time.Minute}, waits)
 }
 
@@ -463,20 +517,23 @@ func TestReportRunsBacklogInProgress(t *testing.T) {
 
 	dir := newEventDir(t)
 	console := newFakeConsole(t)
-	clock := startEventReporter(t, console, dir, testClockStart)
+	const perReport = 5
+	feed := newEventFeed(dir.events(), nil)
+	feed.maxRuns = perReport
+	_, clock := startFeedReporter(t, console.credentials, feed, testClockStart, config.ReportRuns)
 	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "short", ir.Running))
 	dir.emit(eventstore.TypeDAGRunSucceeded, run("etl", "short", ir.Succeeded))
 	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "long", ir.Running))
-	ids := dir.emitSucceeded(maxFinishedRuns)
+	ids := dir.emitSucceeded(perReport)
 	dir.emit(eventstore.TypeDAGRunSucceeded, run("etl", "long", ir.Succeeded))
 	dir.collect()
 
 	first := nextReport(t, clock, console)
 	second := nextReport(t, clock, console)
 
-	assert.Equal(t, append([]string{"short"}, ids[:maxFinishedRuns-1]...), decodeFinished(t, first).ids(t))
+	assert.Equal(t, append([]string{"short"}, ids[:perReport-1]...), decodeFinished(t, first).ids(t))
 	assert.Equal(t, []string{"long"}, decodeActive(t, first).ids(t))
-	assert.Equal(t, []string{ids[maxFinishedRuns-1], "long"}, decodeFinished(t, second).ids(t))
+	assert.Equal(t, []string{ids[perReport-1], "long"}, decodeFinished(t, second).ids(t))
 	assert.Equal(t, []string{}, decodeActive(t, second).ids(t))
 }
 
@@ -487,17 +544,27 @@ func TestReportRunsSizeCap(t *testing.T) {
 
 	dir := newEventDir(t)
 	console := newFakeConsole(t)
-	clock := startEventReporter(t, console, dir, testClockStart)
+	// The errors level carries the most: each run's errors too.
+	_, clock := newEventReporterAt(t, console.credentials, dir, testClockStart, config.ReportErrors)
 	longName := strings.Repeat("あ", 300) // 900 bytes
-	var ids []string
-	for i := range 45 {
-		failed := run("etl", fmt.Sprintf("run-%d", i), ir.Failed)
+	longError := strings.Repeat("\u0001", 3000)
+	failedRun := func(id string) *ir.DAGRunStatus {
+		failed := run("etl", id, ir.Failed)
 		for j := range maxFailedSteps {
-			failed.Nodes = append(failed.Nodes, &ir.Node{
-				Step:   ir.Step{Name: fmt.Sprintf("%02d-%s", j, longName)},
-				Status: ir.NodeFailed,
-			})
+			node := &ir.Node{Step: ir.Step{Name: fmt.Sprintf("%02d-%s", j, longName)}, Status: ir.NodeFailed}
+			// One error more than a run carries, so the cap is reached.
+			if j <= maxRunErrors {
+				node.Error = longError
+			}
+			failed.Nodes = append(failed.Nodes, node)
 		}
+		return failed
+	}
+	// More runs than two reports carry, so a third follows.
+	runs := 2*maxFinishedBytes/encodedSize(newFinishedRun(failedRun("run-0"), testRecordedAt)) + 1
+	var ids []string
+	for i := range runs {
+		failed := failedRun(fmt.Sprintf("run-%d", i))
 		dir.emit(eventstore.TypeDAGRunFailed, failed)
 		ids = append(ids, failed.DAGRunID)
 	}
@@ -515,6 +582,7 @@ func TestReportRunsSizeCap(t *testing.T) {
 		require.Less(t, len(batch), len(ids), "a batch of large runs is capped by size")
 		for _, run := range batch {
 			require.Len(t, run.FailedSteps, maxFailedSteps)
+			require.Len(t, run.Errors, maxRunErrors)
 			for _, name := range run.FailedSteps {
 				require.LessOrEqual(t, len(name), maxStepNameBytes)
 				require.True(t, utf8.ValidString(name), "a step name is cut between characters")
@@ -523,6 +591,101 @@ func TestReportRunsSizeCap(t *testing.T) {
 		}
 	}
 	assert.ElementsMatch(t, ids, delivered, "each run is reported once")
+}
+
+// A run carries its first steps in run order, as many as fit 32 KiB encoded
+// even when JSON escapes every byte of their names, and counts them all, so
+// a run with many steps always fits a report.
+func TestReportRunsCapTheirSteps(t *testing.T) {
+	t.Parallel()
+
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	clock := startEventReporter(t, console, dir, testClockStart)
+	many := run("etl", "run-1", ir.Succeeded)
+	escaped := run("etl", "run-2", ir.Succeeded)
+	for i := range 250 {
+		many.Nodes = append(many.Nodes, &ir.Node{Step: ir.Step{Name: fmt.Sprint("step-", i)}, Status: ir.NodeSucceeded})
+		name := fmt.Sprintf("%03d%s", i, strings.Repeat("\u0001", maxStepNameBytes))
+		escaped.Nodes = append(escaped.Nodes, &ir.Node{Step: ir.Step{Name: name}, Status: ir.NodeSucceeded})
+	}
+	dir.emit(eventstore.TypeDAGRunSucceeded, many)
+	dir.emit(eventstore.TypeDAGRunSucceeded, escaped)
+
+	report, _ := clock.nextReport(console)
+	var batch []struct {
+		Steps      json.RawMessage `json:"steps"`
+		StepsTotal int             `json:"steps_total"`
+	}
+	require.NoError(t, json.Unmarshal(decodeFinished(t, report).Finished, &batch))
+	require.Len(t, batch, 2)
+	var steps []reportedStep
+	require.NoError(t, json.Unmarshal(batch[0].Steps, &steps))
+	assert.Len(t, steps, maxRunSteps)
+	assert.Equal(t, "step-199", steps[maxRunSteps-1].Name, "the first steps in run order are kept")
+	assert.Equal(t, 250, batch[0].StepsTotal)
+	assert.LessOrEqual(t, len(batch[1].Steps), maxStepsBytes)
+	require.NoError(t, json.Unmarshal(batch[1].Steps, &steps))
+	assert.NotEmpty(t, steps)
+	assert.Less(t, len(steps), maxRunSteps)
+	assert.Equal(t, 250, batch[1].StepsTotal)
+}
+
+// A run in progress carries the steps its latest status holds. The steps
+// read for it serve the reports of the next minute, however soon they go
+// out, and a run whose latest attempt is another carries none.
+func TestReportRunsInProgressCarryTheirSteps(t *testing.T) {
+	t.Parallel()
+
+	dir := newEventDir(t)
+	console := newFakeConsole(t)
+	running := etlRun(ir.Running)
+	running.Nodes = []*ir.Node{
+		{Step: ir.Step{Name: "extract"}, Status: ir.NodeSucceeded, StartedAt: "2026-10-10T09:00:00Z", FinishedAt: "2026-10-10T09:01:00Z"},
+		{Step: ir.Step{Name: "load", Depends: []string{"extract"}}, Status: ir.NodeRunning, StartedAt: "2026-10-10T09:01:00Z", RetryCount: 1},
+	}
+	retried := run("report", "run-3", ir.Running)
+	retried.StartedAt = "2026-10-10T09:10:00Z"
+	latest := *retried
+	latest.AttemptID = "attempt-2"
+	runs := &fakeRuns{statuses: map[string]*ir.DAGRunStatus{"run-1": running, "run-3": &latest}}
+	events := dir.events()
+	events.Runs = runs
+	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
+	r.events = newEventFeed(events, nil)
+	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
+	clock.wait()
+
+	dir.emit(eventstore.TypeDAGRunRunning, etlRun(ir.Running))
+	dir.emit(eventstore.TypeDAGRunRunning, retried)
+	want := `{
+		"active": [
+			{
+				"workflow": "report", "dag_run_id": "run-3", "attempt_id": "attempt-1", "status": "running",
+				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:10:00Z"
+			},
+			{
+				"workflow": "etl", "dag_run_id": "run-1", "attempt_id": "attempt-1", "status": "running",
+				"trigger_type": "", "queued_at": "2026-10-10T08:59:00Z", "started_at": "2026-10-10T09:00:00Z",
+				"steps": [
+					{"name": "extract", "status": "succeeded", "start": 0, "took": 60},
+					{"name": "load", "status": "running", "start": 60, "retries": 1, "depends": [0]}
+				],
+				"steps_total": 2
+			}
+		],
+		"active_total": 2
+	}`
+	report, _ := clock.nextReport(console)
+	assert.JSONEq(t, want, decodeActive(t, report).json(t))
+	opened := runs.openedRuns()
+
+	// A failure sends the next report within seconds.
+	dir.emit(eventstore.TypeDAGRunFailed, run("other", "run-4", ir.Failed))
+	report, waited := clock.nextReport(console)
+	require.Less(t, waited, time.Minute)
+	assert.JSONEq(t, want, decodeActive(t, report).json(t))
+	assert.Equal(t, opened, runs.openedRuns(), "the steps read a moment ago are not read again")
 }
 
 // A run with a name or ID longer than Dagu Console keeps is left out like
@@ -578,6 +741,45 @@ func TestReportRunsLease(t *testing.T) {
 	assert.Equal(t, []string{"run-1"}, decodeFinished(t, takeover).ids(t))
 }
 
+// The process that takes the lease while a run key is set warns once that
+// the key goes unused there; a process on standby and one without a key say
+// nothing of it.
+func TestReportRunsWarnOfARunKey(t *testing.T) {
+	t.Parallel()
+
+	start := func(dir *eventDir, runKey bool) (*fakeClock, *fakeConsole, *bytes.Buffer) {
+		t.Helper()
+		console := newFakeConsole(t)
+		logs := &bytes.Buffer{}
+		ctx := logger.WithLogger(t.Context(), logger.NewLogger(
+			logger.WithFormat("text"),
+			logger.WithWriter(logs),
+			logger.WithQuiet(),
+		))
+		events := dir.events()
+		events.RunKeySet = runKey
+		r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
+		r.events = newEventFeed(events, nil)
+		clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
+		clock.wait()
+		return clock, console, logs
+	}
+
+	dir := newEventDir(t)
+	holderClock, holderConsole, holderLogs := start(dir, true)
+	standbyClock, standbyConsole, standbyLogs := start(dir, true)
+	for range 2 {
+		holderClock.nextReport(holderConsole)
+		standbyClock.nextReport(standbyConsole)
+	}
+	assert.Equal(t, 1, strings.Count(holderLogs.String(), warnRunKeyOnServer))
+	assert.NotContains(t, standbyLogs.String(), warnRunKeyOnServer)
+
+	clock, console, logs := start(newEventDir(t), false)
+	nextReport(t, clock, console)
+	assert.NotContains(t, logs.String(), warnRunKeyOnServer)
+}
+
 // An event store whose events cannot be read leaves runs out of reports, even
 // the runs in progress known from before, and the failure is logged once.
 func TestReportRunsUnreadable(t *testing.T) {
@@ -595,7 +797,7 @@ func TestReportRunsUnreadable(t *testing.T) {
 	events := dir.events()
 	events.Reader = failingReader{}
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(events)
+	r.events = newEventFeed(events, nil)
 	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -704,7 +906,7 @@ func TestReportActiveRebuildInBackground(t *testing.T) {
 	release := dir.statuses.hold()
 	console := newFakeConsole(t)
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	rebuilt := make(chan struct{}, 1)
 	clock := startReporterSpawning(t.Context(), t, r, noJitter, testClockStart, func(fn func()) {
 		go func() {
@@ -745,7 +947,7 @@ func TestReportActiveRebuildRetries(t *testing.T) {
 		logger.WithQuiet(),
 	))
 	r := newReporter(console.credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(ctx, t, r, noJitter, testClockStart)
 	clock.wait()
 
@@ -769,7 +971,7 @@ func TestReportRunsPaused(t *testing.T) {
 	console := newFakeConsole(t, consoleResponse{status: http.StatusOK, body: `{"runs_paused_until": "2026-10-11T00:00:00Z"}`})
 	m := fixedLevel(config.ReportRuns)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 	clock.wait()
 	nextReport(t, clock, console)
@@ -917,8 +1119,33 @@ func newEventReporter(
 	start time.Time,
 ) (*Reporter, *fakeClock) {
 	t.Helper()
-	r := newReporter(credentials, nil, fixedLevel(config.ReportRuns))
-	r.events = newEventFeed(dir.events())
+	return newEventReporterAt(t, credentials, dir, start, config.ReportRuns)
+}
+
+// newEventReporterAt is newEventReporter reporting at level.
+func newEventReporterAt(
+	t *testing.T,
+	credentials func() (license.CloudCredentials, bool),
+	dir *eventDir,
+	start time.Time,
+	level config.ReportLevel,
+) (*Reporter, *fakeClock) {
+	t.Helper()
+	return startFeedReporter(t, credentials, newEventFeed(dir.events(), nil), start, level)
+}
+
+// startFeedReporter starts a reporter of feed at level, and returns it and its
+// clock once it waits.
+func startFeedReporter(
+	t *testing.T,
+	credentials func() (license.CloudCredentials, bool),
+	feed *eventFeed,
+	start time.Time,
+	level config.ReportLevel,
+) (*Reporter, *fakeClock) {
+	t.Helper()
+	r := newReporter(credentials, nil, fixedLevel(level))
+	r.events = feed
 	clock := startReporterAt(t.Context(), t, r, noJitter, start)
 	clock.wait()
 	return r, clock

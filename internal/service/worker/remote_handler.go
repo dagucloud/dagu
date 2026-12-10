@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +46,14 @@ import (
 )
 
 var _ TaskHandler = (*remoteTaskHandler)(nil)
+
+// errWorkerEnqueue fails a dag.enqueue step on a worker, which has no
+// control-plane queue to admit the child run into.
+var errWorkerEnqueue = errors.New("dag.enqueue is not supported on distributed workers")
+
+func refuseWorkerEnqueue(context.Context, string) (coordinator.EnqueueStores, error) {
+	return coordinator.EnqueueStores{}, errWorkerEnqueue
+}
 
 // RemoteTaskHandlerConfig contains configuration for the remote task handler
 type RemoteTaskHandlerConfig struct {
@@ -81,15 +90,15 @@ func NewRemoteTaskHandler(cfg RemoteTaskHandlerConfig) TaskHandler {
 	if cfg.Config == nil {
 		cfg.Config = &config.Config{}
 	}
+	stateClient, _ := cfg.CoordinatorClient.(coordinator.StateClient)
 	stateStore := cfg.StateStore
 	if stateStore == nil {
-		if stateClient, ok := cfg.CoordinatorClient.(coordinator.StateClient); ok {
-			stateStore = coordinator.NewStateStoreClient(stateClient)
-		}
+		stateStore = coordinator.NewStateStoreClient(stateClient, coordinator.WorkerAttempt{})
 	}
 	return &remoteTaskHandler{
 		workerID:          cfg.WorkerID,
 		coordinatorClient: cfg.CoordinatorClient,
+		stateClient:       stateClient,
 		dagRepository:     cfg.DAGRepository,
 		dagRunMgr:         cfg.DAGRunMgr,
 		stateStore:        stateStore,
@@ -106,17 +115,24 @@ func NewRemoteTaskHandler(cfg RemoteTaskHandlerConfig) TaskHandler {
 type remoteTaskHandler struct {
 	workerID          string
 	coordinatorClient coordinator.Client
-	dagRepository     *persis.DAGRepository
-	dagRunMgr         runtime.Manager
-	stateStore        dagrun.StateStore
-	serviceRegistry   serviceregistry.ServiceRegistry
-	peerConfig        config.Peer
-	config            *config.Config
-	runtimeStores     runtimeStores
+	stateClient       coordinator.StateClient
+	// project is the project whose task the handler runs, and attempt the
+	// task's attempt while that is another than the default project's own
+	// DAGs.
+	project         dispatch.ProjectScope
+	attempt         coordinator.WorkerAttempt
+	dagRepository   *persis.DAGRepository
+	dagRunMgr       runtime.Manager
+	stateStore      dagrun.StateStore
+	serviceRegistry serviceregistry.ServiceRegistry
+	peerConfig      config.Peer
+	config          *config.Config
+	runtimeStores   runtimeStores
 }
 
 // Handle executes a task in-process with remote status/log streaming
 func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task) error {
+	h = h.inProject(task)
 	logger.Info(ctx, "Executing remote task",
 		slog.String("operation", task.Operation.String()),
 		tag.Target(task.Target),
@@ -137,6 +153,59 @@ func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task
 	default:
 		return fmt.Errorf("unsupported operation: %v", task.Operation)
 	}
+}
+
+// inProject returns h, or a copy of h for task when it is a task of another
+// project than the default project's own DAGs. Each call of the copy's runs
+// addresses that project and names the task's attempt. The worker's own DAG
+// directories, base config, secrets, and profiles serve the default
+// project's tasks alone.
+func (h *remoteTaskHandler) inProject(task *coordinatorv1.Task) *remoteTaskHandler {
+	scope := convert.ProtoToProjectScope(task.GetProject())
+	if scope == (dispatch.ProjectScope{}) {
+		return h
+	}
+	scoped := *h
+	scoped.project = scope
+	scoped.attempt = coordinator.WorkerAttempt{
+		WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: task.AttemptId, Project: scope,
+	}
+	scoped.stateStore = coordinator.NewStateStoreClient(h.stateClient, scoped.attempt)
+	if !scoped.ownsLocalFiles() {
+		scoped.dagRepository = nil
+		scoped.runtimeStores = runtimeStores{}
+	}
+	return &scoped
+}
+
+// runClient returns the client for the calls of the task's run that address
+// its project: it dispatches, reports, and reads runs and DAGs there.
+func (h *remoteTaskHandler) runClient() coordinator.Client {
+	return coordinator.InAttempt(h.coordinatorClient, h.attempt)
+}
+
+// projectDir returns the directory below root that keeps the files of the
+// task's runs. A migrated project shares the default project's run IDs, so
+// another project's runs get a directory of their own, whose name holds an
+// @, which no run ID or DAG name does.
+func (h *remoteTaskHandler) projectDir(root string) string {
+	if root == "" {
+		return root
+	}
+	if h.project.ID != "" {
+		root = filepath.Join(root, "@project-"+h.project.ID)
+	}
+	if h.project.Library {
+		root = filepath.Join(root, "@library")
+	}
+	return root
+}
+
+// ownsLocalFiles reports whether the worker's own DAG directories, base
+// config, secrets, and profiles serve the task: they serve the default
+// project's tasks alone.
+func (h *remoteTaskHandler) ownsLocalFiles() bool {
+	return h.project.ID == ""
 }
 
 func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1.Task, queuedRun bool) error {
@@ -207,7 +276,7 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 			stepName:            task.Step,
 			includeDownstream:   task.IncludeDownstream,
 			bypassPreconditions: task.BypassPreconditions,
-			triggerType:         queue.PreservedQueueTriggerType(status),
+			triggerType:         queue.ExecutionTriggerType(status),
 			retryPath:           retryPath,
 		},
 	}
@@ -244,7 +313,7 @@ func retryTaskProfileName(status *ir.DAGRunStatus) string {
 
 func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remoteRun, loadErr error) {
 	task := run.task
-	statusPusher := coordreport.NewTaskStatusPusher(h.coordinatorClient, h.workerID, task, run.owner)
+	statusPusher := coordreport.NewTaskStatusPusher(h.runClient(), h.workerID, task, run.owner)
 	finishedAt := stringutil.FormatTime(time.Now())
 	logger.Warn(ctx, "Failed to load DAG on worker",
 		tag.Target(task.Target),
@@ -265,6 +334,11 @@ func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remot
 		ProfileName:  run.profileName,
 		DefinitionID: task.DefinitionId,
 		TriggerActor: task.TriggerActor,
+		TriggerType:  run.triggerType(),
+		TargetNodes:  run.targetNodes(),
+		NodeList:     run.nodeList(),
+		// The run ended before any step could use a model.
+		ModelUsageRecorded: true,
 	}
 
 	if err := statusPusher.Push(ctx, status); err != nil {
@@ -320,6 +394,11 @@ func (h *remoteTaskHandler) reportDAGRunInitFailure(
 		ProfileName:  run.profileName,
 		DefinitionID: task.DefinitionId,
 		TriggerActor: task.TriggerActor,
+		TriggerType:  run.triggerType(),
+		TargetNodes:  run.targetNodes(),
+		NodeList:     run.nodeList(),
+		// The run ended before any step could use a model.
+		ModelUsageRecorded: true,
 	}
 
 	if err := statusPusher.Push(ctx, status); err != nil {
@@ -373,6 +452,32 @@ type remoteRun struct {
 	workspaceSeed *runtimeexec.WorkspaceSeed
 }
 
+// triggerType is how the run was started: a retry carries the queued run's type.
+func (r remoteRun) triggerType() ir.TriggerType {
+	if r.retry != nil {
+		return r.retry.triggerType
+	}
+	return ir.ParseTriggerType(r.task.TriggerType)
+}
+
+// targetNodes is the run's node list: the task's, or for a retry from a
+// dispatcher that sent none, the list of the run it retries.
+func (r remoteRun) targetNodes() []string {
+	if len(r.task.TargetNodes) == 0 && r.retry != nil && r.retry.target != nil {
+		return r.retry.target.TargetNodes
+	}
+	return r.task.TargetNodes
+}
+
+// nodeList is the record of the node list a retry continues, so a failure
+// before the run starts keeps it.
+func (r remoteRun) nodeList() *ir.NodeListRecord {
+	if r.retry == nil || r.retry.target == nil {
+		return nil
+	}
+	return r.retry.target.NodeList
+}
+
 type taskInitError struct {
 	err      error
 	reported bool
@@ -419,9 +524,9 @@ func taskExtraEnvs(task *coordinatorv1.Task) []string {
 // createRemoteHandlers creates the remote status, log, and artifact transport handlers.
 func (h *remoteTaskHandler) createRemoteHandlers(run remoteRun, dagName string) runHandlers {
 	task := run.task
-	statusPusher := coordreport.NewTaskStatusPusher(h.coordinatorClient, h.workerID, task, run.owner)
+	statusPusher := coordreport.NewTaskStatusPusher(h.runClient(), h.workerID, task, run.owner)
 	reporter := newRemoteRunReporter(
-		h.coordinatorClient,
+		h.runClient(),
 		h.workerID,
 		remoteRunMetadata{
 			dagRunID:  task.DagRunId,
@@ -445,8 +550,46 @@ type loadedTaskDAG struct {
 	cleanup       func()
 }
 
-// loadDAG loads the DAG from task definition.
+// loadDAG loads the DAG a task runs. The child of a command step with nodes
+// runs that step alone.
 func (h *remoteTaskHandler) loadDAG(ctx context.Context, task *coordinatorv1.Task) (*loadedTaskDAG, error) {
+	loaded, err := h.loadTaskDAG(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	if err := lostNodeStepError(task, loaded.dag); err != nil {
+		loaded.cleanup()
+		return nil, err
+	}
+	if task.NodeStep == "" {
+		return loaded, nil
+	}
+	child, err := loaded.dag.NodeStepChild(task.NodeStep)
+	if err != nil {
+		loaded.cleanup()
+		return nil, fmt.Errorf("failed to load DAG: %w", err)
+	}
+	loaded.dag = child
+	return loaded, nil
+}
+
+// lostNodeStepError refuses the child of a command step with nodes whose
+// task lost its node step, as a coordinator without the field drops it, so
+// the parent's whole definition never runs unbound on a worker. Such a task
+// names its parent's DAG as its target and a worker to run on.
+func lostNodeStepError(task *coordinatorv1.Task, dag *ir.DAG) error {
+	if task.NodeStep != "" || task.TargetWorkerId == "" || task.ParentDagRunName == "" || task.Target != task.ParentDagRunName {
+		return nil
+	}
+	runsOnNodes := func(step *ir.Step) bool { return step != nil && step.Nodes != nil && step.SubDAG == nil }
+	handlers := []*ir.Step{dag.HandlerOn.Init, dag.HandlerOn.Failure, dag.HandlerOn.Success, dag.HandlerOn.Abort, dag.HandlerOn.Exit, dag.HandlerOn.Wait}
+	if slices.ContainsFunc(dag.Steps, func(step ir.Step) bool { return runsOnNodes(&step) }) || slices.ContainsFunc(handlers, runsOnNodes) {
+		return fmt.Errorf("the task runs DAG %q, its parent's, on worker %q without the step it runs on a node; the coordinator may predate worker nodes, so upgrade it", task.Target, task.TargetWorkerId)
+	}
+	return nil
+}
+
+func (h *remoteTaskHandler) loadTaskDAG(ctx context.Context, task *coordinatorv1.Task) (*loadedTaskDAG, error) {
 	if _, ok, err := taskWorkspaceDescriptor(task); err != nil {
 		return nil, err
 	} else if ok {
@@ -468,9 +611,11 @@ func (h *remoteTaskHandler) loadDAG(ctx context.Context, task *coordinatorv1.Tas
 	}
 
 	// Remote tasks load the DAG definition received from the coordinator.
-	// Local DAG directories are outside the task payload boundary.
+	// Local DAG directories are outside the task payload boundary, so the
+	// steps take the skills that the task carries.
 	loadOpts := []spec.LoadOption{
 		spec.WithName(task.Target), // Use original DAG name, not temp file path
+		spec.WithSkills(convert.SkillsFromTask(task)),
 	}
 	if task.SourceFile != "" {
 		loadOpts = append(loadOpts, spec.WithSourceFile(task.SourceFile))
@@ -480,19 +625,16 @@ func (h *remoteTaskHandler) loadDAG(ctx context.Context, task *coordinatorv1.Tas
 	// Fall back to local base config path if the task doesn't include one.
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	} else {
+	} else if h.ownsLocalFiles() {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(h.config.Paths.BaseConfig))
 	}
 
-	// Pass task params to the DAG (e.g., from parallel execution items)
-	if task.Params != "" {
-		loadOpts = append(loadOpts, spec.WithParams(task.Params))
-	} else if params, err := previousStatusParams(task); err != nil {
+	params, err := taskLoadParams(task)
+	if err != nil {
 		cleanupFunc()
 		return nil, err
-	} else if len(params) > 0 {
-		loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(params, nil)))
 	}
+	loadOpts = append(loadOpts, spec.WithParams(params), spec.WithQueue(task.QueueName))
 
 	dag, err := spec.Load(ctx, tempFile, loadOpts...)
 	if err != nil {
@@ -527,18 +669,19 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		}
 	}
 
-	loadOpts := []spec.LoadOption{spec.WithDefaultWorkingDir(workspace.dir)}
+	loadOpts := []spec.LoadOption{
+		spec.WithDefaultWorkingDir(workspace.dir),
+		spec.WithSkills(convert.SkillsFromTask(task)),
+	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}
-	if task.Params != "" {
-		loadOpts = append(loadOpts, spec.WithParams(task.Params))
-	} else if params, err := previousStatusParams(task); err != nil {
+	params, err := taskLoadParams(task)
+	if err != nil {
 		cleanupFunc()
 		return nil, err
-	} else if len(params) > 0 {
-		loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(params, nil)))
 	}
+	loadOpts = append(loadOpts, spec.WithParams(params), spec.WithQueue(task.QueueName))
 
 	dag, err := spec.Load(ctx, workspace.dagFile, loadOpts...)
 	if err != nil {
@@ -593,7 +736,7 @@ func stagingPrefix(dagRunID string) string {
 // The cleanup function must be called after execution completes.
 // Includes workerID in path to prevent collisions with concurrent workers on the same host.
 func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dagRunID string) (*agentEnv, error) {
-	logDir := filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID, dagRunID)
+	logDir := filepath.Join(h.projectDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
 	if err := os.MkdirAll(logDir, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
@@ -687,8 +830,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 	// Create a scheduler log writer. Remote reporters close it before terminal
 	// status so buffered scheduler chunks and the final marker reach coordinator.
 	var logWriter io.Writer = logFile
+	var streamingWriter io.WriteCloser
 	if logStreamer != nil {
-		streamingWriter := logStreamer.NewSchedulerLogWriter(ctx, logFile)
+		streamingWriter = logStreamer.NewSchedulerLogWriter(ctx, logFile)
 		defer func() {
 			closeCtx, cancel := schedulerLogCloseContext(ctx, remoteSchedulerLogFinalizeTimeout)
 			defer cancel()
@@ -700,19 +844,33 @@ func (h *remoteTaskHandler) executeDAGRun(
 	}
 
 	// Configure logger to use the streaming writer
-	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(logWriter)))
+	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(logWriter), logger.WithConsoleFrom(ctx)))
 
 	runtimeStores := h.runtimeStores
 	profileResolver := func(current *ir.DAG) profile.RuntimeResolver {
 		return h.profileResolver(current, run.owner, coordinator.RuntimeProfileRun{
-			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
 		})
 	}
 	secretResolver := func(current *ir.DAG) providers.ReferenceResolver {
-		return h.secretReferenceResolver(current, run.owner, coordinator.SecretReferenceRun{
-			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+		return h.secretReferenceResolver(current, run.owner, coordinator.WorkerAttempt{
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project,
 		})
 	}
+	connections := func(current *ir.DAG) rtagent.ConnectionChecker {
+		return h.connectionChecker(current, run.owner, coordinator.WorkerAttempt{
+			WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID,
+		}, task.ClaimToken)
+	}
+	// Each run reads the nodes of its own DAG, so a child run gets its own.
+	nodes := func(current *ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys) {
+		nodeRun := coordinator.WorkerAttempt{WorkerID: h.workerID, AttemptKey: task.AttemptKey, AttemptID: attemptID, Project: h.project}
+		if current != nil {
+			nodeRun.DAGName = current.Name
+		}
+		return newRemoteNodes(h.coordinatorClient, run.owner, nodeRun)
+	}
+	nodeSelector, hostKeys := nodes(dag)
 
 	toolEnvs, err := h.prepareDAGTools(ctx, dag)
 	if err != nil {
@@ -735,14 +893,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 	// Create a remote DAG loader that fetches DAG definitions from the coordinator
 	// as a fallback when the local DAG repository misses.
 	remoteDAGLoader := rtagent.RemoteDAGLoader(func(ctx context.Context, name string) (*ir.DAG, error) {
-		dagYAML, err := h.coordinatorClient.GetDAG(ctx, name)
+		dagYAML, err := h.runClient().GetDAG(ctx, name)
 		if err != nil {
 			return nil, err
 		}
 		if dagYAML == "" {
 			return nil, nil
 		}
-		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name))
+		dag, loadErr := spec.LoadYAML(ctx, []byte(dagYAML), spec.WithName(name), spec.DeferQueue())
 		if loadErr != nil {
 			return nil, fmt.Errorf("failed to parse DAG from remote: %w", loadErr)
 		}
@@ -750,12 +908,14 @@ func (h *remoteTaskHandler) executeDAGRun(
 	})
 
 	subWorkflowRunnerFactory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
-		Dispatcher:         h.coordinatorClient,
+		Dispatcher:         h.runClient(),
 		DAGRunMgr:          h.dagRunMgr,
 		DAGRepository:      h.dagRepository,
 		StateStore:         h.stateStore,
 		SecretStore:        runtimeStores.SecretStore,
 		SecretResolver:     secretResolver,
+		ConnectionChecker:  connections,
+		Nodes:              nodes,
 		ProfileStore:       runtimeStores.ProfileStore,
 		ProfileResolver:    profileResolver,
 		ServiceRegistry:    h.serviceRegistry,
@@ -767,8 +927,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 		ArtifactFinalizer:  artifactUploader,
 		RemoteDAGLoader:    remoteDAGLoader,
 		WorkerID:           h.workerID,
-		DAGRunLogDir:       h.config.Paths.LogDir,
-		DAGRunArtifactDir:  h.config.Paths.ArtifactDir,
+		DAGRunLogDir:       h.projectDir(h.config.Paths.LogDir),
+		DAGRunArtifactDir:  h.projectDir(h.config.Paths.ArtifactDir),
+		EnqueueStoresFor:   refuseWorkerEnqueue,
 	})
 
 	// Build agent options
@@ -777,18 +938,25 @@ func (h *remoteTaskHandler) executeDAGRun(
 		WorkerID:                 h.workerID,
 		StatusPusher:             statusPusher,
 		LogWriterFactory:         logStreamer,
+		SchedulerLogWriter:       streamingWriter,
 		ExtraEnvs:                extraEnvs,
 		QueuedRun:                run.queued,
 		AttemptID:                attemptID,
 		StateStore:               h.stateStore,
 		SecretStore:              runtimeStores.SecretStore,
 		SecretReferenceResolver:  secretResolver(dag),
+		ConnectionChecker:        connections(dag),
+		NodeSelector:             nodeSelector,
+		HostKeys:                 hostKeys,
+		TargetNodes:              run.targetNodes(),
 		ProfileStore:             runtimeStores.ProfileStore,
 		ProfileResolver:          profileResolver(dag),
 		ProfileName:              run.profileName,
 		DAGDefinitionID:          task.DefinitionId,
 		TriggerActor:             task.TriggerActor,
+		TriggerType:              run.triggerType(),
 		ParallelItem:             task.ParallelItem,
+		BoundNode:                task.BoundNode,
 		ServiceRegistry:          h.serviceRegistry,
 		SubWorkflowRunnerFactory: subWorkflowRunnerFactory,
 		RemoteDAGLoader:          remoteDAGLoader,
@@ -796,6 +964,8 @@ func (h *remoteTaskHandler) executeDAGRun(
 		PeerConfig:               h.peerConfig,
 		DefaultExecMode:          h.config.DefaultExecMode,
 		ScheduleTime:             task.ScheduleTime,
+		ScheduleWindow:           convert.ScheduleWindowFromTask(task),
+		Dates:                    convert.DatesFromTask(task),
 		ArtifactDir:              env.artifactDir,
 		ArtifactFinalizer:        artifactUploader,
 		WorkspaceSeed:            run.workspaceSeed,
@@ -809,7 +979,6 @@ func (h *remoteTaskHandler) executeDAGRun(
 		opts.StepRetry = run.retry.stepName
 		opts.IncludeDownstream = run.retry.includeDownstream
 		opts.BypassPreconditions = run.retry.bypassPreconditions
-		opts.TriggerType = run.retry.triggerType
 		opts.RetryPath = run.retry.retryPath
 	}
 
@@ -840,7 +1009,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 	return nil
 }
 
-func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.SecretReferenceRun) providers.ReferenceResolver {
+func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt) providers.ReferenceResolver {
 	client, ok := h.coordinatorClient.(coordinator.SecretReferenceClient)
 	if !ok {
 		return nil
@@ -853,6 +1022,20 @@ func (h *remoteTaskHandler) secretReferenceResolver(dag *ir.DAG, owner servicere
 		}
 	}
 	return coordinator.NewSecretReferenceResolver(client, workspaceName, owner, run)
+}
+
+// connectionChecker returns the checker of the connections that dag
+// declares, or nil when the coordinator client cannot ask for them.
+// claimToken is the claim token of the run's task.
+func (h *remoteTaskHandler) connectionChecker(dag *ir.DAG, owner serviceregistry.HostInfo, run coordinator.WorkerAttempt, claimToken string) rtagent.ConnectionChecker {
+	client, ok := h.coordinatorClient.(coordinator.ConnectionTokenClient)
+	if !ok {
+		return nil
+	}
+	if dag != nil {
+		run.DAGName = dag.Name
+	}
+	return newRemoteConnections(client, owner, run, claimToken)
 }
 
 func (h *remoteTaskHandler) profileResolver(
@@ -902,6 +1085,20 @@ func (h *remoteTaskHandler) dagToolsBasePath() string {
 		}
 	}
 	return os.Getenv("PATH")
+}
+
+// taskLoadParams returns the runtime params a task's DAG is loaded with.
+// Params are always applied so that a task without params still enforces the
+// DAG's required params. A retry without params reuses the previous attempt's.
+func taskLoadParams(task *coordinatorv1.Task) (any, error) {
+	if task.Params != "" {
+		return task.Params, nil
+	}
+	params, err := previousStatusParams(task)
+	if err != nil {
+		return nil, err
+	}
+	return spec.QuoteRuntimeParams(params, nil), nil
 }
 
 func previousStatusParams(task *coordinatorv1.Task) ([]string, error) {

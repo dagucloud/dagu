@@ -1,13 +1,21 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import dayjs from 'dayjs';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  RunBackfillFilter,
   RunDateMode,
   RunDatePreset,
   RunSpecificPeriod,
@@ -26,6 +34,7 @@ const {
   deleteRunViewMock,
   readSearchStateMock,
   searchStateMock,
+  serviceDAGsState,
   sharedRunViewState,
   runViewMode,
   updateRunViewMock,
@@ -43,6 +52,7 @@ const {
     updateRunViewMock: vi.fn(),
     readSearchStateMock: readState,
     searchStateMock: { readState, writeState },
+    serviceDAGsState: { count: 0 },
     sharedRunViewState: { views: [] as View[] },
     runViewMode: { current: 'list' },
     viewsLoadingState: { current: false },
@@ -56,6 +66,7 @@ vi.mock('@/contexts/SearchStateContext', () => ({
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
+  useCanManageViews: () => true,
 }));
 
 vi.mock('@/hooks/useViews', () => ({
@@ -92,7 +103,28 @@ vi.mock('@/hooks/api', () => ({
   }),
 }));
 
+vi.mock('@/features/service-dags/hooks/useServiceDAGs', () => ({
+  useServiceDAGs: () => ({
+    serviceDAGs: Array.from({ length: serviceDAGsState.count }, (_, index) => ({
+      fileName: `dag-${index}`,
+      name: `dag-${index}`,
+      restartPolicy: 'always',
+      restartWaitSec: 5,
+      queue: `dag-${index}`,
+      state: 'running',
+      suspended: false,
+      consecutiveFailures: 0,
+    })),
+    error: null,
+  }),
+}));
+
 const usePaginatedDAGRunsMock = vi.hoisted(() => vi.fn());
+const useDAGListActivityMock = vi.hoisted(() => vi.fn());
+
+vi.mock('@/features/dags/hooks/useDAGListActivity', () => ({
+  useDAGListActivity: useDAGListActivityMock,
+}));
 
 vi.mock('@/features/dag-runs/hooks/dagRunPagination', () => ({
   usePaginatedDAGRuns: usePaginatedDAGRunsMock,
@@ -113,37 +145,6 @@ vi.mock('@/features/dag-runs/components/common/DAGRunBatchActions', () => ({
   default: () => null,
 }));
 
-vi.mock('@/features/dag-runs/components/dag-run-details', () => ({
-  DAGRunDetailsModal: ({
-    name,
-    dagRunId,
-    initialTab,
-    activeTab,
-    onTabChange,
-    onClose,
-    onNavigate,
-  }: {
-    name: string;
-    dagRunId: string;
-    initialTab: string;
-    activeTab?: string;
-    onTabChange?: (tab: 'outputs' | 'status') => void;
-    onClose: () => void;
-    onNavigate?: (direction: 'up' | 'down') => void;
-  }) => (
-    <div role="dialog">
-      Run modal for {name}/{dagRunId} on {activeTab ?? initialTab}
-      <button onClick={() => onTabChange?.('outputs')}>Show outputs</button>
-      <button onClick={() => onTabChange?.('status')}>Show status</button>
-      <button onClick={() => onNavigate?.('down')}>Next history</button>
-      <button onClick={() => onNavigate?.('up')}>Previous history</button>
-      <button type="button" onClick={onClose}>
-        Close run
-      </button>
-    </div>
-  ),
-}));
-
 vi.mock(
   '@/features/dag-runs/components/dag-run-list/DAGRunGroupedView',
   () => ({
@@ -155,33 +156,26 @@ const dagRunTableProps = vi.hoisted(() => ({
   current: {} as { isLoading?: boolean },
 }));
 
-vi.mock('@/features/dag-runs/components/dag-run-list/DAGRunTable', () => ({
-  default: (props: {
-    isLoading?: boolean;
-    onSelectDAGRun: (run: { name: string; dagRunId: string }) => void;
-    onViewArtifacts: (run: { name: string; dagRunId: string }) => void;
-  }) => {
-    dagRunTableProps.current = props;
-    const { onSelectDAGRun, onViewArtifacts } = props;
-    return (
-      <div>
-        <div>Run Table</div>
-        <button
-          type="button"
-          onClick={() => onSelectDAGRun({ name: 'demo', dagRunId: 'run-1' })}
-        >
-          Open run
-        </button>
-        <button
-          type="button"
-          onClick={() => onViewArtifacts({ name: 'demo', dagRunId: 'run-1' })}
-        >
-          Open artifacts
-        </button>
-      </div>
-    );
-  },
-}));
+vi.mock('@/features/dag-runs/components/dag-run-list/DAGRunTable', async () => {
+  const { usePeekOrOpen } = await import('@/features/peek/usePeekOrOpen');
+  return {
+    default: function RunTable(props: { isLoading?: boolean }) {
+      dagRunTableProps.current = props;
+      const peekOrOpen = usePeekOrOpen();
+      return (
+        <>
+          <div>Run Table</div>
+          <button
+            type="button"
+            onClick={() => peekOrOpen({ dag: 'alpha', run: 'run-1' })}
+          >
+            Peek alpha
+          </button>
+        </>
+      );
+    },
+  };
+});
 
 const config = {
   tzOffsetInSec: undefined,
@@ -198,6 +192,8 @@ beforeEach(() => {
   deleteRunViewMock.mockReset();
   sharedRunViewState.views = [];
   dagsListState.dags = [];
+  serviceDAGsState.count = 0;
+  useDAGListActivityMock.mockReset();
   usePaginatedDAGRunsMock.mockReset();
   usePaginatedDAGRunsMock.mockReturnValue({
     dagRuns: [],
@@ -208,17 +204,17 @@ beforeEach(() => {
     refresh: vi.fn(),
     loadMore: vi.fn(),
   });
-  Object.defineProperty(window, 'matchMedia', {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
       matches: false,
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
       dispatchEvent: vi.fn(),
-    })),
-  });
+    }))
+  );
 });
 
 function makeRunView(overrides: Partial<View> = {}): View {
@@ -250,7 +246,12 @@ function lastRunQuery(): Record<string, unknown> {
 
 function LocationProbe(): React.JSX.Element {
   const location = useLocation();
-  return <output data-testid="location-search">{location.search}</output>;
+  return (
+    <>
+      <output data-testid="location-path">{location.pathname}</output>
+      <output data-testid="location-search">{location.search}</output>
+    </>
+  );
 }
 
 function locationSearchParams(): URLSearchParams {
@@ -292,84 +293,99 @@ function renderPage(
 }
 
 describe('DAGRuns page', () => {
-  it.each([
-    'outputs',
-    'timeline',
-    'artifacts',
-    'spec',
-    'agent',
-    'chat',
-    'tasks',
-    'approval',
-    'human-tasks',
-    'status',
-    'invalid',
-  ])('restores the selected tab from the URL: %s', (tab) => {
-    runViewMode.current = 'grouped';
-    renderPage(
-      vi.fn(),
-      `/dag-runs?selectedRunName=demo&selectedRunId=run-1&selectedRunTab=${tab}`
-    );
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      `on ${tab === 'invalid' ? 'status' : tab}`
-    );
+  // A service DAG restarts without end; its runs would fill the unfiltered list.
+  // A card for each service DAG stands in for them.
+  it('leaves the runs of service DAGs out of the unfiltered list', () => {
+    serviceDAGsState.count = 2;
+
+    renderPage();
+
+    expect(lastRunQuery()['excludeServiceDAGRuns']).toBe(true);
+    const serviceDAGs = screen.getByRole('region', { name: 'Service DAGs' });
+    expect(within(serviceDAGs).getByText('dag-0')).toBeInTheDocument();
+    expect(within(serviceDAGs).getByText('dag-1')).toBeInTheDocument();
   });
 
-  it('navigates loaded histories in grouped view and keeps the tab and URL', () => {
-    runViewMode.current = 'grouped';
-    usePaginatedDAGRunsMock.mockReturnValue({
-      dagRuns: [
-        {
-          name: 'demo',
-          dagRunId: 'run-1',
-          scheduleTime: '2026-09-16T02:00:00Z',
-        },
-        {
-          name: 'other',
-          dagRunId: 'other-run',
-          scheduleTime: '2026-09-16T01:30:00Z',
-        },
-        {
-          name: 'demo',
-          dagRunId: 'run-2',
-          scheduleTime: '2026-09-16T01:00:00Z',
-        },
-      ],
-      isInitialLoading: false,
-      isLoadingMore: false,
-      hasMore: false,
-      loadMore: vi.fn(),
-      refresh: vi.fn(),
-    });
-    renderPage(
-      vi.fn(),
-      '/dag-runs?name=demo&selectedRunName=demo&selectedRunId=run-1&selectedRunTab=artifacts'
+  // One read gives the run history of all the service cards, as in the
+  // Workflows list, not a read for each card.
+  it('reads the run history of all the service cards at once', () => {
+    serviceDAGsState.count = 2;
+    useDAGListActivityMock.mockReturnValue(new Map());
+
+    renderPage();
+
+    expect(useDAGListActivityMock).toHaveBeenLastCalledWith(
+      ['dag-0', 'dag-1'],
+      'local',
+      true
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Show outputs' }));
-    expect(locationSearchParams().get('selectedRunTab')).toBe('outputs');
-    fireEvent.click(screen.getByRole('button', { name: 'Next history' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'demo/run-2 on outputs'
-    );
-    expect(locationSearchParams().get('selectedRunId')).toBe('run-2');
-    expect(locationSearchParams().get('name')).toBe('demo');
-    expect(locationSearchParams().get('selectedRunTab')).toBe('outputs');
-    fireEvent.click(screen.getByRole('button', { name: 'Next history' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'demo/run-2 on outputs'
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Previous history' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'demo/run-1 on outputs'
-    );
-    expect(locationSearchParams().get('selectedRunTab')).toBe('outputs');
-    fireEvent.click(screen.getByRole('button', { name: 'Previous history' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'demo/run-1 on outputs'
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Show status' }));
-    expect(locationSearchParams().has('selectedRunTab')).toBe(false);
+    const serviceDAGs = screen.getByRole('region', { name: 'Service DAGs' });
+    expect(
+      within(serviceDAGs).getAllByTestId('dag-activity-pending')
+    ).toHaveLength(2);
   });
+
+  // A backfill links to its runs: the list asks for them from the backfill's
+  // start on, without the page's filters and views, until the scope is
+  // cleared.
+  it('lists the runs of a backfill that the URL names', async () => {
+    renderPage(vi.fn(), '/dag-runs?backfillId=bf123456');
+
+    expect(lastRunQuery()).toEqual({
+      remoteNode: 'local',
+      backfillId: 'bf123456',
+      limit: 100,
+      workspace: 'all',
+    });
+    expect(
+      screen.queryByPlaceholderText('Filter by workflow name...')
+    ).toBeNull();
+    expect(screen.getByRole('link', { name: 'bf123456' })).toHaveAttribute(
+      'href',
+      '/backfills/bf123456'
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show all runs' }));
+    await waitFor(() =>
+      expect(locationSearchParams().has('backfillId')).toBe(false)
+    );
+    expect(lastRunQuery()['backfillId']).toBeUndefined();
+  });
+
+  // A backfill page links to its runs on the backfill's node, whatever
+  // node the app bar selects.
+  it('lists the runs of a backfill on the node that the link names', () => {
+    renderPage(vi.fn(), '/dag-runs?backfillId=bf123456&remoteNode=edge');
+
+    expect(lastRunQuery()).toMatchObject({
+      remoteNode: 'edge',
+      backfillId: 'bf123456',
+    });
+  });
+
+  it('shows no service DAG section when no DAG is one', () => {
+    renderPage();
+
+    expect(lastRunQuery()['excludeServiceDAGRuns']).toBe(true);
+    expect(screen.queryByRole('region', { name: 'Service DAGs' })).toBeNull();
+  });
+
+  it.each(['name=worker', 'dagRunId=run-1', 'status=2', 'labels=team%3Ddata'])(
+    'shows the runs of service DAGs when the list is filtered by %s',
+    (filter) => {
+      serviceDAGsState.count = 2;
+
+      renderPage(vi.fn(), `/dag-runs?${filter}`);
+
+      expect(lastRunQuery()['excludeServiceDAGRuns']).toBeUndefined();
+      expect(screen.queryByRole('region', { name: 'Service DAGs' })).toBeNull();
+      expect(useDAGListActivityMock).toHaveBeenLastCalledWith(
+        ['dag-0', 'dag-1'],
+        'local',
+        false
+      );
+    }
+  );
 
   it('uses the Executions page title', () => {
     const setTitle = vi.fn();
@@ -493,55 +509,29 @@ describe('DAGRuns page', () => {
     );
   });
 
-  it('stores the selected run in the URL and clears it on close', () => {
+  // Without the overlay of the app around it, a run opens on its page.
+  it('opens a run of the list on its workflow page', () => {
     renderPage();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open run' }));
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'Run modal for demo/run-1 on status'
-    );
-    expect(screen.getByTestId('location-search')).toHaveTextContent(
-      '?selectedRunName=demo&selectedRunId=run-1'
-    );
+    fireEvent.click(screen.getByRole('button', { name: 'Peek alpha' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close run' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByTestId('location-search')).toHaveTextContent('');
+    expect(screen.getByTestId('location-path')).toHaveTextContent(
+      '/dags/alpha'
+    );
+    expect(locationSearchParams().get('run')).toBe('run-1');
   });
 
-  it('opens a run on the artifacts tab and stores that selection in the URL', () => {
-    renderPage();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open artifacts' }));
-
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'Run modal for demo/run-1 on artifacts'
+  it('opens the run of a legacy ?selectedRunName link on its workflow page', () => {
+    renderPage(
+      vi.fn(),
+      '/dag-runs?selectedRunName=demo&selectedRunId=run-1&selectedRunTab=artifacts'
     );
-    expect(screen.getByTestId('location-search')).toHaveTextContent(
-      '?selectedRunName=demo&selectedRunId=run-1&selectedRunTab=artifacts'
-    );
-  });
 
-  it('preserves execution filters when opening a run', async () => {
-    renderPage();
-
-    fireEvent.change(
-      screen.getByPlaceholderText('Filter by workflow name...'),
-      {
-        target: { value: 'deploy' },
-      }
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-
-    await waitFor(() => {
-      expect(locationSearchParams().get('name')).toBe('deploy');
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Open run' }));
-
-    expect(locationSearchParams().get('name')).toBe('deploy');
-    expect(locationSearchParams().get('selectedRunName')).toBe('demo');
-    expect(locationSearchParams().get('selectedRunId')).toBe('run-1');
+    expect(screen.getByTestId('location-path')).toHaveTextContent('/dags/demo');
+    expect(locationSearchParams().get('run')).toBe('run-1');
+    expect(locationSearchParams().get('dock')).toBe('artifacts');
+    expect(locationSearchParams().get('remoteNode')).toBe('local');
+    expect(locationSearchParams().has('selectedRunName')).toBe(false);
   });
 
   it('suggests DAG names and applies the selected suggestion as the filter', async () => {
@@ -557,11 +547,12 @@ describe('DAGRuns page', () => {
     fireEvent.focus(input);
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
 
-    // Suggestions arrive from /dags once the debounced input is set
+    // Suggestions arrive from /dags once the input rests for 300 ms.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     fireEvent.change(input, { target: { value: 'a' } });
-    await waitFor(() => {
-      expect(screen.getByRole('option', { name: 'deploy-api' })).toBeVisible();
-    });
+    act(() => vi.advanceTimersByTime(300));
+    vi.useRealTimers();
+    expect(screen.getByRole('option', { name: 'deploy-api' })).toBeVisible();
     expect(
       screen.getByRole('option', { name: 'nightly-backup' })
     ).toBeVisible();
@@ -691,17 +682,6 @@ describe('DAGRuns page', () => {
     expect(query['toDate']).toBe(Date.UTC(2026, 8, 16, 5, 0, 0) / 1000);
   });
 
-  it('restores the run and artifact tab from the URL', () => {
-    renderPage(
-      vi.fn(),
-      '/dag-runs?selectedRunName=demo&selectedRunId=run-1&selectedRunTab=artifacts'
-    );
-
-    expect(screen.getByRole('dialog')).toHaveTextContent(
-      'Run modal for demo/run-1 on artifacts'
-    );
-  });
-
   it('applies the default run view to the first request', async () => {
     sharedRunViewState.views.push(
       makeRunView({
@@ -743,6 +723,41 @@ describe('DAGRuns page', () => {
     ).toBeVisible();
   });
 
+  it('narrows the list to backfill runs or leaves them out', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    expect(lastRunQuery()['backfill']).toBeUndefined();
+
+    await user.click(screen.getByRole('combobox', { name: 'Backfill runs' }));
+    await user.click(
+      screen.getByRole('option', { name: 'Backfill runs only' })
+    );
+    await waitFor(() => expect(lastRunQuery()['backfill']).toBe('only'));
+    expect(locationSearchParams().get('backfill')).toBe('only');
+
+    await user.click(screen.getByRole('combobox', { name: 'Backfill runs' }));
+    await user.click(screen.getByRole('option', { name: 'All runs' }));
+    await waitFor(() => expect(lastRunQuery()['backfill']).toBeUndefined());
+    expect(locationSearchParams().has('backfill')).toBe(false);
+  });
+
+  it('applies the backfill filter of a run view', async () => {
+    sharedRunViewState.views.push(
+      makeRunView({
+        id: 'manual-view',
+        name: 'Manual runs',
+        backfill: RunBackfillFilter.exclude,
+      })
+    );
+
+    renderPage(vi.fn(), '/dag-runs?view=manual-view');
+
+    await waitFor(() => expect(lastRunQuery()['backfill']).toBe('exclude'));
+    expect(
+      screen.getByRole('combobox', { name: 'Backfill runs' })
+    ).toHaveTextContent('Without backfills');
+  });
+
   it('gives explicit URL filters precedence over the requested run view', async () => {
     sharedRunViewState.views.push(
       makeRunView({ id: 'view-a', name: 'View A', runStatus: '5' })
@@ -778,13 +793,11 @@ describe('DAGRuns page', () => {
       expect(locationSearchParams().get('name')).toBe('nightly');
     });
 
-    await user.click(
+    expect(
       screen.getByRole('button', { name: 'Run view: Custom view' })
-    );
+    ).toBeVisible();
     await user.click(
-      screen.getByRole('menuitem', {
-        name: 'Save current filters as view…',
-      })
+      screen.getByRole('button', { name: 'Save current filters as view…' })
     );
     await user.type(
       screen.getByRole('textbox', { name: 'Name' }),
@@ -1082,13 +1095,7 @@ describe('DAGRuns page', () => {
       ).toBeVisible();
     });
 
-    await user.click(
-      screen.getByRole('button', { name: 'Run view: Failed runs' })
-    );
-    await user.click(screen.getByRole('menuitem', { name: 'Manage views…' }));
-    await user.click(
-      screen.getByRole('button', { name: 'Delete Failed runs' })
-    );
+    await user.click(screen.getByRole('button', { name: 'Delete view' }));
     await user.click(
       await screen.findByRole('button', { name: 'Delete view' })
     );

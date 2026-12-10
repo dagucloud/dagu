@@ -30,7 +30,7 @@ func (s *Service) Resume(ctx context.Context, dagName, dagRunID string) (Result,
 		if !hasCompletedHumanTask(nodes) && !hasPendingPushBack(nodes) {
 			return Result{}, errorf(ErrorConflict, "DAG-run %s has no completed human-task checkpoint to resume", target.ref)
 		}
-		return resultFor(target.status, "", true), nil
+		return s.enqueueResume(ctx, target, resultFor(target.status, "", true))
 	}
 	if !pushBackResumeReady(nodes) {
 		if !resumeReady(nodes) {
@@ -45,8 +45,11 @@ func (s *Service) Resume(ctx context.Context, dagName, dagRunID string) (Result,
 }
 
 func (s *Service) enqueueResume(ctx context.Context, target *target, result Result) (Result, error) {
-	if target.status == nil || target.status.Status != ir.Waiting ||
-		(!resumeReady(target.status.Nodes) && !pushBackResumeReady(target.status.Nodes)) {
+	if target.status == nil {
+		return result, nil
+	}
+	if !s.resumeAdmissionUnpublished(ctx, target.dag, target.status) &&
+		(target.status.Status != ir.Waiting || (!resumeReady(target.status.Nodes) && !pushBackResumeReady(target.status.Nodes))) {
 		return result, nil
 	}
 	result.ResumeRequested = true
@@ -72,7 +75,7 @@ func (s *Service) enqueueResume(ctx context.Context, target *target, result Resu
 		attempt, readErr := s.DAGRunRepository.FindAttempt(readCtx, target.ref)
 		if readErr == nil {
 			latest, readErr = attempt.ReadStatus(readCtx)
-			if readErr == nil && latest != nil && ResumePending(latest) {
+			if readErr == nil && latest != nil && s.resumePending(readCtx, target.dag, latest) {
 				return result, &ResumeError{Result: result, Err: err}
 			}
 			if readErr == nil && latest == nil {
@@ -96,6 +99,24 @@ func (s *Service) enqueueResume(ctx context.Context, target *target, result Resu
 	}
 	result.Queued = queued
 	return result, nil
+}
+
+func (s *Service) resumeAdmissionUnpublished(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) bool {
+	if !queue.ResumeAdmissionPending(status) {
+		return false
+	}
+	unpublished, err := queue.ResumeAdmissionUnpublished(ctx, s.QueueStore, dag, status)
+	return err != nil || unpublished
+}
+
+func (s *Service) resumePending(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus) bool {
+	if !ResumePending(status) {
+		return false
+	}
+	if queue.ResumeAdmissionPending(status) {
+		return s.resumeAdmissionUnpublished(ctx, dag, status)
+	}
+	return true
 }
 
 func (s *Service) waitForCompletionReady(
@@ -343,7 +364,7 @@ func dependencyAllowsRun(dep *ir.Node) bool {
 	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
 		return true
 	case ir.NodeSkipped:
-		return dep.SkippedByRetry || dep.Step.ContinueOn.Skipped
+		return dep.SkippedByRetry || dep.SkippedByNodeList || dep.Step.ContinueOn.Skipped
 	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeFailed, ir.NodeAborted,
 		ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
 		return false
@@ -375,7 +396,13 @@ func HasCompletedTask(status *ir.DAGRunStatus) bool {
 }
 
 // ResumePending reports whether a run is waiting for its human-task retry to be queued.
+// For a Queued run with an unacknowledged ResumeAdmission, callers with queue-store
+// access should also check queue.ResumeAdmissionUnpublished to distinguish a stranded
+// admission from one already present and indexed in the queue.
 func ResumePending(status *ir.DAGRunStatus) bool {
+	if queue.ResumeAdmissionPending(status) && (hasCompletedHumanTask(status.Nodes) || hasPendingPushBack(status.Nodes)) {
+		return true
+	}
 	if status == nil || status.Status != ir.Waiting {
 		return false
 	}
@@ -395,6 +422,13 @@ func UnblockedNodeReady(status *ir.DAGRunStatus) bool {
 		return false
 	}
 	return !hasRetryableNode(status.Nodes) && hasRunnableNode(status.Nodes)
+}
+
+// ApprovalResumeReady reports whether a waiting run resumes once an approval
+// gate is approved: no step waits, a completed human task awaits its resume,
+// or the approval unblocked a step that a resumed attempt can run.
+func ApprovalResumeReady(status *ir.DAGRunStatus) bool {
+	return status != nil && (!hasWaitingNodes(status.Nodes) || ResumePending(status) || UnblockedNodeReady(status))
 }
 
 func hasRunnableNode(nodes []*ir.Node) bool {

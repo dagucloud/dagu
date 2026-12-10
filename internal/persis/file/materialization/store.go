@@ -415,7 +415,7 @@ func preserveFile(source, target string) error {
 		_ = fileutil.RemoveFileDurable(target)
 		return err
 	}
-	if err := out.Sync(); err != nil {
+	if err := fileutil.Sync(out); err != nil {
 		_ = out.Close()
 		_ = fileutil.RemoveFileDurable(target)
 		return err

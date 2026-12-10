@@ -10,6 +10,7 @@ import (
 )
 
 func TestChangeApplyCreatesDAG(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_apply_create"
 	spec := fixtureSpec(t, "valid_initial.yaml")
@@ -31,6 +32,7 @@ func TestChangeApplyCreatesDAG(t *testing.T) {
 }
 
 func TestChangeApplyUpdatesExistingDAG(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_apply_update"
 	initialSpec := fixtureSpec(t, "valid_initial.yaml")
@@ -57,6 +59,7 @@ func TestChangeApplyUpdatesExistingDAG(t *testing.T) {
 }
 
 func TestChangeApplyInvalidDoesNotOverwriteExistingDAG(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	dagName := "mcp_change_apply_invalid"
 	initialSpec := fixtureSpec(t, "valid_initial.yaml")
@@ -81,6 +84,7 @@ func TestChangeApplyInvalidDoesNotOverwriteExistingDAG(t *testing.T) {
 }
 
 func TestChangeApplyAffectsOnlyNamedDAG(t *testing.T) {
+	t.Parallel()
 	fixture := newChangeFixture(t)
 	targetName := "mcp_change_apply_target"
 	otherName := "mcp_change_apply_other"

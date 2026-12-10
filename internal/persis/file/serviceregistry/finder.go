@@ -5,6 +5,8 @@ package serviceregistry
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -110,11 +112,25 @@ func (f *finder) scanServiceDirectory(ctx context.Context) ([]serviceregistry.Ho
 	return members, nil
 }
 
-// listInstanceFiles returns paths to all non-quarantined instance files
+// listInstanceFiles returns paths to all non-quarantined instance files.
+// It reads the directory rather than globbing, since the registry path may
+// hold glob metacharacters.
 func (f *finder) listInstanceFiles() ([]string, error) {
 	serviceDir := filepath.Join(f.baseDir, string(f.serviceName))
-	pattern := filepath.Join(serviceDir, "*.json")
-	return filepath.Glob(pattern)
+	entries, err := os.ReadDir(serviceDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".json" {
+			paths = append(paths, filepath.Join(serviceDir, entry.Name()))
+		}
+	}
+	return paths, nil
 }
 
 // processInstanceFile checks if an instance file is valid and returns its info
@@ -137,11 +153,13 @@ func (f *finder) processInstanceFile(ctx context.Context, path string) *servicer
 	}
 
 	return &serviceregistry.HostInfo{
-		ID:        instance.ID,
-		Host:      instance.Host,
-		Port:      instance.Port,
-		Status:    instance.Status,
-		StartedAt: instance.StartedAt,
+		ID:               instance.ID,
+		Host:             instance.Host,
+		Port:             instance.Port,
+		Status:           instance.Status,
+		StartedAt:        instance.StartedAt,
+		ReleasedProjects: instance.ReleasedProjects,
+		TLS:              instance.TLS,
 	}
 }
 

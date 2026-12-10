@@ -28,6 +28,8 @@ func TestJSRun(t *testing.T) {
 		{"await.yaml", "4\n"},
 		{"input_file_json.yaml", "Metropolis\n"},
 		{"template_literal.yaml", "Hello Metropolis\n"},
+		{"timezone_dag.yaml", "0:15 -345\n"},
+		{"timezone_step.yaml", "0:15 -345\n"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -83,6 +85,7 @@ func TestJSRunConfig(t *testing.T) {
 		{"missing_script.yaml", "with.script is required"},
 		{"both_inputs.yaml", "does not allow both with.input and with.input_file"},
 		{"syntax_error.yaml", "js: compile error"},
+		{"unknown_field.yaml", `unexpected additional properties ["inputs"]; did you mean "input" instead of "inputs"?`},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()

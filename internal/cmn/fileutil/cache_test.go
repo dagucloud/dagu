@@ -114,34 +114,6 @@ func TestCache_CapacityLimit(t *testing.T) {
 	assert.Equal(t, 5, cache.Size())
 }
 
-func TestCache_TTLExpiration(t *testing.T) {
-	t.Parallel()
-
-	// Use a very short TTL
-	cache := NewCache[string]("test", 100, 100*time.Millisecond)
-
-	tmpDir := t.TempDir()
-	filePath := filepath.Join(tmpDir, "test.txt")
-	require.NoError(t, os.WriteFile(filePath, []byte("content"), 0644))
-
-	fi, err := os.Stat(filePath)
-	require.NoError(t, err)
-
-	cache.Store(filePath, "test-data", fi)
-	assert.Equal(t, 1, cache.Size())
-
-	// Verify the entry is accessible before expiration
-	data, ok := cache.Load(filePath)
-	assert.True(t, ok)
-	assert.Equal(t, "test-data", data)
-
-	// Wait for TTL to expire and the async sweeper to remove the entry.
-	require.Eventually(t, func() bool {
-		_, ok := cache.Load(filePath)
-		return !ok && cache.Size() == 0
-	}, 5*time.Second, 25*time.Millisecond)
-}
-
 func TestCache_IsStale(t *testing.T) {
 	t.Parallel()
 
@@ -525,14 +497,15 @@ func TestCache_MixedExpirationAndCapacity(t *testing.T) {
 	fi, err := os.Stat(filePath)
 	require.NoError(t, err)
 
-	for i := range 2 {
-		cache.Store(fmt.Sprintf("expire-%d", i), "expires", fi)
+	expired := []string{"expire-0", "expire-1"}
+	for _, key := range expired {
+		cache.Store(key, "expires", fi)
 	}
 
-	require.Eventually(t, func() bool {
-		return cache.Size() == 0
-	}, 5*time.Second, 25*time.Millisecond)
+	requireExpired(t, cache, expired)
 
+	// Expired entries stay in the LRU until its sweep or capacity eviction
+	// removes them; either way the cache holds no more than its capacity.
 	for i := range 4 {
 		cache.Store(fmt.Sprintf("valid-%d", i), "valid", fi)
 	}
@@ -589,25 +562,37 @@ func TestCache_LRUEvictionOrder(t *testing.T) {
 	assert.True(t, ok, "file3 should be cached (just added)")
 }
 
-func TestCache_TTLEvictionAutomatic(t *testing.T) {
+func TestCache_TTLExpiresAllEntries(t *testing.T) {
 	t.Parallel()
 
-	// Short TTL - the LRU sweeps every ttl/100
 	cache := NewCache[string]("test", 100, 100*time.Millisecond)
 
 	tmpDir := t.TempDir()
 
-	// Add entries
+	var files []string
 	for i := range 5 {
 		fp := filepath.Join(tmpDir, "file"+string(rune('0'+i))+".txt")
 		require.NoError(t, os.WriteFile(fp, []byte("content"), 0644))
 		fi, _ := os.Stat(fp)
 		cache.Store(fp, "data", fi)
+		files = append(files, fp)
 	}
 
-	// Wait for TTL expiration and allow the async sweeper to catch up on slower
-	// runners before asserting that everything has been evicted.
+	requireExpired(t, cache, files)
+}
+
+// requireExpired waits until Load stops serving every key. Expiry depends
+// only on the clock, so the wait ends soon after the TTL; the LRU's
+// background sweep, which lowers Size, can lag seconds behind on a loaded
+// runner and is not waited for.
+func requireExpired(t *testing.T, cache *Cache[string], keys []string) {
+	t.Helper()
 	require.Eventually(t, func() bool {
-		return cache.Size() == 0
+		for _, key := range keys {
+			if _, ok := cache.Load(key); ok {
+				return false
+			}
+		}
+		return true
 	}, 2*time.Second, 10*time.Millisecond)
 }

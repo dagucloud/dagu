@@ -17,6 +17,8 @@ import (
 )
 
 func TestRmCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("RequiresHistoryOrDefinitionFlag", func(t *testing.T) {
 		t.Parallel()
 
@@ -115,33 +117,6 @@ steps:
 		require.Error(t, err)
 	})
 
-	t.Run("QuietStillRequiresConfirmation", func(t *testing.T) {
-		th := test.SetupCommand(t)
-		dag := th.DAG(t, `steps:
-  - name: "1"
-    run: echo "hello"
-`)
-
-		stdin, input, err := os.Pipe()
-		require.NoError(t, err)
-		originalStdin := os.Stdin
-		os.Stdin = stdin
-		t.Cleanup(func() {
-			os.Stdin = originalStdin
-			require.NoError(t, stdin.Close())
-		})
-		_, err = input.WriteString("n\n")
-		require.NoError(t, err)
-		require.NoError(t, input.Close())
-
-		th.RunCommand(t, cmd.Rm(), test.CmdTest{
-			Args: []string{"rm", "--definition", "--quiet", dag.Location},
-		})
-
-		_, err = th.DAGRepository.GetMetadata(th.Context, dag.Location)
-		require.NoError(t, err)
-	})
-
 	t.Run("RefusesDefinitionDeleteWhenAlive", func(t *testing.T) {
 		t.Parallel()
 
@@ -196,6 +171,34 @@ steps:
 
 		_, err = th.DAGRepository.GetMetadata(th.Context, dag.Location)
 		require.NoError(t, err)
+	})
+
+	// A distributed run of another project's DAG of the same name does not
+	// block the delete.
+	t.Run("IgnoresDistributedRunOfAnotherProject", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		dag := th.DAG(t, `name: shared-definition
+steps:
+  - name: "1"
+    run: echo "hello"
+`)
+		require.NoError(t, th.ActiveDistributedRunStore.Upsert(th.Context, dispatch.ActiveDistributedRun{
+			AttemptKey: "weather-attempt",
+			DAGRun:     ir.NewDAGRunRef(dag.Name, "weather-run"),
+			AttemptID:  "attempt-1",
+			WorkerID:   "worker-1",
+			Status:     ir.Running,
+			Project:    dispatch.ProjectScope{ID: "weather-id"},
+		}))
+
+		th.RunCommand(t, cmd.Rm(), test.CmdTest{
+			Args: []string{"rm", "-d", "-f", dag.Location},
+		})
+
+		_, err := th.DAGRepository.GetMetadata(th.Context, dag.Location)
+		require.Error(t, err)
 	})
 
 	t.Run("InvalidOlderThan", func(t *testing.T) {
@@ -257,4 +260,33 @@ steps:
 		dag.AssertDAGRunCount(t, 1)
 		assert.Equal(t, []string{"login"}, browserReplayCacheSteps(t, th, dag.Name))
 	})
+}
+
+// --quiet still asks before it deletes. The test replaces the process-global
+// os.Stdin to answer the prompt, so it does not run in parallel.
+func TestRmQuietConfirmation(t *testing.T) {
+	th := test.SetupCommand(t)
+	dag := th.DAG(t, `steps:
+  - name: "1"
+    run: echo "hello"
+`)
+
+	stdin, input, err := os.Pipe()
+	require.NoError(t, err)
+	originalStdin := os.Stdin
+	os.Stdin = stdin
+	t.Cleanup(func() {
+		os.Stdin = originalStdin
+		require.NoError(t, stdin.Close())
+	})
+	_, err = input.WriteString("n\n")
+	require.NoError(t, err)
+	require.NoError(t, input.Close())
+
+	th.RunCommand(t, cmd.Rm(), test.CmdTest{
+		Args: []string{"rm", "--definition", "--quiet", dag.Location},
+	})
+
+	_, err = th.DAGRepository.GetMetadata(th.Context, dag.Location)
+	require.NoError(t, err)
 }

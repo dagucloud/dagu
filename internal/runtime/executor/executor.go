@@ -113,6 +113,39 @@ type ParallelExecutor interface {
 	SetParamsList([]RunParams)
 }
 
+// NodesExecutor runs a step with nodes as one child run per node (RFC 013).
+type NodesExecutor interface {
+	Executor
+
+	// SetNodes sets the nodes the step matched, in name order.
+	SetNodes([]NodeRun)
+}
+
+// NodeRun is one node a step with nodes matched.
+type NodeRun struct {
+	// Node is the node's name.
+	Node string
+	// Disabled reports a node that does not run. It has a Run only when an
+	// earlier attempt of the step gave it a child run.
+	Disabled bool
+	// Removed reports a node of a retried step that has left the inventory.
+	// It does not run.
+	Removed bool
+	// Reuse reports a node of a retried step whose child run succeeded. The
+	// step keeps that run's result without running it again.
+	Reuse bool
+	// Worker reports a worker node, whose child run runs on that worker.
+	Worker bool
+	// Run starts the child run bound to the node.
+	Run RunParams
+}
+
+// Runs reports whether the node has a child run in the step: one that runs,
+// or one whose earlier result the step keeps.
+func (n NodeRun) Runs() bool {
+	return !n.Disabled && !n.Removed
+}
+
 // RunParams holds the parameters for running a sub DAG.
 type RunParams struct {
 	RunID          string
@@ -123,6 +156,14 @@ type RunParams struct {
 	// PassedEnv holds resolved "KEY=value" pairs the parent opted to share
 	// with the child run via the step's pass_env field.
 	PassedEnv []string
+	// Node names the node the child run is bound to (RFC 013).
+	Node string
+	// TargetWorkerID names the worker the child run runs on: the worker node
+	// it is bound to.
+	TargetWorkerID string
+	// ConfirmRecord asks the runner to confirm the record of the child run,
+	// as SubWorkflowRequest.ConfirmRecord states.
+	ConfirmRecord bool
 }
 
 // ChatMessageHandler is an interface for executors that handle chat session messages.
@@ -143,7 +184,8 @@ type ProgressCallbackAware interface {
 }
 
 // PushBackAware is implemented by executors that can incorporate
-// push-back feedback into their conversation flow.
+// push-back feedback into their conversation flow. It is called only for a step
+// that ran before the push-back.
 type PushBackAware interface {
 	SetPushBackContext(inputs map[string]string, iteration int)
 }
@@ -154,11 +196,33 @@ type PushBackPreviousStdoutAware interface {
 	SetPushBackPreviousStdout(path string)
 }
 
+// RepeatCheck describes the failed until check that made a step repeat.
+type RepeatCheck struct {
+	Attempt    int    // the execution about to start, counted from 1
+	Limit      int    // the step's repeat limit, or 0 for none
+	Command    string // the check as written in the repeat policy
+	OutputFile string // the output of the failed check
+}
+
+// RepeatCheckAware is implemented by executors that can tell their agent why
+// the step repeats. It is called only for an execution that follows a failed
+// check.
+type RepeatCheckAware interface {
+	SetRepeatCheck(check RepeatCheck)
+}
+
 // SubRunProvider is an interface for executors that spawn sub-DAG runs.
 // This is used by executors like chat (with tools) to report sub-runs
 // for UI drill-down functionality.
 type SubRunProvider interface {
 	GetSubRuns() []ir.SubDAGRun
+}
+
+// ConnectionCauseProvider is implemented by executors that run sub-DAG runs.
+// It reports the connections that caused the failure of those runs, when
+// each failed run had one, or nil.
+type ConnectionCauseProvider interface {
+	ConnectionCause() []string
 }
 
 // StatusDetailsProvider reports independently tracked executions within a node.
@@ -171,6 +235,20 @@ type StatusDetailsProvider interface {
 // for debugging and visibility purposes.
 type ToolDefinitionProvider interface {
 	GetToolDefinitions() []ir.ToolDefinition
+}
+
+// SkillDefinitionProvider is implemented by executors that report the skills
+// that the effective catalog offered to the LLM.
+type SkillDefinitionProvider interface {
+	GetSkillDefinitions() []ir.SkillDefinition
+}
+
+// UntrustedRunner is implemented by executors that can run an untrusted step
+// (Spec 103). Such an executor starts each process of the step through
+// untrusted.StartManagedProcess, which applies the rules of an untrusted step.
+// The runtime refuses an untrusted step whose executor does not implement it.
+type UntrustedRunner interface {
+	RunsUntrusted()
 }
 
 // OutputsProvider is implemented by executors that publish DAG/action outputs.
@@ -190,4 +268,29 @@ type OutputsValueProvider interface {
 type DeclaredOutputsProvider interface {
 	OutputsProvider
 	PublishesDeclaredOutputs() bool
+}
+
+// NamedOutputsPublisher is implemented by executors that publish every named
+// output of their step, such as a mocked action. Their outputs replace what
+// the step's output file, output_schema, object-form output, stdout.outputs,
+// and action would publish, and reach the references and run outputs those
+// sources reach. An output declared under Spec 012 publishes as text, and a
+// json one as its JSON text. String-form output still captures stdout.
+type NamedOutputsPublisher interface {
+	// NamedOutputs returns the value of each named output, by name, that a
+	// successful execution publishes.
+	NamedOutputs() map[string]any
+}
+
+// StdoutLogAware is implemented by executors that keep a file next to the
+// stdout log of their step, which a step and a handler both have.
+type StdoutLogAware interface {
+	SetStdoutLog(path string)
+}
+
+// SecretMaskerAware is implemented by executors that learn secret values
+// while they run, such as a token that a forced refresh mints. The step's
+// logs and outputs mask each value passed to mask from then on.
+type SecretMaskerAware interface {
+	SetSecretMasker(mask func(values ...string))
 }

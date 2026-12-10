@@ -6,7 +6,6 @@ package test
 import (
 	"context"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"path/filepath"
 	"testing"
 	"time"
@@ -71,7 +70,7 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 	dagRunRepository := file.NewDAGRunRepository(helper.Config)
 	ps := newProcRepository(helper.Config)
 	qs := store.NewQueueStore(helper.Backend.Collection(persis.CollectionQueue))
-	pauseStore := store.NewSchedulerPauseStore(helper.Backend.Collection(persis.CollectionSchedulerState))
+	pauseStore := store.NewSchedulerPauseStore(helper.Backend.Collection(persis.CollectionSchedulerProcess))
 
 	// Create DAG run manager
 	drm := runtime.NewManager(dagRunRepository, ps, helper.Config)
@@ -83,7 +82,8 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 		ds,
 		helper.Config.DAGDiscovery.Recursive,
 		helper.Config.Paths.BaseConfig,
-		workspace.BaseConfigDir(helper.Config.Paths.DAGsDir),
+		helper.Config.WorkspaceBaseConfigDir(),
+		filedag.WatchCalendars(helper.Config.Paths.CalendarsDir),
 	)
 
 	// Update helper with scheduler-specific stores
@@ -103,11 +103,12 @@ func SetupScheduler(t *testing.T, opts ...HelperOption) *Scheduler {
 	return sch
 }
 
-// NewSchedulerInstance creates a new scheduler instance for testing
-func (s *Scheduler) NewSchedulerInstance(t *testing.T) (*scheduler.Scheduler, error) {
+// NewSchedulerInstance creates a new scheduler instance for testing, with
+// the helper's dependencies as each of edits changes them.
+func (s *Scheduler) NewSchedulerInstance(t *testing.T, edits ...func(*scheduler.Dependencies)) (*scheduler.Scheduler, error) {
 	t.Helper()
 
-	return scheduler.New(s.Config, scheduler.Dependencies{
+	deps := scheduler.Dependencies{
 		EntryReader:         s.EntryReader,
 		DAGRunManager:       s.DAGRunMgr,
 		DAGRepository:       s.DAGRepository,
@@ -117,7 +118,11 @@ func (s *Scheduler) NewSchedulerInstance(t *testing.T) (*scheduler.Scheduler, er
 		ServiceRegistry:     s.ServiceRegistry,
 		CoordinatorClient:   s.CoordinatorCli,
 		SchedulerPauseStore: s.PauseStore,
-	})
+	}
+	for _, edit := range edits {
+		edit(&deps)
+	}
+	return scheduler.New(s.Config, deps)
 }
 
 // Start starts the scheduler instance

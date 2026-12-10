@@ -1,0 +1,63 @@
+<!doctype html>
+<!--
+Copyright (C) 2026 Yota Hamada
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Welcome to Dagu Desktop</title>
+    <link rel="stylesheet" href="settings.css" />
+    <script src="welcome.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <section>
+        <h2>Dagu keeps running</h2>
+        <p>
+          Dagu runs in the background from login to logout and keeps your
+          schedules, also when you close this window. The icon in the menu
+          bar or tray shows how Dagu is and lets you stop it. Choosing Quit
+          Dagu Desktop there stops Dagu until the app opens again.
+        </p>
+      </section>
+
+      <section>
+        <h2>Where Dagu is</h2>
+        <dl>
+          <dt>Data folder</dt>
+          <dd id="data-dir"></dd>
+          <dt>Web address</dt>
+          <dd id="url"></dd>
+        </dl>
+        <p class="hint" id="sign-in"></p>
+      </section>
+
+      <section id="cli-section" hidden>
+        <h2>Command line tool</h2>
+        <p class="hint">Run dagu in a terminal with the same workflows and data.</p>
+        <button type="button" id="install-cli">Install the Command Line Tool…</button>
+      </section>
+
+      <section id="credentials-section" hidden>
+        <h2>Shell credentials</h2>
+        <p class="hint">
+          Your shell sets these. Dagu Desktop can keep them in the keychain so
+          that Dagu gets them in the background. Keeping them restarts Dagu;
+          runs in progress keep running.
+        </p>
+        <div id="credentials"></div>
+        <button type="button" id="keep">Keep in Keychain</button>
+      </section>
+
+      <section id="unsupported-section" hidden>
+        <h2>Not carried over</h2>
+        <p class="hint">Dagu Desktop does not pass these settings of your shell to Dagu:</p>
+        <p id="unsupported"></p>
+      </section>
+
+      <p id="status" role="status"></p>
+    </main>
+  </body>
+</html>

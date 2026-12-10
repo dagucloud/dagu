@@ -21,7 +21,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { TOKEN_KEY, useIsAdmin } from '@/contexts/AuthContext';
+import { useIsAdmin } from '@/contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useLicense } from '@/hooks/useLicense';
 import dayjs from '@/lib/dayjs';
@@ -46,6 +47,7 @@ const COMMUNITY_API_KEY_LIMIT = 2;
 function surfaceLabel(surface: string): string {
   if (surface === 'rest_api') return 'REST';
   if (surface === 'mcp') return 'MCP';
+  if (surface === 'a2a') return 'A2A';
   return surface;
 }
 
@@ -81,14 +83,11 @@ export default function APIKeysPage() {
 
   const fetchAPIKeys = useCallback(async () => {
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = appBarContext.selectedRemoteNode || 'local';
       const response = await fetch(
         `${config.apiURL}/api-keys?remoteNode=${remoteNode}`,
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -113,15 +112,12 @@ export default function APIKeysPage() {
     if (!deletingKey) return;
 
     try {
-      const token = localStorage.getItem(TOKEN_KEY);
       const remoteNode = appBarContext.selectedRemoteNode || 'local';
       const response = await fetch(
         `${config.apiURL}/api-keys/${deletingKey.id}?remoteNode=${remoteNode}`,
         {
           method: 'DELETE',
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
+          headers: getSessionHeaders(),
         }
       );
 
@@ -203,7 +199,7 @@ export default function APIKeysPage() {
               />
             </p>
             {isAdmin && (
-              <Link to="/license" className="mt-2 inline-block underline">
+              <Link to="/settings" className="mt-2 inline-block underline">
                 <I18nText text="Plan & features" />
               </Link>
             )}

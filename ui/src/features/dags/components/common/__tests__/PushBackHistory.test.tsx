@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import dayjs from '@/lib/dayjs';
 import PushBackHistory from '../PushBackHistory';
@@ -22,7 +22,7 @@ describe('PushBackHistory', () => {
 
     expect(screen.getByText('5 minutes ago')).toHaveAttribute(
       'title',
-      dayjs(at).format('YYYY-MM-DD HH:mm:ss Z')
+      dayjs(at).format('YYYY-MM-DD HH:mm:ss')
     );
   });
 

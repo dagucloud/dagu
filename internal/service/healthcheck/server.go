@@ -19,6 +19,12 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 )
 
+// Path is the path of the health endpoint a Server serves.
+const Path = "/health"
+
+// readyPath is the path of the readiness endpoint a Server serves.
+const readyPath = "/ready"
+
 // Server represents a lightweight HTTP health check server for a service.
 type Server struct {
 	mu         sync.Mutex
@@ -28,11 +34,16 @@ type Server struct {
 	listenAddr string
 	boundAddr  string
 	service    string
+	roleFunc   func() string
+	readyFunc  func() bool
 }
 
 // Response represents the health check response.
 type Response struct {
 	Status string `json:"status"`
+	// Role names the instance's part in a group, such as "active" or "standby".
+	// It is empty for a service without roles.
+	Role string `json:"role,omitempty"`
 }
 
 // NewServer creates a new health check server for the given service and port.
@@ -53,6 +64,23 @@ func NewServerWithAddr(service, addr string) *Server {
 	}
 }
 
+// SetRoleFunc makes the server report the instance's role and answer
+// /health?role=<role> with 503 when the instance holds a different role.
+func (h *Server) SetRoleFunc(fn func() string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.roleFunc = fn
+}
+
+// SetReadyFunc makes the server answer /ready with 503 while ready reports
+// false, as for a process that is alive but cannot take work yet. Without
+// it, /ready answers 200 whenever the server runs.
+func (h *Server) SetReadyFunc(ready func() bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.readyFunc = ready
+}
+
 // URL returns the currently bound HTTP base URL for the health server.
 // It is primarily intended for tests and diagnostics.
 func (h *Server) URL() string {
@@ -69,7 +97,8 @@ func (h *Server) URL() string {
 	return "http://" + h.boundAddr
 }
 
-// Start starts the health check server.
+// Start starts the health check server. It does nothing while the server
+// runs.
 func (h *Server) Start(ctx context.Context) error {
 	if h.listenAddr == "" || (h.port == 0 && h.listenAddr == ":0") {
 		logger.Info(ctx, "Health check server disabled",
@@ -78,11 +107,18 @@ func (h *Server) Start(ctx context.Context) error {
 		)
 		return nil
 	}
+	h.mu.Lock()
+	running := h.server != nil
+	h.mu.Unlock()
+	if running {
+		return nil
+	}
 
 	router := chi.NewRouter()
 	router.Use(middleware.RequestID)
 	router.Use(middleware.Recoverer)
-	router.Get("/health", h.healthHandler)
+	router.Get(Path, h.healthHandler)
+	router.Get(readyPath, h.readyHandler)
 
 	server := &http.Server{
 		Addr:              h.listenAddr,
@@ -167,17 +203,50 @@ func (h *Server) Stop(ctx context.Context) error {
 	return nil
 }
 
-func (h *Server) healthHandler(w http.ResponseWriter, _ *http.Request) {
-	response := Response{Status: "healthy"}
+func (h *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
+	response := Response{Status: "healthy", Role: h.role()}
+
+	code := http.StatusOK
+	if want := r.URL.Query().Get("role"); want != "" && want != response.Role {
+		code = http.StatusServiceUnavailable
+	}
 
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(code)
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		logger.Error(context.Background(), "Failed to encode health response",
 			slog.String("service", h.serviceName()),
 			tag.Error(err),
 		)
 	}
+}
+
+func (h *Server) readyHandler(w http.ResponseWriter, _ *http.Request) {
+	h.mu.Lock()
+	ready := h.readyFunc
+	h.mu.Unlock()
+	response, code := Response{Status: "ready"}, http.StatusOK
+	if ready != nil && !ready() {
+		response, code = Response{Status: "starting"}, http.StatusServiceUnavailable
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		logger.Error(context.Background(), "Failed to encode readiness response",
+			slog.String("service", h.serviceName()),
+			tag.Error(err),
+		)
+	}
+}
+
+func (h *Server) role() string {
+	h.mu.Lock()
+	fn := h.roleFunc
+	h.mu.Unlock()
+	if fn == nil {
+		return ""
+	}
+	return fn()
 }
 
 func (h *Server) serviceName() string {

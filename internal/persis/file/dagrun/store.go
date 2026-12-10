@@ -4,7 +4,9 @@
 package dagrun
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/runpath"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -23,10 +26,15 @@ var _ persis.DAGRunStore = (*Store)(nil)
 
 const defaultRetryCandidateCacheLimit = 2000
 
+// latestAttemptLookback is how many of the newest runs are searched for the
+// latest attempt when the latest-attempt pointer is unusable.
+const latestAttemptLookback = 10
+
 // Store manages DAG run status files on the local filesystem.
 type Store struct {
 	baseDir         string
 	artifactDir     string
+	paths           runpath.Mapper
 	cache           *fileutil.Cache[*ir.DAGRunStatus]
 	retryCandidates retryCandidateCache
 	listTuning      statusListTuning
@@ -38,6 +46,7 @@ type StoreOption func(*options)
 type options struct {
 	fileCache                *fileutil.Cache[*ir.DAGRunStatus]
 	artifactDir              string
+	paths                    runpath.Mapper
 	retryCandidateCacheLimit int
 }
 
@@ -52,6 +61,14 @@ func WithHistoryFileCache(cache *fileutil.Cache[*ir.DAGRunStatus]) StoreOption {
 func WithArtifactDir(dir string) StoreOption {
 	return func(o *options) {
 		o.artifactDir = dir
+	}
+}
+
+// WithRunPaths sets how run records store the paths of their logs, step
+// output, and artifact directories.
+func WithRunPaths(paths runpath.Mapper) StoreOption {
+	return func(o *options) {
+		o.paths = paths
 	}
 }
 
@@ -81,6 +98,7 @@ func NewStore(baseDir string, opts ...StoreOption) *Store {
 	return &Store{
 		baseDir:         baseDir,
 		artifactDir:     cfg.artifactDir,
+		paths:           cfg.paths,
 		cache:           cfg.fileCache,
 		retryCandidates: retryCandidateCache{limit: cfg.retryCandidateCacheLimit},
 		listTuning:      defaultStatusListTuning,
@@ -91,15 +109,45 @@ func NewStore(baseDir string, opts ...StoreOption) *Store {
 // which every caller needs so that artifact paths resolve against the root the
 // deployment configured rather than one inferred from the run directory.
 func (store *Store) dataRoot(dagName string) DataRoot {
-	return NewDataRootWithArtifactDir(store.baseDir, dagName, store.artifactDir)
+	root := NewDataRootWithArtifactDir(store.baseDir, dagName, store.artifactDir)
+	root.paths = store.paths
+	return root
+}
+
+// dagRun opens the run in dir with the store's record paths attached. Only
+// writes need the artifact root, so it is left out for runs that are read.
+func (store *Store) dagRun(dir string) (*DAGRun, error) {
+	return newDAGRun(dir, "", store.paths)
+}
+
+// runHistoryDirName is the directory of the run history of a DAG, beside the
+// dag-runs directory that the retention prunes.
+const runHistoryDirName = "run-history"
+
+// RunHistoryDir returns the directory of the run history of a DAG
+// (specs/100-service-run-history.md).
+func (store *Store) RunHistoryDir(dagName string) string {
+	// The directory of the runs: a second directory for the DAG would hide the
+	// runs that an earlier version kept under a legacy name.
+	return filepath.Join(store.baseDir, existingDAGDirName(store.baseDir, dagName), runHistoryDirName)
+}
+
+// queryCache returns the status cache that a query reads through, or nil
+// when the query keeps its statuses out of it.
+func (store *Store) queryCache(opts persis.DAGRunStatusQuery) *fileutil.Cache[*ir.DAGRunStatus] {
+	if opts.SkipStatusCache {
+		return nil
+	}
+	return store.cache
 }
 
 // resolveStatus resolves and filters a DAGRunStatus for a single dagRun.
 // Uses the index summary for fast filtering when available, falling back to
-// reading status.jsonl directly.
+// reading status.jsonl through cache, or around any cache when it is nil.
 func (store *Store) resolveStatus(
 	ctx context.Context,
 	dagRun *DAGRun,
+	cache *fileutil.Cache[*ir.DAGRunStatus],
 	labelFilters []ir.LabelFilter,
 	workspaceFilter *workspace.WorkspaceFilter,
 	statusesFilter map[ir.Status]struct{},
@@ -148,12 +196,15 @@ func (store *Store) resolveStatus(
 			AutoRetryMaxInterval: s.AutoRetryMaxInterval,
 			ProcGroup:            s.ProcGroup,
 			DefinitionID:         s.DefinitionID,
-			ArchiveDir:           s.ArchiveDir,
+			ArchiveDir:           store.paths.ResolveArtifact(s.ArchiveDir),
+			BackfillID:           s.BackfillID,
+			RetryDisabled:        s.RetryDisabled,
+			Dates:                s.Dates,
 		}
 	}
 
 	// Standard path: discover latest attempt and read status.
-	run, err := dagRun.LatestAttempt(ctx, store.cache)
+	run, err := dagRun.LatestAttempt(ctx, cache)
 	if err != nil {
 		if !errors.Is(err, dagrun.ErrNoStatusData) {
 			logger.Error(ctx, "Failed to get latest run", tag.Error(err))
@@ -223,7 +274,9 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return nil, false, err
 	}
 
-	status, err := attempt.ReadStatus(ctx)
+	// Mutate changes the status in place, so it must not be the one shared
+	// through the cache with other readers.
+	status, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -240,14 +293,39 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return status, false, nil
 	}
 
+	// Keep the encoded status from before Mutate, so a Mutate that changes
+	// nothing can be told apart from one that does.
+	unchanged, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
+	}
+	if err := req.Mutate(status); err != nil {
+		return nil, false, err
+	}
+	mutated, err := json.Marshal(status)
+	if err != nil {
+		return nil, false, fmt.Errorf("encode status: %w", err)
+	}
+	if bytes.Equal(unchanged, mutated) {
+		// The stored status already is the requested one: report the swap,
+		// but leave the file as it was.
+		return status, true, nil
+	}
+	// Mutate may wait on side effects, such as a queue publication, and nothing
+	// renews the lock meanwhile. Past the stale threshold a contender can take
+	// the lock and write a newer status, which this snapshot would overwrite.
+	// Renewing first fails once ownership is lost and restarts the lease.
+	if err := root.Heartbeat(ctx); err != nil {
+		return nil, false, fmt.Errorf("lock for dag-run %s was lost before the status write: %w", dagRun.ID, err)
+	}
+
+	// Open only once there is a status to write: Close compacts the file, and
+	// a swap that writes nothing must leave it as it was.
 	if err := attempt.Open(ctx); err != nil {
 		return nil, false, fmt.Errorf("open attempt: %w", err)
 	}
 	defer func() { _ = attempt.Close(ctx) }()
 
-	if err := req.Mutate(status); err != nil {
-		return nil, false, err
-	}
 	if err := attempt.Write(ctx, *status); err != nil {
 		return nil, false, err
 	}
@@ -290,8 +368,12 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		}
 		run = r
 	} else {
-		// Check if the dag-run already exists
-		existingRun, _ := dataRoot.FindByDAGRunID(ctx, req.DAGRunID)
+		// Check if the dag-run already exists. A failed lookup must not count as
+		// "no such run", or a scheduler could start a slot twice.
+		existingRun, err := dataRoot.FindByDAGRunID(ctx, req.DAGRunID)
+		if err != nil && !errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			return nil, fmt.Errorf("failed to check for an existing dag-run: %w", err)
+		}
 		if existingRun != nil {
 			// Error if the dag-run already exists
 			return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunAlreadyExists, req.DAGRunID)
@@ -303,6 +385,9 @@ func (store *Store) CreateAttempt(ctx context.Context, req persis.DAGRunCreateAt
 		run = r
 	}
 
+	if err := run.ensureAttemptIDFree(req); err != nil {
+		return nil, err
+	}
 	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create attempt: %w", err)
@@ -347,6 +432,9 @@ func (store *Store) newChildAttempt(ctx context.Context, req persis.DAGRunCreate
 		run = r
 	}
 
+	if err := run.ensureAttemptIDFree(req); err != nil {
+		return nil, err
+	}
 	attempt, err := run.CreateAttempt(ctx, ts, store.cache, req.AttemptID)
 	if err != nil {
 		logger.Error(ctx, "Failed to create sub dag-run attempt", tag.Error(err))
@@ -403,18 +491,29 @@ func (store *Store) LatestAttempt(ctx context.Context, query persis.DAGRunLatest
 		return attempt, nil
 	}
 
-	// Get the latest execution data.
-	latest := root.Latest(ctx, 1)
-	if len(latest) == 0 {
-		return nil, dagrun.ErrNoStatusData
+	runs, err := root.Latest(ctx, latestAttemptLookback)
+	if err != nil {
+		return nil, err
 	}
-	attempt, err := latest[0].LatestAttempt(ctx, store.cache)
-	if err == nil {
+	if len(runs) == 0 {
+		return nil, dagrun.ErrDAGRunIDNotFound
+	}
+	// A run without a visible attempt, such as one whose creation was cut
+	// short, does not hide the runs before it.
+	for _, run := range runs {
+		attempt, err := run.LatestAttempt(ctx, store.cache)
+		if errors.Is(err, dagrun.ErrNoStatusData) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		if markerErr := updateLatestAttemptPointer(ctx, attempt.file); markerErr != nil {
 			logger.Debug(ctx, "Failed to refresh DAG-run latest attempt pointer", tag.Error(markerErr))
 		}
+		return attempt, nil
 	}
-	return attempt, err
+	return nil, dagrun.ErrNoStatusData
 }
 
 // latestAttemptAfter lists root for its newest run created at or after cutoff
@@ -444,6 +543,17 @@ func (store *Store) FindAttempt(ctx context.Context, ref ir.DAGRunRef) (dagrun.A
 	}
 
 	return run.LatestAttempt(ctx, store.cache)
+}
+
+// ListAttempts returns the visible attempts of a DAG run, newest first,
+// including attempts that hold no status yet.
+func (store *Store) ListAttempts(ctx context.Context, ref ir.DAGRunRef) ([]dagrun.Attempt, error) {
+	root := store.dataRoot(ref.Name)
+	run, err := root.FindByDAGRunID(ctx, ref.ID)
+	if err != nil {
+		return nil, err
+	}
+	return run.listAttempts(ctx, store.cache)
 }
 
 // FindSubAttempt finds a sub dag-run by its ID.
@@ -498,6 +608,16 @@ func (store *Store) RemoveDAGRun(ctx context.Context, req persis.DAGRunRemoveReq
 	run, err := root.FindByDAGRunID(ctx, dagRun.ID)
 	if err != nil {
 		return fmt.Errorf("failed to find dag-run %s: %w", dagRun.ID, err)
+	}
+
+	if req.ExpectedAttemptID != "" {
+		newest, err := run.newestAttemptID()
+		if err != nil {
+			return fmt.Errorf("failed to list attempts of dag-run %s: %w", dagRun.ID, err)
+		}
+		if newest != req.ExpectedAttemptID {
+			return fmt.Errorf("%w: attempt %s is not the newest", dagrun.ErrDAGRunActive, req.ExpectedAttemptID)
+		}
 	}
 
 	if req.RejectActive {

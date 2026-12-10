@@ -4,6 +4,7 @@
 package fileutil
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -31,6 +32,30 @@ func ReadFile(path string) ([]byte, error) {
 		return nil
 	})
 	return data, err
+}
+
+// Open opens a file for reading, retrying transient Windows sharing
+// violations while another process releases it.
+func Open(path string) (*os.File, error) {
+	var file *os.File
+	err := retryWindowsFileOp(func() error {
+		opened, err := os.Open(path) //nolint:gosec // caller controls internal path
+		file = opened
+		return err
+	})
+	return file, err
+}
+
+// OpenInRoot opens a confined file for reading, retrying transient Windows
+// sharing violations without giving up the root's path confinement.
+func OpenInRoot(root *os.Root, name string) (*os.File, error) {
+	var file *os.File
+	err := retryWindowsFileOp(func() error {
+		opened, err := root.Open(name)
+		file = opened
+		return err
+	})
+	return file, err
 }
 
 // ReadFileWithRetry retries transient Windows sharing violations while reading
@@ -71,10 +96,21 @@ func Stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
+// RemoveInRoot removes name inside root. It refuses a name that leaves
+// root, also through a symbolic link, and retries transient Windows sharing
+// violations.
+func RemoveInRoot(root *os.Root, name string) error {
+	return retryWindowsFileOp(func() error { return root.Remove(name) })
+}
+
 // Remove retries transient Windows sharing violations while deleting a file.
 func Remove(path string) error {
 	return retryWindowsFileOp(func() error {
-		return os.Remove(path)
+		err := os.Remove(path)
+		if err != nil && clearReadOnlyDir(path) {
+			return os.Remove(path)
+		}
+		return err
 	})
 }
 
@@ -158,6 +194,17 @@ func Rename(oldPath, newPath string) error {
 	})
 }
 
+// RenameDirNoReplace atomically moves a completed directory without replacing
+// an existing destination. Unsupported filesystems fail closed.
+func RenameDirNoReplace(ctx context.Context, source, target string) error {
+	return retryWindowsFileOpContext(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return renameDirNoReplace(source, target)
+	})
+}
+
 // RenameWithRetry retries transient Windows sharing violations while renaming a file.
 //
 // Deprecated: use Rename.
@@ -185,6 +232,12 @@ func ReplaceFileWithRetry(source, target string) error {
 
 // retryWindowsFileOp retries transient Windows file operation failures.
 func retryWindowsFileOp(op func() error) error {
+	return retryWindowsFileOpContext(context.Background(), op)
+}
+
+// retryWindowsFileOpContext is retryWindowsFileOp that stops retrying when
+// ctx ends, and then returns the last error of op.
+func retryWindowsFileOpContext(ctx context.Context, op func() error) error {
 	err := op()
 	if err == nil || !IsTransientFileError(err) {
 		return err
@@ -192,7 +245,13 @@ func retryWindowsFileOp(op func() error) error {
 
 	wait := windowsFileRetryInitialWait
 	for range windowsFileRetryAttempts {
-		time.Sleep(wait)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
 		err = op()
 		if err == nil || !IsTransientFileError(err) {
 			return err

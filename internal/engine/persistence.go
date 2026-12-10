@@ -10,11 +10,15 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/build"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
+	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/secret/providers"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
@@ -49,6 +53,49 @@ type RuntimeStores struct {
 	SecretStore          secret.Store
 	ProfileStore         profile.Store
 	MaterializationStore build.MaterializationStore
+	// OpenConnectionStore opens the store that local runs check their
+	// declared connections against. It is called once per run, on the
+	// first check. When nil, runs do not check their connections.
+	OpenConnectionStore func() (connection.Store, error)
+	// ConnectionLocks are the locks that a run's broker refreshes tokens
+	// under. When nil, a run gets no connection token.
+	ConnectionLocks connection.Locks
+
+	// connectionChecker checks a run's connections against the store that
+	// OpenConnectionStore opens, or is nil without it. It refuses every
+	// connection while connections are off.
+	connectionChecker rtagent.ConnectionChecker
+	// secretResolver and profileResolver resolve in the project alone while
+	// projects are on, and are nil while they are off.
+	secretResolver  providers.ReferenceResolver
+	profileResolver profile.RuntimeResolver
+}
+
+// subDAGSecretResolver returns the resolver a sub-DAG run uses for its
+// secrets, or nil when the run builds its own.
+func (s RuntimeStores) subDAGSecretResolver() func(*ir.DAG) providers.ReferenceResolver {
+	if s.secretResolver == nil {
+		return nil
+	}
+	return func(*ir.DAG) providers.ReferenceResolver { return s.secretResolver }
+}
+
+// subDAGConnectionChecker returns the checker a sub-DAG run uses for its
+// connections, or nil when its connections are not checked.
+func (s RuntimeStores) subDAGConnectionChecker() func(*ir.DAG) rtagent.ConnectionChecker {
+	if s.connectionChecker == nil {
+		return nil
+	}
+	return func(*ir.DAG) rtagent.ConnectionChecker { return s.connectionChecker }
+}
+
+// subDAGProfileResolver returns the resolver a sub-DAG run uses for its
+// profiles, or nil when the run builds its own.
+func (s RuntimeStores) subDAGProfileResolver() func(*ir.DAG) profile.RuntimeResolver {
+	if s.profileResolver == nil {
+		return nil
+	}
+	return func(*ir.DAG) profile.RuntimeResolver { return s.profileResolver }
 }
 
 func buildPersistence(ctx context.Context, cfg *config.Config, opts Options) (Persistence, error) {

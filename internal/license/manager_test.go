@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -103,7 +105,9 @@ func stopWithTimeout(t *testing.T, m *Manager, timeout time.Duration) {
 	case <-done:
 		// OK
 	case <-time.After(timeout):
-		t.Fatal("Stop() did not return within timeout — possible goroutine leak")
+		// The stacks show what Stop is still waiting for.
+		buf := make([]byte, 1<<20)
+		t.Fatalf("Stop() did not return within timeout — possible goroutine leak\n%s", buf[:runtime.Stack(buf, true)])
 	}
 }
 
@@ -708,33 +712,11 @@ func TestManager_ServerName(t *testing.T) {
 func TestManager_CloudCredentials(t *testing.T) {
 	// Subtests use t.Setenv so the parent must not call t.Parallel.
 
-	t.Run("online activation", func(t *testing.T) {
-		pub, priv := testKeyPair(t)
-		claims := validClaims()
-		claims.ID = "lic-1"
-		token := signToken(t, priv, claims)
-		srv := newMockCloudServer(t, mockCloudServerConfig{
-			activateHandler:  activateHandlerFn(token, "hb-secret"),
-			heartbeatHandler: heartbeatHandlerFn(token),
+	for plan, free := range map[string]bool{"pro": false, PlanFree: true} {
+		t.Run("online activation on "+plan, func(t *testing.T) {
+			testOnlineCloudCredentials(t, plan, free)
 		})
-		dir := t.TempDir()
-		m := NewManager(ManagerConfig{LicenseDir: dir, CloudURL: srv.URL + "/"}, pub, nil, slog.Default())
-		t.Cleanup(func() { stopWithTimeout(t, m, 5*time.Second) })
-
-		_, err := m.ActivateWithKey(context.Background(), "key")
-		require.NoError(t, err)
-		serverID, err := GetOrCreateServerID(dir)
-		require.NoError(t, err)
-
-		creds, ok := m.CloudCredentials()
-		require.True(t, ok)
-		assert.Equal(t, CloudCredentials{
-			CloudURL:        srv.URL,
-			LicenseID:       "lic-1",
-			ServerID:        serverID,
-			HeartbeatSecret: "hb-secret",
-		}, creds)
-	})
+	}
 
 	offline := map[string]func(t *testing.T, licenseDir, token string){
 		"inline JWT": func(t *testing.T, _, token string) {
@@ -769,6 +751,40 @@ func TestManager_CloudCredentials(t *testing.T) {
 		_, ok := m.CloudCredentials()
 		assert.False(t, ok)
 	})
+}
+
+// testOnlineCloudCredentials activates a license of the plan online and
+// checks the credentials reports carry, free set on free monitoring.
+func testOnlineCloudCredentials(t *testing.T, plan string, free bool) {
+	t.Helper()
+	pub, priv := testKeyPair(t)
+	claims := validClaims()
+	claims.ID = "lic-1"
+	claims.Plan = plan
+	token := signToken(t, priv, claims)
+	srv := newMockCloudServer(t, mockCloudServerConfig{
+		activateHandler:  activateHandlerFn(token, "hb-secret"),
+		heartbeatHandler: heartbeatHandlerFn(token),
+	})
+	dir := t.TempDir()
+	m := NewManager(ManagerConfig{LicenseDir: dir, CloudURL: srv.URL + "/"}, pub, nil, slog.Default())
+	t.Cleanup(func() { stopWithTimeout(t, m, 5*time.Second) })
+
+	_, err := m.ActivateWithKey(context.Background(), "key")
+	require.NoError(t, err)
+	serverID, err := GetOrCreateServerID(dir)
+	require.NoError(t, err)
+
+	creds, ok := m.CloudCredentials()
+	require.True(t, ok)
+	assert.Equal(t, CloudCredentials{
+		CloudURL:        srv.URL,
+		LicenseID:       "lic-1",
+		ServerID:        serverID,
+		HeartbeatSecret: "hb-secret",
+		Free:            free,
+		Plan:            plan,
+	}, creds)
 }
 
 func TestManager_ActivateWithKey(t *testing.T) {
@@ -1086,6 +1102,98 @@ func TestManager_doHeartbeat(t *testing.T) {
 		assert.True(t, m.Checker().IsCommunity(), "in-memory state must be cleared after 401")
 		assert.Equal(t, licenseUnauthorizedFailure, m.Failure())
 		assert.Equal(t, 0, store.removeCalls, "stored activation must NOT be removed by heartbeat failure")
+	})
+
+	// Replicas share the store. Another replica activating rotates the secret
+	// held by the console, and saves the new one there.
+	t.Run("401 retries with a secret rotated in the store", func(t *testing.T) {
+		t.Parallel()
+
+		pub, priv := testKeyPair(t)
+		claims := validClaims()
+		token := signToken(t, priv, claims)
+		refreshed := signToken(t, priv, validClaims())
+
+		srv := newMockCloudServer(t, mockCloudServerConfig{
+			heartbeatHandler: func(w http.ResponseWriter, r *http.Request) {
+				var req HeartbeatRequest
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+				if req.HeartbeatSecret != "rotated" {
+					errorHandlerFn(http.StatusUnauthorized, "unauthorized")(w, r)
+					return
+				}
+				heartbeatHandlerFn(refreshed)(w, r)
+			},
+		})
+
+		stale := makeAD("server-001")
+		rotated := *stale
+		rotated.HeartbeatSecret = "rotated"
+		store := &mockActivationStore{data: &rotated}
+		m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: srv.URL}, pub, store, slog.Default())
+		m.state.Update(claims, token)
+
+		m.doHeartbeat(context.Background(), stale)
+
+		assert.False(t, m.Checker().IsCommunity(), "a rotated secret must not clear the license")
+		assert.Empty(t, m.Failure())
+		assert.Equal(t, "rotated", m.currentActivation().HeartbeatSecret)
+	})
+
+	// The store keeps changing under a heartbeat. One retry is the limit, and
+	// credentials still in flux say nothing about the license.
+	t.Run("401 retries once and keeps the license", func(t *testing.T) {
+		t.Parallel()
+
+		pub, priv := testKeyPair(t)
+		claims := validClaims()
+		token := signToken(t, priv, claims)
+
+		var calls atomic.Int32
+		srv := newMockCloudServer(t, mockCloudServerConfig{
+			heartbeatHandler: func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				errorHandlerFn(http.StatusUnauthorized, "unauthorized")(w, r)
+			},
+		})
+
+		ad := makeAD("server-001")
+		store := &changingActivationStore{base: *ad}
+		m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: srv.URL}, pub, store, slog.Default())
+		m.state.Update(claims, token)
+
+		m.doHeartbeat(context.Background(), ad)
+
+		assert.EqualValues(t, 2, calls.Load())
+		assert.False(t, m.Checker().IsCommunity(), "changing credentials must not clear the license")
+	})
+
+	t.Run("401 with an unchanged stored secret does not retry", func(t *testing.T) {
+		t.Parallel()
+
+		pub, priv := testKeyPair(t)
+		claims := validClaims()
+		token := signToken(t, priv, claims)
+
+		var calls atomic.Int32
+		srv := newMockCloudServer(t, mockCloudServerConfig{
+			heartbeatHandler: func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				errorHandlerFn(http.StatusUnauthorized, "unauthorized")(w, r)
+			},
+		})
+
+		ad := makeAD("server-001")
+		stored := *ad
+		store := &mockActivationStore{data: &stored}
+		m := NewManager(ManagerConfig{LicenseDir: t.TempDir(), CloudURL: srv.URL}, pub, store, slog.Default())
+		m.state.Update(claims, token)
+
+		m.doHeartbeat(context.Background(), ad)
+
+		assert.EqualValues(t, 1, calls.Load())
+		assert.True(t, m.Checker().IsCommunity())
+		assert.Equal(t, licenseUnauthorizedFailure, m.Failure())
 	})
 
 	t.Run("network error leaves state unchanged with cached token", func(t *testing.T) {
@@ -1682,6 +1790,7 @@ func TestStoredCloudCredentials(t *testing.T) {
 		LicenseID:       "lic-1",
 		ServerID:        "srv-1",
 		HeartbeatSecret: "hb-secret",
+		Plan:            "pro",
 	}, got)
 
 	_, otherPriv := testKeyPair(t)
@@ -1694,4 +1803,17 @@ func TestStoredCloudCredentials(t *testing.T) {
 	}}, pub, "")()
 	require.True(t, ok)
 	assert.Equal(t, defaultCloudURL, got.CloudURL)
+}
+
+// changingActivationStore holds different credentials on every load.
+type changingActivationStore struct {
+	mockActivationStore
+	base  ActivationData
+	loads atomic.Int32
+}
+
+func (s *changingActivationStore) Load() (*ActivationData, error) {
+	data := s.base
+	data.HeartbeatSecret = fmt.Sprintf("rotated-%d", s.loads.Add(1))
+	return &data, nil
 }

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
 type ipAccessPolicy struct {
@@ -78,6 +79,23 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// fromTrustedProxy reports whether the request's direct peer is a trusted
+// proxy. With no trusted proxies configured, only loopback peers qualify. A
+// request on the local socket never does.
+func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
+	if auth.FromLocalSocket(r) {
+		return false
+	}
+	peer, err := parseRequestIP(r.RemoteAddr)
+	if err != nil {
+		return false
+	}
+	if len(p.trustedProxies) == 0 {
+		return peer.IsLoopback()
+	}
+	return prefixesContain(p.trustedProxies, peer)
 }
 
 func (p *ipAccessPolicy) clientIP(r *http.Request) (netip.Addr, error) {

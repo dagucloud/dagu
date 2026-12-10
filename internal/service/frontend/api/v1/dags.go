@@ -4,7 +4,10 @@
 package api
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	osrt "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,13 +25,16 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
@@ -36,10 +43,23 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-const defaultHistoryLimit = 30
+// maxRunSortDAGs caps how many matching DAGs the server will read when sorting
+// by status or lastRun. The sort key is the latest run of each DAG, which is
+// only known after reading every matching DAG, so the set is bounded to keep
+// the per-DAG status reads reasonable. Above the cap the list falls back to
+// the name sort.
+const maxRunSortDAGs = 300
+
+const (
+	defaultHistoryLimit = 30
+	// upcomingRunsLimit caps the fire times listed in DAG details.
+	upcomingRunsLimit = 10
+	// coincidenceScanLimit caps the fire times searched for schedules due at
+	// the same time. It covers about 41 days of an hourly schedule.
+	coincidenceScanLimit = 1000
+)
 
 // resolveDAGName returns the DAG name from metadata, or falls back to fileName if metadata lookup fails.
 func (a *API) resolveDAGName(ctx context.Context, fileName string) string {
@@ -82,6 +102,31 @@ func (a *API) checkSingletonQueued(ctx context.Context, dag *ir.DAG) error {
 	return nil
 }
 
+// checkServiceRun returns a conflict if a new run of a DAG that sets restart_policy
+// would run next to its active run.
+func (a *API) checkServiceRun(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if err := a.dagRunMgr.CheckServiceRun(ctx, dag, dagRunID); err != nil {
+		return &Error{
+			HTTPStatus: http.StatusConflict,
+			Code:       api.ErrorCodeConflict,
+			Message:    err.Error(),
+		}
+	}
+	return nil
+}
+
+// checkServiceRunOfDefinition is checkServiceRun for a DAG from a run snapshot or
+// a request. Its current definition, which the scheduler follows, decides whether
+// it is a service, and the given DAG once the definition is gone.
+func (a *API) checkServiceRunOfDefinition(ctx context.Context, dag *ir.DAG, dagRunID string) error {
+	if a.dagRepository != nil {
+		if current, err := a.dagRepository.GetMetadata(ctx, dag.Name); err == nil {
+			dag = current
+		}
+	}
+	return a.checkServiceRun(ctx, dag, dagRunID)
+}
+
 // ValidateDAGSpec implements api.StrictServerInterface.
 func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRequestObject) (api.ValidateDAGSpecResponseObject, error) {
 	if request.Body == nil {
@@ -101,9 +146,9 @@ func (a *API) ValidateDAGSpec(ctx context.Context, request api.ValidateDAGSpecRe
 }
 
 // ValidateDAGSpecData validates a DAG spec and returns its canonical form.
-func (a *API) ValidateDAGSpecData(ctx context.Context, name, spec string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
+func (a *API) ValidateDAGSpecData(ctx context.Context, name, source string) (*api.ValidateDAGSpec200JSONResponse, *ir.DAG, error) {
 	dag, err := a.dagRepository.LoadSpec(ctx,
-		[]byte(spec),
+		[]byte(source),
 		name,
 		persis.DAGLoadOptions{AllowBuildErrors: true},
 	)
@@ -116,20 +161,40 @@ func (a *API) ValidateDAGSpecData(ctx context.Context, name, spec string) (*api.
 	}
 
 	if dag != nil && len(dag.BuildErrors) > 0 {
-		for _, e := range dag.BuildErrors {
-			errs = append(errs, e.Error())
-		}
+		errs = append(errs, spec.ErrorMessages([]byte(source), dag.BuildErrors)...)
 	}
 
 	details := toDAGDetails(dag)
+	a.redactDAGEnvValues(ctx, details)
+	if details != nil {
+		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, name, dag)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, name, details.UpcomingRuns)
+	}
+
+	notices := a.specValueReferenceNotices(ctx, name, source)
+	// These issues depend on the server, not only on the spec.
+	serverIssues := a.hostCommandIssues(ctx, dag)
+	// Only the connection checks read the document.
+	var doc map[string]any
+	if a.ConnectionsEnabled() {
+		doc = firstDocument([]byte(source))
+	}
+	serverIssues = append(serverIssues, a.connectionIssues(ctx, dag, doc)...)
+	serverIssues = append(serverIssues, a.oauthBlockIssues(doc)...)
 
 	response := &api.ValidateDAGSpec200JSONResponse{
-		Valid:  len(errs) == 0,
-		Dag:    details,
-		Errors: errs,
+		Valid:                 len(errs) == 0,
+		Dag:                   details,
+		Errors:                errs,
+		Issues:                append(slices.Clip(buildValidationIssues(err, dag, notices)), serverIssues...),
+		ValueReferenceNotices: toAPIValueReferenceNotices(notices),
+		ReferenceScope:        buildReferenceScope(dag),
 	}
 	if dag != nil {
-		response.Warnings = dag.BuildWarnings
+		response.Warnings = slices.Clone(dag.BuildWarnings)
+		for _, issue := range serverIssues {
+			response.Warnings = append(response.Warnings, issue.Message)
+		}
 	}
 	return response, dag, nil
 }
@@ -192,6 +257,13 @@ func (a *API) CreateNewDAG(ctx context.Context, request api.CreateNewDAGRequestO
 				Code:       api.ErrorCodeAlreadyExists,
 			}
 		}
+		if errors.Is(err, persis.ErrDAGNameReserved) {
+			return nil, &Error{
+				HTTPStatus: http.StatusBadRequest,
+				Code:       api.ErrorCodeBadRequest,
+				Message:    err.Error(),
+			}
+		}
 		return nil, fmt.Errorf("error creating DAG: %w", err)
 	}
 
@@ -217,13 +289,19 @@ func (a *API) DeleteDAG(ctx context.Context, request api.DeleteDAGRequestObject)
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
+		return nil, err
+	}
 	if err := a.dagRepository.Delete(ctx, request.FileName); err != nil {
 		return nil, fmt.Errorf("error deleting DAG: %w", err)
 	}
 
-	if a.authService != nil && a.authService.HasWebhookStore() {
-		webhook, _ := a.authService.GetWebhookByDAGName(ctx, request.FileName)
-		if err := a.authService.DeleteWebhook(ctx, request.FileName); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
+	webhooks, err := a.dagWebhooks(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to delete webhook for deleted DAG", tag.Name(request.FileName), tag.Error(err))
+	} else if webhooks != nil {
+		webhook, _ := webhooks.GetByDAGName(ctx, request.FileName)
+		if err := webhooks.DeleteByDAGName(ctx, request.FileName); err != nil && !errors.Is(err, auth.ErrWebhookNotFound) {
 			logger.Warn(ctx, "Failed to delete webhook for deleted DAG",
 				tag.Name(request.FileName),
 				tag.Error(err),
@@ -250,11 +328,14 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 		spec.WithName(request.FileName),
 		spec.WithAllowBuildErrors(),
 		spec.WithoutEval(),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(a.config.Paths.DAGsDir)),
+		spec.WithWorkspaceBaseConfigDir(a.config.WorkspaceBaseConfigDir()),
+		spec.WithCalendars(a.calendarSource()),
 	}
+	loadOpts = append(loadOpts, a.dagsDirLoadOptions()...)
 	if a.config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(a.config.Paths.BaseConfig))
 	}
+	loadOpts = append(loadOpts, spec.WithBaseConfigFallback(a.baseConfigFallback...))
 
 	loadResult, err := spec.LoadYAMLWithResult(ctx, []byte(yamlSpec), loadOpts...)
 	var dag *ir.DAG
@@ -279,13 +360,14 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 			errs = append(errs, err.Error())
 		}
 	} else {
-		errs = append(errs, extractBuildErrors(dag.BuildErrors)...)
+		errs = append(errs, spec.ErrorMessages([]byte(yamlSpec), dag.BuildErrors)...)
 	}
 	if err := a.requireWorkspaceVisible(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
 	}
 
 	details := toDAGDetails(dag)
+	a.redactDAGEnvValues(ctx, details)
 	if details != nil {
 		projectionDAG := dag
 		if dag != nil {
@@ -295,11 +377,14 @@ func (a *API) GetDAGSpec(ctx context.Context, request api.GetDAGSpecRequestObjec
 			}
 		}
 		details.NextRun = a.projectNextRun(ctx, projectionDAG)
+		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, request.FileName, dag)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, request.FileName, details.UpcomingRuns)
 	}
 
 	return &api.GetDAGSpec200JSONResponse{
 		Dag:                   details,
 		Spec:                  yamlSpec,
+		Sha256:                specSHA256(yamlSpec),
 		Errors:                errs,
 		Warnings:              dag.BuildWarnings,
 		ValueReferenceNotices: valueReferenceNotices,
@@ -340,6 +425,19 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(currentDAG)); err != nil {
 		return nil, err
 	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, currentDAG); err != nil {
+		return nil, err
+	}
+	expected := request.Body.ExpectedSha256
+	if expected != nil {
+		current, err := a.dagRepository.GetSpec(ctx, request.FileName)
+		if err != nil {
+			return nil, err
+		}
+		if actual := specSHA256(current); actual != *expected {
+			return specConflict(request.FileName, *expected, actual), nil
+		}
+	}
 	nextDAG, err := a.dagRepository.LoadSpec(ctx,
 		[]byte(request.Body.Spec),
 		string(request.FileName),
@@ -354,7 +452,20 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 		}
 	}
 
-	err = a.dagRepository.UpdateSpec(ctx, request.FileName, []byte(request.Body.Spec))
+	if expected != nil {
+		// The check above answers early; this one holds against a write that
+		// lands after it.
+		err = a.dagRepository.UpdateSpecIfMatch(ctx, request.FileName, *expected, []byte(request.Body.Spec))
+	} else {
+		err = a.dagRepository.UpdateSpec(ctx, request.FileName, []byte(request.Body.Spec))
+	}
+	if errors.Is(err, persis.ErrConflict) {
+		current, readErr := a.dagRepository.GetSpec(ctx, request.FileName)
+		if readErr != nil {
+			return nil, readErr
+		}
+		return specConflict(request.FileName, *expected, specSHA256(current)), nil
+	}
 
 	var errs []string
 
@@ -369,9 +480,33 @@ func (a *API) UpdateDAGSpec(ctx context.Context, request api.UpdateDAGSpecReques
 	a.logAudit(ctx, audit.CategoryDAG, "dag_update", map[string]any{"dag_name": request.FileName})
 	a.notifyDAGMutation(request.FileName)
 
+	written := request.Body.Spec
+	if len(errs) > 0 {
+		// The repository rejected the spec, so the file still holds the old bytes.
+		current, err := a.dagRepository.GetSpec(ctx, request.FileName)
+		if err != nil {
+			return nil, err
+		}
+		written = current
+	}
 	return api.UpdateDAGSpec200JSONResponse{
 		Errors: errs,
+		Sha256: specSHA256(written),
 	}, nil
+}
+
+// specConflict answers a save of a spec that changed since the client read it.
+func specConflict(fileName, expected, actual string) api.UpdateDAGSpec409JSONResponse {
+	return api.UpdateDAGSpec409JSONResponse{
+		Code:    api.ErrorCodeConflict,
+		Message: fmt.Sprintf("DAG %s changed since it was read: expected sha256 %s, current sha256 %s", fileName, expected, actual),
+	}
+}
+
+// specSHA256 returns the lowercase hex SHA-256 of the spec bytes.
+func specSHA256(spec string) string {
+	sum := sha256.Sum256([]byte(spec))
+	return hex.EncodeToString(sum[:])
 }
 
 func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject) (api.RenameDAGResponseObject, error) {
@@ -379,6 +514,14 @@ func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject)
 		return nil, errDAGWritesDisabled
 	}
 	if err := ir.ValidateDAGName(request.Body.NewFileName); err != nil {
+		return nil, &Error{
+			HTTPStatus: http.StatusBadRequest,
+			Code:       api.ErrorCodeBadRequest,
+			Message:    err.Error(),
+		}
+	}
+	// Checked before anything moves; the store refuses the name as well.
+	if err := persis.ValidateNewDAGName(request.Body.NewFileName); err != nil {
 		return nil, &Error{
 			HTTPStatus: http.StatusBadRequest,
 			Code:       api.ErrorCodeBadRequest,
@@ -395,6 +538,9 @@ func (a *API) RenameDAG(ctx context.Context, request api.RenameDAGRequestObject)
 		}
 	}
 	if err := a.requireDAGWriteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
+		return nil, err
+	}
+	if err := a.requireLibraryWrite(ctx, request.FileName, dag); err != nil {
 		return nil, err
 	}
 
@@ -449,8 +595,20 @@ func (a *API) GetDAGDAGRunHistory(ctx context.Context, request api.GetDAGDAGRunH
 		return nil, err
 	}
 	dagName := a.resolveDAGName(ctx, request.FileName)
-	response, err := a.buildDAGRunHistoryResponse(ctx, dag, dagName)
+	limit := defaultHistoryLimit
+	if request.Params.Limit != nil {
+		limit = *request.Params.Limit
+	}
+	response, err := a.buildDAGRunHistoryResponse(ctx, dag, dagName, persis.RecentStatusesPageOptions{
+		Limit:            limit,
+		Cursor:           valueOf(request.Params.Cursor),
+		IncludeEphemeral: valueOf(request.Params.IncludeEphemeral),
+		ExcludeBackfill:  !valueOf(request.Params.IncludeBackfill),
+	})
 	if err != nil {
+		if apiErr := dagRunListBadRequest(err); apiErr != nil {
+			return nil, apiErr
+		}
 		return nil, &Error{
 			HTTPStatus: http.StatusInternalServerError,
 			Code:       api.ErrorCodeInternalError,
@@ -464,21 +622,32 @@ func (a *API) buildDAGRunHistoryResponse(
 	ctx context.Context,
 	dag *ir.DAG,
 	dagName string,
+	options persis.RecentStatusesPageOptions,
 ) (api.GetDAGDAGRunHistory200JSONResponse, error) {
-	recentHistory, err := a.dagRunRepository.RecentStatuses(ctx, dagName, defaultHistoryLimit)
+	page, err := a.dagRunRepository.RecentStatusesPage(ctx, dagName, options)
 	if err != nil {
 		return api.GetDAGDAGRunHistory200JSONResponse{}, fmt.Errorf("list recent DAG runs for %s: %w", dagName, err)
 	}
 
-	dagRuns := make([]api.DAGRunDetails, 0, len(recentHistory))
-	for _, status := range recentHistory {
-		dagRuns = append(dagRuns, ToDAGRunDetails(status))
+	recentHistory := make([]ir.DAGRunStatus, 0, len(page.Items))
+	dagRuns := make([]api.DAGRunDetails, 0, len(page.Items))
+	for _, status := range page.Items {
+		recentHistory = append(recentHistory, *status)
+		// History rows leave out the counts of node runs, which cost a file
+		// read per step with nodes in each row. Run details carry them.
+		details := toDAGRunDetails(*status, toNode)
+		a.resolveHumanTaskResumePending(ctx, dag, nil, status, &details)
+		dagRuns = append(dagRuns, details)
 	}
 
-	return api.GetDAGDAGRunHistory200JSONResponse{
+	response := api.GetDAGDAGRunHistory200JSONResponse{
 		DagRuns:  dagRuns,
 		GridData: a.readHistoryData(ctx, dag, recentHistory),
-	}, nil
+	}
+	if page.NextCursor != "" {
+		response.NextCursor = &page.NextCursor
+	}
+	return response, nil
 }
 
 func (a *API) GetDAGDetails(ctx context.Context, request api.GetDAGDetailsRequestObject) (api.GetDAGDetailsResponseObject, error) {
@@ -500,6 +669,13 @@ func (a *API) GetDAGDetails(ctx context.Context, request api.GetDAGDetailsReques
 			Message:    err.Error(),
 		}
 	}
+	// The live feed leaves the backfill out: reading it reads the run of
+	// every slot the backfill has queued.
+	latest, err := a.latestBackfill(ctx, request.FileName)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the latest backfill of a DAG", slog.String("dagFile", request.FileName), tag.Error(err))
+	}
+	resp.LatestBackfill = latest
 	return resp, nil
 }
 
@@ -527,13 +703,19 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 	}
 
 	details := toDAGDetails(dag)
+	a.redactDAGEnvValues(ctx, details)
 	if details != nil {
 		details.NextRun = a.projectNextRun(ctx, dag)
+		details.UpcomingRuns, details.ScheduleCoincidences = a.scheduleFires(ctx, fileName, dag)
+		details.UpcomingRunsHold = a.upcomingRunsHold(ctx, fileName, details.UpcomingRuns)
+		details.RecentFires = a.recentFires(ctx, fileName, dag)
 	}
 
 	localDAGs := make([]api.LocalDag, 0, len(dag.LocalDAGs))
 	for _, localDAG := range dag.LocalDAGs {
-		localDAGs = append(localDAGs, toLocalDAG(localDAG))
+		local := toLocalDAG(localDAG)
+		a.redactDAGEnvValues(ctx, local.Dag)
+		localDAGs = append(localDAGs, local)
 	}
 
 	sort.Slice(localDAGs, func(i, j int) bool {
@@ -544,9 +726,12 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		return api.GetDAGDetails200JSONResponse{}, fmt.Errorf("failed to read suspension state for DAG %s: %w", fileName, err)
 	}
 
+	latestRun := ToDAGRunDetails(dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, &dagStatus, &latestRun)
+
 	return api.GetDAGDetails200JSONResponse{
 		Dag:          details,
-		LatestDAGRun: ToDAGRunDetails(dagStatus),
+		LatestDAGRun: latestRun,
 		Suspended:    suspended,
 		Pinned:       a.isDAGPinned(ctx, fileName),
 		LocalDags:    localDAGs,
@@ -555,6 +740,21 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		Spec:         &yamlSpec,
 		EditorHints:  a.buildDAGEditorHints(ctx, dag, fileName),
 	}, nil
+}
+
+// redactDAGEnvValues hides env values from callers below developer. A DAG's
+// env includes the env of the global base config, which only developers and
+// above may read.
+func (a *API) redactDAGEnvValues(ctx context.Context, details *api.DAGDetails) {
+	if details == nil || details.Env == nil || a.requireDeveloperInScope(ctx) == nil {
+		return
+	}
+	redacted := make([]string, len(*details.Env))
+	for i, entry := range *details.Env {
+		name, _, _ := strings.Cut(entry, "=")
+		redacted[i] = name + "=" + config.MaskedValue
+	}
+	details.Env = &redacted
 }
 
 func (a *API) buildDAGEditorHints(ctx context.Context, dag *ir.DAG, fileName string) *api.DAGEditorHints {
@@ -837,12 +1037,15 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 		return nil, err
 	}
 	pg := pagination.NewPaginator(valueOf(request.Params.Page), valueOf(request.Params.PerPage))
-	labels := parseCommaSeparatedLabels(labelsParam)
+	labels, err := parseCommaSeparatedLabels(labelsParam)
+	if err != nil {
+		return nil, err
+	}
 	workspaceFilter, err := a.workspaceFilterForParams(ctx, request.Params.Workspace)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := a.listDAGsData(ctx, persis.DAGListOptions{
+	resp, err := a.listDAGsDataWithSearchPaths(ctx, persis.DAGListOptions{
 		Paginator:       &pg,
 		Name:            valueOf(request.Params.Name),
 		Labels:          labels,
@@ -850,7 +1053,7 @@ func (a *API) ListDAGs(ctx context.Context, request api.ListDAGsRequestObject) (
 		Sort:            sortField,
 		Order:           sortOrder,
 		WorkspaceFilter: workspaceFilter,
-	})
+	}, dagListSource{pinnedFirst: true})
 	if err != nil {
 		return nil, err
 	}
@@ -957,16 +1160,10 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 	}
 
 	if dagRunId == "latest" {
-		attempt, err := a.dagRunRepository.LatestAttempt(ctx, dag.Name, persis.DAGRunLatestAttemptOptions{})
+		attempt, err := a.findRunAttempt(ctx, dag.Name, dagRunId)
 		if err != nil {
-			if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-				return nil, &Error{
-					HTTPStatus: http.StatusNotFound,
-					Code:       api.ErrorCodeNotFound,
-					Message:    fmt.Sprintf("no dag-runs found for DAG %s", dag.Name),
-				}
-			}
-			return nil, fmt.Errorf("error getting latest attempt: %w", err)
+			return nil, dagRunLookupError(fmt.Errorf("error getting latest attempt: %w", err),
+				"no dag-runs found for DAG %s", dag.Name)
 		}
 
 		latestStatus, err := a.dagRunMgr.GetLatestStatus(ctx, dag)
@@ -984,26 +1181,14 @@ func (a *API) GetDAGDAGRunDetails(ctx context.Context, request api.GetDAGDAGRunD
 
 	attempt, err := a.dagRunRepository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, dagRunId))
 	if err != nil {
-		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting DAG run attempt: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting DAG run attempt: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus, err := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunId)
 	if err != nil {
-		if errors.Is(err, dagrun.ErrNoStatusData) {
-			return nil, &Error{
-				HTTPStatus: http.StatusNotFound,
-				Code:       api.ErrorCodeNotFound,
-				Message:    fmt.Sprintf("DAG run %s not found", dagRunId),
-			}
-		}
-		return nil, fmt.Errorf("error getting status by dag-run ID: %w", err)
+		return nil, dagRunLookupError(fmt.Errorf("error getting status by dag-run ID: %w", err),
+			"DAG run %s not found", dagRunId)
 	}
 
 	dagStatus = a.repairStaleRunOnRead(ctx, dagStatus, attempt.ID())
@@ -1017,6 +1202,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
 		return nil, &Error{
@@ -1024,6 +1212,12 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if dag, err = a.libraryDAGByLink(ctx, request.FileName, dag); err != nil {
+		return nil, err
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
@@ -1041,7 +1235,7 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	selection, err := selectedStepsFromBody(request.Body.Steps, request.Body.OutputsFromRunId, request.Body.Outputs)
+	selection, err := selectedStepsFromBody(request.Body.Steps, request.Body.OutputsFromRunId, request.Body.OutputsFromRuns, request.Body.Outputs, request.Body.OutputsSources, request.Body.Ephemeral, request.Body.ReuseFrom, request.Body.AllowChangedSteps)
 	if err != nil {
 		return nil, err
 	}
@@ -1055,6 +1249,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		return nil, err
 	}
 
+	if nameOverride != "" && inLibraryScope(ctx) {
+		return nil, errLibraryRename(request.FileName)
+	}
 	if nameOverride != "" {
 		if err := ir.ValidateDAGName(nameOverride); err != nil {
 			return nil, &Error{
@@ -1069,6 +1266,13 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if err != nil {
 		return nil, err
 	}
+	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
+	if err != nil {
+		return nil, err
+	}
+	if err := a.checkLibraryStart(ctx, request.FileName, dag, targetNodes); err != nil {
+		return nil, err
+	}
 
 	if dagRunId == "" {
 		var err error
@@ -1078,10 +1282,8 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
+	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+		return nil, err
 	}
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
@@ -1096,16 +1298,29 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if err != nil {
 		return nil, err
 	}
+	slot, err := a.resolveRequestedSlot(dag, profileName, request.Body.ScheduleTime)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.checkDates(dag, profileName, slot); err != nil {
+		return nil, err
+	}
 
-	if len(selection.steps) > 0 {
-		if err := a.startSelectedSteps(ctx, dag, selectedStepsStart{
+	if len(targetNodes) > 0 && (len(selection.steps) > 0 || selection.reuseFrom != "") {
+		return nil, targetNodesWithSelectedSteps()
+	}
+	var consented []intake.CarriedStep
+	if len(selection.steps) > 0 || selection.reuseFrom != "" {
+		if consented, err = a.startSelectedSteps(ctx, dag, selectedStepsStart{
 			selection:      selection,
 			params:         params,
 			dagRunID:       dagRunId,
 			labels:         labels,
 			profileName:    profileName,
 			noReuse:        valueOf(request.Body.NoReuse),
+			singleton:      singleton,
 			workerSelector: workerSelector,
+			slot:           slot,
 		}); err != nil {
 			return nil, err
 		}
@@ -1116,7 +1331,10 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
+		targetNodes:    targetNodes,
+		slot:           slot,
 	}); err != nil {
 		return nil, fmt.Errorf("error starting dag-run: %w", err)
 	}
@@ -1131,11 +1349,20 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 	if len(workerSelector) > 0 {
 		detailsMap["worker_selector"] = workerSelector
 	}
-	addSelectedStepsAudit(detailsMap, selection)
+	if len(targetNodes) > 0 {
+		detailsMap["target_nodes"] = targetNodes
+	}
+	if slot != nil {
+		detailsMap["schedule_time"] = slot.scheduleTime
+	}
+	addSelectedStepsAudit(detailsMap, selection, consented)
 	a.logAudit(ctx, audit.CategoryDAG, "dag_execute", detailsMap)
 
+	scheduleTime, warnings := slot.slotResponse()
 	return api.ExecuteDAG200JSONResponse{
-		DagRunId: dagRunId,
+		DagRunId:     dagRunId,
+		ScheduleTime: scheduleTime,
+		Warnings:     warnings,
 	}, nil
 }
 
@@ -1143,6 +1370,9 @@ func (a *API) ExecuteDAG(ctx context.Context, request api.ExecuteDAGRequestObjec
 // It returns the full DAGRunDetails including all node statuses.
 func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequestObject) (api.ExecuteDAGSyncResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	if err := a.requireAdmission(); err != nil {
 		return nil, err
 	}
 
@@ -1161,6 +1391,9 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 
 	if err := buildErrorsToAPIError(dag.BuildErrors); err != nil {
@@ -1194,6 +1427,10 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 	if err != nil {
 		return nil, err
 	}
+	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
+	if err != nil {
+		return nil, err
+	}
 
 	if dagRunId == "" {
 		var err error
@@ -1203,10 +1440,8 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		}
 	}
 
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
+	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+		return nil, err
 	}
 
 	if err := a.ensureDAGRunIDUnique(ctx, dag, dagRunId); err != nil {
@@ -1229,7 +1464,9 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
+		singleton:      singleton,
 		workerSelector: workerSelector,
+		targetNodes:    targetNodes,
 	}); err != nil {
 		return nil, fmt.Errorf("error starting dag-run: %w", err)
 	}
@@ -1244,6 +1481,9 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 	}
 	if len(workerSelector) > 0 {
 		detailsMap["worker_selector"] = workerSelector
+	}
+	if len(targetNodes) > 0 {
+		detailsMap["target_nodes"] = targetNodes
 	}
 	a.logAudit(ctx, audit.CategoryDAG, "dag_execute_sync", detailsMap)
 
@@ -1260,8 +1500,10 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		return nil, err
 	}
 
+	dagRunDetails := ToDAGRunDetails(*dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, dagStatus, &dagRunDetails)
 	return api.ExecuteDAGSync200JSONResponse{
-		DagRun: ToDAGRunDetails(*dagStatus),
+		DagRun: dagRunDetails,
 	}, nil
 }
 
@@ -1343,9 +1585,15 @@ type manualStart struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the start subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
+	// targetNodes is the checked node list, which travels to the start
+	// subprocess.
+	targetNodes []string
+	// slot is the schedule slot the run is for, or nil.
+	slot *requestedSlot
 }
 
 func (a *API) startDAGRun(ctx context.Context, dag *ir.DAG, req manualStart) (*launcher.StartResult, error) {
@@ -1358,7 +1606,11 @@ func (a *API) startDAGRun(ctx context.Context, dag *ir.DAG, req manualStart) (*l
 		labels:         req.labels,
 		profileName:    req.profileName,
 		noReuse:        req.noReuse,
+		singleton:      req.singleton,
 		workerSelector: req.workerSelector,
+		targetNodes:    req.targetNodes,
+		scheduleTime:   req.slot.scheduleTimeOrEmpty(),
+		scheduleWindow: req.slot.windowOrZero(),
 	})
 }
 
@@ -1475,12 +1727,22 @@ type startDAGRunOptions struct {
 	labels       string
 	profileName  string
 	noReuse      bool
+	singleton    bool
 	// workerSelector is a per-run override, passed to the start subprocess.
 	workerSelector map[string]string
+	// targetNodes is the run's node list, passed to the start subprocess.
+	targetNodes []string
+	// boundWorker is the worker that runs a run bound to a worker node.
+	boundWorker string
+	// scheduleTime and scheduleWindow name the schedule slot the run is for.
+	scheduleTime   string
+	scheduleWindow ir.ScheduleWindow
 }
 
-// waitForDAGStatusChange waits until the DAG status transitions from NotStarted.
-// It returns false with nil error when the wait times out normally.
+// waitForDAGStatusChange waits until the run's saved status moves past
+// NotStarted, so a read of the run right after the start finds it; a run
+// can answer on its control socket before it saves a status. It returns
+// false with nil error when the wait times out normally.
 func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID string, timeout time.Duration) (bool, error) {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -1495,7 +1757,7 @@ func (a *API) waitForDAGStatusChange(ctx context.Context, dag *ir.DAG, dagRunID 
 		default:
 		}
 
-		status, _ := a.dagRunMgr.GetCurrentStatus(ctx, dag, dagRunID)
+		status, _ := a.dagRunMgr.GetSavedStatus(ctx, ir.NewDAGRunRef(dag.Name, dagRunID))
 		if status != nil && status.Status != ir.NotStarted {
 			return true, nil
 		}
@@ -1613,6 +1875,29 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 	if opts.triggerActor != "" {
 		taskOpts = append(taskOpts, executor.WithTriggerActor(opts.triggerActor))
 	}
+	if len(opts.targetNodes) > 0 {
+		taskOpts = append(taskOpts, executor.WithTargetNodes(opts.targetNodes))
+	}
+	if opts.boundWorker != "" {
+		taskOpts = append(taskOpts,
+			executor.WithTargetWorkerID(opts.boundWorker),
+			executor.WithBoundNode(opts.boundWorker, ""),
+		)
+	}
+	if opts.scheduleTime != "" {
+		taskOpts = append(taskOpts,
+			executor.WithScheduleTime(opts.scheduleTime),
+			executor.WithScheduleWindow(opts.scheduleWindow),
+		)
+	}
+	dates, err := a.runDates(dag, opts.profileName, opts.scheduleTime, opts.scheduleWindow)
+	if err != nil {
+		return err
+	}
+	if dates != nil {
+		taskOpts = append(taskOpts, executor.WithDates(dates))
+	}
+	taskOpts = append(taskOpts, executor.WithTriggerType(opts.triggerType), executor.WithSkills(ir.SkillEntries(dag)))
 	taskOpts = append(taskOpts, executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace))
 	if dag.SourceFile != "" {
 		taskOpts = append(taskOpts, executor.WithSourceFile(dag.SourceFile))
@@ -1626,6 +1911,9 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 	)
 
 	if err := a.coordinatorCli.Dispatch(ctx, dispatch.DispatchRequest{Task: task}); err != nil {
+		if opts.boundWorker != "" {
+			err = workerDispatchError(err)
+		}
 		return fmt.Errorf("error dispatching to coordinator: %w", err)
 	}
 
@@ -1647,6 +1935,7 @@ func (a *API) dispatchStartToCoordinator(ctx context.Context, dag *ir.DAG, opts 
 func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts startDAGRunOptions) (*launcher.StartResult, error) {
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, opts.params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
+		DAGsDir:    a.config.Paths.DAGsDir,
 	})
 	if err != nil {
 		return nil, &Error{
@@ -1676,6 +1965,13 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 		}
 	}
 
+	// The check reads the queue resolved from the run's params.
+	if opts.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return nil, err
+		}
+	}
+
 	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, opts.params)
 }
 
@@ -1685,8 +1981,18 @@ func (a *API) startPreparedDAGRunWithOptions(
 	opts startDAGRunOptions,
 	dispatchParams string,
 ) (*launcher.StartResult, error) {
+	// A run bound to a worker node runs on that worker, whatever the default
+	// execution mode.
+	var err error
+	if opts.boundWorker, err = a.boundWorker(ctx, dag, opts.targetNodes, "", false); err != nil {
+		return nil, err
+	}
 	// Check if this DAG should be dispatched to the coordinator for distributed execution
-	if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+	if opts.boundWorker != "" || dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
+		if inLibraryScope(ctx) {
+			// The DAG as dispatched decides, whatever an earlier check saw.
+			return nil, errLibraryOnWorker(dag.Name)
+		}
 		if dag.Type == ir.TypeBuild {
 			return nil, buildRequiresLocalAPIError()
 		}
@@ -1732,6 +2038,8 @@ func (a *API) startPreparedDAGRunWithOptions(
 		ProfileName:    opts.profileName,
 		NoReuse:        opts.noReuse,
 		WorkerSelector: opts.workerSelector,
+		TargetNodes:    opts.targetNodes,
+		ScheduleTime:   opts.scheduleTime,
 	})
 	spec.Env = append(spec.Env, a.managedOpenCodeEnv(ctx, dag)...)
 	started, err := launcher.StartProcess(ctx, spec)
@@ -1793,6 +2101,9 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	if err := a.requireAdmission(); err != nil {
+		return nil, err
+	}
 
 	dag, err := a.dagRepository.GetDetails(ctx, request.FileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
@@ -1801,6 +2112,9 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 			Code:       api.ErrorCodeNotFound,
 			Message:    fmt.Sprintf("DAG %s not found", request.FileName),
 		}
+	}
+	if err := a.checkProjectDAGRun(ctx, request.FileName, dag); err != nil {
+		return nil, err
 	}
 	if err := a.requireExecuteForWorkspace(ctx, dagWorkspaceName(dag)); err != nil {
 		return nil, err
@@ -1818,10 +2132,6 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		}
 	}
 
-	if request.Body.Queue != nil && *request.Body.Queue != "" {
-		dag.Queue = *request.Body.Queue
-	}
-
 	nameOverride := strings.TrimSpace(valueOf(request.Body.DagName))
 	if nameOverride != "" {
 		if err := ir.ValidateDAGName(nameOverride); err != nil {
@@ -1834,6 +2144,10 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 		dag.Name = nameOverride
 	}
 	workerSelector, err := applyWorkerSelectorOverride(dag, request.Body.WorkerSelector)
+	if err != nil {
+		return nil, err
+	}
+	targetNodes, err := a.checkTargetNodes(ctx, dag, valueOf(request.Body.TargetNodes))
 	if err != nil {
 		return nil, err
 	}
@@ -1851,13 +2165,9 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	}
 
 	singleton := valueOf(request.Body.Singleton)
-	if singleton {
-		if err := a.checkSingletonRunning(ctx, dag); err != nil {
-			return nil, err
-		}
-		if err := a.checkSingletonQueued(ctx, dag); err != nil {
-			return nil, err
-		}
+
+	if err := a.checkServiceRun(ctx, dag, dagRunId); err != nil {
+		return nil, err
 	}
 
 	labels, err := extractLabelsParam(request.Body.Labels, request.Body.Tags)
@@ -1868,17 +2178,28 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	if err != nil {
 		return nil, err
 	}
+	slot, err := a.resolveRequestedSlot(dag, profileName, request.Body.ScheduleTime)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.checkDates(dag, profileName, slot); err != nil {
+		return nil, err
+	}
 
 	if err := a.enqueueDAGRun(ctx, dag, enqueueRequest{
 		params:         valueOf(request.Body.Params),
 		dagRunID:       dagRunId,
 		nameOverride:   nameOverride,
+		queueOverride:  valueOf(request.Body.Queue),
+		singleton:      singleton,
 		triggerType:    ir.TriggerTypeManual,
 		labels:         labels,
 		profileName:    profileName,
 		noReuse:        valueOf(request.Body.NoReuse),
 		definitionID:   request.FileName,
 		workerSelector: workerSelector,
+		targetNodes:    targetNodes,
+		scheduleTime:   slot.scheduleTimeOrEmpty(),
 	}); err != nil {
 		return nil, fmt.Errorf("error enqueuing dag-run: %w", err)
 	}
@@ -1893,26 +2214,42 @@ func (a *API) EnqueueDAGDAGRun(ctx context.Context, request api.EnqueueDAGDAGRun
 	if len(workerSelector) > 0 {
 		enqueueDetails["worker_selector"] = workerSelector
 	}
+	if len(targetNodes) > 0 {
+		enqueueDetails["target_nodes"] = targetNodes
+	}
+	if slot != nil {
+		enqueueDetails["schedule_time"] = slot.scheduleTime
+	}
 	a.logAudit(ctx, audit.CategoryDAG, "dag_enqueue", enqueueDetails)
 
+	scheduleTime, warnings := slot.slotResponse()
 	return api.EnqueueDAGDAGRun200JSONResponse{
-		DagRunId: dagRunId,
+		DagRunId:     dagRunId,
+		ScheduleTime: scheduleTime,
+		Warnings:     warnings,
 	}, nil
 }
 
 // enqueueRequest is what an enqueue asks for one queued run.
 type enqueueRequest struct {
-	params       string
-	dagRunID     string
-	nameOverride string
-	triggerType  ir.TriggerType
-	labels       string
-	profileName  string
-	noReuse      bool
-	definitionID string
+	params        string
+	dagRunID      string
+	nameOverride  string
+	queueOverride string
+	singleton     bool
+	triggerType   ir.TriggerType
+	labels        string
+	profileName   string
+	noReuse       bool
+	definitionID  string
 	// workerSelector is the request's override, already applied to the DAG;
 	// it travels to the enqueue subprocess, which reloads the DAG from its file.
 	workerSelector map[string]string
+	// targetNodes is the checked node list, which travels to the enqueue
+	// subprocess.
+	targetNodes []string
+	// scheduleTime names the schedule slot the run is for.
+	scheduleTime string
 }
 
 func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest) error {
@@ -1921,7 +2258,9 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		return err
 	}
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig: a.config.Paths.BaseConfig,
+		BaseConfig:    a.config.Paths.BaseConfig,
+		DAGsDir:       a.config.Paths.DAGsDir,
+		QueueOverride: req.queueOverride,
 	})
 	if err != nil {
 		return &Error{
@@ -1949,6 +2288,16 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		}
 	}
 
+	// The checks read the queue resolved from the run's params.
+	if req.singleton {
+		if err := a.checkSingletonRunning(ctx, dag); err != nil {
+			return err
+		}
+		if err := a.checkSingletonQueued(ctx, dag); err != nil {
+			return err
+		}
+	}
+
 	// Only pass trigger type if it's a known value (not TriggerTypeUnknown)
 	triggerTypeStr := ""
 	if req.triggerType != ir.TriggerTypeUnknown {
@@ -1965,6 +2314,8 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		DefinitionID:   req.definitionID,
 		NoReuse:        req.noReuse,
 		WorkerSelector: req.workerSelector,
+		TargetNodes:    req.targetNodes,
+		ScheduleTime:   req.scheduleTime,
 	}
 	if dag.Queue != "" {
 		opts.Queue = dag.Queue
@@ -2007,6 +2358,11 @@ func (a *API) UpdateDAGSuspensionState(ctx context.Context, request api.UpdateDA
 		return nil, err
 	}
 
+	if !request.Body.Suspend {
+		if err := a.recordSuspension(ctx, request.FileName); err != nil {
+			return nil, err
+		}
+	}
 	if err := a.dagRepository.SetSuspended(ctx, request.FileName, request.Body.Suspend); err != nil {
 		return nil, fmt.Errorf("error toggling suspend: %w", err)
 	}
@@ -2136,8 +2492,15 @@ func (a *API) GetDAGDetailsData(ctx context.Context, fileName string) (any, erro
 }
 
 // GetDAGHistoryData returns DAG execution history for SSE.
-// Identifier format: "fileName"
-func (a *API) GetDAGHistoryData(ctx context.Context, fileName string) (any, error) {
+// Identifier format: "fileName", or "fileName?includeBackfill=true" to list
+// the DAG's backfill runs too.
+func (a *API) GetDAGHistoryData(ctx context.Context, identifier string) (any, error) {
+	fileName, query, _ := strings.Cut(identifier, "?")
+	values, err := url.ParseQuery(query)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DAG history query %q: %w", query, err)
+	}
+	includeBackfill := values.Get("includeBackfill") == "true"
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dags/{fileName}/dag-runs",
 		dagName:  fileName,
@@ -2151,7 +2514,12 @@ func (a *API) GetDAGHistoryData(ctx context.Context, fileName string) (any, erro
 		}
 
 		dagName := a.resolveDAGName(readCtx, fileName)
-		return a.buildDAGRunHistoryResponse(readCtx, dag, dagName)
+		// The live feed mirrors the first page, which leaves out backfill
+		// runs unless asked.
+		return a.buildDAGRunHistoryResponse(readCtx, dag, dagName, persis.RecentStatusesPageOptions{
+			Limit:           defaultHistoryLimit,
+			ExcludeBackfill: !includeBackfill,
+		})
 	})
 }
 
@@ -2225,7 +2593,10 @@ func (a *API) buildDAGListOptions(ctx context.Context, queryString string) (pers
 	if labelErr != nil {
 		return persis.DAGListOptions{}, labelErr
 	}
-	labels := parseCommaSeparatedLabels(labelQueryParam)
+	labels, labelErr := parseCommaSeparatedLabels(labelQueryParam)
+	if labelErr != nil {
+		return persis.DAGListOptions{}, labelErr
+	}
 
 	pg := pagination.NewPaginator(page, perPage)
 	workspaceParam := workspaceParamFromValues(params)
@@ -2244,14 +2615,17 @@ func (a *API) buildDAGListOptions(ctx context.Context, queryString string) (pers
 	}, nil
 }
 
-func (a *API) listDAGsData(ctx context.Context, listOpts persis.DAGListOptions) (api.ListDAGs200JSONResponse, error) {
-	return a.listDAGsDataWithSearchPaths(ctx, listOpts, dagListSource{pinnedFirst: true})
-}
-
 // listDAGsDataWithSearchPaths lists DAGs and, when source.includeSearchPaths
 // is true, also includes DAGs found under the configured alternate directory
 // (paths.alt_dags_dir). Query semantics are applied to the combined collection.
 func (a *API) listDAGsDataWithSearchPaths(ctx context.Context, listOpts persis.DAGListOptions, source dagListSource) (api.ListDAGs200JSONResponse, error) {
+	// Sorting by status or lastRun needs the latest run of every matching DAG,
+	// which is only known after the catalog is loaded. Route those sorts to a
+	// dedicated path that reads all matching DAGs, sorts, and then paginates.
+	if listOpts.Sort == "status" || listOpts.Sort == "lastRun" {
+		return a.listDAGsDataSortedByRun(ctx, listOpts, source)
+	}
+
 	projectionTime := time.Now()
 	nextRunProjection := a.nextRunProjection(ctx)
 
@@ -2304,11 +2678,287 @@ func (a *API) listDAGsDataWithSearchPaths(ctx context.Context, listOpts persis.D
 		dagFiles = append(dagFiles, dagFile)
 	}
 
+	errList = a.attachBackfills(ctx, dagFiles, errList)
 	return api.ListDAGs200JSONResponse{
 		Dags:       dagFiles,
 		Errors:     errList,
 		Pagination: toPagination(result),
 	}, nil
+}
+
+// listDAGsDataSortedByRun lists DAGs and sorts them by the latest run of each
+// DAG (status or lastRun). The sort key is only known after reading each DAG's
+// latest run, so every matching DAG is loaded, keyed, sorted, and then
+// paginated. The number of DAGs is capped by a.runSortDAGLimit; a larger match
+// set is listed with the name sort instead, and errors[] says so.
+func (a *API) listDAGsDataSortedByRun(ctx context.Context, listOpts persis.DAGListOptions, source dagListSource) (api.ListDAGs200JSONResponse, error) {
+	projectionTime := time.Now()
+	listOpts.Time = &projectionTime
+	listOpts.NextRunProjection = a.nextRunProjection(ctx)
+	nextRunProjection := listOpts.NextRunProjection
+	pinnedIDs := a.pinnedDAGIDs(ctx)
+	if source.pinnedFirst {
+		listOpts.PinnedIDs = pinnedIDs
+	}
+
+	// Save the caller's paginator. It is replaced below with an unbounded one
+	// so the repository returns every matching DAG for the sort, then restored
+	// for the final pagination of the sorted result.
+	callerPaginator := listOpts.Paginator
+	all := pagination.NewPaginator(1, int(^uint(0)>>1))
+	listOpts.Paginator = &all
+
+	var (
+		result  pagination.PaginatedResult[persis.DAGListItem]
+		errList []string
+		err     error
+	)
+	if source.includeSearchPaths {
+		result, errList, err = a.dagRepository.ListIncludingSearchPaths(ctx, listOpts)
+	} else {
+		result, errList, err = a.dagRepository.List(ctx, listOpts)
+	}
+	if err != nil {
+		return api.ListDAGs200JSONResponse{}, fmt.Errorf("error listing DAGs: %w", err)
+	}
+	limit := a.runSortDAGLimit
+	if limit <= 0 {
+		limit = maxRunSortDAGs
+	}
+	if result.TotalCount > limit {
+		// Too many DAGs to read every latest run. List them by name in the
+		// requested order instead of failing, so API clients, the SSE topic
+		// and a ui.dags.sort_field default keep working on big installs.
+		requested := listOpts.Sort
+		listOpts.Sort = "name"
+		listOpts.Paginator = callerPaginator
+		resp, fallbackErr := a.listDAGsDataWithSearchPaths(ctx, listOpts, source)
+		if fallbackErr != nil {
+			return resp, fallbackErr
+		}
+		resp.Errors = append(resp.Errors, fmt.Sprintf(
+			"sorting by %s is limited to %d matching DAGs (found %d); sorted by name instead",
+			requested, limit, result.TotalCount,
+		))
+		return resp, nil
+	}
+
+	// Build the sort key (latest run status or start time) for each DAG. A
+	// failed status read is reported below, only for the DAGs on the page,
+	// as the other list paths do.
+	type keyedItem struct {
+		item      persis.DAGListItem
+		dagStatus ir.DAGRunStatus
+		statusErr error
+		status    ir.Status
+		lastRun   time.Time
+	}
+	keyed := make([]keyedItem, 0, len(result.Items))
+	for _, item := range result.Items {
+		dagStatus, statusErr := a.dagRunMgr.GetLatestStatus(ctx, item.DAG)
+		// An empty or unparseable start time yields the zero time, which
+		// sorts as "never ran".
+		lastRun, _ := stringutil.ParseTime(dagStatus.StartedAt)
+		keyed = append(keyed, keyedItem{
+			item:      item,
+			dagStatus: dagStatus,
+			statusErr: statusErr,
+			status:    dagStatus.Status,
+			lastRun:   lastRun,
+		})
+	}
+
+	// Sort pinned DAGs first when the list asks for it, then by the requested
+	// key, then by name and ID so pages stay stable between requests.
+	direction := 1
+	if listOpts.Order == "desc" {
+		direction = -1
+	}
+	slices.SortFunc(keyed, func(a, b keyedItem) int {
+		if source.pinnedFirst {
+			if c := comparePinned(pinnedIDs, a.item.ID, b.item.ID); c != 0 {
+				return c
+			}
+		}
+		var c int
+		if listOpts.Sort == "status" {
+			c = compareRunStatus(a.status, b.status, direction)
+		} else {
+			c = compareRunTime(a.lastRun, b.lastRun, direction)
+		}
+		if c != 0 {
+			return c
+		}
+		if c = strings.Compare(strings.ToLower(a.item.Name), strings.ToLower(b.item.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.item.ID, b.item.ID)
+	})
+
+	// Paginate the sorted result with the caller's paginator.
+	pg := callerPaginator
+	totalCount := len(keyed)
+	start := pg.Offset()
+	end := min(start+pg.Limit(), totalCount)
+	var pageKeyed []keyedItem
+	if start < totalCount {
+		pageKeyed = keyed[start:end]
+	}
+	items := make([]persis.DAGListItem, 0, len(pageKeyed))
+	for _, k := range pageKeyed {
+		items = append(items, k.item)
+	}
+	paged := pagination.NewPaginatedResult(items, totalCount, *pg)
+
+	dagFiles := make([]api.DAGFile, 0, len(paged.Items))
+	for _, k := range pageKeyed {
+		item := k.item
+		var nextRun time.Time
+		if !item.Suspended {
+			nextRun = nextRunProjection(item.DAG, projectionTime)
+		}
+		var nextRunAt *time.Time
+		if !nextRun.IsZero() {
+			nextRunAt = &nextRun
+		}
+		_, pinned := pinnedIDs[item.ID]
+		dagFile := api.DAGFile{
+			FileName:     item.ID,
+			LatestDAGRun: toDAGRunSummary(k.dagStatus),
+			Suspended:    item.Suspended,
+			Pinned:       pinned,
+			Dag:          toDAG(item.DAG),
+			NextRun:      nextRunAt,
+			Errors:       extractBuildErrors(item.BuildErrors),
+		}
+		if k.statusErr != nil {
+			errList = append(errList, k.statusErr.Error())
+		}
+		dagFiles = append(dagFiles, dagFile)
+	}
+
+	errList = a.attachBackfills(ctx, dagFiles, errList)
+	return api.ListDAGs200JSONResponse{
+		Dags:       dagFiles,
+		Errors:     errList,
+		Pagination: toPagination(paged),
+	}, nil
+}
+
+// attachBackfills gives each listed DAG the summary of the backfill it
+// mentions: its newest open backfill, else its newest that ended failed and
+// still needs attention. It reads the backfill summaries once, whatever the
+// number of DAGs. A failed read is reported in errs.
+func (a *API) attachBackfills(ctx context.Context, files []api.DAGFile, errs []string) []string {
+	if a.backfillStore == nil || len(files) == 0 {
+		return errs
+	}
+	summaries, err := a.backfillStore.Summaries(ctx)
+	if err != nil {
+		return append(errs, fmt.Sprintf("read backfill summaries: %v", err))
+	}
+	byDAG := make(map[string]backfill.Summary, len(summaries))
+	for _, summary := range summaries {
+		current, ok := byDAG[summary.DAGName]
+		if !ok || mentionsBefore(summary, current) {
+			byDAG[summary.DAGName] = summary
+		}
+	}
+	for i := range files {
+		summary, ok := byDAG[files[i].Dag.Name]
+		if !ok {
+			continue
+		}
+		status := api.BackfillStatusRunning
+		if summary.Status == backfill.StatusFailed {
+			status = api.BackfillStatusFailed
+		}
+		files[i].Backfill = &api.DAGBackfillSummary{
+			Id: summary.ID, Status: status, Slots: summary.Slots, Done: summary.Done, Failed: summary.Failed,
+		}
+	}
+	return errs
+}
+
+// mentionsBefore reports whether a DAG's list mentions backfill a rather
+// than b: an open one before a failed one, then the newer.
+func mentionsBefore(a, b backfill.Summary) bool {
+	if (a.Status == "") != (b.Status == "") {
+		return a.Status == ""
+	}
+	return a.CreatedAt.After(b.CreatedAt)
+}
+
+// runStatusRank is the ascending order of the status sort: live runs first,
+// then runs that need attention, then finished runs from worst to best. The
+// table is explicit so that adding a value to ir.Status does not silently
+// reorder the API. Keep it in sync with the `status` sort in api.yaml.
+var runStatusRank = map[ir.Status]int{
+	ir.Running:            0,
+	ir.Waiting:            1,
+	ir.Queued:             2,
+	ir.Failed:             3,
+	ir.Rejected:           4,
+	ir.Aborted:            5,
+	ir.PartiallySucceeded: 6,
+	ir.Succeeded:          7,
+}
+
+// rankRunStatus returns the sort rank of a status. A status missing from
+// runStatusRank sorts after every listed one.
+func rankRunStatus(s ir.Status) int {
+	if rank, ok := runStatusRank[s]; ok {
+		return rank
+	}
+	return len(runStatusRank)
+}
+
+// compareRunStatus compares two run statuses in the requested direction using
+// runStatusRank. A zero (not started) status sorts after any real status in
+// both ascending and descending order.
+func compareRunStatus(a, b ir.Status, direction int) int {
+	if a == ir.NotStarted && b == ir.NotStarted {
+		return 0
+	}
+	if a == ir.NotStarted {
+		return 1
+	}
+	if b == ir.NotStarted {
+		return -1
+	}
+	return direction * cmp.Compare(rankRunStatus(a), rankRunStatus(b))
+}
+
+// compareRunTime compares two run start times in the requested direction. A
+// zero time sorts after any real time in both ascending and descending order.
+func compareRunTime(a, b time.Time, direction int) int {
+	if a.IsZero() && b.IsZero() {
+		return 0
+	}
+	if a.IsZero() {
+		return 1
+	}
+	if b.IsZero() {
+		return -1
+	}
+	return direction * a.Compare(b)
+}
+
+// comparePinned orders pinned DAGs before unpinned ones. It returns a negative
+// value when a is pinned and b is not, a positive value when b is pinned and a
+// is not, and zero when both are pinned or both are unpinned. It matches
+// persis.comparePinned, which is not exported.
+func comparePinned(pinned map[string]struct{}, a, b string) int {
+	_, aPinned := pinned[a]
+	_, bPinned := pinned[b]
+	switch {
+	case aPinned == bPinned:
+		return 0
+	case aPinned:
+		return -1
+	default:
+		return 1
+	}
 }
 
 func (a *API) projectNextRun(ctx context.Context, dag *ir.DAG) *time.Time {
@@ -2319,7 +2969,154 @@ func (a *API) projectNextRun(ctx context.Context, dag *ir.DAG) *time.Time {
 	return &nextRun
 }
 
+// scheduleFires lists the next fire times of a DAG's start schedules, each
+// labeled with the zone its schedule is evaluated in, and the schedules that
+// another one due at the same time keeps from starting under the DAG's
+// default runtime profile. dagName names the stored DAG whose profile applies.
+func (a *API) scheduleFires(ctx context.Context, dagName string, dag *ir.DAG) (*[]api.UpcomingRun, *[]api.ScheduleCoincidence) {
+	// Library DAGs are not scheduled, whatever their schedule says.
+	if dag == nil || len(dag.Schedule) == 0 || inLibraryScope(ctx) {
+		return nil, nil
+	}
+	location := time.Local
+	if a.config != nil && a.config.Core.Location != nil {
+		location = a.config.Core.Location
+	}
+
+	scan := len(dag.Schedule) > 1
+	var profile string
+	if scan && slices.ContainsFunc(dag.Schedule, func(schedule ir.Schedule) bool { return schedule.Profile != "" }) {
+		var err error
+		profile, err = a.defaultRunProfileName(ctx, dagName, dagWorkspaceName(dag))
+		if err != nil {
+			// The scheduler starts no run of a DAG whose profile does not resolve.
+			logger.Debug(ctx, "Failed to resolve the default profile of a DAG", slog.String("dag", dagName), tag.Error(err))
+			scan = false
+		}
+	}
+	limit := upcomingRunsLimit
+	if scan {
+		limit = coincidenceScanLimit
+	}
+	fires := dag.UpcomingFires(time.Now().In(location), limit, profile)
+	var coincidences *[]api.ScheduleCoincidence
+	if scan {
+		coincidences = scheduleCoincidences(dag.Schedule, fires, location)
+	}
+	fires = fires[:min(len(fires), upcomingRunsLimit)]
+	runs := make([]api.UpcomingRun, 0, len(fires))
+	for _, fire := range fires {
+		run := api.UpcomingRun{
+			Time:          fire.Time,
+			ScheduleIndex: fire.ScheduleIndex,
+			Timezone:      fireZoneLabel(fire.Time),
+		}
+		if len(fire.SkippedHolidays) > 0 {
+			holidays := make([]api.Holiday, 0, len(fire.SkippedHolidays))
+			for _, holiday := range fire.SkippedHolidays {
+				entry := api.Holiday{Date: toAPIDate(holiday.Date)}
+				if holiday.Name != "" {
+					entry.Name = ptrOf(holiday.Name)
+				}
+				holidays = append(holidays, entry)
+			}
+			run.SkippedHolidays = &holidays
+		}
+		if fire.BusinessDay != 0 {
+			run.BusinessDay = ptrOf(fire.BusinessDay)
+		}
+		if fire.ExtraBusinessDay {
+			run.ExtraBusinessDay = ptrOf(true)
+		}
+		run.Dates = a.fireDates(dag, fire, location)
+		runs = append(runs, run)
+	}
+	return &runs, coincidences
+}
+
+// scheduleCoincidences reports each schedule that another one takes
+// precedence over, at its first such fire in the zone of the preceding
+// schedule, or nil when none does. location is the zone that unzoned
+// schedules use.
+func scheduleCoincidences(schedules []ir.Schedule, fires []ir.ScheduleFire, location *time.Location) *[]api.ScheduleCoincidence {
+	var coincidences []api.ScheduleCoincidence
+	reported := make(map[int]bool)
+	for _, fire := range fires {
+		for _, coincidence := range fire.Coinciding {
+			if reported[coincidence.Index] {
+				continue
+			}
+			reported[coincidence.Index] = true
+			zone := schedules[coincidence.PrecedingIndex].Location()
+			if zone == nil {
+				zone = location
+			}
+			at := fire.Time.In(zone)
+			coincidences = append(coincidences, api.ScheduleCoincidence{
+				ScheduleIndex:          coincidence.Index,
+				PrecedingScheduleIndex: coincidence.PrecedingIndex,
+				Time:                   at,
+				Timezone:               fireZoneLabel(at),
+			})
+		}
+	}
+	if len(coincidences) == 0 {
+		return nil
+	}
+	return &coincidences
+}
+
+// fireDates resolves the dates the run of a fire gets, or returns nil when
+// the DAG has no dates or they do not resolve.
+func (a *API) fireDates(dag *ir.DAG, fire ir.ScheduleFire, location *time.Location) *[]api.RunDateValue {
+	if len(dag.Dates) == 0 {
+		return nil
+	}
+	// The run of a profile's schedule is created with that profile, so its
+	// window and calendar come from that profile's schedules.
+	profile := dag.Schedule[fire.ScheduleIndex].Profile
+	window := ir.ScheduleWindowAt(dag.Schedule, profile, location, fire.Time)
+	dates, err := a.runDates(dag, profile, stringutil.FormatTime(fire.Time), window)
+	if err != nil {
+		return nil
+	}
+	return toAPIRunDates(dates)
+}
+
+// upcomingRunsHold reports why listed upcoming runs will not start: the
+// scheduler is paused, or the DAG is suspended. fileName may name a DAG that
+// is not saved yet, which is never suspended.
+func (a *API) upcomingRunsHold(ctx context.Context, fileName string, runs *[]api.UpcomingRun) *api.UpcomingRunsHold {
+	if runs == nil || len(*runs) == 0 {
+		return nil
+	}
+	if a.schedulerPauseStore != nil {
+		if paused, err := a.schedulerPauseStore.IsPaused(ctx); err == nil && paused {
+			return ptrOf(api.UpcomingRunsHoldSchedulerPaused)
+		}
+	}
+	if fileName != "" {
+		if suspended, err := a.dagRepository.IsSuspended(ctx, fileName); err == nil && suspended {
+			return ptrOf(api.UpcomingRunsHoldSuspended)
+		}
+	}
+	return nil
+}
+
+// fireZoneLabel names the zone of a fire time: its time zone name, or its
+// UTC offset when the zone has none, as with the host's local zone.
+func fireZoneLabel(fire time.Time) string {
+	if name := fire.Location().String(); name != "" && name != "Local" {
+		return name
+	}
+	return "UTC" + fire.Format("-07:00")
+}
+
 func (a *API) nextRunProjection(ctx context.Context) func(*ir.DAG, time.Time) time.Time {
+	if inLibraryScope(ctx) {
+		// Library DAGs are not scheduled, whatever their schedule says.
+		return func(*ir.DAG, time.Time) time.Time { return time.Time{} }
+	}
 	location := time.Local
 	if a.config != nil && a.config.Core.Location != nil {
 		location = a.config.Core.Location

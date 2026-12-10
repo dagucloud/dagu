@@ -19,7 +19,8 @@ import {
   Webhook,
   WebhookOff,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSWRConfig } from 'swr';
 import {
   components,
   WebhookAuthMode as WebhookAuthModeValue,
@@ -42,13 +43,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
-import { TOKEN_KEY, useIsAdmin } from '../../../../contexts/AuthContext';
+import { useIsAdmin } from '../../../../contexts/AuthContext';
+import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '../../../../contexts/ConfigContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import dayjs from '../../../../lib/dayjs';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/PageStates';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import WebhookProfileSelectionCard from './WebhookProfileSelectionCard';
 import WebhookProfileTokensCard from './WebhookProfileTokensCard';
 import WebhookPublicURLCard from './WebhookPublicURLCard';
@@ -72,6 +76,8 @@ interface WebhookTabProps {
   fileName: string;
   // dagName names the DAG's runs, which may differ from its file name.
   dagName?: string;
+  /** Called when a one-time secret (token, HMAC, sender or profile token) shows or goes, and once on mount. */
+  onSecretVisibleChange?: (visible: boolean) => void;
 }
 
 interface CopyButtonProps {
@@ -118,12 +124,18 @@ function toHMACAuthMode(mode: WebhookAuthMode): WebhookHMACAuthMode {
   }
 }
 
-function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
+function WebhookTab({
+  fileName,
+  dagName = fileName,
+  onSecretVisibleChange,
+}: WebhookTabProps) {
   const { ts } = useI18n();
   const config = useConfig();
   const remoteNode = useRemoteNode();
+  const project = useRequestProject();
   const client = useClient();
   const isAdmin = useIsAdmin();
+  const { mutate } = useSWRConfig();
 
   // State
   const [webhook, setWebhook] = useState<WebhookDetails | null>(null);
@@ -143,13 +155,24 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     null
   );
   const [activeProfileNames, setActiveProfileNames] = useState<string[]>([]);
+  const secretVisible = secretReveal !== null;
+  const onSecretVisibleChangeRef = useRef(onSecretVisibleChange);
+  onSecretVisibleChangeRef.current = onSecretVisibleChange;
+  useEffect(() => {
+    const notify = onSecretVisibleChangeRef.current;
+    notify?.(secretVisible);
+    // A secret that shows goes away with the tab.
+    return () => {
+      if (secretVisible) notify?.(false);
+    };
+  }, [secretVisible]);
 
   // Copy states
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState(false);
-  const [copiedCurl, setCopiedCurl] = useState(false);
-  const [copiedHMACShell, setCopiedHMACShell] = useState(false);
-  const [copiedHMACNode, setCopiedHMACNode] = useState(false);
+  const urlCopy = useCopyFeedback(1500);
+  const secretCopy = useCopyFeedback(1500);
+  const curlCopy = useCopyFeedback(1500);
+  const hmacShellCopy = useCopyFeedback(1500);
+  const hmacNodeCopy = useCopyFeedback(1500);
   const [draftAuthMode, setDraftAuthMode] = useState<WebhookAuthMode>(
     WebhookAuthModeValue.token_only
   );
@@ -158,17 +181,20 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
       WebhookHMACEnforcementModeValue.strict
     );
 
-  // Construct webhook URL (include remoteNode if not local)
+  // Construct webhook URL (include remoteNode if not local). A DAG of a
+  // project is reached under the project's name.
+  const webhookPath = project
+    ? `${encodeURIComponent(project)}/${encodeURIComponent(fileName)}`
+    : encodeURIComponent(fileName);
   const webhookUrl =
     remoteNode && remoteNode !== 'local'
-      ? `${window.location.origin}/api/v1/webhooks/${encodeURIComponent(fileName)}?remoteNode=${encodeURIComponent(remoteNode)}`
-      : `${window.location.origin}/api/v1/webhooks/${encodeURIComponent(fileName)}`;
+      ? `${window.location.origin}/api/v1/webhooks/${webhookPath}?remoteNode=${encodeURIComponent(remoteNode)}`
+      : `${window.location.origin}/api/v1/webhooks/${webhookPath}`;
 
   // API helpers
   const getAuthHeaders = useCallback(() => {
-    const token = localStorage.getItem(TOKEN_KEY);
     return {
-      Authorization: `Bearer ${token}`,
+      ...getSessionHeaders(),
       'Content-Type': 'application/json',
     };
   }, []);
@@ -177,18 +203,27 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     return remoteNode || 'local';
   }, [remoteNode]);
 
-  const getRemoteNodeQueryValue = useCallback(() => {
-    return encodeURIComponent(getRemoteNodeParam());
-  }, [getRemoteNodeParam]);
+  const getRequestQuery = useCallback(() => {
+    const query = new URLSearchParams({ remoteNode: getRemoteNodeParam() });
+    if (project) query.set('project', project);
+    return query.toString();
+  }, [getRemoteNodeParam, project]);
+
+  // Other views, such as the chip of the workflow bar, read the webhook
+  // from the list of webhooks through SWR. A create, a toggle or a delete
+  // refreshes them.
+  const refreshSharedWebhook = useCallback(() => {
+    void mutate((key) => Array.isArray(key) && key[1] === '/webhooks');
+  }, [mutate]);
 
   // Fetch webhook
   const fetchWebhook = useCallback(async () => {
     try {
       setIsLoading(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         { headers: getAuthHeaders() }
       );
 
@@ -213,7 +248,7 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     } finally {
       setIsLoading(false);
     }
-  }, [config.apiURL, fileName, getAuthHeaders, getRemoteNodeQueryValue]);
+  }, [config.apiURL, fileName, getAuthHeaders, getRequestQuery]);
 
   useEffect(() => {
     fetchWebhook();
@@ -237,9 +272,9 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -254,6 +289,7 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
       const data = await response.json();
       setWebhook(data.webhook);
       setSecretReveal({ kind: 'token', value: data.token });
+      refreshSharedWebhook();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create webhook');
     } finally {
@@ -266,9 +302,9 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook?${requestQuery}`,
         {
           method: 'DELETE',
           headers: getAuthHeaders(),
@@ -283,6 +319,7 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
       setWebhook(null);
       setSecretReveal(null);
       setShowDeleteConfirm(false);
+      refreshSharedWebhook();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete webhook');
     } finally {
@@ -295,9 +332,9 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     try {
       setIsActioning(true);
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/regenerate?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/regenerate?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -331,9 +368,9 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
     if (pendingToggleState === null) return;
     try {
       setError(null);
-      const remoteNodeParam = getRemoteNodeQueryValue();
+      const requestQuery = getRequestQuery();
       const response = await fetch(
-        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/toggle?remoteNode=${remoteNodeParam}`,
+        `${config.apiURL}/dags/${encodeURIComponent(fileName)}/webhook/toggle?${requestQuery}`,
         {
           method: 'POST',
           headers: getAuthHeaders(),
@@ -348,6 +385,7 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
 
       const data = await response.json();
       setWebhook(data);
+      refreshSharedWebhook();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to toggle webhook');
     } finally {
@@ -359,17 +397,6 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
   const handleToggleCancel = () => {
     setShowToggleConfirm(false);
     setPendingToggleState(null);
-  };
-
-  // Copy handler
-  const handleCopy = async (text: string, setCopied: (v: boolean) => void) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard API might not be available
-    }
   };
 
   const handleEnableHMAC = async (authMode: WebhookHMACAuthMode) => {
@@ -587,11 +614,11 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
             <Button
               variant="outline"
               size="icon"
-              aria-label={ts(copiedSecret ? 'Copied' : 'Copy')}
-              title={ts(copiedSecret ? 'Copied' : 'Copy')}
-              onClick={() => handleCopy(secretReveal.value, setCopiedSecret)}
+              aria-label={ts(secretCopy.copied ? 'Copied' : 'Copy')}
+              title={ts(secretCopy.copied ? 'Copied' : 'Copy')}
+              onClick={() => void secretCopy.copy(secretReveal.value)}
             >
-              {copiedSecret ? (
+              {secretCopy.copied ? (
                 <Check className="h-4 w-4" />
               ) : (
                 <Copy className="h-4 w-4" />
@@ -687,8 +714,8 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
                 <I18nText text={'Endpoint'} />
               </span>
               <CopyButton
-                copied={copiedUrl}
-                onCopy={() => handleCopy(webhookUrl, setCopiedUrl)}
+                copied={urlCopy.copied}
+                onCopy={() => void urlCopy.copy(webhookUrl)}
               />
             </div>
             <div className="px-3 py-2 bg-accent rounded-md text-xs font-mono border overflow-x-auto">
@@ -1013,10 +1040,8 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
                 </span>
                 <I18nProps>
                   <CopyButton
-                    copied={copiedHMACShell}
-                    onCopy={() =>
-                      handleCopy(hmacShellExample, setCopiedHMACShell)
-                    }
+                    copied={hmacShellCopy.copied}
+                    onCopy={() => void hmacShellCopy.copy(hmacShellExample)}
                     label="Copy"
                   />
                 </I18nProps>
@@ -1033,10 +1058,8 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
                 </span>
                 <I18nProps>
                   <CopyButton
-                    copied={copiedHMACNode}
-                    onCopy={() =>
-                      handleCopy(hmacNodeExample, setCopiedHMACNode)
-                    }
+                    copied={hmacNodeCopy.copied}
+                    onCopy={() => void hmacNodeCopy.copy(hmacNodeExample)}
                     label="Copy"
                   />
                 </I18nProps>
@@ -1061,8 +1084,8 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
             </div>
             <I18nProps>
               <CopyButton
-                copied={copiedCurl}
-                onCopy={() => handleCopy(curlExample, setCopiedCurl)}
+                copied={curlCopy.copied}
+                onCopy={() => void curlCopy.copy(curlExample)}
                 label="Copy"
               />
             </I18nProps>
@@ -1185,7 +1208,9 @@ function WebhookTab({ fileName, dagName = fileName }: WebhookTabProps) {
                 : 'Disable HMAC'
           }
           buttonText={
-            pendingCredentialAction === 'hmac-disable' ? 'Disable' : 'Regenerate'
+            pendingCredentialAction === 'hmac-disable'
+              ? 'Disable'
+              : 'Regenerate'
           }
           visible={pendingCredentialAction !== null}
           dismissModal={() => setPendingCredentialAction(null)}

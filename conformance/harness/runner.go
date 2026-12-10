@@ -6,8 +6,11 @@ package harness
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -28,6 +31,8 @@ type Runner struct {
 	dir string
 	// commandTimeout replaces the platform default budget when set.
 	commandTimeout time.Duration
+	// binary replaces the configured Dagu binary when set.
+	binary string
 }
 
 // Result captures a completed Dagu command invocation.
@@ -43,10 +48,40 @@ type Process struct {
 	t        *testing.T
 	proc     *cmdutil.ManagedProcess
 	done     chan struct{}
-	stdout   *bytes.Buffer
-	stderr   *bytes.Buffer
+	stdout   *lockedBuffer
+	stderr   *lockedBuffer
 	err      error
 	stopOnce sync.Once
+}
+
+// lockedBuffer is a buffer that a test can read while the command still writes to it.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// Output returns what the command wrote to stdout and stderr until now. It is safe to call
+// while the command runs.
+func (p *Process) Output() string {
+	return p.stdout.String() + p.stderr.String()
+}
+
+// Stdout returns what the command wrote to stdout until now. It is safe to
+// call while the command runs.
+func (p *Process) Stdout() string {
+	return p.stdout.String()
 }
 
 // ExitCode returns the command's process exit code.
@@ -81,7 +116,8 @@ func WaitTimeout(t *testing.T) time.Duration {
 	return commandTimeout(t)
 }
 
-// NewRunner creates an isolated project seeded with package-local testdata.
+// NewRunner creates an isolated project seeded with package-local testdata,
+// or an empty one for a package without testdata.
 func NewRunner(t *testing.T) *Runner {
 	t.Helper()
 
@@ -89,10 +125,18 @@ func NewRunner(t *testing.T) *Runner {
 		t:   t,
 		dir: t.TempDir(),
 	}
-	if err := os.CopyFS(r.dir, os.DirFS("testdata")); err != nil {
+	if err := os.CopyFS(r.dir, os.DirFS("testdata")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		r.t.Fatalf("copying testdata: %v", err)
 	}
 	return r
+}
+
+// InDir returns a runner whose commands run in dir, an absolute directory,
+// instead of the isolated project.
+func (r *Runner) InDir(dir string) *Runner {
+	clone := *r
+	clone.dir = dir
+	return &clone
 }
 
 // WithCommandTimeout gives each of the runner's commands timeout instead of
@@ -103,35 +147,110 @@ func (r *Runner) WithCommandTimeout(timeout time.Duration) *Runner {
 	return r
 }
 
+// WithBinary returns a runner whose commands run the Dagu binary at path
+// instead of the configured one.
+func (r *Runner) WithBinary(path string) *Runner {
+	clone := *r
+	clone.binary = path
+	return &clone
+}
+
+// CopyBinary places the configured Dagu binary in dir and returns its path
+// there, for behavior that depends on the folder of the executable. The
+// binary is large, so it is linked when dir is on the same volume.
+func CopyBinary(t *testing.T, dir string) string {
+	t.Helper()
+
+	// A link to a symlink would still run the binary from its own folder.
+	src, err := filepath.EvalSymlinks(daguBinary(t))
+	if err != nil {
+		t.Fatalf("resolving DAGU_BIN: %v", err)
+	}
+	dst := filepath.Join(dir, filepath.Base(src))
+	if err := os.Link(src, dst); err == nil {
+		return dst
+	}
+	in, err := os.Open(src) //nolint:gosec // src is the configured test binary
+	if err != nil {
+		t.Fatalf("opening DAGU_BIN %q: %v", src, err)
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // dst is in the test's directory
+	if err != nil {
+		t.Fatalf("creating %q: %v", dst, err)
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		t.Fatalf("copying DAGU_BIN to %q: %v", dst, err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatalf("closing %q: %v", dst, err)
+	}
+	return dst
+}
+
 // Run executes the configured Dagu binary inside the isolated project.
 func (r *Runner) Run(args ...string) *Result {
 	r.t.Helper()
-	return r.run(nil, nil, args...)
+	return r.run(nil, nil, nil, args...)
 }
 
 // RunWithEnv executes the configured Dagu binary with extra environment entries.
 func (r *Runner) RunWithEnv(env []string, args ...string) *Result {
 	r.t.Helper()
-	return r.run(env, nil, args...)
+	return r.run(env, nil, nil, args...)
+}
+
+// RunWithStdout executes the configured Dagu binary with extra environment
+// entries and its standard output going to stdout, such as a pipe the test
+// closed. The result holds no standard output.
+func (r *Runner) RunWithStdout(env []string, stdout io.Writer, args ...string) *Result {
+	r.t.Helper()
+	return r.run(env, nil, stdout, args...)
 }
 
 // RunWithStdin executes the configured Dagu binary with the supplied input and
 // extra environment entries. The caller retains ownership of stdin.
 func (r *Runner) RunWithStdin(env []string, stdin io.Reader, args ...string) *Result {
 	r.t.Helper()
-	return r.run(env, stdin, args...)
+	return r.run(env, stdin, nil, args...)
 }
 
 // StartWithEnv starts the configured Dagu binary and returns without waiting.
 func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	r.t.Helper()
+	return r.start(env, nil, nil, args...)
+}
 
-	stdout := &bytes.Buffer{}
-	stderr := &bytes.Buffer{}
+// StartWithStdin starts the configured Dagu binary with stdin as its
+// standard input and returns without waiting. The caller retains ownership
+// of stdin. A file, rather than a reader, lets the command's exit end the
+// wait for it whether or not stdin reaches its end.
+func (r *Runner) StartWithStdin(env []string, stdin *os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, nil, args...)
+}
+
+// StartWithFiles is StartWithStdin that also passes extra, from file
+// descriptor 3 on, as exec.Cmd.ExtraFiles does. Windows does not support it.
+func (r *Runner) StartWithFiles(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
+	r.t.Helper()
+	return r.start(env, stdin, extra, args...)
+}
+
+func (r *Runner) start(env []string, stdin *os.File, extra []*os.File, args ...string) *Process {
+	r.t.Helper()
+
+	stdout := &lockedBuffer{}
+	stderr := &lockedBuffer{}
 	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.Command(daguBinary(r.t), args...) //nolint:gosec
+	cmd := exec.Command(r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), env...)
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
+	cmd.ExtraFiles = extra
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	proc, err := cmdutil.StartManagedProcess(cmd)
@@ -157,19 +276,35 @@ func (r *Runner) StartWithEnv(env []string, args ...string) *Process {
 	return process
 }
 
-// FreePort reserves and releases a loopback TCP port for a test service.
+// Test service ports come from below the default ephemeral port ranges of
+// Linux (32768 and up), macOS, and Windows (49152 and up). The kernel hands
+// out ports in those ranges to outgoing connections and port-0 binds, so a
+// port found free there can be taken by any connection on the machine before
+// the service binds it.
+const (
+	servicePortMin = 10000
+	servicePortMax = 32000
+	// servicePortAttempts bounds the search for a port no one has bound.
+	servicePortAttempts = 100
+)
+
+// FreePort returns a loopback TCP port, outside the ephemeral range, that is
+// free for a test service to bind.
 func FreePort(t *testing.T) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserving TCP port: %v", err)
-	}
-	defer func() {
+	for range servicePortAttempts {
+		port := servicePortMin + rand.IntN(servicePortMax-servicePortMin) //nolint:gosec // Spreads test ports; needs no unpredictability.
+		listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			continue
+		}
 		if err := listener.Close(); err != nil {
 			t.Fatalf("releasing TCP port: %v", err)
 		}
-	}()
-	return listener.Addr().(*net.TCPAddr).Port
+		return port
+	}
+	t.Fatalf("no free TCP port between %d and %d", servicePortMin, servicePortMax)
+	return 0
 }
 
 // Done is closed after the command exits.
@@ -202,9 +337,38 @@ func (p *Process) Stop() {
 	<-p.done
 }
 
+// Kill ends the command at once, without the graceful shutdown Stop requests,
+// and waits for it to exit.
+func (p *Process) Kill() {
+	p.t.Helper()
+	_, _ = p.proc.Stop(cmdutil.StopRequest{
+		Intent: cmdutil.ForceTermination(),
+		Reason: cmdutil.StopReasonShutdown,
+	})
+	<-p.done
+}
+
 // stopGracePeriod bounds how long a managed process gets to shut down
 // gracefully before its process group is force-killed.
 const stopGracePeriod = 5 * time.Second
+
+// PID returns the command's process ID.
+func (p *Process) PID() int {
+	return p.proc.PID()
+}
+
+// ExitCode returns the process exit code after the command exits.
+func (p *Process) ExitCode() int {
+	p.t.Helper()
+	<-p.done
+	if exitErr, ok := errors.AsType[*exec.ExitError](p.err); ok {
+		return exitErr.ExitCode()
+	}
+	if p.err != nil {
+		p.t.Fatalf("waiting for command: %v", p.err)
+	}
+	return 0
+}
 
 // FailureOutput returns captured output after the command exits.
 func (p *Process) FailureOutput() string {
@@ -217,7 +381,7 @@ func (p *Process) FailureOutput() string {
 	}
 }
 
-func (r *Runner) run(extraEnv []string, stdin io.Reader, args ...string) *Result {
+func (r *Runner) run(extraEnv []string, stdin io.Reader, stdoutTo io.Writer, args ...string) *Result {
 	r.t.Helper()
 
 	timeout := commandTimeout(r.t)
@@ -230,11 +394,14 @@ func (r *Runner) run(extraEnv []string, stdin io.Reader, args ...string) *Result
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	// Binary-level tests intentionally execute the configured Dagu binary.
-	cmd := exec.CommandContext(ctx, daguBinary(r.t), args...) //nolint:gosec
+	cmd := exec.CommandContext(ctx, r.binaryPath(), args...) //nolint:gosec
 	cmd.Dir = r.dir
 	cmd.Env = appendEnv(append(isolatedEnv(r.t), "PWD="+r.dir), extraEnv...)
 	cmd.Stdin = stdin
 	cmd.Stdout = &stdout
+	if stdoutTo != nil {
+		cmd.Stdout = stdoutTo
+	}
 	cmd.Stderr = &stderr
 
 	err := cmd.Run()
@@ -530,6 +697,20 @@ func commandTimeout(t *testing.T) time.Duration {
 	return timeout
 }
 
+// Binary returns the configured Dagu binary, from DAGU_BIN.
+func Binary(t *testing.T) string {
+	t.Helper()
+	return daguBinary(t)
+}
+
+func (r *Runner) binaryPath() string {
+	r.t.Helper()
+	if r.binary != "" {
+		return r.binary
+	}
+	return daguBinary(r.t)
+}
+
 func daguBinary(t *testing.T) string {
 	t.Helper()
 
@@ -620,6 +801,10 @@ func isolatedEnv(t *testing.T) []string {
 		"CI=1",
 		"NO_COLOR=1",
 		"DAGU_AUTH_MODE=none",
+		// A scheduler serves its health check on a fixed port by default, so
+		// tests that start schedulers side by side turn it off; a test that
+		// needs it sets a port of its own.
+		"DAGU_SCHEDULER_PORT=0",
 		"DAGU_HOME="+filepath.Join(root, "dagu"),
 		"DAGU_SKIP_EXAMPLES=true",
 		"HOME="+home,

@@ -4,6 +4,7 @@
 package config_test
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -93,6 +94,23 @@ func TestLoadBaseEnvWithExtras_ExactNamesAndPrefixes(t *testing.T) {
 	require.False(t, found)
 }
 
+// The fixed allowlist and prefixes pass a variable by default. Any other
+// name needs env_passthrough.
+func TestForwardedByDefault(t *testing.T) {
+	t.Parallel()
+
+	for name, want := range map[string]bool{
+		"PATH":                    true,
+		"DAGU_HOME":               true,
+		"LC_TIME":                 true,
+		"KUBERNETES_SERVICE_HOST": true,
+		"AWS_SECRET_ACCESS_KEY":   false,
+		"HOST_TOKEN":              false,
+	} {
+		require.Equal(t, want, config.ForwardedByDefault(name), name)
+	}
+}
+
 func TestLoadBaseEnvWithExtras_NeverIncludesInternalTransport(t *testing.T) {
 	t.Setenv("_DAGU_INTERNAL_OPENCODE_PASSWORD", "secret")
 	baseEnv := config.LoadBaseEnvWithExtras(
@@ -115,6 +133,71 @@ func TestLoadBaseEnvWithExtras_PrefixMatchingHonorsPlatformCaseRules(t *testing.
 	} else {
 		require.False(t, found)
 	}
+}
+
+// Dagu's child processes load their settings from the environment, so the
+// base environment keeps Dagu's credentials; the environment a workflow's
+// processes start from leaves them out and keeps Dagu's other settings.
+func TestBaseEnvWithoutCredentials(t *testing.T) {
+	credentials := []string{
+		"DAGU_AUTH_BASIC_PASSWORD",
+		"DAGU_AUTH_OIDC_CLIENT_SECRET",
+		"DAGU_AUTH_TOKEN_SECRET",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD",
+		"DAGU_SECRETS_VAULT_TOKEN",
+		"DAGU_TUNNEL_TAILSCALE_AUTH_KEY",
+		"DAGU_LICENSE",
+		"DAGU_LICENSE_KEY",
+		"DAGU_GITSYNC_AUTH_TOKEN",
+		"DAGU_GITSYNC_AUTH_SSH_PASSPHRASE",
+		"DAGU_ENCRYPTION_KEY",
+		"DAGU_XLSX_PASSWORD",
+		"DAGU_PEER_TOKEN",
+		"DAGU_PEER.TOKEN",
+		"DAGU_WORKER_INVITE",
+		"DAGU_WORKER.INVITE",
+	}
+	for _, name := range credentials {
+		t.Setenv(name, "credential")
+	}
+	t.Setenv("DAGU_HOME", "/srv/dagu")
+
+	baseEnv := config.LoadBaseEnv()
+	inherited := parseEnvSlice(baseEnv.AsSlice())
+	forSteps := parseEnvSlice(baseEnv.WithoutCredentials())
+	for _, name := range credentials {
+		require.Contains(t, inherited, name, "Dagu's child processes need %s", name)
+		require.NotContains(t, forSteps, name, "a workflow must not see %s", name)
+		require.True(t, config.IsCredentialEnv(name), name)
+	}
+	require.Equal(t, "/srv/dagu", forSteps["DAGU_HOME"])
+	require.False(t, config.IsCredentialEnv("DAGU_HOME"))
+}
+
+// A worker removes its invite, in both spellings, from its environment and
+// its base environment, so no process it starts inherits the invite.
+func TestClearWorkerInviteEnv(t *testing.T) {
+	for _, name := range []string{"DAGU_WORKER_INVITE", "DAGU_WORKER.INVITE"} {
+		t.Setenv(name, "dagu1.pin.secret")
+	}
+	t.Setenv("DAGU_HOME", "/srv/dagu")
+	cfg := &config.Config{}
+	cfg.Core.BaseEnv = config.LoadBaseEnv()
+
+	config.ClearWorkerInviteEnv(cfg)
+	inherited := parseEnvSlice(cfg.Core.BaseEnv.AsSlice())
+	for _, name := range []string{"DAGU_WORKER_INVITE", "DAGU_WORKER.INVITE"} {
+		_, set := os.LookupEnv(name)
+		require.False(t, set, name)
+		require.NotContains(t, inherited, name)
+	}
+	require.Equal(t, "/srv/dagu", inherited["DAGU_HOME"])
+}
+
+func TestIsCredentialEnvHonorsPlatformCaseRules(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, runtime.GOOS == "windows", config.IsCredentialEnv("dagu_auth_basic_password"))
 }
 
 func parseEnvSlice(envSlice []string) map[string]string {

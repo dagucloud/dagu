@@ -67,6 +67,9 @@ type rmOptions struct {
 	dryRun        bool
 	skipConfirm   bool
 	retentionDays *int // when set (cleanup alias), use day-based retention instead of olderThan
+	// libraryDef marks a definition in the shared library, which every
+	// project runs.
+	libraryDef bool
 }
 
 func runRm(ctx *Context, args []string) error {
@@ -88,6 +91,7 @@ func runRm(ctx *Context, args []string) error {
 
 	var dagName string
 	definitionID := ""
+	libraryDef := false
 	if deleteDef {
 		dag, err := ctx.Persistence.DAGRepository.GetMetadata(ctx, args[0])
 		if err != nil {
@@ -95,6 +99,10 @@ func runRm(ctx *Context, args []string) error {
 		}
 		dagName = dag.Name
 		definitionID = args[0]
+		// A bare name can resolve to a library file, so the file decides.
+		if libraryDef, err = ctx.libraryDAGFile(dag.Location); err != nil {
+			return fmt.Errorf("failed to resolve DAG definition %q: %w", args[0], err)
+		}
 	} else {
 		dagName, err = extractDAGName(ctx, args[0])
 		if err != nil {
@@ -105,6 +113,7 @@ func runRm(ctx *Context, args []string) error {
 	return executeRm(ctx, rmOptions{
 		dagName:      dagName,
 		definitionID: definitionID,
+		libraryDef:   libraryDef,
 		deleteHist:   deleteHist,
 		deleteDef:    deleteDef,
 		olderThan:    olderThan,
@@ -115,7 +124,7 @@ func runRm(ctx *Context, args []string) error {
 
 func executeRm(ctx *Context, opts rmOptions) error {
 	if opts.deleteDef {
-		if err := ensureNoActiveRuns(ctx, opts.dagName); err != nil {
+		if err := ensureNoActiveRuns(ctx, opts.dagName, opts.libraryDef); err != nil {
 			return err
 		}
 	}
@@ -163,7 +172,7 @@ func executeRm(ctx *Context, opts rmOptions) error {
 	}
 
 	if opts.deleteDef {
-		if err := ensureNoActiveRuns(ctx, opts.dagName); err != nil {
+		if err := ensureNoActiveRuns(ctx, opts.dagName, opts.libraryDef); err != nil {
 			return err
 		}
 		if err := ctx.Persistence.DAGRepository.Delete(ctx, opts.definitionID); err != nil {
@@ -252,7 +261,9 @@ func removesReplayCaches(opts rmOptions) bool {
 
 func removeHistory(ctx *Context, opts rmOptions) ([]string, error) {
 	retentionDays := 0
-	var removeOptions persis.DAGRunRetentionOptions
+	// An operator's removal, unlike automatic retention, makes the removed
+	// runs stop counting for their schedule slots.
+	removeOptions := persis.DAGRunRetentionOptions{DropSlots: true}
 	if opts.dryRun {
 		removeOptions.DryRun = true
 	}
@@ -276,7 +287,9 @@ func removeHistory(ctx *Context, opts rmOptions) ([]string, error) {
 	return runIDs, nil
 }
 
-func ensureNoActiveRuns(ctx *Context, dagName string) error {
+// ensureNoActiveRuns refuses to delete the definition of dagName while a run
+// of it is active. library marks a definition in the shared library.
+func ensureNoActiveRuns(ctx *Context, dagName string, library bool) error {
 	if ctx.Persistence.ProcRepository != nil {
 		entries, err := ctx.Persistence.ProcRepository.ListAllEntries(ctx)
 		if err != nil {
@@ -298,8 +311,12 @@ func ensureNoActiveRuns(ctx *Context, dagName string) error {
 	if err != nil {
 		return fmt.Errorf("failed to check active distributed runs for %q: %w", dagName, err)
 	}
+	// A project's own DAG runs in its project, also as a child that its
+	// library runs record, and another project's DAG of the same name does
+	// not block it. Every project runs the shared library files.
+	projectID := ctx.dispatchProject().ID
 	for _, run := range runs {
-		if run.Status.IsActive() && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
+		if run.Status.IsActive() && (library || run.Project.ID == projectID) && (run.DAGRun.Name == dagName || run.Root.Name == dagName) {
 			return fmt.Errorf("cannot delete definition for %q: DAG has active distributed run (run-id=%s)", dagName, run.DAGRun.ID)
 		}
 	}

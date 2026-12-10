@@ -1,0 +1,6 @@
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: nowhere
+      prompt: hi

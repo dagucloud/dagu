@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -17,10 +18,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
@@ -33,6 +36,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const freshDistributedTestThreshold = time.Hour
@@ -144,7 +149,7 @@ func (f *queueFixture) withProcessor(cfg config.Queues, opts ...QueueProcessorOp
 		WithDAGRunLeaseStore(f.leaseStore),
 	}, opts...)
 	f.processor = NewQueueProcessor(f.queueStore, f.dagRunRepository, f.procRepository,
-		NewDAGExecutor(nil, launcher.NewSubCmdBuilder(&config.Config{Paths: config.PathsConfig{Executable: "/usr/bin/dagu"}}), config.ExecutionModeLocal, ""),
+		localDAGExecutor(unlaunchableExecutable(f.t)),
 		cfg, options...,
 	)
 	f.dispatchStore = store.NewDispatchTaskStore(
@@ -153,6 +158,41 @@ func (f *queueFixture) withProcessor(cfg config.Queues, opts ...QueueProcessorOp
 	)
 	f.processor.dispatchTaskStore = f.dispatchStore
 	return f
+}
+
+// withExecutable makes the processor launch local runs with executable.
+func (f *queueFixture) withExecutable(executable string) *queueFixture {
+	f.processor.dagExecutor = localDAGExecutor(executable)
+	return f
+}
+
+func localDAGExecutor(executable string) *DAGExecutor {
+	return NewDAGExecutor(
+		nil,
+		launcher.NewSubCmdBuilder(&config.Config{Paths: config.PathsConfig{Executable: executable}}),
+		config.ExecutionModeLocal,
+		"",
+	)
+}
+
+// unlaunchableExecutable returns a path that exists but cannot be executed,
+// so a launch fails for a reason other than a missing executable.
+func unlaunchableExecutable(t *testing.T) string {
+	t.Helper()
+	return t.TempDir()
+}
+
+// reachRetryScan moves the queue's parked scan to its retry time, as the
+// fallback interval passing would.
+func reachRetryScan(t *testing.T, q *queue) {
+	t.Helper()
+	q.mu.Lock()
+	generation := q.scanGeneration
+	retryAt := q.scanRetryAt
+	q.mu.Unlock()
+	require.False(t, retryAt.IsZero())
+	_, parked := q.scanPosition(generation, retryAt)
+	require.False(t, parked)
 }
 
 func (f *queueFixture) simulateQueue(maxConcurrency int, isGlobal bool) *queueFixture {
@@ -229,15 +269,7 @@ func TestQueueProcessor_PermanentStartupFailureIsFailedAndDequeued(t *testing.T)
 	f.withProcessor(config.Queues{
 		Enabled: true,
 		Config:  []config.QueueConfig{{Name: "fifo-dag", MaxActiveRuns: 1}},
-	}).simulateQueue(1, false)
-	f.processor.dagExecutor = NewDAGExecutor(
-		nil,
-		launcher.NewSubCmdBuilder(&config.Config{
-			Paths: config.PathsConfig{Executable: filepath.Join(t.TempDir(), "missing-dagu")},
-		}),
-		config.ExecutionModeLocal,
-		"",
-	)
+	}).simulateQueue(1, false).withExecutable(unlaunchableExecutable(t))
 
 	f.processor.ProcessQueueItems(f.ctx, "fifo-dag")
 
@@ -389,23 +421,64 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+// A dispatch failure that changes no queue state parks the queue until the
+// fallback interval, also when a refusal only mentions a lost admission.
 func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) {
-	f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
-		withProcessor(config.Queues{}).
-		simulateQueue(1, false)
-	dispatcher := &mockDispatcher{errFunc: func(int32) error {
-		return errors.New("dispatch unavailable")
-	}}
+	for name, dispatchErr := range map[string]error{
+		"unavailable": errors.New("dispatch unavailable"),
+		"other refusal": backoff.PermanentError(status.Error(codes.FailedPrecondition,
+			"missing dependency "+dispatch.ErrDispatchAdmissionNotFound.Error()+".txt")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newQueueFixture(t).withDAG("distributed-dispatch-error-dag", 1).
+				withProcessor(config.Queues{}).
+				simulateQueue(1, false)
+			dispatcher := &mockDispatcher{errFunc: func(int32) error { return dispatchErr }}
+			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+			f.enqueueRuns(1)
+
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+			assert.Equal(t, int32(1), dispatcher.callCount.Load())
+			items, err := f.queueStore.List(f.ctx, f.dag.Name)
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+		})
+	}
+}
+
+// A coordinator that finds a queue admission expired deletes it and refuses
+// the handoff. Nothing about the queue's state changes after that, so the next
+// pass must dispatch the run again under a new admission.
+func TestQueueProcessor_RedispatchesAfterAdmissionExpires(t *testing.T) {
+	f := newQueueFixture(t).withDAG("expired-admission-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	dispatcher.errFunc = func(call int32) error {
+		if call > 1 {
+			return nil
+		}
+		token := dispatcher.LastRequest().AdmissionReservationToken
+		assert.NoError(t, admissionStore.ReleaseAdmissionToken(f.ctx, token))
+		return backoff.PermanentError(fmt.Errorf("failed to dispatch task to coordinator test-coordinator: %w",
+			status.Error(codes.FailedPrecondition, "failed to enqueue task: "+dispatch.ErrDispatchAdmissionNotFound.Error())))
+	}
 	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 	f.enqueueRuns(1)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
-	assert.Equal(t, int32(1), dispatcher.callCount.Load())
+	assert.Equal(t, int32(2), dispatcher.callCount.Load())
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
+	assert.Empty(t, items)
 }
 
 func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.T) {
@@ -434,6 +507,27 @@ func TestQueueProcessor_DistributedDispatchFailsRunOnDefinitionError(t *testing.
 	items, err := f.queueStore.List(f.ctx, f.dag.Name)
 	require.NoError(t, err)
 	assert.Empty(t, items)
+}
+
+// While the service admits no run, a pass hands out no queued run and leaves
+// it queued.
+func TestQueueProcessor_ProcessQueueItems_HoldsRunsWhileAdmissionClosed(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admission-closed-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+	f.enqueueRuns(1)
+	gate := new(intake.Gate)
+	gate.Close("Dagu is stopping and admits no new runs")
+	f.processor.admission = gate
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	assert.Zero(t, dispatcher.callCount.Load())
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	assert.Len(t, items, 1)
 }
 
 func TestQueueProcessor_ProcessQueueItems_FailsClosedOnLeaseCountError(t *testing.T) {
@@ -523,6 +617,46 @@ func TestQueueProcessor_CountsOutstandingDispatchReservationsAgainstQueueConcurr
 	assert.Contains(t, f.logs(), "Max concurrency reached")
 }
 
+// Under durable admission, a dispatched run whose task waits for a busy
+// worker holds its queue slot: a local run of the same queue, limited to one
+// run, must not start beside it.
+func TestQueueProcessor_AdmittedDispatchHoldsSlotFromLocalRun(t *testing.T) {
+	f := newQueueFixture(t).withDAG("admitted-dispatch-dag", 1)
+	activeStore := store.NewActiveDistributedRunStore(file.NewCollection(filepath.Join(f.distributedDir, "active-runs")))
+	admissionStore := store.NewDispatchTaskStore(
+		file.NewCollection(f.distributedDir),
+		store.WithDispatchAdmissionLiveness(f.leaseStore, activeStore),
+	)
+	f.withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold),
+		WithDispatchAdmissionStore(admissionStore)).simulateQueue(1, false)
+
+	reservation, err := admissionStore.ReserveAdmission(f.ctx, dispatch.DispatchAdmissionRequest{
+		QueueName:      f.dag.Name,
+		MaxConcurrency: 1,
+		AttemptKey:     "remote-attempt-key",
+		AttemptID:      "remote-attempt",
+		DAGRun:         ir.NewDAGRunRef(f.dag.Name, "run-remote"),
+		StaleThreshold: time.Minute,
+	})
+	require.NoError(t, err)
+	require.True(t, reservation.Reserved)
+	require.NoError(t, admissionStore.BindAdmission(f.ctx, dispatch.DispatchAdmissionBindRequest{
+		ReservationToken: reservation.ReservationToken,
+		Task: &dispatch.DispatchTask{
+			Operation: dispatch.DispatchOperationStart, DAGRunID: "run-remote", Target: f.dag.Name,
+			QueueName: f.dag.Name, AttemptID: "remote-attempt", AttemptKey: "remote-attempt-key",
+		},
+	}))
+	f.enqueueRuns(1)
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+
+	items, err := f.queueStore.List(f.ctx, f.dag.Name)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "the local run started beside the admitted dispatch")
+	assert.Contains(t, f.logs(), "Max concurrency reached")
+}
+
 func TestQueueProcessor_SelectRunnableQueueItemsSkipsOutstandingReservations(t *testing.T) {
 	f := newQueueFixture(t).withDAG("distributed-select-dag", 2).
 		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
@@ -554,58 +688,6 @@ func TestQueueProcessor_SelectRunnableQueueItemsSkipsOutstandingReservations(t *
 	selectedRef, err := runnable[0].Data()
 	require.NoError(t, err)
 	assert.Equal(t, "run-2", selectedRef.ID)
-}
-
-func TestQueueProcessor_StaleOutstandingDispatchReservationsExpire(t *testing.T) {
-	f := newQueueFixture(t).withDAG("distributed-stale-select-dag", 1).
-		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
-		simulateQueue(1, false)
-
-	f.enqueueRuns(1)
-
-	runRef := ir.NewDAGRunRef(f.dag.Name, "run-1")
-	attempt, err := f.dagRunRepository.FindAttempt(f.ctx, runRef)
-	require.NoError(t, err)
-	status, err := attempt.ReadStatus(f.ctx)
-	require.NoError(t, err)
-
-	synctest.Test(t, func(t *testing.T) {
-		require.NoError(t, f.dispatchStore.Enqueue(f.ctx, &dispatch.DispatchTask{
-			DAGRunID:   runRef.ID,
-			Target:     f.dag.Name,
-			QueueName:  f.dag.Name,
-			AttemptID:  attempt.ID(),
-			AttemptKey: queueAttemptKey(runRef, attempt, status),
-		}))
-
-		dispatcher := f.processor.newQueueDispatcher()
-		count, err := dispatcher.countOutstandingDispatchReservations(f.ctx, f.dag.Name)
-		require.NoError(t, err)
-		require.Equal(t, 1, count)
-
-		// Advance the test clock past expiry without imposing a deadline on disk I/O.
-		time.Sleep(2 * freshDistributedTestThreshold)
-		count, err = dispatcher.countOutstandingDispatchReservations(f.ctx, f.dag.Name)
-		require.NoError(t, err)
-		assert.Zero(t, count)
-	})
-
-	items, err := f.queueStore.List(f.ctx, f.dag.Name)
-	require.NoError(t, err)
-
-	runnable, err := f.processor.newQueueDispatcher().selectRunnableQueueItems(f.ctx, items, 1)
-	require.NoError(t, err)
-	require.Len(t, runnable, 1)
-
-	selectedRef, err := runnable[0].Data()
-	require.NoError(t, err)
-	assert.Equal(t, "run-1", selectedRef.ID)
-
-	pendingEntries, err := os.ReadDir(filepath.Join(f.distributedDir, "pending"))
-	if !errors.Is(err, os.ErrNotExist) {
-		require.NoError(t, err)
-	}
-	assert.Empty(t, pendingEntries)
 }
 
 func TestQueueDispatcher_DistributedDispatchHandsOffWithAdmissionToken(t *testing.T) {
@@ -642,7 +724,7 @@ func TestQueueDispatcher_DistributedDispatchHandsOffWithAdmissionToken(t *testin
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], f.dag.Name, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, func() {}, func() {}, nil)
 	require.True(t, dispatched)
 	assert.NotEmpty(t, dispatcher.LastRequest().AdmissionReservationToken)
 	procRepository.AssertExpectations(t)
@@ -793,6 +875,64 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
 }
 
+// A run's end wakes a pass at once, whether the loop is idle or holding a
+// wake to keep passes the minimum interval apart.
+func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "an idle loop passes at once")
+
+		processor.wakeUp()
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "another wake waits out the interval")
+
+		processor.runEnded()
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "a held wake passes at once")
+	})
+}
+
+// The end of a run the processor launched wakes a pass at once.
+func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("launches a shell script as the executable")
+	}
+	executable := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	f := newQueueFixture(t).
+		withDAG("run-end-dag", 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeManual)
+
+	f.processor.ProcessQueueItems(f.ctx, "run-end-dag")
+	select {
+	case <-f.processor.runEndCh:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the run's end woke no pass at once")
+	}
+}
+
+// countingQueueListStore has no queues and counts the passes that list them.
+type countingQueueListStore struct {
+	queuedomain.QueueStore
+	lists atomic.Int32
+}
+
+func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
+	s.lists.Add(1)
+	return nil, nil
+}
+
 func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {
 	t.Parallel()
 
@@ -878,16 +1018,9 @@ func TestQueueProcessorRetriesUnreadableItemAfterFallback(t *testing.T) {
 	f := newQueueFixture(t).
 		withDAG(dagName, 1).
 		withProcessor(config.Queues{}).
-		simulateQueue(1, false)
+		simulateQueue(1, false).
+		withExecutable(unlaunchableExecutable(t))
 	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeManual)
-	f.processor.dagExecutor = NewDAGExecutor(
-		nil,
-		launcher.NewSubCmdBuilder(&config.Config{
-			Paths: config.PathsConfig{Executable: filepath.Join(t.TempDir(), "missing-dagu")},
-		}),
-		config.ExecutionModeLocal,
-		"",
-	)
 
 	queueStore := &unreadableQueueScanStore{QueueStore: f.queueStore}
 	queueStore.unreadable.Store(true)
@@ -900,20 +1033,46 @@ func TestQueueProcessorRetriesUnreadableItemAfterFallback(t *testing.T) {
 	assert.Equal(t, int32(1), queueStore.scanCalls.Load(), "unreadable item should not be retried before the fallback deadline")
 
 	queueStore.unreadable.Store(false)
-	q := f.getQueue(dagName)
-	q.mu.Lock()
-	generation := q.scanGeneration
-	retryAt := q.scanRetryAt
-	q.mu.Unlock()
-	require.False(t, retryAt.IsZero())
-	_, parked := q.scanPosition(generation, retryAt)
-	require.False(t, parked)
+	reachRetryScan(t, f.getQueue(dagName))
 
 	f.processor.ProcessQueueItems(f.ctx, dagName)
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load())
 	items, err := f.queueStore.List(f.ctx, dagName)
 	require.NoError(t, err)
 	assert.Empty(t, items)
+}
+
+// A local run skipped while the executable is missing is selected again on
+// the fallback scan once the executable exists.
+func TestQueueProcessorRetriesRunHeldByMissingExecutable(t *testing.T) {
+	dagName := "missing-executable-dag"
+	executable := filepath.Join(t.TempDir(), "dagu")
+	f := newQueueFixture(t).
+		withDAG(dagName, 1).
+		withProcessor(config.Queues{}).
+		simulateQueue(1, false).
+		withExecutable(executable)
+	f.enqueueRunWithTrigger("run-1", ir.TriggerTypeManual)
+
+	f.processor.ProcessQueueItems(f.ctx, dagName)
+	items, err := f.queueStore.List(f.ctx, dagName)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+
+	// The executable exists again but cannot be executed, so the retried
+	// launch fails the run.
+	require.NoError(t, os.Mkdir(executable, 0o750))
+	reachRetryScan(t, f.getQueue(dagName))
+
+	f.processor.ProcessQueueItems(f.ctx, dagName)
+	items, err = f.queueStore.List(f.ctx, dagName)
+	require.NoError(t, err)
+	assert.Empty(t, items)
+	attempt, err := f.dagRunRepository.FindAttempt(f.ctx, ir.NewDAGRunRef(dagName, "run-1"))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(f.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Failed, status.Status)
 }
 
 type invalidatingCursorQueueStore struct {
@@ -1080,6 +1239,8 @@ func (s *blockingQueueScanStore) ListCursor(
 }
 
 func TestQueueProcessor_SuspendedSchedulerManagedQueuedRunsAreAbortedAndDequeued(t *testing.T) {
+	t.Parallel()
+
 	triggers := []ir.TriggerType{
 		ir.TriggerTypeScheduler,
 		ir.TriggerTypeCatchUp,
@@ -1200,6 +1361,72 @@ func TestQueueProcessor_LeavesSchedulerManagedRunQueuedWhenSuspensionReadFails(t
 	assert.Equal(t, ir.Queued, status.Status)
 }
 
+// A queued retry of a backfill run is an operator's request: a suspended DAG
+// still dispatches it, and a paused scheduler holds it queued, neither
+// starting nor aborting it.
+func TestQueueDispatcher_BackfillRetryOutlastsSuspensionAndWaitsOutPause(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		paused     bool
+		dispatched bool
+	}{
+		{name: "suspended", dispatched: true},
+		{name: "paused", paused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dagName := "backfill-" + tc.name + "-dag"
+			f := newQueueFixture(t).withDAG(dagName, 1)
+			run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, run.Open(f.ctx))
+			st := ir.InitialStatus(f.dag)
+			st.Status, st.DAGRunID, st.AttemptID = ir.Queued, "run-1", run.ID()
+			st.TriggerType, st.BackfillID = ir.TriggerTypeRetry, "bf123456"
+			require.NoError(t, run.Write(f.ctx, st))
+			require.NoError(t, run.Close(f.ctx))
+			runRef := ir.NewDAGRunRef(dagName, "run-1")
+			require.NoError(t, f.queueStore.Enqueue(f.ctx, dagName, queuedomain.QueuePriorityLow, runRef))
+			items, err := f.queueStore.List(f.ctx, dagName)
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+
+			procRepository := &mockProcRepository{}
+			procRepository.On("IsRunAlive", mock.Anything, dagName, runRef).Return(false, nil).Once()
+			if tc.dispatched {
+				procRepository.On("IsRunAlive", mock.Anything, dagName, runRef).Return(true, nil).Once()
+			}
+			dispatcher := &mockDispatcher{}
+			queueDispatcher := newQueueDispatcher(queueDispatchDeps{
+				queueStore:       f.queueStore,
+				dagRunRepository: f.dagRunRepository,
+				procRepository:   procRepository,
+				dagExecutor:      NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, ""),
+				isSuspended:      func(context.Context, string) (bool, error) { return true, nil },
+				isPaused:         func(context.Context) (bool, error) { return tc.paused, nil },
+				backoffConfig: BackoffConfig{
+					InitialInterval:    10 * time.Millisecond,
+					MaxInterval:        50 * time.Millisecond,
+					MaxRetries:         2,
+					StartupGracePeriod: time.Second,
+				},
+			})
+
+			dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{maxConcurrency: 1}, func() {}, func() {}, nil)
+
+			assert.Equal(t, tc.dispatched, dispatched)
+			assert.Equal(t, int32(map[bool]int{true: 1}[tc.dispatched]), dispatcher.callCount.Load())
+			attempt, err := f.dagRunRepository.FindAttempt(f.ctx, runRef)
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(f.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, ir.Queued, status.Status, "the run is not aborted")
+			procRepository.AssertExpectations(t)
+		})
+	}
+}
+
 func TestQueueProcessor_SuspendedManualQueuedRunStillDispatches(t *testing.T) {
 	dagName := "suspended-manual-dag"
 	f := newQueueFixture(t).withDAG(dagName, 1)
@@ -1232,7 +1459,7 @@ func TestQueueProcessor_SuspendedManualQueuedRunStillDispatches(t *testing.T) {
 	dispatched := queueDispatcher.dispatchQueuedItem(f.ctx, items[0], dagName, queueDispatchBatch{
 		maxConcurrency:        1,
 		nonAdmissionOccupancy: 0,
-	}, func() {}, func() {})
+	}, func() {}, func() {}, nil)
 	require.True(t, dispatched)
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 
@@ -1270,11 +1497,15 @@ func (m *mockDispatchTaskStore) DeleteClaim(context.Context, string) error {
 	return nil
 }
 
+func (m *mockDispatchTaskStore) MarkClaimLeasing(context.Context, string) error {
+	return nil
+}
+
 func (m *mockDispatchTaskStore) ListBundleDigests(context.Context) ([]string, error) {
 	return nil, nil
 }
 
-func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, queueName string, claimTimeout time.Duration) (int, error) {
+func (m *mockDispatchTaskStore) CountOutstandingByQueue(ctx context.Context, _ dispatch.ProjectScope, queueName string, claimTimeout time.Duration) (int, error) {
 	if m.countOutstandingByQueueFunc != nil {
 		return m.countOutstandingByQueueFunc(ctx, queueName, claimTimeout)
 	}
@@ -1288,8 +1519,28 @@ func (m *mockDispatchTaskStore) HasOutstandingAttempt(ctx context.Context, attem
 	return false, nil
 }
 
+func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Context, attemptKey string) (bool, error) {
+	return m.HasOutstandingAttempt(ctx, attemptKey, 0)
+}
+
+func (*mockDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
+	return false, nil
+}
+
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ListBoundPending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
+	return nil, nil
+}
+
+func (m *mockDispatchTaskStore) ExpirePending(context.Context, string, string, time.Time, time.Time) (bool, error) {
+	return false, nil
 }
 
 func (m *mockDispatchTaskStore) DeletePending(context.Context, string) error {

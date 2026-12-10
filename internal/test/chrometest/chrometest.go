@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package chrometest finds the Chrome that browser tests drive.
+// Package chrometest finds, starts and ends the Chrome that browser tests
+// drive.
 package chrometest
 
 import (

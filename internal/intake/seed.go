@@ -26,6 +26,12 @@ type SeedRequest struct {
 	DAG              *ir.DAG
 	DAGRunID         string
 	Nodes            []runtime.NodeData
+	// ReusedInputs records where the carried outputs of skipped nodes come from.
+	ReusedInputs []ir.ReusedInput
+
+	// SkipHandlers records that the run does not call the end-of-run handlers
+	// of the DAG. See SelectionSkipsHandlers.
+	SkipHandlers bool
 
 	// Source is the run whose recorded outputs the skipped nodes carry. When
 	// set, its work directory is copied into the new run and the carried
@@ -38,6 +44,28 @@ type SeedRequest struct {
 	ProfileName  string
 	DefinitionID string
 	NoReuse      bool
+	// ScheduleTime and ScheduleWindow name the schedule slot the run is for.
+	ScheduleTime   string
+	ScheduleWindow ir.ScheduleWindow
+	// BackfillID names the backfill the run belongs to, as a retry of a
+	// backfill run does.
+	BackfillID string
+	// TriggerSubject and RetryDisabled are run ownership attributes kept by
+	// every later attempt.
+	TriggerSubject *ir.TriggerSubject
+	RetryDisabled  bool
+	// A2AContextID is the A2A contextId of an A2A run.
+	A2AContextID string
+	// Ephemeral stores the run apart from the history and marks it so that it
+	// leaves no trace.
+	Ephemeral bool
+	// TargetNodes narrows the run's steps with nodes to the nodes it names,
+	// and NodeList continues the record of what they did with the list.
+	TargetNodes []string
+	NodeList    *ir.NodeListRecord
+	// BoundWorker is the worker node the run is bound to (BoundWorker), or
+	// empty.
+	BoundWorker string
 
 	LogBaseDir      string
 	ArtifactBaseDir string
@@ -53,7 +81,7 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 	repo := req.DAGRunRepository
 	dag := req.DAG
 	now := time.Now()
-	attempt, err := repo.CreateAttempt(ctx, dag, now, req.DAGRunID, persis.DAGRunCreateAttemptOptions{})
+	attempt, err := repo.CreateAttempt(ctx, dag, now, req.DAGRunID, persis.DAGRunCreateAttemptOptions{Ephemeral: req.Ephemeral})
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create seeded attempt: %w", err)
 	}
@@ -89,10 +117,22 @@ func SeedRun(ctx context.Context, req SeedRequest) (dagrun.Attempt, *ir.DAGRunSt
 		ir.WithPreconditions(dag.Preconditions),
 		ir.WithHierarchyRefs(ir.NewDAGRunRef(dag.Name, req.DAGRunID), ir.DAGRunRef{}),
 		ir.WithTriggerType(req.TriggerType),
+		ir.WithBackfillID(req.BackfillID),
+		ir.WithTriggerSubject(req.TriggerSubject),
+		ir.WithRetryDisabled(req.RetryDisabled),
+		ir.WithA2AContextID(req.A2AContextID),
 		ir.WithTriggerActor(req.TriggerActor),
 		ir.WithRuntimeProfile(req.ProfileName, "", nil),
 		ir.WithDAGDefinitionID(req.DefinitionID),
 		ir.WithNoReuse(req.NoReuse),
+		ir.WithEphemeral(req.Ephemeral),
+		ir.WithReusedInputs(req.ReusedInputs),
+		ir.WithSkipHandlers(req.SkipHandlers),
+		ir.WithScheduleTime(req.ScheduleTime),
+		ir.WithScheduleWindow(req.ScheduleWindow),
+		ir.WithTargetNodes(req.TargetNodes),
+		ir.WithBoundWorker(req.BoundWorker),
+		ir.WithNodeListRecord(req.NodeList),
 	)
 	status.Params = req.Params
 	status.ParamsList = dag.Params

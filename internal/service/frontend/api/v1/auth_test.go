@@ -220,6 +220,7 @@ func TestAuth_PublicPaths(t *testing.T) {
 }
 
 func TestAuth_ProxyHeadersAreScopedToProxyLogin(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeBuiltin

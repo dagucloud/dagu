@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,38 @@ func TestSubCmdBuilderStartInheritsParentEnv(t *testing.T) {
 
 	assert.Contains(t, spec.Env, "SUBCMD_PARENT_ENV=from-parent")
 	assert.True(t, spec.RuntimeResolved)
+}
+
+// A --dagu-home flag sets DAGU_HOME in the base environment only. The
+// commands that inherit the parent environment must still run in that home.
+func TestSubCmdBuilderParentEnvKeepsConfiguredHome(t *testing.T) {
+	t.Setenv("DAGU_HOME", "/home/from-parent")
+
+	builder := launcher.NewSubCmdBuilder(&config.Config{
+		Paths: config.PathsConfig{Executable: "/path/to/dagu"},
+		Core: config.Core{
+			// The last entry wins, as in an environment.
+			BaseEnv: config.NewBaseEnv([]string{"PATH=/usr/bin", "DAGU_HOME=/home/from-parent", "DAGU_HOME=/home/from-flag"}),
+		},
+	})
+	dag := &ir.DAG{Name: "test-dag", Location: "/tmp/test.yaml"}
+
+	specs := map[string]launcher.CmdSpec{
+		"start":   builder.Start(dag, launcher.StartOptions{}),
+		"restart": builder.Restart(dag, launcher.RestartOptions{}),
+		"retry":   builder.Retry(dag, launcher.RetryOptions{DAGRunID: "run-1"}),
+	}
+	for name, spec := range specs {
+		// Compare only the DAGU_HOME entries: a failure must not print the
+		// whole environment of the test process.
+		var homes []string
+		for _, entry := range spec.Env {
+			if strings.HasPrefix(entry, "DAGU_HOME=") {
+				homes = append(homes, entry)
+			}
+		}
+		assert.Equal(t, []string{"DAGU_HOME=/home/from-flag"}, homes, name)
+	}
 }
 
 func TestSubCmdBuilderFilteredCommandsUseBaseEnv(t *testing.T) {
@@ -361,6 +394,50 @@ steps:
 	}, statusTimeout, 100*time.Millisecond)
 	requireProcessCompletion(t, started, statusTimeout)
 	require.Equal(t, masking.DefaultMaskString+"|", test.StatusOutputValue(t, &status, "RESULT"))
+}
+
+// TestSubCmdBuilderProject pins the arguments of every command. With
+// projects off, a builder builds exactly the commands it built before
+// projects. With them on, each command addresses a project with --project,
+// so a child never addresses one by its working directory.
+func TestSubCmdBuilderProject(t *testing.T) {
+	t.Parallel()
+	newBuilder := func(projects bool) *launcher.SubCmdBuilder {
+		return launcher.NewSubCmdBuilder(&config.Config{
+			ProjectsEnabled: projects,
+			Paths:           config.PathsConfig{Executable: "/usr/bin/dagu", ConfigFileUsed: "/etc/dagu/config.yaml"},
+		})
+	}
+	dag := &ir.DAG{Name: "etl", Location: "/dags/etl.yaml"}
+	tests := []struct {
+		name    string
+		builder *launcher.SubCmdBuilder
+		flags   []string
+	}{
+		{name: "ProjectsOff", builder: newBuilder(false)},
+		{name: "ProjectsOn", builder: newBuilder(true), flags: []string{"--project=default"}},
+		{name: "ForProject", builder: newBuilder(true).ForProject("weather"), flags: []string{"--project=weather"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := tt.builder
+			tail := append(slices.Clone(tt.flags), "--config", "/etc/dagu/config.yaml")
+			assert.Equal(t, [][]string{
+				append(append([]string{"start", "--run-id=run-1"}, tail...), "/dags/etl.yaml"),
+				append(append([]string{"enqueue", "--run-id=run-1"}, tail...), "/dags/etl.yaml"),
+				append([]string{"dequeue", "etl", "--dag-run=etl:run-1"}, tail...),
+				append(append([]string{"restart"}, tail...), "/dags/etl.yaml"),
+				append(append([]string{"retry", "--run-id=run-1", "-q"}, tail...), "etl"),
+			}, [][]string{
+				b.Start(dag, launcher.StartOptions{DAGRunID: "run-1"}).Args,
+				b.Enqueue(dag, launcher.EnqueueOptions{DAGRunID: "run-1"}).Args,
+				b.Dequeue(dag, ir.NewDAGRunRef("etl", "run-1")).Args,
+				b.Restart(dag, launcher.RestartOptions{}).Args,
+				b.Retry(dag, launcher.RetryOptions{DAGRunID: "run-1"}).Args,
+			})
+		})
+	}
 }
 
 func TestStart(t *testing.T) {
@@ -928,4 +1005,54 @@ func exitingCommandSpec() launcher.CmdSpec {
 		Executable: "/bin/sh",
 		Args:       []string{"-c", "exit 0"},
 	}
+}
+
+// A launch whose executable is gone, as when the running binary was deleted,
+// is told apart from any other launch failure.
+func TestLaunchMarksMissingExecutable(t *testing.T) {
+	t.Parallel()
+
+	missing := launcher.CmdSpec{Executable: filepath.Join(t.TempDir(), "missing-dagu")}
+	// A directory exists but cannot be executed.
+	unlaunchable := launcher.CmdSpec{Executable: t.TempDir()}
+
+	launches := map[string]func(launcher.CmdSpec) error{
+		"Run": func(spec launcher.CmdSpec) error {
+			return launcher.Run(context.Background(), spec)
+		},
+		"StartProcess": func(spec launcher.CmdSpec) error {
+			_, err := launcher.StartProcess(context.Background(), spec)
+			return err
+		},
+	}
+	for name, launch := range launches {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := launch(missing)
+			require.ErrorIs(t, err, launcher.ErrExecutableMissing)
+
+			err = launch(unlaunchable)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, launcher.ErrExecutableMissing)
+		})
+	}
+}
+
+// A start or retry runs where its caller placed it, so its command carries
+// the placement marker once, inherited or not. An enqueue or a restart places
+// its run itself.
+func TestSubCmdBuilderRunPlaced(t *testing.T) {
+	t.Setenv(runenv.EnvKeyRunPlaced, "1")
+	builder := launcher.NewSubCmdBuilder(&config.Config{Paths: config.PathsConfig{Executable: "/usr/bin/dagu"}})
+	dag := &ir.DAG{Name: "etl", Location: "/dags/etl.yaml"}
+	marker := runenv.EnvKeyRunPlaced + "=1"
+	count := func(env []string) int {
+		return len(slices.DeleteFunc(slices.Clone(env), func(e string) bool { return e != marker }))
+	}
+
+	assert.Equal(t, 1, count(builder.Start(dag, launcher.StartOptions{}).Env))
+	assert.Equal(t, 1, count(builder.Retry(dag, launcher.RetryOptions{DAGRunID: "run-1"}).Env))
+	assert.Zero(t, count(builder.Enqueue(dag, launcher.EnqueueOptions{}).Env))
+	assert.Zero(t, count(builder.Restart(dag, launcher.RestartOptions{}).Env))
 }

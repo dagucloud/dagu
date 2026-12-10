@@ -38,6 +38,12 @@ jobs:
   goreleaser:
     needs: validate-inputs
     runs-on: ubuntu-latest
+    # The Azure federated credential that lets this job sign is issued to the
+    # `release` environment, so the job must run in it.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -49,6 +55,9 @@ jobs:
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
+          # This job runs too rarely for a saved cache to pay off, and the
+          # cache would evict the ones that every CI run restores.
+          cache: false
 
       - name: Set up NodeJS
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
@@ -69,8 +78,41 @@ jobs:
       - name: Copy web assets
         run: cp ui/dist/* ./internal/service/frontend/assets/
 
+      # GoReleaser writes the third-party notices of each binary with this
+      # part, which reads the UI dependencies that the next step removes.
+      - name: Write the web UI notices
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          echo "DAGU_WEB_UI_NOTICES=$RUNNER_TEMP/web-ui-notices.txt" >> "$GITHUB_ENV"
+
       - name: Clean UI dependencies
         run: rm -rf ui/node_modules
+
+      # Signs the Windows binaries with Azure Artifact Signing, see
+      # .goreleaser.yaml and scripts/ci/sign-windows.sh. Until the signing
+      # account exists the variable is empty and the release ships unsigned.
+      - name: Prepare Azure Artifact Signing
+        if: vars.AZURE_SIGNING_ACCOUNT != ''
+        uses: ./.github/actions/artifact-signing
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          account: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          profile: ${{ vars.AZURE_SIGNING_PROFILE }}
+
+      # Signs the .rpm packages, see .goreleaser.yaml. Until the key exists
+      # they ship unsigned.
+      - name: Prepare package signing
+        env:
+          PACKAGES_SIGNING_KEY: ${{ secrets.PACKAGES_SIGNING_KEY }}
+        run: |
+          if [ -n "$PACKAGES_SIGNING_KEY" ]; then
+            key="${RUNNER_TEMP}/packages-signing-key.asc"
+            printf '%s\n' "$PACKAGES_SIGNING_KEY" >"$key"
+            echo "RPM_SIGNING_KEY_FILE=${key}" >>"$GITHUB_ENV"
+          fi
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@ec59f474b9834571250b370d4735c50f8e2d1e29 # v7.0.0
@@ -79,3 +121,12 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{secrets.DAGU_GITHUB_TOKEN}}
+
+  # Publishes the release's .deb and .rpm packages to the apt and dnf
+  # repository, as the release workflow does after a tag push.
+  linux-packages:
+    needs: goreleaser
+    # A called workflow can't hold more than its caller grants.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-packages.yaml

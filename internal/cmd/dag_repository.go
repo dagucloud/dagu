@@ -5,19 +5,25 @@ package cmd
 
 import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
 )
 
-func newDAGRepository(cfg *config.Config, storeCfg dagRepositoryConfig) (*persis.DAGRepository, error) {
-	searchPaths := append([]string{}, storeCfg.SearchPaths...)
-	if cfg.Paths.AltDAGsDir != "" {
-		searchPaths = append(searchPaths, cfg.Paths.AltDAGsDir)
+// warnTestNamedDAGs logs each file in the DAGs directory that discovery skips
+// as a test file although it holds a DAG. A process that schedules or serves
+// DAGs calls it once at startup.
+func warnTestNamedDAGs(ctx *Context) {
+	filedag.WarnTestNamedDAGs(ctx, ctx.Config.Paths.DAGsDir, dagDiscoveryOptions(ctx.Config))
+}
+
+// dagDiscoveryOptions returns the options with which the server discovers
+// the DAG files of a DAG directory.
+func dagDiscoveryOptions(cfg *config.Config) filedag.DiscoveryOptions {
+	return filedag.DiscoveryOptions{
+		Recursive: cfg.DAGDiscovery.Recursive,
+		Symlinks:  cfg.DAGDiscovery.Symlinks,
+		SkipDirs:  cfg.DAGDiscovery.SkipDirs,
+		SkipRoots: cfg.DiscoverySkipRoots(),
+		// A project never follows a symbolic link out of its DAG directory.
+		ConfineSymlinks: cfg.ProjectsEnabled,
 	}
-	return file.NewDAGRepository(
-		cfg,
-		file.WithDAGFileCache(storeCfg.Cache),
-		file.WithDAGSearchPaths(searchPaths),
-		file.WithDAGSkipDirectoryCreation(storeCfg.SkipDirectoryCreation),
-	)
 }

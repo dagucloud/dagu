@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -93,9 +92,9 @@ document.getElementById('statement').addEventListener('change', async (event) =>
 // browserCommandTimeout bounds a command that starts or drives a browser.
 const browserCommandTimeout = 2 * time.Minute
 
-// browserSlot lets one test run browsers at a time, as in the browser
+// browserSlot lets two tests run browsers at a time, as in the browser
 // actions' conformance tests.
-var browserSlot = make(chan struct{}, 1)
+var browserSlot = make(chan struct{}, 2)
 
 const (
 	kindAct     = "act"
@@ -289,41 +288,6 @@ func startPortal(t *testing.T) (string, *statements) {
 	return server.URL, kept
 }
 
-// requireChrome skips when no Chrome is installed, except in CI, where the
-// runners provide one.
-func requireChrome(t *testing.T) {
-	t.Helper()
-	if os.Getenv("CHROME_PATH") != "" {
-		return
-	}
-	var candidates []string
-	switch runtime.GOOS {
-	case "darwin":
-		candidates = []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
-	case "windows":
-		for _, root := range []string{os.Getenv("PROGRAMFILES"), os.Getenv("PROGRAMFILES(X86)"), os.Getenv("LOCALAPPDATA")} {
-			if root != "" {
-				candidates = append(candidates, filepath.Join(root, "Google", "Chrome", "Application", "chrome.exe"))
-			}
-		}
-	default:
-		for _, name := range []string{"google-chrome-stable", "google-chrome", "chromium-browser", "chromium"} {
-			if path, err := exec.LookPath(name); err == nil {
-				candidates = append(candidates, path)
-			}
-		}
-	}
-	for _, candidate := range candidates {
-		if _, err := os.Stat(candidate); err == nil {
-			return
-		}
-	}
-	if os.Getenv("CI") != "" {
-		t.Fatal("Chrome is required in CI; set CHROME_PATH")
-	}
-	t.Skip("Chrome is not installed; set CHROME_PATH to run browser conformance tests")
-}
-
 // sessionEnv runs dagu commands that share one Dagu home, as one person's
 // commands would.
 type sessionEnv struct {
@@ -337,7 +301,7 @@ type sessionEnv struct {
 
 func newSessionEnv(t *testing.T) *sessionEnv {
 	t.Helper()
-	requireChrome(t)
+	harness.RequireChrome(t)
 	browserSlot <- struct{}{}
 	t.Cleanup(func() { <-browserSlot })
 	model, modelURL := startModel(t)
@@ -445,7 +409,7 @@ func TestSessionWorkAndExport(t *testing.T) {
 	s.session("", "close", id).ExpectExitCode(0)
 	listed := s.session("", "list")
 	listed.ExpectExitCode(0)
-	assert.JSONEq(t, `{"sessions": [], "capabilities": ["trusted_cas"]}`, listed.Stdout())
+	assert.JSONEq(t, `{"sessions": [], "capabilities": ["trusted_cas", "write_gate"]}`, listed.Stdout())
 
 	acts := s.model.count(kindAct)
 	s.dagu.RunWithEnv(s.env, "start", "orders.yaml").ExpectExitCode(0)
@@ -527,29 +491,46 @@ func fixtureStep(t *testing.T, fixture, id string) map[string]any {
 	return nil
 }
 
-// A step cannot use a profile a session holds, and can once the session
-// is closed.
-func TestSessionHoldsItsProfile(t *testing.T) {
+// A session opened without a model on a page its site answered with a bot
+// check reports the check from every command that finds the browser on it,
+// including one that reattached after it loaded, refuses the operations
+// that ask a model, and runs the rest. Idle past its timeout, it ends
+// without any other command: its browser closes, and its history can still
+// be exported. While it idles, another session holds its profile, so a step
+// cannot use the profile until that session is closed.
+func TestSessionLifetime(t *testing.T) {
 	t.Parallel()
 
 	s := newSessionEnv(t)
-	id := s.open("--profile", "portal")
-	refused := s.dagu.RunWithEnv(s.env, "start", "profile_step.yaml")
-	refused.ExpectNonZeroExitCode()
-	refused.ExpectStderrContains(`browser profile "portal" is held by browser session ` + id)
+	// The timeout starts at open, so it has to outlast the do that follows,
+	// which on a loaded runner takes seconds to start and reach the browser.
+	result := s.session("", "open", s.portal+"/guarded", "--idle-timeout", "15s")
+	result.ExpectExitCode(0)
+	opened := printed(t, result)
+	id, _ := opened["id"].(string)
+	require.NotEmpty(t, id, result.Stdout())
+	t.Cleanup(func() { s.session("", "close", id, "--force") })
+	refused, _ := opened["refused"].(map[string]any)
+	assert.Equal(t, "cloudflare", refused["bot_check"], result.Stdout())
+	assert.EqualValues(t, http.StatusForbidden, refused["status"])
+	described := s.session("", "describe", id)
+	described.ExpectExitCode(0)
+	refused, _ = printed(t, described)["refused"].(map[string]any)
+	assert.Equal(t, "cloudflare", refused["bot_check"], "a reattached command reports the check: %s", described.Stdout())
 
-	s.session("", "close", id).ExpectExitCode(0)
-	s.dagu.RunWithEnv(s.env, "start", "profile_step.yaml").ExpectExitCode(0)
-}
-
-// A session idle past its timeout ends without any other command: its
-// browser closes, and its history can still be exported.
-func TestSessionEndsWhenIdle(t *testing.T) {
-	t.Parallel()
-
-	s := newSessionEnv(t)
-	id := s.open("--idle-timeout", "3s")
+	s.session(`{"goto": "`+s.portal+`/login"}`, "do", id).ExpectExitCode(0)
+	needsModel := s.session(`{"act": "Click the Sign in button"}`, "do", id)
+	needsModel.ExpectNonZeroExitCode()
+	assert.Equal(t, "model_required", errorCode(t, needsModel))
 	s.session(`{"expect": {"text": "Order portal"}}`, "do", id).ExpectExitCode(0)
+	s.session("", "describe", id).ExpectExitCode(0)
+
+	holder := s.open("--profile", "portal")
+	held := s.dagu.RunWithEnv(s.env, "start", "profile_step.yaml")
+	held.ExpectNonZeroExitCode()
+	held.ExpectStderrContains(`browser profile "portal" is held by browser session ` + holder)
+	s.session("", "close", holder).ExpectExitCode(0)
+	s.dagu.RunWithEnv(s.env, "start", "profile_step.yaml").ExpectExitCode(0)
 
 	require.Eventually(t, func() bool {
 		listed := s.session("", "list")
@@ -559,43 +540,6 @@ func TestSessionEndsWhenIdle(t *testing.T) {
 	ended.ExpectNonZeroExitCode()
 	assert.Equal(t, "session_ended", errorCode(t, ended))
 	s.session("", "export", id, "--dag", "orders", "--step", "check", "--dry-run").ExpectExitCode(0)
-}
-
-// A page a site answered with a bot check is reported by every command that
-// finds the browser on it, including one that reattached after it loaded.
-func TestSessionReportsBotCheck(t *testing.T) {
-	t.Parallel()
-
-	s := newSessionEnv(t)
-	result := s.session("", "open", s.portal+"/guarded")
-	result.ExpectExitCode(0)
-	opened := printed(t, result)
-	id, _ := opened["id"].(string)
-	t.Cleanup(func() {
-		s.dagu.RunWithStdin(s.env, strings.NewReader(""), "browser", "session", "close", id, "--force")
-	})
-	refused, _ := opened["refused"].(map[string]any)
-	assert.Equal(t, "cloudflare", refused["bot_check"], result.Stdout())
-	assert.EqualValues(t, http.StatusForbidden, refused["status"])
-
-	described := s.session("", "describe", id)
-	described.ExpectExitCode(0)
-	refused, _ = printed(t, described)["refused"].(map[string]any)
-	assert.Equal(t, "cloudflare", refused["bot_check"], described.Stdout())
-}
-
-// A session opened without a model refuses the operations that ask one and
-// runs the rest.
-func TestSessionWithoutModel(t *testing.T) {
-	t.Parallel()
-
-	s := newSessionEnv(t)
-	id := s.open()
-	refused := s.session(`{"act": "Click the Sign in button"}`, "do", id)
-	refused.ExpectNonZeroExitCode()
-	assert.Equal(t, "model_required", errorCode(t, refused))
-	s.session(`{"expect": {"text": "Order portal"}}`, "do", id).ExpectExitCode(0)
-	s.session("", "describe", id).ExpectExitCode(0)
 	assert.Zero(t, s.model.count(kindAct)+s.model.count(kindExtract))
 }
 

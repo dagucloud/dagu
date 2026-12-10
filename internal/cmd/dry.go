@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -15,11 +18,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
-var dryFlags = []commandLineFlag{paramsFlag, nameFlag, profileFlag, noReuseFlag, dryFormatFlag}
+var dryFlags = []commandLineFlag{paramsFlag, nameFlag, profileFlag, noReuseFlag, dryFormatFlag, scheduledAtFlag}
 
 // Dry returns the cobra command for dry-run simulation.
 func Dry() *cobra.Command {
@@ -37,9 +39,12 @@ allowing you to test different parameter configurations.
 
 --format json writes one JSON object to stdout, {"checks":[...]}, and omits the run summary. text, the default, keeps warnings on stderr and the summary on stdout. A check does not change the exit status.
 
+--scheduled-at simulates the run of a schedule slot, including one that has not come yet, and prints the slot and the window it owns.
+
 Example:
   dagu dry my_dag.yaml -- P1=foo P2=bar
   dagu dry --format json my_dag.yaml
+  dagu dry --scheduled-at 2026-11-30 my_dag.yaml
 `,
 			Args: cobra.MinimumNArgs(1),
 		}, dryFlags,
@@ -49,7 +54,7 @@ Example:
 
 // runDry executes a dry-run simulation of the specified DAG.
 func runDry(ctx *Context, args []string) error {
-	format, err := dryOutputFormat(ctx)
+	format, err := outputFormatParam(ctx)
 	if err != nil {
 		return err
 	}
@@ -92,6 +97,16 @@ func runDry(ctx *Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A dry run starts nothing, so it may preview a slot that has not come.
+	slot, err := runSlotParams(ctx, dag, profileName, true)
+	if err != nil {
+		return err
+	}
+	slot = withDefaultSlot(ctx, dag, profileName, slot)
+	dates, err := slotDates(ctx, dag, profileName, slot)
+	if err != nil {
+		return err
+	}
 
 	ag := agent.New(
 		dagRunID,
@@ -107,15 +122,22 @@ func runDry(ctx *Context, args []string) error {
 			MaterializationStore:     as.MaterializationStore,
 			NoReuse:                  noReuse,
 			SecretStore:              as.SecretStore,
+			SecretReferenceResolver:  as.SecretResolver,
+			ConnectionChecker:        as.Connections,
 			ProfileStore:             as.ProfileStore,
+			ProfileResolver:          as.ProfileResolver,
 			ProfileName:              profileName,
 			ServiceRegistry:          ctx.Persistence.ServiceRegistry,
-			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(),
+			SubWorkflowRunnerFactory: ctx.SubWorkflowRunnerFactory(as, "local"),
 			RootDAGRun:               ir.NewDAGRunRef(dag.Name, dagRunID),
 			PeerConfig:               ctx.Config.Core.Peer,
 			DefaultExecMode:          ctx.Config.DefaultExecMode,
-			DAGRunLogDir:             ctx.Config.Paths.LogDir,
-			DAGRunArtifactDir:        ctx.Config.Paths.ArtifactDir,
+			ScheduleTime:             slot.scheduleTime,
+			ScheduleWindow:           slot.window,
+			Dates:                    dates,
+			DefaultSlot:              slot.isDefault,
+			DAGRunLogDir:             ctx.projectPaths().LogDir,
+			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		},
 	)
 
@@ -129,12 +151,18 @@ func runDry(ctx *Context, args []string) error {
 		return writeDryRunJSON(ctx.Command.OutOrStdout(), ag.DryRunChecks())
 	}
 
+	if slot.scheduleTime != "" {
+		writeDrySlot(ctx.Command.OutOrStdout(), slot, ctx.Config.Core.Location)
+	}
+	if len(dates) > 0 {
+		writeDryDates(ctx.Command.OutOrStdout(), dates)
+	}
 	ag.PrintSummary(ctx)
 
 	return nil
 }
 
-func dryOutputFormat(ctx *Context) (string, error) {
+func outputFormatParam(ctx *Context) (string, error) {
 	format, err := ctx.StringParam("format")
 	if err != nil {
 		return "", err
@@ -161,13 +189,50 @@ func writeDryRunJSON(out io.Writer, checks []runtime.DryRunCheck) error {
 	return encoder.Encode(payload)
 }
 
+// writeDrySlot prints the slot a dry run simulates and the window it owns, in
+// the zone of its schedule. A zone with no IANA name is the server zone.
+func writeDrySlot(out io.Writer, slot runSlot, serverZone *time.Location) {
+	at, err := stringutil.ParseTime(slot.scheduleTime)
+	if err != nil {
+		return
+	}
+	zone, err := time.LoadLocation(slot.window.Timezone)
+	if err != nil {
+		zone = serverZone
+	}
+	format := func(t time.Time) string {
+		if t.IsZero() {
+			return "none"
+		}
+		return t.In(zone).Format(time.RFC3339)
+	}
+	defaultNote := ""
+	if slot.isDefault {
+		defaultNote = ", the default slot"
+	}
+	_, _ = fmt.Fprintf(out, "Scheduled at: %s (%s%s)\n", format(at), slot.window.Timezone, defaultNote)
+	_, _ = fmt.Fprintf(out, "Window:       %s to %s\n", format(slot.window.Start), format(at))
+	_, _ = fmt.Fprintf(out, "Next fire:    %s\n", format(slot.window.Next))
+}
+
+// writeDryDates prints the dates a dry run resolved, one per line, a list
+// as its values.
+func writeDryDates(out io.Writer, dates []ir.DateValue) {
+	_, _ = fmt.Fprintln(out, "Dates:")
+	w := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
+	for _, date := range dates {
+		value := date.Value
+		if date.List {
+			value = "[" + strings.Join(date.Values, ", ") + "]"
+		}
+		_, _ = fmt.Fprintf(w, "  %s\t%s\n", date.Name, value)
+	}
+	_ = w.Flush()
+}
+
 // loadDAGForDryRun loads the DAG with parameters from flags or command-line arguments.
 func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
-	loadOpts := []spec.LoadOption{
-		spec.WithBaseConfig(ctx.Config.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(ctx.Config.Paths.DAGsDir)),
-		spec.WithDAGsDir(ctx.Config.Paths.DAGsDir),
-	}
+	var loadOpts []spec.LoadOption
 
 	nameOverride, err := ctx.StringParam("name")
 	if err != nil {
@@ -187,7 +252,7 @@ func loadDAGForDryRun(ctx *Context, args []string) (*ir.DAG, error) {
 		loadOpts = append(loadOpts, spec.WithParams(stringutil.RemoveQuotes(params)))
 	}
 
-	dag, err := spec.Load(ctx, args[0], loadOpts...)
+	dag, err := ctx.loadDAGArg(args[0], loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 	}

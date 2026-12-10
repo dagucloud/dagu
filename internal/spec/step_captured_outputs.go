@@ -3,7 +3,19 @@
 
 package spec
 
-import "github.com/dagucloud/dagu/v2/internal/ir"
+import (
+	"slices"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// StepOutputs returns the named outputs a loaded step publishes when it
+// succeeds, as its declarations and its action name them. The bool reports
+// whether a run may also publish names that only the run reveals, such as
+// those of a sub-DAG or of an action resolved from a manifest.
+func StepOutputs(step ir.Step) ([]ir.StepOutputDeclaration, bool) {
+	return slices.Concat(step.Outputs, fixedActionOutputs(step)), publishesRuntimeOnlyOutputs(step)
+}
 
 // deriveCapturedStepOutputs records the names a step publishes outside
 // DAGU_OUTPUT_FILE so strict step-output references can be validated against
@@ -53,6 +65,19 @@ type capturedOutputContract struct {
 // capturedOutputs describes the names published by the mechanism that wins at
 // run time, mirroring the precedence in Node.captureOutput.
 func capturedOutputs(step *ir.Step) capturedOutputContract {
+	contract := capturedOutputsOf(step)
+	if step.AgentRun != nil {
+		// An agent.run step also publishes the normalized calls of the agent.
+		contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{
+			Name:   ir.AgentToolCallsOutput,
+			Type:   ir.StepDeclaredOutputTypeJSON,
+			Source: ir.StepDeclaredOutputSourceCapture,
+		})
+	}
+	return contract
+}
+
+func capturedOutputsOf(step *ir.Step) capturedOutputContract {
 	switch {
 	case step.HasStdoutOutputs():
 		names, ok := stdoutOutputNames(step.StdoutOutputs)
@@ -80,7 +105,9 @@ func capturedOutputs(step *ir.Step) capturedOutputContract {
 			return capturedOutputContract{dynamic: true}
 		}
 		return capturedOutputContract{declarations: capturedNames(sortedKeys(values))}
-	case step.ExecutorConfig.Type == ir.ExecutorTypeBrowser, step.ExecutorConfig.Type == ir.ExecutorTypeComputer:
+	case step.ExecutorConfig.Type == ir.ExecutorTypeBrowser:
+		return browserOutputs(step.ExecutorConfig.Config["do"])
+	case step.ExecutorConfig.Type == ir.ExecutorTypeComputer:
 		return extractOperationOutputs(step.ExecutorConfig.Config["do"])
 	case isXlsxExtractStep(step):
 		return xlsxExtractOutputs(step.ExecutorConfig.Config["schema"])
@@ -119,9 +146,20 @@ func xlsxExtractOutputs(schema any) capturedOutputContract {
 	return contract
 }
 
+// browserOutputs lists what a browser step publishes: the fields its
+// operations extract, and `downloads`, the files it saved, which every
+// browser step publishes.
+func browserOutputs(operations any) capturedOutputContract {
+	contract := extractOperationOutputs(operations)
+	contract.declarations = append([]ir.StepOutputDeclaration{
+		{Name: ir.BrowserOutputDownloads, Type: ir.StepDeclaredOutputTypeJSON, Source: ir.StepDeclaredOutputSourceCapture},
+	}, contract.declarations...)
+	return contract
+}
+
 // extractOperationOutputs lists the fields a browser or computer step
-// extracts. Each extract operation publishes the top-level properties its
-// schema lists.
+// publishes. Each extract operation publishes the top-level properties its
+// schema lists, and each outline the text under the name it gives.
 func extractOperationOutputs(operations any) capturedOutputContract {
 	items, ok := operations.([]any)
 	if !ok {
@@ -130,6 +168,12 @@ func extractOperationOutputs(operations any) capturedOutputContract {
 	var contract capturedOutputContract
 	for _, item := range items {
 		operation, _ := item.(map[string]any)
+		if name, ok := operation["outline"].(string); ok && declaredOutputNamePattern.MatchString(name) {
+			contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{
+				Name: name, Type: ir.StepDeclaredOutputTypeString, Source: ir.StepDeclaredOutputSourceCapture,
+			})
+			continue
+		}
 		extract, ok := operation["extract"].(map[string]any)
 		if !ok {
 			continue

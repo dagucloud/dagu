@@ -7,12 +7,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -21,9 +23,12 @@ import (
 )
 
 func TestDAGExecutor(t *testing.T) {
+	t.Parallel()
+
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	testDAG := th.DAG(t, `
+params: {mode: default}
 steps:
   - name: test-step
     run: echo "test"
@@ -53,9 +58,12 @@ steps:
 			"handle-job-test-123",
 			ir.TriggerTypeScheduler,
 			time.Time{},
+			`{"mode":"z"}`,
 		)
 
 		require.NoError(t, err)
+		status := test.ReadRunStatus(th.Context, t, th.DAGRunRepository, ir.NewDAGRunRef(dag.Name, "handle-job-test-123"))
+		require.Contains(t, status.ParamsList, "mode=z")
 	})
 
 	t.Run("ExecuteDAG_Distributed_DispatchesDirectly", func(t *testing.T) {
@@ -116,6 +124,7 @@ steps:
 			"handle-job-local-789",
 			ir.TriggerTypeScheduler,
 			time.Time{},
+			"",
 		)
 		require.NoError(t, err, "local execution with nil coordinator should succeed")
 	})
@@ -130,11 +139,46 @@ steps:
 			"handle-job-retry-999",
 			ir.TriggerTypeScheduler,
 			time.Time{},
+			"",
 		)
 
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "failed to dispatch task")
 	})
+}
+
+// A local scheduled start passes its params on stdin, and carries the
+// placement marker so the child does not place the run the scheduler placed.
+func TestDAGExecutorLocalParams(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell executable to capture subprocess input")
+	}
+
+	dir := t.TempDir()
+	executable := filepath.Join(dir, "capture-input")
+	require.NoError(t, os.WriteFile(executable, []byte(`#!/bin/sh
+[ "$1" = start ] && [ "$2" = --params-stdin ] && [ "$DAGU_RUN_PLACED" = 1 ] || exit 1
+cat > "$0.tmp"
+mv "$0.tmp" "$0.params"
+`), 0700))
+	path := filepath.Join(dir, "report.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("params: {mode: default}\nsteps:\n  - run: echo report\n"), 0600))
+	dag, err := spec.Load(t.Context(), path)
+	require.NoError(t, err)
+
+	cfg := &config.Config{}
+	cfg.Paths.Executable = executable
+	executor := scheduler.NewDAGExecutor(nil, launcher.NewSubCmdBuilder(cfg), config.ExecutionModeLocal, "")
+	const params = `{"mode":"y"}`
+	err = executor.HandleJob(t.Context(), scheduler.DAGEntry{DAG: dag},
+		dispatch.DispatchOperationStart, "scheduled-report", ir.TriggerTypeScheduler,
+		time.Date(2026, 11, 12, 5, 0, 0, 0, time.UTC), params)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(executable + ".params")
+		return err == nil && string(data) == params
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 func TestDAGExecutorBaseConfig(t *testing.T) {
@@ -186,6 +230,8 @@ func TestDAGExecutorBaseConfig(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -216,7 +262,31 @@ func TestDAGExecutor_DistributedRetryUsesPreviousStatusParamsList(t *testing.T) 
 	require.Equal(t, previousStatus.ParamsList, dispatcher.req.Task.PreviousStatus.ParamsList)
 }
 
+// A run that the scheduler dispatches carries the skills of the DAG it
+// stored for the run: a queued run (an enqueue, a schedule, a catchup) and a
+// retry.
+func TestDAGExecutorDispatchesTheSkillsOfTheRun(t *testing.T) {
+	t.Parallel()
+
+	skills := []ir.SkillEntry{{Name: "tone", Description: "Voice", Body: "Be kind.\n", Hash: "h1"}}
+	dag := &ir.DAG{
+		Name:     "ask",
+		YamlData: []byte("name: ask\n"),
+		Steps:    []ir.Step{{LLM: &ir.LLMConfig{Skills: skills}}},
+	}
+	for _, status := range []ir.Status{ir.Queued, ir.Failed} {
+		dispatcher := &capturingDispatcher{}
+		executor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+		require.NoError(t, executor.ExecuteDAG(t.Context(), dag, dispatch.DispatchOperationRetry,
+			"run-1", &ir.DAGRunStatus{Status: status}, ir.TriggerTypeManual, ""))
+		require.NotNil(t, dispatcher.req.Task)
+		require.Equal(t, skills, dispatcher.req.Task.Skills, status.String())
+	}
+}
+
 func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 	dag := &ir.DAG{Name: "agent-dag", YamlData: []byte("name: agent-dag\n")}
@@ -241,6 +311,8 @@ func TestDAGExecutor_DistributedRetryTargetsManagedAgentOwner(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 
@@ -270,6 +342,8 @@ func TestDAGExecutor_DistributedRetryPassesLegacyQueuedParams(t *testing.T) {
 }
 
 func TestDAGExecutor_DistributedRetryCarriesAdmissionReservationToken(t *testing.T) {
+	t.Parallel()
+
 	dispatcher := &capturingDispatcher{}
 	dagExecutor := scheduler.NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
 

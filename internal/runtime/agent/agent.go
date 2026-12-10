@@ -4,10 +4,12 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -15,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -37,14 +40,17 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/output"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	"github.com/dagucloud/dagu/v2/internal/proc"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/rundates"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/browser"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/s3"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/ssh"
@@ -55,7 +61,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/secret/providers"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/spec"
+	"github.com/dagucloud/dagu/v2/internal/sshconn"
 	"github.com/dagucloud/dagu/v2/internal/telemetry"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 
@@ -80,6 +89,9 @@ type Agent struct {
 	// dry indicates if the agent is running in dry-run mode.
 	dry     bool
 	noReuse bool
+	// dryStartupChecks are the problems a dry run found while preparing the
+	// run, before any step.
+	dryStartupChecks []runtime.DryRunCheck
 
 	// retryTarget is the target status to retry the DAG.
 	// It is nil if it's not a retry execution.
@@ -146,6 +158,9 @@ type Agent struct {
 	// artifactDir is the per-run artifact directory when artifact storage is enabled.
 	artifactDir string
 
+	// skillsDir is the skills directory of the run's project.
+	skillsDir string
+
 	// dagRunLogDir is the base log directory for newly persisted child DAG runs.
 	dagRunLogDir string
 
@@ -174,6 +189,9 @@ type Agent struct {
 
 	// finished is true if the dag-run is finished.
 	finished atomic.Bool
+	// stoppedByDeadline reports that the run's deadline, before any other
+	// stop, stopped the run.
+	stoppedByDeadline atomic.Bool
 
 	// initFailed is true if initialization failed before the runner could start.
 	initFailed atomic.Bool
@@ -208,11 +226,44 @@ type Agent struct {
 	// parallelItem is the value bound to ITEM for a parallel child run.
 	parallelItem string
 
+	// boundNode names the inventory node a bound child run runs on.
+	boundNode string
+
+	// targetNodes narrows the run's steps with nodes to the nodes it names.
+	targetNodes []string
+
+	// nodeList records what the steps with nodes of a narrowed run do with
+	// its list. A dag.run child run shares its parent's.
+	nodeList *runctx.NodeListOutcome
+
+	// nodeSelector finds the inventory nodes of steps with nodes.
+	nodeSelector runtime.NodeSelector
+
+	// hostKeys finds the host keys trusted for nodes.
+	hostKeys runtime.TrustedHostKeys
+
+	// binding is the node a bound run runs on, read at startup.
+	binding *nodeBinding
 	// defaultExecMode is the server-level default execution mode.
 	defaultExecMode config.ExecutionMode
 
 	// tracer is the OpenTelemetry tracer for the agent.
 	tracer *telemetry.Tracer
+
+	// testSideEffects turns off run-level side effects for a workflow test.
+	testSideEffects *TestSideEffects
+
+	// executorOverride supplies the executors of mocked steps.
+	executorOverride runtime.ExecutorOverride
+
+	// conditionOverride scripts the conditions of mocked steps that would run
+	// a command.
+	conditionOverride runtime.ConditionOverride
+
+	// skipWaits and keepWaits are passed to the runner as runtime.Config
+	// SkipWaits and KeepWaits.
+	skipWaits bool
+	keepWaits []string
 
 	// statusPusher is used to push status updates to a remote coordinator.
 	// When nil, status is written to local filesystem via the run-state attempt.
@@ -225,9 +276,22 @@ type Agent struct {
 	// When nil, logs are written to local filesystem.
 	logWriterFactory runctx.LogWriterFactory
 
+	// schedulerLogWriter is the caller's writer for a sub-DAG run's scheduler log.
+	schedulerLogWriter io.Writer
+
 	// scheduleTime is the RFC 3339 timestamp of when this run was scheduled.
 	// Set by the scheduler for cron-triggered runs; empty for manual runs.
 	scheduleTime string
+
+	// scheduleWindow is the window the run's schedule slot owns.
+	scheduleWindow ir.ScheduleWindow
+
+	// dates are the run's dates. See resolveDates.
+	dates []ir.DateValue
+
+	// defaultSlot reports that scheduleTime is the default slot of a run
+	// started without one.
+	defaultSlot bool
 
 	// queuedRun indicates this execution is from a queued item.
 	// The dag-run was already created by the enqueue command.
@@ -245,19 +309,39 @@ type Agent struct {
 	extraEnvs []string
 	// inheritedEnvs are env entries inherited from the parent run scope.
 	inheritedEnvs []cmnvalue.EnvEntry
+	// expandSubRuns makes PrintSummary render sub-run step trees inline.
+	expandSubRuns bool
 	// profileName is the selected runtime profile name for this run.
 	profileName string
 
 	// definitionID identifies the persisted DAG definition that started this run.
 	definitionID string
+	// definitionDigest identifies the YAML the run runs.
+	definitionDigest string
 	// profileResolvedAt records when the selected runtime profile was resolved.
 	profileResolvedAt string
 	// profileEntries records non-secret injected key metadata for status/history.
 	profileEntries []ir.RuntimeProfileEntry
 	// secretReferenceResolver resolves registry refs without requiring local store access.
 	secretReferenceResolver providers.ReferenceResolver
+	connectionChecker       ConnectionChecker
+	// runConns is where the run gets its connections, made on first use.
+	runConnsOnce sync.Once
+	runConns     runtime.Connections
 	// secretMasker redacts resolved secret values from status/history snapshots.
 	secretMasker *masking.Masker
+	// secretValues, when non-nil, replaces the providers of DAG secrets.
+	secretValues map[string]string
+	// redirectRoot is where the run writes step redirect files.
+	redirectRoot runtime.RedirectRoot
+	// runSecrets holds the registry secrets that a step fetches when it
+	// starts (Spec 103). statusSecrets are the values that the run resolved
+	// or inherited at its start. secretMasker covers them and the first
+	// maskedFetched values of runSecrets.
+	runSecrets     *runctx.RunSecrets
+	statusSecrets  []string
+	maskedFetched  int
+	secretMaskerMu sync.Mutex
 
 	// remoteDAGLoader loads a DAG from a remote source when local store misses.
 	remoteDAGLoader RemoteDAGLoader
@@ -271,6 +355,17 @@ type Agent struct {
 	evaluatedRegistryAuths map[string]*ir.AuthConfig
 	evaluatedWorkingDir    string
 	evaluatedS3            *ir.S3Config
+
+	// runningStatusSnapshot, when set, triggers the delayed running-status
+	// snapshot in place of its timer, so a test can order it after a step
+	// starts.
+	runningStatusSnapshot <-chan time.Time
+	// cancelRequestPoll, when set, replaces cancelRequestPollInterval, so a
+	// test does not wait out the default interval.
+	cancelRequestPoll time.Duration
+	// stopResend, when set, replaces stopResendInterval, so a test does not
+	// wait out the default interval.
+	stopResend time.Duration
 }
 
 type stopRequest struct {
@@ -323,6 +418,9 @@ type Options struct {
 	// ProgressDisplay indicates if the progress display should be shown.
 	// This is typically enabled for CLI execution in a TTY environment.
 	ProgressDisplay bool
+	// ExpandSubRuns makes PrintSummary resolve each sub-DAG run and render its
+	// step tree inline instead of a bare "subdag:" reference line.
+	ExpandSubRuns bool
 	// ExtraEnvs are additional execution-scoped env vars injected into the DAG run context.
 	ExtraEnvs []string
 	// InheritedEnvs are env entries an in-process child run inherits from the
@@ -354,6 +452,10 @@ type Options struct {
 	// LogWriterFactory is used to create log writers for step output.
 	// When nil, logs are written to local filesystem.
 	LogWriterFactory runctx.LogWriterFactory
+	// SchedulerLogWriter receives a sub-DAG run's scheduler log when the
+	// caller already writes and finalizes the run's log file. When nil, a
+	// sub-DAG run opens its own writer through LogWriterFactory.
+	SchedulerLogWriter io.Writer
 	// QueuedRun indicates this execution is from a queued item.
 	// When true, the agent will find the existing dag-run (created by enqueue)
 	// instead of creating a new one. This is used for distributed execution
@@ -372,6 +474,18 @@ type Options struct {
 	// SecretReferenceResolver resolves DAG-level registry refs.
 	// When nil, SecretStore supplies the local resolver.
 	SecretReferenceResolver providers.ReferenceResolver
+	// ConnectionChecker checks the connections the DAG declares before its
+	// first step. When nil, the run does not check them.
+	ConnectionChecker ConnectionChecker
+	// SecretValues, when non-nil, holds the value of each DAG secrets entry
+	// by name and of each SSH credential secret ref by ref, and no secret
+	// provider, store, or resolver is called. A secret without a value fails
+	// the run before any step starts. Values are masked as resolved secrets
+	// are.
+	SecretValues map[string]string
+	// RedirectRoot moves step redirect files under a directory. The zero
+	// value writes them at their configured paths.
+	RedirectRoot runtime.RedirectRoot
 	// ProfileStore resolves named runtime profiles.
 	ProfileStore profilepkg.Store
 	// ProfileResolver resolves inherited and selected runtime profile layers.
@@ -392,13 +506,40 @@ type Options struct {
 	TriggerActor string
 	// ParallelItem is the value bound to ITEM for a parallel child run.
 	ParallelItem string
+	// BoundNode names the inventory node a bound child run runs on (RFC 013).
+	BoundNode string
+	// TargetNodes narrows the run's steps with nodes, and those of its child
+	// runs, to the nodes it names (RFC 013 §Narrowing a run). A node: required
+	// DAG started with one node is bound to it.
+	TargetNodes []string
+	// NodeList is the record of the narrowed run a dag.run child run runs
+	// inside, which the child's steps with nodes add to. Nil for a run that
+	// keeps its own.
+	NodeList *runctx.NodeListOutcome
+	// NodeSelector finds the inventory nodes of steps with nodes (RFC 012).
+	NodeSelector runtime.NodeSelector
+	// HostKeys finds the host keys trusted for nodes (RFC 012).
+	HostKeys runtime.TrustedHostKeys
 	// DefaultExecMode is the server-level default execution mode.
 	DefaultExecMode config.ExecutionMode
 	// ScheduleTime is the RFC 3339 timestamp of when this run was scheduled.
 	// Set by the scheduler for cron-triggered runs; empty for manual runs.
 	ScheduleTime string
+	// ScheduleWindow is the window the slot at ScheduleTime owns. A retried
+	// run keeps the window recorded on its status instead.
+	ScheduleWindow ir.ScheduleWindow
+	// Dates are the run's dates, resolved when it was created. When nil, a
+	// run of a DAG with dates resolves them as it starts. A retried run keeps
+	// the dates recorded on its status instead.
+	Dates []ir.DateValue
+	// DefaultSlot marks ScheduleTime as the default slot of a run that named
+	// none.
+	DefaultSlot bool
 	// ArtifactDir is the per-run artifact directory when artifact storage is enabled.
 	ArtifactDir string
+	// SkillsDir is the skills directory of the run's project, from which an
+	// agent.run step mounts its skills. When empty, such a step fails.
+	SkillsDir string
 	// DAGRunLogDir is the base log directory used for child DAG runs created by executors.
 	DAGRunLogDir string
 	// DAGRunArtifactDir is the base artifact directory used for child DAG runs created by executors.
@@ -411,6 +552,34 @@ type Options struct {
 	// SocketServerFactory creates the local status/control transport.
 	// When nil, the default Unix socket transport is used.
 	SocketServerFactory SocketServerFactory
+	// TestSideEffects turns off the run-level side effects of a real run for
+	// a workflow test. When nil, the run has all of them.
+	TestSideEffects *TestSideEffects
+	// ExecutorOverride supplies the executors of the steps and handlers it
+	// covers in place of their actions, for a workflow test. Nil runs every
+	// action.
+	ExecutorOverride runtime.ExecutorOverride
+	// ConditionOverride scripts the conditions that would run a command and
+	// bounds the steps that repeat without a limit, for a workflow test. Nil
+	// runs every condition as written.
+	ConditionOverride runtime.ConditionOverride
+	// SkipWaits runs the steps without waiting for retry and repeat
+	// intervals or the start delay, for a workflow test.
+	SkipWaits bool
+	// KeepWaits names the steps that still wait when SkipWaits is set.
+	KeepWaits []string
+}
+
+// TestSideEffects configures a workflow test run. The run sends no mail
+// notification and records each one instead (see Agent.Notifications), and
+// it exports no OpenTelemetry trace.
+type TestSideEffects struct {
+	// HasRealSteps reports that the test runs a step for real. The run then
+	// creates its working directory, DAG-level container, and DAG-level SSH
+	// client, resolves SSH credentials given as secret references, and
+	// applies native resource limits, as a real run does. Without it, the
+	// run does none of these.
+	HasRealSteps bool
 }
 
 // New creates a new Agent.
@@ -440,6 +609,7 @@ func New(
 		logDir:                   logDir,
 		logFile:                  logFile,
 		artifactDir:              opts.ArtifactDir,
+		skillsDir:                opts.SkillsDir,
 		artifactFinalizer:        opts.ArtifactFinalizer,
 		dagRunMgr:                drm,
 		dagLoader:                dagLoader,
@@ -448,15 +618,20 @@ func New(
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
 		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
+		connectionChecker:        opts.ConnectionChecker,
+		secretValues:             opts.SecretValues,
+		redirectRoot:             opts.RedirectRoot,
 		profileStore:             opts.ProfileStore,
 		profileResolver:          opts.ProfileResolver,
 		registry:                 opts.ServiceRegistry,
 		extraEnvs:                append([]string{}, opts.ExtraEnvs...),
 		inheritedEnvs:            append([]cmnvalue.EnvEntry{}, opts.InheritedEnvs...),
+		expandSubRuns:            opts.ExpandSubRuns,
 		workDir:                  opts.WorkDir,
 		workspaceSeed:            opts.WorkspaceSeed,
 		profileName:              opts.ProfileName,
 		definitionID:             opts.DAGDefinitionID,
+		definitionDigest:         ir.DefinitionDigest(dag.YamlData),
 		stepRetry:                opts.StepRetry,
 		includeDownstream:        opts.IncludeDownstream,
 		bypassPreconditions:      opts.BypassPreconditions,
@@ -466,17 +641,31 @@ func New(
 		statusPusher:             opts.StatusPusher,
 		subWorkflowRunnerFactory: opts.SubWorkflowRunnerFactory,
 		logWriterFactory:         opts.LogWriterFactory,
+		schedulerLogWriter:       opts.SchedulerLogWriter,
 		queuedRun:                opts.QueuedRun,
 		attemptID:                opts.AttemptID,
 		triggerType:              opts.TriggerType,
 		triggerActor:             opts.TriggerActor,
 		parallelItem:             opts.ParallelItem,
+		boundNode:                boundNodeOf(dag, opts),
+		targetNodes:              targetNodesOf(opts),
+		nodeList:                 nodeListOf(opts),
+		nodeSelector:             opts.NodeSelector,
+		hostKeys:                 opts.HostKeys,
 		defaultExecMode:          opts.DefaultExecMode,
 		scheduleTime:             opts.ScheduleTime,
+		scheduleWindow:           opts.ScheduleWindow,
+		dates:                    opts.Dates,
+		defaultSlot:              opts.DefaultSlot,
 		dagRunLogDir:             opts.DAGRunLogDir,
 		dagRunArtifactDir:        opts.DAGRunArtifactDir,
 		socketServerFactory:      opts.SocketServerFactory,
 		remoteDAGLoader:          opts.RemoteDAGLoader,
+		testSideEffects:          opts.TestSideEffects,
+		executorOverride:         opts.ExecutorOverride,
+		conditionOverride:        opts.ConditionOverride,
+		skipWaits:                opts.SkipWaits,
+		keepWaits:                opts.KeepWaits,
 	}
 	if a.socketServerFactory == nil {
 		a.socketServerFactory = defaultSocketServerFactory
@@ -495,6 +684,9 @@ func New(
 }
 
 func secretReferenceResolverForDAG(dag *ir.DAG, opts Options) providers.ReferenceResolver {
+	if opts.SecretValues != nil {
+		return secretValuesResolver(opts.SecretValues)
+	}
 	if opts.SecretReferenceResolver != nil {
 		return opts.SecretReferenceResolver
 	}
@@ -502,6 +694,22 @@ func secretReferenceResolverForDAG(dag *ir.DAG, opts Options) providers.Referenc
 		return nil
 	}
 	return secretpkg.NewReferenceResolver(opts.SecretStore, workspaceNameFromDAG(dag))
+}
+
+// secretValuesResolver resolves each secret ref to the value given for it.
+type secretValuesResolver map[string]string
+
+func (v secretValuesResolver) ResolveReference(_ context.Context, ref secretref.Ref) (string, error) {
+	value, ok := v[ref.Ref]
+	if !ok {
+		return "", errors.New("no value given")
+	}
+	return value, nil
+}
+
+func (v secretValuesResolver) CheckReferenceAccessibility(ctx context.Context, ref secretref.Ref) error {
+	_, err := v.ResolveReference(ctx, ref)
+	return err
 }
 
 func workspaceNameFromDAG(dag *ir.DAG) string {
@@ -517,6 +725,9 @@ func workspaceNameFromDAG(dag *ir.DAG) string {
 
 // Run setups the runner and runs the DAG.
 func (a *Agent) Run(ctx context.Context) (runErr error) {
+	// The caller logs the error or stores it as the error of a parent step,
+	// so it is masked as the stored status is. Registered first, it runs last.
+	defer func() { runErr = a.maskRunError(runErr) }()
 	ctx, cancel := context.WithCancel(ctx)
 	startupCtx, cancelStartup := context.WithCancel(ctx)
 	defer cancelStartup()
@@ -573,12 +784,25 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// Initialize propagators for W3C trace context before anything else
 	telemetry.InitializePropagators()
 
+	if err := a.resolveDates(ctx); err != nil {
+		return err
+	}
+	// The env resolved at startup may read the params that wait for the dates.
+	// A failed eval fails the run once its attempt is open.
+	paramsErr := a.evaluateDeferredParams(logger.WithValues(startupCtx, centralLogFields...))
+	if paramsErr != nil && startupCtx.Err() != nil {
+		return a.abortStartup(ctx, nil)
+	}
+
 	startup, err := a.resolveStartup(logger.WithValues(startupCtx, centralLogFields...))
 	if err != nil {
 		return a.abortStartup(ctx, nil)
 	}
 	resolvedEnv, dotenvErr := startup.env, startup.envErr
 	secretEnvs, secretErr := startup.secrets, startup.secretErr
+	credentials := startup.credentials
+	masks := credentialMasks(credentials)
+	deferredSecrets := startup.deferredSecrets
 	profileValues, profileErr := startup.profileValues, startup.profileErr
 	a.lock.Lock()
 	if a.stopRequest != nil || startupCtx.Err() != nil {
@@ -587,11 +811,27 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	a.dag.Env = resolvedEnv.Env
 	a.dag.RuntimeResolved = true
+	a.binding = startup.binding
+	if a.binding != nil && a.binding.connects {
+		a.dag = onNode(a.dag)
+	}
 	a.profileName = startup.profileName
 	a.profileResolvedAt = startup.profileResolvedAt
 	a.profileEntries = startup.profileEntries
-	a.secretMasker = newStatusSecretMasker(append(profileValues.allSecrets(), secretEnvs...))
+	statusSecrets := append(profileValues.allSecrets(), secretEnvs...)
+	statusSecrets = append(statusSecrets, inheritedSecrets(a.inheritedEnvs)...)
+	for label, value := range masks {
+		statusSecrets = append(statusSecrets, label+"="+value)
+	}
+	stepResolver, _ := a.secretReferenceResolver.(runctx.StepSecretResolver)
+	a.secretMaskerMu.Lock()
+	a.secretMasker = newStatusSecretMasker(statusSecrets)
+	a.statusSecrets = statusSecrets
+	a.runSecrets = runctx.NewRunSecrets(deferredSecrets, stepResolver)
+	a.secretMaskerMu.Unlock()
 	a.lock.Unlock()
+	// The run log is run output, so it holds each secret only masked.
+	ctx = logger.WithMasking(ctx, a.maskSecrets)
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -605,18 +845,20 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		ctx = telemetry.ExtractTraceContext(ctx)
 	}
 
-	// Initialize OpenTelemetry tracer
-	tracer, err := telemetry.NewTracer(ctx, a.dag, configVars)
-	if err != nil {
-		logger.Warn(ctx, "Failed to initialize OpenTelemetry tracer", tag.Error(err))
-		// Continue without tracing
-	} else {
-		a.tracer = tracer
-		defer func() {
-			if err := tracer.Shutdown(ctx); err != nil {
-				logger.Warn(ctx, "Failed to shutdown OpenTelemetry tracer", tag.Error(err))
-			}
-		}()
+	// Initialize OpenTelemetry tracer. A test run exports no trace.
+	if a.testSideEffects == nil {
+		tracer, err := telemetry.NewTracer(ctx, a.dag, configVars)
+		if err != nil {
+			logger.Warn(ctx, "Failed to initialize OpenTelemetry tracer", tag.Error(err))
+			// Continue without tracing
+		} else {
+			a.tracer = tracer
+			defer func() {
+				if err := tracer.Shutdown(ctx); err != nil {
+					logger.Warn(ctx, "Failed to shutdown OpenTelemetry tracer", tag.Error(err))
+				}
+			}()
+		}
 	}
 
 	// Start root span for DAG execution
@@ -741,6 +983,8 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
+		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
@@ -752,23 +996,35 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			profileValues.selectedSecrets,
 		),
 		runtime.WithSecrets(secretEnvs),
+		runtime.WithMaskedSecrets(masks),
+		runtime.WithRunSecrets(a.runSecrets),
 		runtime.WithDefaultExecMode(a.defaultExecMode),
 		runtime.WithRuntimeProfile(a.profileName, a.profileResolvedAt, a.profileEntries),
 	}
 	if scheduleTime := a.contextScheduleTime(); scheduleTime != "" {
-		contextOpts = append(contextOpts, runtime.WithScheduleTime(scheduleTime))
+		contextOpts = append(contextOpts,
+			runtime.WithScheduleTime(scheduleTime),
+			runtime.WithScheduleWindow(a.contextScheduleWindow()),
+		)
 	}
+	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
 	if len(a.extraEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithEnvVars(a.extraEnvs...))
 	}
-	if payload.fileEnv != "" {
-		contextOpts = append(contextOpts, runtime.WithEnvVars(payload.fileEnv))
+	if payload.file != "" {
+		contextOpts = append(contextOpts, runtime.WithWebhookPayloadFile(payload.file))
 	}
 	if payload.paramsJSON != nil {
 		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))
 	}
 	if len(a.inheritedEnvs) > 0 {
 		contextOpts = append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))
+	}
+	if conns := a.runConnections(); conns != nil {
+		contextOpts = append(contextOpts, runtime.WithConnections(conns))
+		if gateway := a.newModelGateway(); gateway != nil {
+			contextOpts = append(contextOpts, runtime.WithModelGateway(gateway))
+		}
 	}
 
 	if a.workDir != "" {
@@ -777,14 +1033,35 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
 	}
+	if a.skillsDir != "" {
+		contextOpts = append(contextOpts, runtime.WithSkillsDir(a.skillsDir))
+	}
 	if a.stateStore != nil {
 		contextOpts = append(contextOpts, runtime.WithStateStore(a.stateStore))
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))
 	}
+	if a.nodeSelector != nil {
+		contextOpts = append(contextOpts, runtime.WithNodeSelector(a.nodeSelector))
+	}
+	if a.hostKeys != nil {
+		contextOpts = append(contextOpts, runtime.WithHostKeys(a.hostKeys))
+	}
+	if a.binding != nil {
+		contextOpts = append(contextOpts, runtime.WithBoundNode(a.binding.valueNode()))
+	}
+	if len(a.targetNodes) > 0 {
+		contextOpts = append(contextOpts, runtime.WithTargetNodes(a.targetNodes, a.nodeList))
+	}
 	if a.noReuse {
 		contextOpts = append(contextOpts, runtime.WithNoReuse(true))
+	}
+	if a.redirectRoot.Dir != "" {
+		contextOpts = append(contextOpts, runtime.WithRedirectRoot(a.redirectRoot))
+	}
+	if a.secretValues != nil {
+		contextOpts = append(contextOpts, runtime.WithSecretValues(a.secretValues))
 	}
 	if a.dagRunLogDir != "" {
 		contextOpts = append(contextOpts, runtime.WithDAGRunLogDir(a.dagRunLogDir))
@@ -796,14 +1073,21 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
+	// Set even when empty, so an in-process child never reads its parent's.
+	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
 	if a.workspaceSeed != nil {
 		ctx = runtimeexec.WithWorkspaceSeed(ctx, *a.workspaceSeed)
+	} else {
+		// An external child may inherit its parent's context but not its
+		// workspace. Inline children carry their seed explicitly.
+		ctx = runtimeexec.WithoutWorkspaceSeed(ctx)
 	}
 	ctx, closeSubDAGRunSchedulerLog, replacedLogger := a.withSubDAGRunSchedulerLogWriter(ctx)
 	defer closeSubDAGRunSchedulerLog()
 
 	if replacedLogger {
+		ctx = logger.WithMasking(ctx, a.maskSecrets)
 		ctx = logger.WithValues(ctx, centralLogFields...)
 	}
 	if a.isSubDAGRun.Load() {
@@ -829,6 +1113,15 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Handle dry execution.
 	if a.dry {
+		a.noteDryRunStartup(ctx, "params", paramsErr)
+		if dotenvErr != nil {
+			a.noteDryRunStartup(ctx, "dotenv", fmt.Errorf("failed to load dotenv: %w", dotenvErr))
+		}
+		a.noteDryRunStartup(ctx, "profile", profileErr)
+		a.noteDryRunStartup(ctx, "secrets", secretErr)
+		a.noteDryRunStartup(ctx, "nodes", nodeTargetingError(a.dag, a.boundNode))
+		a.noteDryRunStartup(ctx, "node", startup.nodeErr)
+		a.noteDryRunStartup(ctx, "connections", startup.connectionErr)
 		a.lock.Lock()
 		a.startupCancel = nil
 		stopRequested = a.stopRequest != nil || startupCtx.Err() != nil
@@ -859,6 +1152,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			logger.Error(ctx, "Failed to initialize DAG execution", tag.Error(initErr))
 			st := a.Status(ctx)
 			st.Status = ir.Failed
+			// No step ran to hold the reason, so the run's error holds it.
+			st.Error = appendDAGRunError(st.Error, initErr)
+			if a.secretMasker != nil {
+				st.Error = a.secretMasker.MaskString(st.Error)
+			}
 			if st.FinishedAt == "" {
 				st.FinishedAt = stringutil.FormatTime(time.Now())
 			}
@@ -869,13 +1167,19 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 					runErr = errors.Join(runErr, snapshotErr)
 				}
 			}
-			a.writeStatus(ctx, attempt, st)
+			if err := a.writeStatus(ctx, attempt, st); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("persist failed DAG-run status: %w", err))
+			}
 		}
 		if err := attempt.Close(ctx); err != nil {
 			logger.Error(ctx, "Failed to close DAG-run attempt", tag.Error(err))
 		}
 	}()
 
+	if paramsErr != nil {
+		initErr = paramsErr
+		return initErr
+	}
 	if dotenvErr != nil {
 		initErr = fmt.Errorf("failed to load dotenv: %w", dotenvErr)
 		return initErr
@@ -907,15 +1211,57 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	// Setup the reporter to send notifications (must be after mail config evaluation)
-	if err := a.setupReporter(initializationCtx); err != nil {
+	if err := a.setupReporter(); err != nil {
 		initErr = err
 		return initErr
 	}
 
-	// Update the initial persisted status.
+	// The control socket listens before the run reads as running, so a stop
+	// sent from then on reaches the run at once.
+	if err := a.setupSocketServer(ctx); err != nil {
+		initErr = fmt.Errorf("failed to setup unix socket server: %w", err)
+		return initErr
+	}
+	listenerErrCh := make(chan error, 1)
+	defer func() {
+		if err := a.socketServer.Shutdown(context.WithoutCancel(ctx)); err != nil {
+			logger.Error(ctx, "Failed to shutdown socket frontend", tag.Error(err))
+		}
+	}()
+	go execWithRecovery(initializationCtx, func() {
+		err := a.socketServer.Serve(initializationCtx, listenerErrCh)
+		if err != nil && !errors.Is(err, sock.ErrServerRequestedShutdown) {
+			if errors.Is(err, sock.ErrUnsupported) {
+				return
+			}
+			logger.Error(ctx, "Failed to start socket frontend", tag.Error(err))
+		}
+	})
+
+	// It returns error if it failed to start the unix socket server.
+	var listenerErr error
+	select {
+	case listenerErr = <-listenerErrCh:
+	case <-startupCtx.Done():
+		return startupCtx.Err()
+	}
+	if err := listenerErr; err != nil {
+		if errors.Is(err, sock.ErrUnsupported) {
+			logger.Warn(ctx,
+				"Unix socket transport unavailable; continuing without live status/control socket",
+				tag.Error(err),
+			)
+		} else {
+			initErr = fmt.Errorf("failed to start the unix socket server: %w", err)
+			return initErr
+		}
+	}
+
+	// Update the initial persisted status. A failed write is logged, and
+	// later status writes record the run again.
 	st := a.Status(ctx)
 	st.Status = ir.Running
-	a.writeStatus(ctx, attempt, st)
+	_ = a.writeStatus(ctx, attempt, st)
 
 	// If there was an error resolving secrets, stop execution here
 	if secretErr != nil {
@@ -926,20 +1272,27 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		initErr = profileErr
 		return initErr
 	}
-
-	a.writeStatus(ctx, attempt, a.Status(ctx))
-
-	// Start the unix socket server for receiving HTTP requests from
-	// the local client (e.g., the frontend server, etc).
-	if err := a.setupSocketServer(ctx); err != nil {
-		initErr = fmt.Errorf("failed to setup unix socket server: %w", err)
+	if err := nodeTargetingError(a.dag, a.boundNode); err != nil {
+		initErr = err
+		return initErr
+	}
+	if startup.nodeErr != nil {
+		initErr = startup.nodeErr
+		return initErr
+	}
+	if startup.connectionErr != nil {
+		initErr = startup.connectionErr
 		return initErr
 	}
 
+	_ = a.writeStatus(ctx, attempt, a.Status(ctx))
+
 	// Ensure working directory exists
-	if err := os.MkdirAll(a.evaluatedWorkingDir, 0o755); err != nil {
-		initErr = fmt.Errorf("failed to create working directory: %w", err)
-		return initErr
+	if a.preparesForRealSteps() {
+		if err := os.MkdirAll(a.evaluatedWorkingDir, 0o755); err != nil { //nolint:gosec // a working directory for the user's steps keeps the usual mode
+			initErr = fmt.Errorf("failed to create working directory: %w", err)
+			return initErr
+		}
 	}
 
 	// Do not change the process working directory here. Agent runs can execute
@@ -947,9 +1300,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	// through the runtime context and set per-command working directories.
 
 	// Create a new container if the DAG has a container configuration.
-	if a.dag.Container != nil {
+	if a.dag.Container != nil && a.preparesForRealSteps() {
 		// Expand environment variables in container fields
-		expandedContainer, err := docker.EvalContainerFields(initializationCtx, *a.dag.Container)
+		expandedContainer, err := a.evalDAGContainer(initializationCtx)
 		if err != nil {
 			initErr = fmt.Errorf("failed to evaluate container config: %w", err)
 			return initErr
@@ -1000,7 +1353,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	// Create SSH Client if the DAG has SSH configuration.
-	if a.dag.SSH != nil {
+	if a.dag.SSH != nil && a.preparesForRealSteps() {
 		var sshTimeout time.Duration
 		if a.dag.SSH.Timeout != "" {
 			parsed, err := time.ParseDuration(a.dag.SSH.Timeout)
@@ -1012,35 +1365,33 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 
 		// Build bastion config if present
-		var bastionCfg *ssh.BastionConfig
+		var bastionCfg *sshconn.BastionConfig
 		if a.dag.SSH.Bastion != nil {
-			bastionCfg = &ssh.BastionConfig{
-				Host:     a.dag.SSH.Bastion.Host,
-				Port:     a.dag.SSH.Bastion.Port,
-				User:     a.dag.SSH.Bastion.User,
-				Key:      a.dag.SSH.Bastion.Key,
-				Password: a.dag.SSH.Bastion.Password,
+			bastionCfg = &sshconn.BastionConfig{
+				Host:    a.dag.SSH.Bastion.Host,
+				Port:    a.dag.SSH.Bastion.Port,
+				User:    a.dag.SSH.Bastion.User,
+				SSHAuth: a.dag.SSH.Bastion.SSHAuth,
 			}
 		}
 
-		sshConfig, err := evalSSHConfig(initializationCtx, ssh.Config{
+		sshConfig, err := evalDAGSSHConfig(initializationCtx, sshconn.Config{
 			User:          a.dag.SSH.User,
 			Host:          a.dag.SSH.Host,
 			Port:          a.dag.SSH.Port,
-			Key:           a.dag.SSH.Key,
-			Password:      a.dag.SSH.Password,
+			SSHAuth:       a.dag.SSH.SSHAuth,
 			StrictHostKey: a.dag.SSH.StrictHostKey,
 			KnownHostFile: a.dag.SSH.KnownHostFile,
 			Shell:         a.dag.SSH.Shell,
 			ShellArgs:     a.dag.SSH.ShellArgs,
 			Timeout:       sshTimeout,
 			Bastion:       bastionCfg,
-		}, runtime.GetEnv(ctx).UserEnvsMap())
+		})
 		if err != nil {
 			initErr = fmt.Errorf("failed to evaluate ssh config: %w", err)
 			return initErr
 		}
-		cli, err := ssh.NewClient(&sshConfig)
+		cli, err := sshconn.NewClient(ctx, &sshConfig)
 		if err != nil {
 			initErr = fmt.Errorf("failed to create ssh client: %w", err)
 			return initErr
@@ -1048,37 +1399,14 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		ctx = ssh.WithSSHClient(ctx, cli)
 	}
 
-	listenerErrCh := make(chan error, 1)
-	defer func() {
-		if err := a.socketServer.Shutdown(context.WithoutCancel(ctx)); err != nil {
-			logger.Error(ctx, "Failed to shutdown socket frontend", tag.Error(err))
+	// A run bound to an inventory node reaches it as DAG-level ssh does.
+	if a.binding != nil && a.binding.connects {
+		cfg, err := a.binding.sshConfig(a.hostKeys)
+		if err == nil {
+			ctx, err = ssh.WithNodeConnection(ctx, cfg)
 		}
-	}()
-	go execWithRecovery(initializationCtx, func() {
-		err := a.socketServer.Serve(initializationCtx, listenerErrCh)
-		if err != nil && !errors.Is(err, sock.ErrServerRequestedShutdown) {
-			if errors.Is(err, sock.ErrUnsupported) {
-				return
-			}
-			logger.Error(ctx, "Failed to start socket frontend", tag.Error(err))
-		}
-	})
-
-	// It returns error if it failed to start the unix socket server.
-	var listenerErr error
-	select {
-	case listenerErr = <-listenerErrCh:
-	case <-startupCtx.Done():
-		return startupCtx.Err()
-	}
-	if err := listenerErr; err != nil {
-		if errors.Is(err, sock.ErrUnsupported) {
-			logger.Warn(ctx,
-				"Unix socket transport unavailable; continuing without live status/control socket",
-				tag.Error(err),
-			)
-		} else {
-			initErr = fmt.Errorf("failed to start the unix socket server: %w", err)
+		if err != nil {
+			initErr = fmt.Errorf("failed to set up the connection to node %q: %w", a.binding.node.Name, err)
 			return initErr
 		}
 	}
@@ -1144,11 +1472,15 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 		timer := time.NewTimer(waitForRunning)
 		defer timer.Stop()
+		snapshot := timer.C
+		if a.runningStatusSnapshot != nil {
+			snapshot = a.runningStatusSnapshot
+		}
 
 		select {
 		case <-runningStatusCtx.Done():
 			return
-		case <-timer.C:
+		case <-snapshot:
 		}
 
 		_, _ = a.recordCurrentStatus(ctx, attempt)
@@ -1182,7 +1514,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		ctx = s3.WithS3Config(ctx, a.evaluatedS3)
 	}
 
-	if a.dag.Container == nil && a.dag.Resources.HasLimits() {
+	if a.dag.Container == nil && a.dag.Resources.HasLimits() && a.preparesForRealSteps() {
 		guard := resourcelimit.Start(ctx, resourcelimit.Options{
 			DAGName:  a.dag.Name,
 			DAGRunID: a.dagRunID,
@@ -1212,10 +1544,22 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	stopRequested = a.stopRequest != nil || startupCtx.Err() != nil
 	a.lock.Unlock()
 	if stopRequested {
+		stopRunningStatus()
 		return context.Canceled
 	}
 	executionStarted = true
-	lastErr := a.runner.Run(ctx, a.plan, progressCh)
+	stepsCtx, releaseSteps := a.stepsContext(ctx)
+	defer releaseSteps()
+	// Browser steps that give the same browser.share name use one browser,
+	// which stays open until the run ends. Goroutines started above read
+	// ctx, so the steps get a context of their own.
+	stepsCtx, closeBrowsers := browser.WithSharedBrowsers(stepsCtx)
+	defer func() {
+		if err := closeBrowsers(); err != nil {
+			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
+		}
+	}()
+	lastErr := a.runner.Run(stepsCtx, a.plan, progressCh)
 	finishRunner()
 
 	// Drain the progress goroutine before computing the final status.
@@ -1230,6 +1574,11 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Update the persisted terminal status.
 	finishedStatus := a.Status(ctx)
+	// The run's deadline stops the run, which can end before the steps'
+	// context, with a timer of its own for that deadline, sees it pass.
+	if lastErr == nil && finishedStatus.Status == ir.Aborted && a.stoppedByDeadline.Load() {
+		lastErr = ctx.Err()
+	}
 
 	if a.artifactFinalizer != nil && a.artifactDir != "" {
 		artifactFinalizeStartedAt := time.Now()
@@ -1297,6 +1646,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		lastErr = errors.Join(lastErr, snapshotErr)
 	}
 
+	// The errors added since Status masked it are masked too.
+	a.maskStatusSecrets(&finishedStatus)
+
 	// Terminal status releases remote execution, so notification delivery must finish first.
 	if err := a.reporter.send(ctx, a.dag, finishedStatus, lastErr); err != nil {
 		logger.Error(ctx, "Mail notification failed", tag.Error(err))
@@ -1332,14 +1684,21 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 	switch status {
 	case ir.Waiting:
 		return true
+	case ir.NotStarted, ir.Running, ir.Queued:
+		return false
 	case ir.Failed, ir.Aborted, ir.Succeeded, ir.PartiallySucceeded, ir.Rejected:
 		if a.statusPusher == nil {
 			return true
 		}
-		if a.reporter != nil && a.reporter.selectMailConfig(a.dag, ir.DAGRunStatus{Status: status}, nil) != nil {
-			return true
+		if a.reporter != nil {
+			if mailConfig, _ := a.reporter.selectMailConfig(a.dag, ir.DAGRunStatus{Status: status}, nil); mailConfig != nil {
+				return true
+			}
 		}
 		if a.artifactFinalizer != nil && a.artifactDir != "" {
+			return true
+		}
+		if a.handlerFetchesSecret() {
 			return true
 		}
 		_, streamsSchedulerLog := a.logWriterFactory.(runtime.SchedulerLogStreamer)
@@ -1347,6 +1706,29 @@ func (a *Agent) shouldDelayTerminalStatus(status ir.Status) bool {
 	default:
 		return false
 	}
+}
+
+// handlerFetchesSecret reports whether a handler that runs after the steps
+// fetches a registry secret when it starts (Spec 103). The fetch needs the
+// lease of the attempt, which a terminal status ends, so the terminal status
+// waits for the handlers.
+func (a *Agent) handlerFetchesSecret() bool {
+	a.secretMaskerMu.Lock()
+	deferring := a.runSecrets != nil
+	a.secretMaskerMu.Unlock()
+	if !deferring {
+		return false
+	}
+	handlers := a.dag.HandlerOn
+	for _, handler := range []*ir.Step{handlers.Success, handlers.Failure, handlers.Abort, handlers.Exit} {
+		if handler == nil {
+			continue
+		}
+		if slices.ContainsFunc(a.dag.SecretScopeOf(*handler).Names, a.dag.StepFetchesSecret) {
+			return true
+		}
+	}
+	return false
 }
 
 // nodeToModelNode converts a runner NodeData to an ir.Node.
@@ -1468,13 +1850,14 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAG
 	// Mask any secrets in output values to prevent exposing sensitive data
 	// Use EnvScope.AllSecrets() for unified source tracking
 	rCtx := runtime.GetDAGContext(ctx)
-	secrets := rCtx.EnvScope.AllSecrets()
-	if len(secrets) > 0 {
-		// Convert secret envs map to the format expected by masker
-		var secretEnvs []string
-		for k, v := range secrets {
-			secretEnvs = append(secretEnvs, k+"="+v)
-		}
+	// Convert secret envs map to the format expected by masker
+	var secretEnvs []string
+	for k, v := range rCtx.EnvScope.AllSecrets() {
+		secretEnvs = append(secretEnvs, k+"="+v)
+	}
+	// A value that a step fetched is not in the scope of the run.
+	secretEnvs = append(secretEnvs, a.runSecrets.Pairs()...)
+	if len(secretEnvs) > 0 {
 		masker := masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
@@ -1512,12 +1895,27 @@ func (a *Agent) DryRunChecks() []runtime.DryRunCheck {
 	a.lock.RLock()
 	runner := a.runner
 	plan := a.plan
+	checks := slices.Clone(a.dryStartupChecks)
 	a.lock.RUnlock()
 
-	if runner == nil {
-		return nil
+	if runner != nil {
+		checks = append(checks, runner.DryRunChecks(plan)...)
 	}
-	return runner.DryRunChecks(plan)
+	return checks
+}
+
+// noteDryRunStartup warns about a problem preparing the run, such as a secret
+// that does not resolve, which the real run fails on before any step starts.
+// Like a step check it never fails the dry run, since the real run may
+// resolve it on the host where it runs.
+func (a *Agent) noteDryRunStartup(ctx context.Context, field string, err error) {
+	if err == nil {
+		return
+	}
+	logger.Warn(ctx, "Dry run: run may fail on this host", tag.Error(err))
+	a.lock.Lock()
+	a.dryStartupChecks = append(a.dryStartupChecks, runtime.DryRunCheck{Field: field, Message: err.Error()})
+	a.lock.Unlock()
 }
 
 func (a *Agent) PrintSummary(ctx context.Context) {
@@ -1530,6 +1928,9 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Enable colors if stdout is a terminal
 	config := output.DefaultConfig()
 	config.ColorEnabled = term.IsTerminal(int(os.Stdout.Fd()))
+	if a.expandSubRuns {
+		config.SubRunResolver = a.subRunResolver(ctx)
+	}
 
 	renderer := output.NewRenderer(config)
 	summary := renderer.RenderDAGStatus(dag, &status)
@@ -1537,7 +1938,19 @@ func (a *Agent) PrintSummary(ctx context.Context) {
 	// Write to stdout and sync to ensure output is flushed before program exit
 	_, _ = os.Stdout.WriteString(summary)
 	_, _ = os.Stdout.WriteString("\n")
-	_ = os.Stdout.Sync()
+	_ = fileutil.Sync(os.Stdout)
+}
+
+// subRunResolver resolves sub-run status under this run's root so PrintSummary
+// can render child step trees inline.
+func (a *Agent) subRunResolver(ctx context.Context) output.SubRunResolver {
+	root := a.rootDAGRun
+	if root.ID == "" {
+		root = ir.NewDAGRunRef(a.dag.Name, a.dagRunID)
+	}
+	return func(sub ir.SubDAGRun) (*ir.DAGRunStatus, error) {
+		return a.dagRunMgr.FindSubDAGRunStatus(ctx, root, sub.DAGRunID)
+	}
 }
 
 // Status collects the current running status of the DAG and returns it.
@@ -1562,10 +1975,15 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithTriggerType(a.triggerType),
 			ir.WithTriggerActor(a.triggerActor),
 			ir.WithParallelItem(parallelItem),
+			ir.WithBoundNode(a.boundNode),
+			ir.WithBoundWorker(a.boundWorker()),
+			ir.WithTargetNodes(a.targetNodes),
+			ir.WithNodeListRecord(a.nodeListRecord()),
 			ir.WithAutoRetryCount(a.currentAutoRetryCount()),
 			ir.WithPIDStartedAt(currentPIDStartedAt()),
 			ir.WithRuntimeProfile(a.profileName, a.profileResolvedAt, a.profileEntries),
 			ir.WithDAGDefinitionID(a.definitionID),
+			ir.WithDefinitionDigest(a.definitionDigest),
 			ir.WithNoReuse(a.noReuse),
 			ir.WithFinishedAt(a.startupFinishedAt),
 		}
@@ -1574,13 +1992,16 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 				ir.WithQueuedAt(source.QueuedAt),
 				ir.WithCreatedAt(source.CreatedAt),
 				ir.WithAgentSessions(source.AgentSessions),
+				ir.WithEphemeral(source.Ephemeral),
+				ir.WithSkipHandlers(source.SkipHandlers),
+				ir.WithReusedInputs(source.ReusedInputs),
+				ir.WithBackfillID(source.BackfillID),
+				ir.WithTriggerSubject(source.TriggerSubject),
+				ir.WithRetryDisabled(source.RetryDisabled),
+				ir.WithA2AContextID(source.A2AContextID),
 			)
-			if source.ScheduleTime != "" {
-				statusOpts = append(statusOpts, ir.WithScheduleTime(source.ScheduleTime))
-			}
-		} else if a.scheduleTime != "" {
-			statusOpts = append(statusOpts, ir.WithScheduleTime(a.scheduleTime))
 		}
+		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
 		runStatus := ir.Failed
 		if !a.startupFinishedAt.IsZero() {
 			runStatus = ir.Aborted
@@ -1622,10 +2043,15 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 		ir.WithTriggerType(a.triggerType),
 		ir.WithTriggerActor(a.triggerActor),
 		ir.WithParallelItem(parallelItem),
+		ir.WithBoundNode(a.boundNode),
+		ir.WithBoundWorker(a.boundWorker()),
+		ir.WithTargetNodes(a.targetNodes),
+		ir.WithNodeListRecord(a.nodeListRecord()),
 		ir.WithAutoRetryCount(a.currentAutoRetryCount()),
 		ir.WithPIDStartedAt(currentPIDStartedAt()),
 		ir.WithRuntimeProfile(a.profileName, a.profileResolvedAt, a.profileEntries),
 		ir.WithDAGDefinitionID(a.definitionID),
+		ir.WithDefinitionDigest(a.definitionDigest),
 		ir.WithNoReuse(a.noReuse),
 	}
 
@@ -1637,13 +2063,16 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 			ir.WithQueuedAt(source.QueuedAt),
 			ir.WithCreatedAt(source.CreatedAt),
 			ir.WithAgentSessions(source.AgentSessions),
+			ir.WithEphemeral(source.Ephemeral),
+			ir.WithSkipHandlers(source.SkipHandlers),
+			ir.WithReusedInputs(source.ReusedInputs),
+			ir.WithBackfillID(source.BackfillID),
+			ir.WithTriggerSubject(source.TriggerSubject),
+			ir.WithRetryDisabled(source.RetryDisabled),
+			ir.WithA2AContextID(source.A2AContextID),
 		)
-		if source.ScheduleTime != "" {
-			opts = append(opts, ir.WithScheduleTime(source.ScheduleTime))
-		}
-	} else if a.scheduleTime != "" {
-		opts = append(opts, ir.WithScheduleTime(a.scheduleTime))
 	}
+	opts = append(opts, a.slotStatusOptions(source)...)
 
 	// Create the status object to record the current status.
 	status := ir.NewStatusBuilder(a.dag).
@@ -1689,6 +2118,124 @@ func (a *Agent) contextScheduleTime() string {
 	return contextTimeValue(raw)
 }
 
+// contextScheduleWindow returns the window of the slot contextScheduleTime
+// names: the one recorded on the retried status, else the one this run was
+// started with.
+func (a *Agent) contextScheduleWindow() ir.ScheduleWindow {
+	if source := a.statusSourceTarget(); source != nil && source.ScheduleTime != "" {
+		return source.ScheduleWindow()
+	}
+	return a.scheduleWindow
+}
+
+// resolveDates sets the run's dates: those recorded on the run it
+// continues, else those it was started with, else resolved now from its
+// slot, once, so that every attempt reads the same values. A run of a DAG
+// with dates that has no slot first takes the default slot of its creation.
+func (a *Agent) resolveDates(ctx context.Context) error {
+	source := a.statusSourceTarget()
+	if source != nil && source.Dates != nil {
+		a.setDates(source.Dates)
+		return nil
+	}
+	if a.dates != nil || len(a.dag.Dates) == 0 {
+		return nil
+	}
+	createdAt := time.Now()
+	if source != nil && source.CreatedAt > 0 {
+		createdAt = time.UnixMilli(source.CreatedAt)
+	}
+	cfg := config.GetConfig(ctx)
+	calendars := spec.NewCalendarSource(cfg.Paths.CalendarsDir)
+	if a.contextScheduleTime() == "" {
+		if slot, ok := rundates.DefaultSlot(a.dag, a.profileName, cfg.Core.Location, calendars, createdAt); ok {
+			a.lock.Lock()
+			a.scheduleTime, a.scheduleWindow, a.defaultSlot = slot.ScheduleTime, slot.Window, true
+			a.lock.Unlock()
+		}
+	}
+	dates, err := rundates.Resolve(rundates.Request{
+		DAG:          a.dag,
+		Profile:      a.profileName,
+		ScheduleTime: a.contextScheduleTime(),
+		Window:       a.contextScheduleWindow(),
+		Inherited:    a.slotInherited(source),
+		CreatedAt:    createdAt,
+		Location:     cfg.Core.Location,
+		Calendars:    calendars,
+	})
+	if err != nil {
+		return err
+	}
+	a.setDates(dates)
+	return nil
+}
+
+// evaluateDeferredParams gives the params whose eval waits for the run their
+// values, from the run's dates and the context it has at creation. The eval
+// runs without the agent's lock, so a stop request can cancel ctx.
+func (a *Agent) evaluateDeferredParams(ctx context.Context) error {
+	a.lock.RLock()
+	dag, dates := a.dag, a.dates
+	a.lock.RUnlock()
+	if len(dag.DeferredParams) == 0 {
+		return nil
+	}
+	runContext := runctx.CreationContext(dag.Name, a.dagRunID, a.contextScheduleTime(), a.contextScheduleWindow())
+	evaluated, err := spec.EvaluateDeferredParams(ctx, dag.Clone(), dates, runContext)
+	if err != nil {
+		return fmt.Errorf("failed to evaluate params: %w", err)
+	}
+	a.lock.Lock()
+	a.dag = evaluated
+	a.lock.Unlock()
+	if a.progressDisplay != nil {
+		a.progressDisplay.SetDAGRunInfo(a.dagRunID, strings.Join(evaluated.Params, " "))
+	}
+	return nil
+}
+
+// slotInherited reports whether the run's slot came from its parent run,
+// rather than being the default slot of the run's own schedule.
+func (a *Agent) slotInherited(source *ir.DAGRunStatus) bool {
+	if a.parentDAGRun.Zero() || a.defaultSlot {
+		return false
+	}
+	return source == nil || !source.DefaultSlot
+}
+
+func (a *Agent) setDates(dates []ir.DateValue) {
+	a.lock.Lock()
+	defer a.lock.Unlock()
+	a.dates = dates
+}
+
+// slotStatusOptions records the run's slot, window, and dates: those of the
+// run it continues, else those it was started with or settled as it
+// started. The caller holds the lock.
+func (a *Agent) slotStatusOptions(source *ir.DAGRunStatus) []ir.StatusOption {
+	var opts []ir.StatusOption
+	switch {
+	case source != nil && source.ScheduleTime != "":
+		opts = append(opts,
+			ir.WithScheduleTime(source.ScheduleTime),
+			ir.WithScheduleWindow(source.ScheduleWindow()),
+			ir.WithDefaultSlot(source.DefaultSlot),
+		)
+	case a.scheduleTime != "":
+		opts = append(opts,
+			ir.WithScheduleTime(a.scheduleTime),
+			ir.WithScheduleWindow(a.scheduleWindow),
+			ir.WithDefaultSlot(a.defaultSlot),
+		)
+	}
+	dates := a.dates
+	if dates == nil && source != nil {
+		dates = source.Dates
+	}
+	return append(opts, ir.WithDates(dates))
+}
+
 func contextTimeValue(raw string) string {
 	if raw == "" {
 		return ""
@@ -1726,7 +2273,7 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 
 	a.workDir = filepath.Join(
 		os.TempDir(),
-		fmt.Sprintf("dagu_%s_%s", fileutil.SafeName(a.dag.Name), a.dagRunID),
+		fmt.Sprintf("dagu_%s_%s", fileutil.SafeKey(a.dag.Name), a.dagRunID),
 	)
 	if err := os.MkdirAll(a.workDir, 0o750); err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
@@ -1749,7 +2296,11 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 func (a *Agent) prepareWorkspace(ctx context.Context) error {
 	alreadyMaterialized := a.workspaceSeed != nil
 	if a.workspaceSeed == nil {
-		seed, err := runtimeexec.PrepareDAGWorkspace(ctx, a.dag)
+		prepare := runtimeexec.PrepareLocalDAGWorkspace
+		if dispatch.IsRemoteWorkerID(a.workerID) {
+			prepare = runtimeexec.PrepareDAGWorkspace
+		}
+		seed, err := prepare(ctx, a.dag)
 		if err != nil {
 			return err
 		}
@@ -1811,7 +2362,7 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 func (a *Agent) pushStatus(ctx context.Context, status ir.DAGRunStatus) error {
 	pushCtx := context.WithoutCancel(ctx)
 	timeout := remoteStatusPushTimeout
-	if status.Status != ir.NotStarted && !status.Status.IsActive() {
+	if status.Status.IsTerminal() {
 		timeout = remoteTerminalStatusPushTimeout
 	}
 	if timeout > 0 {
@@ -1847,7 +2398,11 @@ func (a *Agent) writeStatusLocally(ctx context.Context, attempt runstate.Attempt
 
 // watchCancelRequested is a goroutine that watches for cancel requests
 func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attempt) {
-	ticker := time.NewTicker(5 * time.Second)
+	interval := cancelRequestPollInterval
+	if a.cancelRequestPoll > 0 {
+		interval = a.cancelRequestPoll
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -1857,7 +2412,14 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			// This handles cancellation from the worker via heartbeat CancelledRuns.
 			// If the agent already finished normally, sending an extra SIGTERM is unnecessary.
 			if !a.finished.Load() {
-				a.stopChildren(context.Background(), syscall.SIGTERM, true)
+				// The run's logger stays, so the stop is logged where the run logs.
+				stopCtx := context.WithoutCancel(ctx)
+				// A run the runner already ended aborted, as on an unmet
+				// precondition, is not stopped by the deadline.
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) && !a.runnerAborted(ctx) {
+					stopCtx = context.WithValue(stopCtx, deadlineStopKey{}, true)
+				}
+				a.stopChildren(stopCtx, syscall.SIGTERM, true)
 			}
 			return
 		case <-ticker.C:
@@ -1865,6 +2427,32 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 				a.stopChildren(ctx, syscall.SIGTERM, true)
 			}
 		}
+	}
+}
+
+// stepsContext returns the context the steps run on. Cancelling ctx stops
+// the run, as a worker does: the steps see the cancellation only after the
+// runner records a forced stop, so a step that returns as soon as its
+// context ends is aborted, not failed. A deadline of ctx reaches the steps
+// unchanged. The returned func releases the context.
+func (a *Agent) stepsContext(ctx context.Context) (context.Context, func()) {
+	parent, cancelDeadline := context.WithoutCancel(ctx), context.CancelFunc(func() {})
+	if deadline, ok := ctx.Deadline(); ok {
+		parent, cancelDeadline = context.WithDeadline(parent, deadline)
+	}
+	stepsCtx, cancel := context.WithCancel(parent)
+	runner, plan := a.runner, a.plan
+	stop := context.AfterFunc(ctx, func() {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return
+		}
+		runner.Stop(context.WithoutCancel(ctx), plan, cmdutil.ForceTermination(), nil, false)
+		cancel()
+	})
+	return stepsCtx, func() {
+		stop()
+		cancel()
+		cancelDeadline()
 	}
 }
 
@@ -1876,6 +2464,14 @@ func (a *Agent) Signal(ctx context.Context, sig os.Signal) {
 // wait before read the running status
 const waitForRunning = time.Millisecond * 100
 const artifactFinalizeTimeout = 3 * time.Minute
+
+// cancelRequestPollInterval is how often a run checks for a durable cancel
+// request.
+const cancelRequestPollInterval = 5 * time.Second
+
+// stopResendInterval is how often a stop that is under way is sent again to
+// the steps, until they stop or the cleanup time ends.
+const stopResendInterval = 5 * time.Second
 
 var remoteStatusPushTimeout = 5 * time.Second
 var remoteTerminalStatusPushTimeout = 3 * time.Minute
@@ -1903,13 +2499,13 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(statusJSON)
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
-			// Handle Stop request for the dag-run.
+			// Handle Stop request for the dag-run. The stop is recorded
+			// before the reply, so a run still starting up when the caller
+			// reads OK starts no step.
+			logger.Info(ctx, "Stop request received")
+			a.requestStop(ctx, syscall.SIGTERM, true)
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("OK"))
-			go func() {
-				logger.Info(ctx, "Stop request received")
-				a.stopChildren(ctx, syscall.SIGTERM, true)
-			}()
 		default:
 			// Unknown request
 			encodeError(
@@ -1920,7 +2516,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 }
 
 // setupReporter setups the reporter to send the report to the user.
-func (a *Agent) setupReporter(ctx context.Context) error {
+func (a *Agent) setupReporter() error {
 	// Lock to prevent race condition.
 	a.lock.Lock()
 	defer a.lock.Unlock()
@@ -1932,6 +2528,9 @@ func (a *Agent) setupReporter(ctx context.Context) error {
 			return fmt.Errorf("invalid smtp config: %w", err)
 		}
 		senderFn = mailer.New(config).Send
+		if name := a.evaluatedSMTP.Connection; name != "" {
+			senderFn = a.connectionSender(name, config)
+		}
 	} else {
 		senderFn = func(ctx context.Context, _ string, _ []string, subject, _ string, _ []string) error {
 			logger.Debug(ctx, "Mail notification is disabled",
@@ -1942,11 +2541,47 @@ func (a *Agent) setupReporter(ctx context.Context) error {
 	}
 
 	a.reporter = newReporter(senderFn, reporterConfig{
-		ErrorMail: a.evaluatedErrorMail,
-		InfoMail:  a.evaluatedInfoMail,
-		WaitMail:  a.evaluatedWaitMail,
+		ErrorMail:  a.evaluatedErrorMail,
+		InfoMail:   a.evaluatedInfoMail,
+		WaitMail:   a.evaluatedWaitMail,
+		RecordOnly: a.testSideEffects != nil,
 	})
 	return nil
+}
+
+// connectionSender returns a sender that signs in to the SMTP server of cfg
+// with the token of the connection named name. The connection is resolved
+// when a notification is sent, so a run that sends none reads no record.
+func (a *Agent) connectionSender(name string, cfg mailer.Config) SenderFn {
+	return func(ctx context.Context, from string, to []string, subject, body string, attachments []string) error {
+		auth, err := mailauth.Resolve(ctx, a.runConnections(), name)
+		if err != nil {
+			return fmt.Errorf("smtp: %w", err)
+		}
+		signed, err := auth.SignSMTP(cfg)
+		if err != nil {
+			return fmt.Errorf("smtp: %w", err)
+		}
+		client := mailer.New(signed)
+		return auth.Do(ctx, func() error { return client.Send(ctx, from, to, subject, body, attachments) })
+	}
+}
+
+// Notifications returns the mail notifications a run with TestSideEffects
+// would have sent, in the order the run reached them. It returns nil for any
+// other run.
+func (a *Agent) Notifications() []Notification {
+	a.lock.RLock()
+	defer a.lock.RUnlock()
+	return a.reporter.notifications()
+}
+
+// preparesForRealSteps reports whether the run sets up what real steps need:
+// the working directory, the DAG-level container and SSH client, SSH
+// credentials, and native resource limits. A workflow test run sets them up
+// only when it has a real step.
+func (a *Agent) preparesForRealSteps() bool {
+	return a.testSideEffects == nil || a.testSideEffects.HasRealSteps
 }
 
 func mailerConfigFromSMTP(config *ir.SMTPConfig) (mailer.Config, error) {
@@ -1968,8 +2603,14 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		autoRetryLimit = a.dag.RetryPolicy.Limit
 	}
 
+	attemptDir := ""
+	if d, ok := attempt.(interface{ AttemptDir() string }); ok && !a.dry {
+		attemptDir = d.AttemptDir()
+	}
+
 	cfg := &runtime.Config{
 		LogDir:               runnerLogDir,
+		AttemptDir:           attemptDir,
 		MaxActiveSteps:       a.dag.MaxActiveSteps,
 		Timeout:              a.dag.Timeout,
 		Delay:                a.dag.Delay,
@@ -1987,6 +2628,12 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		DAGRunAutoRetryCount: a.currentAutoRetryCount(),
 		DAGRunAutoRetryLimit: autoRetryLimit,
 		DAGRunIsRoot:         a.parentDAGRun.Zero(),
+		CheckNodeList:        a.checksNodeList(),
+		SkipHandlers:         a.retryTarget != nil && a.retryTarget.SkipHandlers,
+		ExecutorOverride:     a.executorOverride,
+		ConditionOverride:    a.conditionOverride,
+		SkipWaits:            a.skipWaits,
+		KeepWaits:            a.keepWaits,
 	}
 	return runtime.New(cfg)
 }
@@ -2006,6 +2653,10 @@ func (a *Agent) withSubDAGRunSchedulerLogWriter(ctx context.Context) (context.Co
 	if !a.isSubDAGRun.Load() || a.logFile == "" {
 		return ctx, func() {}, false
 	}
+	if a.schedulerLogWriter != nil {
+		ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(a.schedulerLogWriter), logger.WithConsoleFrom(ctx)))
+		return ctx, func() {}, true
+	}
 	streamer, ok := a.logWriterFactory.(runtime.SchedulerLogStreamer)
 	if !ok || streamer == nil {
 		return ctx, func() {}, false
@@ -2018,7 +2669,7 @@ func (a *Agent) withSubDAGRunSchedulerLogWriter(ctx context.Context) (context.Co
 	}
 
 	writer := streamer.NewSchedulerLogWriter(ctx, file)
-	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(writer)))
+	ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithRunWriter(writer), logger.WithConsoleFrom(ctx)))
 	return ctx, func() {
 		if err := writer.Close(); err != nil {
 			logger.Warn(ctx, "Failed to close sub DAG scheduler log streamer", tag.Error(err))
@@ -2106,17 +2757,30 @@ func profileEntries(resolved *profilepkg.Resolved) []ir.RuntimeProfileEntry {
 
 // resolveSecrets resolves all secrets defined in the DAG and returns them as
 // environment variable strings in "NAME=value" format.
-func (a *Agent) resolveSecrets(ctx context.Context) ([]string, error) {
+//
+// In a DAG with step scope on a worker, a registry secret has two phases (Spec
+// 103, "Resolution"): the run start checks it with no value, and a step that
+// lists it fetches the value when it starts. resolveSecrets returns such a
+// secret in deferred.
+func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfileValues) (resolved []string, deferred []secretref.Ref, err error) {
 	if len(a.dag.Secrets) == 0 {
-		return nil, nil
+		return nil, nil, nil
+	}
+	if a.secretValues != nil {
+		// The values are given: no secret waits for its step.
+		values, err := secretsFromValues(a.dag.Secrets, a.secretValues)
+		return values, nil, err
 	}
 
 	logger.Info(ctx, "Resolving secrets", tag.Count(len(a.dag.Secrets)))
 
-	envScope := a.buildEnvScopeForSecrets()
+	envScope := a.buildEnvScopeForSecrets(profileValues)
 	secretCtx := cmnvalue.WithEnvScope(ctx, envScope)
+	if conns := a.runConnections(); conns != nil {
+		secretCtx = providers.WithConnections(secretCtx, conns)
+	}
 
-	baseDirs := a.buildSecretBaseDirs(envScope)
+	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
 	secretRegistry := providers.NewRegistryWithReferenceResolver(a.secretReferenceResolver, baseDirs...)
 	defer func() {
 		if err := secretRegistry.Close(); err != nil {
@@ -2124,33 +2788,122 @@ func (a *Agent) resolveSecrets(ctx context.Context) ([]string, error) {
 		}
 	}()
 
-	resolvedSecrets, err := secretRegistry.ResolveAll(secretCtx, a.dag.Secrets)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve secrets: %w", err)
-	}
-
-	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)))
-	return resolvedSecrets, nil
-}
-
-// buildEnvScopeForSecrets creates an EnvScope with DAG env vars for secret resolution.
-func (a *Agent) buildEnvScopeForSecrets() *cmnvalue.EnvScope {
-	envScope := cmnvalue.NewEnvScope(nil, true)
-	dagEnvs := make(map[string]string)
-	for _, env := range a.dag.Env {
-		if key, value, found := strings.Cut(env, "="); found {
-			dagEnvs[key] = value
+	refs := a.dag.Secrets
+	if _, perStep := a.secretReferenceResolver.(runctx.StepSecretResolver); perStep {
+		refs = nil
+		for _, ref := range a.dag.Secrets {
+			if !a.dag.StepFetchesSecret(ref.Name) {
+				refs = append(refs, ref)
+				continue
+			}
+			deferred = append(deferred, ref)
+		}
+		if err := secretRegistry.CheckAccessibility(secretCtx, deferred); err != nil {
+			return nil, nil, fmt.Errorf("failed to check secrets: %w", err)
 		}
 	}
-	if len(dagEnvs) > 0 {
-		envScope = envScope.WithEntries(dagEnvs, cmnvalue.EnvSourceDAGEnv)
+
+	resolvedSecrets, err := secretRegistry.ResolveAll(secretCtx, refs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to resolve secrets: %w", err)
+	}
+
+	logger.Debug(ctx, "Secrets resolved successfully", tag.Count(len(resolvedSecrets)), slog.Int("deferred", len(deferred)))
+	return resolvedSecrets, deferred, nil
+}
+
+// secretsFromValues returns each secret as NAME=value from values, by name.
+func secretsFromValues(refs []secretref.Ref, values map[string]string) ([]string, error) {
+	envs := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		value, ok := values[ref.Name]
+		if !ok {
+			return nil, fmt.Errorf("failed to resolve secrets: no value for secret %q", ref.Name)
+		}
+		envs = append(envs, ref.Name+"="+value)
+	}
+	return envs, nil
+}
+
+// nodeReferenceResolver resolves a credential ref by the inventory node whose
+// connection uses it, as a run on a worker reads node credentials (RFC 012
+// §Reading the inventory from a run).
+type nodeReferenceResolver interface {
+	ResolveNodeReference(ctx context.Context, node string, ref secretref.Ref) (string, error)
+}
+
+// resolveCredentialRefs resolves the secret refs that SSH connections read
+// credentials from, the DAG's and those of the node a bound run reaches, once
+// each, and returns the values keyed by ref.
+func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding) (map[string]string, error) {
+	refs := append(slices.Clone(a.dag.CredentialRefs), binding.credentialRefs()...)
+	if len(refs) == 0 || !a.preparesForRealSteps() {
+		return nil, nil
+	}
+	if a.secretReferenceResolver == nil {
+		ref := refs[0]
+		return nil, fmt.Errorf("failed to resolve %s from secret ref %q: secret store is not configured", ref.Name, ref.Ref)
+	}
+
+	logger.Info(ctx, "Resolving SSH credential secrets", tag.Count(len(refs)))
+	nodeResolver, byNode := a.secretReferenceResolver.(nodeReferenceResolver)
+	values := make(map[string]string, len(refs))
+	for i, ref := range refs {
+		if _, ok := values[ref.Ref]; ok {
+			continue
+		}
+		var value string
+		var err error
+		// The refs after the DAG's are the bound node's.
+		if byNode && i >= len(a.dag.CredentialRefs) {
+			value, err = nodeResolver.ResolveNodeReference(ctx, binding.node.Name, ref)
+		} else {
+			value, err = a.secretReferenceResolver.ResolveReference(ctx, ref)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to resolve %s from secret ref %q: %w", ref.Name, ref.Ref, err)
+		}
+		values[ref.Ref] = value
+	}
+	return values, nil
+}
+
+// credentialMaskPrefix starts the label of each SSH credential value in the
+// masked set. Maskers parse NAME=value pairs, and a ref holds neither "=" nor
+// ":", so a label never splits a value and never collides with a variable.
+const credentialMaskPrefix = "ssh-credential:" //nolint:gosec // A mask label prefix, not a credential.
+
+// credentialMasks labels each resolved credential value by its ref, for
+// masking.
+func credentialMasks(values map[string]string) map[string]string {
+	masks := make(map[string]string, len(values))
+	for ref, value := range values {
+		masks[credentialMaskPrefix+ref] = value
+	}
+	return masks
+}
+
+// buildEnvScopeForSecrets creates the EnvScope secrets resolve against: DAG
+// env vars and runtime profile entries, in run environment precedence.
+func (a *Agent) buildEnvScopeForSecrets(profileValues resolvedProfileValues) *cmnvalue.EnvScope {
+	envScope := cmnvalue.NewEnvScope(nil, true)
+	if envs := runtimeConfigVars(a.dag.Env, profileValues, nil); len(envs) > 0 {
+		envScope = envScope.WithEntries(envs, cmnvalue.EnvSourceDAGEnv)
 	}
 	return envScope
 }
 
 // buildSecretBaseDirs returns base directories for file-based secret resolution.
-func (a *Agent) buildSecretBaseDirs(envScope *cmnvalue.EnvScope) []string {
-	baseDirs := []string{envScope.Expand(a.dag.WorkingDir)}
+func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvScope) []string {
+	workingDir := envScope.ExpandPath(a.dag.WorkingDir)
+	// Secrets resolve before the run context exists, so resolve value
+	// references such as ${params.*} the same way steps do.
+	if resolved, err := runtime.ResolveDAGWorkingDir(
+		runtime.WithDAGContext(ctx, runtime.Context{DAG: a.dag, EnvScope: envScope}), a.dag,
+	); err == nil && resolved != "" {
+		workingDir = resolved
+	}
+	baseDirs := []string{workingDir}
 	if a.dag.Location != "" {
 		baseDirs = append(baseDirs, filepath.Dir(a.dag.Location))
 	}
@@ -2209,9 +2962,44 @@ func evalHostConfigObject[T any](ctx context.Context, obj T, vars map[string]str
 
 // evalSSHConfig resolves the DAG-level SSH config with the steps[].with rules,
 // because it supplies the connection defaults for SSH steps.
-func evalSSHConfig(ctx context.Context, cfg ssh.Config, vars map[string]string) (ssh.Config, error) {
+func evalSSHConfig(ctx context.Context, cfg sshconn.Config, vars map[string]string) (sshconn.Config, error) {
 	resolver := runtime.ValueResolverWithScope(ctx, hostConfigScope(ctx, vars))
 	return resolveConfigObject(ctx, resolver, cfg, cmnvalue.ExecutorConfigField("ssh"))
+}
+
+// evalDAGSSHConfig resolves the DAG-level SSH config. The login is for Dagu
+// alone and resolves with every secret of the run. The remote shell reaches
+// the command line of every step, so it resolves as a shared value.
+func evalDAGSSHConfig(ctx context.Context, cfg sshconn.Config) (sshconn.Config, error) {
+	resolved, err := evalSSHConfig(ctx, cfg, runtime.GetEnv(ctx).UserEnvsMap())
+	if err != nil || !runtime.GetDAGContext(ctx).DAG.HasSecretStepScope() {
+		return resolved, err
+	}
+	shared := sharedValueContext(ctx)
+	shell, err := evalSSHConfig(shared, sshconn.Config{Shell: cfg.Shell, ShellArgs: cfg.ShellArgs}, runtime.GetEnv(shared).UserEnvsMap())
+	if err != nil {
+		return resolved, err
+	}
+	resolved.Shell, resolved.ShellArgs = shell.Shell, shell.ShellArgs
+	return resolved, nil
+}
+
+// sharedValueContext returns ctx for a DAG-level value that reaches every
+// step, such as the DAG container: in a DAG with step scope the value
+// resolves with no secret (Spec 103, "Step scope").
+func sharedValueContext(ctx context.Context) context.Context {
+	rCtx := runtime.GetDAGContext(ctx)
+	if !rCtx.DAG.HasSecretStepScope() {
+		return ctx
+	}
+	ctx = runtime.WithDAGContext(ctx, rCtx.SharedContext())
+	return runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{}))
+}
+
+// evalDAGContainer resolves the DAG container, in which steps run, as a
+// shared value.
+func (a *Agent) evalDAGContainer(ctx context.Context) (ir.Container, error) {
+	return docker.EvalContainerFields(sharedValueContext(ctx), *a.dag.Container)
 }
 
 func hostConfigScope(ctx context.Context, vars map[string]string) *cmnvalue.EnvScope {
@@ -2273,27 +3061,12 @@ func (a *Agent) evaluateWorkingDir(ctx context.Context) error {
 		return nil
 	}
 
-	if a.dag.WorkingDir == "" {
-		return nil
+	// The working directory is that of every step.
+	wd, err := runtime.ResolveDAGWorkingDir(sharedValueContext(ctx), a.dag)
+	if err != nil {
+		return fmt.Errorf("failed to evaluate working directory: %w", err)
 	}
-
-	// Use runtime context's EnvScope for consistent variable expansion
-	rCtx := runtime.GetDAGContext(ctx)
-	if rCtx.EnvScope != nil {
-		a.evaluatedWorkingDir = rCtx.EnvScope.Expand(a.dag.WorkingDir)
-	} else {
-		// Fallback to OS expansion if no scope available
-		a.evaluatedWorkingDir = os.ExpandEnv(a.dag.WorkingDir)
-	}
-
-	// Resolve ~ prefix after variable expansion
-	if strings.HasPrefix(a.evaluatedWorkingDir, "~") {
-		homeDir, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("failed to resolve home directory: %w", err)
-		}
-		a.evaluatedWorkingDir = filepath.Join(homeDir, a.evaluatedWorkingDir[1:])
-	}
+	a.evaluatedWorkingDir = wd
 
 	return nil
 }
@@ -2341,14 +3114,20 @@ func (a *Agent) dryRun(ctx context.Context) error {
 		runtime.WithBypassPreconditions(a.bypassPreconditions),
 		runtime.WithAttemptID(a.dagRunAttemptID),
 		runtime.WithWorkerID(a.workerID),
+		runtime.WithProject(a.dagRunMgr.Project()),
+		runtime.WithWikiDir(a.dagRunMgr.WikiDir()),
 		runtime.WithTriggerType(a.triggerType),
 		runtime.WithTriggerActor(a.triggerActor),
 		runtime.WithRunStartedAt(contextTimeString(a.plan.StartAt())),
 		runtime.WithParams(a.dag.Params),
 	}
 	if scheduleTime := a.contextScheduleTime(); scheduleTime != "" {
-		contextOpts = append(contextOpts, runtime.WithScheduleTime(scheduleTime))
+		contextOpts = append(contextOpts,
+			runtime.WithScheduleTime(scheduleTime),
+			runtime.WithScheduleWindow(a.contextScheduleWindow()),
+		)
 	}
+	contextOpts = append(contextOpts, runtime.WithDates(a.dates))
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
 	}
@@ -2357,6 +3136,18 @@ func (a *Agent) dryRun(ctx context.Context) error {
 	}
 	if a.materializationStore != nil {
 		contextOpts = append(contextOpts, runtime.WithMaterializationStore(a.materializationStore))
+	}
+	if a.nodeSelector != nil {
+		contextOpts = append(contextOpts, runtime.WithNodeSelector(a.nodeSelector))
+	}
+	if a.hostKeys != nil {
+		contextOpts = append(contextOpts, runtime.WithHostKeys(a.hostKeys))
+	}
+	if a.binding != nil {
+		contextOpts = append(contextOpts, runtime.WithBoundNode(a.binding.valueNode()))
+	}
+	if len(a.targetNodes) > 0 {
+		contextOpts = append(contextOpts, runtime.WithTargetNodes(a.targetNodes, a.nodeList))
 	}
 	if a.noReuse {
 		contextOpts = append(contextOpts, runtime.WithNoReuse(true))
@@ -2382,6 +3173,18 @@ func (a *Agent) dryRun(ctx context.Context) error {
 // allowOverride specifies whether a node can override the stop request with
 // its configured signal on platforms that support signal delivery. If processes
 // do not terminate after MaxCleanUp time, it requests forceful termination.
+// deadlineStopKey marks the context of a stop that the run's deadline
+// requested.
+type deadlineStopKey struct{}
+
+// runnerAborted reports whether the runner already ended the run aborted.
+func (a *Agent) runnerAborted(ctx context.Context) bool {
+	a.lock.Lock()
+	runner, plan := a.runner, a.plan
+	a.lock.Unlock()
+	return runner != nil && runner.Status(ctx, plan) == ir.Aborted
+}
+
 func (a *Agent) stopChildren(ctx context.Context, sig os.Signal, allowOverride bool) {
 	if done := a.requestStop(ctx, sig, allowOverride); done != nil {
 		<-done
@@ -2401,6 +3204,8 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 	if intent.IsTermination() {
 		if a.stopRequest == nil {
 			a.stopRequest = &stopRequest{intent: intent, allowOverride: allowOverride, deadline: time.Now().Add(a.dag.MaxCleanUpTime)}
+			// The first stop decides whether the run's deadline stopped it.
+			a.stoppedByDeadline.Store(ctx.Value(deadlineStopKey{}) != nil)
 		} else if intent.IsForce() {
 			a.stopRequest.intent = intent
 			a.stopRequest.allowOverride = false
@@ -2439,7 +3244,7 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 		go func() {
 			defer close(a.cleanupDone)
 			defer cancel()
-			resendTicker := time.NewTicker(5 * time.Second)
+			resendTicker := time.NewTicker(cmp.Or(a.stopResend, stopResendInterval))
 			defer resendTicker.Stop()
 			stepsDone := make(chan bool, 1)
 			go runner.Stop(ctx, plan, intent, stepsDone, allowOverride)
@@ -2457,6 +3262,7 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 					runner.Stop(ctx, plan, forceIntent, nil, false)
 					return
 				case <-resendTicker.C:
+					logger.Debug(ctx, "Sending the stop to the steps again")
 					runner.Stop(ctx, plan, intent, nil, false)
 				}
 			}
@@ -2592,7 +3398,7 @@ func (a *Agent) setupSocketServer(ctx context.Context) error {
 }
 
 func (a *Agent) socketAddr() string {
-	return proc.DAGSocketAddr(ir.NewDAGRunRef(a.dag.Name, a.dagRunID))
+	return a.dagRunMgr.SocketAddr(ir.NewDAGRunRef(a.dag.Name, a.dagRunID))
 }
 
 // checkIsAlreadyRunning returns error if the DAG is already running.

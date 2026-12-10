@@ -19,21 +19,16 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'; // Import Shadcn Tooltip
 import dayjs from '@/lib/dayjs';
+import { cn } from '@/lib/utils';
 import ActionButton from '@/components/ui/action-button';
 import StatusChip from '@/components/ui/status-chip';
-import {
-  AlertTriangle,
-  Ban,
-  CircleStop,
-  Play,
-  RefreshCw,
-  X,
-} from 'lucide-react';
+import { CircleStop, Play, RotateCcw, X } from 'lucide-react';
 import React from 'react';
 import { components, Status } from '../../../../api/v1/schema';
 import { useCanManageProfiles } from '../../../../contexts/AuthContext';
 import { useConfig } from '../../../../contexts/ConfigContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
+import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
@@ -41,12 +36,29 @@ import ConfirmModal from '@/components/ui/confirm-dialog';
 import LabeledItem from '@/components/ui/labeled-item';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
 import { getDAGRunTerminateActionDetails } from '../../../dag-runs/components/common/terminateAction';
-import { RejectDAGRunDialog } from '../../../dag-runs/components/common/RejectDAGRunDialog';
+import {
+  getRestartAfterStopSec,
+  hasActiveServiceRun,
+  isServiceDAG,
+  restartsByItself,
+  type ServiceRestartFields,
+} from '@/lib/dagSchedule';
 import { DAGContext } from '../../contexts/DAGContext';
-import { pushRunProgress, StartDAGModal } from '../dag-execution';
+import { useProfiles } from '../../hooks/useProfiles';
+import { pushRunProgress } from '../dag-execution/RunProgressStack';
+import { startRequestBody } from '../dag-execution/startRequest';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
+import { UnsavedRunDialog } from './UnsavedRunDialog';
+
+// The run form holds the schema form libraries: it loads when first opened.
+const StartDAGModal = React.lazy(
+  () => import('../dag-execution/StartDAGModal')
+);
+
+// The Start dialog keeps the last answers through its exit.
+const START_MODAL_QUERY_OPTIONS = { keepPreviousData: true } as const;
 
 /**
  * Props for the DAGActions component
@@ -66,6 +78,33 @@ type Props = {
   refresh?: () => void;
   /** Display mode: 'compact' for icon-only, 'full' for text+icon buttons */
   displayMode?: 'compact' | 'full';
+  /**
+   * Shows only these buttons, with their dialogs. A parent that splits the
+   * actions in two places renders two copies, so the one that has the Start
+   * button is the only one that opens the start dialog on request.
+   */
+  only?: ReadonlyArray<'start' | 'stop' | 'retry'>;
+  /**
+   * Marks the Start, Stop and Retry buttons with a data-ww-action attribute,
+   * so that the command palette of the workspace can find them.
+   */
+  markActions?: boolean;
+  /**
+   * The Start button is a bar button in the primary style: its text shows on
+   * a wide bar, as the text of Retry does, and its icon alone below, with
+   * 'Start' as its accessible name and its tooltip.
+   */
+  barStart?: boolean;
+  /**
+   * The Start button keeps its Play icon in the layout but does not show it.
+   * A host that draws a feedback icon over the button sets it.
+   */
+  startIconHidden?: boolean;
+  /**
+   * The service DAG, when the host knows it. While the scheduler starts its
+   * runs, it takes the places of Start and Retry.
+   */
+  service?: ServiceRestartFields;
 };
 
 /**
@@ -77,28 +116,52 @@ function DAGActions({
   dag,
   refresh,
   displayMode = 'compact',
+  only,
+  markActions = false,
+  barStart = false,
+  startIconHidden = false,
+  service,
 }: Props) {
+  const shows = (action: 'start' | 'stop' | 'retry') =>
+    !only || only.includes(action);
+  const hasStartButton = shows('start');
+  // A service workflow has one run at a time, and the scheduler starts its
+  // next run by itself. Start and Retry do not apply then.
+  const isService = dag ? isServiceDAG(dag) : false;
+  const serviceActive = hasActiveServiceRun(dag, status);
+  const serviceRestarts = isService && restartsByItself(service);
+  const startBlocked = serviceActive || serviceRestarts;
+  const mark = (action: 'start' | 'stop' | 'retry') =>
+    markActions ? action : undefined;
   const { ts } = useI18n();
   const dagContext = React.useContext(DAGContext);
   const config = useConfig();
-  const { hasUnsavedChanges } = useUnsavedChanges();
+  const { hasUnsavedChanges, canSave, save } = useUnsavedChanges();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
   const canManageProfiles = useCanManageProfiles();
   const [isEnqueueModal, setIsEnqueueModal] = React.useState(false);
-  const [startModalDag, setStartModalDag] =
-    React.useState<components['schemas']['DAGDetails']>();
-  const [startModalLoading, setStartModalLoading] = React.useState(false);
-  const [startModalLoadError, setStartModalLoadError] = React.useState<
-    string | null
-  >(null);
+  // Once opened, the modal stays mounted, so that it can close with its exit.
+  const [startModalOpened, setStartModalOpened] = React.useState(false);
+  if (isEnqueueModal && !startModalOpened) setStartModalOpened(true);
+  // The DAG as the Start dialog read it, or why it could not. Each open reads
+  // it again, so that a save just before the open shows in the dialog; the
+  // dialog keeps the last read through its exit.
+  const [startModalRead, setStartModalRead] = React.useState<{
+    dag?: components['schemas']['DAGDetails'];
+    error: string | null;
+  } | null>(null);
+  const [startModalWasOpen, setStartModalWasOpen] = React.useState(false);
+  if (isEnqueueModal !== startModalWasOpen) {
+    setStartModalWasOpen(isEnqueueModal);
+    if (isEnqueueModal) setStartModalRead(null);
+  }
   const [isStopModal, setIsStopModal] = React.useState(false);
   const [isRetryModal, setIsRetryModal] = React.useState(false);
   const [isUnsavedChangesModal, setIsUnsavedChangesModal] =
     React.useState(false);
   const [retryDagRunId, setRetryDagRunId] = React.useState<string>('');
   const [stopAllRunning, setStopAllRunning] = React.useState(false);
-  const [isRejectModal, setIsRejectModal] = React.useState(false);
   // Retry-as-new modal state
   const [retryAsNew, setRetryAsNew] = React.useState(false);
   const [newRunId, setNewRunId] = React.useState('');
@@ -110,20 +173,10 @@ function DAGActions({
 
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const profilesQuery = React.useMemo(
-    () =>
-      whenEnabled(canManageProfiles, {
-        params: {
-          query: { remoteNode },
-        },
-      }),
-    [canManageProfiles, remoteNode]
+  const project = useRequestProject();
+  const { profiles: runtimeProfiles, isLoading: profilesLoading } = useProfiles(
+    { enabled: canManageProfiles }
   );
-  const { data: profilesData, isLoading: profilesLoading } = useQuery(
-    '/profiles',
-    profilesQuery
-  );
-  const runtimeProfiles = profilesData?.profiles || [];
   const dagSettingsQuery = React.useMemo(
     () =>
       whenEnabled(isEnqueueModal && !!fileName, {
@@ -136,8 +189,33 @@ function DAGActions({
   );
   const { data: dagSettingsData, isLoading: dagSettingsLoading } = useQuery(
     '/dags/{fileName}/settings',
-    dagSettingsQuery
+    dagSettingsQuery,
+    START_MODAL_QUERY_OPTIONS
   );
+  // A workflow that declares dates shows the dates of its default slot in the
+  // dialog. This reads them into the cache the dialog's preview reads from.
+  const startModalHasDates = (startModalRead?.dag?.dateNames?.length ?? 0) > 0;
+  const slotPreviewQuery = React.useMemo(
+    () =>
+      whenEnabled(isEnqueueModal && startModalHasDates, {
+        params: {
+          path: { fileName },
+          query: { remoteNode },
+        },
+      }),
+    [fileName, isEnqueueModal, remoteNode, startModalHasDates]
+  );
+  const { isLoading: slotPreviewLoading } = useQuery(
+    '/dags/{fileName}/slot-preview',
+    slotPreviewQuery
+  );
+  // The Start dialog opens once what it lays out is in. A centered dialog
+  // that changes height moves its top edge.
+  const startModalReady =
+    startModalRead !== null &&
+    !dagSettingsLoading &&
+    !profilesLoading &&
+    !slotPreviewLoading;
 
   React.useEffect(() => {
     if (!isRetryModal || !status?.name || !retryDagRunId) {
@@ -186,10 +264,10 @@ function DAGActions({
 
   // Auto-open start modal when requested (e.g., from cockpit preview)
   React.useEffect(() => {
-    if (dagContext.autoOpenStartModal) {
+    if (dagContext.autoOpenStartModal && hasStartButton && !startBlocked) {
       setIsEnqueueModal(true);
     }
-  }, [dagContext.autoOpenStartModal]);
+  }, [dagContext.autoOpenStartModal, hasStartButton, startBlocked]);
 
   React.useEffect(() => {
     if (!isEnqueueModal) {
@@ -197,10 +275,8 @@ function DAGActions({
     }
 
     let cancelled = false;
-    setStartModalLoading(true);
-    setStartModalLoadError(null);
-
     void (async () => {
+      let read: NonNullable<typeof startModalRead>;
       try {
         const { data, error } = await client.GET('/dags/{fileName}', {
           params: {
@@ -210,30 +286,23 @@ function DAGActions({
             },
           },
         });
-        if (cancelled) {
-          return;
-        }
-        if (error || !data?.dag) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
-            error?.message || 'Failed to load DAG details for execution.'
-          );
-          return;
-        }
-        setStartModalDag(data.dag);
+        read =
+          error || !data?.dag
+            ? {
+                error:
+                  error?.message || 'Failed to load DAG details for execution.',
+              }
+            : { dag: data.dag, error: null };
       } catch (error) {
-        if (!cancelled) {
-          setStartModalDag(undefined);
-          setStartModalLoadError(
+        read = {
+          error:
             error instanceof Error
               ? error.message
-              : 'Failed to load DAG details for execution.'
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setStartModalLoading(false);
-        }
+              : 'Failed to load DAG details for execution.',
+        };
+      }
+      if (!cancelled) {
+        setStartModalRead(read);
       }
     })();
 
@@ -251,14 +320,15 @@ function DAGActions({
     }
   };
 
-  const { isWaiting, waitingApprovalNodes } = getManualActionState(status);
-  const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
-  const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  const { isWaiting } = getManualActionState(status);
   const terminateDetails = getDAGRunTerminateActionDetails(status, {
     copy: {
       stopTooltipText: 'Stop the latest run',
       cancelTooltipText: 'Cancel auto-retry for the latest run',
       stopConfirmText: ts('Running steps are canceled.'),
+      waitingStopConfirmText: ts(
+        'Waiting steps are canceled and the remaining steps do not run.'
+      ),
       cancelConfirmText: ts(
         'The failed run will not be retried automatically.'
       ),
@@ -273,18 +343,17 @@ function DAGActions({
   );
 
   function showRunProgress(dagRunId: string): void {
-    const dagName = startModalDag?.name || dag?.name || fileName;
+    const dagName = startModalRead?.dag?.name || dag?.name || fileName;
     if (!dagName || !dagRunId) {
       return;
     }
-    pushRunProgress({ dagName, dagRunId, remoteNode });
+    pushRunProgress({ dagName, fileName, dagRunId, remoteNode, project });
   }
 
   // Determine which buttons should be enabled based on current status
   const buttonState = {
     enqueue: true,
     terminate: terminateAction !== 'none',
-    reject: isWaiting && hasWaitingApprovals,
     retry:
       Boolean(status?.dagRunId) &&
       status?.status !== Status.Running &&
@@ -292,178 +361,189 @@ function DAGActions({
       !isWaiting,
   };
 
+  const restartAfterSec = getRestartAfterStopSec(dag, service);
+
   if (!dag || !config.permissions.runDags) {
     return <></>;
   }
 
+  const openStart = () => {
+    if (hasUnsavedChanges) {
+      setIsUnsavedChangesModal(true);
+    } else {
+      setIsEnqueueModal(true);
+    }
+  };
+
+  const openRetry = async () => {
+    // Get the current URL parameters
+    const urlParams = new URLSearchParams(window.location.search);
+    const idxParam = urlParams.get('idx');
+
+    // Default to current status dagRunId
+    let dagRunIdToUse = status?.dagRunId || '';
+
+    // If we're in the history page or modal history tab with a specific run selected
+    const isInHistoryPage = window.location.pathname.includes('/history');
+    const isInModalHistoryTab =
+      document.querySelector('.dag-modal-content [data-tab="history"]') !==
+      null;
+
+    if ((isInHistoryPage || isInModalHistoryTab) && idxParam !== null) {
+      try {
+        // Get all dag-runs for this DAG to find the correct dagRunId
+        const { data } = await client.GET('/dags/{fileName}/dag-runs', {
+          params: {
+            path: {
+              fileName: fileName,
+            },
+            query: {
+              remoteNode,
+            },
+          },
+        });
+
+        if (data?.dagRuns && data.dagRuns.length > 0) {
+          // Convert idx to integer
+          const selectedIdx = parseInt(idxParam);
+
+          // Get the dag-run at the selected index (reversed order)
+          const selectedDagRun = [...data.dagRuns].reverse()[selectedIdx];
+
+          if (selectedDagRun && selectedDagRun.dagRunId) {
+            dagRunIdToUse = selectedDagRun.dagRunId;
+          }
+        }
+      } catch (err) {
+        console.error('Error fetching dag-runs for retry:', err);
+      }
+    }
+
+    // Set the dagRunId to use for retry
+    setRetryDagRunId(dagRunIdToUse);
+
+    // Show the modal
+    setIsRetryModal(true);
+  };
+
+  const startButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <ActionButton
+          label={barStart ? 'wide' : displayMode !== 'compact'}
+          variant={
+            displayMode !== 'compact' || barStart ? 'primary' : undefined
+          }
+          icon={
+            <Play className={cn('h-4 w-4', startIconHidden && 'invisible')} />
+          }
+          aria-label={barStart ? ts('Start') : undefined}
+          disabled={!buttonState['enqueue']}
+          data-ww-action={mark('start')}
+          onClick={openStart}
+          className="cursor-pointer"
+        >
+          {/* Hidden with the icon, under the feedback of the host. */}
+          <span className={cn(startIconHidden && 'invisible')}>
+            <I18nText text={'Start'} />
+          </span>
+        </ActionButton>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p>
+          <I18nText text={'Start a new run'} />
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  );
+
+  const stopButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <ActionButton
+          label={displayMode !== 'compact'}
+          icon={
+            terminateAction === 'cancel' ? (
+              <X className="h-4 w-4" />
+            ) : (
+              <CircleStop className="h-4 w-4" />
+            )
+          }
+          disabled={!buttonState['terminate']}
+          data-ww-action={mark('stop')}
+          onClick={() => {
+            setStopAllRunning(false);
+            setIsStopModal(true);
+          }}
+          className="cursor-pointer"
+        >
+          {terminateDetails.buttonText}
+        </ActionButton>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p>
+          {terminateAction === 'stop' && restartAfterSec !== null
+            ? ts(
+                'Stop this run. It restarts after {seconds} s. Suspend the restarts to stop it for good.',
+                { seconds: restartAfterSec }
+              )
+            : terminateDetails.tooltipText}
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  );
+
+  const retryButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <ActionButton
+          label={displayMode !== 'compact'}
+          icon={<RotateCcw className="h-4 w-4" />}
+          disabled={!buttonState['retry']}
+          data-ww-action={mark('retry')}
+          onClick={() => void openRetry()}
+          className="cursor-pointer"
+        >
+          <I18nText text={'Retry'} />
+        </ActionButton>
+      </TooltipTrigger>
+      <TooltipContent>
+        <p>
+          <I18nText text={'Retry this run'} />
+        </p>
+      </TooltipContent>
+    </Tooltip>
+  );
+
   return (
     <TooltipProvider delayDuration={300}>
       <div
-        className={`flex items-center ${displayMode === 'compact' ? 'space-x-1' : 'space-x-2'}`}
+        className={cn(
+          'flex items-center',
+          barStart && (displayMode === 'compact' ? 'space-x-1' : 'space-x-2')
+        )}
       >
-        {/* Start Button */}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <ActionButton
-              label={displayMode !== 'compact'}
-              variant={displayMode !== 'compact' ? 'primary' : undefined}
-              icon={<Play className="h-4 w-4" />}
-              disabled={!buttonState['enqueue']}
-              onClick={() => {
-                if (hasUnsavedChanges) {
-                  setIsUnsavedChangesModal(true);
-                } else {
-                  setIsEnqueueModal(true);
-                }
-              }}
-              className="cursor-pointer"
-            >
-              <I18nText text={'Start'} />
-            </ActionButton>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>
-              <I18nText text={'Start a new run'} />
-            </p>
-          </TooltipContent>
-        </Tooltip>
-
-        {/* Stop / Reject Button */}
-        {buttonState.reject ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <ActionButton
-                label={displayMode !== 'compact'}
-                icon={<Ban className="h-4 w-4" />}
-                onClick={() => setIsRejectModal(true)}
-                className="cursor-pointer"
-              >
-                <I18nText text={'Reject'} />
-              </ActionButton>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>
-                <I18nText text={'Reject this run'} />
-              </p>
-            </TooltipContent>
-          </Tooltip>
+        {barStart ? (
+          // A bar has no Auto mark: it has no Start while the scheduler starts
+          // the runs.
+          hasStartButton && !startBlocked && startButton
         ) : (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <ActionButton
-                label={displayMode !== 'compact'}
-                icon={
-                  terminateAction === 'cancel' ? (
-                    <X className="h-4 w-4" />
-                  ) : (
-                    <CircleStop className="h-4 w-4" />
-                  )
-                }
-                disabled={!buttonState['terminate']}
-                onClick={() => {
-                  setStopAllRunning(false);
-                  setIsStopModal(true);
-                }}
-                className="cursor-pointer"
-              >
-                {terminateDetails.buttonText}
-              </ActionButton>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>{terminateDetails.tooltipText}</p>
-            </TooltipContent>
-          </Tooltip>
-        )}
-
-        {/* Retry Button */}
-        {!isSubDAGRun && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <ActionButton
-                label={displayMode !== 'compact'}
-                icon={<RefreshCw className="h-4 w-4" />}
-                disabled={!buttonState['retry']}
-                onClick={async () => {
-                  // Get the current URL parameters
-                  const urlParams = new URLSearchParams(window.location.search);
-                  const idxParam = urlParams.get('idx');
-
-                  // Default to current status dagRunId
-                  let dagRunIdToUse = status?.dagRunId || '';
-
-                  // If we're in the history page or modal history tab with a specific run selected
-                  const isInHistoryPage =
-                    window.location.pathname.includes('/history');
-                  const isInModalHistoryTab =
-                    document.querySelector(
-                      '.dag-modal-content [data-tab="history"]'
-                    ) !== null;
-
-                  if (
-                    (isInHistoryPage || isInModalHistoryTab) &&
-                    idxParam !== null
-                  ) {
-                    try {
-                      // Get all dag-runs for this DAG to find the correct dagRunId
-                      const { data } = await client.GET(
-                        '/dags/{fileName}/dag-runs',
-                        {
-                          params: {
-                            path: {
-                              fileName: fileName,
-                            },
-                            query: {
-                              remoteNode,
-                            },
-                          },
-                        }
-                      );
-
-                      if (data?.dagRuns && data.dagRuns.length > 0) {
-                        // Convert idx to integer
-                        const selectedIdx = parseInt(idxParam);
-
-                        // Get the dag-run at the selected index (reversed order)
-                        const selectedDagRun = [...data.dagRuns].reverse()[
-                          selectedIdx
-                        ];
-
-                        if (selectedDagRun && selectedDagRun.dagRunId) {
-                          dagRunIdToUse = selectedDagRun.dagRunId;
-                        }
-                      }
-                    } catch (err) {
-                      console.error('Error fetching dag-runs for retry:', err);
-                    }
-                  }
-
-                  // Set the dagRunId to use for retry
-                  setRetryDagRunId(dagRunIdToUse);
-
-                  // Show the modal
-                  setIsRetryModal(true);
-                }}
-                className="cursor-pointer"
-              >
-                <I18nText text={'Retry'} />
-              </ActionButton>
-            </TooltipTrigger>
-            <TooltipContent>
-              <p>
-                <I18nText text={'Retry this run'} />
-              </p>
-            </TooltipContent>
-          </Tooltip>
-        )}
-        {status && waitingApprovalStepName && (
-          <RejectDAGRunDialog
-            open={isRejectModal}
-            onOpenChange={setIsRejectModal}
-            dagName={status.name}
-            dagRunId={status.dagRunId}
-            stepName={waitingApprovalStepName}
-            onSettled={reloadData}
-          />
+          // A list row or a card keeps Start, Retry and Stop in fixed slots.
+          // While the scheduler starts the runs, it takes the slots of Start
+          // and Retry.
+          <>
+            {startBlocked ? (
+              (shows('start') || shows('retry')) && <SchedulerSlot />
+            ) : (
+              <>
+                {shows('start') && <ActionSlot>{startButton}</ActionSlot>}
+                {shows('retry') && !isSubDAGRun && (
+                  <ActionSlot>{retryButton}</ActionSlot>
+                )}
+              </>
+            )}
+            {shows('stop') && <ActionSlot>{stopButton}</ActionSlot>}
+          </>
         )}
 
         <I18nProps>
@@ -485,7 +565,7 @@ function DAGActions({
               setIsStopModal(false);
 
               // If stopAllRunning is checked, use the stop-all endpoint
-              if (terminateAction === 'stop' && stopAllRunning) {
+              if (terminateDetails.offersStopAll && stopAllRunning) {
                 const { error } = await client.POST(
                   '/dags/{fileName}/stop-all',
                   {
@@ -533,7 +613,7 @@ function DAGActions({
                     );
                     return;
                   }
-                  showToast('Stop signal sent');
+                  showToast(terminateDetails.successText);
                   reloadData();
                 } else {
                   console.error('Cannot stop DAG: missing DAG name or run ID');
@@ -547,7 +627,7 @@ function DAGActions({
           >
             <div>
               <p className="mb-2">
-                {terminateAction === 'stop' && stopAllRunning ? (
+                {terminateDetails.offersStopAll && stopAllRunning ? (
                   <I18nText
                     text={
                       'Running steps in every instance of this workflow are canceled.'
@@ -589,7 +669,7 @@ function DAGActions({
                   </LabeledItem>
                 </I18nProps>
               )}
-              {terminateAction === 'stop' && (
+              {terminateDetails.offersStopAll && (
                 <div className="mt-4 flex items-center space-x-2 p-2 bg-warning-muted rounded border border-warning/30">
                   <Checkbox
                     id="stop-all"
@@ -833,128 +913,115 @@ function DAGActions({
             </div>
           </ConfirmModal>
         </I18nProps>
-        <StartDAGModal
-          dag={startModalDag}
-          visible={isEnqueueModal}
-          loading={startModalLoading}
-          loadError={startModalLoadError}
-          action={dagContext.forceEnqueue ? 'enqueue' : undefined}
-          profiles={runtimeProfiles}
-          profilesLoading={profilesLoading}
-          defaultProfile={dagSettingsData?.profile}
-          defaultProfileLoading={dagSettingsLoading}
-          onSubmit={async (params, dagRunId, immediate, profile, noReuse) => {
-            if (dagContext.onEnqueue) {
-              const result = await dagContext.onEnqueue(
-                params,
-                dagRunId,
-                immediate,
-                profile,
-                noReuse
-              );
-              const startedRunId =
-                typeof result === 'string' && result ? result : dagRunId;
-              if (startedRunId) {
-                showRunProgress(startedRunId);
-              }
-              showToast(immediate ? 'DAG run started' : 'DAG run enqueued');
-              reloadData();
-              return;
-            }
+        {(isEnqueueModal || startModalOpened) && (
+          <React.Suspense fallback={null}>
+            <StartDAGModal
+              dag={startModalRead?.dag}
+              fileName={fileName}
+              visible={isEnqueueModal && startModalReady}
+              loadError={startModalRead?.error ?? null}
+              action={dagContext.forceEnqueue ? 'enqueue' : undefined}
+              profiles={runtimeProfiles}
+              defaultProfile={dagSettingsData?.profile}
+              onSubmit={async (request) => {
+                const { immediate } = request;
+                if (dagContext.onEnqueue) {
+                  const result = await dagContext.onEnqueue(request);
+                  const startedRunId =
+                    typeof result === 'string' && result
+                      ? result
+                      : request.dagRunId;
+                  if (startedRunId) {
+                    showRunProgress(startedRunId);
+                  }
+                  showToast(immediate ? 'DAG run started' : 'DAG run enqueued');
+                  reloadData();
+                  return;
+                }
 
-            const body: {
-              params: string;
-              dagRunId?: string;
-              profile?: string;
-              noReuse?: boolean;
-            } = { params };
-            if (dagRunId) {
-              body.dagRunId = dagRunId;
-            }
-            if (profile !== undefined) {
-              body.profile = profile;
-            }
-            if (noReuse !== undefined) {
-              body.noReuse = noReuse;
-            }
+                const body = startRequestBody(request);
 
-            // Use /start endpoint if immediate is true, otherwise use /enqueue
-            const { data, error } = await (immediate
-              ? client.POST('/dags/{fileName}/start', {
-                  params: {
-                    path: {
-                      fileName: fileName,
-                    },
-                    query: {
-                      remoteNode,
-                    },
-                  },
-                  body,
-                })
-              : client.POST('/dags/{fileName}/enqueue', {
-                  params: {
-                    path: {
-                      fileName: fileName,
-                    },
-                    query: {
-                      remoteNode,
-                    },
-                  },
-                  body,
-                }));
-            if (error) {
-              throw new Error(
-                error.message || 'Failed to start DAG execution.'
-              );
-            }
+                // Use /start endpoint if immediate is true, otherwise use /enqueue
+                const { data, error } = await (immediate
+                  ? client.POST('/dags/{fileName}/start', {
+                      params: {
+                        path: {
+                          fileName: fileName,
+                        },
+                        query: {
+                          remoteNode,
+                        },
+                      },
+                      body,
+                    })
+                  : client.POST('/dags/{fileName}/enqueue', {
+                      params: {
+                        path: {
+                          fileName: fileName,
+                        },
+                        query: {
+                          remoteNode,
+                        },
+                      },
+                      body,
+                    }));
+                if (error) {
+                  throw new Error(
+                    error.message || 'Failed to start DAG execution.'
+                  );
+                }
 
-            if (data?.dagRunId) {
-              showRunProgress(data.dagRunId);
-            }
-            showToast(immediate ? 'DAG run started' : 'DAG run enqueued');
-            // Just refresh the current page data
-            reloadData();
+                if (data?.dagRunId) {
+                  showRunProgress(data.dagRunId);
+                }
+                showToast(immediate ? 'DAG run started' : 'DAG run enqueued');
+                for (const warning of data?.warnings ?? []) {
+                  showToast(warning, { variant: 'info' });
+                }
+                // Just refresh the current page data
+                reloadData();
+              }}
+              dismissModal={() => setIsEnqueueModal(false)}
+            />
+          </React.Suspense>
+        )}
+        <UnsavedRunDialog
+          visible={isUnsavedChangesModal}
+          canSave={canSave}
+          onDismiss={() => setIsUnsavedChangesModal(false)}
+          onRunSaved={() => {
+            setIsUnsavedChangesModal(false);
+            setIsEnqueueModal(true);
           }}
-          dismissModal={() => {
-            setIsEnqueueModal(false);
-            setStartModalDag(undefined);
-            setStartModalLoadError(null);
+          onSaveAndRun={() => {
+            // The dialog closes first: a failed save shows its errors.
+            setIsUnsavedChangesModal(false);
+            void save().then((saved) => {
+              if (saved) setIsEnqueueModal(true);
+            });
           }}
         />
-        <I18nProps>
-          <ConfirmModal
-            title="Unsaved Changes"
-            buttonText="Run anyway"
-            visible={isUnsavedChangesModal}
-            dismissModal={() => {
-              setIsUnsavedChangesModal(false);
-            }}
-            onSubmit={() => {
-              setIsUnsavedChangesModal(false);
-              setIsEnqueueModal(true);
-            }}
-          >
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-warning flex-shrink-0 mt-0.5" />
-              <div className="space-y-2">
-                <p className="font-medium">
-                  <I18nText
-                    text={'You have unsaved changes in the DAG definition.'}
-                  />
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  <I18nText
-                    text={
-                      'The DAG will run with the last saved version, not your current edits. Save your changes first if you want them to take effect.'
-                    }
-                  />
-                </p>
-              </div>
-            </div>
-          </ConfirmModal>
-        </I18nProps>
       </div>
     </TooltipProvider>
+  );
+}
+
+/** The fixed slot of one action in a list row or card. */
+function ActionSlot({ children }: { children: React.ReactNode }) {
+  return <span className="flex w-10 shrink-0 justify-center">{children}</span>;
+}
+
+/**
+ * Takes the slots of Start and Retry while the scheduler starts the runs of a
+ * service DAG.
+ */
+function SchedulerSlot() {
+  return (
+    <span className="flex w-20 shrink-0 justify-center">
+      <span className="flex h-6 w-16 items-center justify-center rounded-full bg-muted text-xs text-muted-foreground">
+        <I18nText text={'Auto'} />
+      </span>
+    </span>
   );
 }
 

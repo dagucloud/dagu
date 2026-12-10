@@ -204,7 +204,7 @@ Current builtin actions:
 | `human.task` | Operator input before downstream steps continue | `prompt`, optional flat scalar `form`, optional `artifacts`, optional `push_back` |
 | `router.route` | Conditional routing | `value`, `routes` |
 | `chat.completion` | LLM chat completion | `prompt` or `messages`, model config |
-| `harness.run` | CLI coding-agent harnesses | `prompt`, provider config, optional `stdin` |
+| `harness.run` | CLI coding-agent harnesses | `prompt` or `prompt_files`, provider config, optional `stdin` and `skills` |
 | `browser.extract`, `browser.run` | Browser automation in a local Chrome | `url`, `instruction` and `schema`; or `do` operations; `llm` from the DAG or `with.llm` |
 | `computer.extract`, `computer.run` | Desktop automation on macOS and Windows workers | `instruction` and `schema`; or `do` operations; `llm` from the DAG or `with.llm` |
 | `template.render` | Text/template rendering | Exactly one of `template` or `template_ref`, optional data/config |
@@ -212,6 +212,8 @@ Current builtin actions:
 | `mail.send` | Email sending | mail executor config |
 | `mail.search` | Email search over IMAP or the Gmail API | `mailbox` and search filters |
 | `mail.organize` | Email marking and moving | `mailbox`, `emails`, `mark` or `move` |
+| `mcp.call` | Remote MCP tool call over Streamable HTTP | `url`, `tool`, optional `arguments`, `headers`, `include_raw`, `save_binary` |
+| `a2a.send`, `a2a.get_task` | Remote A2A agent task over JSON-RPC and HTTPS | `agent_url`, `message` or `task_id`, optional `headers`, `tenant` |
 | `xlsx.read` | Workbook reading | `path`, optional `password`, `sheet`, `range`, `header`, `columns`, `types`, `where` |
 | `xlsx.info`, `xlsx.list_sheets` | Workbook metadata | `path`, optional `password` |
 | `xlsx.write`, `xlsx.append` | Workbook writing | `path`, `rows` or `input` |

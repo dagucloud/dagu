@@ -10,7 +10,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/spf13/cobra"
 )
 
@@ -18,7 +17,7 @@ func Stop() *cobra.Command {
 	return NewCommand(
 		&cobra.Command{
 			Use:   "stop [flags] <DAG name>",
-			Short: "Stop active DAG-runs or cancel pending auto-retry by run ID",
+			Short: "Stop active or waiting DAG-runs, or cancel pending auto-retry by run ID",
 			Long: `Gracefully terminate an active DAG-run instance.
 
 This command sends termination signals to all running tasks of the specified DAG-run,
@@ -28,6 +27,9 @@ for tasks to complete their shutdown procedures before exiting.
 When --run-id is provided, the command can also cancel a failed root DAG-run that is
 still pending DAG-level auto-retry. In that case the latest failed attempt is marked
 as aborted so the scheduler will not enqueue another retry.
+
+When --run-id names a root DAG-run that is waiting for approval or a human task,
+the run ends as aborted without running its remaining steps.
 
 Flags:
   --run-id string   (optional) Unique identifier of the DAG-run to stop.
@@ -75,11 +77,12 @@ func runStop(ctx *Context, args []string) error {
 		}
 		dag = d
 	} else {
-		d, err := spec.Load(ctx, args[0],
-			spec.WithBaseConfig(ctx.Config.Paths.BaseConfig),
-			spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(ctx.Config.Paths.DAGsDir)),
-			spec.WithDAGsDir(ctx.Config.Paths.DAGsDir),
-		)
+		if err := ctx.refuseBlocked(args[0]); err != nil {
+			return err
+		}
+		// The definition only names the DAG. A queue that reads values stays
+		// as written, so the stop looks for the DAG's runs in every queue.
+		d, err := ctx.loadDAGArg(args[0], spec.WithoutEval())
 		if err != nil {
 			return fmt.Errorf("failed to load DAG from %s: %w", args[0], err)
 		}

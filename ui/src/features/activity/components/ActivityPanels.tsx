@@ -14,11 +14,10 @@ import { RelativeTime } from '@/components/ui/relative-time';
 import StatusChip from '@/components/ui/status-chip';
 import Ticker from '@/components/ui/ticker';
 import { useCanAccessSystemStatus } from '@/contexts/AuthContext';
+import { ServiceDAGFailure } from '@/features/service-dags/components/ServiceDAGState';
 import { DAGRunActions } from '@/features/dag-runs/components/common';
-import {
-  buildDAGPageURL,
-  buildDAGRunPageURL,
-} from '@/features/dag-runs/lib/dagRunUrls';
+import { PeekLink } from '@/features/peek/PeekLink';
+import { peekPageURL } from '@/features/peek/peekParams';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
@@ -113,24 +112,32 @@ function RunLink({
   remoteNode,
   children,
   className,
+  direct = false,
 }: {
   name: string;
   run: ActivityRun;
   remoteNode: string;
   children: React.ReactNode;
   className?: string;
+  /** Opens the full page, where a waiting run can be acted on. */
+  direct?: boolean;
 }): React.ReactElement {
+  const target = { dag: name, run: run.dagRunId };
+  if (direct) {
+    // The page opens on the Actions tab, where the run waits.
+    return (
+      <Link
+        to={peekPageURL({ ...target, dock: 'actions' }, remoteNode)}
+        className={className}
+      >
+        {children}
+      </Link>
+    );
+  }
   return (
-    <Link
-      to={buildDAGRunPageURL({
-        rootDAGRunName: name,
-        rootDAGRunId: run.dagRunId,
-        remoteNode,
-      })}
-      className={className}
-    >
+    <PeekLink peek={target} remoteNode={remoteNode} className={className}>
       {children}
-    </Link>
+    </PeekLink>
   );
 }
 
@@ -268,11 +275,16 @@ export function NeedsAttention({
                 >
                   {item.name}
                 </RunLink>
-                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+                {/* On a phone the description takes a line of its own, as
+                    there is no room beside the name. */}
+                <span className="order-last min-w-0 basis-full text-sm text-muted-foreground sm:order-none sm:flex-1 sm:basis-0 sm:truncate">
                   {item.kind === 'failing' &&
                     (item.run.failedStep
                       ? `${item.run.failedStep}: ${item.run.error ?? ''}`
                       : (item.run.error ?? ''))}
+                  {item.kind === 'serviceFailing' && (
+                    <ServiceDAGFailure dag={item.dag} />
+                  )}
                   {item.kind === 'waiting' && ts('Waiting for input')}
                   {item.kind === 'slow' && (
                     <Ticker intervalMs={1000}>
@@ -307,6 +319,7 @@ export function NeedsAttention({
                     name={item.name}
                     run={item.run}
                     remoteNode={remoteNode}
+                    direct={item.kind === 'waiting'}
                     className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     {item.kind === 'waiting' ? ts('Review') : ts('Open')}
@@ -331,11 +344,14 @@ export function InProgress({
   queues,
   remoteNode,
   nowSeconds,
+  serviceDAGsRunning = 0,
 }: {
   runs: ActivityRun[];
   queues: ActivityQueue[];
   remoteNode: string;
   nowSeconds: number;
+  /** Service DAGs with a run alive, whose runs the activity leaves out. */
+  serviceDAGsRunning?: number;
 }): React.ReactElement {
   const { ts } = useI18n();
   return (
@@ -345,7 +361,13 @@ export function InProgress({
       </SectionTitle>
       {runs.length === 0 && queues.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          <I18nText text={'Nothing is running.'} />
+          <I18nText
+            text={
+              serviceDAGsRunning > 0
+                ? 'Only service DAGs are running.'
+                : 'Nothing is running.'
+            }
+          />
         </p>
       ) : (
         <ul className="flex flex-col gap-1">
@@ -479,12 +501,13 @@ export function UpNext({
         <ul className="flex flex-col gap-1">
           {upcoming.map((item) => (
             <li key={item.fileName} className="flex items-center gap-2 text-sm">
-              <Link
-                to={buildDAGPageURL({ fileName: item.fileName, remoteNode })}
+              <PeekLink
+                peek={{ dag: item.fileName }}
+                remoteNode={remoteNode}
                 className="min-w-0 flex-1 truncate text-foreground hover:underline"
               >
                 {item.name}
-              </Link>
+              </PeekLink>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {dayjs
                   .unix(item.nextRun)

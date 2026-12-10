@@ -25,6 +25,7 @@ func enqueueWebhookRun(th test.Helper, dag *ir.DAG, runID, params string) error 
 		th.Config.Paths.ArtifactDir,
 		th.Config.Paths.BaseConfig,
 		"",
+		th.Config.Paths.DAGsDir,
 		dag.FileName(),
 		dag,
 		runID,

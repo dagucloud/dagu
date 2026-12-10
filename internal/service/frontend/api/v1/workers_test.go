@@ -13,6 +13,7 @@ import (
 )
 
 func TestGetWorkers(t *testing.T) {
+	t.Parallel()
 	t.Run("NoCoordinatorConfigured", func(t *testing.T) {
 		// Set up a server without coordinator configuration
 		server := test.SetupServer(t)

@@ -157,13 +157,18 @@ function WikiPageEditor({
     serverContent,
   });
 
-  const [mode, setMode] = useState<'edit' | 'preview'>(() => {
+  const [editorMode, setEditorMode] = useState<'edit' | 'preview'>(() => {
     const stored = readMigratedLocalStorage(
       'wiki-page-editor-mode',
       'doc-editor-mode'
     );
     return stored === 'preview' ? 'preview' : 'edit';
   });
+  // A reader opens the rendered page and may still switch to the source. The
+  // choice is not stored, so it leaves the mode kept for editable pages alone.
+  const [readerMode, setReaderMode] = useState<'edit' | 'preview'>('preview');
+  const mode = canEdit ? editorMode : readerMode;
+  const setMode = canEdit ? setEditorMode : setReaderMode;
   const [isSaving, setIsSaving] = useState(false);
 
   const scopedDraftKey = useMemo(
@@ -194,8 +199,8 @@ function WikiPageEditor({
 
   // Persist mode preference
   useEffect(() => {
-    writeLocalStorage('wiki-page-editor-mode', mode);
-  }, [mode]);
+    writeLocalStorage('wiki-page-editor-mode', editorMode);
+  }, [editorMode]);
 
   // Report content changes to parent for outline panel (debounced)
   const contentChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -236,7 +241,7 @@ function WikiPageEditor({
       });
       if (error) {
         cancelSave();
-        showToast('Failed to save Wiki page');
+        showToast('Failed to save Wiki page', { variant: 'error' });
       } else {
         const hasNewerEdits = currentValueRef.current !== valueAtSaveStart;
         if (!hasNewerEdits) {
@@ -253,7 +258,7 @@ function WikiPageEditor({
       }
     } catch {
       cancelSave();
-      showToast('Failed to save Wiki page');
+      showToast('Failed to save Wiki page', { variant: 'error' });
     } finally {
       setIsSaving(false);
     }
@@ -321,7 +326,9 @@ function WikiPageEditor({
           headers: { 'Content-Type': 'application/octet-stream' },
         });
         if (error || !data) {
-          showToast(error?.message || 'Failed to upload attachment');
+          showToast(error?.message || 'Failed to upload attachment', {
+            variant: 'error',
+          });
           return;
         }
         const isImage = file.type.startsWith('image/');
@@ -340,7 +347,7 @@ function WikiPageEditor({
         }
         showToast(`Attached ${data.name}`);
       } catch {
-        showToast('Failed to upload attachment');
+        showToast('Failed to upload attachment', { variant: 'error' });
       }
     },
     [
@@ -421,7 +428,7 @@ function WikiPageEditor({
           <button
             type="button"
             onClick={() => copyName(title)}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-all shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
             title={
               nameCopied
                 ? ts('Name copied')
@@ -447,7 +454,7 @@ function WikiPageEditor({
           <button
             type="button"
             onClick={() => setHistoryOpen(true)}
-            className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-all"
+            className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             title="Revision history"
           >
             <History className="h-3 w-3" />
@@ -463,7 +470,7 @@ function WikiPageEditor({
             type="button"
             onClick={() => copyContent(currentValue ?? '')}
             disabled={!currentValue}
-            className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md text-muted-foreground hover:text-foreground hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             title="Copy content"
           >
             {copiedContent ? (

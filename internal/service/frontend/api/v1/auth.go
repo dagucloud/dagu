@@ -23,6 +23,13 @@ import (
 // Setup creates the initial admin user during first-run setup.
 // Returns 403 if users already exist.
 func (a *API) Setup(ctx context.Context, request api.SetupRequestObject) (api.SetupResponseObject, error) {
+	if a.inDesktopService() {
+		return api.Setup403JSONResponse{
+			Code:    api.ErrorCodeForbidden,
+			Message: setupInDesktop,
+		}, nil
+	}
+
 	if a.authService == nil {
 		return api.Setup403JSONResponse{
 			Code:    api.ErrorCodeForbidden,
@@ -38,14 +45,11 @@ func (a *API) Setup(ctx context.Context, request api.SetupRequestObject) (api.Se
 	}
 
 	// Acquire lock to prevent concurrent setup requests
-	lock := dirlock.New(a.config.Paths.UsersDir, &dirlock.LockOptions{
-		StaleThreshold: 30 * time.Second,
-		RetryInterval:  50 * time.Millisecond,
-	})
-	if err := lock.Lock(ctx); err != nil {
-		return nil, fmt.Errorf("failed to acquire setup lock: %w", err)
+	unlock, err := a.lockUsers(ctx)
+	if err != nil {
+		return nil, err
 	}
-	defer func() { _ = lock.Unlock() }()
+	defer unlock()
 
 	// Under lock: check if setup is still available (no users exist)
 	count, err := a.authService.CountUsers(ctx)
@@ -103,6 +107,19 @@ func (a *API) Setup(ctx context.Context, request api.SetupRequestObject) (api.Se
 	}, nil
 }
 
+// lockUsers locks the users folder, so that one setup at a time checks
+// that it holds no user and creates one, and returns the unlock.
+func (a *API) lockUsers(ctx context.Context) (func(), error) {
+	lock := dirlock.New(a.config.Paths.UsersDir, &dirlock.LockOptions{
+		StaleThreshold: 30 * time.Second,
+		RetryInterval:  50 * time.Millisecond,
+	})
+	if err := lock.Lock(ctx); err != nil {
+		return nil, fmt.Errorf("failed to acquire setup lock: %w", err)
+	}
+	return func() { _ = lock.Unlock() }, nil
+}
+
 // Login authenticates a user and returns a JWT token.
 func (a *API) Login(ctx context.Context, request api.LoginRequestObject) (api.LoginResponseObject, error) {
 	if a.authService == nil {
@@ -134,6 +151,7 @@ func (a *API) Login(ctx context.Context, request api.LoginRequestObject) (api.Lo
 				entry := audit.NewEntry(audit.CategoryUser, "login_failed", "", request.Body.Username).
 					WithDetails(string(details)).
 					WithIPAddress(clientIP)
+				entry.Result = "failed"
 				_ = a.auditService.Log(ctx, entry)
 			}
 			return api.Login401JSONResponse{
@@ -151,6 +169,7 @@ func (a *API) Login(ctx context.Context, request api.LoginRequestObject) (api.Lo
 				entry := audit.NewEntry(audit.CategoryUser, "login_failed", "", request.Body.Username).
 					WithDetails(string(details)).
 					WithIPAddress(clientIP)
+				entry.Result = "failed"
 				_ = a.auditService.Log(ctx, entry)
 			}
 			return api.Login401JSONResponse{
@@ -265,12 +284,4 @@ func toAPIUser(user *auth.User) api.User {
 	}
 
 	return apiUser
-}
-
-func toAPIUsers(users []*auth.User) []api.User {
-	result := make([]api.User, len(users))
-	for i, u := range users {
-		result[i] = toAPIUser(u)
-	}
-	return result
 }

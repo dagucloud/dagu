@@ -12,6 +12,7 @@ import (
 )
 
 func TestReadToolIdentityIsReadOnly(t *testing.T) {
+	t.Parallel()
 	server := mcptest.NewServer(t)
 	session := server.Connect(t, "")
 	ctx := mcptest.Context(t)
@@ -37,6 +38,7 @@ func TestReadToolIdentityIsReadOnly(t *testing.T) {
 }
 
 func TestReadSuccessfulCallsDoNotMutateDAGState(t *testing.T) {
+	t.Parallel()
 	fixture := newReadFixture(t)
 
 	before := callRead(t, fixture.session, map[string]any{

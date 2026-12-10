@@ -7,6 +7,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -51,4 +52,14 @@ func codePageToCharset(codePage uint32) string {
 		return "utf-8"
 	}
 	return strings.ToLower(canonical)
+}
+
+// defaultDataHome returns the data home of an environment without
+// XDG_DATA_HOME, as the xdg package defaults it: the Local AppData known
+// folder.
+func defaultDataHome(home string) string {
+	if folder, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0); err == nil {
+		return folder
+	}
+	return filepath.Join(home, "AppData", "Local")
 }

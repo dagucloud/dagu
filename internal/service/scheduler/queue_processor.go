@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -107,12 +108,15 @@ type QueueProcessor struct {
 	dagRunLeaseStore       dispatch.DAGRunLeaseStore
 	dispatchTaskStore      dispatch.DispatchTaskStore
 	dispatchAdmissionStore dispatch.DispatchAdmissionStore
+	dispatchScope          dispatch.ProjectScope // Project whose queues it serves
 	workerHeartbeatStore   dispatch.WorkerHeartbeatStore
 	workerStaleAfter       time.Duration
 	dagExecutor            *DAGExecutor
 	isSuspended            IsSuspendedFunc
+	isPaused               IsPausedFunc
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
+	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
@@ -121,6 +125,16 @@ type QueueProcessor struct {
 	lock                   sync.Mutex
 	backoffConfig          BackoffConfig
 	leaseStaleThreshold    time.Duration
+	scanItemLimit          int
+	fallbackInterval       time.Duration
+	// admission, while closed, leaves every queued run queued.
+	admission *intake.Gate
+	// sharedElsewhere reports that the supervisor admits the runs of the
+	// queues defined in config.yaml, so this processor leaves them alone.
+	sharedElsewhere bool
+	// server, set on the supervisor's processor, admits the runs of every
+	// project to the queues defined in config.yaml.
+	server *serverAdmission
 }
 
 type queue struct {
@@ -146,6 +160,9 @@ type queueScanGeneration struct {
 	queueRevision int64
 	workers       workerEligibilityGeneration
 	capacity      queueCapacityGeneration
+	// units counts the project units started, so the supervisor scans
+	// again for the runs of a project whose unit just started.
+	units uint64
 }
 
 func (q *queue) getMaxConcurrency() int {
@@ -296,6 +313,14 @@ func dispatchAdmissionStoreFromTaskStore(store dispatch.DispatchTaskStore) dispa
 	return admissionStore
 }
 
+// WithIsPaused sets the checker of an operator's pause, which holds queued
+// backfill runs.
+func WithIsPaused(isPaused IsPausedFunc) QueueProcessorOption {
+	return func(p *QueueProcessor) {
+		p.isPaused = isPaused
+	}
+}
+
 // WithIsSuspended sets the suspend-flag checker used by the queue processor.
 func WithIsSuspended(isSuspended IsSuspendedFunc) QueueProcessorOption {
 	return func(p *QueueProcessor) {
@@ -318,6 +343,7 @@ func NewQueueProcessor(
 		procRepository:   procRepository,
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
+		runEndCh:         make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -327,6 +353,8 @@ func NewQueueProcessor(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		workerStaleAfter:    dispatch.DefaultStaleWorkerHeartbeatThreshold,
 		isSuspended:         func(context.Context, string) (bool, error) { return false, nil },
+		scanItemLimit:       queueScanItemLimit,
+		fallbackInterval:    queueProcessFallbackInterval,
 	}
 
 	for _, opt := range opts {
@@ -383,28 +411,35 @@ func (p *QueueProcessor) Stop() {
 
 func (p *QueueProcessor) loop(ctx context.Context) {
 	for {
+		runEnded := false
 		select {
 		case <-ctx.Done():
 			return
 		case <-p.quit:
 			return
 		case <-p.wakeUpCh:
-		case <-time.After(queueProcessFallbackInterval):
+		case <-p.runEndCh:
+			runEnded = true
+		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution
-		select {
-		case <-ctx.Done():
-			return
-		case <-p.quit:
-			return
-		case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
-			p.prevTime = time.Now()
+		// Prevent too frequent execution. A run's end frees a slot of its
+		// queue, so the pass it wakes is not held back.
+		if !runEnded {
+			select {
+			case <-ctx.Done():
+				return
+			case <-p.quit:
+				return
+			case <-p.runEndCh:
+			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
+			}
 		}
+		p.prevTime = time.Now()
 
 		// Now process each queue
-		queueList, err := p.queueStore.QueueList(ctx)
+		queueList, err := p.listQueues(ctx)
 		if err != nil {
 			logger.Error(ctx, "Failed to get queue list", tag.Error(err))
 			continue
@@ -472,6 +507,12 @@ sendQueues:
 	wg.Wait()
 }
 
+// admissionClosed reports whether the service admits no run.
+func (p *QueueProcessor) admissionClosed() bool {
+	_, closed := p.admission.Closed()
+	return closed
+}
+
 func (p *QueueProcessor) isClosed() bool {
 	select {
 	case <-p.quit:
@@ -489,14 +530,18 @@ func (p *QueueProcessor) newQueueDispatcher() *queueDispatcher {
 		dagRunLeaseStore:       p.dagRunLeaseStore,
 		dispatchTaskStore:      p.dispatchTaskStore,
 		dispatchAdmissionStore: p.dispatchAdmissionStore,
+		dispatchScope:          p.dispatchScope,
 		workerHeartbeatStore:   p.workerHeartbeatStore,
 		workerStaleAfter:       p.workerStaleAfter,
 		dagExecutor:            p.dagExecutor,
 		isSuspended:            p.isSuspended,
+		isPaused:               p.isPaused,
 		backoffConfig:          p.backoffConfig,
 		leaseStaleThreshold:    p.leaseStaleThreshold,
 		isClosed:               p.isClosed,
+		admissionClosed:        p.admissionClosed,
 		wakeUp:                 p.wakeUp,
+		runEnded:               p.runEnded,
 		acquireDispatchHandoff: p.acquireDispatchHandoff,
 	})
 }
@@ -529,7 +574,7 @@ func (p *QueueProcessor) processQueueItems(
 	workerSnapshot *workerHeartbeatSnapshot,
 	workerGeneration workerEligibilityGeneration,
 ) {
-	if p.isClosed() {
+	if p.isClosed() || p.admissionClosed() {
 		return
 	}
 
@@ -540,6 +585,10 @@ func (p *QueueProcessor) processQueueItems(
 	}
 	q := v.(*queue)
 	logger.Debug(ctx, "Processing queue", tag.MaxConcurrency(q.getMaxConcurrency()))
+	if p.server != nil {
+		p.processServerQueue(ctx, queueName, q, workerSnapshot, workerGeneration)
+		return
+	}
 	dispatcher := p.newQueueDispatcher()
 
 	revision, err := p.queueStore.Revision(ctx, queueName)
@@ -609,7 +658,7 @@ func (p *QueueProcessor) processQueueItems(
 					logger.Error(ctx, "Queue item processing panicked", tag.Error(panicToError(r)))
 				}
 			}()
-			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight) {
+			if !dispatcher.dispatchQueuedItem(ctx, queuedItem, queueName, batch, q.incInflight, q.decInflight, nil) {
 				return
 			}
 			if _, err := p.queueStore.DeleteByItemIDs(ctx, queueName, []string{queuedItem.ID()}); err != nil {
@@ -618,7 +667,11 @@ func (p *QueueProcessor) processQueueItems(
 		}(item)
 	}
 	wg.Wait()
-	q.deferScan(generation, time.Now().Add(queueProcessFallbackInterval))
+	retryAt := time.Now().Add(p.fallbackInterval)
+	if dispatcher.admissionLost.Load() {
+		retryAt = time.Now()
+	}
+	q.deferScan(generation, retryAt)
 	p.wakeUp()
 }
 
@@ -628,7 +681,7 @@ func (p *QueueProcessor) parkQueueScan(q *queue, generation queueScanGeneration)
 }
 
 func (p *QueueProcessor) finishQueueScan(q *queue, generation queueScanGeneration, retryNeeded bool) {
-	q.finishScan(generation, retryNeeded, time.Now().Add(queueProcessFallbackInterval))
+	q.finishScan(generation, retryNeeded, time.Now().Add(p.fallbackInterval))
 	p.wakeUp()
 }
 
@@ -651,7 +704,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			ctx,
 			queueName,
 			rotatingCursor,
-			queueScanItemLimit-queueHeadItemLimit,
+			p.scanItemLimit-queueHeadItemLimit,
 		)
 		if errors.Is(err, pagination.ErrInvalidCursor) && attempt == 0 {
 			logger.Debug(ctx, "Queue scan cursor invalidated; restarting from head")
@@ -662,7 +715,7 @@ func (p *QueueProcessor) listQueueScanPage(
 			return pagination.CursorResult[queuedomain.QueuedItemData]{}, err
 		}
 
-		items := make([]queuedomain.QueuedItemData, 0, queueScanItemLimit)
+		items := make([]queuedomain.QueuedItemData, 0, p.scanItemLimit)
 		items = append(items, head.Items...)
 		seen := map[string]struct{}{head.Items[0].ID(): {}}
 		for _, item := range rotating.Items {
@@ -736,6 +789,30 @@ func (p *QueueProcessor) wakeUp() {
 	case p.wakeUpCh <- struct{}{}:
 	default:
 	}
+}
+
+// runEnded wakes a pass at once after a run this processor started ends.
+func (p *QueueProcessor) runEnded() {
+	select {
+	case p.runEndCh <- struct{}{}:
+	default:
+	}
+}
+
+// ownQueueLister lists a project's own queues, leaving out those every
+// project shares.
+type ownQueueLister interface {
+	OwnQueueList(ctx context.Context) ([]string, error)
+}
+
+// listQueues lists the queues this processor processes. While the
+// supervisor admits the queues defined in config.yaml, it reads none of
+// their items.
+func (p *QueueProcessor) listQueues(ctx context.Context) ([]string, error) {
+	if lister, ok := p.queueStore.(ownQueueLister); ok && p.sharedElsewhere {
+		return lister.OwnQueueList(ctx)
+	}
+	return p.queueStore.QueueList(ctx)
 }
 
 // removeInactiveQueues removes queues that are no longer active, preserving global queues from config.

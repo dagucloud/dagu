@@ -4,7 +4,9 @@
 package workbook
 
 import (
+	"archive/zip"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -48,6 +50,69 @@ func TestWriteNestedPath(t *testing.T) {
 			assert.Equal(t, int64(10), back.Rows[0]["Amount"])
 		})
 	}
+}
+
+// A workbook path longer than excelize.MaxFilePathLength, which SaveAs
+// refuses, is saved through a file this package opens, in place and
+// atomically, so only the filesystem limits the path.
+func TestWriteLongPath(t *testing.T) {
+	t.Parallel()
+	for _, inPlace := range []bool{false, true} {
+		name := "atomic"
+		if inPlace {
+			name = "in-place"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := longPath(t, "book.xlsx")
+			require.Greater(t, len(path), excelize.MaxFilePathLength)
+			_, err := Write(context.Background(), path, orders(), WriteOptions{Sheet: "Orders", Header: true, InPlace: inPlace})
+			require.NoError(t, err)
+			// A second save replaces the workbook that now exists.
+			_, err = Write(context.Background(), path, orders(), WriteOptions{Sheet: "Orders", Header: true, InPlace: inPlace, Mode: WriteAppend})
+			require.NoError(t, err)
+			back, err := Read(context.Background(), path, ReadOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, 4, back.Count)
+		})
+	}
+}
+
+// A new .xlsm workbook is saved as a macro-enabled package: excelize takes
+// the container format from the path the save gives it.
+func TestWriteNewMacroWorkbook(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "book.xlsm")
+	_, err := Write(context.Background(), path, orders(), WriteOptions{Header: true})
+	require.NoError(t, err)
+	zr, err := zip.OpenReader(path)
+	require.NoError(t, err)
+	defer func() { _ = zr.Close() }()
+	for _, zf := range zr.File {
+		if zf.Name != "[Content_Types].xml" {
+			continue
+		}
+		rc, err := zf.Open()
+		require.NoError(t, err)
+		types, err := io.ReadAll(rc)
+		_ = rc.Close()
+		require.NoError(t, err)
+		assert.Contains(t, string(types), "sheet.macroEnabled.main+xml")
+		return
+	}
+	t.Fatal("[Content_Types].xml missing")
+}
+
+// longPath returns a path for name under a fresh temporary directory whose
+// length passes excelize.MaxFilePathLength but stays near 220 characters,
+// within what Windows allows without long path support.
+func longPath(t *testing.T, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	pad := max(220-len(filepath.Join(dir, "x", name)), 1)
+	dir = filepath.Join(dir, strings.Repeat("d", pad))
+	require.NoError(t, os.Mkdir(dir, 0o750))
+	return filepath.Join(dir, name)
 }
 
 func TestWriteNoDirectoriesWithoutSave(t *testing.T) {
@@ -214,6 +279,62 @@ func TestWriteNumberFormats(t *testing.T) {
 			assert.Equal(t, tt.shown, shown)
 		})
 	}
+}
+
+// TestWriteColumnFormats covers an explicit per-column number format under
+// either style: it applies to an integer column, whose kind has no format of
+// its own, and wins over the kind-based format of a fractional column.
+func TestWriteColumnFormats(t *testing.T) {
+	t.Parallel()
+	for _, style := range []StyleMode{StyleTable, StyleNone} {
+		t.Run(string(style), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "out.xlsx")
+			table := Table{Columns: []string{"Total", "Rate"}, Rows: [][]any{{int64(17500), 0.125}}}
+			_, err := Write(context.Background(), path, table, WriteOptions{
+				Header: true, Style: style, Formats: map[string]string{"Total": "#,##0", "Rate": "0.0%"},
+			})
+			require.NoError(t, err)
+			f, err := excelize.OpenFile(path)
+			require.NoError(t, err)
+			defer func() { _ = f.Close() }()
+			for cell, want := range map[string]string{"A2": "17,500", "B2": "12.5%"} {
+				shown, err := f.GetCellValue("Sheet1", cell)
+				require.NoError(t, err)
+				assert.Equal(t, want, shown, cell)
+			}
+		})
+	}
+}
+
+// TestAppendColumnFormats covers a named format on rows appended below
+// existing ones: it replaces the number format the cell above passes down
+// and keeps the rest of that cell's style.
+func TestAppendColumnFormats(t *testing.T) {
+	t.Parallel()
+	f := excelize.NewFile()
+	setRow(t, f, "Sheet1", "A1", "Total")
+	bordered, err := f.NewStyle(&excelize.Style{Border: []excelize.Border{{Type: "left", Color: "000000", Style: 1}}})
+	require.NoError(t, err)
+	require.NoError(t, f.SetCellInt("Sheet1", "A2", 100))
+	require.NoError(t, f.SetCellStyle("Sheet1", "A2", "A2", bordered))
+	path := saveBook(t, f, "totals.xlsx")
+
+	_, err = Append(context.Background(), path, Table{Columns: []string{"Total"}, Rows: [][]any{{int64(17500)}}},
+		WriteOptions{Header: true, Formats: map[string]string{"Total": "#,##0"}})
+	require.NoError(t, err)
+	g, err := excelize.OpenFile(path)
+	require.NoError(t, err)
+	defer func() { _ = g.Close() }()
+	shown, err := g.GetCellValue("Sheet1", "A3")
+	require.NoError(t, err)
+	assert.Equal(t, "17,500", shown)
+	id, err := g.GetCellStyle("Sheet1", "A3")
+	require.NoError(t, err)
+	style, err := g.GetStyle(id)
+	require.NoError(t, err)
+	require.Len(t, style.Border, 1)
+	assert.Equal(t, excelize.Border{Type: "left", Color: "000000", Style: 1}, style.Border[0], "the border of the cell above survives")
 }
 
 // TestAppendKeepsFractionDigits covers a fraction appended below a column of
@@ -972,4 +1093,46 @@ func TestAppendNewColumnUnderMergedHeaderIsRefused(t *testing.T) {
 	_, err := Append(context.Background(), path, more, WriteOptions{Header: true})
 	require.EqualError(t, err, `header.xlsx Sheet1!C1: merged cell B1:C1 covers the header cell of new column "note"; unmerge it to add the column`)
 	assert.Equal(t, before, fileHash(t, path))
+}
+
+func TestAppendOutputLeavesTheWorkbookAlone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "log.xlsx")
+	_, err := Write(context.Background(), path, Table{Columns: []string{"a", "b"}, Rows: [][]any{{1, 2}}}, WriteOptions{Header: true})
+	require.NoError(t, err)
+	before, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	output := filepath.Join(dir, "copies", "log.xlsx")
+	result, err := Append(context.Background(), path, Table{Columns: []string{"a", "b"}, Rows: [][]any{{3, 4}}}, WriteOptions{Header: true, Output: output})
+	require.NoError(t, err)
+	assert.Equal(t, output, result.Path)
+	assert.Equal(t, "Sheet1!A3:B3", result.Changes.Range)
+	after, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, before, after, "the workbook at path is byte-identical")
+	back, err := Read(context.Background(), output, ReadOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 2, back.Count, "the output holds the existing rows and the appended one")
+	assert.Equal(t, int64(3), back.Rows[1]["a"])
+
+	_, err = Append(context.Background(), path, Table{Columns: []string{"a"}, Rows: [][]any{{5}}}, WriteOptions{Header: true, Output: filepath.Join(dir, ".", "log.xlsx")})
+	require.ErrorContains(t, err, "log.xlsx: output must be a different file from path; leave output out to append to the workbook in place")
+	_, err = Append(context.Background(), path, Table{Columns: []string{"a"}, Rows: [][]any{{5}}}, WriteOptions{Header: true, Output: filepath.Join(dir, "out.csv")})
+	require.ErrorIs(t, err, ErrUnsupportedFormat)
+	after, err = os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+
+	// A path that does not exist starts a new workbook at the output.
+	missing := filepath.Join(dir, "none.xlsx")
+	fresh := filepath.Join(dir, "fresh.xlsx")
+	_, err = Append(context.Background(), missing, Table{Columns: []string{"a"}, Rows: [][]any{{1}}}, WriteOptions{Header: true, Output: fresh})
+	require.NoError(t, err)
+	_, err = os.Stat(missing)
+	assert.ErrorIs(t, err, os.ErrNotExist, "path stays absent")
+	back, err = Read(context.Background(), fresh, ReadOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a"}, back.Headers)
 }

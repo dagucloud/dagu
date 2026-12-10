@@ -40,13 +40,23 @@ type computerExecutor struct {
 	step        ir.Step
 	cfg         config
 	openDesktop func() (*desktop.Driver, error)
+	// checkDesktop reports whether the desktop can be automated. A step
+	// waits while it reports only problems a person clears, checking every
+	// screenPoll, for up to screenWait when the step sets no timeout.
+	checkDesktop func() desktop.Diagnostics
+	screenPoll   time.Duration
+	screenWait   time.Duration
 	// openElements reads the front window's elements for exact checks. It
-	// is called on the first one.
+	// is called on the first one. openMarks opens the marks that show a
+	// person where the step acts.
 	openElements func() (desktop.Elements, error)
+	openMarks    func() (desktop.Marks, error)
 	launch       func(dir, command string, args []string) error
 	newProvider  providerFactory
 	newSession   sessionFactory
 	settle       settleTiming
+	steady       steadyTiming
+	pacing       pacing
 	// desktopLock is the directory of the lock that gives one step at a
 	// time the desktop; empty uses the data directory.
 	desktopLock string
@@ -63,11 +73,16 @@ type computerExecutor struct {
 	// for a person unless idle is set.
 	onConsole func() bool
 	// system is which pinned block this device runs, windows or macos, or
-	// "" on a host that reads no elements. It is hostSystem() in
-	// production; a test sets it so pins resolve on any runner.
+	// "" on another system. It is hostSystem() in production; a test sets
+	// it so pins resolve on any runner.
 	system string
-	stdout io.Writer
-	stderr io.Writer
+	// protectedApps are applications whose windows the step never operates
+	// or maximizes, from DAGU_DESKTOP_PROTECTED_APPS in production, and
+	// protectedTitles window titles, from DAGU_DESKTOP_PROTECTED_TITLES.
+	protectedApps   []string
+	protectedTitles []string
+	stdout          io.Writer
+	stderr          io.Writer
 
 	mu            sync.Mutex
 	cancel        context.CancelFunc
@@ -78,28 +93,55 @@ type computerExecutor struct {
 	hasNodeStatus bool
 }
 
+// pacing is how long a step waits for the desktop to show what it did, and
+// how often it looks meanwhile. defaultPacing gives each the constant it is
+// named after: typed is typedSettle, exactWhen is exactWhenWait, and so on.
+type pacing struct {
+	typed, typedPoll     time.Duration
+	choose, choosePoll   time.Duration
+	reach, reachPoll     time.Duration
+	foreground           time.Duration
+	exactPoll, exactWhen time.Duration
+}
+
+var defaultPacing = pacing{
+	typed: typedSettle, typedPoll: typedPoll,
+	choose: chooseSettle, choosePoll: choosePoll,
+	reach: reachWait, reachPoll: reachPoll,
+	foreground: foregroundSettle,
+	exactPoll:  exactPollInterval, exactWhen: exactWhenWait,
+}
+
 func newExecutor(_ context.Context, step ir.Step) (executor.Executor, error) {
 	cfg, err := checkStep(step)
 	if err != nil {
 		return nil, err
 	}
 	return &computerExecutor{
-		step:         step,
-		cfg:          cfg,
-		openDesktop:  desktop.Open,
-		openElements: desktop.OpenElements,
-		launch:       desktop.Launch,
-		newProvider:  runtime.NewLLMProvider,
-		newSession:   computeruse.New,
-		settle:       defaultSettle,
-		desktopLock:  userDesktopLock(),
-		idlePoll:     defaultIdlePoll,
-		personWait:   defaultPersonWait,
-		findWithin:   defaultFindWithin,
-		onConsole:    desktop.OnConsoleSession,
-		system:       hostSystem(),
-		stdout:       os.Stdout,
-		stderr:       os.Stderr,
+		step:            step,
+		cfg:             cfg,
+		openDesktop:     desktop.Open,
+		checkDesktop:    desktop.Check,
+		screenPoll:      defaultScreenPoll,
+		screenWait:      defaultScreenWait,
+		openElements:    desktop.OpenElements,
+		openMarks:       desktop.OpenMarks,
+		launch:          desktop.Launch,
+		newProvider:     runtime.NewLLMProvider,
+		newSession:      computeruse.New,
+		settle:          defaultSettle,
+		steady:          defaultSteady,
+		pacing:          defaultPacing,
+		desktopLock:     userDesktopLock(),
+		idlePoll:        defaultIdlePoll,
+		personWait:      defaultPersonWait,
+		findWithin:      defaultFindWithin,
+		onConsole:       desktop.OnConsoleSession,
+		system:          hostSystem(),
+		protectedApps:   protectedApps(),
+		protectedTitles: protectedTitles(),
+		stdout:          os.Stdout,
+		stderr:          os.Stderr,
 	}, nil
 }
 

@@ -130,6 +130,19 @@ func RenderConfigForPlatform(cfg *ir.ToolConfig, platform string) ([]byte, error
 		Registries: []registryEntry{registry},
 		Packages:   make([]packageEntry, 0, len(cfg.Packages)),
 	}
+	// Only the internally inferred Node package needs a second registry.
+	// Keep the primary registry and its default resolution for explicit tools.
+	skillRegistry := ir.HarnessSkillRegistry(cfg.Registry)
+	if skillRegistry != "" {
+		for _, pkg := range cfg.Packages {
+			if pkg.Package == "nodejs/node" && pkg.Registry == skillRegistry {
+				file.Registries = append(file.Registries, registryEntry{
+					Name: skillRegistry, Type: "standard", Ref: ir.DefaultAquaStandardRegistryRef,
+				})
+				break
+			}
+		}
+	}
 	for _, pkg := range cfg.Packages {
 		if strings.TrimSpace(pkg.Package) == "" {
 			return nil, fmt.Errorf("package is required")
@@ -165,6 +178,16 @@ func renderRegistry(registry *ir.ToolRegistry) (registryEntry, error) {
 			Name: emptyDefault(strings.TrimSpace(registry.Name), "standard"),
 			Type: typ,
 			Ref:  ref,
+		}, nil
+	case "local":
+		path := strings.TrimSpace(registry.Path)
+		if err := ir.ValidateWorkerAbsPath(path); err != nil {
+			return registryEntry{}, fmt.Errorf("registry.path: %w", err)
+		}
+		return registryEntry{
+			Name: emptyDefault(strings.TrimSpace(registry.Name), "local"),
+			Type: typ,
+			Path: path,
 		}, nil
 	case "github_content":
 		if ref == "" {

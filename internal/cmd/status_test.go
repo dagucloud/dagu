@@ -63,6 +63,8 @@ func waitForDAGRunning(t *testing.T, th test.Command, dagName string) {
 }
 
 func TestStatusCommand(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StatusDAGRunning", func(t *testing.T) {
 		t.Parallel()
 

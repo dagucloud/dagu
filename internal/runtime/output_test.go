@@ -269,6 +269,38 @@ func TestNode_MaskedLogFinalLine(t *testing.T) {
 	assert.Equal(t, "first\nlast *******", string(content))
 }
 
+// A step on a worker streams its logs to the coordinator through the log
+// writer factory. Secrets are masked there as in local logs, the final partial
+// line is sent when the attempt ends, and both streams are closed on teardown.
+func TestNode_MaskedRemoteLog(t *testing.T) {
+	executorType := registerOutputTestExecutor(t, func(_ context.Context, exec *outputTestExecutor) error {
+		if _, err := io.WriteString(exec.stdout, "out s3cr3t\nlast s3cr3t"); err != nil {
+			return err
+		}
+		_, err := io.WriteString(exec.stderr, "err s3cr3t\n")
+		return err
+	})
+	step := ir.Step{
+		Name:           "masked-remote-log",
+		ExecutorConfig: ir.ExecutorConfig{Type: executorType},
+	}
+
+	factory := newMockLogWriterFactory()
+	node := NewNode(step, NodeState{})
+	ctx := NewContext(context.Background(), &ir.DAG{Name: "test"}, "masked-remote-log", "test.log",
+		runctx.WithSecrets([]string{"TOKEN=s3cr3t"}),
+		WithLogWriterFactory(factory))
+	require.NoError(t, node.Prepare(ctx, t.TempDir(), "masked-remote-log"))
+
+	require.NoError(t, node.Execute(ctx))
+	require.NoError(t, node.Teardown())
+
+	assert.Equal(t, "out *******\nlast *******", factory.stdoutWriter.buf.String())
+	assert.Equal(t, "err *******\n", factory.stderrWriter.buf.String())
+	assert.True(t, factory.stdoutWriter.closed)
+	assert.True(t, factory.stderrWriter.closed)
+}
+
 func TestNode_OutputExceedsLimit(t *testing.T) {
 	executorType := registerOutputTestExecutor(t, func(ctx context.Context, exec *outputTestExecutor) error {
 		return writeRepeatedX(ctx, exec.stdout, 2*1024*1024)
@@ -541,6 +573,35 @@ func TestOutputCoordinator_CloseResources(t *testing.T) {
 
 		_ = oc.closeResources()
 		assert.True(t, oc.closed)
+	})
+
+	t.Run("NoSyncErrorOnPipe", func(t *testing.T) {
+		t.Parallel()
+
+		tests := []struct {
+			name string
+			oc   func(*os.File) *OutputCoordinator
+		}{
+			{
+				name: "Stdout",
+				oc:   func(f *os.File) *OutputCoordinator { return &OutputCoordinator{stdoutRedirectFile: f} },
+			},
+			{
+				name: "Stderr",
+				oc:   func(f *os.File) *OutputCoordinator { return &OutputCoordinator{StderrRedirectFile: f} },
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+
+				reader, writer, err := os.Pipe()
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = reader.Close() })
+
+				assert.NoError(t, tt.oc(writer).closeResources())
+			})
+		}
 	})
 }
 

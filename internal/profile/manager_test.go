@@ -95,6 +95,42 @@ func TestManagerEnsureRunnableRejectsDisabledProfiles(t *testing.T) {
 	assert.ErrorIs(t, err, profile.ErrDisabled)
 }
 
+// An entry whose secret holds another ref than the one its key gives, as
+// after a migration that found the ref taken, rotates its own secret and
+// leaves the secret at that ref alone.
+func TestManagerSetSecretRotatesEntrySecret(t *testing.T) {
+	ctx := context.Background()
+	profileStore, secretStore := newProfileManagerStores(t)
+	manager := profile.NewManager(profileStore, secretStore)
+	prof, err := profile.New(profile.CreateInput{Name: "local"}, managerTestNow())
+	require.NoError(t, err)
+	require.NoError(t, profileStore.Create(ctx, prof))
+	ref := profile.SecretRef("local", "API_TOKEN")
+	other := createManagerSecret(t, secretStore, ref, "other")
+	own := createManagerSecret(t, secretStore, ref+"-v2", "old")
+	require.NoError(t, prof.SetSecret("API_TOKEN", own, "", managerTestNow()))
+	require.NoError(t, profileStore.Update(ctx, prof))
+
+	updated, err := manager.SetSecret(ctx, prof, "API_TOKEN", "new", "")
+	require.NoError(t, err)
+
+	assert.Equal(t, own, updated.Entries[0].SecretID)
+	value, _, err := secretStore.ResolveValue(ctx, own)
+	require.NoError(t, err)
+	assert.Equal(t, "new", value)
+	value, _, err = secretStore.ResolveValue(ctx, other)
+	require.NoError(t, err)
+	assert.Equal(t, "other", value)
+}
+
+func createManagerSecret(t *testing.T, store secretpkg.Store, ref, value string) string {
+	t.Helper()
+	sec, err := secretpkg.New(secretpkg.CreateInput{Ref: ref, ProviderType: secretpkg.ProviderDaguManaged}, managerTestNow())
+	require.NoError(t, err)
+	require.NoError(t, store.Create(context.Background(), sec, &secretpkg.WriteValueInput{Value: value}))
+	return sec.ID
+}
+
 func newProfileManagerStores(t *testing.T) (profile.Store, secretpkg.Store) {
 	t.Helper()
 

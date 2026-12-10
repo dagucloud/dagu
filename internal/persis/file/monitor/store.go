@@ -61,7 +61,7 @@ func writeStateFile(path string, data []byte) error {
 	}
 
 	_, writeErr := file.Write(data)
-	syncErr := file.Sync()
+	syncErr := fileutil.Sync(file)
 	closeErr := file.Close()
 	if writeErr != nil {
 		return fmt.Errorf("write notification state file: %w", writeErr)

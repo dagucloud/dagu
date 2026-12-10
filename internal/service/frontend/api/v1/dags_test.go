@@ -6,19 +6,28 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -111,13 +120,61 @@ func asGetDAGSpecResp(t *testing.T, respObj any) *api.GetDAGSpec200JSONResponse 
 }
 
 func TestDAGRunHistoryReturnsNotFoundForMissingDAG(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	server.Client().Get("/api/v1/dags/missing-dag/dag-runs").
 		ExpectStatus(http.StatusNotFound).Send(t)
 }
 
+// The history of a workflow comes in pages, each with the cursor of the next
+// page of older runs.
+func TestDAGRunHistoryPages(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	spec := "steps:\n  - run: echo hi\n"
+	dagName := "history_pages"
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: dagName, Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+
+	dag := &ir.DAG{Name: dagName}
+	base := time.Now().Add(-time.Hour)
+	for i, runID := range []string{"old", "mid", "new"} {
+		attempt, err := server.DAGRunRepository.CreateAttempt(server.Context, dag, base.Add(time.Duration(i)*time.Minute), runID, persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := ir.InitialStatus(dag)
+		status.DAGRunID = runID
+		status.AttemptID = attempt.ID()
+		status.Status = ir.Succeeded
+		require.NoError(t, attempt.Open(server.Context))
+		require.NoError(t, attempt.Write(server.Context, status))
+		require.NoError(t, attempt.Close(server.Context))
+	}
+
+	read := func(query string) ([]string, *string) {
+		var page api.GetDAGDAGRunHistory200JSONResponse
+		server.Client().Get("/api/v1/dags/"+dagName+"/dag-runs?"+query).
+			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &page)
+		ids := make([]string, 0, len(page.DagRuns))
+		for _, run := range page.DagRuns {
+			ids = append(ids, run.DagRunId)
+		}
+		return ids, page.NextCursor
+	}
+
+	ids, cursor := read("limit=2")
+	require.Equal(t, []string{"new", "mid"}, ids)
+	require.NotNil(t, cursor)
+	ids, cursor = read("limit=2&cursor=" + url.QueryEscape(*cursor))
+	require.Equal(t, []string{"old"}, ids)
+	require.Nil(t, cursor)
+
+	server.Client().Get("/api/v1/dags/" + dagName + "/dag-runs?cursor=bogus").
+		ExpectStatus(http.StatusBadRequest).Send(t)
+}
+
 func TestDAGWritesDisabledInReadOnlyMode(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=true, pushEnabled=false (read-only mode)
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
@@ -151,6 +208,7 @@ func TestDAGWritesDisabledInReadOnlyMode(t *testing.T) {
 }
 
 func TestDAGWritesAllowedWhenPushEnabled(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=true, pushEnabled=true
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = true
@@ -169,6 +227,7 @@ func TestDAGWritesAllowedWhenPushEnabled(t *testing.T) {
 }
 
 func TestDAGWritesAllowedWhenGitSyncDisabled(t *testing.T) {
+	t.Parallel()
 	// Setup server with gitSync.enabled=false (default)
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.GitSync.Enabled = false
@@ -185,8 +244,91 @@ func TestDAGWritesAllowedWhenGitSyncDisabled(t *testing.T) {
 	server.Client().Delete("/api/v1/dags/test_dag_gitsync_disabled").ExpectStatus(http.StatusNoContent).Send(t)
 }
 
-func TestDAGSpecWarnings(t *testing.T) {
+// The tests of DAG definitions share one server: each makes its own DAGs
+// and changes no setting that the others read.
+func TestDAGDefinitionAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
+	for _, tt := range []struct {
+		name string
+		run  func(*testing.T, test.Server)
+	}{
+		{"DetailsParamTitle", dagDefinitionParamTitle},
+		{"DetailsComputedParam", dagDefinitionComputedParam},
+		{"SpecWarnings", dagDefinitionSpecWarnings},
+		{"SpecUpcomingRuns", dagDefinitionUpcomingRuns},
+		{"ScheduleCoincidences", dagDefinitionScheduleCoincidences},
+		{"CreateRefusesPathTraversal", dagDefinitionPathTraversal},
+		{"TestSuffixReserved", dagDefinitionTestSuffixReserved},
+		{"SuspensionRecordsPeriod", dagDefinitionSuspensionPeriod},
+		{"ValidateIssuesAndScope", dagDefinitionValidateScope},
+		{"ValidateInvalidSpec", dagDefinitionValidateInvalid},
+		{"SpecSha256", dagDefinitionSpecSha256},
+		{"UpdateSpecSha256", dagDefinitionUpdateSha256},
+		{"UpdateSpecConflict", dagDefinitionUpdateConflict},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			tt.run(t, server)
+		})
+	}
+}
+
+// Start forms label a titled param by its title and keep its name visible,
+// so the details response carries both.
+func dagDefinitionParamTitle(t *testing.T, server test.Server) {
+	definition := `params:
+  - name: region
+    title: AWS region
+    description: Region the instances are launched in.
+steps:
+  - command: echo ${region}
+`
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "param_title", Spec: &definition,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var details api.GetDAGDetails200JSONResponse
+	server.Client().Get("/api/v1/dags/param_title").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.NotNil(t, details.Dag)
+	require.NotNil(t, details.Dag.ParamDefs)
+	require.Len(t, *details.Dag.ParamDefs, 1)
+	def := (*details.Dag.ParamDefs)[0]
+	assert.Equal(t, "region", *def.Name)
+	require.NotNil(t, def.Title)
+	assert.Equal(t, "AWS region", *def.Title)
+	require.NotNil(t, def.Description)
+	assert.Equal(t, "Region the instances are launched in.", *def.Description)
+}
+
+// A param with an eval is marked computed, so start forms leave it unset
+// and its default stays the fallback for an eval that fails.
+func dagDefinitionComputedParam(t *testing.T, server test.Server) {
+	definition := `params:
+  - name: region
+    default: us
+  - name: stamp
+    eval: "` + "`date +%s`" + `"
+    default: fallback
+steps:
+  - command: echo ${stamp}
+`
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "param_computed", Spec: &definition,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var details api.GetDAGDetails200JSONResponse
+	server.Client().Get("/api/v1/dags/param_computed").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &details)
+	require.NotNil(t, details.Dag)
+	require.NotNil(t, details.Dag.ParamDefs)
+	require.Len(t, *details.Dag.ParamDefs, 2)
+	assert.Nil(t, (*details.Dag.ParamDefs)[0].Computed)
+	stamp := (*details.Dag.ParamDefs)[1]
+	require.NotNil(t, stamp.Computed)
+	assert.True(t, *stamp.Computed)
+}
+
+func dagDefinitionSpecWarnings(t *testing.T, server test.Server) {
 	for _, tc := range []struct {
 		name     string
 		root     string
@@ -243,7 +385,219 @@ func TestDAGSpecWarnings(t *testing.T) {
 	}
 }
 
+// The editor previews fire times from an unsaved spec, and the saved DAG's
+// spec and details pages show the same list.
+func dagDefinitionUpcomingRuns(t *testing.T, server test.Server) {
+	name := "upcoming_runs"
+	definition := `schedule:
+  - "0 18 * * *"
+  - "CRON_TZ=Asia/Tokyo 0 9 * * *"
+steps:
+  - run: echo hello
+`
+	tokyo, err := time.LoadLocation("Asia/Tokyo")
+	require.NoError(t, err)
+
+	requireUpcomingRuns := func(t *testing.T, runs *[]api.UpcomingRun) {
+		t.Helper()
+		require.NotNil(t, runs)
+		require.Len(t, *runs, 10)
+		for i, run := range *runs {
+			if i > 0 {
+				require.True(t, (*runs)[i-1].Time.Before(run.Time))
+			}
+			switch run.ScheduleIndex {
+			case 0:
+				require.Equal(t, server.Config.Core.Location.String(), run.Timezone)
+				require.Equal(t, 18, run.Time.In(server.Config.Core.Location).Hour())
+			case 1:
+				require.Equal(t, "Asia/Tokyo", run.Timezone)
+				require.Equal(t, 9, run.Time.In(tokyo).Hour())
+			default:
+				t.Fatalf("unexpected schedule index %d", run.ScheduleIndex)
+			}
+		}
+	}
+
+	response := server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name, Spec: definition,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	var validation api.ValidateDAGSpec200JSONResponse
+	response.Unmarshal(t, &validation)
+	require.True(t, validation.Valid)
+	require.NotNil(t, validation.Dag)
+	requireUpcomingRuns(t, validation.Dag.UpcomingRuns)
+
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: name, Spec: &definition,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	response = server.Client().Get("/api/v1/dags/" + name + "/spec").ExpectStatus(http.StatusOK).Send(t)
+	var saved api.GetDAGSpec200JSONResponse
+	response.Unmarshal(t, &saved)
+	require.NotNil(t, saved.Dag)
+	requireUpcomingRuns(t, saved.Dag.UpcomingRuns)
+
+	response = server.Client().Get("/api/v1/dags/" + name).ExpectStatus(http.StatusOK).Send(t)
+	var details api.GetDAGDetails200JSONResponse
+	response.Unmarshal(t, &details)
+	require.NotNil(t, details.Dag)
+	requireUpcomingRuns(t, details.Dag.UpcomingRuns)
+	require.Nil(t, details.Dag.UpcomingRunsHold)
+
+	// A suspended DAG still lists its schedule's runs, and says none will start.
+	server.Client().Post("/api/v1/dags/"+name+"/suspend", api.UpdateDAGSuspensionStateJSONRequestBody{
+		Suspend: true,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	response = server.Client().Get("/api/v1/dags/" + name + "/spec").ExpectStatus(http.StatusOK).Send(t)
+	response.Unmarshal(t, &saved)
+	require.NotNil(t, saved.Dag.UpcomingRunsHold)
+	require.Equal(t, api.UpcomingRunsHoldSuspended, *saved.Dag.UpcomingRunsHold)
+}
+
+// The DAG starts one run per time, so the daily schedule never starts while
+// the hourly one is listed first. The search reaches past the ten listed
+// runs, so the result does not depend on the time of day of the request.
+func dagDefinitionScheduleCoincidences(t *testing.T, server test.Server) {
+	name := "coincidences"
+	validate := func(t *testing.T, definition string) *api.DAGDetails {
+		t.Helper()
+		response := server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+			Name: &name, Spec: definition,
+		}).ExpectStatus(http.StatusOK).Send(t)
+		var validation api.ValidateDAGSpec200JSONResponse
+		response.Unmarshal(t, &validation)
+		require.True(t, validation.Valid, validation.Errors)
+		require.NotNil(t, validation.Dag)
+		return validation.Dag
+	}
+
+	dag := validate(t, `params:
+  mode: manual
+schedule:
+  - expression: "0 * * * *"
+    params:
+      mode: x
+  - expression: "0 5 * * *"
+    params:
+      mode: y
+steps:
+  - run: echo hello
+`)
+	require.NotNil(t, dag.UpcomingRuns)
+	require.Len(t, *dag.UpcomingRuns, 10)
+	require.NotNil(t, dag.ScheduleCoincidences)
+	require.Len(t, *dag.ScheduleCoincidences, 1)
+	coincidence := (*dag.ScheduleCoincidences)[0]
+	require.Equal(t, 1, coincidence.ScheduleIndex)
+	require.Equal(t, 0, coincidence.PrecedingScheduleIndex)
+	require.Equal(t, 5, coincidence.Time.In(server.Config.Core.Location).Hour())
+	require.Equal(t, server.Config.Core.Location.String(), coincidence.Timezone)
+
+	dag = validate(t, `schedule:
+  - "0 * * * *"
+  - "30 5 * * *"
+steps:
+  - run: echo hello
+`)
+	require.Nil(t, dag.ScheduleCoincidences)
+
+	// A schedule of a profile is active only while that profile is the DAG's
+	// default, so it keeps the other schedule from starting only then.
+	profiled := `schedule:
+  - expression: "0 5 * * *"
+    profile: prod
+  - "0 5 * * *"
+steps:
+  - run: echo hello
+`
+	require.Nil(t, validate(t, profiled).ScheduleCoincidences)
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: name, Spec: &profiled,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{
+		Name: "prod",
+	}).ExpectStatus(http.StatusCreated).Send(t)
+	prod := api.RuntimeProfileName("prod")
+	server.Client().Put("/api/v1/dags/"+name+"/settings", api.UpdateDAGSettingsJSONRequestBody{
+		Profile: &prod,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	dag = validate(t, profiled)
+	require.NotNil(t, dag.ScheduleCoincidences)
+	require.Len(t, *dag.ScheduleCoincidences, 1)
+	require.Equal(t, 1, (*dag.ScheduleCoincidences)[0].ScheduleIndex)
+	require.Equal(t, 0, (*dag.ScheduleCoincidences)[0].PrecedingScheduleIndex)
+}
+
+// A calendar's holidays show in the preview as skipped dates, and the
+// calendar list names the calendars the editor can complete.
+func TestDAGSpecCalendars(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	calendarsDir := server.Config.Paths.CalendarsDir
+	require.NotEmpty(t, calendarsDir)
+	require.NoError(t, os.MkdirAll(calendarsDir, 0o750))
+	// Every day is a business day except tomorrow, so the preview is
+	// deterministic whatever day the test runs.
+	tomorrow := time.Now().In(server.Config.Core.Location).AddDate(0, 0, 1).Format(time.DateOnly)
+	require.NoError(t, os.WriteFile(filepath.Join(calendarsDir, "ops.yaml"), []byte(
+		"description: Operations days\nweekdays: [MON, TUE, WED, THU, FRI, SAT, SUN]\nholidays:\n  - date: "+tomorrow+"\n    name: Maintenance\n",
+	), 0o600))
+
+	name := "calendar_preview"
+	definition := `schedule:
+  - expression: "0 12 * * *"
+    calendar: ops
+steps:
+  - run: echo hello
+`
+	response := server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name, Spec: definition,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	var validation api.ValidateDAGSpec200JSONResponse
+	response.Unmarshal(t, &validation)
+	require.True(t, validation.Valid, validation.Errors)
+	require.NotNil(t, validation.Dag.Schedule)
+	require.Equal(t, "ops", *(*validation.Dag.Schedule)[0].Calendar)
+
+	var skipped []api.Holiday
+	for _, run := range *validation.Dag.UpcomingRuns {
+		require.NotEqual(t, tomorrow, run.Time.Format(time.DateOnly))
+		if run.SkippedHolidays != nil {
+			skipped = append(skipped, *run.SkippedHolidays...)
+		}
+	}
+	require.Len(t, skipped, 1)
+	require.Equal(t, tomorrow, skipped[0].Date.Format(time.DateOnly))
+	require.Equal(t, "Maintenance", *skipped[0].Name)
+
+	response = server.Client().Get("/api/v1/calendars").ExpectStatus(http.StatusOK).Send(t)
+	var calendars api.ListCalendars200JSONResponse
+	response.Unmarshal(t, &calendars)
+	require.Len(t, calendars.Calendars, 2)
+	require.Equal(t, "ops", calendars.Calendars[0].Name)
+	require.Equal(t, "Operations days", *calendars.Calendars[0].Description)
+	require.Equal(t, "weekdays", calendars.Calendars[1].Name)
+	require.True(t, calendars.Calendars[1].Builtin)
+
+	unknown := `schedule:
+  - expression: "0 12 * * *"
+    calendar: opps
+steps:
+  - run: echo hello
+`
+	response = server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name, Spec: unknown,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	response.Unmarshal(t, &validation)
+	require.False(t, validation.Valid)
+	// The [line:column] prefix lets the editor mark the calendar line.
+	require.Contains(t, validation.Errors,
+		`[3:15] field 'schedule[0].calendar': unknown calendar "opps"; available: ops, weekdays`)
+}
+
 func TestDAGSpecInheritsBaseGraphType(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: graph\n"), 0600))
@@ -304,8 +658,7 @@ steps:
 	})
 }
 
-func TestCreateNewDAGPathTraversal(t *testing.T) {
-	server := test.SetupServer(t)
+func dagDefinitionPathTraversal(t *testing.T, server test.Server) {
 
 	traversalNames := []string{
 		"../../tmp/traversal",
@@ -343,7 +696,26 @@ func TestCreateNewDAGPathTraversal(t *testing.T) {
 	})
 }
 
+// The .test suffix is reserved for test files, so a DAG is neither created
+// nor renamed under it, while its name field may end in .test.
+func dagDefinitionTestSuffixReserved(t *testing.T, server test.Server) {
+	spec := "name: smoke.test\nsteps:\n  - command: echo test"
+
+	var created api.Error
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: "release.test", Spec: &spec}).
+		ExpectStatus(http.StatusBadRequest).Send(t).Unmarshal(t, &created)
+	assert.Contains(t, created.Message, "reserved for workflow test files")
+
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: "smoke", Spec: &spec}).
+		ExpectStatus(http.StatusCreated).Send(t)
+	var renamed api.Error
+	server.Client().Post("/api/v1/dags/smoke/rename", api.RenameDAGJSONRequestBody{NewFileName: "smoke.test"}).
+		ExpectStatus(http.StatusBadRequest).Send(t).Unmarshal(t, &renamed)
+	assert.Contains(t, renamed.Message, "reserved for workflow test files")
+}
+
 func TestDAGFileNameRejectsEncodedTraversal(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	tests := []struct {
@@ -383,9 +755,11 @@ func TestDAGFileNameRejectsEncodedTraversal(t *testing.T) {
 }
 
 func TestDAG(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	t.Run("CreateExecuteDelete", func(t *testing.T) {
+		t.Parallel()
 		spec := fmt.Sprintf(`
 steps:
   - %s
@@ -421,13 +795,14 @@ steps:
 			}
 
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(5*time.Second), time.Second, "expected DAG to complete")
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond, "expected DAG to complete")
 
 		// Delete the created DAG
 		_ = server.Client().Delete("/api/v1/dags/test_dag").ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ListDAGsSorting", func(t *testing.T) {
+		t.Parallel()
 		// Test that ListDAGs respects sort parameters
 		resp := server.Client().Get("/api/v1/dags?sort=name&order=asc").ExpectStatus(http.StatusOK).Send(t)
 		var apiResp api.ListDAGs200JSONResponse
@@ -440,6 +815,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithSingleton", func(t *testing.T) {
+		t.Parallel()
 		// Create a new DAG
 		_ = server.Client().Post("/api/v1/dags", api.CreateNewDAG201JSONResponse{
 			Name: "test_singleton_dag",
@@ -460,6 +836,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithJSONParams", func(t *testing.T) {
+		t.Parallel()
 		// Case 1: DAG with named params defined - JSON keys map to those params.
 		// Verifies that JSON parameters are parsed as named key-value pairs,
 		// not tokenized by whitespace (regression test for JSON params bug).
@@ -494,7 +871,7 @@ steps:
 				return false
 			}
 			return dagRunDetails.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "DAG should complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "DAG should complete")
 
 		require.NotNil(t, dagRunDetails.DagRun.Params)
 		params := *dagRunDetails.DagRun.Params
@@ -506,6 +883,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithJSONPositionalArg", func(t *testing.T) {
+		t.Parallel()
 		// Case 2: No named params defined - JSON passed as positional arg.
 		// The entire JSON is stored as $1 and accessible via JSON path syntax ${1.key}.
 		spec := `
@@ -537,7 +915,7 @@ steps:
 				return false
 			}
 			return dagRunDetails.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "DAG should complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "DAG should complete")
 
 		require.NotNil(t, dagRunDetails.DagRun.Params)
 		params := *dagRunDetails.DagRun.Params
@@ -548,6 +926,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGAllowsFewerPositionalParamsThanDeclared", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params: "p1 p2"
 steps:
@@ -576,12 +955,13 @@ steps:
 				return false
 			}
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(5*time.Second), 500*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ExecuteDAGRejectsTooManyPositionalParams", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params: "p1 p2"
 steps:
@@ -609,6 +989,7 @@ steps:
 	})
 
 	t.Run("ExecuteDAGWithLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo_labels
@@ -636,13 +1017,14 @@ steps:
 				return false
 			}
 			return details.DagRunDetails.Labels != nil
-		}, 5*time.Second, 250*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 		assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("ExecuteDAGWithInvalidLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo
@@ -668,6 +1050,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGWithLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo_labels
@@ -695,13 +1078,14 @@ steps:
 				return false
 			}
 			return details.DagRunDetails.Labels != nil
-		}, 5*time.Second, 250*time.Millisecond)
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 		assert.ElementsMatch(t, labels, *details.DagRunDetails.Labels)
 
 		_ = server.Client().Delete("/api/v1/dags/" + dagName).ExpectStatus(http.StatusNoContent).Send(t)
 	})
 
 	t.Run("StartAndEnqueueRefuseParamsOverTheLimit", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 params:
   - PAYLOAD: ""
@@ -733,6 +1117,7 @@ steps:
 	// A per-run selector is kept in the run's own DAG snapshot, which is what
 	// the queue dispatcher, a retry, and a reschedule read.
 	t.Run("EnqueueDAGWithWorkerSelector", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 worker_selector: local
 steps:
@@ -763,6 +1148,7 @@ steps:
 	})
 
 	t.Run("WorkerSelectorRefusedWhenInvalidOrWithApproval", func(t *testing.T) {
+		t.Parallel()
 		plain := `
 steps:
   - name: echo
@@ -805,6 +1191,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGWithInvalidLabels", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 steps:
   - name: echo
@@ -830,6 +1217,7 @@ steps:
 	})
 
 	t.Run("EnqueueDAGRunFromSpec", func(t *testing.T) {
+		t.Parallel()
 		spec := fmt.Sprintf(`
 steps:
   - %s
@@ -855,10 +1243,11 @@ steps:
 
 			s := dagRun.DagRunDetails.Status
 			return s == api.Status(ir.Queued) || s == api.Status(ir.Running) || s == api.Status(ir.Succeeded)
-		}, 5*time.Second, 250*time.Millisecond, "expected DAG-run to reach queued state")
+		}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond, "expected DAG-run to reach queued state")
 	})
 
 	t.Run("HistoryGridDataUsesExecutionOrder", func(t *testing.T) {
+		t.Parallel()
 		spec := `
 type: graph
 steps:
@@ -892,7 +1281,7 @@ steps:
 				return false
 			}
 			return dagRunStatus.DagRun.Status == api.Status(ir.Succeeded)
-		}, dagRunEventuallyTimeout(10*time.Second), 500*time.Millisecond, "expected DAG to complete")
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond, "expected DAG to complete")
 
 		resp = server.Client().Get("/api/v1/dags/" + dagName + "/dag-runs").
 			ExpectStatus(http.StatusOK).Send(t)
@@ -910,10 +1299,15 @@ steps:
 		require.Less(t, pos["c_leaf"], pos["a_root"])
 		require.Less(t, pos["a_root"], pos["b_mid"])
 	})
+}
+
+// The DAG runs read host environment variables that TestMain sets.
+func TestDAGExplicitHostEnv(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
 
 	t.Run("StartPreservesExplicitEnvFromFilteredChild", func(t *testing.T) {
-		t.Setenv("API_START_EXPLICIT_ENV", "from-host")
-
+		t.Parallel()
 		spec := fmt.Sprintf(`
 env:
   - EXPORTED_SECRET: ${API_START_EXPLICIT_ENV}
@@ -950,7 +1344,7 @@ steps:
 				return false
 			}
 			return status.Status == ir.Succeeded
-		}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 		attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
 		require.NoError(t, err)
@@ -960,8 +1354,7 @@ steps:
 	})
 
 	t.Run("EnqueuePersistsExplicitEnvForFilteredChild", func(t *testing.T) {
-		t.Setenv("API_ENQUEUE_EXPLICIT_ENV", "from-host")
-
+		t.Parallel()
 		spec := fmt.Sprintf(`
 queue: api_enqueue_explicit_env
 env:
@@ -1024,7 +1417,7 @@ steps:
 				return false
 			}
 			return latestStatus.Status == ir.Succeeded
-		}, dagRunEventuallyTimeout(10*time.Second), 200*time.Millisecond)
+		}, dagRunEventuallyTimeout(10*time.Second), 50*time.Millisecond)
 
 		latestAttempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(dagName, body.DagRunId))
 		require.NoError(t, err)
@@ -1035,6 +1428,7 @@ steps:
 }
 
 func TestDAGQuotedEquals(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	const dagName = "quoted_equals"
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, dagName, []byte(`params: default
@@ -1058,13 +1452,14 @@ steps:
 			require.Eventually(t, func() bool {
 				return getJSONWhenAvailable(t, server, "/api/v1/dag-runs/"+dagName+"/"+runID, &details) &&
 					details.DagRunDetails.Params != nil
-			}, dagRunEventuallyTimeout(5*time.Second), 100*time.Millisecond)
+			}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 			require.Equal(t, `1=a=b bare c="x y"`, *details.DagRunDetails.Params)
 		})
 	}
 }
 
 func TestListDAGsMatchesFileNameWhenDagNameDiffers(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 
 	spec := `
@@ -1094,6 +1489,7 @@ steps:
 }
 
 func TestRecursiveDAGDiscoveryUsesFileNameAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.DAGDiscovery.Recursive = true
 	}))
@@ -1133,10 +1529,11 @@ steps:
 			return false
 		}
 		return status.DagRun.Status == api.Status(ir.Succeeded)
-	}, dagRunEventuallyTimeout(5*time.Second), 200*time.Millisecond)
+	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
 func TestExternalDAGFileSymlinkAPI(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 		cfg.DAGDiscovery.Symlinks = true
 	}))
@@ -1194,8 +1591,61 @@ func (s stubSchedulerStateStore) Load(context.Context) (*schedulerstate.State, e
 	return schedulerstate.Clone(s.state), nil
 }
 
+func (s stubSchedulerStateStore) LoadDAG(_ context.Context, dag string) (schedulerstate.DAGWatermark, error) {
+	return schedulerstate.CloneDAGWatermark(s.state.DAGs[dag]), nil
+}
+
 func (stubSchedulerStateStore) Save(context.Context, *schedulerstate.State) error {
 	return nil
+}
+
+func (stubSchedulerStateStore) LoadCatchup(context.Context) (map[string][]time.Time, error) {
+	return nil, nil
+}
+
+func (stubSchedulerStateStore) SaveCatchup(context.Context, map[string][]time.Time) error {
+	return nil
+}
+
+// A DAG's details, read or streamed, have the fields they had before the
+// slots a DAG missed moved to their own endpoint, so the live feed sends no
+// more on each update than it did then. A field added on purpose joins the
+// list here, after weighing what it adds to every update.
+func TestDAGDetailsPayloadShape(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	dag := helper.DAG(t, `
+name: details-shape
+schedule: "0 * * * *"
+steps:
+  - run: ./load.sh ${context.run.scheduled_at}
+`)
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	live, err := apiImpl.GetDAGDetailsData(context.Background(), dag.FileName())
+	require.NoError(t, err)
+	payload := reflect.TypeOf(live)
+	require.Equal(t, reflect.TypeFor[api.GetDAGDetails200JSONResponse](), payload, "the live feed sends the details as read")
+	var fields []string
+	for field := range payload.Fields() {
+		fields = append(fields, strings.Split(field.Tag.Get("json"), ",")[0])
+	}
+	assert.ElementsMatch(t, []string{
+		"dag", "editorHints", "errors", "latestBackfill", "latestDAGRun",
+		"localDags", "pinned", "spec", "suspended", "warnings",
+	}, fields)
 }
 
 func TestListDAGsDataPreservesNextRunAcrossSSEPath(t *testing.T) {
@@ -1774,6 +2224,120 @@ steps:
 	require.Equal(t, []string{dag.FileName()}, notified)
 }
 
+// A suspension, from its start to its resume, is a period in which the DAG's
+// slots do not run.
+func dagDefinitionSuspensionPeriod(t *testing.T, server test.Server) {
+	dag := server.DAG(t, `schedule: "0 * * * *"
+steps:
+  - run: "true"
+`)
+
+	for _, suspend := range []bool{true, false} {
+		server.Client().Post("/api/v1/dags/"+dag.FileName()+"/suspend", api.UpdateDAGSuspensionStateJSONRequestBody{
+			Suspend: suspend,
+		}).ExpectStatus(http.StatusOK).Send(t)
+	}
+
+	periods, _, err := store.NewPeriodStore(
+		server.Backend.Collection(persis.CollectionSchedulerState),
+		server.Backend.Collection(persis.CollectionSchedulerProcess),
+		nil,
+	).Ended(t.Context(), dag.FileName())
+	require.NoError(t, err)
+	require.Len(t, periods, 1)
+	assert.Equal(t, schedulerstate.PeriodSuspended, periods[0].Reason)
+	assert.False(t, periods[0].To.Before(periods[0].From))
+}
+
+// flakyPeriods is a period store whose AddSuspended fails while fail is set.
+type flakyPeriods struct {
+	schedulerstate.PeriodStore
+	fail bool
+}
+
+func (s *flakyPeriods) AddSuspended(ctx context.Context, dag string, suspended schedulerstate.Period) error {
+	if s.fail {
+		return errors.New("period store unavailable")
+	}
+	return s.PeriodStore.AddSuspended(ctx, dag, suspended)
+}
+
+// suspendFlags keeps when the suspension of each suspended DAG began, and
+// fails to change a flag while fail is set.
+type suspendFlags struct {
+	persis.DAGDefinitionStore
+	since map[string]time.Time
+	fail  bool
+}
+
+func (s *suspendFlags) GetMetadata(_ context.Context, id string) (*ir.DAG, error) {
+	return &ir.DAG{Name: strings.TrimSuffix(id, ".yaml")}, nil
+}
+
+func (s *suspendFlags) SetSuspended(_ context.Context, id string, suspended bool) error {
+	switch _, ok := s.since[id]; {
+	case s.fail:
+		return errors.New("flag store unavailable")
+	case suspended && !ok:
+		s.since[id] = time.Now()
+	case !suspended:
+		delete(s.since, id)
+	}
+	return nil
+}
+
+func (s *suspendFlags) SuspendedSince(_ context.Context, id string) (time.Time, bool, error) {
+	since, ok := s.since[id]
+	return since, ok, nil
+}
+
+// A resume records the suspension it ends before it clears the flag: one
+// whose period cannot be recorded fails and leaves the DAG suspended, and one
+// retried after the flag failed to clear records the period once, ending at
+// the retry, as the DAG stayed suspended until then.
+func TestUpdateDAGSuspensionState_RecordsPeriodBeforeResume(t *testing.T) {
+	t.Parallel()
+	helper := test.Setup(t)
+	backend := persistestutil.NewMemoryBackend()
+	periods := &flakyPeriods{PeriodStore: store.NewPeriodStore(
+		backend.Collection(persis.CollectionSchedulerState),
+		backend.Collection(persis.CollectionSchedulerProcess),
+		nil,
+	)}
+	flags := &suspendFlags{since: map[string]time.Time{}}
+	apiImpl := localapi.New(
+		persis.NewDAGRepository(flags, persis.DAGRepositoryOptions{}), helper.DAGRunRepository, helper.QueueStore,
+		helper.ProcRepository, helper.DAGRunMgr, helper.Config, nil, helper.ServiceRegistry, nil, nil,
+		localapi.WithPeriodStore(periods),
+	)
+	toggle := func(suspend bool) error {
+		_, err := apiImpl.UpdateDAGSuspensionState(t.Context(), api.UpdateDAGSuspensionStateRequestObject{
+			FileName: "etl.yaml",
+			Body:     &api.UpdateDAGSuspensionStateJSONRequestBody{Suspend: suspend},
+		})
+		return err
+	}
+	require.NoError(t, toggle(true))
+	since := flags.since["etl.yaml"]
+
+	periods.fail = true
+	require.Error(t, toggle(false), "a period that cannot be recorded")
+	assert.Contains(t, flags.since, "etl.yaml", "the DAG stays suspended")
+
+	periods.fail, flags.fail = false, true
+	require.Error(t, toggle(false), "a flag that cannot be cleared")
+	flags.fail = false
+	retried := time.Now()
+	require.NoError(t, toggle(false), "the retry")
+	assert.NotContains(t, flags.since, "etl.yaml")
+
+	ended, _, err := periods.Ended(t.Context(), "etl.yaml")
+	require.NoError(t, err)
+	require.Len(t, ended, 1, "the retry records no second period")
+	assert.True(t, since.Equal(ended[0].From), "from %s", ended[0].From)
+	assert.False(t, ended[0].To.Before(retried), "the period ends at %s, before the retry", ended[0].To)
+}
+
 func TestLegacySuspensionViaAPI(t *testing.T) {
 	t.Parallel()
 	helper := test.Setup(t, test.WithStatusPersistence())
@@ -1903,6 +2467,44 @@ steps:
 	text, ok := actionProperties["text"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "string", text["type"])
+}
+
+// A DAG's env includes the env of the global base config, which only
+// developers and above may read, so lower roles see env names without values.
+func TestGetDAGDetailsHidesEnvValuesBelowDeveloper(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t)
+	require.NoError(t, os.WriteFile(helper.Config.Paths.BaseConfig, []byte("env:\n  - BASE_TOKEN: base-secret\n"), 0o600))
+	dag := helper.DAG(t, "name: env-details\nsteps:\n  - run: echo hi\n")
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+		localapi.WithAuthService(stubAuthService{}),
+	)
+
+	envFor := func(role auth.Role) []string {
+		ctx := auth.WithUser(context.Background(), &auth.User{Role: role, WorkspaceAccess: auth.AllWorkspaceAccess()})
+		respObj, err := apiImpl.GetDAGDetails(ctx, api.GetDAGDetailsRequestObject{FileName: dag.FileName()})
+		require.NoError(t, err)
+		resp, ok := respObj.(api.GetDAGDetails200JSONResponse)
+		require.True(t, ok)
+		require.NotNil(t, resp.Dag)
+		require.NotNil(t, resp.Dag.Env)
+		return *resp.Dag.Env
+	}
+
+	assert.Contains(t, envFor(auth.RoleDeveloper), "BASE_TOKEN=base-secret")
+	assert.Contains(t, envFor(auth.RoleOperator), "BASE_TOKEN="+config.MaskedValue)
+	assert.Contains(t, envFor(auth.RoleViewer), "BASE_TOKEN="+config.MaskedValue)
 }
 
 func TestGetDAGDetails_EditorHintsKeepDistinctDescriptions(t *testing.T) {
@@ -2047,6 +2649,7 @@ func TestGetDAGDetails_NonExistent_Returns404(t *testing.T) {
 }
 
 func TestGetDAGsListDataIncludingAltDirs(t *testing.T) {
+	t.Parallel()
 	t.Run("lists DAGs from both directories with query filters applied to the combined set", func(t *testing.T) {
 		baseDir := t.TempDir()
 		altDir := t.TempDir()
@@ -2204,6 +2807,84 @@ steps:
 	require.NotEmpty(t, notice.Message)
 }
 
+// The spec view loads the DAG with the skills directory of the DAGs
+// directory, so a DAG with a valid skill shows no error.
+func TestGetDAGSpecFindsSkills(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+	folder := filepath.Join(helper.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	helper.CreateDAGFile(t, helper.Config.Paths.DAGsDir, "spec-skills", []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`))
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+	specRespObj, err := apiImpl.GetDAGSpec(context.Background(), api.GetDAGSpecRequestObject{FileName: "spec-skills"})
+	require.NoError(t, err)
+	assert.Empty(t, asGetDAGSpecResp(t, specRespObj).Errors)
+}
+
+// An enqueue through the API reloads the DAG with its params and the skills
+// directory, so a DAG with a valid skill is queued and its run keeps the
+// skill.
+func TestEnqueueDAGWithSkills(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t)
+	folder := filepath.Join(server.Config.Paths.DAGsDir, "skills", "tone")
+	require.NoError(t, os.MkdirAll(folder, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "SKILL.md"),
+		[]byte("---\nname: tone\ndescription: Rules of the voice\n---\nBe kind.\n"), 0o600))
+	spec := `
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      prompt: hi
+      skills: [tone]
+`
+	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "enqueue_skills",
+		Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var body api.EnqueueDAGDAGRun200JSONResponse
+	server.Client().Post("/api/v1/dags/enqueue_skills/enqueue", api.EnqueueDAGDAGRunJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	require.NotEmpty(t, body.DagRunId)
+
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef("enqueue_skills", body.DagRunId))
+	require.NoError(t, err)
+	dag, err := attempt.ReadDAG(server.Context)
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	require.Len(t, dag.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
+}
+
 // A step-output reference without depends is reported as an inferred
 // dependency on the step, not as a value-reference notice.
 func TestGetDAGDetailsIncludesInferredDepends(t *testing.T) {
@@ -2291,4 +2972,544 @@ steps:
 	notice := specResp.ValueReferenceNotices[0]
 	require.NotNil(t, notice.Class)
 	require.Equal(t, api.ValueReferenceNoticeClassRuntimeOnly, *notice.Class)
+}
+
+// TestListDAGsSortsByLastRunServerSide verifies that sorting the DAG list by
+// lastRun happens on the server across every page, not only within the loaded
+// rows. The most recently run DAG must come first in descending order.
+func TestListDAGsSortsByLastRunServerSide(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+
+	// Create three DAGs and give each a latest run with a distinct start time.
+	now := time.Now().UTC()
+	names := []string{"sort-lastrun-0", "sort-lastrun-1", "sort-lastrun-2"}
+	runTimes := []time.Time{now.Add(-3 * time.Minute), now.Add(-1 * time.Minute), now.Add(-2 * time.Minute)}
+	for i, name := range names {
+		dag := helper.DAG(t, fmt.Sprintf(`
+name: %s
+steps:
+  - run: echo hi
+`, name))
+		attempt, err := helper.DAGRunRepository.CreateAttempt(helper.Context, dag.DAG, runTimes[i], fmt.Sprintf("run-%d", i), persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := ir.InitialStatus(dag.DAG)
+		status.DAGRunID = fmt.Sprintf("run-%d", i)
+		status.AttemptID = attempt.ID()
+		status.Status = ir.Succeeded
+		status.StartedAt = runTimes[i].Format(time.RFC3339)
+		require.NoError(t, attempt.Open(helper.Context))
+		require.NoError(t, attempt.Write(helper.Context, status))
+		require.NoError(t, attempt.Close(helper.Context))
+	}
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	// Sort by lastRun descending: the most recently run DAG must come first.
+	order := api.ListDAGsParamsOrderDesc
+	sortField := api.ListDAGsParamsSortLastRun
+	listRespObj, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{Sort: &sortField, Order: &order},
+	})
+	require.NoError(t, err)
+	listResp, ok := listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, listResp.Dags, 3)
+	require.Equal(t, "sort-lastrun-1", listResp.Dags[0].Dag.Name)
+	require.Equal(t, "sort-lastrun-2", listResp.Dags[1].Dag.Name)
+	require.Equal(t, "sort-lastrun-0", listResp.Dags[2].Dag.Name)
+}
+
+// TestListDAGsSortsByStatusServerSide verifies that sorting the DAG list by
+// status happens on the server. In ascending order the lowest status value
+// comes first.
+func TestListDAGsSortsByStatusServerSide(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+
+	// Create three DAGs and give each a latest run with a distinct status.
+	now := time.Now().UTC()
+	names := []string{"sort-status-0", "sort-status-1", "sort-status-2"}
+	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.Running}
+	for i, name := range names {
+		dag := helper.DAG(t, fmt.Sprintf(`
+name: %s
+steps:
+  - run: echo hi
+`, name))
+		attempt, err := helper.DAGRunRepository.CreateAttempt(helper.Context, dag.DAG, now, fmt.Sprintf("run-%d", i), persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := ir.InitialStatus(dag.DAG)
+		status.DAGRunID = fmt.Sprintf("run-%d", i)
+		status.AttemptID = attempt.ID()
+		status.Status = statuses[i]
+		status.StartedAt = now.Format(time.RFC3339)
+		// A local Running run with no live process is repaired once its
+		// startup grace passes, which a slow runner can reach before the
+		// list call. A remote worker's status stands as written.
+		status.WorkerID = "worker-1"
+		require.NoError(t, attempt.Open(helper.Context))
+		require.NoError(t, attempt.Write(helper.Context, status))
+		require.NoError(t, attempt.Close(helper.Context))
+	}
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	// Sort by status ascending in the rank order: Running, Failed, Succeeded.
+	order := api.ListDAGsParamsOrderAsc
+	sortField := api.ListDAGsParamsSortStatus
+	listRespObj, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{Sort: &sortField, Order: &order},
+	})
+	require.NoError(t, err)
+	listResp, ok := listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, listResp.Dags, 3)
+	require.Equal(t, "sort-status-2", listResp.Dags[0].Dag.Name)
+	require.Equal(t, "sort-status-1", listResp.Dags[1].Dag.Name)
+	require.Equal(t, "sort-status-0", listResp.Dags[2].Dag.Name)
+}
+
+// TestListDAGsSortsByLastRunPaginates verifies that the server-side lastRun
+// sort paginates with the caller's page and perPage, not the unbounded page
+// used to load every DAG for the sort. With perPage 1 and page 2, exactly the
+// second most recently run DAG must come back.
+func TestListDAGsSortsByLastRunPaginates(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+
+	// Create three DAGs and give each a latest run with a distinct start time.
+	now := time.Now().UTC()
+	names := []string{"sort-paginate-0", "sort-paginate-1", "sort-paginate-2"}
+	runTimes := []time.Time{now.Add(-3 * time.Minute), now.Add(-1 * time.Minute), now.Add(-2 * time.Minute)}
+	for i, name := range names {
+		dag := helper.DAG(t, fmt.Sprintf(`
+name: %s
+steps:
+  - run: echo hi
+`, name))
+		attempt, err := helper.DAGRunRepository.CreateAttempt(helper.Context, dag.DAG, runTimes[i], fmt.Sprintf("run-%d", i), persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := ir.InitialStatus(dag.DAG)
+		status.DAGRunID = fmt.Sprintf("run-%d", i)
+		status.AttemptID = attempt.ID()
+		status.Status = ir.Succeeded
+		status.StartedAt = runTimes[i].Format(time.RFC3339)
+		require.NoError(t, attempt.Open(helper.Context))
+		require.NoError(t, attempt.Write(helper.Context, status))
+		require.NoError(t, attempt.Close(helper.Context))
+	}
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	// Sort by lastRun descending, one item per page, ask for page 2. The most
+	// recently run DAG is sort-paginate-1, so page 2 must be sort-paginate-2.
+	order := api.ListDAGsParamsOrderDesc
+	sortField := api.ListDAGsParamsSortLastRun
+	page := 2
+	perPage := 1
+	listRespObj, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{
+			Sort:    &sortField,
+			Order:   &order,
+			Page:    &page,
+			PerPage: &perPage,
+		},
+	})
+	require.NoError(t, err)
+	listResp, ok := listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, listResp.Dags, 1)
+	require.Equal(t, "sort-paginate-2", listResp.Dags[0].Dag.Name)
+	require.Equal(t, 3, listResp.Pagination.TotalRecords)
+
+	// A page past the end returns no DAGs instead of slicing out of range.
+	page = 5
+	listRespObj, err = apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{
+			Sort:    &sortField,
+			Order:   &order,
+			Page:    &page,
+			PerPage: &perPage,
+		},
+	})
+	require.NoError(t, err)
+	listResp, ok = listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Empty(t, listResp.Dags)
+	require.Equal(t, 3, listResp.Pagination.TotalRecords)
+}
+
+// TestListDAGsSortsByStatusNoRunLastDesc verifies that a DAG with no latest run
+// sorts last even in descending order, matching the documented behavior.
+func TestListDAGsSortsByStatusNoRunLastDesc(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+
+	// Two DAGs with runs (Succeeded and Failed) and one DAG with no run.
+	now := time.Now().UTC()
+	names := []string{"sort-norun-0", "sort-norun-1", "sort-norun-none"}
+	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.NotStarted}
+	for i, name := range names {
+		dag := helper.DAG(t, fmt.Sprintf(`
+name: %s
+steps:
+  - run: echo hi
+`, name))
+		if statuses[i] == ir.NotStarted {
+			continue
+		}
+		attempt, err := helper.DAGRunRepository.CreateAttempt(helper.Context, dag.DAG, now, fmt.Sprintf("run-%d", i), persis.DAGRunCreateAttemptOptions{})
+		require.NoError(t, err)
+		status := ir.InitialStatus(dag.DAG)
+		status.DAGRunID = fmt.Sprintf("run-%d", i)
+		status.AttemptID = attempt.ID()
+		status.Status = statuses[i]
+		status.StartedAt = now.Format(time.RFC3339)
+		require.NoError(t, attempt.Open(helper.Context))
+		require.NoError(t, attempt.Write(helper.Context, status))
+		require.NoError(t, attempt.Close(helper.Context))
+	}
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	// Sort by status descending. The no-run DAG must still come last.
+	order := api.ListDAGsParamsOrderDesc
+	sortField := api.ListDAGsParamsSortStatus
+	listRespObj, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{Sort: &sortField, Order: &order},
+	})
+	require.NoError(t, err)
+	listResp, ok := listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, listResp.Dags, 3)
+	require.Equal(t, "sort-norun-0", listResp.Dags[0].Dag.Name)
+	require.Equal(t, "sort-norun-1", listResp.Dags[1].Dag.Name)
+	require.Equal(t, "sort-norun-none", listResp.Dags[2].Dag.Name)
+}
+
+// writeLatestRun records a finished run for dag with the given status and
+// startedAt string, created at createdAt.
+func writeLatestRun(t *testing.T, helper test.Helper, dag *ir.DAG, runID string, status ir.Status, createdAt time.Time, startedAt string) {
+	t.Helper()
+	attempt, err := helper.DAGRunRepository.CreateAttempt(helper.Context, dag, createdAt, runID, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	st := ir.InitialStatus(dag)
+	st.DAGRunID = runID
+	st.AttemptID = attempt.ID()
+	st.Status = status
+	st.StartedAt = startedAt
+	require.NoError(t, attempt.Open(helper.Context))
+	require.NoError(t, attempt.Write(helper.Context, st))
+	require.NoError(t, attempt.Close(helper.Context))
+}
+
+// TestListDAGsSortsByLastRunParsesLegacyTime verifies that a run whose start
+// time was stored in the legacy "2006-01-02 15:04:05" format sorts by that
+// time instead of as "never ran".
+func TestListDAGsSortsByLastRunParsesLegacyTime(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+
+	now := time.Now().Truncate(time.Second)
+	runs := []struct {
+		name      string
+		createdAt time.Time
+		startedAt string
+	}{
+		{"sort-legacy-old", now.Add(-3 * time.Minute), now.Add(-3 * time.Minute).Format(time.RFC3339)},
+		{"sort-legacy-new", now.Add(-1 * time.Minute), now.Add(-1 * time.Minute).In(time.Local).Format("2006-01-02 15:04:05")},
+		{"sort-legacy-mid", now.Add(-2 * time.Minute), now.Add(-2 * time.Minute).Format(time.RFC3339)},
+	}
+	for i, run := range runs {
+		dag := helper.DAG(t, fmt.Sprintf(`
+name: %s
+steps:
+  - run: echo hi
+`, run.name))
+		writeLatestRun(t, helper, dag.DAG, fmt.Sprintf("run-%d", i), ir.Succeeded, run.createdAt, run.startedAt)
+	}
+
+	apiImpl := localapi.New(
+		helper.DAGRepository,
+		helper.DAGRunRepository,
+		helper.QueueStore,
+		helper.ProcRepository,
+		helper.DAGRunMgr,
+		helper.Config,
+		nil,
+		helper.ServiceRegistry,
+		nil,
+		nil,
+	)
+
+	order := api.ListDAGsParamsOrderDesc
+	sortField := api.ListDAGsParamsSortLastRun
+	listRespObj, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{Sort: &sortField, Order: &order},
+	})
+	require.NoError(t, err)
+	listResp, ok := listRespObj.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok)
+	require.Len(t, listResp.Dags, 3)
+	require.Equal(t, "sort-legacy-new", listResp.Dags[0].Dag.Name)
+	require.Equal(t, "sort-legacy-mid", listResp.Dags[1].Dag.Name)
+	require.Equal(t, "sort-legacy-old", listResp.Dags[2].Dag.Name)
+}
+
+// TestListDAGsRunSortFallsBackToNameAboveLimit verifies that a status or
+// lastRun sort over more matching DAGs than the limit is not rejected: the
+// list comes back sorted by name in the requested order, and errors[] says
+// why.
+func TestListDAGsRunSortFallsBackToNameAboveLimit(t *testing.T) {
+	t.Parallel()
+
+	helper := test.Setup(t, test.WithStatusPersistence())
+	writePinTestDAGs(t, helper, "run-a", "run-b", "other-c")
+	apiImpl, _ := newDAGPinAPI(t, helper, localapi.WithRunSortDAGLimitForTest(2))
+
+	for _, sortField := range []api.ListDAGsParamsSort{api.ListDAGsParamsSortStatus, api.ListDAGsParamsSortLastRun} {
+		t.Run(string(sortField), func(t *testing.T) {
+			// None of the DAGs has run, so the run sort would list them by
+			// name ascending. The fallback lists them by name descending.
+			order := api.ListDAGsParamsOrderDesc
+			resp, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+				Params: api.ListDAGsParams{Sort: &sortField, Order: &order},
+			})
+			require.NoError(t, err)
+			list, ok := resp.(*api.ListDAGs200JSONResponse)
+			require.True(t, ok, "expected 200 response, got %T", resp)
+			assert.Equal(t, []string{"run-b", "run-a", "other-c"}, listedFileNames(list.Dags))
+			assert.Equal(t, 3, list.Pagination.TotalRecords)
+			require.Len(t, list.Errors, 1)
+			assert.Contains(t, list.Errors[0], "sorting by "+string(sortField)+" is limited to 2 matching DAGs (found 3)")
+		})
+	}
+
+	// At the limit the run sort applies: with no runs it lists by name
+	// ascending whatever the order, and reports nothing.
+	order := api.ListDAGsParamsOrderDesc
+	sortField := api.ListDAGsParamsSortStatus
+	name := "run-"
+	resp, err := apiImpl.ListDAGs(context.Background(), api.ListDAGsRequestObject{
+		Params: api.ListDAGsParams{Sort: &sortField, Order: &order, Name: &name},
+	})
+	require.NoError(t, err)
+	list, ok := resp.(*api.ListDAGs200JSONResponse)
+	require.True(t, ok, "expected 200 response, got %T", resp)
+	assert.Equal(t, []string{"run-a", "run-b"}, listedFileNames(list.Dags))
+	assert.Empty(t, list.Errors)
+}
+
+const validateScopeSpec = `
+name: scope-spec
+params:
+  - region: eu
+consts:
+  - image: ${consts.missing}
+steps:
+  - name: fetch
+    id: fetch
+    run: echo hi
+    outputs:
+      - name: body
+        type: string
+  - name: use
+    run: echo ${steps.fetch.outputs.body}
+    depends: [fetch]
+`
+
+func dagDefinitionValidateScope(t *testing.T, server test.Server) {
+	name := "validate_scope"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name, Spec: validateScopeSpec,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.True(t, body.Valid)
+	require.Empty(t, body.Errors)
+
+	require.Len(t, body.ValueReferenceNotices, 1)
+	require.NotNil(t, body.ValueReferenceNotices[0].FieldPath)
+	assert.Equal(t, "consts.image", *body.ValueReferenceNotices[0].FieldPath)
+	require.Len(t, body.Issues, 1)
+	assert.Equal(t, api.ValidationIssueSeverityNotice, body.Issues[0].Severity)
+	assert.Equal(t, api.ValidationIssueSourceValueReference, body.Issues[0].Source)
+
+	require.NotNil(t, body.ReferenceScope)
+	scope := body.ReferenceScope
+	require.Len(t, scope.Params, 1)
+	assert.Equal(t, "${params.region}", scope.Params[0].Reference)
+	require.NotNil(t, scope.Params[0].DefaultValue)
+	assert.Equal(t, "eu", *scope.Params[0].DefaultValue)
+	require.Len(t, scope.Steps, 2)
+	fetch, use := scope.Steps[0], scope.Steps[1]
+	assert.Equal(t, "steps[0]", fetch.StepPath)
+	require.NotNil(t, fetch.Id)
+	assert.Equal(t, "fetch", *fetch.Id)
+	require.Len(t, fetch.Outputs, 1)
+	assert.Equal(t, "${steps.fetch.outputs.body}", fetch.Outputs[0].Reference)
+	assert.Equal(t, api.ReferenceScopeOutputSourceDeclared, fetch.Outputs[0].Source)
+	assert.Equal(t, api.ReferenceScopeStepOutputsKnownStatic, fetch.OutputsKnown)
+	assert.Equal(t, []string{"fetch"}, use.Upstream)
+}
+
+func dagDefinitionValidateInvalid(t *testing.T, server test.Server) {
+	name := "validate_invalid"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name,
+		Spec: "steps:\n  - name: a\n    run: echo a\n    depends: [missing]\n",
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.False(t, body.Valid)
+	require.NotEmpty(t, body.Errors)
+	var messages []string
+	for _, issue := range body.Issues {
+		if issue.Severity == api.ValidationIssueSeverityError {
+			messages = append(messages, issue.Message)
+		}
+	}
+	assert.Equal(t, body.Errors, messages)
+}
+
+func TestValidateIssuesBaseConfig(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("type: graph\n"), 0600))
+	name := "validate_base"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name,
+		Spec: "steps:\n  - name: build\n    run: echo b\n  - name: test\n    run: echo t\n    depends: [build]\n",
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.True(t, body.Valid)
+	require.NotNil(t, body.ReferenceScope)
+	require.Len(t, body.ReferenceScope.Steps, 2)
+	assert.Equal(t, []string{"build"}, body.ReferenceScope.Steps[1].Upstream)
+}
+
+func dagDefinitionSpecSha256(t *testing.T, server test.Server) {
+	spec := "steps:\n  - run: echo hash\n"
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "sha_get", Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	var body api.GetDAGSpec200JSONResponse
+	server.Client().Get("/api/v1/dags/sha_get/spec").
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	sum := sha256.Sum256([]byte(body.Spec))
+	assert.Equal(t, hex.EncodeToString(sum[:]), body.Sha256)
+	assert.Equal(t, spec, body.Spec)
+}
+
+func dagDefinitionUpdateSha256(t *testing.T, server test.Server) {
+	spec := "steps:\n  - run: echo one\n"
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "sha_put", Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+	var got api.GetDAGSpec200JSONResponse
+	server.Client().Get("/api/v1/dags/sha_put/spec").
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+
+	next := "steps:\n  - run: echo two\n"
+	var put api.UpdateDAGSpec200JSONResponse
+	server.Client().Put("/api/v1/dags/sha_put/spec", api.UpdateDAGSpecJSONRequestBody{
+		Spec: next, ExpectedSha256: &got.Sha256,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &put)
+	sum := sha256.Sum256([]byte(next))
+	assert.Equal(t, hex.EncodeToString(sum[:]), put.Sha256)
+
+	// The returned hash lets the client save again without a re-read.
+	server.Client().Put("/api/v1/dags/sha_put/spec", api.UpdateDAGSpecJSONRequestBody{
+		Spec: spec, ExpectedSha256: &put.Sha256,
+	}).ExpectStatus(http.StatusOK).Send(t)
+}
+
+func dagDefinitionUpdateConflict(t *testing.T, server test.Server) {
+	spec := "steps:\n  - run: echo one\n"
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+		Name: "sha_conflict", Spec: &spec,
+	}).ExpectStatus(http.StatusCreated).Send(t)
+
+	wrong := strings.Repeat("0", 64)
+	var apiErr api.Error
+	server.Client().Put("/api/v1/dags/sha_conflict/spec", api.UpdateDAGSpecJSONRequestBody{
+		Spec: "steps:\n  - run: echo two\n", ExpectedSha256: &wrong,
+	}).ExpectStatus(http.StatusConflict).Send(t).Unmarshal(t, &apiErr)
+	assert.Equal(t, api.ErrorCodeConflict, apiErr.Code)
+	assert.NotEmpty(t, apiErr.Message)
+
+	var got api.GetDAGSpec200JSONResponse
+	server.Client().Get("/api/v1/dags/sha_conflict/spec").
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &got)
+	assert.Equal(t, spec, got.Spec)
+}
+
+// A run whose attempt exists before its first status is written is not
+// absent: 404 would say it was never created, so it answers a server error
+// that tells a polling client to retry.
+func TestDAGRunDetailsBeforeFirstStatus(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	dag := createActivityDAG(t, server, "first_status")
+	_, err := server.DAGRunRepository.CreateAttempt(server.Context, dag, time.Now(), "starting", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	server.Client().Get("/api/v1/dags/first_status/dag-runs/starting").
+		ExpectStatus(http.StatusInternalServerError).Send(t)
 }

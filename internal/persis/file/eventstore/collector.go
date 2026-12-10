@@ -304,7 +304,7 @@ func (c *Collector) appendGroup(hour string, group []pendingInboxEvent) error {
 		removePersistedInboxFiles()
 		return fmt.Errorf("flush event log %s: %w", logPath, err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := fileutil.Sync(f); err != nil {
 		removePersistedInboxFiles()
 		return fmt.Errorf("sync event log %s: %w", logPath, err)
 	}

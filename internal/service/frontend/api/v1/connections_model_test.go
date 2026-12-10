@@ -1,0 +1,236 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apigen "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+)
+
+const (
+	testModelKey  = "sk-model-key-value"
+	testModelKey2 = "sk-model-key-rotated"
+	// testModelPath is a base URL path, which can hold a secret, so no
+	// response or audit entry shows it.
+	testModelPath = "/v1/path-secret-value"
+)
+
+func opsManager() context.Context {
+	return asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleManager}}})
+}
+
+func (f *connectionsFixture) createModel(ctx context.Context, body *apigen.CreateConnectionRequest) (apigen.Connection, error) {
+	body.Provider = new(apigen.CreateConnectionRequestProviderModel)
+	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
+	if err := expectResponse[apigen.CreateConnection201JSONResponse](resp, err); err != nil {
+		return apigen.Connection{}, err
+	}
+	return apigen.Connection(resp.(apigen.CreateConnection201JSONResponse)), nil
+}
+
+func (f *connectionsFixture) updateModel(ctx context.Context, name string, body *apigen.UpdateConnectionRequest) (apigen.Connection, error) {
+	resp, err := f.api.UpdateConnection(ctx, apigen.UpdateConnectionRequestObject{Name: name, Params: apigen.UpdateConnectionParams{Workspace: new("ops")}, Body: body})
+	if err := expectResponse[apigen.UpdateConnection200JSONResponse](resp, err); err != nil {
+		return apigen.Connection{}, err
+	}
+	return apigen.Connection(resp.(apigen.UpdateConnection200JSONResponse)), nil
+}
+
+// A manager creates a model connection with its own key, and it is
+// connected at once. Responses show the preset, each protocol's origin and
+// auth form, and when the key was set, never the key or a base URL's path.
+// A developer cannot create one.
+func TestCreateModelConnection(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	manager := opsManager()
+
+	created, err := f.createModel(manager, &apigen.CreateConnectionRequest{
+		Name: "openai-main", Preset: new("openai"), Key: new(testModelKey),
+		Protocols: &map[string]apigen.ModelProtocolRequest{
+			string(connection.ProtocolOpenAIChat): {BaseUrl: new("https://gateway.example.com" + testModelPath)},
+		},
+		AllowedModels: &[]string{"gpt-5"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ConnectionProviderNameModel, created.Provider)
+	assert.Equal(t, apigen.ConnectionGrantApiKey, created.Grant)
+	assert.Empty(t, created.App)
+	assert.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+	assert.Equal(t, "openai", valueOf(created.Preset))
+	assert.Equal(t, map[string]apigen.ModelProtocol{
+		string(connection.ProtocolOpenAIChat): {Origin: "https://gateway.example.com", Auth: apigen.ModelAuthBearer},
+	}, valueOf(created.Protocols))
+	assert.Equal(t, []string{"gpt-5"}, valueOf(created.AllowedModels))
+	assert.True(t, valueOf(created.KeySet))
+	assert.NotNil(t, created.KeyUpdatedAt)
+	cred := f.storedState(t, "openai-main").ModelCredential
+	require.NotNil(t, cred)
+	assert.Equal(t, testModelKey, cred.Key)
+	assert.Equal(t, "https://gateway.example.com"+testModelPath, cred.Endpoints[connection.ProtocolOpenAIChat].BaseURL)
+
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "openai-main", Params: apigen.GetConnectionParams{Workspace: new("ops")}})
+	require.NoError(t, err)
+	assert.Equal(t, created, apigen.Connection(got.(apigen.GetConnection200JSONResponse)))
+	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: new("ops")}})
+	require.NoError(t, err)
+
+	developer := asConnectionUser(auth.RoleViewer, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleDeveloper}}})
+	_, err = f.createModel(developer, &apigen.CreateConnectionRequest{Name: "other", Preset: new("anthropic"), Key: new(testModelKey)})
+	requireForbidden(t, err)
+
+	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
+	assert.Contains(t, f.audit.entries[0].Details, `"key_set":true`)
+	assert.Contains(t, f.audit.entries[0].Details, `"origins":{"openai-chat":"https://gateway.example.com"}`)
+	for _, payload := range []string{mustJSON(t, []any{created, got, list}), mustJSON(t, f.audit.entries)} {
+		assert.NotContains(t, payload, testModelKey)
+		assert.NotContains(t, payload, testModelPath)
+	}
+}
+
+// A model connection takes no field of a token's consumers, needs its key
+// for the api_key grant, holds none for the none grant, which only a
+// local-model preset takes, and has no token for any route to hand out.
+func TestModelConnectionRefusals(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	manager := opsManager()
+	app := f.createApp(t, f.admin())
+
+	for name, body := range map[string]*apigen.CreateConnectionRequest{
+		"no-key":       {Preset: new("anthropic")},
+		"blank-key":    {Preset: new("anthropic"), Key: new("  ")},
+		"control-key":  {Preset: new("anthropic"), Key: new("sk\x00key")},
+		"export":       {Preset: new("anthropic"), Key: new(testModelKey), AllowTokenExport: new(true)},
+		"app":          {Preset: new("anthropic"), Key: new(testModelKey), App: &app.Id},
+		"services":     {Preset: new("anthropic"), Key: new(testModelKey), Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}}},
+		"bound-hosts":  {Preset: new("anthropic"), Key: new(testModelKey), BoundHosts: &[]string{"api.anthropic.com"}},
+		"no-preset":    {Key: new(testModelKey)},
+		"none-cloud":   {Preset: new("anthropic"), Grant: new(apigen.CreateConnectionRequestGrantNone)},
+		"none-key":     {Preset: new("ollama"), Grant: new(apigen.CreateConnectionRequestGrantNone), Key: new(testModelKey)},
+		"oauth-grant":  {Preset: new("anthropic"), Key: new(testModelKey), Grant: new(apigen.CreateConnectionRequestGrantAuthorizationCode)},
+		"plain-http":   {Preset: new("anthropic"), Key: new(testModelKey), Protocols: &map[string]apigen.ModelProtocolRequest{"anthropic-messages": {BaseUrl: new("http://api.anthropic.com")}}},
+		"duplicate-id": {Preset: new("anthropic"), Key: new(testModelKey), AllowedModels: &[]string{"a", "a"}},
+	} {
+		body.Name = name
+		_, err := f.createModel(manager, body)
+		requireStatus(t, http.StatusBadRequest, err)
+		_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: name})
+		require.ErrorIs(t, err, connection.ErrNotFound, "%s: a refused create stores nothing", name)
+	}
+	// A key belongs to a model connection alone.
+	resp, err := f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: &apigen.CreateConnectionRequest{
+		Name: "google-key", App: &app.Id, Key: new(testModelKey),
+		Services: []apigen.ConnectionServiceRequest{{Name: "gmail", Access: apigen.ConnectionAccessRead}},
+	}})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
+	f.createConnection(t, f.admin(), "ops", "google", app.Id)
+	_, err = f.updateModel(manager, "google", &apigen.UpdateConnectionRequest{Key: new(testModelKey)})
+	requireStatus(t, http.StatusBadRequest, err)
+
+	local, err := f.createModel(manager, &apigen.CreateConnectionRequest{Name: "local", Preset: new("ollama"), Grant: new(apigen.CreateConnectionRequestGrantNone)})
+	require.NoError(t, err)
+	assert.Equal(t, apigen.ConnectionStatusConnected, local.Status)
+	assert.False(t, valueOf(local.KeySet))
+	assert.Len(t, valueOf(local.Protocols), 3)
+	_, err = f.createModel(manager, &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
+	require.NoError(t, err)
+
+	params := apigen.FetchConnectionTokenParams{Workspace: new("ops")}
+	fetched, err := f.api.FetchConnectionToken(manager, apigen.FetchConnectionTokenRequestObject{Name: "main", Params: params})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
+	started, err := f.api.StartConnectionAuthorization(manager, apigen.StartConnectionAuthorizationRequestObject{
+		Name: "main", Params: apigen.StartConnectionAuthorizationParams{Workspace: new("ops")},
+	})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.StartConnectionAuthorization200JSONResponse](started, err))
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "main", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
+	for _, payload := range []string{mustJSON(t, []any{fetched, started, tested}), mustJSON(t, f.audit.entries)} {
+		assert.NotContains(t, payload, testModelKey)
+	}
+}
+
+// A new key rotates the stored one, and a blank key keeps it. A change of
+// a base URL needs the key again, and its audit entry records the origin
+// the key went to before, never the key.
+func TestUpdateModelConnection(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	manager := opsManager()
+	created, err := f.createModel(manager, &apigen.CreateConnectionRequest{Name: "router", Preset: new("openrouter"), Key: new(testModelKey)})
+	require.NoError(t, err)
+
+	kept, err := f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Key: new(" "), AllowedModels: &[]string{"anthropic/claude-sonnet-4.6"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"anthropic/claude-sonnet-4.6"}, valueOf(kept.AllowedModels))
+	assert.Equal(t, created.KeyUpdatedAt, kept.KeyUpdatedAt)
+	assert.Equal(t, testModelKey, f.storedState(t, "router").ModelCredential.Key)
+	assert.Contains(t, f.audit.entries[len(f.audit.entries)-1].Details, `"key_set":false`)
+
+	moved := &map[string]apigen.ModelProtocolRequest{"openai-chat": {BaseUrl: new("https://proxy.example.com" + testModelPath)}}
+	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: moved})
+	requireStatus(t, http.StatusBadRequest, err)
+	assert.Len(t, f.storedState(t, "router").ModelCredential.Endpoints, 3, "a refused change keeps the stored URLs")
+
+	rotated, err := f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: moved, Key: new(testModelKey2)})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]apigen.ModelProtocol{
+		"openai-chat": {Origin: "https://proxy.example.com", Auth: apigen.ModelAuthBearer},
+	}, valueOf(rotated.Protocols))
+	assert.True(t, valueOf(rotated.KeySet))
+	assert.Equal(t, testModelKey2, f.storedState(t, "router").ModelCredential.Key)
+
+	// A model connection takes none of the fields of a token's consumers.
+	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{AllowTokenExport: new(true)})
+	requireStatus(t, http.StatusBadRequest, err)
+	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{BoundHosts: &[]string{"evil.example.com"}})
+	requireStatus(t, http.StatusBadRequest, err)
+
+	last := f.audit.entries[len(f.audit.entries)-1]
+	assert.Equal(t, "connection_update", last.Action)
+	assert.Contains(t, last.Details, `"previous_origins":{"anthropic-messages":"https://openrouter.ai"`)
+	assert.Contains(t, last.Details, `"origins":{"openai-chat":"https://proxy.example.com"}`)
+	assert.Contains(t, last.Details, `"key_set":true`)
+
+	// An empty map resets the connection to every protocol of its preset,
+	// whose base URLs are new to the stored key, so it needs the key again.
+	_, err = f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: &map[string]apigen.ModelProtocolRequest{}})
+	requireStatus(t, http.StatusBadRequest, err)
+	reset, err := f.updateModel(manager, "router", &apigen.UpdateConnectionRequest{Protocols: &map[string]apigen.ModelProtocolRequest{}, Key: new(testModelKey2)})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]apigen.ModelProtocol{
+		"anthropic-messages": {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+		"openai-chat":        {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+		"openai-responses":   {Origin: "https://openrouter.ai", Auth: apigen.ModelAuthBearer},
+	}, valueOf(reset.Protocols))
+	for _, payload := range []string{mustJSON(t, []any{kept, rotated, reset}), mustJSON(t, f.audit.entries)} {
+		assert.NotContains(t, payload, testModelKey)
+		assert.NotContains(t, payload, testModelKey2)
+		assert.NotContains(t, payload, testModelPath)
+	}
+}
+
+// A create whose key cannot be saved removes the record again, so no
+// connection is left without its key, and records no create.
+func TestCreateModelConnectionRollsBack(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	f.states.err = errors.New("disk full")
+
+	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
+	require.ErrorContains(t, err, "disk full")
+	assert.NotContains(t, err.Error(), testModelKey)
+	_, err = f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "main"})
+	require.ErrorIs(t, err, connection.ErrNotFound)
+	assert.Empty(t, auditActionsOf(f.audit, "connection_create"))
+}

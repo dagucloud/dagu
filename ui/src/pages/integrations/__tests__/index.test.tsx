@@ -4,25 +4,48 @@
 import { render, screen } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import IntegrationsPage from '..';
 
-describe('IntegrationsPage', () => {
-  it('renders integration links', () => {
-    const setTitle = vi.fn();
+const useCanManageWebhooksMock = vi.fn();
 
-    render(
-      <MemoryRouter>
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanManageWebhooks: () => useCanManageWebhooksMock(),
+}));
+
+beforeEach(() => {
+  useCanManageWebhooksMock.mockReturnValue(true);
+});
+
+function renderPage(connectionsEnabled: boolean) {
+  const setTitle = vi.fn();
+
+  render(
+    <MemoryRouter>
+      <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
         <AppBarContext.Provider value={{ setTitle } as never}>
           <IntegrationsPage />
         </AppBarContext.Provider>
-      </MemoryRouter>
-    );
+      </ConfigContext.Provider>
+    </MemoryRouter>
+  );
+
+  return { setTitle };
+}
+
+describe('IntegrationsPage', () => {
+  it('renders integration links', () => {
+    const { setTitle } = renderPage(true);
 
     expect(
       screen.getByRole('heading', { name: /integrations/i })
     ).toBeVisible();
+    expect(screen.getByRole('link', { name: /connections/i })).toHaveAttribute(
+      'href',
+      '/connections'
+    );
     expect(screen.getByRole('link', { name: /webhooks/i })).toHaveAttribute(
       'href',
       '/webhooks'
@@ -37,5 +60,23 @@ describe('IntegrationsPage', () => {
       screen.getByText('Explore authenticated REST API endpoints.')
     ).toBeVisible();
     expect(setTitle).toHaveBeenCalledWith('Integrations');
+  });
+
+  it('leaves out Connections while connections are off', () => {
+    renderPage(false);
+
+    expect(
+      screen.queryByRole('link', { name: /connections/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /webhooks/i })).toBeVisible();
+  });
+
+  it('leaves out Webhooks for users who cannot manage them', () => {
+    useCanManageWebhooksMock.mockReturnValue(false);
+    renderPage(true);
+
+    expect(
+      screen.queryByRole('link', { name: /webhooks/i })
+    ).not.toBeInTheDocument();
   });
 });

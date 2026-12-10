@@ -17,12 +17,15 @@ import (
 )
 
 func TestAPITerminateLocalRun_DoesNotRequireCoordinator(t *testing.T) {
+	parallelUnlessWindows(t)
+
 	server := test.SetupServer(t)
 	h := intgharness.New(t, server.Helper)
 
 	const dagName = "intg_local_stop_regression"
-	releaseFile := t.TempDir() + "/release"
-	release := h.Marker(releaseFile)
+	dir := t.TempDir()
+	started := h.Marker(dir + "/started")
+	release := h.Marker(dir + "/release")
 	t.Cleanup(func() {
 		release.Write("ok")
 	})
@@ -30,7 +33,7 @@ func TestAPITerminateLocalRun_DoesNotRequireCoordinator(t *testing.T) {
   - name: hold
     run: |
 %s
-`, indentTestScript(release.WaitCommand(), 6))
+`, indentTestScript(test.JoinLines(started.TouchCommand(), release.WaitCommand()), 6))
 
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: dagName,
@@ -47,6 +50,9 @@ func TestAPITerminateLocalRun_DoesNotRequireCoordinator(t *testing.T) {
 	require.NotEmpty(t, startBody.DagRunId)
 
 	waitForAPIRunStatus(t, server, dagName, startBody.DagRunId, []ir.Status{ir.Running}, intgTestTimeout(10*time.Second), false)
+	// Once its step runs, the run takes a stop at once; before, it reads the
+	// stop from its attempt every few seconds.
+	started.RequireExists(10 * time.Second)
 
 	server.Client().Post(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/stop", dagName, startBody.DagRunId),

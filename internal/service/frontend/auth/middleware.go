@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -53,6 +54,10 @@ type Options struct {
 	// When false (e.g., auth mode "none"), credentials are validated if provided
 	// but unauthenticated requests are allowed through.
 	AuthRequired bool
+	// SocketUser, when set, gives the user that a request on the local socket
+	// without a credential acts as. Such a request gets 401 when it fails,
+	// and while it stays open, its context ends once that user changes.
+	SocketUser SocketUser
 }
 
 const (
@@ -151,6 +156,14 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 				return
 			}
 
+			if ActsAsSocketUser(r, opts.SocketUser) {
+				serveSocketUser(w, r, opts.SocketUser, next, func() {
+					callDenied(opts, r, DenialReasonAuthFailed, nil)
+					requireBearerAuth(w, opts.Realm)
+				})
+				return
+			}
+
 			// Extract bearer token once for both JWT and API key checks
 			var bearerToken string
 			if jwtEnabled || apiKeyEnabled {
@@ -188,6 +201,7 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 						Username:        "apikey:" + apiKey.Name,
 						Role:            apiKey.Role,
 						WorkspaceAccess: auth.CloneWorkspaceAccess(apiKey.WorkspaceAccess),
+						ProjectGrants:   slices.Clone(apiKey.ProjectGrants),
 					}
 					ctx := auth.WithAPIKey(auth.WithUser(r.Context(), syntheticUser), apiKey)
 					next.ServeHTTP(w, r.WithContext(ctx))

@@ -39,7 +39,7 @@ func TestStopTerminatesActiveRun(t *testing.T) {
 	// excluding "Succeeded"/"Running": those negative checks would also
 	// pass for a stalled non-terminal status such as "Queued" if status
 	// finalization got stuck after the process exited.
-	waitForStatus(t, dagu, env, runID, "long_running.yaml", "Aborted")
+	dagu.WaitForStatus(env, runID, "long_running.yaml", "Aborted")
 }
 
 // Step cleanup must leave abort and exit handlers time to complete.
@@ -61,7 +61,7 @@ func TestStopPreservesHandlers(t *testing.T) {
 			dagu.RunWithEnv(env, "stop", "--run-id="+runID, file).ExpectExitCode(0)
 			waitForProcessDone(t, proc)
 			dagu.ExpectTextFileContent("handlers.out", "abort\nexit\n")
-			waitForStatus(t, dagu, env, runID, file, "Aborted")
+			dagu.WaitForStatus(env, runID, file, "Aborted")
 		})
 	}
 }

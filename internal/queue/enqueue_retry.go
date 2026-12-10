@@ -11,10 +11,25 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/google/uuid"
 )
 
 // ErrRetryStaleLatest indicates the caller tried to retry a non-latest attempt.
 var ErrRetryStaleLatest = errors.New("retry target is no longer the latest attempt")
+
+// ErrRetryDisabled indicates the run is terminal and does not accept retries.
+var ErrRetryDisabled = errors.New("this run cannot be retried; start a new run instead")
+
+var errRetryAdmissionExists = errors.New("retry admission item already exists")
+
+// CheckRetryable returns ErrRetryDisabled for a terminal run that disables
+// retries. Active runs, such as one waiting for a human task, pass.
+func CheckRetryable(status *ir.DAGRunStatus) error {
+	if status != nil && status.RetryDisabled && status.Status.IsTerminal() {
+		return ErrRetryDisabled
+	}
+	return nil
+}
 
 const (
 	retryEnqueueRollbackTimeout = 10 * time.Second
@@ -31,6 +46,9 @@ type RetryAdmission struct {
 	root       ir.DAGRunRef
 	original   ir.DAGRunStatus
 	queued     ir.DAGRunStatus
+	// rollbackGuard, when set, runs inside the rollback CAS lock to refuse
+	// reverting an admission whose queue item already exists.
+	rollbackGuard func(context.Context, *ir.DAGRunStatus) error
 }
 
 // Rollback restores the checkpoint only if this admission still owns the run.
@@ -39,7 +57,7 @@ func (a *RetryAdmission) Rollback(ctx context.Context) error {
 	if root.Zero() {
 		root = a.queued.DAGRun()
 	}
-	return rollbackQueuedRetry(ctx, a.repository, a.queued.DAGRun(), root, &a.queued, &a.original)
+	return rollbackQueuedRetry(ctx, a.repository, a.queued.DAGRun(), root, &a.queued, &a.original, a.rollbackGuard)
 }
 
 // RunProcesses reports whether the execution that recorded an attempt still
@@ -135,15 +153,56 @@ func EnqueueRetry(
 	if queueStore == nil {
 		return false, errors.New("enqueue retry: queue store is not configured")
 	}
-	admission, err := PrepareRetry(ctx, dagRunRepository, dag, status, opts)
-	if err != nil || admission == nil {
+	admissionStore, recoverable := queueStore.(RetryAdmissionStore)
+	recoverable = recoverable && opts.Resume
+	admission, err := prepareRetry(ctx, dagRunRepository, dag, status, opts, recoverable)
+	if err != nil {
 		return false, err
+	}
+	if recoverable {
+		target := status
+		if admission != nil {
+			target = admission.Status
+			admission.rollbackGuard = func(guardCtx context.Context, latest *ir.DAGRunStatus) error {
+				name := retryProcGroup(dag, latest)
+				if name == "" {
+					return nil
+				}
+				state, err := admissionStore.RetryAdmissionState(guardCtx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+				if err != nil {
+					return fmt.Errorf("check retry admission before rollback: %w", err)
+				}
+				switch state {
+				case RetryAdmissionAbsent:
+					return nil
+				case RetryAdmissionIndexed:
+					return ErrRetryStaleLatest
+				case RetryAdmissionPresent:
+					return errRetryAdmissionExists
+				default:
+					return nil
+				}
+			}
+		}
+		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts.RootDAGRun)
+		if enqueueErr == nil {
+			return queued, nil
+		}
+		if admission != nil {
+			if rollbackErr := admission.Rollback(ctx); rollbackErr != nil {
+				return false, fmt.Errorf("enqueue retry: %w; rollback queued retry status: %w", enqueueErr, rollbackErr)
+			}
+		}
+		return false, fmt.Errorf("enqueue retry: %w", enqueueErr)
+	}
+	if admission == nil {
+		return false, nil
 	}
 	var enqueueErr error
 	if procGroup := retryProcGroup(dag, admission.Status); procGroup == "" {
 		enqueueErr = errors.New("proc group is empty")
 	} else {
-		enqueueErr = queueStore.Enqueue(ctx, procGroup, QueuePriorityLow, admission.Status.DAGRun())
+		enqueueErr = queueStore.Enqueue(ctx, procGroup, PriorityOf(admission.Status), admission.Status.DAGRun())
 	}
 	if enqueueErr == nil {
 		return true, nil
@@ -164,11 +223,25 @@ func PrepareRetry(
 	status *ir.DAGRunStatus,
 	opts EnqueueRetryOptions,
 ) (*RetryAdmission, error) {
+	return prepareRetry(ctx, dagRunRepository, dag, status, opts, false)
+}
+
+func prepareRetry(
+	ctx context.Context,
+	dagRunRepository *persis.DAGRunRepository,
+	dag *ir.DAG,
+	status *ir.DAGRunStatus,
+	opts EnqueueRetryOptions,
+	recoverable bool,
+) (*RetryAdmission, error) {
 	if dagRunRepository == nil {
 		return nil, errors.New("enqueue retry: DAG-run repository is not configured")
 	}
 	if status == nil {
 		return nil, errors.New("enqueue retry: DAG-run status is nil")
+	}
+	if err := CheckRetryable(status); err != nil {
+		return nil, err
 	}
 	if status.Status == ir.Queued {
 		return nil, nil
@@ -189,6 +262,10 @@ func PrepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
+			// The caller's status may be a summary without the attribute.
+			if err := CheckRetryable(latest); err != nil {
+				return err
+			}
 			snapshot := *latest
 			originalStatus = &snapshot
 			now := time.Now()
@@ -203,6 +280,10 @@ func PrepareRetry(
 			latest.LeaseAt = 0
 			latest.TriggerType = ir.TriggerTypeRetry
 			latest.Resume = opts.Resume
+			latest.ResumeAdmission = nil
+			if recoverable {
+				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
+			}
 			if opts.TriggerActor != nil {
 				latest.TriggerActor = *opts.TriggerActor
 			}
@@ -215,6 +296,9 @@ func PrepareRetry(
 			return nil
 		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: opts.RootDAGRun},
 	)
+	if errors.Is(err, ErrRetryDisabled) {
+		return nil, ErrRetryDisabled
+	}
 	if err != nil {
 		return nil, fmt.Errorf("persist queued retry status: %w", err)
 	}
@@ -246,6 +330,7 @@ func rollbackQueuedRetry(
 	root ir.DAGRunRef,
 	queued *ir.DAGRunStatus,
 	original *ir.DAGRunStatus,
+	rollbackGuard func(context.Context, *ir.DAGRunStatus) error,
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryEnqueueRollbackTimeout)
 	defer cancel()
@@ -255,8 +340,17 @@ func rollbackQueuedRetry(
 		queued.AttemptID,
 		ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
-			if latest.QueuedAt != queued.QueuedAt {
+			ownsAdmission := latest.ResumeAdmission == nil && queued.ResumeAdmission == nil
+			if latest.ResumeAdmission != nil && queued.ResumeAdmission != nil {
+				ownsAdmission = latest.ResumeAdmission.ID == queued.ResumeAdmission.ID && !latest.ResumeAdmission.Admitted
+			}
+			if latest.QueuedAt != queued.QueuedAt || !ownsAdmission {
 				return ErrRetryStaleLatest
+			}
+			if rollbackGuard != nil {
+				if err := rollbackGuard(ctx, latest); err != nil {
+					return err
+				}
 			}
 			latest.Status = original.Status
 			latest.QueuedAt = original.QueuedAt
@@ -268,10 +362,11 @@ func rollbackQueuedRetry(
 			latest.TriggerType = original.TriggerType
 			latest.TriggerActor = original.TriggerActor
 			latest.Resume = original.Resume
+			latest.ResumeAdmission = original.ResumeAdmission
 			latest.AutoRetryCount = original.AutoRetryCount
 			latest.Root = original.Root
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root},
+		}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root, ExpectedAttemptKey: queued.AttemptKey},
 	)
 	if err != nil {
 		return err

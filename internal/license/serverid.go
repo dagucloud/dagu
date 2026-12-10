@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // GetOrCreateServerID reads the server ID from the license directory.
@@ -83,7 +85,7 @@ func regenerateServerID(idPath string) (string, error) {
 		_ = tmp.Close()
 		return "", fmt.Errorf("failed to write server ID: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
+	if err := fileutil.Sync(tmp); err != nil {
 		_ = tmp.Close()
 		return "", fmt.Errorf("failed to sync server ID file: %w", err)
 	}

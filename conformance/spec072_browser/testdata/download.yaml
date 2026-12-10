@@ -6,13 +6,35 @@ llm:
   provider: local
   model: test-model
   base_url: ${LLM_BASE_URL}
+# The steps take turns in one browser; each saves its downloads apart.
+max_active_steps: 1
 steps:
   - id: fetch
     action: browser.run
     with:
       url: ${SHOP_URL}
+      browser:
+        share: shop
       do:
         - act: Click the Download report link
   - id: check
     depends: fetch
     run: cat "$DAG_RUN_ARTIFACTS_DIR/browser/fetch/downloads/report.csv" > report.out
+  - id: published
+    depends: fetch
+    env:
+      DOWNLOADS: ${steps.fetch.outputs.downloads}
+    run: printf '%s' "$DOWNLOADS" > downloads.out
+  # A goto to the file ends once the download begins.
+  - id: fetch_goto
+    action: browser.run
+    with:
+      url: ${SHOP_URL}
+      browser:
+        share: shop
+      do:
+        - goto: ${SHOP_URL}/report.csv
+          timeout: 30s
+  - id: check_goto
+    depends: fetch_goto
+    run: cat "$DAG_RUN_ARTIFACTS_DIR/browser/fetch_goto/downloads/report.csv" > report_goto.out

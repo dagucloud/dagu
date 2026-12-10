@@ -8,6 +8,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -138,9 +140,9 @@ func (d *SQLiteDriver) QuoteIdentifier(name string) string {
 }
 
 // BuildInsertQuery generates a multi-row INSERT statement for SQLite.
-// Note: SQLite uses INSERT OR IGNORE/REPLACE which doesn't need conflictTarget or updateColumns,
-// but we accept these parameters for interface compatibility with PostgreSQL.
-func (d *SQLiteDriver) BuildInsertQuery(table string, columns []string, rowCount int, onConflict, conflictTarget string, updateColumns []string) string {
+// SQLite's INSERT OR IGNORE/REPLACE needs no conflict target or update
+// columns; those parameters exist for the Driver interface.
+func (d *SQLiteDriver) BuildInsertQuery(table string, columns []string, rowCount int, onConflict, _ string, _ []string) string {
 	var sb strings.Builder
 
 	// SQLite uses INSERT OR IGNORE / INSERT OR REPLACE
@@ -190,17 +192,71 @@ func extractDBPath(dsn string) string {
 	// Handle "file:" prefix
 	if after, ok := strings.CutPrefix(dsn, "file:"); ok {
 		path := after
-		// Remove query parameters
-		if idx := strings.Index(path, "?"); idx >= 0 {
+		// SQLite ends a file: URI path at its query or fragment.
+		if idx := strings.IndexAny(path, "?#"); idx >= 0 {
 			path = path[:idx]
 		}
-		return path
+		return uriFilePath(decodeURIPath(path))
 	}
 	// Plain file path
 	if before, _, ok := strings.Cut(dsn, "?"); ok {
 		return before
 	}
 	return dsn
+}
+
+// uriFilePath turns the decoded path of a file: URI into an OS path. It drops
+// an empty or localhost authority, as in file:///data/app.db, and on Windows
+// the slash before a drive letter, as in file:/C:/data/app.db.
+func uriFilePath(path string) string {
+	if rest, ok := strings.CutPrefix(path, "//"); ok {
+		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
+			if authority := rest[:idx]; authority == "" || authority == "localhost" {
+				path = rest[idx:]
+			}
+		}
+	}
+	if runtime.GOOS == "windows" && len(path) >= 3 && path[0] == '/' && path[2] == ':' && isASCIILetter(path[1]) {
+		path = path[1:]
+	}
+	return filepath.FromSlash(path)
+}
+
+func isASCIILetter(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// decodeURIPath decodes each valid %XX escape in a file: URI path and keeps
+// any other % as written, as SQLite does.
+func decodeURIPath(path string) string {
+	if !strings.Contains(path, "%") {
+		return path
+	}
+	var b strings.Builder
+	for i := 0; i < len(path); i++ {
+		if path[i] == '%' && i+2 < len(path) && isHex(path[i+1]) && isHex(path[i+2]) {
+			b.WriteByte(unhex(path[i+1])<<4 | unhex(path[i+2]))
+			i += 2
+			continue
+		}
+		b.WriteByte(path[i])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c >= 'a':
+		return c - 'a' + 10
+	case c >= 'A':
+		return c - 'A' + 10
+	default:
+		return c - '0'
+	}
 }
 
 func init() {

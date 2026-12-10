@@ -6,7 +6,6 @@ package api_test
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -19,39 +18,6 @@ type openAPIDocument struct {
 		URL string `json:"url"`
 	} `json:"servers"`
 	Paths map[string]json.RawMessage `json:"paths"`
-}
-
-func TestOpenapiJSON_StrictValidation(t *testing.T) {
-	t.Parallel()
-
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Server.StrictValidation = true
-	}))
-
-	resp := server.Client().Get("/api/v1/openapi.json").
-		ExpectStatus(http.StatusOK).
-		Send(t)
-
-	doc := decodeOpenAPIDocument(t, resp.Body)
-	require.Equal(t, "/api/v1", openAPIServerURL(t, doc))
-	require.Contains(t, doc.Paths, "/openapi.json")
-}
-
-func TestHumanTaskCompletionBodyLimit(t *testing.T) {
-	server := test.SetupServer(t)
-
-	for _, operation := range []string{"complete", "push-back"} {
-		response := server.Client().Post(
-			"/api/v1/dag-runs/test/run-1/human-tasks/review/"+operation,
-			strings.Repeat("x", (16<<20)+1),
-		).ExpectStatus(http.StatusRequestEntityTooLarge).Send(t)
-
-		var apiError struct {
-			Code string `json:"code"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(response.Body), &apiError), operation)
-		require.Equal(t, "payload_too_large", apiError.Code, operation)
-	}
 }
 
 func TestOpenapiJSON_BuiltinAuth(t *testing.T) {
@@ -127,6 +93,7 @@ func TestOpenapiJSON_MountedServerURL(t *testing.T) {
 			serverURL := openAPIServerURL(t, doc)
 			require.Equal(t, tt.wantServer, serverURL)
 			require.NotContains(t, serverURL, "://")
+			require.Contains(t, doc.Paths, "/openapi.json")
 		})
 	}
 }

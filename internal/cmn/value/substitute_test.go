@@ -286,6 +286,20 @@ func TestRunCommandWithContext_WithScope(t *testing.T) {
 	assert.Equal(t, "hello", result)
 }
 
+// A command substituted with no scope runs with the process environment
+// without Dagu's own credentials.
+func TestRunCommandWithContext_WithoutScopeHidesDaguCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Skipping tests on Windows")
+	}
+	t.Setenv("DAGU_AUTH_BASIC_PASSWORD", "server-password")
+	t.Setenv("CMD_TEST_VISIBLE", "visible")
+
+	result, err := runCommandWithContext(context.Background(), `echo "${DAGU_AUTH_BASIC_PASSWORD:-hidden} ${CMD_TEST_VISIBLE}"`)
+	require.NoError(t, err)
+	assert.Equal(t, "hidden visible", result)
+}
+
 func TestShellCommandFromContext(t *testing.T) {
 	t.Run("PrefersConfigDefaultShell", func(t *testing.T) {
 		scope := NewEnvScope(nil, false).WithEntry("SHELL", "/usr/bin/bash", EnvSourceOS)
@@ -305,4 +319,147 @@ func TestShellCommandFromContext(t *testing.T) {
 
 		assert.Equal(t, "/usr/bin/bash", shellCommandFromContext(ctx))
 	})
+}
+
+// PowerShell also reads the typographic quotes ‘ ’ ‚ ‛ and “ ” „ as quotes,
+// so an inserted value must escape them to stay inside its string.
+func TestPowerShellLiteralQuotes(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		name    string
+		value   string
+		command string
+		want    string
+	}{
+		{
+			name:    "single-quoted",
+			value:   "a’; calc; ‘b",
+			command: "Write-Output 'x" + placeholder + "'",
+			want:    "Write-Output 'xa’’; calc; ‘‘b'",
+		},
+		{
+			name:    "unquoted",
+			value:   "a‚; calc; ‛b",
+			command: "Write-Output " + placeholder,
+			want:    "Write-Output 'a‚‚; calc; ‛‛b'",
+		},
+		{
+			name:    "double-quoted",
+			value:   "a”; calc; “b„",
+			command: `Write-Output "x` + placeholder + `"`,
+			want:    "Write-Output \"xa`”; calc; `“b`„\"",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand(tt.command, "pwsh", placeholder, tt.value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// PowerShell escapes with a backtick, reads a backslash as a plain byte, and
+// has no arithmetic, so its quotes end where POSIX quotes would not.
+func TestPowerShellQuoteContext(t *testing.T) {
+	t.Parallel()
+
+	const (
+		placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+		value       = "$(calc); calc"
+	)
+	tests := []struct {
+		name    string
+		command string
+		want    string
+	}{
+		{
+			name:    "after a path ending in a backslash",
+			command: `Get-ChildItem "C:\logs\" -Filter ` + placeholder,
+			want:    `Get-ChildItem "C:\logs\" -Filter '$(calc); calc'`,
+		},
+		{
+			name:    "after an escaped apostrophe",
+			command: "Write-Output `'" + placeholder,
+			want:    "Write-Output `''$(calc); calc'",
+		},
+		{
+			name:    "inside grouping parentheses",
+			command: `if ((Test-Path "C:\` + placeholder + `")) { 'yes' }`,
+			want:    "if ((Test-Path \"C:\\`$(calc); calc\")) { 'yes' }",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand(tt.command, "pwsh", placeholder, value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// PowerShell compares and adds a quoted number as a string: '10' -gt 3 is
+// false and '5' + 1 is "51". A plain number therefore goes in bare.
+func TestPowerShellNumberValue(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		value string
+		want  string
+	}{
+		{value: "10", want: "if (10 -gt 3) { 'yes' }"},
+		{value: "-2.5", want: "if (-2.5 -gt 3) { 'yes' }"},
+		{value: "10; calc", want: "if ('10; calc' -gt 3) { 'yes' }"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand("if ("+placeholder+" -gt 3) { 'yes' }", "pwsh", placeholder, tt.value)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// cmd.exe has no quoting that keeps every value literal, so only a plain word
+// goes into a command and any other value fails the substitution.
+func TestCmdValue(t *testing.T) {
+	t.Parallel()
+
+	const placeholder = "\uE000DAGU_EXPANDED_VAR_1__"
+	tests := []struct {
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{value: `C:\cfg\app-1.ini`, want: `type C:\cfg\app-1.ini`},
+		{value: "a & calc", wantErr: true},
+		{value: "1==1 calc", wantErr: true},
+		{value: "%SECRET%", wantErr: true},
+		{value: "'quoted'", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Parallel()
+			got, err := restoreValueInCommand("type "+placeholder, "cmd.exe", placeholder, tt.value)
+			if tt.wantErr {
+				require.ErrorIs(t, err, errValueNotCmdWord)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func restoreValueInCommand(command, shell, placeholder, value string) (string, error) {
+	protected := newProtectedReferences(nil, nil, nil, []shieldedValue{
+		{placeholder: placeholder, raw: value, rendered: value},
+	})
+	return restoreProtectedCommandArguments(command, shell, protected)
 }

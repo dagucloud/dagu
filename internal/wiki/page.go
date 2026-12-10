@@ -174,6 +174,10 @@ type PageStore interface {
 	SearchMatches(ctx context.Context, id string, opts SearchPageMatchesOptions) (*pagination.CursorResult[*textsearch.Match], error)
 	// PathExists reports whether id identifies a page or a page directory.
 	PathExists(ctx context.Context, id string) (pageExists, directoryExists bool, err error)
+	// ExactDirectoryExists reports whether id names a page directory that is
+	// a real directory, not a symlink, and whose stored name matches id
+	// exactly, letter case included.
+	ExactDirectoryExists(ctx context.Context, id string) (bool, error)
 }
 
 // validPageIDRegexp matches a valid page ID: segments separated by slashes.

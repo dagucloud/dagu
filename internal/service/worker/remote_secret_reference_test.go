@@ -5,6 +5,10 @@ package worker_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"runtime"
 	"sync"
@@ -29,6 +33,7 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	gossh "golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -103,7 +108,7 @@ steps:
 	require.NoError(t, err)
 	require.Equal(t, []secretref.Ref{{Name: "MY_SECRET", Ref: "prod/my-secret"}}, client.resolvedRefs())
 	require.Equal(t, []serviceregistry.HostInfo{{ID: "coord-1", Host: "127.0.0.1", Port: 4521}}, client.resolvedOwners())
-	require.Equal(t, []coordinator.SecretReferenceRun{{
+	require.Equal(t, []coordinator.WorkerAttempt{{
 		WorkerID: workerID, AttemptKey: "attempt-key-1", AttemptID: "attempt-1", DAGName: "registry-secret-dag",
 	}}, client.resolvedRuns())
 
@@ -112,6 +117,94 @@ steps:
 	status, convErr := convert.ProtoToDAGRunStatus(reported[len(reported)-1].Status)
 	require.NoError(t, convErr)
 	assert.Equal(t, ir.Succeeded, status.Status)
+}
+
+// An SSH key and its passphrase from the secret registry reach a worker
+// through the coordinator, and the worker unlocks the key at run start.
+func TestRemoteTaskHandlerResolvesSSHCredentialsViaCoordinator(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	enc, err := crypto.NewEncryptor("test-key-for-secrets")
+	require.NoError(t, err)
+	coordinatorSecrets, err := store.NewSecretStore(testutil.NewMemoryBackend().Collection("secrets"), enc)
+	require.NoError(t, err)
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	block, err := gossh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("open sesame"))
+	require.NoError(t, err)
+	keyPEM := string(pem.EncodeToMemory(block))
+
+	now := time.Now().UTC()
+	for ref, value := range map[string]string{"ssh/deploy-key": keyPEM, "ssh/passphrase": "open sesame"} {
+		sec, err := secretpkg.New(secretpkg.CreateInput{
+			Ref:          ref,
+			ProviderType: secretpkg.ProviderDaguManaged,
+			CreatedBy:    "test",
+		}, now)
+		require.NoError(t, err)
+		require.NoError(t, coordinatorSecrets.Create(ctx, sec, &secretpkg.WriteValueInput{
+			Value:     value,
+			CreatedBy: "test",
+			CreatedAt: now,
+		}))
+	}
+
+	client := &secretResolvingRemoteCoordinatorClient{
+		resolveSecret: func(ctx context.Context, ref secretref.Ref, workspace string, _ bool) (string, error) {
+			return secretpkg.NewReferenceResolver(coordinatorSecrets, workspace).ResolveReference(ctx, ref)
+		},
+	}
+	cfg := &config.Config{
+		Paths: config.PathsConfig{DataDir: t.TempDir()},
+	}
+	backend := file.NewBackend(cfg.Paths)
+	handler := workersvc.NewRemoteTaskHandler(workersvc.RemoteTaskHandlerConfig{
+		WorkerID:          "ssh-secret-worker",
+		CoordinatorClient: client,
+		Config:            cfg,
+		SecretStore:       file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
+		ProfileStore:      file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
+	})
+
+	err = handler.Handle(ctx, &coordinatorv1.Task{
+		Operation:            coordinatorv1.Operation_OPERATION_START,
+		Target:               "ssh-secret-dag",
+		RootDagRunName:       "ssh-secret-dag",
+		RootDagRunId:         "ssh-secret-run",
+		DagRunId:             "ssh-secret-run",
+		AttemptId:            "attempt-1",
+		AttemptKey:           "attempt-key-1",
+		OwnerCoordinatorId:   "coord-1",
+		OwnerCoordinatorHost: "127.0.0.1",
+		OwnerCoordinatorPort: 4521,
+		Definition: `
+ssh:
+  host: app.invalid
+  user: deploy
+  strict_host_key: false
+  key: {secret: ssh/deploy-key}
+  passphrase: {secret: ssh/passphrase}
+steps:
+  - name: main
+    action: noop
+`,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []secretref.Ref{
+		{Name: "ssh.key", Ref: "ssh/deploy-key"},
+		{Name: "ssh.passphrase", Ref: "ssh/passphrase"},
+	}, client.resolvedRefs())
+
+	reported := client.reportedStatuses()
+	require.NotEmpty(t, reported)
+	status, convErr := convert.ProtoToDAGRunStatus(reported[len(reported)-1].Status)
+	require.NoError(t, convErr)
+	assert.Equal(t, ir.Succeeded, status.Status)
+	statusJSON, err := json.Marshal(status)
+	require.NoError(t, err)
+	assert.NotContains(t, string(statusJSON), "open sesame")
 }
 
 func secretAssertionStep() string {
@@ -129,7 +222,8 @@ type secretResolvingRemoteCoordinatorClient struct {
 	reported      []*coordinatorv1.ReportStatusRequest
 	resolved      []secretref.Ref
 	owners        []serviceregistry.HostInfo
-	runs          []coordinator.SecretReferenceRun
+	runs          []coordinator.WorkerAttempt
+	checks        []bool
 	resolveSecret func(context.Context, secretref.Ref, string, bool) (string, error)
 }
 
@@ -154,10 +248,10 @@ func (c *secretResolvingRemoteCoordinatorClient) resolvedOwners() []serviceregis
 	return append([]serviceregistry.HostInfo(nil), c.owners...)
 }
 
-func (c *secretResolvingRemoteCoordinatorClient) resolvedRuns() []coordinator.SecretReferenceRun {
+func (c *secretResolvingRemoteCoordinatorClient) resolvedRuns() []coordinator.WorkerAttempt {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]coordinator.SecretReferenceRun(nil), c.runs...)
+	return append([]coordinator.WorkerAttempt(nil), c.runs...)
 }
 
 func (c *secretResolvingRemoteCoordinatorClient) Dispatch(context.Context, dispatch.DispatchRequest) error {
@@ -231,16 +325,27 @@ func (c *secretResolvingRemoteCoordinatorClient) Metrics() coordinator.Metrics {
 	return coordinator.Metrics{IsConnected: true}
 }
 
-func (c *secretResolvingRemoteCoordinatorClient) ResolveSecretReference(ctx context.Context, owner serviceregistry.HostInfo, ref secretref.Ref, workspace string, checkOnly bool, run coordinator.SecretReferenceRun) (string, error) {
-	if owner == (serviceregistry.HostInfo{}) {
+func (c *secretResolvingRemoteCoordinatorClient) ResolveSecretReference(ctx context.Context, owner serviceregistry.HostInfo, ref secretref.Ref, workspace string, checkOnly bool, run coordinator.WorkerAttempt) (string, error) {
+	if owner.Host == "" {
 		return "", fmt.Errorf("secret resolution for %q did not target the owner coordinator", ref.Ref)
 	}
 	c.mu.Lock()
 	c.resolved = append(c.resolved, ref)
 	c.owners = append(c.owners, owner)
 	c.runs = append(c.runs, run)
+	c.checks = append(c.checks, checkOnly)
 	c.mu.Unlock()
 	return c.resolveSecret(ctx, ref, workspace, checkOnly)
+}
+
+func (c *secretResolvingRemoteCoordinatorClient) resolvedChecks() []bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]bool(nil), c.checks...)
+}
+
+func (c *secretResolvingRemoteCoordinatorClient) ResolveNodeSecretReference(_ context.Context, _ serviceregistry.HostInfo, node string, ref secretref.Ref, _ string, _ coordinator.WorkerAttempt) (string, error) {
+	return "", fmt.Errorf("no node secret %q for node %q", ref.Ref, node)
 }
 
 type secretTestStreamLogsClient struct {

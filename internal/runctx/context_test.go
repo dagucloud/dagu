@@ -6,8 +6,11 @@ package runctx_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -199,6 +203,65 @@ func TestNewContext_DAGWikiDir(t *testing.T) {
 	}
 }
 
+// The Wiki directory of a DAG named after a Windows device holds files on
+// every system. Linux and macOS keep the directory that earlier versions used.
+func TestNewContext_DAGWikiDirDeviceName(t *testing.T) {
+	t.Parallel()
+
+	wikiDir := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.WikiDir = wikiDir
+	ctx := config.WithConfig(context.Background(), cfg)
+	dag := &ir.DAG{Name: "nul", Labels: ir.NewLabels([]string{"workspace=nul"})}
+	ctx = runctx.NewContext(ctx, dag, "run-1", "test.log")
+	dir := runctx.GetContext(ctx).UserEnvsMap()[runenv.EnvKeyDAGWikiDir]
+
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	file := filepath.Join(dir, "notes.md")
+	require.NoError(t, os.WriteFile(file, []byte("notes"), 0o600))
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "notes", string(data))
+
+	if runtime.GOOS != "windows" {
+		assert.Equal(t, filepath.Join(wikiDir, "nul", "nul"), dir)
+	}
+}
+
+// Windows drops a trailing dot from a directory name, so the Wiki directory
+// of etl. is never the one of etl.
+func TestNewContext_DAGWikiDirKeepsTrailingDotApart(t *testing.T) {
+	t.Parallel()
+
+	wikiDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(wikiDir, "etl"), 0o750))
+	cfg := &config.Config{}
+	cfg.Paths.WikiDir = wikiDir
+	ctx := config.WithConfig(context.Background(), cfg)
+	ctx = runctx.NewContext(ctx, &ir.DAG{Name: "etl."}, "run-1", "test.log")
+
+	dir := runctx.GetContext(ctx).UserEnvsMap()[runenv.EnvKeyDAGWikiDir]
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "notes.md"), []byte("etl."), 0o600))
+	assert.NoFileExists(t, filepath.Join(wikiDir, "etl", "notes.md"))
+}
+
+// Earlier versions used the raw DAG name for the Wiki directory, which
+// Windows 11 accepts even for a device name such as con, so it is still used.
+func TestNewContext_DAGWikiDirKeepsRawName(t *testing.T) {
+	t.Parallel()
+
+	wikiDir := t.TempDir()
+	raw := filepath.Join(wikiDir, "con")
+	require.NoError(t, os.Mkdir(raw, 0o750))
+	cfg := &config.Config{}
+	cfg.Paths.WikiDir = wikiDir
+	ctx := config.WithConfig(context.Background(), cfg)
+	ctx = runctx.NewContext(ctx, &ir.DAG{Name: "con"}, "run-1", "test.log")
+
+	assert.Equal(t, raw, runctx.GetContext(ctx).UserEnvsMap()[runenv.EnvKeyDAGWikiDir])
+}
+
 func TestNewContext_DAGWikiDirRequiresConfig(t *testing.T) {
 	t.Parallel()
 
@@ -245,6 +308,23 @@ func TestNewContext_DAGRunWorkDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The payload file of a webhook run reaches the steps as WEBHOOK_PAYLOAD_FILE.
+// The variable alone, which a workflow can set, names no payload file.
+func TestNewContext_WebhookPayloadFile(t *testing.T) {
+	t.Parallel()
+
+	const payloadFile = "/tmp/dagu-webhook-1/payload"
+	ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test-dag"}, "run-1", "test.log",
+		runctx.WithWebhookPayloadFile(payloadFile))
+	rCtx := runctx.GetContext(ctx)
+	assert.Equal(t, payloadFile, rCtx.WebhookPayloadFile)
+	assert.Equal(t, payloadFile, rCtx.UserEnvsMap()[runenv.EnvKeyWebhookPayloadFile])
+
+	dag := &ir.DAG{Name: "test-dag", Env: []string{runenv.EnvKeyWebhookPayloadFile + "=/etc/passwd"}}
+	ctx = runctx.NewContext(context.Background(), dag, "run-1", "test.log")
+	assert.Empty(t, runctx.GetContext(ctx).WebhookPayloadFile)
 }
 
 func TestNewContext_DAGRunArtifactsDir(t *testing.T) {
@@ -327,6 +407,10 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 			"TRIGGER_ACTOR_REF=${context.trigger.actor}",
 			"STARTED_REF=${context.attempt.started_at}",
 			"SCHEDULED_REF=${context.run.scheduled_at}",
+			"INTERVAL_START_REF=${context.run.interval_start}",
+			"INTERVAL_END_REF=${context.run.interval_end}",
+			"NEXT_SCHEDULED_REF=${context.run.next_scheduled_at}",
+			"TIMEZONE_REF=${context.run.timezone}",
 			"ROOT_NAME_REF=${context.run.root_name}",
 			"ROOT_ID_REF=${context.run.root_id}",
 			"LOG_REF=${context.paths.log_file}",
@@ -344,6 +428,11 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 		runctx.WithTriggerActor("alice"),
 		runctx.WithRunStartedAt(startedAt),
 		runctx.WithScheduleTime(scheduledAt),
+		runctx.WithScheduleWindow(ir.ScheduleWindow{
+			Start:    time.Date(2026, 3, 13, 9, 0, 0, 0, time.UTC),
+			Next:     time.Date(2026, 3, 13, 11, 0, 0, 0, time.UTC),
+			Timezone: "Asia/Tokyo",
+		}),
 		runctx.WithWorkDir(workDir),
 		runctx.WithArtifactDir(artifactDir),
 		runctx.WithRuntimeProfile("prod", profileResolvedAt, nil),
@@ -357,6 +446,10 @@ func TestNewContext_DAGEnvCanReferenceBuiltInRunContext(t *testing.T) {
 	assert.Equal(t, "alice", envs["TRIGGER_ACTOR_REF"])
 	assert.Equal(t, startedAt, envs["STARTED_REF"])
 	assert.Equal(t, scheduledAt, envs["SCHEDULED_REF"])
+	assert.Equal(t, "2026-03-13T09:00:00Z", envs["INTERVAL_START_REF"])
+	assert.Equal(t, scheduledAt, envs["INTERVAL_END_REF"])
+	assert.Equal(t, "2026-03-13T11:00:00Z", envs["NEXT_SCHEDULED_REF"])
+	assert.Equal(t, "Asia/Tokyo", envs["TIMEZONE_REF"])
 	assert.Equal(t, "root", envs["ROOT_NAME_REF"])
 	assert.Equal(t, "root-run-1", envs["ROOT_ID_REF"])
 	assert.Equal(t, logFile, envs["LOG_REF"])
@@ -586,12 +679,14 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 		"EXEC_CONTEXT_ALLOWED=allowed",
 		"KUBERNETES_SERVICE_HOST=10.0.0.1",
 		"KUBERNETES_SERVICE_PORT=443",
+		"DAGU_HOME=/srv/dagu",
+		"DAGU_AUTH_BASIC_PASSWORD=server-password",
 	})
 
 	ctx := config.WithConfig(context.Background(), cfg)
 	dag := &ir.DAG{
 		Name: "test-dag",
-		Env:  []string{"DAG_VAR=dag"},
+		Env:  []string{"DAG_VAR=dag", "FROM_CREDENTIAL=${env.DAGU_AUTH_BASIC_PASSWORD}"},
 	}
 
 	ctx = runctx.NewContext(ctx, dag, "run-1", "test.log")
@@ -603,7 +698,13 @@ func TestNewContext_AllEnvsUsesFilteredBaseEnv(t *testing.T) {
 	assert.Contains(t, envs, "KUBERNETES_SERVICE_HOST=10.0.0.1")
 	assert.Contains(t, envs, "KUBERNETES_SERVICE_PORT=443")
 	assert.Contains(t, envs, "DAG_VAR=dag")
+	assert.Contains(t, envs, "DAGU_HOME=/srv/dagu")
 	assert.NotContains(t, envs, "EXEC_CONTEXT_HOST_ONLY=host-value")
+	// Dagu's own credentials reach neither the step nor a DAG env entry that
+	// names one.
+	for _, env := range envs {
+		assert.NotContains(t, env, "server-password")
+	}
 }
 
 func TestPendingStepRetryJSON(t *testing.T) {
@@ -629,4 +730,46 @@ func TestPendingStepRetryJSON(t *testing.T) {
 		assert.Equal(t, "step1", retry.StepName)
 		assert.Equal(t, 2*time.Second, retry.Interval)
 	})
+}
+
+func TestInferredSkillToolsStayOutOfSharedDAGEnvironment(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{
+		Env: []string{"PATH=/image/bin", "USER_VAR=user"},
+		Tools: &ir.ToolConfig{Packages: []ir.ToolPackage{{
+			Package: "nodejs/node", InferredForHarnessSkills: true,
+		}}},
+	}
+	ctx := runctx.NewContext(t.Context(), dag, "run", "run.log",
+		runctx.WithEnvVars("PATH=/worker/bin", "DAGU_TOOLS_MANIFEST=/worker/manifest.json", "EXTRA=value"))
+	rCtx := runctx.GetContext(ctx)
+	require.Equal(t, "/image/bin", rCtx.UserEnvsMap()["PATH"])
+	require.NotContains(t, rCtx.UserEnvsMap(), "DAGU_TOOLS_MANIFEST")
+	require.Equal(t, "value", rCtx.UserEnvsMap()["EXTRA"])
+	require.Equal(t, "/worker/bin", rCtx.HarnessSkillToolEnvs["PATH"])
+	require.Equal(t, "/worker/manifest.json", rCtx.HarnessSkillToolEnvs["DAGU_TOOLS_MANIFEST"])
+	require.NotContains(t, rCtx.PassableEnvs(), "PATH=/worker/bin")
+}
+
+// A child run that an untrusted step started has the git setting of a run with
+// an untrusted step, also when it has no untrusted step of its own (Spec 103).
+func TestNewContextChildOfUntrustedGetsGitSafety(t *testing.T) {
+	t.Parallel()
+
+	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	require.NoError(t, err)
+	gitSafety := func(ctx context.Context) bool {
+		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
+		count, _ := scope.Get("GIT_CONFIG_COUNT")
+		n, err := strconv.Atoi(count)
+		if err != nil || n < 1 {
+			return false
+		}
+		key, _ := scope.Get("GIT_CONFIG_KEY_" + strconv.Itoa(n-1))
+		return key == "safe.bareRepository"
+	}
+
+	assert.True(t, gitSafety(untrusted.ForChildRun(untrusted.WithStep(parent, step), t.TempDir())))
+	assert.False(t, gitSafety(context.Background()), "a run with no untrusted step keeps git as it is")
 }

@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,6 +44,8 @@ func readMarkerFile(path string) string {
 // TestStoreBumpsChangeMarker verifies every DAG definition write changes the
 // marker, and that the marker stays out of the DAG directory.
 func TestStoreBumpsChangeMarker(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, dagsDir, markerPath := markerTestStore(t)
 	require.Empty(t, readMarkerFile(markerPath))
@@ -72,6 +76,8 @@ func TestStoreBumpsChangeMarker(t *testing.T) {
 // TestStoreExampleDAGsBumpChangeMarker verifies creating the example DAGs
 // signals a change like any other DAG write.
 func TestStoreExampleDAGsBumpChangeMarker(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	dagsDir := filepath.Join(root, "dags")
 	indexDir := filepath.Join(root, "data", "cache", "dag-index")
@@ -85,6 +91,8 @@ func TestStoreExampleDAGsBumpChangeMarker(t *testing.T) {
 
 // TestStoreFailedWriteKeepsChangeMarker verifies a rejected write does not signal a change.
 func TestStoreFailedWriteKeepsChangeMarker(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, _, markerPath := markerTestStore(t)
 
@@ -97,6 +105,8 @@ func TestStoreFailedWriteKeepsChangeMarker(t *testing.T) {
 // TestStoreWithoutMarkerLocation verifies stores that have no index directory
 // work without a marker and write nothing besides the DAG file.
 func TestStoreWithoutMarkerLocation(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	dagsDir := t.TempDir()
 	store := NewStore(dagsDir, WithSkipExamples(true))
@@ -110,6 +120,8 @@ func TestStoreWithoutMarkerLocation(t *testing.T) {
 // TestStoreIgnoresUnwritableMarker verifies a marker that cannot be written
 // never fails the DAG write.
 func TestStoreIgnoresUnwritableMarker(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	root := t.TempDir()
 	dagsDir := filepath.Join(root, "dags")
@@ -162,7 +174,7 @@ func startMarkerReaderMode(t *testing.T, dagsDir, markerPath string, recursive b
 	t.Helper()
 	repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true), WithRecursiveDiscovery(recursive)), persis.DAGRepositoryOptions{})
 	opts := append([]EntryReaderOption{
-		withWatcherFactory(newSilentWatcher),
+		WithWatcher(newSilentWatcher),
 		withResyncInterval(0),
 		WithChangeMarker(readerMarkerPath(markerPath), 25*time.Millisecond),
 		withMarkerRefreshGap(0),
@@ -180,9 +192,35 @@ func startMarkerReaderMode(t *testing.T, dagsDir, markerPath string, recursive b
 	return events
 }
 
+// slowFirstLoadStore makes the first metadata load of one DAG take delay.
+type slowFirstLoadStore struct {
+	*Store
+	dagName string
+	delay   time.Duration
+	once    sync.Once
+}
+
+func (s *slowFirstLoadStore) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
+	if definitionIDForFile(id) == s.dagName {
+		s.once.Do(func() { time.Sleep(s.delay) })
+	}
+	return s.Store.GetMetadata(ctx, id)
+}
+
+// withSlowFirstLoad makes the reader load DAGs through a slowFirstLoadStore.
+func withSlowFirstLoad(dagsDir, dagName string, delay time.Duration) EntryReaderOption {
+	return func(er *entryReaderImpl) {
+		store := &slowFirstLoadStore{Store: NewStore(dagsDir, WithSkipExamples(true)), dagName: dagName, delay: delay}
+		er.dagRepository = persis.NewDAGRepository(store, persis.DAGRepositoryOptions{})
+		er.dagSource = newDAGFileSource(dagsDir, er.dagRepository)
+	}
+}
+
 // TestChangeMarkerPathPerHost verifies each host gets its own marker file next
 // to the others, and that an unknown host has a fixed one.
 func TestChangeMarkerPathPerHost(t *testing.T) {
+	t.Parallel()
+
 	index := filepath.Join(t.TempDir(), "index")
 	dags := filepath.Join(t.TempDir(), "dags")
 
@@ -202,6 +240,8 @@ func TestChangeMarkerPathPerHost(t *testing.T) {
 // through the store on a shared volume: the watcher is silent and the full
 // resync is off, so only the marker can report them.
 func TestEntryReaderFollowsChangeMarker(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, dagsDir, markerPath := markerTestStore(t)
 	require.NoError(t, store.Create(ctx, "existing", []byte("name: existing\n"+markerTestDAG)))
@@ -225,13 +265,19 @@ func TestEntryReaderFollowsChangeMarker(t *testing.T) {
 }
 
 // TestEntryReaderSpacesMarkerRefreshes verifies refreshes triggered by change
-// markers keep their minimum gap: a second remote edit right after the first
-// is still applied, but only once the gap has passed.
+// markers keep their minimum gap from the end of the previous refresh: a second
+// remote edit right after the first is still applied, but only once the gap
+// has passed. The first refresh outlasts the gap, so a gap counted from its
+// start would already be over when it ends.
 func TestEntryReaderSpacesMarkerRefreshes(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, dagsDir, markerPath := markerTestStore(t)
-	const gap = time.Second
-	events := startMarkerReader(t, dagsDir, markerPath, withMarkerRefreshGap(gap))
+	const gap = 600 * time.Millisecond
+	events := startMarkerReader(t, dagsDir, markerPath,
+		withMarkerRefreshGap(gap),
+		withSlowFirstLoad(dagsDir, "first", 2*gap))
 
 	require.NoError(t, store.Create(ctx, "first", []byte("name: first\n"+markerTestDAG)))
 	expectEvent(t, events, persis.DAGChangeAdded, "first")
@@ -245,6 +291,8 @@ func TestEntryReaderSpacesMarkerRefreshes(t *testing.T) {
 // TestEntryReaderStartsWithoutMarker verifies a missing marker is not an error
 // and that its first appearance counts as a change.
 func TestEntryReaderStartsWithoutMarker(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, dagsDir, markerPath := markerTestStore(t)
 	require.NoFileExists(t, markerPath)
@@ -258,6 +306,8 @@ func TestEntryReaderStartsWithoutMarker(t *testing.T) {
 // TestEntryReaderFollowsChangeMarkerRecursive covers the same remote changes
 // for a reader that discovers DAGs in subdirectories.
 func TestEntryReaderFollowsChangeMarkerRecursive(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store, dagsDir, markerPath := markerTestStore(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(dagsDir, "team"), 0750))
@@ -278,6 +328,8 @@ func TestEntryReaderFollowsChangeMarkerRecursive(t *testing.T) {
 // TestEntryReaderIgnoresOwnHostMarkerBumps verifies the running reader does not
 // refresh for a bump made on its own host, and still does for another host.
 func TestEntryReaderIgnoresOwnHostMarkerBumps(t *testing.T) {
+	t.Parallel()
+
 	_, dagsDir, markerPath := markerTestStore(t)
 	events := startMarkerReader(t, dagsDir, markerPath)
 
@@ -293,6 +345,8 @@ func TestEntryReaderIgnoresOwnHostMarkerBumps(t *testing.T) {
 // another host is reported once, the reader's own marker is only recorded, and
 // markers that disappear or do not belong to this DAG directory are ignored.
 func TestChangeMarkerPoll(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	_, _, markerPath := markerTestStore(t)
 	reader := NewChangeMarker(readerMarkerPath(markerPath))
@@ -353,6 +407,8 @@ func TestChangeMarkerPoll(t *testing.T) {
 // modified for a week, such as those of decommissioned hosts, are ignored and
 // count again once rewritten.
 func TestChangeMarkerPollIgnoresStaleMarkers(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	_, _, markerPath := markerTestStore(t)
 	reader := NewChangeMarker(readerMarkerPath(markerPath))
@@ -381,6 +437,8 @@ func TestChangeMarkerPollIgnoresStaleMarkers(t *testing.T) {
 // TestChangeMarkerBumpRemovesStaleMarkers verifies a bump deletes the marker
 // files that every reader already ignores, and nothing else.
 func TestChangeMarkerBumpRemovesStaleMarkers(t *testing.T) {
+	t.Parallel()
+
 	_, dagsDir, markerPath := markerTestStore(t)
 	dir := filepath.Dir(markerPath)
 	require.NoError(t, os.MkdirAll(dir, 0750))
@@ -414,6 +472,8 @@ func TestChangeMarkerBumpRemovesStaleMarkers(t *testing.T) {
 // TestChangeMarkerPollIgnoresOtherFiles verifies only regular marker files of
 // the reader's own DAG directory count.
 func TestChangeMarkerPollIgnoresOtherFiles(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	_, dagsDir, markerPath := markerTestStore(t)
 	dir := filepath.Dir(markerPath)
@@ -439,6 +499,8 @@ func TestChangeMarkerPollIgnoresOtherFiles(t *testing.T) {
 // markers of other hosts and of an unknown host do, the reader's own does not
 // but is recorded, and an unknown reader host ignores nothing.
 func TestEntryReaderMarkerSignals(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	for _, tc := range []struct {
 		name        string
@@ -474,6 +536,8 @@ func TestEntryReaderMarkerSignals(t *testing.T) {
 // writing one shared marker: a bump from another host followed by a bump from
 // the reader's own host within one poll interval must still refresh.
 func TestEntryReaderOwnBumpDoesNotHideRemoteBump(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	_, dagsDir, markerPath := markerTestStore(t)
 	repo := persis.NewDAGRepository(NewStore(dagsDir, WithSkipExamples(true)), persis.DAGRepositoryOptions{})

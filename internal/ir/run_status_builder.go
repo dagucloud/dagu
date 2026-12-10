@@ -62,6 +62,30 @@ func WithScheduleTime(formattedTime string) StatusOption {
 	}
 }
 
+// WithScheduleWindow sets the window the run's schedule slot owns.
+func WithScheduleWindow(window ScheduleWindow) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.IntervalStart = formatWindowInstant(window.Start)
+		status.NextScheduledAt = formatWindowInstant(window.Next)
+		status.ScheduleTimezone = window.Timezone
+	}
+}
+
+// WithDefaultSlot marks the run's slot as the default of a run started
+// without one.
+func WithDefaultSlot(isDefault bool) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.DefaultSlot = isDefault
+	}
+}
+
+// WithDates sets the run's dates.
+func WithDates(dates []DateValue) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.Dates = dates
+	}
+}
+
 // WithFinishedAt sets the completion time.
 func WithFinishedAt(finishedAt time.Time) StatusOption {
 	return func(status *DAGRunStatus) {
@@ -135,6 +159,34 @@ func WithTriggerType(triggerType TriggerType) StatusOption {
 	}
 }
 
+// WithBackfillID sets the backfill that started the run.
+func WithBackfillID(backfillID string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.BackfillID = backfillID
+	}
+}
+
+// WithTriggerSubject sets the subject the run was started for. Nil clears it.
+func WithTriggerSubject(subject *TriggerSubject) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.TriggerSubject = subject
+	}
+}
+
+// WithA2AContextID sets the A2A contextId the run was started with.
+func WithA2AContextID(id string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.A2AContextID = id
+	}
+}
+
+// WithRetryDisabled marks the run as not retryable once terminal.
+func WithRetryDisabled(disabled bool) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.RetryDisabled = disabled
+	}
+}
+
 // WithTriggerActor sets the attributable trigger actor.
 func WithTriggerActor(actor string) StatusOption {
 	return func(status *DAGRunStatus) {
@@ -146,6 +198,35 @@ func WithTriggerActor(actor string) StatusOption {
 func WithParallelItem(item string) StatusOption {
 	return func(status *DAGRunStatus) {
 		status.ParallelItem = item
+	}
+}
+
+// WithBoundNode sets the inventory node a bound child run runs on.
+func WithBoundNode(node string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.BoundNode = node
+	}
+}
+
+// WithBoundWorker sets the worker node a run was started bound to.
+func WithBoundWorker(worker string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.BoundWorker = worker
+	}
+}
+
+// WithTargetNodes sets the nodes the run is narrowed to.
+func WithTargetNodes(nodes []string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.TargetNodes = nodes
+	}
+}
+
+// WithNodeListRecord sets what a narrowed run's steps with nodes did with
+// its list.
+func WithNodeListRecord(record *NodeListRecord) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.NodeList = record
 	}
 }
 
@@ -179,6 +260,15 @@ func WithRuntimeProfile(name, resolvedAt string, entries []RuntimeProfileEntry) 
 	}
 }
 
+// WithDefinitionDigest sets the digest of the YAML the run ran.
+func WithDefinitionDigest(digest string) StatusOption {
+	return func(status *DAGRunStatus) {
+		if digest != "" {
+			status.DefinitionDigest = digest
+		}
+	}
+}
+
 // WithDAGDefinitionID records the stable identity of the persisted DAG definition.
 func WithDAGDefinitionID(id string) StatusOption {
 	return func(status *DAGRunStatus) {
@@ -192,6 +282,28 @@ func WithDAGDefinitionID(id string) StatusOption {
 func WithNoReuse(disabled bool) StatusOption {
 	return func(status *DAGRunStatus) {
 		status.NoReuse = disabled
+	}
+}
+
+// WithEphemeral marks the run as one that leaves no trace.
+func WithEphemeral(ephemeral bool) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.Ephemeral = ephemeral
+	}
+}
+
+// WithSkipHandlers marks the run as one that does not call the end-of-run
+// handlers of the DAG.
+func WithSkipHandlers(skip bool) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.SkipHandlers = skip
+	}
+}
+
+// WithReusedInputs records where the carried outputs of skipped steps come from.
+func WithReusedInputs(inputs []ReusedInput) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.ReusedInputs = append([]ReusedInput(nil), inputs...)
 	}
 }
 

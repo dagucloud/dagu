@@ -4,9 +4,11 @@
 package spec
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,65 +228,158 @@ func parseMapParams(ctx buildContext, input []any) ([]paramPair, error) {
 	return params, nil
 }
 
-// paramRegex is a regex to match the parameters in the command.
-var paramRegex = regexp.MustCompile(
-	`(?:([^\s="]+)=)?("(?:\\"|[^"])*"|` + "`[^`]*`" + `|[^"\s]+)`,
-)
+// scanParamTokens splits params text into its tokens: each a value, after a
+// name and "=" when one is given. A value is a double-quoted string, in which
+// \" does not end it, a backquoted string, or the text up to the next space
+// or double quote; quotes stay on the value. A double quote that no other
+// ends is skipped. It reads the text once, so a large value costs one pass.
+func scanParamTokens(input string) []paramToken {
+	var tokens []paramToken
+	for i := 0; i < len(input); {
+		token, end, ok := paramTokenAt(input, i)
+		if !ok {
+			i++
+			continue
+		}
+		tokens = append(tokens, token)
+		i = end
+	}
+	return tokens
+}
+
+// paramTokenAt reads the token that starts at i, with a name when the value
+// after the "=" reads as one, and returns where the token ends.
+func paramTokenAt(s string, i int) (paramToken, int, bool) {
+	j := i
+	for j < len(s) && !isParamSpace(s[j]) && s[j] != '=' && s[j] != '"' {
+		j++
+	}
+	if j > i && j < len(s) && s[j] == '=' {
+		if end, ok := paramValueEnd(s, j+1); ok {
+			return paramToken{Name: s[i:j], Value: s[j+1 : end]}, end, true
+		}
+	}
+	if end, ok := paramValueEnd(s, i); ok {
+		return paramToken{Value: s[i:end]}, end, true
+	}
+	return paramToken{}, 0, false
+}
+
+// paramValueEnd returns the end of the value that starts at p.
+func paramValueEnd(s string, p int) (int, bool) {
+	if p >= len(s) {
+		return 0, false
+	}
+	switch s[p] {
+	case '"':
+		return quotedParamEnd(s, p)
+	case '`':
+		if k := strings.IndexByte(s[p+1:], '`'); k >= 0 {
+			return p + k + 2, true
+		}
+	}
+	end := p
+	for end < len(s) && !isParamSpace(s[end]) && s[end] != '"' {
+		end++
+	}
+	return end, end > p
+}
+
+// quotedParamEnd returns the end of the double-quoted value at p. A \" does
+// not end it; when no other double quote does, it ends at the last \".
+func quotedParamEnd(s string, p int) (int, bool) {
+	lastEscaped := -1
+	for q := p + 1; q < len(s); q++ {
+		switch {
+		case s[q] == '\\' && q+1 < len(s) && s[q+1] == '"':
+			q++
+			lastEscaped = q
+		case s[q] == '"':
+			return q + 1, true
+		}
+	}
+	return lastEscaped + 1, lastEscaped >= 0
+}
+
+// isParamSpace reports whether c separates params: an ASCII space, tab,
+// line feed, form feed, or carriage return.
+func isParamSpace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\f', '\r':
+		return true
+	}
+	return false
+}
 
 // tryParseJSONParams attempts to parse the input as JSON and convert it to paramPairs.
 // Returns an error if the input is not valid JSON.
-func tryParseJSONParams(ctx buildContext, input string) ([]paramPair, error) {
-	// Try parsing as JSON object first
-	var jsonObj map[string]any
-	if err := json.Unmarshal([]byte(input), &jsonObj); err == nil {
-		return parseMapParams(ctx, []any{jsonObj})
+func tryParseJSONParams(input string) ([]paramPair, error) {
+	decoded, ok := decodeJSONNumbers(input)
+	if !ok {
+		return nil, fmt.Errorf("not valid JSON")
 	}
 
-	// Try parsing as JSON array
-	var jsonArr []any
-	if err := json.Unmarshal([]byte(input), &jsonArr); err == nil {
+	switch v := decoded.(type) {
+	case map[string]any:
+		return jsonObjectParams(v), nil
+	case []any:
 		var params []paramPair
-		for _, item := range jsonArr {
-			switch v := item.(type) {
-			case string:
-				params = append(params, paramPair{Name: "", Value: v})
-			case map[string]any:
-				mapParams, err := parseMapParams(ctx, []any{v})
-				if err != nil {
-					return nil, err
-				}
-				params = append(params, mapParams...)
-			default:
-				// Convert other types (numbers, booleans) to string
-				params = append(params, paramPair{Name: "", Value: fmt.Sprintf("%v", v)})
+		for _, item := range v {
+			if obj, ok := item.(map[string]any); ok {
+				params = append(params, jsonObjectParams(obj)...)
+				continue
 			}
+			params = append(params, paramPair{Name: "", Value: jsonParamText(item)})
 		}
 		return params, nil
+	default:
+		return nil, fmt.Errorf("not valid JSON")
 	}
-
-	return nil, fmt.Errorf("not valid JSON")
 }
 
-func parseStringParams(ctx buildContext, input string) ([]paramPair, error) {
+// jsonObjectParams returns one named param per member of obj, in name order.
+func jsonObjectParams(obj map[string]any) []paramPair {
+	names := slices.Sorted(maps.Keys(obj))
+	params := make([]paramPair, 0, len(names))
+	for _, name := range names {
+		params = append(params, paramPair{Name: name, Value: jsonParamText(obj[name])})
+	}
+	return params
+}
+
+// jsonParamText returns the param text of a value decoded from JSON: a string
+// as is, and any other value as JSON with its numbers as written.
+func jsonParamText(value any) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return fmt.Sprint(value)
+	}
+	return strings.TrimSuffix(buf.String(), "\n")
+}
+
+func parseStringParams(_ buildContext, input string) ([]paramPair, error) {
 	input = strings.TrimSpace(input)
 
 	// Check if input looks like a JSON object or array
 	if (strings.HasPrefix(input, "{") && strings.HasSuffix(input, "}")) ||
 		(strings.HasPrefix(input, "[") && strings.HasSuffix(input, "]")) {
-		params, err := tryParseJSONParams(ctx, input)
+		params, err := tryParseJSONParams(input)
 		if err == nil {
 			return params, nil
 		}
-		// If JSON parsing fails, fall through to regex parsing
+		// If JSON parsing fails, fall through to token parsing
 	}
-
-	matches := paramRegex.FindAllStringSubmatch(input, -1)
 
 	var params []paramPair
 
-	for _, match := range matches {
-		name := match[1]
-		value := match[2]
+	for _, token := range scanParamTokens(input) {
+		name := token.Name
+		value := token.Value
 
 		if strings.HasPrefix(value, `"`) {
 			if unquoted, err := unquoteParamValue(value); err == nil {

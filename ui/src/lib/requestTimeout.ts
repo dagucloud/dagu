@@ -89,13 +89,16 @@ function linkAbortSignal(
   return () => source.removeEventListener('abort', abort);
 }
 
+/**
+ * Fetches with a timeout: timeoutMs, or the method's default when omitted.
+ */
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
-  init?: RequestInit
+  init?: RequestInit,
+  timeoutMs: number = getDefaultTimeoutMs(input, init)
 ): Promise<Response> {
   const controller = new AbortController();
   const cleanup: AbortCleanup[] = [];
-  const timeoutMs = getDefaultTimeoutMs(input, init);
   const signals = new Set<AbortSignal>();
 
   if (init?.signal) {

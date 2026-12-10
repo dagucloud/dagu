@@ -9,10 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -31,6 +33,18 @@ type DiscoveredFile struct {
 type DiscoveryOptions struct {
 	Recursive bool
 	Symlinks  bool
+	// SkipDirs names directories directly under root that recursive
+	// discovery omits, so child-DAG subtrees stay resolvable by path but out
+	// of the catalog and scheduler. A name deeper in the tree is not skipped.
+	SkipDirs []string
+	// SkipRoots lists directories that discovery omits wherever it meets
+	// them below root, such as another owner's DAG directory nested in this
+	// one, along with file symlinks into them. A directory matches by
+	// identity, whatever the case or links of its path.
+	SkipRoots []string
+	// ConfineSymlinks omits every file symlink whose target lies outside
+	// root, whatever Symlinks says.
+	ConfineSymlinks bool
 }
 
 // ResolvedFile describes a DAG file entry and its canonical read target.
@@ -50,9 +64,15 @@ type DiscoveryResult struct {
 
 // Discover enumerates DAG definitions beneath root.
 func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
+	return discover(root, opts, isDAGFile)
+}
+
+// discover enumerates the files beneath root whose names match, under the
+// rules Discover applies to DAG definitions.
+func discover(root string, opts DiscoveryOptions, match func(name string) bool) (DiscoveryResult, error) {
 	root = filepath.Clean(root)
 	if !opts.Recursive {
-		return scanRoot(root, opts.Symlinks)
+		return scanRoot(root, opts, match)
 	}
 
 	walkRoot, err := filepath.EvalSymlinks(root)
@@ -67,7 +87,12 @@ func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
 		return DiscoveryResult{}, fmt.Errorf("%s is not a directory", root)
 	}
 
-	result := DiscoveryResult{}
+	skipRoots, skipErrs := statSkipRoots(opts.SkipRoots)
+	realRoot, err := realDir(skipRoots, root)
+	if err != nil {
+		return DiscoveryResult{}, err
+	}
+	result := DiscoveryResult{Errors: skipErrs}
 	err = filepath.WalkDir(walkRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		relPath, err := filepath.Rel(walkRoot, path)
 		if err != nil {
@@ -87,18 +112,24 @@ func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
 		}
 
 		if path != walkRoot && entry.Type()&os.ModeSymlink != 0 {
-			if !fileutil.IsYAMLFile(entry.Name()) {
+			if !match(entry.Name()) {
 				return nil
 			}
 			resolved, err := ResolveFile(root, relPath)
 			if err != nil {
-				result.Errors = append(result.Errors, fmt.Errorf("%s: %w", relPath, err))
+				if err := unresolvedLinkError(root, relPath, err, opts, opts.Symlinks); err != nil {
+					result.Errors = append(result.Errors, err)
+				}
 				return nil
 			}
-			if !opts.Symlinks {
+			if !opts.Symlinks || resolved.ExternalSymlink && opts.ConfineSymlinks {
 				if resolved.ExternalSymlink {
-					result.Errors = append(result.Errors, externalSymlinkDisabledError(relPath))
+					result.Errors = append(result.Errors, externalSymlinkError(relPath, opts.ConfineSymlinks))
 				}
+				return nil
+			}
+			// The walk has already skipped the skip roots above the entry.
+			if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 				return nil
 			}
 			appendResolvedFile(&result, relPath, resolved)
@@ -106,9 +137,14 @@ func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
 		}
 
 		if entry.IsDir() {
-			if path != walkRoot &&
-				(strings.HasPrefix(entry.Name(), ".") || relPath == workspace.BaseConfigDirName) {
-				return filepath.SkipDir
+			if relPath != "." {
+				if strings.HasPrefix(entry.Name(), ".") ||
+					relPath == workspace.BaseConfigDirName ||
+					isSkillsDir(walkRoot, path, relPath) ||
+					slices.Contains(opts.SkipDirs, relPath) ||
+					isSkipRoot(skipRoots, path, entry.Name()) {
+					return filepath.SkipDir
+				}
 			}
 			dir := root
 			if relPath != "." {
@@ -117,7 +153,7 @@ func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
 			result.Dirs = append(result.Dirs, dir)
 			return nil
 		}
-		if !fileutil.IsYAMLFile(entry.Name()) {
+		if !match(entry.Name()) {
 			return nil
 		}
 
@@ -137,24 +173,197 @@ func Discover(root string, opts DiscoveryOptions) (DiscoveryResult, error) {
 	return result, nil
 }
 
-func scanRoot(root string, symlinks bool) (DiscoveryResult, error) {
+// isSkillsDir reports whether the directory at path, at relPath below root,
+// is the reserved skills directory. A name that matches only without regard
+// to case is compared by identity, since a file system that ignores case
+// serves that directory for root/skills.
+func isSkillsDir(root, path, relPath string) bool {
+	if relPath == spec.SkillsDirName {
+		return true
+	}
+	if !strings.EqualFold(relPath, spec.SkillsDirName) {
+		return false
+	}
+	reserved, err := os.Stat(filepath.Join(root, spec.SkillsDirName))
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && os.SameFile(info, reserved)
+}
+
+// skipRoot is an existing directory that discovery and lookups by path omit.
+type skipRoot struct {
+	name string
+	info os.FileInfo
+}
+
+// statSkipRoots returns the directories among dirs that exist now. One
+// created later is omitted from the next discovery on. A directory that
+// cannot be looked up for a reason other than its absence is reported, since
+// discovery may then read what it should skip.
+func statSkipRoots(dirs []string) ([]skipRoot, []error) {
+	var (
+		roots []skipRoot
+		errs  []error
+	)
+	for _, dir := range dirs {
+		info, resolved, err := statResolved(dir)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			errs = append(errs, fmt.Errorf("skip %s: %w", dir, err))
+			continue
+		case !info.IsDir():
+			continue
+		}
+		roots = append(roots, skipRoot{name: filepath.Base(resolved), info: info})
+	}
+	return roots, errs
+}
+
+// realDir returns dir, absolute with its links resolved, for comparing file
+// symlink targets against roots. It returns "" when roots is empty.
+func realDir(roots []skipRoot, dir string) (string, error) {
+	if len(roots) == 0 {
+		return "", nil
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(resolved)
+}
+
+// inSkipRoot reports whether resolved, looked up by path below absDir, lies
+// in one of roots or is a file symlink into one.
+func inSkipRoot(roots []skipRoot, absDir string, resolved ResolvedFile) bool {
+	if underSkipRoot(roots, absDir, resolved.EntryPath) {
+		return true
+	}
+	if !resolved.Symlink {
+		return false
+	}
+	realAbsDir, err := realDir(roots, absDir)
+	return err == nil && targetInSkipRoot(roots, realAbsDir, resolved)
+}
+
+// targetInSkipRoot reports whether resolved is a file symlink whose target
+// lies in one of roots below realRoot, the scanned directory with its links
+// resolved. A target outside realRoot is left to the symlink rules.
+func targetInSkipRoot(roots []skipRoot, realRoot string, resolved ResolvedFile) bool {
+	return resolved.Symlink && underSkipRoot(roots, realRoot, resolved.ResolvedPath)
+}
+
+// discoveryTargetSkipped reports whether discovery leaves out a file symlink
+// because its target lies in a skip root. A target outside root lies in no
+// directory below it, but can lie in a skip root elsewhere, such as the
+// publishing directory.
+func discoveryTargetSkipped(roots []skipRoot, realRoot string, resolved ResolvedFile) bool {
+	return targetInSkipRoot(roots, realRoot, resolved) ||
+		resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(roots, resolved.ResolvedPath)
+}
+
+// underAnySkipRoot reports whether path lies in one of roots, wherever they
+// are.
+func underAnySkipRoot(roots []skipRoot, path string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	for current := filepath.Dir(path); ; current = filepath.Dir(current) {
+		if sameAsSkipRoot(roots, current) {
+			return true
+		}
+		if filepath.Dir(current) == current {
+			return false
+		}
+	}
+}
+
+// underSkipRoot reports whether path lies in one of roots below dir. Every
+// ancestor is compared by identity, since a path given to a lookup may spell
+// a root's name otherwise, such as by a Windows short name.
+func underSkipRoot(roots []skipRoot, dir, path string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	for current := filepath.Dir(path); strictlyWithin(current, dir); current = filepath.Dir(current) {
+		if sameAsSkipRoot(roots, current) {
+			return true
+		}
+	}
+	return false
+}
+
+// strictlyWithin reports whether path lies below dir.
+func strictlyWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func statResolved(path string) (os.FileInfo, string, error) {
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, "", err
+	}
+	info, err := os.Stat(resolved)
+	return info, resolved, err
+}
+
+// isSkipRoot reports whether the directory at path, listed in its parent as
+// name, is one of roots. Only a directory whose name matches a root's without
+// regard to case is compared by identity, so other directories cost no
+// system call.
+func isSkipRoot(roots []skipRoot, path, name string) bool {
+	for _, root := range roots {
+		if strings.EqualFold(name, root.name) {
+			return sameAsSkipRoot(roots, path)
+		}
+	}
+	return false
+}
+
+// sameAsSkipRoot reports whether the directory at path is one of roots.
+func sameAsSkipRoot(roots []skipRoot, path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(roots, func(root skipRoot) bool {
+		return os.SameFile(info, root.info)
+	})
+}
+
+func scanRoot(root string, opts DiscoveryOptions, match func(name string) bool) (DiscoveryResult, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return DiscoveryResult{}, err
 	}
 
-	result := DiscoveryResult{Dirs: []string{root}}
+	skipRoots, skipErrs := statSkipRoots(opts.SkipRoots)
+	realRoot, err := realDir(skipRoots, root)
+	if err != nil {
+		return DiscoveryResult{}, err
+	}
+	result := DiscoveryResult{Dirs: []string{root}, Errors: skipErrs}
 	for _, entry := range entries {
-		if entry.IsDir() || !fileutil.IsYAMLFile(entry.Name()) {
+		if entry.IsDir() || !match(entry.Name()) {
 			continue
 		}
 		resolved, err := ResolveFile(root, entry.Name())
 		if err != nil {
-			result.Errors = append(result.Errors, fmt.Errorf("%s: %w", entry.Name(), err))
+			if err := unresolvedLinkError(root, entry.Name(), err, opts, true); err != nil {
+				result.Errors = append(result.Errors, err)
+			}
 			continue
 		}
-		if resolved.ExternalSymlink && !symlinks {
-			result.Errors = append(result.Errors, externalSymlinkDisabledError(entry.Name()))
+		if resolved.ExternalSymlink && (!opts.Symlinks || opts.ConfineSymlinks) {
+			result.Errors = append(result.Errors, externalSymlinkError(entry.Name(), opts.ConfineSymlinks))
+			continue
+		}
+		// An entry of root lies below no skip root; only its target can.
+		if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 			continue
 		}
 		appendResolvedFile(&result, filepath.ToSlash(entry.Name()), resolved)
@@ -162,6 +371,12 @@ func scanRoot(root string, symlinks bool) (DiscoveryResult, error) {
 
 	sortResult(&result)
 	return result, nil
+}
+
+// isDAGFile reports whether a file name can hold a DAG: a YAML file that is
+// not a test file.
+func isDAGFile(name string) bool {
+	return fileutil.IsYAMLFile(name) && !spec.IsTestFile(name)
 }
 
 // ResolveFile resolves one lexically contained DAG entry without allowing
@@ -271,13 +486,75 @@ func appendResolvedFile(result *DiscoveryResult, relPath string, resolved Resolv
 	})
 }
 
-func externalSymlinkDisabledError(relPath string) error {
-	return fmt.Errorf(
-		"%s: DAG file symlink resolves outside the configured DAG directory; enable dag_discovery.symlinks to load it: %w",
-		filepath.ToSlash(relPath),
-		ErrExternalSymlinkDisabled,
-	)
+// unresolvedLinkError returns the error that discovery records for the
+// entry at relPath below root, which ResolveFile failed on with err. A file
+// symlink is judged by where its target path points, since its target may
+// be missing, as a link that resolves is: one out of root is a skipped link
+// unless discovery follows links out of root, and one inside root is passed
+// over when discovery follows no link inside root (followsInside false).
+func unresolvedLinkError(root, relPath string, err error, opts DiscoveryOptions, followsInside bool) error {
+	outside, link := linkTargetOutside(root, relPath)
+	switch {
+	case link && outside && (!opts.Symlinks || opts.ConfineSymlinks):
+		return externalSymlinkError(relPath, opts.ConfineSymlinks)
+	case link && !outside && !followsInside:
+		return nil
+	default:
+		return fmt.Errorf("%s: %w", relPath, err)
+	}
 }
+
+// linkTargetOutside reports whether the entry at relPath below root is a
+// symbolic link, and whether the path it points to lies out of root.
+func linkTargetOutside(root, relPath string) (outside, link bool) {
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return false, false
+	}
+	entry := filepath.Join(rootAbs, filepath.FromSlash(relPath))
+	target, err := os.Readlink(entry)
+	if err != nil {
+		return false, false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(entry), target)
+	}
+	// A directory link on the target path can lead it out of root.
+	if resolved, err := resolveExisting(target); err == nil {
+		target = resolved
+	}
+	if pathWithinRoot(target, rootAbs) {
+		return false, true
+	}
+	// A target can name root through the links that root itself resolves.
+	realRoot, err := filepath.EvalSymlinks(rootAbs)
+	return err != nil || !pathWithinRoot(target, realRoot), true
+}
+
+// externalSymlinkError reports a file symlink that discovery does not
+// follow out of its DAG directory. A confined directory follows none, so
+// no setting loads it.
+func externalSymlinkError(relPath string, confined bool) error {
+	return &skippedSymlinkError{relPath: filepath.ToSlash(relPath), confined: confined}
+}
+
+// skippedSymlinkError is a file symlink that discovery passed over because
+// it leads out of its DAG directory.
+type skippedSymlinkError struct {
+	relPath  string
+	confined bool
+}
+
+func (e *skippedSymlinkError) Error() string {
+	hint := "enable dag_discovery.symlinks to load it"
+	if e.confined {
+		hint = "a project never follows a symbolic link out of its DAG directory"
+	}
+	return fmt.Sprintf("%s: DAG file symlink resolves outside the configured DAG directory; %s: %s",
+		e.relPath, hint, ErrExternalSymlinkDisabled)
+}
+
+func (e *skippedSymlinkError) Unwrap() error { return ErrExternalSymlinkDisabled }
 
 func sortResult(result *DiscoveryResult) {
 	sort.Slice(result.Files, func(i, j int) bool {

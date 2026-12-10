@@ -18,19 +18,44 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
 const (
 	fieldOutputSchema = "output_schema"
 	fieldWebSearch    = "llm.web_search"
-	fieldTools        = "llm.tools"
 )
 
 // validateStep checks the chat settings that the generic step checks leave
 // out.
 func validateStep(step ir.Step) error {
-	return validateOutputSchema(step)
+	if err := validateOutputSchema(step); err != nil {
+		return err
+	}
+	return validateToolNames(step)
+}
+
+// validateToolNames checks that no tool of the step takes the name of a tool
+// that Dagu adds for a skill: load_skill and read_skill_file. The check of the
+// respond tool is in validateOutputSchema.
+func validateToolNames(step ir.Step) error {
+	cfg := step.LLM
+	if cfg == nil || !cfg.HasSkills() {
+		return nil
+	}
+	for i, entry := range cfg.ToolEntries {
+		path := agenttools.EntryPath(entry, i)
+		switch name := entry.ToolName(); name {
+		case agenttools.LoadSkillToolName:
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
+		case agenttools.ReadSkillFileToolName:
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the tool that reads a file of a skill", name))
+		}
+	}
+	return nil
 }
 
 // validateOutputSchema checks that the model can answer a step's
@@ -62,8 +87,10 @@ func validateOutputSchema(step ir.Step) error {
 			return ir.NewValidationError(fieldWebSearch, nil,
 				errors.New("web search cannot be combined with output_schema"))
 		}
-		if slices.Contains(cfg.Tools, agentstep.RespondToolName) {
-			return ir.NewValidationError(fieldTools, agentstep.RespondToolName, reservedToolError())
+		for i, entry := range cfg.ToolEntries {
+			if entry.ToolName() == agentstep.RespondToolName {
+				return ir.NewValidationError(agenttools.EntryPath(entry, i), entry.Name, reservedToolError())
+			}
 		}
 	}
 	return nil
@@ -95,8 +122,6 @@ const (
 	// respondInstruction asks for the answer through the respond tool. It is
 	// added to each request and never saved to the session.
 	respondInstruction = "When you have the answer, call the respond tool with arguments that match its parameter schema. That call ends the conversation."
-	correctionFormat   = "Your answer could not be used: %v. Call the respond tool again with arguments that match its parameter schema."
-	emptyAnswer        = "(no answer)"
 )
 
 // errNoAnswer is the step error when no model answers the output_schema. It
@@ -183,11 +208,13 @@ func (a *answerSchema) accept(resp *llmpkg.ChatResponse) ([]byte, error) {
 // model.
 func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Provider, allMessages []ir.LLMMessage, cfg *ir.LLMConfig) error {
 	tools := []llmpkg.Tool{e.answer.tool}
+	definitions := toolDefinitions(tools)
 	if e.toolRegistry.HasTools() {
-		e.toolExecutor = NewToolExecutor(e.toolRegistry, runtime.GetEnv(ctx).WorkingDir)
+		e.toolExecutor = e.newToolExecutor(ctx, runtime.GetEnv(ctx).WorkingDir, cfg)
 		tools = append(e.toolRegistry.ToLLMTools(), tools...)
+		definitions = append(e.toolRegistry.ToolDefinitions(), definitions...)
 	}
-	e.savedToolDefinitions = toolDefinitions(tools)
+	e.recordCatalog(ctx, definitions)
 
 	conv := newConversation(allMessages)
 	corrected := false
@@ -195,7 +222,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 	for range maxIterations {
 		req := &llmpkg.ChatRequest{
 			Model:       cfg.Model,
-			Messages:    withInstruction(conv.request(ctx)),
+			Messages:    withInstruction(e.toolRegistry.SkillSet().Apply(conv.request(ctx), maskSecretText(ctx))),
 			Temperature: cfg.Temperature,
 			MaxTokens:   cfg.MaxTokens,
 			TopP:        cfg.TopP,
@@ -203,7 +230,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 			Tools:       tools,
 			ToolChoice:  agentstep.ToolChoiceRequired,
 		}
-		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, llmpkg.DefaultLogicalRetryConfig())
+		resp, err := llmpkg.ChatWithRetry(ctx, provider, req, e.retryConfig())
 		if err != nil {
 			return fmt.Errorf("chat request failed: %w", err)
 		}
@@ -223,7 +250,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 			return nil
 		}
 
-		rejected := rejectedAnswer(resp)
+		rejected := agentstep.RejectedAnswer(resp)
 		logger.Warn(ctx, "Model answer does not match output_schema",
 			slog.String("provider", cfg.Provider),
 			slog.String("model", cfg.Model),
@@ -238,7 +265,7 @@ func (e *Executor) runStructuredForModel(ctx context.Context, provider llmpkg.Pr
 		}
 		corrected = true
 		conv.add(ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: rejected, Metadata: metadata}, nil)
-		conv.add(ir.LLMMessage{Role: ir.LLMRoleUser, Content: fmt.Sprintf(correctionFormat, reason)}, nil)
+		conv.add(ir.LLMMessage{Role: ir.LLMRoleUser, Content: agentstep.Correction(reason)}, nil)
 	}
 
 	e.savedMessages = conv.messages
@@ -263,18 +290,4 @@ func callsRespond(calls []llmpkg.ToolCall) bool {
 	return slices.ContainsFunc(calls, func(call llmpkg.ToolCall) bool {
 		return call.Function.Name == agentstep.RespondToolName
 	})
-}
-
-// rejectedAnswer returns what the model answered: the respond call's
-// arguments, otherwise its text.
-func rejectedAnswer(resp *llmpkg.ChatResponse) string {
-	for _, call := range resp.ToolCalls {
-		if call.Function.Name == agentstep.RespondToolName {
-			return call.Function.Arguments
-		}
-	}
-	if resp.Content != "" {
-		return resp.Content
-	}
-	return emptyAnswer
 }

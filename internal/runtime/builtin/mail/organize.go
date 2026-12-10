@@ -24,6 +24,7 @@ import (
 var (
 	_ executor.Executor                = (*organizeExecutor)(nil)
 	_ executor.DeclaredOutputsProvider = (*organizeExecutor)(nil)
+	_ executor.SecretMaskerAware       = (*organizeExecutor)(nil)
 )
 
 type organizeConfig struct {
@@ -78,7 +79,7 @@ func newOrganize(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	if err != nil {
 		return nil, err
 	}
-	account, err := newMailboxAccount(address, resolved)
+	account, err := newMailboxAccount(ctx, address, resolved)
 	if err != nil {
 		return nil, err
 	}
@@ -139,6 +140,8 @@ func parseEmails(value any) ([]mailbox.Item, error) {
 
 func (e *organizeExecutor) SetStdout(out io.Writer) { e.stdout = out }
 func (e *organizeExecutor) SetStderr(io.Writer)     {}
+
+func (e *organizeExecutor) SetSecretMasker(mask func(...string)) { e.account.auth.SetMask(mask) }
 
 func (e *organizeExecutor) Kill(os.Signal) error {
 	e.mu.Lock()

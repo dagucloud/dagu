@@ -20,6 +20,9 @@ const testState = vi.hoisted(() => ({
   },
   mutate: vi.fn(),
   put: vi.fn(),
+  patch: vi.fn(),
+  showToast: vi.fn(),
+  canWrite: true,
 }));
 
 vi.mock('@/components/editors/MarkdownEditor', async () => {
@@ -67,16 +70,16 @@ vi.mock('@/components/ui/wiki-page-markdown-preview', () => ({
 }));
 
 vi.mock('@/components/ui/simple-toast', () => ({
-  useSimpleToast: () => ({ showToast: vi.fn() }),
+  useSimpleToast: () => ({ showToast: testState.showToast }),
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => testState.canWrite,
+  useCanWriteForWorkspace: () => testState.canWrite,
 }));
 
 vi.mock('@/hooks/api', () => ({
-  useClient: () => ({ PUT: testState.put }),
+  useClient: () => ({ PUT: testState.put, PATCH: testState.patch }),
   useQuery: () => ({ data: testState.page, mutate: testState.mutate }),
 }));
 
@@ -154,6 +157,9 @@ describe('WikiPageEditor', () => {
     };
     testState.mutate.mockReset();
     testState.put.mockReset();
+    testState.patch.mockReset();
+    testState.showToast.mockReset();
+    testState.canWrite = true;
     testState.put.mockResolvedValue({
       data: { name: 'logo.png' },
       error: undefined,
@@ -163,6 +169,40 @@ describe('WikiPageEditor', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  // A success shows no toast, so a failure must say that it is one.
+  it('reports a failed save as an error', async () => {
+    testState.patch.mockResolvedValue({ error: { message: 'denied' } });
+    renderEditor();
+
+    fireEvent.change(screen.getByLabelText('Markdown editor'), {
+      target: { value: 'edited' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+
+    expect(testState.showToast).toHaveBeenCalledWith(
+      'Failed to save Wiki page',
+      { variant: 'error' }
+    );
+  });
+
+  // A reader wants the rendered page, not its source, and the mode kept for
+  // pages the user can edit must survive the visit.
+  it('opens a page the user cannot edit in preview', () => {
+    testState.canWrite = false;
+    localStorage.setItem('wiki-page-editor-mode', 'edit');
+
+    renderEditor();
+
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    expect(localStorage.getItem('wiki-page-editor-mode')).toBe('edit');
   });
 
   it('copies the legacy editor mode without deleting it', () => {

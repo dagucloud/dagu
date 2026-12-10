@@ -173,31 +173,23 @@ func validateBuildRuntimeOutputReferences(dag *ir.DAG, errs *ir.ErrorList) {
 	}
 	for _, field := range ReferenceFields(dag) {
 		for _, producer := range producers {
-			if !cmnvalue.HasStepRuntimeOutputReference(field.Value, producer.ID) {
+			if !field.Field.HasStepRuntimeOutputReference(field.Value, producer.ID) {
 				continue
 			}
-			*errs = append(*errs, ir.NewValidationError(field.Path, field.Value,
+			// The text of agent.run can hold private data, so its error
+			// names only the field.
+			var value any = field.Value
+			if field.agentText {
+				value = nil
+			}
+			*errs = append(*errs, ir.NewValidationError(field.Path, value,
 				fmt.Errorf("runtime outputs from reusable build step %s are unavailable on reuse; use ${steps.%s.outputs.<name>}", producer.Name, producer.ID)))
 		}
 	}
 }
 
 func isPotentiallyReusableBuildStep(dag *ir.DAG, step ir.Step) bool {
-	if dag.Type != ir.TypeBuild || step.ID == "" || len(step.Outputs) != 1 || step.Outputs[0].Path == "" {
-		return false
-	}
-	if step.Output != "" || len(step.StructuredOutput) > 0 || step.StdoutOutputs != nil {
-		return false
-	}
-	if step.HumanTask != nil || step.Approval != nil || step.RepeatPolicy.RepeatMode != "" ||
-		step.Parallel != nil || step.Foreach != nil || step.SubDAG != nil {
-		return false
-	}
-	if dag.Container != nil || step.Container != nil {
-		return false
-	}
-	executorType := step.ExecutorConfig.Type
-	return executorType == "" || executorType == "command" || executorType == "shell"
+	return ir.IsPotentiallyReusableBuildStep(dag, step)
 }
 
 func validateUnsupportedBuildPaths(step ir.Step, field, scope string, errs *ir.ErrorList) {
@@ -521,6 +513,10 @@ func validateParallelConfig(step ir.Step) ir.ErrorList {
 
 	if len(step.Parallel.Items) == 0 && step.Parallel.Variable == "" {
 		errs = append(errs, ir.NewValidationError("parallel", step.Parallel, fmt.Errorf("parallel must have either items array or variable reference")))
+	}
+
+	if step.Parallel.Separator != "" && step.Parallel.Variable == "" {
+		errs = append(errs, ir.NewValidationError("parallel.separator", step.Parallel.Separator, fmt.Errorf("parallel.separator requires a string item source")))
 	}
 
 	return errs

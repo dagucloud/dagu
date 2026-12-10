@@ -28,10 +28,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
 	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/dagucloud/dagu/v2/internal/profile"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 func (e *Engine) RunFile(ctx context.Context, path string, opts RunOptions) (*Run, error) {
@@ -345,7 +346,7 @@ func (e *Engine) loadYAML(ctx context.Context, data []byte, opts RunOptions) (*i
 func (e *Engine) loadOptions(opts RunOptions) []spec.LoadOption {
 	loadOpts := []spec.LoadOption{
 		spec.WithBaseConfig(e.cfg.Paths.BaseConfig),
-		spec.WithWorkspaceBaseConfigDir(workspace.BaseConfigDir(e.cfg.Paths.DAGsDir)),
+		spec.WithWorkspaceBaseConfigDir(e.cfg.WorkspaceBaseConfigDir()),
 		spec.WithDAGsDir(e.cfg.Paths.DAGsDir),
 	}
 	if opts.Name != "" {
@@ -468,7 +469,10 @@ func (e *Engine) runLocal(ctx context.Context, dag *ir.DAG, runID string, opts R
 			MaterializationStore:     stores.MaterializationStore,
 			NoReuse:                  opts.NoReuse,
 			SecretStore:              stores.SecretStore,
+			SecretReferenceResolver:  stores.secretResolver,
+			ConnectionChecker:        stores.connectionChecker,
 			ProfileStore:             stores.ProfileStore,
+			ProfileResolver:          stores.profileResolver,
 			ServiceRegistry:          e.serviceRegistry,
 			SubWorkflowRunnerFactory: e.subWorkflowRunnerFactory(stores),
 			RootDAGRun:               root,
@@ -528,6 +532,8 @@ func (e *Engine) runDistributed(ctx context.Context, dag *ir.DAG, runID string, 
 	}
 	taskOpts := []runtimeexec.TaskOption{
 		runtimeexec.WithBaseConfig(runtimeexec.ResolveBaseConfig(dag.BaseConfigData, e.cfg.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		runtimeexec.WithTriggerType(ir.TriggerTypeManual),
+		runtimeexec.WithSkills(ir.SkillEntries(dag)),
 	}
 	if len(dist.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, runtimeexec.WithWorkerSelector(dist.WorkerSelector))
@@ -717,6 +723,22 @@ func (e *Engine) runtimeStores(ctx context.Context) RuntimeStores {
 	}
 	if stores.MaterializationStore == nil {
 		stores.MaterializationStore = filematerialization.New(filepath.Join(e.cfg.Paths.DataDir, "materializations"))
+	}
+	switch {
+	case !e.cfg.ConnectionsEnabled:
+		stores.connectionChecker = rtagent.NewDisabledConnectionChecker()
+	case stores.OpenConnectionStore != nil:
+		// The embedded engine has no event store, so its status changes
+		// record no event, as its runs record none.
+		stores.connectionChecker = rtagent.NewStoreConnectionChecker(stores.OpenConnectionStore, stores.ConnectionLocks, nil)
+	}
+	if e.cfg.ProjectsEnabled {
+		if stores.SecretStore != nil {
+			stores.secretResolver = secret.NewProjectReferenceResolver(stores.SecretStore)
+		}
+		if stores.ProfileStore != nil {
+			stores.profileResolver = profile.NewProjectResolver(stores.ProfileStore, stores.SecretStore)
+		}
 	}
 	return stores
 }

@@ -12,7 +12,6 @@ It must not be treated as product behavior until implementation catches up.
 
 | Spec | Status |
 | --- | --- |
-| [001: Project](001-project.md) | Not implemented |
 | [002: YAML Schema](002-yaml-schema.md) | Implemented |
 | [003: Value Resolution and Field Evaluation](003-value-resolution.md) | Implemented |
 | [004: Value Resolution Consts](004-value-resolution-consts.md) | Implemented |
@@ -67,7 +66,7 @@ It must not be treated as product behavior until implementation catches up.
 | [062: dbt Action](062-dbt.md) | Partially implemented |
 | [063: Schedule Descriptors](063-schedule.md) | Implemented |
 | [064: Dry-Run Step Checks](064-dry-run-step-checks.md) | Implemented |
-| [067: Harness Executor](067-harness.md) | Partially implemented |
+| [067: Harness Executor (CLI and ACP)](067-harness.md) | Partially implemented |
 | [068: State Executor](068-state.md) | Implemented |
 | [069: Secrets Providers](069-secrets-providers.md) | Partially implemented |
 | [070: Runtime Profiles](070-runtime-profiles.md) | Partially implemented |
@@ -80,7 +79,37 @@ It must not be treated as product behavior until implementation catches up.
 | [077: XLSX Actions](077-xlsx.md) | Implemented |
 | [078: JS Run Action](078-js-run.md) | Implemented |
 | [079: Browser Sessions](079-browser-session.md) | Implemented for local commands |
+| [080: DAG Restart Policy](080-restart-policy.md) | Implemented |
 | [081: ClickHouse Action](081-clickhouse.md) | Partially implemented |
+| [083: Continuous Runs](083-continuous-runs.md) | Partially implemented |
+| [084: Business Calendars](084-business-calendars.md) | Implemented |
+| [085: Scheduler High Availability](085-scheduler-ha.md) | Partially implemented |
+| [086: Backfill](086-backfill.md) | Partially implemented |
+| [087: Label Filters](087-label-filters.md) | Implemented |
+| [088: Node Inventory](088-node-inventory.md) | Partially implemented |
+| [089: Node Targeting](089-node-targeting.md) | Partially implemented |
+| [090: Agent Tools](090-agent-tools.md) | Partially implemented |
+| [091: Agent Node](091-agent-node.md) | Not implemented |
+| [092: Agent Workers](092-agent-workers.md) | Not implemented |
+| [093: Model Connections](093-model-connections.md) | Not implemented |
+| [094: Model Gateway](094-ai-gateway.md) | Not implemented |
+| [095: MCP Servers](095-mcp-servers.md) | Not implemented |
+| [096: Skills](096-skills.md) | Partially implemented |
+| [097: Derived Dates](097-derived-dates.md) | Implemented |
+| [098: MCP Call Action](098-mcp-call.md) | Implemented |
+| [099: A2A Actions](099-a2a.md) | Implemented |
+| [100: Service Run History](100-service-run-history.md) | Implemented |
+| [101: Workflow Tests](101-workflow-tests.md) | Implemented |
+| [102: Projects](102-projects.md) | Not implemented |
+| [103: Untrusted Steps and Step Secrets](103-untrusted-steps.md) | Partially implemented |
+| [104: References to Agent Output](104-agent-output.md) | Not implemented |
+| [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
+| [106: DAG Outputs](106-dag-outputs.md) | Implemented |
+| [107: Connections](107-connections.md) | Partially implemented |
+| [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
+| [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
+| [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
+| [111: A2A Agents (Inbound)](111-a2a-agents.md) | Partially implemented |
 
 **Writing guidelines:**
 

@@ -15,7 +15,9 @@ import (
 )
 
 func TestCORS_DefaultAndExplicitWildcard(t *testing.T) {
+	t.Parallel()
 	t.Run("default denies cross-origin API preflight", func(t *testing.T) {
+		t.Parallel()
 		server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeNone
 			cfg.Server.CORSAllowedOrigins = nil
@@ -29,6 +31,7 @@ func TestCORS_DefaultAndExplicitWildcard(t *testing.T) {
 	})
 
 	t.Run("explicit wildcard allows API but not setup", func(t *testing.T) {
+		t.Parallel()
 		server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
 			cfg.Server.Auth.Mode = config.AuthModeNone
 			cfg.Server.CORSAllowedOrigins = []string{"*"}

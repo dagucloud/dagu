@@ -77,6 +77,20 @@ list
 [0-354] radio "Newest" [checked]
 [0-355] radio "Price"
 [0-229] textbox "Note"`},
+		// A list's entries titled by a linked heading each show the link,
+		// through the wrappers the outline leaves out; a group it keeps
+		// keeps the heading.
+		{"cards", `heading: 大阪市の中古マンション
+heading [0-11] link "グランドメゾン天満橋" -> https://homes.example.com/ms/chuko/osaka/sc_osaka/nc_70010001/
+text: 4,280万円
+heading [0-21] link "ライオンズマンション本町" -> https://homes.example.com/ms/chuko/osaka/sc_osaka/nc_70020002/
+text: 6,800万円
+heading: 資料請求のご案内
+  [0-32] button "資料を請求する"
+heading: Home
+  group
+    [0-42] link "Home" -> https://homes.example.com/
+heading [0-52] link "プレサンス堺筋本町" -> https://homes.example.com/ms/chuko/osaka/sc_osaka/nc_70040004/`},
 		{"frame", `heading: Outer
 iframe "login frame"
   heading: 取引先ポータル
@@ -246,4 +260,62 @@ func TestOutlineShowsFileInputs(t *testing.T) {
 	snap := pageSnapshot{Tree: "[0-1] RootWebArea: Receipts\n  [0-11] LabelText\n    [0-12] StaticText: Receipt\n    [0-13] input, file: Receipt"}
 	text, _, _ := renderOutline(snap, outlineOptions{})
 	assert.Equal(t, `[0-13] file input "Receipt"`, text)
+}
+
+// rowFormAttributes are the name attributes of the controls the rowform
+// tree leaves unnamed, as the browser reported them.
+var rowFormAttributes = map[string]string{
+	"1-9": "KoujiSyubetu", "1-10": "Nendo", "1-11": "KikanNO", "1-12": "AnkenName", "1-103": "Tenpu",
+	"1-16": "DateFrom", "1-17": "DateTo", "1-18": "Mojiretu", "1-19": "AndOr", "1-20": "Tantoka",
+	"1-13": "FreeWord", "1-14": "lonely", "2-17": "Tanto", "2-18": "Kikan",
+}
+
+// A form laid out in a table names a control the tree leaves unnamed by the
+// label cell before it in its row, skipping a cell that holds a control or
+// a button, in a layout table and through a table nested in a cell too. Controls of one
+// role that one cell labels, as the two fields of a date range, are
+// numbered in order; a control of another role beside them is not. A
+// control no row labels is named by its name or id attribute, and a
+// control's own name comes first.
+func TestOutlineNamesControlsByTheirRow(t *testing.T) {
+	t.Parallel()
+
+	snap := fixtureSnapshot(t, "rowform")
+	snap.Attributes = rowFormAttributes
+	outline, _, _ := renderOutline(snap, outlineOptions{})
+	assert.Equal(t, `iframe
+  text: Menu
+iframe
+  form
+    table: 9 rows
+      row: 工種又は業種 |
+        [1-9] select "工種又は業種" = ; options: , 土木一式工事
+      row: 年度 | | 調達機関 | 千葉県
+        [1-10] select "年度" = ; options: , 令和8年度
+        [1-11] select "調達機関" = 千葉県; options: 千葉県
+      row: 案件名 |
+        [1-12] textbox "案件名"
+      row: 添付あり |
+        [1-103] checkbox "添付あり"
+      row: 入札予定日範囲 | ～
+        [1-16] textbox "入札予定日範囲 1"
+        [1-17] textbox "入札予定日範囲 2"
+      row: 文字列検索 | AND
+        [1-18] textbox "文字列検索"
+        [1-19] select "文字列検索" = AND; options: AND, OR
+      row: 担当課 | 選択 |
+        [1-304] button "選択"
+        [1-20] textbox "担当課"
+      row: 
+        [1-13] textbox "FreeWord"
+      row: 入札方式 | 一般競争
+        [1-15] checkbox "一般競争"
+    [1-14] textbox "lonely"
+iframe
+  [2-17] textbox "担当者"
+  [2-18] select "期間" = 今月; options: 今月`, outline)
+
+	snap.Attributes = nil
+	outline, _, _ = renderOutline(snap, outlineOptions{})
+	assert.Contains(t, outline, "[1-13] textbox\n", "a control nothing names stays unnamed")
 }

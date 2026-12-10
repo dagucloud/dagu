@@ -111,8 +111,7 @@ func TestMonitoringUnknownLevel(t *testing.T) {
 	assert.False(t, status.Chosen)
 }
 
-// The last report is shown as sent, except for the heartbeat secret.
-func TestLastReportRedacted(t *testing.T) {
+func TestLastReportBody(t *testing.T) {
 	t.Parallel()
 
 	console := newFakeConsole(t)
@@ -129,10 +128,7 @@ func TestLastReportRedacted(t *testing.T) {
 
 	status, err = m.Status(t.Context())
 	require.NoError(t, err)
-	require.Contains(t, sent.body, `"heartbeat_secret":"hb-secret"`)
-	assert.Equal(t,
-		strings.Replace(sent.body, `"heartbeat_secret":"hb-secret"`, `"heartbeat_secret":"[redacted]"`, 1),
-		string(status.LastReport))
+	assert.Equal(t, sent.body, string(status.LastReport))
 	assert.False(t, status.LastReportAt.IsZero())
 }
 
@@ -155,9 +151,7 @@ func TestLastReportOnlyWhenAccepted(t *testing.T) {
 	accepted := console.next(t)
 	status, err = m.Status(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t,
-		strings.Replace(accepted.body, `"heartbeat_secret":"hb-secret"`, `"heartbeat_secret":"[redacted]"`, 1),
-		string(status.LastReport))
+	assert.Equal(t, accepted.body, string(status.LastReport))
 }
 
 // The reporter follows the level an administrator chooses. Off sends
@@ -172,7 +166,7 @@ func TestReportFollowsLevel(t *testing.T) {
 	console := newFakeConsole(t)
 	m := chosenLevel(t)
 	r := newReporter(console.credentials, nil, m)
-	r.events = newEventFeed(dir.events())
+	r.events = newEventFeed(dir.events(), nil)
 	clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 
 	// Off: the event store is not checked, and the due report is not sent.
@@ -182,14 +176,16 @@ func TestReportFollowsLevel(t *testing.T) {
 	assertNoReport(t, console)
 	assertLeaseFree(t, dir)
 
+	// Turning reporting on ends the wait, so the health report goes out at
+	// once and the next one is an interval later.
 	require.NoError(t, m.SetLevel(t.Context(), config.ReportHealth))
-	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "run-2", ir.Running))
-	dir.statuses.set(run("etl", "run-2", ir.Running))
-	health, passed := clock.nextReport(console)
-	assert.Equal(t, defaultInterval, passed)
+	assert.Equal(t, defaultInterval, clock.wait())
+	health := console.next(t)
 	assert.Equal(t, config.Version, decodeReport(t, health).Health.Version)
 	assertNoRuns(t, health)
 	assertLeaseFree(t, dir)
+	dir.emit(eventstore.TypeDAGRunRunning, run("etl", "run-2", ir.Running))
+	dir.statuses.set(run("etl", "run-2", ir.Running))
 
 	require.NoError(t, m.SetLevel(t.Context(), config.ReportRuns))
 	chosen := nextReport(t, clock, console)
@@ -264,7 +260,7 @@ func TestReportStartBelowRuns(t *testing.T) {
 				require.NoError(t, m.SetLevel(t.Context(), tc.chosen))
 			}
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), nil)
 			clock = startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured == config.ReportOff {
 				assertStops(t, r)
@@ -316,7 +312,7 @@ func TestReportBelowRunsWithoutLease(t *testing.T) {
 
 			m := NewMonitoring(tc.configured, newSettingsStore(t))
 			r := newReporter(console.credentials, nil, m)
-			r.events = newEventFeed(dir.events())
+			r.events = newEventFeed(dir.events(), nil)
 			clock := startReporterAt(t.Context(), t, r, noJitter, testClockStart)
 			if tc.configured != "" {
 				assertStops(t, r)
@@ -458,7 +454,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	later := make(chan string, 2)
 	console := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The server notices a cancelled request only after reading its body.
-		body, _ := io.ReadAll(r.Body)
+		body := readBody(r)
 		switch requests.Add(1) {
 		case 1:
 			_, _ = io.WriteString(w, `{"next_report_seconds": 120}`)
@@ -500,7 +496,7 @@ func TestReportOffStopsReportInFlight(t *testing.T) {
 	clock.next()
 	select {
 	case body := <-later:
-		assert.JSONEq(t, `{"protocol":2,"license_id":"","server_id":"srv-1","heartbeat_secret":"","level":"off"}`, body)
+		assert.JSONEq(t, `{"protocol":2,"license_id":"","server_id":"srv-1","level":"off"}`, body)
 	case <-time.After(testTimeout):
 		t.Fatal("the console was not told that reporting stopped")
 	}
@@ -539,7 +535,7 @@ func TestReportUnreadableLevel(t *testing.T) {
 
 // offReport is the report that tells the fake console that the server no
 // longer reports.
-const offReport = `{"protocol":2,"license_id":"lic-1","server_id":"srv-1","heartbeat_secret":"hb-secret","level":"off"}`
+const offReport = `{"protocol":2,"license_id":"lic-1","server_id":"srv-1","level":"off"}`
 
 // chosenLevel is monitoring whose level an administrator chooses, starting
 // with none.

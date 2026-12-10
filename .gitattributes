@@ -1,1 +1,3 @@
 * text=auto
+# Compared byte for byte with the vectors add_worker.go generates.
+ui/src/features/workers/add-worker/__fixtures__/commands.json text eol=lf

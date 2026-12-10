@@ -226,7 +226,9 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 	}
 
 	dagCopy, err := spec.ResolveRuntimeParams(ctx, child.DAG, runParams.Params, spec.ResolveRuntimeParamsOptions{
-		BaseConfig: config.GetConfig(ctx).Paths.BaseConfig,
+		BaseConfig:    config.GetConfig(ctx).Paths.BaseConfig,
+		Skills:        childSkills(ctx, child.DAG),
+		QueueOverride: e.queueOverride(),
 	})
 	if err != nil {
 		return enqueueRunOutput{}, fmt.Errorf("failed to resolve sub DAG params: %w", err)
@@ -241,11 +243,6 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 	}
 
 	queueName := dagCopy.ProcGroup()
-	if queueOverride := e.queueOverride(); queueOverride != "" {
-		dagCopy.Queue = queueOverride
-		queueName = queueOverride
-	}
-
 	result, err := enqueuer.Enqueue(ctx, executor.EnqueueRequest{
 		DAG:            dagCopy,
 		RootDAGRun:     rCtx.RootDAGRun,
@@ -255,6 +252,10 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 		ProfileName:    rCtx.ProfileName,
 		ParallelItem:   runParams.ParallelItem,
 		WorkerSelector: maps.Clone(dagCopy.WorkerSelector),
+		ScheduleTime:   rCtx.ScheduleTime,
+		ScheduleWindow: rCtx.ScheduleWindow,
+		TargetNodes:    rCtx.TargetNodes,
+		Location:       rCtx.DAG.ChildFile(child.DAG),
 	})
 	if err != nil {
 		return enqueueRunOutput{}, err

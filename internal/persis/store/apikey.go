@@ -88,12 +88,12 @@ func (s *APIKeyStore) Create(ctx context.Context, key *auth.APIKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.byName[key.Name]; exists {
-		return auth.ErrAPIKeyAlreadyExists
+	if err := s.checkFree(ctx, s.byName, key.Name); err != nil {
+		return err
 	}
 	if key.KeyDigest != "" {
-		if _, exists := s.byDigest[key.KeyDigest]; exists {
-			return auth.ErrAPIKeyAlreadyExists
+		if err := s.checkFree(ctx, s.byDigest, key.KeyDigest); err != nil {
+			return err
 		}
 	}
 	if _, err := s.col.Get(ctx, key.ID); err == nil {
@@ -111,6 +111,25 @@ func (s *APIKeyStore) Create(ctx context.Context, key *auth.APIKey) error {
 	if key.KeyDigest != "" {
 		s.byDigest[key.KeyDigest] = key.ID
 	}
+	return nil
+}
+
+// checkFree returns [auth.ErrAPIKeyAlreadyExists] while index maps value
+// to a stored key. An entry whose key another process removed is dropped.
+// The caller holds mu.
+func (s *APIKeyStore) checkFree(ctx context.Context, index map[string]string, value string) error {
+	id, exists := index[value]
+	if !exists {
+		return nil
+	}
+	_, err := s.col.Get(ctx, id)
+	switch {
+	case err == nil:
+		return auth.ErrAPIKeyAlreadyExists
+	case !errors.Is(err, persis.ErrNotFound):
+		return err
+	}
+	delete(index, value)
 	return nil
 }
 
@@ -191,7 +210,16 @@ func (s *APIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
 	if key.Name == "" {
 		return auth.ErrInvalidAPIKeyName
 	}
+	// A write or delete by another process since the read conflicts, and
+	// the update applies again to what it left.
+	return retryConflict(ctx, func(ctx context.Context) error {
+		return s.updateOnce(ctx, key)
+	})
+}
 
+// updateOnce writes key over the stored key as read, and returns
+// [persis.ErrConflict] when the stored key changed before the write.
+func (s *APIKeyStore) updateOnce(ctx context.Context, key *auth.APIKey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -225,12 +253,10 @@ func (s *APIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
 		return err
 	}
 
-	if err := s.col.Put(ctx, &persis.Record{
-		ID:        key.ID,
-		Data:      data,
-		CreatedAt: existingRec.CreatedAt,
-		UpdatedAt: time.Now().UTC(),
-	}); err != nil {
+	if err := s.col.CompareAndSwap(ctx, key.ID, existingRec.Data, data); err != nil {
+		if errors.Is(err, persis.ErrNotFound) {
+			return auth.ErrAPIKeyNotFound
+		}
 		return err
 	}
 	if existingStored.Name != key.Name {
@@ -352,12 +378,88 @@ func (s *APIKeyStore) UpdateLastUsed(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.col.Put(ctx, &persis.Record{
-		ID:        rec.ID,
-		Data:      data,
-		CreatedAt: rec.CreatedAt,
-		UpdatedAt: now,
-	})
+	// Written only over the key as read, so a key that another process
+	// changed or deleted meanwhile is not written back. A use is recorded
+	// at most once a minute anyway.
+	err = s.col.CompareAndSwap(ctx, rec.ID, rec.Data, data)
+	switch {
+	case errors.Is(err, persis.ErrNotFound):
+		return auth.ErrAPIKeyNotFound
+	case errors.Is(err, persis.ErrConflict):
+		return nil
+	}
+	return err
+}
+
+// RemoveProjectGrants removes every key's grant on the project with the
+// given ID, and deletes each key left with no project grant and no
+// server-wide role. A key is written or deleted only if no write changed it
+// since it was read, and is read again otherwise.
+func (s *APIKeyStore) RemoveProjectGrants(ctx context.Context, projectID string) error {
+	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		var stored auth.APIKeyForStorage
+		if persis.Decode(rec, &stored) != nil || !hasProjectGrant(stored.ProjectGrants, projectID) {
+			continue
+		}
+		if err := retryConflict(ctx, func(ctx context.Context) error {
+			return s.removeProjectGrant(ctx, rec.ID, projectID)
+		}); err != nil {
+			return fmt.Errorf("apikey store: remove the project grant of %s: %w", stored.Name, err)
+		}
+	}
+	return nil
+}
+
+// removeProjectGrant removes key id's grant on projectID, or the key when
+// that leaves it no role, and returns [persis.ErrConflict] when the key
+// changed before the write.
+func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, err := s.col.Get(ctx, id)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var stored auth.APIKeyForStorage
+	if err := persis.Decode(rec, &stored); err != nil {
+		return err
+	}
+	if !hasProjectGrant(stored.ProjectGrants, projectID) {
+		return nil
+	}
+	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
+	if len(stored.ProjectGrants) == 0 && !auth.ServerRole(stored.Role, stored.WorkspaceAccess).IsSet() {
+		err := s.col.CompareAndDelete(ctx, rec)
+		switch {
+		case errors.Is(err, persis.ErrNotFound):
+			return nil
+		case err != nil:
+			return err
+		}
+		deleteOwned(s.byName, stored.Name, id)
+		if stored.KeyDigest != "" {
+			deleteOwned(s.byDigest, stored.KeyDigest, id)
+		}
+		return nil
+	}
+	stored.UpdatedAt = time.Now().UTC()
+	data, err := persis.Encode(&stored)
+	if err != nil {
+		return err
+	}
+	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)
+	if errors.Is(err, persis.ErrNotFound) {
+		return nil
+	}
+	return err
 }
 
 func apikeyFromRecord(rec *persis.Record) (*auth.APIKey, error) {

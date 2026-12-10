@@ -60,7 +60,7 @@ export TAR_FILE="${TMPDIR}/${FILE_BASENAME}_$(uname -s)_${ARCHITECTURE}.tar.gz"
 
 # Download the binary
 echo "Downloading Dagu $VERSION..."
-curl -sfLo "$TAR_FILE" "$RELEASES_URL/download/$VERSION/${FILE_BASENAME}_${VERSION:1}_$(uname -s)_${ARCHITECTURE}.tar.gz" || {
+curl -sfLo "$TAR_FILE" "$RELEASES_URL/download/$VERSION/${FILE_BASENAME}_${VERSION#v}_$(uname -s)_${ARCHITECTURE}.tar.gz" || {
     echo "Failed to download the file. Check your internet connection and the URL." >&2
     exit 1
 }

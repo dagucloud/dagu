@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/license"
@@ -64,37 +65,79 @@ func NewDAGSettingsStore(cfg *config.Config, col persis.Collection) (dagsettings
 	return store.NewDAGSettingsStore(col)
 }
 
-// NewIncidentStore creates an incident store backed by col.
-func NewIncidentStore(col persis.Collection, enc *crypto.Encryptor) (incident.Store, error) {
+// NewIncidentStore creates an incident store that keeps a project's policies
+// and states in col and the server-wide providers in providers.
+func NewIncidentStore(col, providers persis.Collection, enc *crypto.Encryptor) (incident.Store, error) {
+	if err := createCollectionDirs(providers, "incident store", 0o750, "", "providers"); err != nil {
+		return nil, err
+	}
 	if err := createCollectionDirs(
 		col,
 		"incident store",
 		0o750,
 		"",
-		"providers",
 		"policies/workspaces",
 		"policies/dags",
 		"states",
 	); err != nil {
 		return nil, err
 	}
-	return store.NewIncidentStore(col, enc)
-}
-
-// NewNotificationStore creates a notification store backed by col.
-func NewNotificationStore(col persis.Collection, enc *crypto.Encryptor) (notification.Store, error) {
-	if err := createCollectionDirs(
-		col,
-		"notification store",
-		0o750,
-		"",
-		"dags",
-		"channels",
-		"routes/workspaces",
-	); err != nil {
+	providerStore, err := store.NewIncidentProviderStore(providers, enc)
+	if err != nil {
 		return nil, err
 	}
-	return store.NewNotificationStore(col, enc)
+	return store.NewIncidentStore(col, providerStore)
+}
+
+// NewNotificationStore creates a notification store that keeps a project's
+// routes in col and the server-wide channels and notification settings in
+// channels.
+func NewNotificationStore(col, channels persis.Collection, enc *crypto.Encryptor) (notification.Store, error) {
+	if err := createCollectionDirs(channels, "notification store", 0o750, "", "channels"); err != nil {
+		return nil, err
+	}
+	if err := createCollectionDirs(col, "notification store", 0o750, "", "dags", "routes/workspaces"); err != nil {
+		return nil, err
+	}
+	channelStore, err := store.NewNotificationChannelStore(channels, enc)
+	if err != nil {
+		return nil, err
+	}
+	return store.NewNotificationStore(col, channelStore, enc)
+}
+
+// connectionDirPerm keeps the connection collections, which hold secrets,
+// owner-only.
+const connectionDirPerm os.FileMode = 0o700
+
+// NewConnectionStore creates the store of OAuth apps, connections, their
+// token state, and their tool catalogs. Each collection's directory is
+// owner-only, including one that already exists.
+func NewConnectionStore(
+	apps, conns, tokens, catalogs persis.Collection,
+	lifecycle persis.Lock,
+	enc *crypto.Encryptor,
+) (connection.Store, error) {
+	if err := restrictConnectionDirs(apps, conns, tokens, catalogs); err != nil {
+		return nil, err
+	}
+	return store.NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+}
+
+// restrictConnectionDirs creates the directory of each collection, owner
+// only, and makes one that exists owner-only.
+func restrictConnectionDirs(cols ...persis.Collection) error {
+	for _, col := range cols {
+		if err := createCollectionDirs(col, "connection store", connectionDirPerm, ""); err != nil {
+			return err
+		}
+		if fileCol, ok := col.(*Collection); ok {
+			if err := os.Chmod(fileCol.dir, connectionDirPerm); err != nil {
+				return fmt.Errorf("connection store: restrict directory %s: %w", fileCol.dir, err)
+			}
+		}
+	}
+	return nil
 }
 
 func NewLicenseStore(ctx context.Context, col persis.Collection) license.ActivationStore {

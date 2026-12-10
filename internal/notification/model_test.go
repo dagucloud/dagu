@@ -115,6 +115,43 @@ func TestPreserveSecretsAllowsHeaderReplacementAndHMACClear(t *testing.T) {
 	assert.Equal(t, "value", next.Targets[0].Webhook.Headers["X-New"])
 }
 
+// Stored webhook headers and the HMAC secret are kept only while the URL
+// stays the same, so an edit cannot send them to another server.
+func TestPreserveSecretsDropsWebhookSecretsOnNewURL(t *testing.T) {
+	t.Parallel()
+
+	existing := &Settings{Targets: []Target{{
+		ID:   "webhook-1",
+		Type: ProviderWebhook,
+		Webhook: &WebhookTarget{
+			URL:        "https://example.com/webhook",
+			Headers:    map[string]string{"Authorization": "Bearer old"},
+			HMACSecret: "old-secret",
+		},
+	}}}
+	preserve := func(webhook *WebhookTarget) *WebhookTarget {
+		next := &Settings{Targets: []Target{{ID: "webhook-1", Type: ProviderWebhook, Webhook: webhook}}}
+		PreserveSecrets(next, existing)
+		return next.Targets[0].Webhook
+	}
+
+	got := preserve(&WebhookTarget{URL: "https://attacker.example.com/webhook"})
+	assert.Empty(t, got.Headers)
+	assert.Empty(t, got.HMACSecret)
+
+	got = preserve(&WebhookTarget{URL: " https://example.com/webhook "})
+	assert.Equal(t, "Bearer old", got.Headers["Authorization"])
+	assert.Equal(t, "old-secret", got.HMACSecret)
+
+	got = preserve(&WebhookTarget{
+		URL:        "https://other.example.com/webhook",
+		Headers:    map[string]string{"Authorization": "Bearer new"},
+		HMACSecret: "new-secret",
+	})
+	assert.Equal(t, "Bearer new", got.Headers["Authorization"])
+	assert.Equal(t, "new-secret", got.HMACSecret)
+}
+
 func TestNormalizeRequiresWebhookHTTPSUnlessExplicitlyAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -307,6 +344,35 @@ func TestNormalizeWorkspaceSettingsValidatesSMTP(t *testing.T) {
 	assert.Empty(t, public.SMTP.OAuth.RefreshTokenConfigured)
 }
 
+// SMTP that signs in through the notification connection keeps its host,
+// which must be a bound host, needs a username for XOAUTH2, and takes no
+// password, also not one stored for the same server.
+func TestNormalizeSMTPConnection(t *testing.T) {
+	t.Parallel()
+
+	smtp := func() *SMTPConfig {
+		return &SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", From: "ops@example.com", Connection: true}
+	}
+	settings, err := NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: smtp()}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, "smtp.example.com", settings.SMTP.Host)
+	assert.True(t, settings.ToPublic().SMTP.Connection)
+
+	withPassword := smtp()
+	withPassword.Password = "secret"
+	_, err = NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: withPassword}, "tester")
+	require.ErrorContains(t, err, "smtp connection cannot be combined with password or oauth")
+
+	noUsername := smtp()
+	noUsername.Username = ""
+	_, err = NormalizeWorkspaceSettings(&WorkspaceSettings{SMTP: noUsername}, "tester")
+	require.ErrorContains(t, err, "smtp username is required with connection")
+
+	next := &WorkspaceSettings{SMTP: smtp()}
+	PreserveWorkspaceSecrets(next, &WorkspaceSettings{SMTP: &SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "ops@example.com", Password: "old"}})
+	assert.Empty(t, next.SMTP.Password)
+}
+
 func TestNormalizeRouteSetValidatesScopeAndRoutes(t *testing.T) {
 	t.Parallel()
 
@@ -376,11 +442,20 @@ func TestPreserveWorkspaceSecrets(t *testing.T) {
 		Username: "user",
 		From:     "dagu@example.com",
 	}}
-	existing := &WorkspaceSettings{SMTP: &SMTPConfig{Password: "old-secret"}}
+	existing := &WorkspaceSettings{SMTP: &SMTPConfig{Host: "SMTP.example.com", Port: "587", Password: "old-secret"}}
 
 	PreserveWorkspaceSecrets(next, existing)
 	assert.Equal(t, "old-secret", next.SMTP.Password)
 
+	// The stored password goes only to the host and port it was entered for.
+	for _, server := range [][2]string{{"smtp.attacker.example.com", "587"}, {"smtp.example.com", "2525"}} {
+		next.SMTP.Host, next.SMTP.Port = server[0], server[1]
+		next.SMTP.Password = ""
+		PreserveWorkspaceSecrets(next, existing)
+		assert.Empty(t, next.SMTP.Password, server)
+	}
+
+	next.SMTP.Host, next.SMTP.Port = "smtp.example.com", "587"
 	next.SMTP.ClearPassword = true
 	next.SMTP.Password = ""
 	PreserveWorkspaceSecrets(next, existing)
@@ -487,6 +562,24 @@ func TestNormalizeRejectsPrivateWebhookTargetUnlessExplicitlyAllowed(t *testing.
 	require.NoError(t, err)
 }
 
+// A NAT64 address reaches the IPv4 address it carries, here the cloud metadata
+// address, so it counts as a private target.
+func TestNormalizeRejectsPrivateIPv4InsideIPv6Target(t *testing.T) {
+	t.Parallel()
+
+	_, err := Normalize(&Settings{
+		DAGName: "daily-report",
+		Enabled: true,
+		Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+		Targets: []Target{{
+			Type:    ProviderWebhook,
+			Enabled: true,
+			Webhook: &WebhookTarget{URL: "https://[64:ff9b::a9fe:a9fe]/webhook"},
+		}},
+	}, "tester")
+	assert.ErrorIs(t, err, ErrInvalidSettings)
+}
+
 func TestNormalizeRejectsInvalidTelegramTopicID(t *testing.T) {
 	t.Parallel()
 
@@ -531,4 +624,57 @@ func TestPreviewSecretMultibyte(t *testing.T) {
 
 	// Short multibyte secrets are fully masked.
 	assert.Equal(t, "********", PreviewSecret("ab界界cd"))
+}
+
+func TestNormalizeChannelAcceptsCommand(t *testing.T) {
+	t.Parallel()
+
+	channel, err := NormalizeChannel(&Channel{
+		Name:    "Desktop",
+		Type:    ProviderCommand,
+		Enabled: true,
+		Command: &CommandTarget{Command: "  notify-send \"$DAG_NAME\"  "},
+	}, "tester")
+	require.NoError(t, err)
+	require.NotNil(t, channel.Command)
+	assert.Equal(t, "notify-send \"$DAG_NAME\"", channel.Command.Command)
+
+	public := channel.ToPublic()
+	require.NotNil(t, public.Command)
+	assert.Equal(t, channel.Command.Command, public.Command.Command)
+}
+
+func TestNormalizeChannelRejectsEmptyCommand(t *testing.T) {
+	t.Parallel()
+
+	_, err := NormalizeChannel(&Channel{
+		Name:    "Desktop",
+		Type:    ProviderCommand,
+		Enabled: true,
+	}, "tester")
+	assert.ErrorIs(t, err, ErrInvalidSettings)
+
+	_, err = NormalizeChannel(&Channel{
+		Name:    "Desktop",
+		Type:    ProviderCommand,
+		Enabled: true,
+		Command: &CommandTarget{Command: "bad\x00command"},
+	}, "tester")
+	assert.ErrorIs(t, err, ErrInvalidSettings)
+}
+
+func TestNormalizeRejectsCommandTargetOnDAGSettings(t *testing.T) {
+	t.Parallel()
+
+	_, err := Normalize(&Settings{
+		DAGName: "daily-report",
+		Enabled: true,
+		Events:  []eventstore.EventType{eventstore.TypeDAGRunFailed},
+		Targets: []Target{{
+			Type:    ProviderCommand,
+			Enabled: true,
+			Command: &CommandTarget{Command: "notify-send done"},
+		}},
+	}, "tester")
+	assert.ErrorIs(t, err, ErrUnsupportedTarget)
 }

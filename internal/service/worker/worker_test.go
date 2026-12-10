@@ -7,16 +7,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
+	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -25,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestWorkerStart(t *testing.T) {
@@ -337,6 +345,7 @@ func TestWorkerWithLabels(t *testing.T) {
 			coord.GetCoordinatorClient(t),
 			map[string]string{"type": "special", "region": "us-east", "extra": "value"},
 			th.Config,
+			nil,
 		)
 		var w2Executed atomic.Bool
 		w2.SetHandler(&mockHandler{
@@ -390,22 +399,66 @@ func TestWorkerWithLabels(t *testing.T) {
 	})
 }
 
-func TestWorkerRejectsConflictingPlatformLabels(t *testing.T) {
+// A worker lowercases its labels, keeps a label with no value, and polls with
+// them.
+func TestWorkerLowercasesLabels(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	w := worker.NewWorker(
-		"conflicting-platform",
-		1,
-		newMockCoordinatorCli(),
-		map[string]string{"os": "not-" + runtime.GOOS},
-		&config.Config{},
-	)
+	polled := make(chan map[string]string, 1)
+	cli := newMockCoordinatorCli()
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		select {
+		case polled <- req.Labels:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	w := worker.NewWorker("lowercase", 1, cli, map[string]string{"Zone": "US-East", "GPU": ""}, &config.Config{}, nil)
 	w.SetHandler(&mockHandler{})
+	go func() { _ = w.Start(context.Background()) }()
 
-	err := w.Start(ctx)
-	require.ErrorContains(t, err, `worker label "os" conflicts with built-in platform value`)
+	select {
+	case labels := <-polled:
+		assert.Equal(t, map[string]string{
+			"zone": "us-east",
+			"gpu":  "",
+			"os":   runtime.GOOS,
+			"arch": runtime.GOARCH,
+		}, labels)
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not poll")
+	}
+	require.NoError(t, w.Stop(context.Background()))
+}
+
+// A worker whose labels break the label rules does not start, and the error
+// names the label.
+func TestWorkerRejectsInvalidLabels(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		labels map[string]string
+		want   string
+	}{
+		"BadKey":           {labels: map[string]string{"node/type": "gpu"}, want: `worker label "node/type=gpu": label key`},
+		"BadValue":         {labels: map[string]string{"team": "data eng"}, want: `worker label "team=data eng": label value`},
+		"EmptyKey":         {labels: map[string]string{"": "x"}, want: `worker label "=x": label key cannot be empty`},
+		"KeyWithEquals":    {labels: map[string]string{"team=prod": ""}, want: `worker label "team=prod": label key "team=prod" contains invalid characters`},
+		"KeyInTwoCases":    {labels: map[string]string{"Zone": "a", "zone": "b"}, want: `worker label "zone=b": key "zone" is set more than once`},
+		"PlatformConflict": {labels: map[string]string{"OS": "not-" + runtime.GOOS}, want: `worker label "os" conflicts with built-in platform value`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			w := worker.NewWorker("invalid-labels", 1, newMockCoordinatorCli(), tt.labels, &config.Config{}, nil)
+			w.SetHandler(&mockHandler{})
+
+			require.ErrorContains(t, w.Start(ctx), tt.want)
+		})
+	}
 }
 
 func TestWorkerHeartbeat(t *testing.T) {
@@ -466,13 +519,201 @@ func TestWorkerHeartbeat(t *testing.T) {
 	})
 }
 
+// TestWorkerHeartbeatCarriesMachine checks that heartbeats name the worker's
+// machine and carry the sampler's latest sample, once there is one.
+func TestWorkerHeartbeatCarriesMachine(t *testing.T) {
+	t.Parallel()
+
+	host, err := os.Hostname()
+	require.NoError(t, err)
+	cpu := 25.0
+	sampled := stubMachine{ok: true, sample: resource.Sample{
+		CPUs:       4,
+		CPUPercent: &cpu,
+		Memory:     &resource.Usage{UsedPercent: 50, UsedBytes: 5, TotalBytes: 10},
+	}}
+
+	for _, tc := range []struct {
+		name    string
+		machine worker.Machine
+		want    *coordinatorv1.MachineSample
+	}{
+		{"Sampled", sampled, &coordinatorv1.MachineSample{
+			Cpus:       4,
+			CpuPercent: &cpu,
+			Memory:     &coordinatorv1.MachineUsage{UsedPercent: 50, UsedBytes: 5, TotalBytes: 10},
+		}},
+		{"NotSampledYet", stubMachine{}, nil},
+		{"NoSampler", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			heartbeats := make(chan *coordinatorv1.HeartbeatRequest, 1)
+			cli := newMockCoordinatorCli()
+			cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			cli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+				select {
+				case heartbeats <- req:
+				default:
+				}
+				return &coordinatorv1.HeartbeatResponse{}, nil
+			})
+			w := worker.NewWorker("machine-worker", 1, cli, map[string]string{}, &config.Config{}, nil)
+			w.SetHandler(&mockHandler{})
+			if tc.machine != nil {
+				w.SetMachine(tc.machine)
+			}
+			go func() {
+				_ = w.Start(context.Background())
+			}()
+			t.Cleanup(func() { _ = w.Stop(context.Background()) })
+
+			var req *coordinatorv1.HeartbeatRequest
+			select {
+			case req = <-heartbeats:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no heartbeat sent")
+			}
+			assert.Equal(t, host, req.Host)
+			assert.Equal(t, config.Version, req.Version)
+			assert.Equal(t, coordinator.ProcessEnvironment(), req.Environment)
+			assert.NotEqual(t, coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED, req.Environment)
+			assert.True(t, proto.Equal(tc.want, req.Machine), "machine sample: %v", req.Machine)
+		})
+	}
+}
+
+// A worker's health check is live from its start, and its readiness waits
+// until a heartbeat reaches a coordinator, whether the worker serves its own
+// health check or one it was given.
+func TestWorkerReadiness(t *testing.T) {
+	t.Parallel()
+	for _, supplied := range []bool{false, true} {
+		t.Run(map[bool]string{false: "Own", true: "Supplied"}[supplied], func(t *testing.T) {
+			t.Parallel()
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			var once sync.Once
+			cli := newMockCoordinatorCli()
+			cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			cli.SetHeartbeatFunc(func(ctx context.Context, _ *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+				// The first heartbeat waits until the test releases it.
+				once.Do(func() { close(entered) })
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return &coordinatorv1.HeartbeatResponse{}, nil
+			})
+
+			cfg := &config.Config{}
+			var base string
+			if !supplied {
+				cfg.Worker.HealthPort = freeTCPPort(t)
+				base = fmt.Sprintf("http://127.0.0.1:%d", cfg.Worker.HealthPort)
+			}
+			w := worker.NewWorker("ready-worker", 1, cli, map[string]string{}, cfg, nil)
+			w.SetHandler(&mockHandler{})
+			if supplied {
+				health := healthcheck.NewServerWithAddr("worker", "127.0.0.1:0")
+				require.NoError(t, health.Start(t.Context()))
+				w.SetHealthServer(health)
+				base = health.URL()
+			}
+			go func() { _ = w.Start(context.Background()) }()
+			t.Cleanup(func() { _ = w.Stop(context.Background()) })
+
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("no heartbeat sent")
+			}
+			waitForStatus(t, base+"/health", http.StatusOK)
+			assert.Equal(t, http.StatusServiceUnavailable, httpStatus(t, base+"/ready"), "not ready while the first heartbeat waits")
+
+			close(release)
+			waitForStatus(t, base+"/ready", http.StatusOK)
+		})
+	}
+}
+
+// freeTCPPort returns a loopback port that nothing listens on.
+func freeTCPPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+	return port
+}
+
+// readinessWait bounds how long the readiness test waits for an answer,
+// each request included.
+const readinessWait = 5 * time.Second
+
+// httpStatus returns the status that url answers now.
+func httpStatus(t *testing.T, url string) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), readinessWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	return resp.StatusCode
+}
+
+// waitForStatus waits until url answers want.
+func waitForStatus(t *testing.T, url string, want int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), readinessWait)
+	defer cancel()
+	for {
+		got := 0
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			if got = resp.StatusCode; got == want {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("%s did not answer %d (last %d): %v", url, want, got, err)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+type stubMachine struct {
+	sample resource.Sample
+	ok     bool
+}
+
+func (m stubMachine) Since(time.Time) (resource.Sample, bool) {
+	return m.sample, m.ok
+}
+
 func TestWorkerStopWithoutStart(t *testing.T) {
+	t.Parallel()
+
 	t.Run("StopUnstartedWorker", func(t *testing.T) {
 		labels := make(map[string]string)
 
 		// Create a mock coordinator client that doesn't connect
 		mockCoordinatorCli := newMockCoordinatorCli()
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{}, nil)
 		w.SetHandler(&mockHandler{ExecutionTime: 0})
 
 		// Stop should work without error even if not started
@@ -482,9 +723,11 @@ func TestWorkerStopWithoutStart(t *testing.T) {
 }
 
 func TestWorkerStopDeadline(t *testing.T) {
+	t.Parallel()
+
 	// startWorkerWithRun starts a worker whose only task runs handle and
 	// returns once that task has started.
-	startWorkerWithRun := func(t *testing.T, handle func(context.Context) error) *worker.Worker {
+	startWorkerWithRun := func(t *testing.T, cfg *config.Config, handle func(context.Context) error) *worker.Worker {
 		t.Helper()
 		mockCoordinatorCli := newMockCoordinatorCli()
 		var dispatched atomic.Bool
@@ -497,7 +740,7 @@ func TestWorkerStopDeadline(t *testing.T) {
 		})
 
 		started := make(chan struct{})
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, cfg, nil)
 		w.SetHandler(&mockHandler{
 			ExecuteFunc: func(ctx context.Context, _ *coordinatorv1.Task) error {
 				close(started)
@@ -519,7 +762,7 @@ func TestWorkerStopDeadline(t *testing.T) {
 		// The run ignores the drain and only ends once its context is
 		// canceled, then needs a moment to report its final status.
 		var runCanceled, runExited atomic.Bool
-		w := startWorkerWithRun(t, func(ctx context.Context) error {
+		w := startWorkerWithRun(t, &config.Config{}, func(ctx context.Context) error {
 			<-ctx.Done()
 			runCanceled.Store(true)
 			time.Sleep(300 * time.Millisecond)
@@ -542,7 +785,7 @@ func TestWorkerStopDeadline(t *testing.T) {
 
 	t.Run("NoDeadlineWaitsForRunWithoutCanceling", func(t *testing.T) {
 		var canceledBeforeExit atomic.Bool
-		w := startWorkerWithRun(t, func(ctx context.Context) error {
+		w := startWorkerWithRun(t, &config.Config{}, func(ctx context.Context) error {
 			time.Sleep(300 * time.Millisecond)
 			canceledBeforeExit.Store(ctx.Err() != nil)
 			return nil
@@ -553,9 +796,51 @@ func TestWorkerStopDeadline(t *testing.T) {
 		require.GreaterOrEqual(t, time.Since(begin), 250*time.Millisecond)
 		require.False(t, canceledBeforeExit.Load(), "without a deadline Stop should let the task finish")
 	})
+
+	// drainConfig sets signal_handling.drain_timeout.
+	drainConfig := func(timeout time.Duration) *config.Config {
+		cfg := &config.Config{}
+		cfg.SignalHandling.DrainTimeout = timeout
+		return cfg
+	}
+
+	t.Run("DrainLetsRunFinishWithoutSignal", func(t *testing.T) {
+		var signaled atomic.Bool
+		w := startWorkerWithRun(t, drainConfig(time.Minute), func(ctx context.Context) error {
+			worker.OnShutdownSignalForTest(ctx, func(context.Context, os.Signal) { signaled.Store(true) })
+			time.Sleep(300 * time.Millisecond)
+			return nil
+		})
+
+		begin := time.Now()
+		require.NoError(t, w.Stop(context.Background()))
+		require.GreaterOrEqual(t, time.Since(begin), 250*time.Millisecond)
+		require.Less(t, time.Since(begin), 30*time.Second, "the drain should end once the task finished")
+		require.False(t, signaled.Load(), "a task that finishes within the drain gets no signal")
+	})
+
+	t.Run("DrainTimeoutSignalsRun", func(t *testing.T) {
+		received := make(chan os.Signal, 1)
+		w := startWorkerWithRun(t, drainConfig(200*time.Millisecond), func(ctx context.Context) error {
+			signaled := make(chan struct{})
+			worker.OnShutdownSignalForTest(ctx, func(_ context.Context, sig os.Signal) {
+				received <- sig
+				close(signaled)
+			})
+			<-signaled
+			return nil
+		})
+
+		begin := time.Now()
+		require.NoError(t, w.Stop(context.Background()))
+		require.GreaterOrEqual(t, time.Since(begin), 200*time.Millisecond, "the signal waits for the drain")
+		require.Equal(t, syscall.SIGTERM, <-received)
+	})
 }
 
 func TestWorkerDefaultID(t *testing.T) {
+	t.Parallel()
+
 	t.Run("GeneratesDefaultIDWhenEmpty", func(t *testing.T) {
 		labels := make(map[string]string)
 
@@ -563,7 +848,7 @@ func TestWorkerDefaultID(t *testing.T) {
 		mockCoordinatorCli := newMockCoordinatorCli()
 
 		// Create worker with empty ID
-		w := worker.NewWorker("", 1, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("", 1, mockCoordinatorCli, labels, &config.Config{}, nil)
 		require.NotNil(t, w)
 
 		// Worker should have generated a default ID (hostname@pid format)
@@ -681,6 +966,8 @@ func TestRunningTaskTracking(t *testing.T) {
 }
 
 func TestWorkerConnectionFailure(t *testing.T) {
+	t.Parallel()
+
 	t.Run("HandleConnectionFailure", func(t *testing.T) {
 		// Create worker with a mock coordinator client that always fails
 		var pollCount atomic.Int32
@@ -694,7 +981,7 @@ func TestWorkerConnectionFailure(t *testing.T) {
 		}
 
 		labels := make(map[string]string)
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{}, nil)
 		w.SetHandler(&mockHandler{})
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -765,7 +1052,7 @@ func createTestWorker(t *testing.T, workerID string, maxActiveRuns int, coord *t
 	coordinatorClient := coord.GetCoordinatorClient(t)
 
 	labels := make(map[string]string)
-	w := worker.NewWorker(workerID, maxActiveRuns, coordinatorClient, labels, &config.Config{})
+	w := worker.NewWorker(workerID, maxActiveRuns, coordinatorClient, labels, &config.Config{}, nil)
 	w.SetHandler(&mockHandler{})
 	return w
 }
@@ -787,6 +1074,8 @@ func requireWorkerRegistered(t *testing.T, coord *test.Coordinator, workerID str
 }
 
 func TestWorkerCancellation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("CancelClaimedTaskBeforeExecutionWhenOwnerRejectsAttempt", func(t *testing.T) {
 		mockCoordinatorCli := newMockCoordinatorCli()
 		var validationCalls atomic.Int32
@@ -808,7 +1097,7 @@ func TestWorkerCancellation(t *testing.T) {
 			}, nil
 		}
 
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, &config.Config{}, nil)
 
 		w.SetHandler(&mockHandler{
 			ExecuteFunc: func(_ context.Context, task *coordinatorv1.Task) error {
@@ -878,7 +1167,7 @@ func TestWorkerCancellation(t *testing.T) {
 			return nil, errors.New("owner unavailable")
 		}
 
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, map[string]string{}, &config.Config{}, nil)
 		executed := make(chan struct{}, 1)
 		w.SetHandler(&mockHandler{
 			ExecuteFunc: func(_ context.Context, _ *coordinatorv1.Task) error {
@@ -945,7 +1234,7 @@ func TestWorkerCancellation(t *testing.T) {
 		}
 
 		labels := make(map[string]string)
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{}, nil)
 
 		// Track if task was cancelled via context
 		taskCancelled := make(chan bool, 1)
@@ -1014,7 +1303,7 @@ func TestWorkerCancellation(t *testing.T) {
 		}
 
 		labels := make(map[string]string)
-		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("test-worker", 1, mockCoordinatorCli, labels, &config.Config{}, nil)
 
 		taskExecuted := make(chan bool, 1)
 
@@ -1083,7 +1372,7 @@ func TestWorkerCancellation(t *testing.T) {
 		}
 
 		labels := make(map[string]string)
-		w := worker.NewWorker("test-worker", 3, mockCoordinatorCli, labels, &config.Config{})
+		w := worker.NewWorker("test-worker", 3, mockCoordinatorCli, labels, &config.Config{}, nil)
 
 		// Track cancelled tasks
 		cancelledTasks := make(chan string, 3)

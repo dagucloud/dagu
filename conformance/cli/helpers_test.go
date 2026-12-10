@@ -41,30 +41,6 @@ func sharedEnv(t *testing.T) []string {
 	}
 }
 
-// waitForStatus polls `dagu status --run-id=<runID> <file>` until its
-// "Result: <status>" line names the given status, or fails the test after
-// harness.WaitTimeout. It compares the normalized root result rather than
-// searching the whole output, since the tree render also prints DAG and
-// step names that could otherwise coincidentally contain the status word.
-func waitForStatus(t *testing.T, dagu *harness.Runner, env []string, runID, file, status string) *harness.Result {
-	t.Helper()
-
-	deadline := time.Now().Add(harness.WaitTimeout(t))
-	var result *harness.Result
-	for time.Now().Before(deadline) {
-		result = dagu.RunWithEnv(env, "status", "--run-id="+runID, file)
-		if result.ExitCode() == 0 && resultStatus(result.Stdout()) == status {
-			return result
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if result == nil {
-		t.Fatal("status command was not run")
-	}
-	t.Fatalf("DAG-run %s did not reach %s\nstdout:\n%s\nstderr:\n%s", runID, status, result.Stdout(), result.Stderr())
-	return nil
-}
-
 // resultStatus extracts the status named on the "Result: <status>" line, or
 // "" if no such line is present.
 func resultStatus(stdout string) string {

@@ -14,8 +14,10 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -27,6 +29,8 @@ import (
 )
 
 func TestParseTopicCanonicalizesQuery(t *testing.T) {
+	t.Parallel()
+
 	parsed, err := ParseTopic("dagslist:perPage=100&page=1")
 	require.NoError(t, err)
 
@@ -38,6 +42,8 @@ func TestParseTopicCanonicalizesQuery(t *testing.T) {
 // Browsers that share a workspace and window share one activity topic, so
 // per-connection parameters are dropped from its key.
 func TestParseTopicSharesActivityAcrossConnections(t *testing.T) {
+	t.Parallel()
+
 	parsed, err := ParseTopic("dagrunactivity:workspace=ops&hours=24&token=secret&remoteNode=edge")
 	require.NoError(t, err)
 
@@ -45,12 +51,32 @@ func TestParseTopicSharesActivityAcrossConnections(t *testing.T) {
 	assert.Equal(t, "dagrunactivity:hours=24&workspace=ops", parsed.Key)
 }
 
+// The change feed has one topic, with a fixed identifier that an older
+// server rejects for this topic alone.
+func TestParseTopicTakesOneRunChangesTopic(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := ParseTopic("dagrunchanges:all")
+	require.NoError(t, err)
+	assert.Equal(t, TopicTypeDAGRunChanges, parsed.Type)
+	assert.Equal(t, "dagrunchanges:all", parsed.Key)
+
+	for _, bad := range []string{"dagrunchanges:", "dagrunchanges:window=86400"} {
+		_, err := ParseTopic(bad)
+		assert.Error(t, err, bad)
+	}
+}
+
 func TestParseTopicRejectsMalformedQuery(t *testing.T) {
+	t.Parallel()
+
 	_, err := ParseTopic("dagruns:%ZZ")
 	require.Error(t, err)
 }
 
 func TestParseTopicAcceptsSubDAGRunIdentifier(t *testing.T) {
+	t.Parallel()
+
 	parsed, err := ParseTopic("subdagrun:billing/run-1/sub-1")
 	require.NoError(t, err)
 
@@ -59,7 +85,29 @@ func TestParseTopicAcceptsSubDAGRunIdentifier(t *testing.T) {
 	assert.Equal(t, "subdagrun:billing/run-1/sub-1", parsed.Key)
 }
 
+// A DAG history topic may also list the backfill runs, and takes no other
+// parameter.
+func TestParseTopicDAGHistoryWithBackfill(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := ParseTopic("daghistory:etl.yaml?includeBackfill=true")
+	require.NoError(t, err)
+	assert.Equal(t, "daghistory:etl.yaml?includeBackfill=true", parsed.Key)
+
+	for _, topic := range []string{
+		"daghistory:etl.yaml?limit=5",
+		"daghistory:etl.yaml?includeBackfill=true&limit=5",
+		"daghistory:..%2Fetl.yaml?includeBackfill=true",
+		"dag:etl.yaml?includeBackfill=true",
+	} {
+		_, err := ParseTopic(topic)
+		require.Error(t, err, topic)
+	}
+}
+
 func TestParseTopicRejectsDAGTraversalIdentifiers(t *testing.T) {
+	t.Parallel()
+
 	tests := []string{
 		"dag:../../tmp/secret.yaml",
 		"daghistory:..%2F..%2Ftmp%2Fsecret.yaml",
@@ -75,6 +123,8 @@ func TestParseTopicRejectsDAGTraversalIdentifiers(t *testing.T) {
 }
 
 func TestParseInitialTopics(t *testing.T) {
+	t.Parallel()
+
 	query := map[string][]string{
 		"topic":  {"dag:test.yaml", "queueitems:default"},
 		"topics": {"ignored:topic"},
@@ -89,6 +139,8 @@ func TestParseInitialTopics(t *testing.T) {
 }
 
 func TestMultiplexerCreateSessionFiltersUnauthorizedTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -118,6 +170,8 @@ func TestMultiplexerCreateSessionFiltersUnauthorizedTopics(t *testing.T) {
 }
 
 func TestStreamSessionKeepsWakeNewerThanConcurrentDAGRunBootstrap(t *testing.T) {
+	t.Parallel()
+
 	const timeout = 5 * time.Second
 
 	mux := NewMultiplexer(StreamConfig{}, nil)
@@ -184,7 +238,7 @@ func TestStreamSessionKeepsWakeNewerThanConcurrentDAGRunBootstrap(t *testing.T) 
 		require.FailNow(t, "DAG-run snapshot fetches did not join the read batch")
 	}
 
-	mux.WakeTopic(TopicTypeDAGRuns, "status=4")
+	mux.WakeTopic("", TopicTypeDAGRuns, "status=4")
 	require.Eventually(t, func() bool {
 		result.session.mu.Lock()
 		defer result.session.mu.Unlock()
@@ -223,6 +277,8 @@ func TestStreamSessionKeepsWakeNewerThanConcurrentDAGRunBootstrap(t *testing.T) 
 }
 
 func TestStreamSessionIgnoresBootstrapFromPreviousTopicAttachment(t *testing.T) {
+	t.Parallel()
+
 	const timeout = 5 * time.Second
 	const topicKey = "dagruns:status=4"
 
@@ -295,6 +351,8 @@ func TestStreamSessionIgnoresBootstrapFromPreviousTopicAttachment(t *testing.T) 
 }
 
 func TestMultiplexerCreateSessionFiltersUnsupportedTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -319,6 +377,8 @@ func TestMultiplexerCreateSessionFiltersUnsupportedTopics(t *testing.T) {
 }
 
 func TestMultiplexerMutateSessionPartialAuthorization(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -352,6 +412,8 @@ func TestMultiplexerMutateSessionPartialAuthorization(t *testing.T) {
 }
 
 func TestMultiplexerMutateSessionPartialUnsupportedTopic(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -380,6 +442,8 @@ func TestMultiplexerMutateSessionPartialUnsupportedTopic(t *testing.T) {
 }
 
 func TestMultiplexerCreateSessionFiltersInvalidTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := newInvalidDAGRunsTopicMultiplexer(t)
 
 	recorder := httptest.NewRecorder()
@@ -400,6 +464,8 @@ func TestMultiplexerCreateSessionFiltersInvalidTopics(t *testing.T) {
 }
 
 func TestMultiplexerMutateSessionPartialInvalidTopic(t *testing.T) {
+	t.Parallel()
+
 	mux := newInvalidDAGRunsTopicMultiplexer(t)
 
 	recorder := httptest.NewRecorder()
@@ -443,6 +509,8 @@ func newInvalidDAGRunsTopicMultiplexer(t *testing.T) *Multiplexer {
 }
 
 func TestMultiplexerMutateSessionIsAtomicOnInvalidTopicFailure(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -469,6 +537,8 @@ func TestMultiplexerMutateSessionIsAtomicOnInvalidTopicFailure(t *testing.T) {
 }
 
 func TestMultiplexerMutateSessionRejectsConflictingTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -492,6 +562,8 @@ func TestMultiplexerMutateSessionRejectsConflictingTopics(t *testing.T) {
 }
 
 func TestMultiplexerCreateSessionDoesNotRetainTopicsOnFailure(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -513,6 +585,8 @@ func TestMultiplexerCreateSessionDoesNotRetainTopicsOnFailure(t *testing.T) {
 }
 
 func TestMultiplexerRetiresUnusedTopicsBeforeReuse(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -523,7 +597,7 @@ func TestMultiplexerRetiresUnusedTopicsBeforeReuse(t *testing.T) {
 	parsed, err := ParseTopic("dag:test.yaml")
 	require.NoError(t, err)
 
-	topic, created, err := mux.getOrCreateTopicForMutation(parsed)
+	topic, created, err := mux.getOrCreateTopicForMutation("", parsed)
 	require.NoError(t, err)
 	require.True(t, created)
 
@@ -534,20 +608,22 @@ func TestMultiplexerRetiresUnusedTopicsBeforeReuse(t *testing.T) {
 
 	mux.unsubscribeTopic(session, parsed.Key)
 
-	replacement, replacementCreated, err := mux.getOrCreateTopicForMutation(parsed)
+	replacement, replacementCreated, err := mux.getOrCreateTopicForMutation("", parsed)
 	require.NoError(t, err)
 	require.True(t, replacementCreated)
 	assert.NotSame(t, topic, replacement)
 }
 
 func TestMultiplexTopicSendSnapshotDropsRemovedTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
 	parsed, err := ParseTopic("dag:test.yaml")
 	require.NoError(t, err)
 
-	topic := newMultiplexTopic(mux, parsed, func(_ context.Context, identifier string) (any, error) {
+	topic := newMultiplexTopic(mux, "", parsed, func(_ context.Context, identifier string) (any, error) {
 		return map[string]string{"id": identifier}, nil
 	}, TopicRefreshModePolling, false)
 	session, err := newStreamSession(httptest.NewRecorder(), mux, context.Background())
@@ -560,6 +636,8 @@ func TestMultiplexTopicSendSnapshotDropsRemovedTopics(t *testing.T) {
 }
 
 func TestStreamSessionOversizedMessageKeepsSessionOpen(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 256}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -596,6 +674,8 @@ func TestStreamSessionOversizedMessageKeepsSessionOpen(t *testing.T) {
 }
 
 func TestStreamRecoversEvictedSnapshots(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		topics []string
@@ -643,7 +723,7 @@ type testStreamFrame struct {
 
 func openTestStream(t *testing.T, mux *Multiplexer, topics []string) (*bufio.Reader, *streamSession) {
 	t.Helper()
-	handler := NewMultiplexHandler(mux, nil)
+	handler := NewMultiplexHandler(mux, nil, nil)
 	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
 	t.Cleanup(server.Close)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -697,6 +777,8 @@ func readTestFrame(t *testing.T, reader *bufio.Reader) testStreamFrame {
 }
 
 func TestStreamCoalescesOversizedSnapshots(t *testing.T) {
+	t.Parallel()
+
 	type userKey struct{}
 	fetchCtx := context.WithValue(t.Context(), userKey{}, "alice")
 	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 256}, nil)
@@ -747,6 +829,8 @@ func TestStreamCoalescesOversizedSnapshots(t *testing.T) {
 }
 
 func TestStreamRetriesRecovery(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 256}, nil)
 	mux.watcherBaseInterval = 20 * time.Millisecond
 	t.Cleanup(mux.Shutdown)
@@ -775,6 +859,8 @@ func TestStreamRetriesRecovery(t *testing.T) {
 }
 
 func TestStreamRecoveryIgnoresStaleFetch(t *testing.T) {
+	t.Parallel()
+
 	for _, reattach := range []bool{false, true} {
 		t.Run(strconv.FormatBool(reattach), func(t *testing.T) {
 			mux := NewMultiplexer(StreamConfig{WriteBufferSize: 256, HeartbeatInterval: 20 * time.Millisecond}, nil)
@@ -817,7 +903,7 @@ func TestStreamRecoveryIgnoresStaleFetch(t *testing.T) {
 				require.NoError(t, err)
 				session.bootstrapTopics(t.Context(), 0, mutation.added)
 			} else {
-				mux.WakeTopic(TopicTypeDAG, "small.yaml")
+				mux.WakeTopic("", TopicTypeDAG, "small.yaml")
 			}
 			frame := readTestMessage(t, reader)
 			assert.Contains(t, string(frame.data), `"revision":3`)
@@ -830,6 +916,8 @@ func TestStreamRecoveryIgnoresStaleFetch(t *testing.T) {
 }
 
 func TestStreamCancelsRecovery(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 256}, nil)
 	t.Cleanup(mux.Shutdown)
 	mux.SetRefreshMode(TopicTypeDAG, TopicRefreshModeOnDemand)
@@ -862,6 +950,8 @@ func TestStreamCancelsRecovery(t *testing.T) {
 }
 
 func TestStreamStopsOnWriteFailure(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{SlowClientTimeout: time.Second}, nil)
 	t.Cleanup(mux.Shutdown)
 	mux.RegisterFetcher(TopicTypeDAG, func(context.Context, string) (any, error) { return "data", nil })
@@ -919,6 +1009,8 @@ func startTestSession(t *testing.T, session *streamSession) {
 }
 
 func TestMultiplexerSharesTopicRegistryAcrossSessions(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -938,6 +1030,8 @@ func TestMultiplexerSharesTopicRegistryAcrossSessions(t *testing.T) {
 }
 
 func TestBuildRemoteEventURLStripsSensitiveQueryParams(t *testing.T) {
+	t.Parallel()
+
 	req := httptest.NewRequest("GET", "/api/v1/events/stream?topic=dag%3Atest.yaml&remoteNode=remote1&token=secret", nil)
 
 	remoteURL := buildRemoteStreamURL("https://remote.example.com/api/v1", req.URL.Query())
@@ -946,6 +1040,8 @@ func TestBuildRemoteEventURLStripsSensitiveQueryParams(t *testing.T) {
 }
 
 func TestBuildRemoteTopicMutationURLStripsSensitiveQueryParams(t *testing.T) {
+	t.Parallel()
+
 	req := httptest.NewRequest("POST", "/api/v1/events/stream/topics?remoteNode=remote1&token=secret", nil)
 
 	remoteURL := buildRemoteTopicMutationURL("https://remote.example.com/api/v1", req.URL.Query())
@@ -954,6 +1050,8 @@ func TestBuildRemoteTopicMutationURLStripsSensitiveQueryParams(t *testing.T) {
 }
 
 func TestMultiplexHandlerProxyStreamForwardsLastEventID(t *testing.T) {
+	t.Parallel()
+
 	var forwardedLastEventID string
 	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		forwardedLastEventID = r.Header.Get("Last-Event-ID")
@@ -970,7 +1068,7 @@ func TestMultiplexHandlerProxyStreamForwardsLastEventID(t *testing.T) {
 			Name:       "remote1",
 			APIBaseURL: remoteServer.URL,
 		},
-	}, nil))
+	}, nil), nil)
 
 	req := httptest.NewRequest("GET", "/api/v1/events/stream?remoteNode=remote1&topic=dag%3Atest.yaml", nil)
 	req.Header.Set("Last-Event-ID", "47")
@@ -982,7 +1080,43 @@ func TestMultiplexHandlerProxyStreamForwardsLastEventID(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recorder.Code)
 }
 
+// A stream or topic mutation for a remote node that names the connection
+// attention topic is refused before anything reaches the node.
+func TestMultiplexHandlerRefusesLocalTopicsForRemoteNode(t *testing.T) {
+	t.Parallel()
+
+	var reached atomic.Int32
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer remoteServer.Close()
+	mux := NewMultiplexer(StreamConfig{}, nil)
+	t.Cleanup(mux.Shutdown)
+	handler := NewMultiplexHandler(mux, remotenode.NewResolver([]config.RemoteNode{
+		{Name: "remote1", APIBaseURL: remoteServer.URL},
+	}, nil), nil)
+
+	stream := httptest.NewRecorder()
+	handler.HandleStream(stream, httptest.NewRequest(http.MethodGet,
+		"/api/v1/events/stream?remoteNode=remote1&topic=connectionattention%3Aall", nil))
+	mutate := func(body string) int {
+		recorder := httptest.NewRecorder()
+		handler.HandleTopicMutation(recorder, httptest.NewRequest(http.MethodPost,
+			"/api/v1/events/stream/topics?remoteNode=remote1", strings.NewReader(body)))
+		return recorder.Code
+	}
+
+	assert.Equal(t, http.StatusForbidden, stream.Code)
+	assert.Equal(t, http.StatusForbidden, mutate(`{"sessionID":"s1","add":["connectionattention:all"]}`))
+	// Trailing data would let the node read an add that this check skipped.
+	assert.Equal(t, http.StatusBadRequest, mutate(`{"sessionID":"s1","add":["connectionattention:all"]} {}`))
+	assert.Zero(t, reached.Load())
+}
+
 func TestMultiplexHandlerHandleStreamAllowsUnsupportedInitialTopics(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{HeartbeatInterval: time.Hour}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -990,7 +1124,7 @@ func TestMultiplexHandlerHandleStreamAllowsUnsupportedInitialTopics(t *testing.T
 		return map[string]string{"id": identifier}, nil
 	})
 
-	handler := NewMultiplexHandler(mux, nil)
+	handler := NewMultiplexHandler(mux, nil, nil)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
@@ -1017,6 +1151,8 @@ func TestMultiplexHandlerHandleStreamAllowsUnsupportedInitialTopics(t *testing.T
 }
 
 func TestMultiplexerWakeTopicTriggersImmediateRefetch(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -1039,7 +1175,7 @@ func TestMultiplexerWakeTopicTriggersImmediateRefetch(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 
 	before := fetches.Load()
-	mux.WakeTopic(TopicTypeDAG, "test.yaml")
+	mux.WakeTopic("", TopicTypeDAG, "test.yaml")
 
 	require.Eventually(t, func() bool {
 		return fetches.Load() > before
@@ -1047,6 +1183,8 @@ func TestMultiplexerWakeTopicTriggersImmediateRefetch(t *testing.T) {
 }
 
 func TestMultiplexerOnDemandTopicOnlyRefetchesOnWake(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	mux.watcherBaseInterval = 20 * time.Millisecond
 	mux.watcherMaxInterval = 20 * time.Millisecond
@@ -1076,7 +1214,7 @@ func TestMultiplexerOnDemandTopicOnlyRefetchesOnWake(t *testing.T) {
 		return fetches.Load() != 1
 	}, 200*time.Millisecond, 20*time.Millisecond, "on-demand topic should not refetch without a wake")
 
-	mux.WakeTopic(TopicTypeDAGRun, "test/run-1")
+	mux.WakeTopic("", TopicTypeDAGRun, "test/run-1")
 
 	require.Eventually(t, func() bool {
 		return fetches.Load() == 2
@@ -1084,6 +1222,8 @@ func TestMultiplexerOnDemandTopicOnlyRefetchesOnWake(t *testing.T) {
 }
 
 func TestMultiplexerWakeTopicFetchesWithDetachedSessionContext(t *testing.T) {
+	t.Parallel()
+
 	type ctxKey string
 	const userKey ctxKey = "user"
 
@@ -1120,7 +1260,7 @@ func TestMultiplexerWakeTopicFetchesWithDetachedSessionContext(t *testing.T) {
 	defer mux.removeSession(bobResult.session)
 	cancelBob()
 
-	mux.WakeTopic(TopicTypeDAGRuns, "workspace=all")
+	mux.WakeTopic("", TopicTypeDAGRuns, "workspace=all")
 
 	assertSessionPayloadUser := func(session *streamSession, expected string) bool {
 		msg := session.popNext()
@@ -1145,6 +1285,8 @@ func TestMultiplexerWakeTopicFetchesWithDetachedSessionContext(t *testing.T) {
 }
 
 func TestMultiplexerPublishOnWakeEmitsMessageEvenWhenPayloadHashIsUnchanged(t *testing.T) {
+	t.Parallel()
+
 	mux := NewMultiplexer(StreamConfig{}, nil)
 	t.Cleanup(mux.Shutdown)
 
@@ -1170,11 +1312,49 @@ func TestMultiplexerPublishOnWakeEmitsMessageEvenWhenPayloadHashIsUnchanged(t *t
 	first := result.session.popNext()
 	require.NotNil(t, first)
 
-	mux.WakeTopic(TopicTypeDAGRuns, "fromDate=1&toDate=2")
+	mux.WakeTopic("", TopicTypeDAGRuns, "fromDate=1&toDate=2")
 
 	require.Eventually(t, func() bool {
 		return result.session.popNext() != nil
 	}, time.Second, 10*time.Millisecond)
+}
+
+// A wake of every scope sends a topic's payload only when it changed, even
+// for a topic that publishes on wake, which a wake of its scope sends
+// unchanged.
+func TestWakeTopicTypeInEveryScopePublishesChanges(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var revision atomic.Int32
+		mux.RegisterFetcher(TopicTypeQueues, func(context.Context, string) (any, error) {
+			return map[string]int32{"revision": revision.Load()}, nil
+		})
+		mux.SetRefreshMode(TopicTypeQueues, TopicRefreshModeOnDemand)
+		mux.SetPublishOnWake(TopicTypeQueues, true)
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"queues:"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.NotNil(t, result.session.popNext())
+
+		mux.WakeTopicTypeInEveryScope(TopicTypeQueues)
+		synctest.Wait()
+		assert.Nil(t, result.session.popNext(), "an unchanged payload is not sent")
+
+		revision.Add(1)
+		mux.WakeTopicTypeInEveryScope(TopicTypeQueues)
+		synctest.Wait()
+		assert.NotNil(t, result.session.popNext(), "a changed payload is sent")
+
+		mux.WakeTopicType("", TopicTypeQueues)
+		synctest.Wait()
+		assert.NotNil(t, result.session.popNext(), "a wake of the scope sends the unchanged payload")
+	})
 }
 
 func parseControlEvent(t *testing.T, body string) StreamControlEvent {
@@ -1203,70 +1383,335 @@ func parseControlEvent(t *testing.T, body string) StreamControlEvent {
 // A burst of wakes inside the minimum interval costs one immediate refetch and
 // one deferred refetch, not one refetch per wake.
 func TestMultiplexTopicMinIntervalMergesWakes(t *testing.T) {
-	// Above the 1s adaptive floor, so the minimum interval decides the delay.
-	const interval = 1200 * time.Millisecond
+	t.Parallel()
 
-	mux := NewMultiplexer(StreamConfig{}, nil)
-	t.Cleanup(mux.Shutdown)
+	synctest.Test(t, func(t *testing.T) {
+		// Above the 1s adaptive floor, so the minimum interval decides the delay.
+		const interval = 1200 * time.Millisecond
 
-	var fetches atomic.Int32
-	mux.RegisterFetcher(TopicTypeDAGRuns, func(context.Context, string) (any, error) {
-		return map[string]int32{"revision": fetches.Add(1)}, nil
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		mux.RegisterFetcher(TopicTypeDAGRuns, func(context.Context, string) (any, error) {
+			return map[string]int32{"revision": fetches.Add(1)}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRuns, TopicRefreshModeOnDemand)
+		mux.SetMinInterval(TopicTypeDAGRuns, interval)
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagruns:status=1"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.Equal(t, int32(1), fetches.Load())
+
+		mux.WakeTopic("", TopicTypeDAGRuns, "status=1")
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "the first wake refetches at once")
+
+		for range 5 {
+			mux.WakeTopic("", TopicTypeDAGRuns, "status=1")
+			time.Sleep(10 * time.Millisecond)
+		}
+		assert.Equal(t, int32(2), fetches.Load(), "wakes inside the interval wait")
+
+		time.Sleep(interval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "the held-back wakes refetch within the interval")
+		time.Sleep(interval)
+		synctest.Wait()
+		assert.Equal(t, int32(3), fetches.Load(), "the burst becomes one deferred refetch")
 	})
-	mux.SetRefreshMode(TopicTypeDAGRuns, TopicRefreshModeOnDemand)
-	mux.SetMinInterval(TopicTypeDAGRuns, interval)
-
-	result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagruns:status=1"}, 0)
-	require.NoError(t, err)
-	defer mux.removeSession(result.session)
-	result.session.bootstrapTopics(t.Context(), 0, result.topics)
-	require.Equal(t, int32(1), fetches.Load())
-
-	mux.WakeTopic(TopicTypeDAGRuns, "status=1")
-	require.Eventually(t, func() bool { return fetches.Load() == 2 }, time.Second, 5*time.Millisecond)
-
-	for range 5 {
-		mux.WakeTopic(TopicTypeDAGRuns, "status=1")
-		time.Sleep(10 * time.Millisecond)
-	}
-	assert.Equal(t, int32(2), fetches.Load(), "wakes inside the interval wait")
-
-	require.Eventually(t, func() bool { return fetches.Load() == 3 }, 2*interval, 5*time.Millisecond)
-	time.Sleep(interval)
-	assert.Equal(t, int32(3), fetches.Load(), "the burst becomes one deferred refetch")
 }
 
 // An on-demand topic with a maximum interval refetches without wakes, and a
 // wake held back by the minimum interval does not wait for that refetch.
 func TestMultiplexTopicMaxIntervalRefetchesWithoutWakes(t *testing.T) {
-	// Above the 1s adaptive floor, so the minimum interval decides the delay.
-	const minInterval = 1200 * time.Millisecond
-	const maxInterval = 3 * time.Second
+	t.Parallel()
 
-	mux := NewMultiplexer(StreamConfig{}, nil)
-	t.Cleanup(mux.Shutdown)
+	synctest.Test(t, func(t *testing.T) {
+		// Above the 1s adaptive floor, so the minimum interval decides the delay.
+		const minInterval = 1200 * time.Millisecond
+		const maxInterval = 3 * time.Second
 
-	var fetches atomic.Int32
-	mux.RegisterFetcher(TopicTypeDAGRuns, func(context.Context, string) (any, error) {
-		return map[string]int32{"revision": fetches.Add(1)}, nil
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		mux.RegisterFetcher(TopicTypeDAGRuns, func(context.Context, string) (any, error) {
+			return map[string]int32{"revision": fetches.Add(1)}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRuns, TopicRefreshModeOnDemand)
+		mux.SetMinInterval(TopicTypeDAGRuns, minInterval)
+		mux.SetMaxInterval(TopicTypeDAGRuns, maxInterval)
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagruns:status=1"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.Equal(t, int32(1), fetches.Load())
+
+		mux.WakeTopic("", TopicTypeDAGRuns, "status=1")
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "the first wake refetches at once")
+
+		mux.WakeTopic("", TopicTypeDAGRuns, "status=1")
+		time.Sleep(minInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "the held-back wake refetches at the minimum interval")
+
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "the maximum interval refetches without a wake")
 	})
-	mux.SetRefreshMode(TopicTypeDAGRuns, TopicRefreshModeOnDemand)
-	mux.SetMinInterval(TopicTypeDAGRuns, minInterval)
-	mux.SetMaxInterval(TopicTypeDAGRuns, maxInterval)
+}
 
-	result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagruns:status=1"}, 0)
+// A topic refetches at its maximum interval only while its last payload is
+// not settled; once settled, only a wake refetches it, and that fetch checks
+// again.
+func TestMultiplexTopicMaxIntervalStopsWhenSettled(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const maxInterval = 3 * time.Second
+
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		var ended atomic.Bool
+		mux.RegisterFetcher(TopicTypeDAGRun, func(context.Context, string) (any, error) {
+			return map[string]any{"revision": fetches.Add(1), "ended": ended.Load()}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+		mux.SetMaxInterval(TopicTypeDAGRun, maxInterval)
+		mux.SetSettledCheck(TopicTypeDAGRun, func(payload []byte) bool {
+			var p struct {
+				Ended bool `json:"ended"`
+			}
+			return json.Unmarshal(payload, &p) == nil && p.Ended
+		})
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dagrun:test/run-1"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+		require.Equal(t, int32(1), fetches.Load())
+
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "a run in progress refetches at the maximum interval")
+
+		ended.Store(true)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "the refetch that sees the end")
+		time.Sleep(3 * maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), fetches.Load(), "an ended run refetches no more without a wake")
+
+		ended.Store(false)
+		mux.WakeTopic("", TopicTypeDAGRun, "test/run-1")
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "a wake refetches")
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(5), fetches.Load(), "a run in progress again refetches at the maximum interval")
+	})
+}
+
+// A topic whose fetch failed for one session stays unsettled, even when the
+// other session's payload is settled, so the failed session still gets the
+// final state at the next interval.
+func TestMultiplexTopicStaysUnsettledAfterAFailedFetch(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		type ctxKey string
+		const userKey ctxKey = "user"
+		const maxInterval = 3 * time.Second
+
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		var bobFails atomic.Bool
+		mux.RegisterFetcher(TopicTypeDAGRun, func(ctx context.Context, _ string) (any, error) {
+			fetches.Add(1)
+			if ctx.Value(userKey) == "bob" && bobFails.Load() {
+				return nil, errors.New("read failed")
+			}
+			return map[string]bool{"ended": true}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+		mux.SetMaxInterval(TopicTypeDAGRun, maxInterval)
+		mux.SetSettledCheck(TopicTypeDAGRun, func(payload []byte) bool {
+			var p struct {
+				Ended bool `json:"ended"`
+			}
+			return json.Unmarshal(payload, &p) == nil && p.Ended
+		})
+
+		for _, user := range []string{"alice", "bob"} {
+			ctx := context.WithValue(context.Background(), userKey, user)
+			result, err := mux.createSession(ctx, httptest.NewRecorder(), []string{"dagrun:test/run-1"}, 0)
+			require.NoError(t, err)
+			t.Cleanup(func() { mux.removeSession(result.session) })
+		}
+
+		bobFails.Store(true)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), fetches.Load(), "one fetch for each session")
+
+		bobFails.Store(false)
+		time.Sleep(maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "the failed fetch keeps the topic unsettled")
+
+		time.Sleep(3 * maxInterval)
+		synctest.Wait()
+		require.Equal(t, int32(4), fetches.Load(), "settled once every session's fetch shows the end")
+	})
+}
+
+// A run event wakes the topics of its run whether a client named the DAG by
+// its name or by its file, with or without the YAML extension, and leaves
+// the topics of other runs alone.
+func TestMultiplexerWakeDAGRunMatchesNameOrFile(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var mu sync.Mutex
+		fetches := map[string]int{}
+		mux.RegisterFetcher(TopicTypeDAGRun, func(_ context.Context, identifier string) (any, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			fetches[identifier]++
+			return map[string]int{identifier: fetches[identifier]}, nil
+		})
+		mux.SetRefreshMode(TopicTypeDAGRun, TopicRefreshModeOnDemand)
+
+		topics := []string{
+			"dagrun:report/run-1",
+			"dagrun:report-file/run-1",
+			"dagrun:report-file.yaml/run-1",
+			"dagrun:report/run-2",
+			"dagrun:other/run-1",
+		}
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), topics, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+		result.session.bootstrapTopics(t.Context(), 0, result.topics)
+
+		mux.WakeDAGRun("", "report", "report-file", "run-1")
+		synctest.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Equal(t, map[string]int{
+			"report/run-1":           2,
+			"report-file/run-1":      2,
+			"report-file.yaml/run-1": 2,
+			"report/run-2":           1,
+			"other/run-1":            1,
+		}, fetches)
+	})
+}
+
+// Topic fetches run on a background goroutine, where an unrecovered panic
+// would end the server process. A panicking fetch counts as a failed fetch,
+// and the topic keeps refreshing.
+func TestMultiplexTopicSurvivesFetchPanic(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		mux := NewMultiplexer(StreamConfig{}, nil)
+		t.Cleanup(mux.Shutdown)
+
+		var fetches atomic.Int32
+		mux.RegisterFetcher(TopicTypeDAG, func(_ context.Context, identifier string) (any, error) {
+			if fetches.Add(1) == 1 {
+				panic("fetch failed")
+			}
+			return map[string]string{"id": identifier}, nil
+		})
+
+		result, err := mux.createSession(context.Background(), httptest.NewRecorder(), []string{"dag:test.yaml"}, 0)
+		require.NoError(t, err)
+		defer mux.removeSession(result.session)
+
+		// The failed fetch backs off for about a second before the retry.
+		require.Eventually(t, func() bool {
+			return result.session.popNext() != nil
+		}, 5*time.Second, 10*time.Millisecond)
+		assert.Equal(t, int32(2), fetches.Load())
+	})
+}
+
+// A stream proxied to a remote node ends once its caller's credentials no
+// longer authenticate, as a local stream does, though the node serves it
+// with a credential of its own.
+func TestRemoteStreamEndsWithCaller(t *testing.T) {
+	t.Parallel()
+
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, ": open\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(remoteServer.Close)
+	var revoked atomic.Bool
+	mux := NewMultiplexer(StreamConfig{
+		HeartbeatInterval: 20 * time.Millisecond,
+		RecheckStream: func(context.Context) error {
+			if revoked.Load() {
+				return ErrUnauthenticated
+			}
+			return nil
+		},
+	}, nil)
+	t.Cleanup(mux.Shutdown)
+	handler := NewMultiplexHandler(mux, remotenode.NewResolver([]config.RemoteNode{
+		{Name: "remote1", APIBaseURL: remoteServer.URL},
+	}, nil), nil)
+	server := httptest.NewServer(http.HandlerFunc(handler.HandleStream))
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/stream?remoteNode=remote1&topic=dag%3Aetl", nil)
 	require.NoError(t, err)
-	defer mux.removeSession(result.session)
-	result.session.bootstrapTopics(t.Context(), 0, result.topics)
-	require.Equal(t, int32(1), fetches.Load())
+	resp, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 
-	mux.WakeTopic(TopicTypeDAGRuns, "status=1")
-	require.Eventually(t, func() bool { return fetches.Load() == 2 }, time.Second, 5*time.Millisecond)
+	revoked.Store(true)
+	_, err = io.ReadAll(resp.Body)
+	require.NoError(t, err, "the proxied stream ends once the caller is gone")
+}
 
-	mux.WakeTopic(TopicTypeDAGRuns, "status=1")
-	require.Eventually(t, func() bool { return fetches.Load() == 3 }, 2*minInterval, 5*time.Millisecond,
-		"the held-back wake refetches at the minimum interval")
+// Topic errors cannot be dropped as stale snapshots are, so a stream whose
+// errors outgrow its write buffer, as one that reads too slowly while its
+// subscriptions keep failing, closes rather than grow without bound.
+func TestTopicErrorsBeyondBufferCloseStream(t *testing.T) {
+	t.Parallel()
+	mux := NewMultiplexer(StreamConfig{WriteBufferSize: 1024}, nil)
+	t.Cleanup(mux.Shutdown)
+	result, err := mux.createSession(context.Background(), httptest.NewRecorder(), nil, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { mux.removeSession(result.session) })
 
-	require.Eventually(t, func() bool { return fetches.Load() == 4 }, 2*maxInterval, 5*time.Millisecond,
-		"the maximum interval refetches without a wake")
+	data := []byte(`{"topic":"dag:etl","code":"invalid_project","message":"project \"a\" not found"}`)
+	result.session.enqueueTopicError(data)
+	require.False(t, result.session.isClosed(), "an error within the buffer is kept")
+	for range 1024 / len(data) {
+		result.session.enqueueTopicError(data)
+	}
+	assert.True(t, result.session.isClosed())
 }

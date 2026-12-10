@@ -48,6 +48,11 @@ config:
   # Browser origins allowed to make cross-origin API requests.
   # Empty disables CORS; same-origin UI access continues to work.
   corsAllowedOrigins: []
+  # Host names Dagu answers to where no credential is needed: every request
+  # with auth.mode none, and first-admin setup. Cluster names such as
+  # dagu.dagu.svc.cluster.local need no entry. ingress.host is added
+  # automatically when the chart ingress is enabled.
+  allowedHosts: []
   # Restrict every UI/API HTTP route to these client IP addresses or CIDR ranges.
   # Empty preserves unrestricted access.
   ipAccess:
@@ -78,6 +83,15 @@ license:
 podSecurityContext:
   fsGroup: 1000
 
+# Stopping a pod, as an upgrade does, ends the DAG runs inside it. With
+# drainTimeoutSeconds set, a stopping pod starts no new runs and waits up to
+# that long for its running runs to finish, and each pod's termination grace
+# period adds the drain. In standalone mode an upgrade then waits for the
+# drain, because only one pod can use the data volume. 0 (the default) stops
+# runs at once. Images 2.26.0 and earlier do not drain.
+shutdown:
+  drainTimeoutSeconds: 0
+
 # Scheduler configuration for distributed mode.
 scheduler:
   replicas: 1
@@ -93,6 +107,13 @@ scheduler:
 coordinator:
   replicas: 1
   healthPort: 8091
+  # Service that workers dial on port 50055. LoadBalancer or NodePort exposes
+  # that port to workers outside the cluster. The UI Ingress does not carry
+  # this traffic. A load balancer passes TCP through and needs no certificate.
+  service:
+    type: ClusterIP
+    # Use provider-specific annotations for an internal load balancer when needed.
+    annotations: {}
   resources:
     requests:
       memory: "128Mi"
@@ -101,6 +122,16 @@ coordinator:
       memory: "256Mi"
       cpu: "200m"
 
+# Peer connections in distributed mode. The scheduler and UI share the
+# coordinator's data volume, so they use TLS with no value set. Worker pods
+# do not share it, so they connect without TLS until worker.inviteSecret is
+# set, or existingCASecret names a Secret in the release namespace with the
+# CA in ca.crt and ca.key, such as the files `dagu peer init` writes. Leave
+# it empty when extraEnv sets DAGU_PEER_CERT_FILE for your own certificates.
+# Dagu releases after 2.27.0 use these files.
+peer:
+  existingCASecret: ""
+
 # Worker configuration for distributed mode.
 # Each pool creates a separate Kubernetes Deployment.
 # Pool names become part of the Deployment name: <release>-dagu-worker-<poolName>
@@ -108,6 +139,15 @@ worker:
   healthPort: 8092
   # Maximum concurrent DAG runs handled by each worker process.
   maxActiveRuns: 100
+  # How long a stopping worker waits for its runs to clean up after it signals
+  # them, after any drain. Empty keeps Dagu's default (60s) and the Kubernetes
+  # grace period unless a drain is set.
+  shutdownTimeoutSeconds:
+  # A Secret in the release namespace whose `invite` key holds a reusable
+  # worker invite. Every worker pod joins with it and connects over TLS with
+  # its own worker certificate (Dagu 2.28.0 and later). See the README's
+  # Peer TLS.
+  inviteSecret: ""
 
 workerPools:
   general:
@@ -128,6 +168,13 @@ workerPools:
     tolerations: []
     affinity: {}
     priorityClassName: ""
+    # Without a workerId, each pod reports <pod name>@<pid> as its ID, which
+    # changes when the pod is replaced, so it is not a node. A stable workerId
+    # makes the pool's worker a worker node (Dagu releases after 2.27.0). It
+    # fits only replicas: 0 or 1, replaces the pod with the Recreate strategy,
+    # and is unique across pools, compared without case. Adding it to an
+    # existing pool needs the strategy patch in the README's Worker Pools.
+    # workerId: "general-01"
 
 # Server and UI configuration. In standalone mode this configures the combined
 # start-all pod and replicas must remain 1.
@@ -171,7 +218,7 @@ auth:
     passwordKey: password
   builtin:
     token:
-      secret: ""               # optional: auto-generated at {data_dir}/auth/token_secret
+      secret: ""               # optional: generated when empty
       ttl: "24h"
   oidc:
     enabled: false

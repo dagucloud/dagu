@@ -5,10 +5,12 @@ package queue_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +45,7 @@ type fixture struct {
 	retryWindow  time.Duration
 	procConfig   *procConfig
 	schedConfig  *schedulerConfig
+	alone        bool
 }
 
 type procConfig struct {
@@ -55,17 +58,27 @@ type schedulerConfig struct {
 	failureThreshold        int
 }
 
+// parallelUnlessWindows marks t parallel except on Windows, where queue tests
+// run one at a time. A test that only groups subtests calls it as well, so
+// it does not hold back the other tests while its subtests run.
+func parallelUnlessWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Parallel()
+	}
+}
+
 // newFixture creates a new queue integration test fixture.
 func newFixture(t *testing.T, dagYAML string, opts ...func(*fixture)) *fixture {
 	t.Helper()
-	if runtime.GOOS != "windows" && !raceEnabled() {
-		t.Parallel()
-	}
 
 	f := &fixture{t: t, schedDone: make(chan error, 1)}
 
 	for _, opt := range opts {
 		opt(f)
+	}
+	if !f.alone {
+		parallelUnlessWindows(t)
 	}
 
 	helperOpts := []test.HelperOption{
@@ -107,6 +120,23 @@ func newFixture(t *testing.T, dagYAML string, opts ...func(*fixture)) *fixture {
 	return f
 }
 
+// addDAG writes another DAG beside the fixture DAG and returns a fixture for
+// it, so that one scheduler serves both. The scheduler loads it when it starts,
+// and only the fixture that started the scheduler stops it.
+func (f *fixture) addDAG(dagYAML string) *fixture {
+	f.t.Helper()
+	file, err := os.CreateTemp(f.th.Config.Paths.DAGsDir, "dag-*.yaml")
+	require.NoError(f.t, err)
+	_, err = file.WriteString(dagYAML)
+	require.NoError(f.t, errors.Join(err, file.Close()))
+	dag, err := spec.Load(f.th.Context, file.Name(), spec.WithBaseConfig(f.th.Config.Paths.BaseConfig))
+	require.NoError(f.t, err)
+
+	sibling := *f
+	sibling.dag, sibling.queue, sibling.runIDs = dag, dag.ProcGroup(), nil
+	return &sibling
+}
+
 func (f *fixture) Run(runID string) intgharness.RunProbe {
 	return f.h.Run(ir.NewDAGRunRef(f.dag.Name, runID), f.queue)
 }
@@ -128,17 +158,6 @@ func queueTestTimeout(timeout time.Duration) time.Duration {
 	}
 }
 
-func queueTestConcurrencyAllowance(maxDiff time.Duration) time.Duration {
-	switch {
-	case runtime.GOOS == "windows" && raceEnabled():
-		return maxDiff + time.Second
-	case runtime.GOOS == "windows":
-		return maxDiff + 500*time.Millisecond
-	default:
-		return maxDiff
-	}
-}
-
 // WithQueue sets a custom queue name.
 func WithQueue(name string) func(*fixture) {
 	return func(f *fixture) { f.queue = name }
@@ -152,6 +171,13 @@ func WithGlobalQueue(name string, maxActiveRuns int) func(*fixture) {
 			MaxActiveRuns: maxActiveRuns,
 		})
 	}
+}
+
+// WithoutParallelTests runs the test before the parallel tests start, for a
+// test that bounds how far apart its runs start: the load of other tests
+// delays process starts by more than that bound.
+func WithoutParallelTests() func(*fixture) {
+	return func(f *fixture) { f.alone = true }
 }
 
 // WithRetryWindow overrides scheduler.retry_failure_window for the fixture.
@@ -209,6 +235,11 @@ func (f *fixture) enqueueWithPriority(priority queue.QueuePriority) string {
 }
 
 func (f *fixture) enqueueCatchup(scheduleTime time.Time) string {
+	return f.enqueueByScheduler(ir.TriggerTypeCatchUp, scheduleTime)
+}
+
+// enqueueByScheduler queues a run the way the scheduler does.
+func (f *fixture) enqueueByScheduler(triggerType ir.TriggerType, scheduleTime time.Time) string {
 	runID, err := ir.NewDAGRunID()
 	require.NoError(f.t, err)
 	require.NoError(f.t, scheduler.EnqueueCatchupRun(
@@ -219,11 +250,14 @@ func (f *fixture) enqueueCatchup(scheduleTime time.Time) string {
 		f.th.Config.Paths.ArtifactDir,
 		f.th.Config.Paths.BaseConfig,
 		"",
+		f.th.Config.Paths.DAGsDir,
 		f.dag.FileName(),
 		f.dag,
 		runID,
-		ir.TriggerTypeCatchUp,
+		triggerType,
 		scheduleTime,
+		ir.ScheduleWindow{},
+		"",
 		"",
 	))
 	f.runIDs = append(f.runIDs, runID)
@@ -345,6 +379,22 @@ func (f *fixture) WaitForStartedFiles(startedDir string, want int, timeout time.
 	return f
 }
 
+// logLines counts the lines the fixture's scheduler logged that contain all
+// of parts.
+func (f *fixture) logLines(parts ...string) int {
+	n := 0
+lines:
+	for line := range strings.Lines(f.th.LoggingOutput.String()) {
+		for _, part := range parts {
+			if !strings.Contains(line, part) {
+				continue lines
+			}
+		}
+		n++
+	}
+	return n
+}
+
 // Stop stops the scheduler.
 func (f *fixture) Stop() {
 	if f.cancel != nil {
@@ -394,22 +444,6 @@ func (f *fixture) WaitForStatusMatch(
 	timeout = queueTestTimeout(timeout)
 	matched := f.Run(runID).RequireStatusMatchWithin(fmt.Sprintf("timed out waiting for matching status for run %s", runID), timeout, match)
 	return matched, nil
-}
-
-// AssertConcurrent verifies all DAGs started within maxDiff of each other.
-func (f *fixture) AssertConcurrent(maxDiff time.Duration) {
-	maxDiff = queueTestConcurrencyAllowance(maxDiff)
-	times := f.collectStartTimes()
-	var max time.Duration
-	for i := range times {
-		for j := i + 1; j < len(times); j++ {
-			if d := times[i].Sub(times[j]).Abs(); d > max {
-				max = d
-			}
-		}
-	}
-	f.t.Logf("Start times: %v, max diff: %v", times, max)
-	require.LessOrEqual(f.t, max, maxDiff)
 }
 
 func (f *fixture) collectStartTimes() []time.Time {

@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/google/uuid"
 
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -32,6 +33,7 @@ const (
 	ProviderSlack    ProviderType = "slack"
 	ProviderTelegram ProviderType = "telegram"
 	ProviderTeams    ProviderType = "teams"
+	ProviderCommand  ProviderType = "command"
 )
 
 var defaultEvents = []eventstore.EventType{
@@ -49,6 +51,15 @@ var supportedEvents = []eventstore.EventType{
 	eventstore.TypeDAGRunAborted,
 	eventstore.TypeDAGRunRejected,
 }
+
+// routeEvents are the events a route may select: the run events and the
+// connection events, which only routes deliver. A route that selects none
+// receives defaultEvents, so routes saved before connection events existed
+// keep receiving only run events.
+var routeEvents = append(slices.Clone(supportedEvents),
+	eventstore.TypeConnectionNeedsAttention,
+	eventstore.TypeConnectionRestored,
+)
 
 var (
 	ErrSettingsNotFound   = errors.New("notification settings not found")
@@ -92,6 +103,7 @@ type Channel struct {
 	Slack    *SlackTarget    `json:"slack,omitempty"`
 	Telegram *TelegramTarget `json:"telegram,omitempty"`
 	Teams    *TeamsTarget    `json:"teams,omitempty"`
+	Command  *CommandTarget  `json:"command,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -114,6 +126,9 @@ type SMTPConfig struct {
 	OAuth         *oauthconfig.Config `json:"oauth,omitempty"`
 	From          string              `json:"from,omitempty"`
 	ClearPassword bool                `json:"-"`
+	// Connection signs in with the notification connection's token in
+	// place of Password or OAuth.
+	Connection bool `json:"connection,omitempty"`
 }
 
 type RouteSet struct {
@@ -154,6 +169,7 @@ type Target struct {
 	Slack    *SlackTarget    `json:"slack,omitempty"`
 	Telegram *TelegramTarget `json:"telegram,omitempty"`
 	Teams    *TeamsTarget    `json:"teams,omitempty"`
+	Command  *CommandTarget  `json:"command,omitempty"`
 }
 
 type EmailTarget struct {
@@ -196,6 +212,12 @@ type TeamsTarget struct {
 	MessageTemplate string `json:"messageTemplate,omitempty"`
 }
 
+// CommandTarget is a shell command the notification server runs locally.
+// The command string is stored as written. It is not a secret.
+type CommandTarget struct {
+	Command string `json:"command,omitempty"`
+}
+
 type PublicSettings struct {
 	ID            string               `json:"id"`
 	DAGName       string               `json:"dagName"`
@@ -219,6 +241,7 @@ type PublicChannel struct {
 	Slack    *PublicSlackTarget    `json:"slack,omitempty"`
 	Telegram *PublicTelegramTarget `json:"telegram,omitempty"`
 	Teams    *PublicTeamsTarget    `json:"teams,omitempty"`
+	Command  *CommandTarget        `json:"command,omitempty"`
 
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
@@ -238,6 +261,7 @@ type PublicSMTPConfig struct {
 	Port               string                 `json:"port,omitempty"`
 	Username           string                 `json:"username,omitempty"`
 	OAuth              *PublicSMTPOAuthConfig `json:"oauth,omitempty"`
+	Connection         bool                   `json:"connection,omitempty"`
 	From               string                 `json:"from,omitempty"`
 	PasswordConfigured bool                   `json:"passwordConfigured"`
 }
@@ -289,6 +313,7 @@ type PublicTarget struct {
 	Slack    *PublicSlackTarget    `json:"slack,omitempty"`
 	Telegram *PublicTelegramTarget `json:"telegram,omitempty"`
 	Teams    *PublicTeamsTarget    `json:"teams,omitempty"`
+	Command  *CommandTarget        `json:"command,omitempty"`
 }
 
 type PublicWebhookTarget struct {
@@ -322,17 +347,25 @@ type PublicTelegramTarget struct {
 	MessageTemplate    string `json:"messageTemplate,omitempty"`
 }
 
+// Store keeps a project's DAG routes and route sets, and reaches the
+// server-wide channels and notification settings through its ChannelStore.
 type Store interface {
+	ChannelStore
 	Save(ctx context.Context, settings *Settings) error
 	GetByDAGName(ctx context.Context, dagName string) (*Settings, error)
 	List(ctx context.Context) ([]*Settings, error)
 	DeleteByDAGName(ctx context.Context, dagName string) error
-	SaveWorkspaceSettings(ctx context.Context, settings *WorkspaceSettings) error
-	GetWorkspaceSettings(ctx context.Context) (*WorkspaceSettings, error)
 	SaveRouteSet(ctx context.Context, routeSet *RouteSet) error
 	GetRouteSet(ctx context.Context, scope RouteScope, workspace string) (*RouteSet, error)
 	ListRouteSets(ctx context.Context) ([]*RouteSet, error)
 	DeleteRouteSet(ctx context.Context, scope RouteScope, workspace string) error
+}
+
+// ChannelStore keeps the notification channels and notification settings
+// that every project shares.
+type ChannelStore interface {
+	SaveWorkspaceSettings(ctx context.Context, settings *WorkspaceSettings) error
+	GetWorkspaceSettings(ctx context.Context) (*WorkspaceSettings, error)
 	SaveChannel(ctx context.Context, channel *Channel) error
 	GetChannel(ctx context.Context, channelID string) (*Channel, error)
 	ListChannels(ctx context.Context) ([]*Channel, error)
@@ -384,6 +417,9 @@ func Normalize(settings *Settings, updatedBy string) (*Settings, error) {
 	settings.Events = events
 
 	for i := range settings.Targets {
+		if settings.Targets[i].Type == ProviderCommand {
+			return nil, fmt.Errorf("%w: %s", ErrUnsupportedTarget, settings.Targets[i].Type)
+		}
 		if err := normalizeTarget(&settings.Targets[i]); err != nil {
 			return nil, err
 		}
@@ -506,7 +542,7 @@ func normalizeRoute(route *Route) error {
 	if route.ChannelID == "" {
 		return fmt.Errorf("%w: notification route channel id is required", ErrInvalidSettings)
 	}
-	events, err := normalizeEventList(route.Events, false)
+	events, err := normalizeEventList(route.Events, routeEvents, false)
 	if err != nil {
 		return err
 	}
@@ -522,8 +558,18 @@ func normalizeSMTPConfig(cfg *SMTPConfig) (*SMTPConfig, error) {
 	cfg.Port = strings.TrimSpace(cfg.Port)
 	cfg.Username = strings.TrimSpace(cfg.Username)
 	cfg.From = strings.TrimSpace(cfg.From)
-	if cfg.Host == "" && cfg.Port == "" && cfg.Username == "" && cfg.Password == "" && cfg.OAuth == nil && cfg.From == "" {
+	if cfg.Host == "" && cfg.Port == "" && cfg.Username == "" && cfg.Password == "" && cfg.OAuth == nil && !cfg.Connection && cfg.From == "" {
 		return nil, nil
+	}
+	if cfg.Connection {
+		// The connection's bound hosts decide where its token may go, so
+		// the host stays, and XOAUTH2 names the user.
+		switch {
+		case cfg.Password != "" || cfg.OAuth != nil:
+			return nil, fmt.Errorf("%w: smtp connection cannot be combined with password or oauth", ErrInvalidSettings)
+		case cfg.Username == "":
+			return nil, fmt.Errorf("%w: smtp username is required with connection", ErrInvalidSettings)
+		}
 	}
 	if cfg.OAuth != nil {
 		cfg.OAuth.Provider = strings.TrimSpace(cfg.OAuth.Provider)
@@ -568,7 +614,7 @@ func normalizeSubscription(subscription *Subscription) error {
 	if subscription.ChannelID == "" {
 		return fmt.Errorf("%w: notification channel id is required", ErrInvalidSettings)
 	}
-	events, err := normalizeEventList(subscription.Events, false)
+	events, err := normalizeEventList(subscription.Events, supportedEvents, false)
 	if err != nil {
 		return err
 	}
@@ -582,7 +628,7 @@ func normalizeTarget(target *Target) error {
 		target.ID = uuid.New().String()
 	}
 	target.Name = strings.TrimSpace(target.Name)
-	events, err := normalizeEventList(target.Events, false)
+	events, err := normalizeEventList(target.Events, supportedEvents, false)
 	if err != nil {
 		return err
 	}
@@ -665,6 +711,14 @@ func normalizeTarget(target *Target) error {
 		if err := validateHTTPSURL(target.Teams.WebhookURL); err != nil {
 			return err
 		}
+	case ProviderCommand:
+		if target.Command == nil || strings.TrimSpace(target.Command.Command) == "" {
+			return fmt.Errorf("%w: command target requires command", ErrInvalidSettings)
+		}
+		target.Command.Command = strings.TrimSpace(target.Command.Command)
+		if strings.ContainsRune(target.Command.Command, 0) {
+			return fmt.Errorf("%w: command contains a null byte", ErrInvalidSettings)
+		}
 	default:
 		return fmt.Errorf("%w: %s", ErrUnsupportedTarget, target.Type)
 	}
@@ -690,13 +744,13 @@ func validateEmails(values []string) error {
 	return nil
 }
 
-func normalizeEventList(values []eventstore.EventType, requireNonEmpty bool) ([]eventstore.EventType, error) {
+func normalizeEventList(values, supported []eventstore.EventType, requireNonEmpty bool) ([]eventstore.EventType, error) {
 	events := make([]eventstore.EventType, 0, len(values))
 	for _, event := range values {
 		if event == "" {
 			continue
 		}
-		if !slices.Contains(supportedEvents, event) {
+		if !slices.Contains(supported, event) {
 			return nil, fmt.Errorf("%w: %s", ErrUnsupportedEvent, event)
 		}
 		if !slices.Contains(events, event) {
@@ -779,13 +833,7 @@ func isBlockedPrivateHostLiteral(host string) bool {
 	if err != nil {
 		return false
 	}
-	addr = addr.Unmap()
-	return addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified()
+	return netutil.IsPrivateAddr(addr)
 }
 
 func IsEventEnabled(settings *Settings, event eventstore.EventType) bool {
@@ -883,6 +931,7 @@ func (c Channel) ToPublic() PublicChannel {
 		Slack:     target.Slack,
 		Telegram:  target.Telegram,
 		Teams:     target.Teams,
+		Command:   target.Command,
 		CreatedAt: c.CreatedAt,
 		UpdatedAt: c.UpdatedAt,
 		UpdatedBy: c.UpdatedBy,
@@ -900,6 +949,7 @@ func (s WorkspaceSettings) ToPublic() PublicWorkspaceSettings {
 			Host:               s.SMTP.Host,
 			Port:               s.SMTP.Port,
 			Username:           s.SMTP.Username,
+			Connection:         s.SMTP.Connection,
 			From:               s.SMTP.From,
 			PasswordConfigured: s.SMTP.Password != "",
 		}
@@ -975,6 +1025,10 @@ func (c Channel) ToTarget() Target {
 		copy := *c.Teams
 		target.Teams = &copy
 	}
+	if c.Command != nil {
+		copy := *c.Command
+		target.Command = &copy
+	}
 	return target
 }
 
@@ -988,6 +1042,7 @@ func (c *Channel) applyTarget(target Target) {
 	c.Slack = target.Slack
 	c.Telegram = target.Telegram
 	c.Teams = target.Teams
+	c.Command = target.Command
 }
 
 func (t Target) ToPublic() PublicTarget {
@@ -1042,6 +1097,11 @@ func (t Target) ToPublic() PublicTarget {
 				WebhookURLPreview:    PreviewSecret(t.Teams.WebhookURL),
 				MessageTemplate:      t.Teams.MessageTemplate,
 			}
+		}
+	case ProviderCommand:
+		if t.Command != nil {
+			copy := *t.Command
+			pub.Command = &copy
 		}
 	}
 	return pub
@@ -1119,7 +1179,12 @@ func PreserveWorkspaceSecrets(next, existing *WorkspaceSettings) {
 	if next == nil || existing == nil || next.SMTP == nil || existing.SMTP == nil {
 		return
 	}
-	if next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
+	// The stored password goes only to the host and port it was entered for.
+	// An OAuth provider fixes its own host and port, so its secrets follow the
+	// OAuth identity.
+	sameServer := strings.EqualFold(strings.TrimSpace(next.SMTP.Host), strings.TrimSpace(existing.SMTP.Host)) &&
+		strings.TrimSpace(next.SMTP.Port) == strings.TrimSpace(existing.SMTP.Port)
+	if sameServer && next.SMTP.OAuth == nil && existing.SMTP.OAuth == nil && !next.SMTP.Connection && next.SMTP.Password == "" && !next.SMTP.ClearPassword {
 		next.SMTP.Password = existing.SMTP.Password
 	}
 	if !sameSMTPOAuthIdentity(next.SMTP, existing.SMTP) {
@@ -1151,10 +1216,13 @@ func preserveTargetSecrets(next *Target, prev Target) {
 		if next.Webhook.URL == "" {
 			next.Webhook.URL = prev.Webhook.URL
 		}
-		if next.Webhook.HMACSecret == "" && !next.Webhook.ClearHMACSecret {
+		// Stored headers and the HMAC secret go only to the URL they were
+		// entered for; a new URL needs them entered again.
+		sameURL := strings.TrimSpace(next.Webhook.URL) == strings.TrimSpace(prev.Webhook.URL)
+		if sameURL && next.Webhook.HMACSecret == "" && !next.Webhook.ClearHMACSecret {
 			next.Webhook.HMACSecret = prev.Webhook.HMACSecret
 		}
-		if next.Webhook.Headers == nil && !next.Webhook.ClearHeaders {
+		if sameURL && next.Webhook.Headers == nil && !next.Webhook.ClearHeaders {
 			next.Webhook.Headers = prev.Webhook.Headers
 		}
 	}

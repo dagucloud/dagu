@@ -13,17 +13,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
-	"strings"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/test/chrometest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,6 +90,7 @@ func newHelloSite(t *testing.T, ca *testCA, adjust func(*tls.ClientHelloInfo, *t
 	}}
 	// Handshakes the proxy abandons are what several tests expect.
 	site.Config.ErrorLog = log.New(io.Discard, "", 0)
+	closeGracefully(site.Server)
 	site.StartTLS()
 	t.Cleanup(site.Close)
 	return site
@@ -317,6 +314,9 @@ func TestGuardListsPassedConnectionWaitingForAnswer(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", pending[0].Host)
 }
 
+// pageLoadWait is how long a case waits for Chrome to load its page.
+const pageLoadWait = time.Minute
+
 // Chrome loads every page through the guard. Its own handshake reaches a
 // site the guard passes, including one that asks Chrome to retry its hello,
 // and never one that asks for a client certificate.
@@ -359,7 +359,7 @@ func TestGuardPassesChromesOwnHandshake(t *testing.T) {
 			}
 			require.Eventually(t, func() bool {
 				return site.count(&site.served, loaded) > 0
-			}, time.Minute, 100*time.Millisecond, "the page never loaded the expected way")
+			}, pageLoadWait, 100*time.Millisecond, "the page never loaded the expected way")
 			assert.Zero(t, site.count(&site.served, other))
 			if tc.retries {
 				assert.Positive(t, site.count(&site.served, func(seen seenHello) bool { return loaded(seen) && seen.retried }))
@@ -378,52 +378,21 @@ func TestGuardPassesChromesOwnHandshake(t *testing.T) {
 // certificate, so a handshake of its own that reaches the site completes.
 func runChrome(t *testing.T, chrome string, ready Ready, url string) {
 	t.Helper()
-	profile, err := os.MkdirTemp("", "dagu-certproxy-chrome-")
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		// Chrome's last processes may still be writing as it exits.
-		assert.Eventually(t, func() bool { return os.RemoveAll(profile) == nil },
-			10*time.Second, 200*time.Millisecond, "remove the browser profile")
-	})
 	pac := fmt.Sprintf(`function FindProxyForURL() { return "PROXY 127.0.0.1:%d"; }`, ready.GuardPort)
-	cmd := exec.Command(chrome,
-		"--headless",
-		"--no-sandbox",
-		"--no-first-run",
-		"--no-default-browser-check",
+	// Chrome's own log, which a failed test shows, says why a page did not
+	// load, which the test's assertions cannot see.
+	chrometest.Start(t, chrome, chrometest.ProfileDir(t),
+		"--enable-logging=stderr",
 		"--disable-background-networking",
 		"--disable-component-update",
 		"--ignore-certificate-errors",
-		"--remote-debugging-port=0",
-		"--user-data-dir="+profile,
 		"--proxy-pac-url="+pacDataURLPrefix+base64.StdEncoding.EncodeToString([]byte(pac)),
 		"--ignore-certificate-errors-spki-list="+ready.SPKI,
+		// A child process that the browser has not connected to within 15
+		// seconds ends itself, and the page load in flight ends with the
+		// network service. A start that slow happens on a loaded CI runner,
+		// so the children wait as long as the case does.
+		"--ipc-connection-timeout="+strconv.Itoa(int(pageLoadWait/time.Second)),
 		url,
 	)
-	require.NoError(t, cmd.Start())
-	t.Cleanup(func() { closeChrome(cmd, profile) })
-}
-
-// closeChrome closes the Chrome cmd runs through its DevTools port, which
-// ends every process it started; killing it alone would leave them running.
-// It kills Chrome only when that does not end it in time.
-func closeChrome(cmd *exec.Cmd, profile string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	// Chrome writes the port it chose to the profile's DevToolsActivePort.
-	if data, err := os.ReadFile(filepath.Join(profile, "DevToolsActivePort")); err == nil {
-		port, _, _ := strings.Cut(string(data), "\n")
-		_ = browserhost.CloseBrowser(ctx, "http://127.0.0.1:"+port)
-	}
-	select {
-	case <-exited:
-	case <-ctx.Done():
-		_ = cmd.Process.Kill()
-		<-exited
-	}
 }

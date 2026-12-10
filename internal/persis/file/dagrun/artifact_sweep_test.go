@@ -86,6 +86,8 @@ func sweepArtifacts(t *testing.T, th RepositoryTest, req persis.ArtifactPruneReq
 }
 
 func TestArtifactSweep(t *testing.T) {
+	t.Parallel()
+
 	oldEnough := persis.ArtifactPruneRequest{OlderThan: persis.NewUTC(time.Now().Add(-24 * time.Hour))}
 
 	t.Run("RemovesOrphanedDirAndRecord", func(t *testing.T) {

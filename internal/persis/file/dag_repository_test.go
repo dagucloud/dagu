@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/project"
+
+	// Registers the chat executor that the test workflow uses.
+	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin"
 )
 
 func TestDAGRepositoryPreservesLegacyFlags(t *testing.T) {
@@ -276,6 +281,76 @@ func assertListUsesDataDirIndex(t *testing.T, repo *persis.DAGRepository, dataDi
 	assert.Len(t, indexes, 1)
 }
 
+// With projects on, the default project's repository neither lists nor
+// finds by path a DAG in paths.projects_dir or paths.alt_dags_dir nested in
+// paths.dags_dir. With projects off, it reaches them as v2 does.
+func TestDAGRepositorySkipsNestedRoots(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		projects bool
+		want     []string
+	}{
+		{name: "Off", projects: false, want: []string{"alpha", "beta", "gamma"}},
+		{name: "On", projects: true, want: []string{"alpha"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			data := filepath.Join(home, "data")
+			cfg := suspendFlagsTestConfig(home, data, filepath.Join(data, "suspend"), "")
+			cfg.ProjectsEnabled = tc.projects
+			cfg.DAGDiscovery.Recursive = true
+			cfg.Paths.ProjectsDir = filepath.Join(cfg.Paths.DAGsDir, "projects")
+			cfg.Paths.AltDAGsDir = filepath.Join(cfg.Paths.DAGsDir, "library")
+			for _, file := range []string{
+				filepath.Join(cfg.Paths.DAGsDir, "alpha.yaml"),
+				filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml"),
+				filepath.Join(cfg.Paths.AltDAGsDir, "gamma.yaml"),
+			} {
+				require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+				require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
+			}
+
+			repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+			require.NoError(t, err)
+			result, _, err := repo.List(context.Background(), persis.DAGListOptions{})
+			require.NoError(t, err)
+			var names []string
+			for _, dag := range result.Items {
+				names = append(names, dag.Name)
+			}
+			assert.ElementsMatch(t, tc.want, names)
+
+			nestedFile := filepath.Join(cfg.Paths.ProjectsDir, "weather", "beta.yaml")
+			for _, path := range []string{"projects/weather/beta", nestedFile} {
+				_, err := repo.GetMetadata(context.Background(), path)
+				if tc.projects {
+					assert.ErrorIs(t, err, os.ErrNotExist, "path %s", path)
+				} else {
+					assert.NoError(t, err, "path %s", path)
+				}
+			}
+			_, err = repo.GetMetadata(context.Background(), "alpha")
+			assert.NoError(t, err)
+
+			t.Run("SymlinkIntoNestedRoot", func(t *testing.T) {
+				alias := filepath.Join(cfg.Paths.DAGsDir, "alias.yaml")
+				if err := os.Symlink(nestedFile, alias); err != nil {
+					t.Skipf("symlinks are unavailable: %v", err)
+				}
+				_, err := repo.GetMetadata(context.Background(), "./alias.yaml")
+				if tc.projects {
+					assert.ErrorIs(t, err, os.ErrNotExist)
+				} else {
+					assert.NoError(t, err)
+				}
+			})
+		})
+	}
+}
+
 func suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir string) *config.Config {
 	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(homeDir, "dags")
@@ -450,7 +525,7 @@ func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
 	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
 	require.NoError(t, err)
 
-	markerPath := persisfile.DAGChangeMarkerPath(cfg)
+	markerPath := defaultDAGChangeMarkerPath(t, cfg)
 	require.NotEmpty(t, markerPath)
 	assert.Equal(t, filepath.Join(cfg.Paths.DataDir, "cache", "dag-index"), filepath.Dir(markerPath))
 	require.NoFileExists(t, markerPath)
@@ -459,5 +534,111 @@ func TestDAGChangeMarkerPathMatchesStore(t *testing.T) {
 	assert.FileExists(t, markerPath)
 
 	cfg.Paths.DataDir = ""
-	assert.Empty(t, persisfile.DAGChangeMarkerPath(cfg), "no data directory, no marker")
+	assert.Empty(t, defaultDAGChangeMarkerPath(t, cfg), "no data directory, no marker")
+}
+
+// defaultDAGChangeMarkerPath returns the change marker that readers of the
+// default project's DAGs poll.
+func defaultDAGChangeMarkerPath(t *testing.T, cfg *config.Config) string {
+	t.Helper()
+	settings, err := persisfile.NewProjectSettings(cfg, persisfile.NewServerStores(cfg), project.DefaultName)
+	require.NoError(t, err)
+	return settings.DAGChangeMarkerPath()
+}
+
+// A suspend flag holds when the suspension began, and suspending again keeps
+// it. A flag written before flags held a time began when it was written.
+func TestDAGRepositoryKeepsWhenASuspensionBegan(t *testing.T) {
+	t.Parallel()
+	repo, cfg := newLegacyFlagsRepository(t)
+	ctx := t.Context()
+
+	_, suspended, err := repo.SuspendedSince(ctx, "alpha")
+	require.NoError(t, err)
+	assert.False(t, suspended)
+
+	before := time.Now()
+	require.NoError(t, repo.SetSuspended(ctx, "alpha", true))
+	since, suspended, err := repo.SuspendedSince(ctx, "alpha")
+	require.NoError(t, err)
+	require.True(t, suspended)
+	assert.WithinDuration(t, before, since, time.Minute)
+
+	require.NoError(t, repo.SetSuspended(ctx, "alpha", true))
+	again, _, err := repo.SuspendedSince(ctx, "alpha")
+	require.NoError(t, err)
+	assert.True(t, since.Equal(again), "suspending again moved the start to %s", again)
+
+	written := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	flag := filepath.Join(cfg.Paths.SuspendFlagsDir, "beta.suspend")
+	require.NoError(t, os.WriteFile(flag, nil, 0o600))
+	require.NoError(t, os.Chtimes(flag, written, written))
+	since, suspended, err = repo.SuspendedSince(ctx, "beta")
+	require.NoError(t, err)
+	require.True(t, suspended)
+	assert.True(t, written.Equal(since), "an empty flag began at %s", since)
+}
+
+// A suspension that began under a legacy flag keeps its start when the flag
+// is copied to primary storage or promoted by suspending again, which
+// removes the legacy flag.
+func TestDAGRepositoryKeepsALegacySuspensionStart(t *testing.T) {
+	t.Parallel()
+	written := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	for name, migrate := range map[string]bool{"copied": true, "promoted": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repo, cfg := newLegacyFlagsRepository(t)
+			ctx := t.Context()
+			flag := filepath.Join(cfg.Paths.SuspendFlagsDirLegacy, "alpha.suspend")
+			require.NoError(t, os.WriteFile(flag, nil, 0o600))
+			require.NoError(t, os.Chtimes(flag, written, written))
+			if migrate {
+				require.NoError(t, repo.MigrateSuspensionState(ctx))
+			}
+
+			require.NoError(t, repo.SetSuspended(ctx, "alpha", true))
+			require.NoFileExists(t, flag)
+			since, suspended, err := repo.SuspendedSince(ctx, "alpha")
+			require.NoError(t, err)
+			require.True(t, suspended)
+			assert.True(t, written.Equal(since), "began at %s", since)
+		})
+	}
+}
+
+// A definition that has no file still finds the skills directory of the DAGs
+// directory. The loaded step keeps the skill.
+func TestDAGRepositoryLoadSpecFindsSkills(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	homeDir := t.TempDir()
+	dataDir := filepath.Join(homeDir, "data")
+	flagsDir := filepath.Join(dataDir, "suspend")
+	legacyDir := filepath.Join(homeDir, "suspend")
+	cfg := suspendFlagsTestConfig(homeDir, dataDir, flagsDir, legacyDir)
+
+	skill := filepath.Join(cfg.Paths.DAGsDir, "skills", "support")
+	require.NoError(t, os.MkdirAll(skill, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(skill, "SKILL.md"),
+		[]byte("---\nname: support\ndescription: Support rules\n---\nBe kind.\n"), 0o600))
+
+	repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+
+	source := []byte(`
+steps:
+  - id: ask
+    action: chat.completion
+    with:
+      provider: local
+      model: m
+      skills: [support]
+      prompt: hi
+`)
+	dag, err := repo.LoadSpec(ctx, source, "flow", persis.DAGLoadOptions{})
+	require.NoError(t, err)
+	require.Len(t, dag.Steps[0].LLM.Skills, 1)
+	assert.Equal(t, "support", dag.Steps[0].LLM.Skills[0].Name)
+	assert.Equal(t, "Be kind.", strings.TrimSpace(dag.Steps[0].LLM.Skills[0].Body))
 }

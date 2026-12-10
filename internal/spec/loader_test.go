@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -145,6 +146,20 @@ func TestHarnessWarningsAfterBaseMerge(t *testing.T) {
 	assert.Empty(t, dag.BuildWarnings)
 }
 
+func TestBaseConfigParamsWarning(t *testing.T) {
+	t.Parallel()
+	data := []byte("name: parent\nsteps:\n  - run: echo parent\n---\nname: child\nsteps:\n  - run: echo child\n")
+
+	dag, err := spec.LoadYAML(context.Background(), data, spec.WithBaseConfigContent([]byte("params:\n  - DAY_OF_WEEK: 3\n")))
+	require.NoError(t, err)
+	require.Len(t, dag.BuildWarnings, 1)
+	assert.Contains(t, dag.BuildWarnings[0], "params in the base config are not supported")
+
+	dag, err = spec.LoadYAML(context.Background(), data, spec.WithBaseConfigContent([]byte("consts:\n  - DAY_OF_WEEK: 3\n")))
+	require.NoError(t, err)
+	assert.Empty(t, dag.BuildWarnings)
+}
+
 func TestLoad(t *testing.T) {
 	t.Parallel()
 
@@ -175,7 +190,7 @@ func TestLoad(t *testing.T) {
 			name:        "UnknownField",
 			content:     "invalidKey: test\n",
 			useFile:     true,
-			errContains: "has invalid keys: invalidKey",
+			errContains: `DAG: unknown field "invalidKey".`,
 		},
 		{
 			name:        "InvalidYAML",
@@ -187,13 +202,13 @@ func TestLoad(t *testing.T) {
 			name:        "RemovedExecutorKeyHint",
 			content:     "steps:\n  - name: a\n    executor: docker\n",
 			useFile:     true,
-			errContains: `"executor" has been removed; use "action"`,
+			errContains: `Step "a": unknown field "executor". It has been removed; use "action"`,
 		},
 		{
 			name:        "LegacyCamelCaseKeyHint",
 			content:     "steps:\n  - name: a\n    run: \"true\"\n    retryPolicy:\n      limit: 2\n",
 			useFile:     true,
-			errContains: "use snake_case keys (retryPolicy -> retry_policy)",
+			errContains: `Step "a": unknown field "retryPolicy". Did you mean "retry_policy"?`,
 		},
 		{
 			name:        "RenamedPreconditionKeyHint",
@@ -240,9 +255,29 @@ steps:
 		// Non-metadata fields from YAML should NOT be populated in metadata-only mode
 		assert.Empty(t, dag.LogDir, "LogDir should be empty in metadata-only mode")
 		assert.Nil(t, dag.MailOn, "MailOn should be nil in metadata-only mode")
+		// The scheduler reads the retention to remove the runs past it.
+		assert.Equal(t, 90, dag.HistRetentionDays)
 		// Defaults are still applied by InitializeDefaults (not from YAML)
-		assert.Equal(t, 30, dag.HistRetentionDays, "HistRetentionDays should be default (30), not YAML value (90)")
 		assert.Equal(t, 5*time.Second, dag.MaxCleanUpTime, "MaxCleanUpTime should be default (5s), not YAML value (60s)")
+	})
+	t.Run("MetadataOnlyRetentionOverBase", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, "hist_retention_days: 30\n")
+		opts := []spec.LoadOption{spec.WithBaseConfig(base), spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation()}
+
+		inherited, err := spec.Load(context.Background(), createTempYAMLFile(t, "steps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 30, inherited.HistRetentionDays)
+
+		days, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_days: 365\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Equal(t, 365, days.HistRetentionDays)
+
+		runs, err := spec.Load(context.Background(), createTempYAMLFile(t, "hist_retention_runs: 3\nsteps:\n  - run: \"true\"\n"), opts...)
+		require.NoError(t, err)
+		assert.Zero(t, runs.HistRetentionDays)
+		assert.Equal(t, 3, runs.HistRetentionRuns)
 	})
 	t.Run("MetadataOnlySkipsExecutionValidation", func(t *testing.T) {
 		t.Parallel()
@@ -283,6 +318,7 @@ steps:
 		assert.Equal(t, time.Second*5, dag.MaxCleanUpTime)
 		assert.Equal(t, 30, dag.HistRetentionDays)
 		assert.Equal(t, 0, dag.HistRetentionRuns)
+		assert.Equal(t, 730, dag.SlotRetentionDays)
 
 		// Step level
 		require.Len(t, dag.Steps, 1)
@@ -303,6 +339,24 @@ steps:
 
 		assert.Equal(t, 0, dag.HistRetentionDays)
 		assert.Equal(t, 3, dag.HistRetentionRuns)
+	})
+	t.Run("SlotRetentionDays", func(t *testing.T) {
+		t.Parallel()
+
+		testDAG := createTempYAMLFile(t, `slot_retention_days: 90
+steps:
+  - run: "true"
+`)
+		dag, err := spec.Load(context.Background(), testDAG)
+		require.NoError(t, err)
+		assert.Equal(t, 90, dag.SlotRetentionDays)
+
+		testDAG = createTempYAMLFile(t, `slot_retention_days: 0
+steps:
+  - run: "true"
+`)
+		_, err = spec.Load(context.Background(), testDAG)
+		require.ErrorContains(t, err, "slot_retention_days must be > 0")
 	})
 	t.Run("RejectBothHistoryRetentionModesInSameDocument", func(t *testing.T) {
 		t.Parallel()
@@ -1272,6 +1326,46 @@ steps:
 		assert.Equal(t, "workspace", dag.SMTP.Username)
 	})
 
+	// A workspace base's smtp replaces a global smtp that names a
+	// connection whole, so its password never sits beside the connection.
+	t.Run("WithWorkspaceBaseConfigDir_ReplacesConnectionSMTPAtomically", func(t *testing.T) {
+		t.Parallel()
+
+		root := t.TempDir()
+		globalBase := filepath.Join(root, "base.yaml")
+		require.NoError(t, os.WriteFile(globalBase, []byte(`
+smtp:
+  host: smtp.global.example.com
+  username: base@example.com
+  connection: ops-mail
+`), 0600))
+
+		workspaceConfigDir := filepath.Join(root, "workspaces")
+		require.NoError(t, os.MkdirAll(filepath.Join(workspaceConfigDir, "ops"), 0750))
+		require.NoError(t, os.WriteFile(filepath.Join(workspaceConfigDir, "ops", "base.yaml"), []byte(`
+smtp:
+  host: smtp.example.com
+  port: 587
+  username: workspace
+  password: password
+`), 0600))
+
+		childDAG := createTempYAMLFile(t, `
+labels:
+  - workspace=ops
+steps:
+  - name: step1
+    run: "true"
+`)
+		dag, err := spec.Load(context.Background(), childDAG,
+			spec.WithBaseConfig(globalBase),
+			spec.WithWorkspaceBaseConfigDir(workspaceConfigDir),
+		)
+		require.NoError(t, err)
+		assert.Equal(t, &ir.SMTPConfig{Host: "smtp.example.com", Port: "587", Username: "workspace", Password: "password"}, dag.SMTP)
+		assert.Empty(t, dag.Connections)
+	})
+
 	t.Run("WithWorkspaceBaseConfigDir_IgnoresDefaultWorkspace", func(t *testing.T) {
 		t.Parallel()
 
@@ -1656,6 +1750,13 @@ func TestLoadYAML(t *testing.T) {
 			wantCommand: "true",
 		},
 		{
+			// Notepad and PowerShell 5 start a UTF-8 file with a byte order mark.
+			name:        "ByteOrderMark",
+			input:       "\ufeffsteps:\n  - name: \"1\"\n    run: \"true\"\n",
+			wantName:    "1",
+			wantCommand: "true",
+		},
+		{
 			name:    "InvalidYAMLData",
 			input:   "invalid",
 			wantErr: true,
@@ -1678,6 +1779,22 @@ func TestLoadYAML(t *testing.T) {
 			assert.Empty(t, ret.SourceFile)
 		})
 	}
+}
+
+// A DAG file and its base config written by a Windows editor start with a
+// byte order mark, which must not become part of their first key.
+func TestLoadFilesWithByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	const bom = "\ufeff"
+	base := createTempYAMLFile(t, bom+"env:\n  - FROM_BASE: base\n")
+	dagFile := createTempYAMLFile(t, bom+"steps:\n  - name: a\n    run: echo hi\n---\nname: child\nsteps:\n  - name: b\n    run: echo child\n")
+
+	dag, err := spec.Load(context.Background(), dagFile, spec.WithBaseConfig(base))
+	require.NoError(t, err)
+	require.Len(t, dag.Steps, 1)
+	assert.Equal(t, "a", dag.Steps[0].Name)
+	assert.Contains(t, dag.Env, "FROM_BASE=base")
 }
 
 func TestLoadPreservesSourceFileForFileBasedDAG(t *testing.T) {
@@ -2963,6 +3080,32 @@ func TestLoadYAMLCase(t *testing.T) {
 	}
 }
 
+// A name never resolves to a test file, even one that holds a DAG. An
+// absolute path loads as given, since the server starts runs from temporary
+// files named after the DAG, and a DAG name may end in .test. A real test
+// file at such a path fails the DAG schema, and the error names dagu test.
+func TestLoadTestFileName(t *testing.T) {
+	t.Parallel()
+
+	dagsDir := t.TempDir()
+	path := filepath.Join(dagsDir, "release.test.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: \"true\"\n"), 0600))
+
+	for _, name := range []string{"release.test", "release.test.yaml"} {
+		_, err := spec.Load(context.Background(), name, spec.WithDAGsDir(dagsDir))
+		require.ErrorIs(t, err, spec.ErrTestFile, name)
+	}
+
+	dag, err := spec.Load(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "release.test", dag.Name)
+
+	testFile := filepath.Join(dagsDir, "deploy.test.yml")
+	require.NoError(t, os.WriteFile(testFile, []byte("cases:\n  - name: deploys\n"), 0600))
+	_, err = spec.Load(context.Background(), testFile)
+	require.ErrorIs(t, err, spec.ErrTestFile)
+}
+
 // TestLoadWithoutEval tests the WithoutEval loader option
 // This test cannot be parallel because it uses t.Setenv
 func TestLoadWithoutEval(t *testing.T) {
@@ -3493,6 +3636,88 @@ steps:
 		require.Contains(t, err.Error(), "defaults")
 	})
 
+	t.Run("ForeachBodyStepsInheritDefaults", func(t *testing.T) {
+		t.Parallel()
+
+		dag, err := spec.LoadYAML(context.Background(), []byte(`
+defaults:
+  timeout_sec: 300
+  env:
+    - DEFAULT_VAR: default_value
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: inherits
+          run: echo inherits
+        - id: overrides
+          run: echo overrides
+          timeout_sec: 60
+`))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 1)
+		require.NotNil(t, dag.Steps[0].Foreach)
+		body := dag.Steps[0].Foreach.Steps
+		require.Len(t, body, 2)
+		require.Equal(t, 300*time.Second, body[0].Timeout)
+		require.Contains(t, body[0].Env, "DEFAULT_VAR=default_value")
+		require.Equal(t, 60*time.Second, body[1].Timeout)
+	})
+
+	// The decoder matches keys case-insensitively, so precedence must treat
+	// a key written in another case as set.
+	t.Run("KeyCaseFollowsDecoder", func(t *testing.T) {
+		t.Parallel()
+
+		base := createTempYAMLFile(t, `
+defaults:
+  timeout_sec: 300
+  max_concurrent: 50
+`)
+		child := createTempYAMLFile(t, `
+defaults:
+  MAX_CONCURRENT: 20
+steps:
+  - id: own_timeout
+    run: echo own
+    TIMEOUT_SEC: 5
+  - id: fanout
+    action: dag.run
+    with: {dag: child}
+    parallel: [a]
+
+---
+
+name: child
+steps:
+  - run: echo child
+`)
+		dag, err := spec.Load(context.Background(), child, spec.WithBaseConfig(base))
+		require.NoError(t, err)
+		require.Len(t, dag.Steps, 2)
+		require.Equal(t, 5*time.Second, dag.Steps[0].Timeout)
+		require.NotNil(t, dag.Steps[1].Parallel)
+		require.Equal(t, 20, dag.Steps[1].Parallel.MaxConcurrent)
+	})
+
+	t.Run("InvalidDefaultsReportedOnce", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := spec.LoadYAML(context.Background(), []byte(`
+defaults:
+  unknown_field: value
+handler_on:
+  exit:
+    run: echo exit
+steps:
+  - run: echo ok
+`), spec.SkipSchemaValidation())
+		require.Error(t, err)
+		require.Equal(t, 1, strings.Count(err.Error(), `defaults: unknown field "unknown_field".`), err.Error())
+		require.NotContains(t, err.Error(), "field 'handlers'")
+	})
+
 	t.Run("ContinueOnDefault", func(t *testing.T) {
 		t.Parallel()
 
@@ -3526,6 +3751,169 @@ steps:
 		require.Len(t, dag.Steps, 1)
 		require.Equal(t, "SIGTERM", dag.Steps[0].SignalOnStop)
 	})
+}
+
+// TestDefaultMaxConcurrent covers the limit that parallel and foreach steps,
+// including those nested in a foreach body, inherit when
+// defaults.max_concurrent is layered across the global base, the workspace
+// base, and the DAG.
+func TestDefaultMaxConcurrent(t *testing.T) {
+	t.Parallel()
+
+	const steps = `
+steps:
+  - id: plain
+    run: echo plain
+  - id: variable
+    action: dag.run
+    with: {dag: child}
+    parallel: ${ITEMS}
+  - id: array
+    action: dag.run
+    with: {dag: child}
+    parallel: [a, b]
+  - id: object
+    action: dag.run
+    with: {dag: child}
+    parallel:
+      items: [a]
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - id: nested_parallel
+          action: dag.run
+          with: {dag: child}
+          parallel: [x]
+        - id: nested_each
+          foreach:
+            items: [x]
+            steps:
+              - run: echo item
+  - id: explicit_parallel
+    action: dag.run
+    with: {dag: child}
+    parallel:
+      items: [a]
+      max_concurrent: 3
+  - id: explicit_foreach
+    foreach:
+      items: [a]
+      max_concurrent: 4
+      steps:
+        - run: echo item
+
+---
+
+name: child
+steps:
+  - run: echo child
+`
+	const (
+		globalDefault    = "defaults:\n  max_concurrent: 50\n"
+		workspaceDefault = "defaults:\n  max_concurrent: 30\n"
+	)
+
+	tests := []struct {
+		name          string
+		globalBase    string
+		workspaceBase string
+		dagDefaults   string
+		want          int
+	}{
+		{name: "BuiltIn", want: ir.DefaultMaxConcurrent},
+		{name: "GlobalBase", globalBase: globalDefault, want: 50},
+		{name: "WorkspaceBase", globalBase: globalDefault, workspaceBase: workspaceDefault, want: 30},
+		{name: "DAG", globalBase: globalDefault, workspaceBase: workspaceDefault, dagDefaults: "defaults:\n  max_concurrent: 20\n", want: 20},
+		{name: "UnrelatedDAGDefaults", globalBase: globalDefault, dagDefaults: "defaults:\n  continue_on: failed\n", want: 50},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			globalBase := filepath.Join(root, "base.yaml")
+			require.NoError(t, os.WriteFile(globalBase, []byte(tt.globalBase), 0600))
+			workspaceDir := filepath.Join(root, "workspaces")
+			require.NoError(t, os.MkdirAll(filepath.Join(workspaceDir, "ops"), 0750))
+			require.NoError(t, os.WriteFile(filepath.Join(workspaceDir, "ops", "base.yaml"), []byte(tt.workspaceBase), 0600))
+			path := createTempYAMLFile(t, "labels: [workspace=ops]\n"+tt.dagDefaults+steps)
+
+			dag, err := spec.Load(context.Background(), path,
+				spec.WithBaseConfig(globalBase),
+				spec.WithWorkspaceBaseConfigDir(workspaceDir),
+			)
+			require.NoError(t, err)
+
+			byID := make(map[string]ir.Step, len(dag.Steps))
+			for _, step := range dag.Steps {
+				byID[step.ID] = step
+			}
+			for _, id := range []string{"variable", "array", "object"} {
+				require.NotNil(t, byID[id].Parallel, id)
+				assert.Equal(t, tt.want, byID[id].Parallel.MaxConcurrent, id)
+			}
+			require.NotNil(t, byID["each"].Foreach)
+			assert.Equal(t, tt.want, byID["each"].Foreach.MaxConcurrent)
+			body := make(map[string]ir.Step, len(byID["each"].Foreach.Steps))
+			for _, step := range byID["each"].Foreach.Steps {
+				body[step.ID] = step
+			}
+			require.NotNil(t, body["nested_parallel"].Parallel)
+			assert.Equal(t, tt.want, body["nested_parallel"].Parallel.MaxConcurrent)
+			require.NotNil(t, body["nested_each"].Foreach)
+			assert.Equal(t, tt.want, body["nested_each"].Foreach.MaxConcurrent)
+			assert.Equal(t, 3, byID["explicit_parallel"].Parallel.MaxConcurrent)
+			assert.Equal(t, 4, byID["explicit_foreach"].Foreach.MaxConcurrent)
+			// The default sets a limit; it never turns a step into a fan-out.
+			assert.Nil(t, byID["plain"].Parallel)
+			assert.Nil(t, byID["plain"].Foreach)
+		})
+	}
+}
+
+func TestDefaultMaxConcurrentValidation(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		key      string
+		value    string
+		wantPart string
+	}{
+		{name: "Zero", value: "0", wantPart: "1 through 1000"},
+		{name: "AboveLimit", value: "1001", wantPart: "1 through 1000"},
+		{name: "Fraction", value: "1.5", wantPart: "must be an integer"},
+		{name: "Variable", value: `"${MC}"`, wantPart: "must be an integer"},
+		{name: "UpperCaseKey", key: "MAX_CONCURRENT", value: "1.5", wantPart: "must be an integer"},
+	}
+
+	for _, tt := range tests {
+		key := tt.key
+		if key == "" {
+			key = "max_concurrent"
+		}
+		defaults := "defaults:\n  " + key + ": " + tt.value + "\n"
+		for _, source := range []string{"DAG", "Base"} {
+			t.Run(tt.name+"/"+source, func(t *testing.T) {
+				t.Parallel()
+
+				doc := "steps:\n  - run: echo ok\n"
+				opts := []spec.LoadOption{spec.SkipSchemaValidation()}
+				if source == "DAG" {
+					doc = defaults + doc
+				} else {
+					opts = append(opts, spec.WithBaseConfigContent([]byte(defaults)))
+				}
+
+				_, err := spec.LoadYAML(context.Background(), []byte(doc), opts...)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "defaults.max_concurrent")
+				assert.Contains(t, err.Error(), tt.wantPart)
+			})
+		}
+	}
 }
 
 func TestMetadataBaseSkipsRuntimeFields(t *testing.T) {

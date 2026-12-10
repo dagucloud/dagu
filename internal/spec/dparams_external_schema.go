@@ -4,10 +4,17 @@
 package spec
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"reflect"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -48,6 +55,7 @@ func deriveExternalSchemaParamDefs(root *jsonschema.Schema, defaults map[string]
 		def := ir.ParamDef{
 			Name:        name,
 			Type:        paramType,
+			Title:       property.Title,
 			Description: property.Description,
 			Required:    required[name],
 		}
@@ -105,7 +113,7 @@ func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsLi
 	if err != nil {
 		return nil, err
 	}
-	overridePairs, internalPairs := splitInternalRuntimeOverridePairs(overridePairs, declaredRuntimeParamNames(plan.entries))
+	overridePairs, passThroughPairs := splitPassThroughOverridePairs(overridePairs, declaredRuntimeParamNames(plan.entries), plan.inheritedNames)
 
 	basePairs := make([]paramPair, 0, len(plan.entries))
 	for _, entry := range plan.entries {
@@ -135,11 +143,18 @@ func resolveExternalSchemaEntries(plan *dagParamPlan, rawParams string, paramsLi
 		return nil, err
 	}
 
-	return appendInternalRuntimeEntries(entriesFromTypedMap(typedMap, plan.schemaOrder), internalPairs), nil
+	entries, err := keepUntypedValueText(entriesFromTypedMap(typedMap, plan.schemaOrder), typedMap, slices.Concat(basePairs, overridePairs), plan.schema, plan.schemaProperties)
+	if err != nil {
+		return nil, err
+	}
+	return appendPassThroughEntries(entries, passThroughPairs), nil
 }
 
 func validateSchemaMap(values map[string]any, schema *jsonschema.Resolved, metadataMode bool) (map[string]any, error) {
 	working := maps.Clone(values)
+	if err := fillDefaults(working, schema.Schema(), false); err != nil {
+		return nil, fmt.Errorf("failed to apply schema defaults: %w", err)
+	}
 	if err := schema.ApplyDefaults(&working); err != nil {
 		return nil, fmt.Errorf("failed to apply schema defaults: %w", err)
 	}
@@ -149,7 +164,9 @@ func validateSchemaMap(values map[string]any, schema *jsonschema.Resolved, metad
 		if !hasAllRequiredKeys(working, schema.Schema().Required) {
 			clone := schema.Schema().CloneSchemas()
 			clone.Required = nil
-			resolved, err := clone.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
+			// The defaults were checked when schema resolved. Checking them
+			// again would compare float64 defaults with exact enum members.
+			resolved, err := clone.Resolve(nil)
 			if err != nil {
 				return nil, fmt.Errorf("failed to prepare parameter schema: %w", err)
 			}
@@ -179,10 +196,50 @@ func schemaPairsToMap(pairs []paramPair, properties map[string]*jsonschema.Schem
 	return result, nil
 }
 
+// keepUntypedValueText gives each value the schema does not type the text the
+// caller supplied. Such values are decoded only for validation, and encoding
+// the decoded form again would change them, such as 1.10 becoming 1.1. A value
+// that schema defaults filled is encoded again with its numbers as written.
+func keepUntypedValueText(entries []dagParamEntry, validated map[string]any, pairs []paramPair, schema *jsonschema.Resolved, properties map[string]*jsonschema.Schema) ([]dagParamEntry, error) {
+	supplied := make(map[string]string, len(pairs))
+	for _, pair := range pairs {
+		if pair.Name == "" {
+			continue
+		}
+		if _, typed := schemaScalarType(properties[pair.Name]); !typed {
+			supplied[pair.Name] = pair.Value
+		}
+	}
+	for i := range entries {
+		name := entries[i].Name
+		text, ok := supplied[name]
+		if !ok {
+			continue
+		}
+		if reflect.DeepEqual(parseJSONLikeValue(text), validated[name]) {
+			entries[i].Value = text
+			continue
+		}
+		filled := map[string]any{name: parseJSONNumberValue(text)}
+		if err := schema.ApplyDefaults(&filled); err != nil {
+			return nil, fmt.Errorf("failed to apply schema defaults: %w", err)
+		}
+		entries[i].Value = stringifyTypedValue(filled[name])
+	}
+	return entries, nil
+}
+
 func coerceSchemaPairValue(name, raw string, schema *jsonschema.Schema, allowSchemaFallbackJSON bool) (any, error) {
 	paramType, ok := schemaScalarType(schema)
 	if ok {
 		value, err := coerceStringToType(raw, paramType)
+		if err != nil && paramType == ir.ParamDefTypeInteger && schema.Type == "" && len(schema.Types) == 0 {
+			// An untyped param takes its type from its enum, whose exact
+			// members above the int64 range are uint64.
+			if number, parseErr := strconv.ParseUint(strings.TrimSpace(raw), 10, 64); parseErr == nil {
+				return number, nil
+			}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -414,10 +471,213 @@ func stringifyUntypedValue(value any) string {
 	}
 }
 
+// parseJSONLikeValue decodes value as JSON for schema validation, or returns it
+// as is when it is not JSON. Integers that fit in 64 bits keep their exact
+// value, so bounds are checked against the number the run receives.
 func parseJSONLikeValue(value string) any {
-	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err == nil {
+	if decoded, ok := exactJSONValue(value); ok {
 		return decoded
 	}
 	return value
+}
+
+// exactJSONValue decodes text as one JSON value, keeping each integer that
+// fits in 64 bits exact.
+func exactJSONValue(text string) (any, bool) {
+	decoded, ok := decodeJSONNumbers(text)
+	if !ok {
+		return nil, false
+	}
+	return validationNumbers(decoded)
+}
+
+// maxExactFloatInteger bounds the integers float64 holds exactly: every
+// integer of smaller magnitude has an exact float64.
+const maxExactFloatInteger = 1 << 53
+
+// largeInteger reports whether value is an int64 or uint64 that float64 would
+// round.
+func largeInteger(value any) bool {
+	switch v := value.(type) {
+	case int64:
+		return v > maxExactFloatInteger || v < -maxExactFloatInteger
+	case uint64:
+		return v > maxExactFloatInteger
+	default:
+		return false
+	}
+}
+
+// numberTyped reports whether schema declares type number. Its values are
+// coerced to float64, so its enum members and default stay float64 too.
+func numberTyped(schema *jsonschema.Schema) bool {
+	return schema.Type == "number" || slices.Contains(schema.Types, "number")
+}
+
+// decodeDefault decodes the default of property as the schema library does,
+// with float64 numbers, except that an integer float64 would round stays exact
+// unless property is number typed.
+func decodeDefault(property *jsonschema.Schema) (any, bool) {
+	if !numberTyped(property) {
+		if exact, ok := exactJSONValue(string(property.Default)); ok && largeInteger(exact) {
+			return exact, true
+		}
+	}
+	var value any
+	if err := json.Unmarshal(property.Default, &value); err != nil {
+		return nil, false
+	}
+	return value, true
+}
+
+// fillDefaults sets each top-level property that values omits to its default,
+// decoded by decodeDefault, since the schema library's own filling would round
+// a large integer. Like the library, it skips required properties unless
+// withRequired is set.
+func fillDefaults(values map[string]any, schema *jsonschema.Schema, withRequired bool) error {
+	for name, property := range schema.Properties {
+		if _, supplied := values[name]; supplied || property == nil || len(property.Default) == 0 {
+			continue
+		}
+		if !withRequired && slices.Contains(schema.Required, name) {
+			continue
+		}
+		value, ok := decodeDefault(property)
+		if !ok {
+			return fmt.Errorf("%s: invalid default %s", name, property.Default)
+		}
+		values[name] = value
+	}
+	return nil
+}
+
+// schemaNumbers holds the members of a schema that the schema library decodes
+// as float64.
+type schemaNumbers struct {
+	Enum  []any           `json:"enum"`
+	Const any             `json:"const"`
+	OneOf []schemaNumbers `json:"oneOf"`
+	AnyOf []schemaNumbers `json:"anyOf"`
+}
+
+// keepExactEnums replaces each enum and const member that float64 rounds, in
+// each top-level property of schema that is not number typed and in its oneOf
+// and anyOf members, with the exact integer in data, the JSON that schema was
+// decoded from. The property's type decides for its members, as it decides
+// how its values and default decode. Call it after Resolve, which checks
+// defaults as float64 against those members.
+func keepExactEnums(schema *jsonschema.Schema, data []byte) {
+	var root struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(data, &root) != nil {
+		return
+	}
+	for name, raw := range root.Properties {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		property := schema.Properties[name]
+		var numbers schemaNumbers
+		// A boolean property schema has no members to keep.
+		if property != nil && !numberTyped(property) && decoder.Decode(&numbers) == nil {
+			numbers.apply(property)
+		}
+	}
+}
+
+func (n schemaNumbers) apply(schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	if len(n.Enum) == len(schema.Enum) {
+		for i, member := range n.Enum {
+			if exact, ok := exactLargeInteger(member); ok {
+				schema.Enum[i] = exact
+			}
+		}
+	}
+	if exact, ok := exactLargeInteger(n.Const); ok && schema.Const != nil {
+		schema.Const = &exact
+	}
+	for i, member := range n.OneOf {
+		if i < len(schema.OneOf) {
+			member.apply(schema.OneOf[i])
+		}
+	}
+	for i, member := range n.AnyOf {
+		if i < len(schema.AnyOf) {
+			member.apply(schema.AnyOf[i])
+		}
+	}
+}
+
+// exactLargeInteger returns member as an exact integer when it is an integer
+// literal that float64 would round.
+func exactLargeInteger(member any) (any, bool) {
+	number, ok := member.(json.Number)
+	if !ok {
+		return nil, false
+	}
+	exact, ok := validationNumbers(number)
+	return exact, ok && largeInteger(exact)
+}
+
+// parseJSONNumberValue decodes value like parseJSONLikeValue but keeps each
+// number as written.
+func parseJSONNumberValue(value string) any {
+	decoded, ok := decodeJSONNumbers(value)
+	if !ok {
+		return value
+	}
+	return decoded
+}
+
+func decodeJSONNumbers(value string) (any, bool) {
+	decoder := json.NewDecoder(strings.NewReader(value))
+	decoder.UseNumber()
+	var decoded any
+	if err := decoder.Decode(&decoded); err != nil {
+		return nil, false
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return decoded, true
+}
+
+// validationNumbers replaces each json.Number in value with a Go number, which
+// the schema validator requires. It reports false for a number out of float64
+// range, as json.Unmarshal does.
+func validationNumbers(value any) (any, bool) {
+	switch v := value.(type) {
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			return n, true
+		}
+		if n, err := strconv.ParseUint(v.String(), 10, 64); err == nil {
+			return n, true
+		}
+		f, err := v.Float64()
+		return f, err == nil
+	case map[string]any:
+		for key, item := range v {
+			converted, ok := validationNumbers(item)
+			if !ok {
+				return nil, false
+			}
+			v[key] = converted
+		}
+		return v, true
+	case []any:
+		for i, item := range v {
+			converted, ok := validationNumbers(item)
+			if !ok {
+				return nil, false
+			}
+			v[i] = converted
+		}
+		return v, true
+	default:
+		return v, true
+	}
 }

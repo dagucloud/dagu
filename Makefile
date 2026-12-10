@@ -29,6 +29,10 @@ CONFIG_DIR=$(SCRIPT_DIR)/config
 BIN_DIR=$(SCRIPT_DIR)/.local/bin
 BUILD_VERSION=$(shell git describe --tags)
 LDFLAGS=-X 'main.version=$(BUILD_VERSION)'
+# GO_BUILD_TAGS are the build tags of the binary. The conformance suite needs
+# the test hooks of CONFORMANCE_BUILD_TAGS, which releases leave out.
+GO_BUILD_TAGS?=
+CONFORMANCE_BUILD_TAGS=dagu_desktop_test
 
 # Application name
 APP_NAME=dagu
@@ -168,11 +172,12 @@ test: bin
 	@printf '%b\n' "${COLOR_GREEN}Running tests...${COLOR_RESET}"
 	@GOBIN=${LOCAL_BIN_DIR} go install ${PKG_gotestsum}
 	@go clean -testcache
-	@${GOTESTSUM_BIN} ${GOTESTSUM_ARGS} -- ${GO_TEST_FLAGS} ${TEST_TARGET}
+	@GORACE=atexit_sleep_ms=0 ${GOTESTSUM_BIN} ${GOTESTSUM_ARGS} -- ${GO_TEST_FLAGS} ${TEST_TARGET}
 
 # conformance runs binary-level conformance tests.
 .PHONY: conformance
 conformance: export DAGU_BIN := ${DAGU_BIN}
+conformance: GO_BUILD_TAGS=${CONFORMANCE_BUILD_TAGS}
 conformance: bin
 	@printf '%b\n' "${COLOR_GREEN}Running conformance tests...${COLOR_RESET}"
 	@GOBIN=${LOCAL_BIN_DIR} go install ${PKG_gotestsum}
@@ -336,7 +341,7 @@ cpuprof:
 bin:
 	@printf '%b\n' "${COLOR_GREEN}Building the binary...${COLOR_RESET}"
 	@mkdir -p ${BIN_DIR}
-	@go build -ldflags="$(LDFLAGS)" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
+	@go build -tags "$(GO_BUILD_TAGS)" -ldflags="$(LDFLAGS)" -o ${BIN_DIR}/${APP_BIN_NAME} ./cmd
 
 # bin-e2e builds the go application for browser E2E tests.
 .PHONY: bin-e2e
@@ -440,9 +445,9 @@ fmt:
 	@GOBIN=${LOCAL_BIN_DIR} go install $(PKG_golangci_lint)
 	@${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
 	@printf '%b\n' "${COLOR_GREEN}Running linter with --fix (GOOS=windows)...${COLOR_RESET}"
-	@GOOS=windows ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
+	@GOOS=windows CGO_ENABLED=0 ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
 	@printf '%b\n' "${COLOR_GREEN}Running linter with --fix (GOOS=darwin)...${COLOR_RESET}"
-	@GOOS=darwin ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
+	@GOOS=darwin CGO_ENABLED=0 ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
 
 # check verifies code style without modifying files (for CI).
 .PHONY: check
@@ -456,9 +461,9 @@ check:
 	@GOBIN=${LOCAL_BIN_DIR} go install $(PKG_golangci_lint)
 	@${LOCAL_BIN_DIR}/golangci-lint run --timeout=10m ./...
 	@printf '%b\n' "${COLOR_GREEN}Running linter (GOOS=windows)...${COLOR_RESET}"
-	@GOOS=windows ${LOCAL_BIN_DIR}/golangci-lint run --timeout=10m ./...
+	@GOOS=windows CGO_ENABLED=0 ${LOCAL_BIN_DIR}/golangci-lint run --timeout=10m ./...
 	@printf '%b\n' "${COLOR_GREEN}Running linter (GOOS=darwin)...${COLOR_RESET}"
-	@GOOS=darwin ${LOCAL_BIN_DIR}/golangci-lint run --timeout=10m ./...
+	@GOOS=darwin CGO_ENABLED=0 ${LOCAL_BIN_DIR}/golangci-lint run --timeout=10m ./...
 
 # golangci-lint run linting tool.
 .PHONY: golangci-lint
@@ -467,7 +472,7 @@ golangci-lint:
 	@GOBIN=${LOCAL_BIN_DIR} go install $(PKG_golangci_lint)
 	@${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
 	@printf '%b\n' "${COLOR_GREEN}Running linter (GOOS=windows)...${COLOR_RESET}"
-	@GOOS=windows ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
+	@GOOS=windows CGO_ENABLED=0 ${LOCAL_BIN_DIR}/golangci-lint run --fix ./...
 
 # changelog generates a changelog from the releases.
 .PHONY: changelog

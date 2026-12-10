@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { components, WebhookAuthMode } from '../../../../../api/v1/schema';
 import { useClient } from '../../../../../hooks/api';
@@ -47,7 +47,10 @@ const customerToken = {
 function renderCard(
   overrides: Partial<WebhookDetails> = {},
   isAdmin = true
-): { onWebhookChange: () => void; onTokenCreated: () => void } {
+): {
+  onWebhookChange: () => void;
+  onTokenCreated: () => void;
+} {
   const onWebhookChange = vi.fn();
   const onTokenCreated = vi.fn();
   render(
@@ -64,6 +67,7 @@ function renderCard(
   return { onWebhookChange, onTokenCreated };
 }
 
+// parity:webhook-profile-tokens
 describe('WebhookProfileTokensCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();

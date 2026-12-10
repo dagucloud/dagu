@@ -165,9 +165,73 @@ func TestQueueStoreCreateQueueItemSkipsExistingTimestamp(t *testing.T) {
 		UpdatedAt: start,
 	}))
 
-	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, start)
+	gotID, err := s.createQueueItem(ctx, queueName, priority, dagRun, "", start)
 	require.NoError(t, err)
 
 	wantQueuedAt := start.Add(time.Nanosecond)
 	assert.Equal(t, newQueueItemID(priority, dagRun.ID, wantQueuedAt), gotID)
+}
+
+// A restore that stopped after writing its item but before indexing it is
+// finished by the next restore of that item, so a scan finds it.
+func TestServerQueueRestoreIndexesWrittenItem(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	source := NewQueueStore(backend.Collection("source"))
+	require.NoError(t, source.Enqueue(ctx, "shared", queue.QueuePriorityHigh, ir.NewDAGRunRef("etl", "run-1")))
+	items, err := source.List(ctx, "shared")
+	require.NoError(t, err)
+	server := NewServerQueueStore(backend.Collection("server"))
+	_, err = server.Revision(ctx, "shared") // builds the empty index
+	require.NoError(t, err)
+
+	from := items[0].(*queueItem)
+	data, err := persis.Encode(queueItemPayload{FileName: from.id + ".json", DAGRun: from.dagRun, QueuedAt: from.queuedAt, Project: "p1"})
+	require.NoError(t, err)
+	require.NoError(t, server.col.Create(ctx, &persis.Record{ID: queueRecordID("shared", from.id), Data: data, CreatedAt: from.queuedAt, UpdatedAt: from.queuedAt}))
+
+	created, err := server.Restore(ctx, "shared", items[0], "p1", "")
+	require.NoError(t, err)
+	assert.False(t, created)
+	page, err := server.ListCursor(ctx, "shared", "", 10)
+	require.NoError(t, err)
+	assert.Len(t, page.Items, 1)
+}
+
+// Two projects' stores can hold items of one ID: the same run ID queued
+// at the same instant. Each keeps its own item in the shared store, and
+// restoring either again writes nothing new.
+func TestServerQueueRestoreKeepsCollidingItems(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	server := NewServerQueueStore(testutil.NewMemoryBackend().Collection("server"))
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	ref := ir.NewDAGRunRef("etl", "slot-1")
+	item := &queueItem{id: newQueueItemID(queue.QueuePriorityHigh, ref.ID, at), priority: queue.QueuePriorityHigh, queuedAt: at, dagRun: ref}
+
+	for _, project := range []string{"", "p1", "", "p1"} {
+		_, err := server.Restore(ctx, "shared", item, project, project)
+		require.NoError(t, err)
+	}
+	items, err := server.List(ctx, "shared")
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	assert.ElementsMatch(t, []string{"", "p1"}, []string{items[0].(*queueItem).project, items[1].(*queueItem).project})
+}
+
+// An index refuses an item it already holds, in either priority's line.
+func TestQueueIndexRefusesHeldItem(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC)
+	high := newQueueItemID(queue.QueuePriorityHigh, "run-1", at)
+	low := newQueueItemID(queue.QueuePriorityLow, "run-2", at)
+	idx := newQueueReadIndex()
+	require.True(t, idx.append(queue.QueuePriorityLow, low, "", ir.NewDAGRunRef("etl", "run-2")))
+	require.True(t, idx.append(queue.QueuePriorityHigh, high, "", ir.NewDAGRunRef("etl", "run-1")))
+
+	assert.False(t, idx.append(queue.QueuePriorityHigh, high, "p1", ir.NewDAGRunRef("etl", "run-1")))
+	assert.False(t, idx.append(queue.QueuePriorityLow, high, "", ir.NewDAGRunRef("etl", "run-1")))
+	assert.False(t, idx.appendUnattributed(queue.QueuePriorityLow, low+".json"))
+	assert.Equal(t, 2, idx.total())
 }
