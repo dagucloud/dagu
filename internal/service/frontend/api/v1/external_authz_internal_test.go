@@ -21,6 +21,7 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
@@ -142,7 +143,10 @@ func (e externalTestEnv) token(t *testing.T, sub string) string {
 // ConfigureRoutes does for the generated handlers.
 func (e externalTestEnv) router(pattern, method, operationID string, handler generatedapi.StrictHandlerFunc) http.Handler {
 	r := chi.NewRouter()
-	r.Use(e.api.externalIdentityMiddleware([]string{"/api/v1/health"}, []string{"/api/v1/webhooks/"}))
+	r.Use(e.api.externalIdentityMiddleware(frontendauth.PublicPathMatcher(frontendauth.Options{
+		PublicPaths:        []string{"/api/v1/health"},
+		PublicPathPrefixes: []string{"/api/v1/webhooks/"},
+	})))
 	wrapped := e.api.externalAuthorizationMiddleware()(handler, operationID)
 	r.Method(method, pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp, err := wrapped(r.Context(), w, r, nil)
@@ -254,6 +258,11 @@ func TestExternalAuthzPublicPaths(t *testing.T) {
 	hook := env.router("/api/v1/webhooks/{fileName}", http.MethodPost, "TriggerWebhook", okHandler(&called))
 	require.Equal(t, http.StatusOK, serveExternal(hook, http.MethodPost, "/api/v1/webhooks/daily-report", "").Code)
 	require.True(t, called)
+
+	called = false
+	projectHook := env.router("/api/v1/webhooks/{project}/{fileName}", http.MethodPost, "TriggerProjectWebhook", okHandler(&called))
+	require.Equal(t, http.StatusOK, serveExternal(projectHook, http.MethodPost, "/api/v1/webhooks/analytics/daily-report", "").Code)
+	require.True(t, called)
 	require.Empty(t, env.pdp.questions())
 }
 
@@ -315,9 +324,5 @@ func TestExternalOperationsExist(t *testing.T) {
 	for id := range externalOperations {
 		_, ok := iface.MethodByName(id)
 		require.Truef(t, ok, "external authorization maps unknown operation %q", id)
-	}
-	for id := range externalPublicOperations {
-		_, ok := iface.MethodByName(id)
-		require.Truef(t, ok, "external authorization lists unknown public operation %q", id)
 	}
 }

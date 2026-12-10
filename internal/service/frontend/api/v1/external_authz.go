@@ -8,13 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/go-chi/chi/v5"
 )
@@ -147,15 +144,6 @@ func mergeExternalOps(sets ...map[string]externalOperation) map[string]externalO
 	return merged
 }
 
-// externalPublicOperations are the operations that skip authentication in
-// every auth mode; the hook does not apply to them either.
-var externalPublicOperations = map[string]bool{
-	"GetHealthStatus": true,
-	"Login":           true,
-	"Setup":           true,
-	"TriggerWebhook":  true,
-}
-
 func externalOperationFor(operationID, method string) externalOperation {
 	if op, ok := externalOperations[operationID]; ok {
 		return op
@@ -186,21 +174,28 @@ func pathParam(r *http.Request, name string) string {
 	return raw
 }
 
-func (a *API) isExternalPublicOperation(operationID string) bool {
-	if externalPublicOperations[operationID] {
-		return true
-	}
-	return operationID == "GetMetrics" && a.config.Server.Metrics == config.MetricsAccessPublic
+// externalPublicKey marks the context of a request that needs no credential,
+// such as the health check or an incoming webhook.
+type externalPublicKey struct{}
+
+// isExternalPublic reports whether externalIdentityMiddleware let the request
+// of ctx through without a token.
+func isExternalPublic(ctx context.Context) bool {
+	public, _ := ctx.Value(externalPublicKey{}).(bool)
+	return public
 }
 
 // externalAuthorizationMiddleware asks the PDP before each REST operation.
 // The subject comes from externalIdentityMiddleware.
 func (a *API) externalAuthorizationMiddleware() api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if a.externalAuthz == nil || a.isExternalPublicOperation(operationID) {
+		if a.externalAuthz == nil {
 			return next
 		}
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+			if isExternalPublic(ctx) {
+				return next(ctx, w, r, request)
+			}
 			subject, ok := extauthz.SubjectFromContext(ctx)
 			if !ok {
 				return nil, errAuthRequired
@@ -242,29 +237,20 @@ func (a *API) filterExternalDAGList(ctx context.Context, subject extauthz.Subjec
 	return list, nil
 }
 
-// externalIdentityMiddleware verifies the identity token before the request
-// body is read, and authorizes requests that are forwarded to a remote node,
-// which the per-operation check never sees.
-func (a *API) externalIdentityMiddleware(publicPaths, publicPrefixes []string) func(http.Handler) http.Handler {
+// externalIdentityMiddleware verifies the identity token of each request
+// whose path isPublic does not match, before the API reads its body, and
+// authorizes requests that are forwarded to a remote node, which the
+// per-operation check never sees. isPublic is the matcher of the API's
+// authentication, so the hook exempts exactly the requests it exempts.
+func (a *API) externalIdentityMiddleware(isPublic func(path string) bool) func(http.Handler) http.Handler {
 	if a.externalAuthz == nil {
 		return func(next http.Handler) http.Handler { return next }
 	}
-	public := make(map[string]struct{}, len(publicPaths))
-	for _, p := range publicPaths {
-		public[pathutil.NormalizePath(p)] = struct{}{}
-	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			normalized := pathutil.NormalizePath(r.URL.Path)
-			if _, ok := public[normalized]; ok {
-				next.ServeHTTP(w, r)
+			if isPublic(r.URL.Path) {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), externalPublicKey{}, true)))
 				return
-			}
-			for _, prefix := range publicPrefixes {
-				if strings.HasPrefix(normalized, prefix) {
-					next.ServeHTTP(w, r)
-					return
-				}
 			}
 
 			subject, err := a.externalAuthz.Authenticate(r)
