@@ -2238,6 +2238,9 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 // streamRecheck returns the check that an event stream runs at each
 // heartbeat, or nil when none applies: the project check while projects are
 // on, and the external check while the external authorization hook is on.
+// A stream that the external policy no longer allows is closed rather than
+// emptied: its session then takes no new topics, and reopening it asks the
+// PDP again.
 func (srv *Server) streamRecheck() func(context.Context) error {
 	projects := srv.projectStreams != nil
 	external := srv.config.Server.Auth.External.Enabled
@@ -2251,7 +2254,9 @@ func (srv *Server) streamRecheck() func(context.Context) error {
 			}
 		}
 		if external {
-			return srv.apiV1.RecheckExternalStream(ctx)
+			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
+			}
 		}
 		return nil
 	}

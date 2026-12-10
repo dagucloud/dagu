@@ -10,11 +10,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -62,6 +64,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	keysFile := filepath.Join(t.TempDir(), "keys.pem")
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
+	var mu sync.Mutex
 	allowed := map[string]bool{
 		"alice server.read server:dagu":     true,
 		"carol stream.read project:default": true,
@@ -75,7 +78,10 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
 		question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
-		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": allowed[question]})
+		mu.Lock()
+		decision := allowed[question]
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
 	}))
 	t.Cleanup(pdp.Close)
 
@@ -83,7 +89,9 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	t.Cleanup(cancel)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: externalAuthzServerConfig(keysFile, pdp.URL)}, WithListener(listener))
+	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
+	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
+	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener))
 	require.NoError(t, err)
 	serveDone := make(chan error, 1)
 	go func() {
@@ -158,6 +166,25 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	assert.Equal(t, "unauthorized", errorCode(http.MethodPost, "/mcp", ""))
 	assert.Equal(t, http.StatusForbidden, status(http.MethodPost, "/mcp", token("alice")))
 	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status(http.MethodPost, "/mcp", token("carol")))
+
+	// An open stream is asked again at each heartbeat and closes once the
+	// policy no longer allows it.
+	stream := send(http.MethodGet, "/api/v1/events/stream", token("carol"))
+	require.Equal(t, http.StatusOK, stream.StatusCode)
+	mu.Lock()
+	delete(allowed, "carol stream.read project:default")
+	mu.Unlock()
+	closed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, stream.Body)
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream stayed open after its grant was revoked")
+	}
 }
 
 func TestServerExternalAuthzFailsAtStart(t *testing.T) {

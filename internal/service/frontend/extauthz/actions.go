@@ -65,7 +65,8 @@ const (
 	// ActionStreamRead opens the server-sent event stream of a project. The
 	// stream carries live data of every workflow and run of the project, so
 	// this action reads all of them. It is asked again at each heartbeat of
-	// an open stream.
+	// an open stream, which closes once the PDP denies it or gives no
+	// decision.
 	ActionStreamRead Action = "stream.read"
 	// ActionMCPUse uses the MCP endpoint. Its tools call the API directly,
 	// so this action grants what they do on every project: reading, editing
