@@ -607,12 +607,20 @@ var metadataExecutionPlacementStage = transformStage{
 	dagField("overlap_policy", buildOverlapPolicy, func(out *ir.DAG, v ir.OverlapPolicy) { out.OverlapPolicy = v }),
 }
 
+// metadataRetentionStage carries how long a DAG keeps its runs, which the
+// scheduler reads to remove the runs past retention.
+var metadataRetentionStage = transformStage{
+	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
+	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
+}
+
 var metadataTransformStages = []transformStage{
 	metadataIdentityStage,
 	metadataConstsStage,
 	metadataParamsEnvStage,
 	metadataScheduleStage,
 	metadataExecutionPlacementStage,
+	metadataRetentionStage,
 }
 
 // Full stages are only run when building the full DAG (not metadata-only).
@@ -631,8 +639,6 @@ var fullInteractionStage = transformStage{
 }
 
 var fullRetentionStage = transformStage{
-	dagField("hist_retention_days", buildHistRetentionDays, func(out *ir.DAG, v int) { out.HistRetentionDays = v }),
-	dagField("hist_retention_runs", buildHistRetentionRuns, func(out *ir.DAG, v int) { out.HistRetentionRuns = v }),
 	dagField("slot_retention_days", buildSlotRetentionDays, func(out *ir.DAG, v int) { out.SlotRetentionDays = v }),
 	dagField("max_clean_up_time_sec", buildMaxCleanUpTime, func(out *ir.DAG, v time.Duration) { out.MaxCleanUpTime = v }),
 }

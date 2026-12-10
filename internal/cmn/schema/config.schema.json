@@ -280,6 +280,9 @@
     "event_store": {
       "$ref": "#/definitions/EventStoreDef"
     },
+    "dag_runs": {
+      "$ref": "#/definitions/DAGRunsDef"
+    },
     "webhooks": {
       "$ref": "#/definitions/WebhooksDef"
     },
@@ -1716,6 +1719,18 @@
         "retention_days": {
           "type": "integer",
           "description": "Number of days to retain event logs. Default: 1.",
+          "minimum": 0
+        }
+      }
+    },
+    "DAGRunsDef": {
+      "type": "object",
+      "description": "Stored DAG run configuration.",
+      "additionalProperties": false,
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "description": "Least number of days a finished DAG run is kept. A DAG keeps its runs for its own hist_retention_days when that is longer, and a DAG that keeps a number of runs is not affected. When set, the scheduler removes the runs past retention of every DAG, whether or not it runs again or is still defined. 0 leaves each DAG its own retention, applied when it starts a run. Default: 0.",
           "minimum": 0
         }
       }
