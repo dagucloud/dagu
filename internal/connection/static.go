@@ -140,12 +140,18 @@ func (c *StaticCredential) Redactor() func(string) string {
 		if q, err := url.QueryUnescape(u.RawQuery); err == nil {
 			add(q, 1)
 		}
+		// Each part goes in both its decoded and its escaped form, since a
+		// server may echo either.
 		for segment := range strings.SplitSeq(u.Path, "/") {
+			add(segment, minRedactedPart)
+		}
+		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
 			add(segment, minRedactedPart)
 		}
 		for _, values := range u.Query() {
 			for _, value := range values {
 				add(value, minRedactedPart)
+				add(url.QueryEscape(value), minRedactedPart)
 			}
 		}
 	}

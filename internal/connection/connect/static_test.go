@@ -295,8 +295,18 @@ func TestTestStatic(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, connection.TokenStatusPending, f.stateOf(t, conn).Status)
 
+	// A listing whose status cannot be saved fails the Test, so it never
+	// reports success for a connection that stays pending.
 	mcp.answer(0)
+	f.writes.fail(errors.New("disk full"))
 	probes, err := f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	require.Len(t, probes, 1)
+	assert.Contains(t, probes[0].Error, "status was not saved")
+	f.writes.fail(nil)
+	assert.Equal(t, connection.TokenStatusPending, f.stateOf(t, conn).Status)
+
+	probes, err = f.engine.Test(ctx, conn)
 	require.NoError(t, err)
 	assert.Equal(t, []connection.Probe{{}}, probes)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)

@@ -148,6 +148,14 @@ func TestAdmitStaticConnection(t *testing.T) {
 // each part of the resource past its host that can hold a secret, and
 // keeps the host.
 func TestStaticRedactor(t *testing.T) {
+	t.Run("EscapedParts", func(t *testing.T) {
+		t.Parallel()
+		cred := connection.StaticCredential{Resource: "https://docs.example.com/t/secret%2Bvalue/mcp?sig=alpha%2Bbeta1"}
+		got := cred.Redactor()("echo secret%2Bvalue and alpha%2Bbeta1, or secret+value and alpha+beta1")
+		for _, secret := range []string{"secret", "alpha"} {
+			assert.NotContains(t, got, secret)
+		}
+	})
 	t.Parallel()
 	cred := connection.StaticCredential{
 		Resource: "https://docs.example.com/t/0123456789abcdef/mcp?sig=qwertyuiop&v=1",

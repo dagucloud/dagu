@@ -250,7 +250,8 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 
 // listStatic lists conn's tools with cred, the credential of generation,
 // saves the catalog, and settles conn's status. rotation marks a listing
-// that follows a credential write. The error it returns holds no secret.
+// that follows a credential write. The error it returns holds no secret;
+// it is the listing's, or, after a listing, the status write's.
 func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64, rotation bool) error {
 	if e.catalog == nil {
 		return fmt.Errorf("%w: no tool catalog", ErrUnsupported)
@@ -268,7 +269,10 @@ func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cr
 		return nil
 	}}
 	_, listErr := e.catalog.Probe(callCtx, conn, "", lister)
-	e.settleStatic(ctx, conn, generation, listErr, rotation)
+	if err := e.settleStatic(ctx, conn, generation, listErr, rotation); err != nil && listErr == nil {
+		// The tools were listed, but the status they earn was not saved.
+		return fmt.Errorf("connection %q: the tools were listed, but the status was not saved: %w", conn.Name, err)
+	}
 	return listErr
 }
 
@@ -276,8 +280,9 @@ func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cr
 // generation, only while that generation is stored: connected after a
 // listing, and pending with the error after a failure of a pending
 // connection or of the listing that follows a rotation. A Test that fails
-// on a connected connection leaves its status.
-func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, generation int64, listErr error, rotation bool) {
+// on a connected connection leaves its status. It returns the error of a
+// status write that failed.
+func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, generation int64, listErr error, rotation bool) error {
 	ctx, cancel := writeContext(ctx)
 	defer cancel()
 	var from connection.TokenStatus
@@ -303,7 +308,9 @@ func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, 
 	case errors.Is(err, errUnchanged):
 	case err != nil:
 		logger.Warn(ctx, "Failed to record the status of a static mcp connection", tag.Name(conn.Name), tag.Error(err))
+		return err
 	case listErr == nil:
 		e.reportConnected(ctx, conn, from)
 	}
+	return nil
 }
