@@ -129,7 +129,7 @@ func (l *actLoop) typeElement(ctx context.Context, els desktop.Elements, action 
 		return nil, result
 	}
 	text := l.r.substitute(action.Text)
-	field := l.r.recordElement(e, nil, l.r.driver.WindowAt(elementCentre(e)).App)
+	field := l.r.recordElement(e, nil, l.r.appAt(elementCentre(e)))
 	// A field the step cannot find again cannot be read back, and a line
 	// break or a tab is a key the window acts on, so either is typed.
 	if field != nil && !strings.ContainsAny(text, "\r\n\t") {
@@ -150,6 +150,16 @@ func (l *actLoop) typeElement(ctx context.Context, els desktop.Elements, action 
 			recorded.Invoked = true
 			return []recordedAction{recorded}, result
 		}
+	}
+	// The keys go to the window in front, so the act holds the desktop for
+	// them.
+	if err := l.takeScreen(ctx); err != nil {
+		result.Error = l.r.masker.MaskString(err.Error())
+		return nil, result
+	}
+	if own, owned := l.r.elementOffLimits(e); owned {
+		result.Error = l.r.offLimitsMessage(own)
+		return nil, result
 	}
 	if err := els.Focus(e); err != nil {
 		result.Error = l.r.masker.MaskString(err.Error())

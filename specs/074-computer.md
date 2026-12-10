@@ -110,9 +110,9 @@ One computer step at a time holds a user's desktop, across every Dagu
 process that user runs on the host, whatever their data directories, and
 only a step that holds it sends pointer or key input or moves a window or
 the focus. An operation holds the desktop from the look at the screen its
-input is based on until it ends: a `launch`, an `act` the model drives, a
-replayed action other than an element performing a pattern itself, a
-model-read `extract`, a statement check, a `screenshot`, and the capture of
+input is based on until it ends: a `launch`, an `act` the model drives from
+its first action that needs the pointer or the keyboard, a replayed action
+other than an element performing a pattern itself, a model-read `extract`, a statement check, a `screenshot`, and the capture of
 a screenshot the step's `screenshots` policy takes. Focusing an element,
 which on Windows brings its window forward, bringing a window forward, and
 restoring a minimized one count as input too, and so does every element
@@ -136,6 +136,19 @@ the step works in no application yet, or that application's window is not
 open or is minimized, the operation holds the desktop and reads the window
 in front, as one holding the desktop always does.
 
+An `act` the model drives starts without the desktop when the step works in
+an application whose window is open and the host reads elements. The model
+is shown that application's windows alone, wherever they are, and never the
+window a person has in front; when they cannot be captured there, the act
+holds the desktop from that look. An element the model names by its id
+performs its pattern, or takes a field's value, in the window where it is.
+The act takes the desktop, waiting for a person using it to pause, and
+brings its window forward for the first action that needs more: an action
+at a position on the screen, keys, choosing an option, focusing a field, an
+element with no pattern for the action, and, on Windows, every element
+pattern. It then holds the desktop until it ends. Without the desktop an
+act maximizes no window.
+
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation
 there until the step ends or works in another; a step that finds the
@@ -144,9 +157,9 @@ the application before the desktop and never waits for one while holding
 the desktop: before a look its next input is based on, a step that holds
 the desktop and needs an application another step holds lets the desktop
 go, waits for the application, and takes the desktop again, unless a button
-it pressed is still down. An `act` the model drives holds the desktop
-across its turns, so an application its actions move into is taken at the
-step's next operation.
+it pressed is still down. An `act` the model drives that holds the desktop
+holds it across its turns, so an application its actions move into is taken
+at the step's next operation.
 
 On Windows, a step cannot operate an application whose process runs at a
 higher integrity level than Dagu, such as one run as administrator when Dagu
