@@ -119,29 +119,3 @@ func SubjectFromContext(ctx context.Context) (Subject, bool) {
 	subject, ok := ctx.Value(subjectKey{}).(Subject)
 	return subject, ok
 }
-
-// Middleware verifies the identity token and requires one action on the
-// server resource. It protects whole surfaces, such as the event stream and
-// the MCP endpoint, that have no per-operation mapping.
-func (a *Authorizer) Middleware(action Action) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			subject, err := a.Authenticate(r)
-			if err != nil {
-				logger.Debug(r.Context(), "External identity token rejected", tag.Error(err))
-				http.Error(w, "Unauthorized", http.StatusUnauthorized)
-				return
-			}
-			ctx := WithSubject(r.Context(), subject)
-			if err := a.Check(ctx, subject, action, ServerResource()); err != nil {
-				status := http.StatusServiceUnavailable
-				if errors.Is(err, ErrDenied) {
-					status = http.StatusForbidden
-				}
-				http.Error(w, http.StatusText(status), status)
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
-	}
-}

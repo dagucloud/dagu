@@ -115,34 +115,3 @@ func TestCheckDecisions(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, errors.Is(err, ErrDenied))
 }
-
-func TestMiddleware(t *testing.T) {
-	t.Parallel()
-	keys := newTestKeys(t)
-	authz, pdp := newTestAuthorizer(t, keys, decisionKey("alice", ActionStreamRead, ServerResource()))
-	var seen Subject
-	handler := authz.Middleware(ActionStreamRead)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen, _ = SubjectFromContext(r.Context())
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	serve := func(claims map[string]any) int {
-		req := httptest.NewRequest(http.MethodGet, "/events/stream", nil)
-		if claims != nil {
-			req.Header.Set("X-Identity-Token", signEd(t, keys.edPriv, claims, ""))
-		}
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
-		return rec.Code
-	}
-
-	require.Equal(t, http.StatusUnauthorized, serve(nil))
-	require.Equal(t, 0, pdp.callCount(), "the PDP is not asked without a valid token")
-
-	require.Equal(t, http.StatusNoContent, serve(validClaims()))
-	require.Equal(t, alice, seen)
-
-	bob := validClaims()
-	bob["sub"] = "bob"
-	require.Equal(t, http.StatusForbidden, serve(bob))
-}

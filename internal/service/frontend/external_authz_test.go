@@ -15,7 +15,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -63,16 +62,20 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	keysFile := filepath.Join(t.TempDir(), "keys.pem")
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
-	allowed := map[string]bool{"alice server.read server": true}
+	allowed := map[string]bool{
+		"alice server.read server:dagu":     true,
+		"carol stream.read project:default": true,
+		"carol mcp.use server:dagu":         true,
+	}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Subject  struct{ ID string }
 			Action   struct{ Name string }
-			Resource struct{ Type string }
+			Resource struct{ Type, ID string }
 		}
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
-		key := strings.Join([]string{req.Subject.ID, req.Action.Name, req.Resource.Type}, " ")
-		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": allowed[key]})
+		question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
+		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": allowed[question]})
 	}))
 	t.Cleanup(pdp.Close)
 
@@ -118,7 +121,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		require.NoError(t, err)
 		return signed
 	}
-	status := func(method, path, tok string) int {
+	send := func(method, path, tok string) *http.Response {
 		req, err := http.NewRequestWithContext(ctx, method, baseURL+path, nil)
 		require.NoError(t, err)
 		if tok != "" {
@@ -126,8 +129,19 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 		}
 		resp, err := client.Do(req)
 		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		return resp
+	}
+	status := func(method, path, tok string) int {
+		resp := send(method, path, tok)
 		require.NoError(t, resp.Body.Close())
 		return resp.StatusCode
+	}
+	// errorCode returns the code of the JSON error that a request gets.
+	errorCode := func(method, path, tok string) string {
+		var body struct{ Code string }
+		require.NoError(t, json.NewDecoder(send(method, path, tok).Body).Decode(&body))
+		return body.Code
 	}
 
 	assert.Equal(t, http.StatusOK, status(http.MethodGet, "/api/v1/health", ""))
@@ -138,8 +152,12 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "/api/v1/openapi.json", token("bob")))
 	assert.Equal(t, http.StatusUnauthorized, status(http.MethodGet, "/api/v1/events/stream", ""))
 	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "/api/v1/events/stream", token("alice")))
+	assert.Equal(t, "forbidden", errorCode(http.MethodGet, "/api/v1/events/stream", token("alice")))
+	assert.Equal(t, http.StatusOK, status(http.MethodGet, "/api/v1/events/stream", token("carol")))
 	assert.Equal(t, http.StatusUnauthorized, status(http.MethodPost, "/mcp", ""))
+	assert.Equal(t, "unauthorized", errorCode(http.MethodPost, "/mcp", ""))
 	assert.Equal(t, http.StatusForbidden, status(http.MethodPost, "/mcp", token("alice")))
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status(http.MethodPost, "/mcp", token("carol")))
 }
 
 func TestServerExternalAuthzFailsAtStart(t *testing.T) {

@@ -22,6 +22,7 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
@@ -439,6 +440,81 @@ func TestExternalAuthzRemoteNode(t *testing.T) {
 	require.Equal(t, http.StatusOK, code)
 	code, _ = env.serve(t, route, "/api/v1/dags?remoteNode=core", "alice")
 	require.Equal(t, http.StatusForbidden, code)
+}
+
+// openExternalStream sends an event stream request with query as sub, or
+// without a token when sub is empty, through ExternalStreamAuthorization.
+// It returns the status and the context the stream was served with.
+func (e externalTestEnv) openExternalStream(t *testing.T, query, sub string) (int, context.Context) {
+	t.Helper()
+	var streamCtx context.Context
+	handler := e.api.ExternalStreamAuthorization(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		streamCtx = r.Context()
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream"+query, nil)
+	if sub != "" {
+		req.Header.Set("X-Identity-Token", e.token(t, sub))
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec.Code, streamCtx
+}
+
+// A stream is asked about on the project it names, by the project's stored
+// name, and a stream forwarded to a remote node on that node.
+func TestExternalStreamAuthorization(t *testing.T) {
+	t.Parallel()
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	_, err = registry.Create(t.Context(), project.CreateInput{Name: "analytics"})
+	require.NoError(t, err)
+
+	env := newExternalTestEnv(t,
+		"alice stream.read project:analytics",
+		"alice remote_nodes.use remote_node:edge",
+	)
+	env.api.projectRequests = projectaccess.New(registry)
+	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+
+	code, _ := env.openExternalStream(t, "?project=analytics", "")
+	require.Equal(t, http.StatusUnauthorized, code)
+	code, _ = env.openExternalStream(t, "?project=Analytics", "alice")
+	require.Equal(t, http.StatusOK, code)
+	code, _ = env.openExternalStream(t, "", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+	code, _ = env.openExternalStream(t, "?remoteNode=edge", "alice")
+	require.Equal(t, http.StatusOK, code)
+
+	require.Equal(t, []string{
+		"alice stream.read project:analytics",
+		"alice stream.read project:default",
+		"alice remote_nodes.use remote_node:edge",
+	}, env.pdp.questions())
+}
+
+// A stream outlives the identity token that opened it, so each heartbeat
+// asks the PDP again with the subject the token named. A denial or a PDP
+// that gives no decision ends the stream's access.
+func TestExternalStreamRecheck(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice stream.read project:default")
+	code, streamCtx := env.openExternalStream(t, "", "alice")
+	require.Equal(t, http.StatusOK, code)
+	require.NoError(t, env.api.RecheckExternalStream(streamCtx))
+
+	env.pdp.mu.Lock()
+	env.pdp.allow = map[string]bool{}
+	env.pdp.mu.Unlock()
+	require.ErrorContains(t, env.api.RecheckExternalStream(streamCtx), "policy denies it")
+
+	env.pdp.mu.Lock()
+	env.pdp.down = true
+	env.pdp.mu.Unlock()
+	require.ErrorContains(t, env.api.RecheckExternalStream(streamCtx), "gave no decision")
+
+	require.NoError(t, env.api.RecheckExternalStream(context.Background()),
+		"a stream the hook did not admit has nothing to ask again")
 }
 
 func TestExternalAuthzDisabled(t *testing.T) {

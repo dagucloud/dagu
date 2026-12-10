@@ -175,7 +175,6 @@ type Server struct {
 	oauthCallbacks       *callbackListeners
 	publicURL            func() string // The configured or tunnel URL, or empty
 	authService          *authservice.Service
-	externalAuthz        *extauthz.Authorizer
 	auditService         *audit.Service
 	auditStore           io.Closer
 	eventService         *eventstore.Service
@@ -617,9 +616,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
 	}
 
-	var externalAuthz *extauthz.Authorizer
 	if cfg.Server.Auth.External.Enabled {
-		externalAuthz, err = extauthz.New(cfg.Server.Auth.External)
+		externalAuthz, err := extauthz.New(cfg.Server.Auth.External)
 		if err != nil {
 			return nil, fmt.Errorf("external authorization: %w", err)
 		}
@@ -892,7 +890,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		connectEngine:        stores.Connect,
 		authService:          authSvc,
 		socketUser:           socketUser,
-		externalAuthz:        externalAuthz,
 		auditService:         auditSvc,
 		auditStore:           auditStore,
 		eventService:         eventSvc,
@@ -1907,9 +1904,9 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {
 		streamConfig.WatchScope = srv.projectStreams.watch
-		streamConfig.RecheckStream = srv.recheckStream
 		resolveProject = srv.resolveStreamProject
 	}
+	streamConfig.RecheckStream = srv.streamRecheck()
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
 	srv.startAppStreamInvalidationBridge(ctx)
@@ -1929,7 +1926,6 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		auth.QueryTokenMiddleware(),
 		auth.ClientIPMiddleware(),
 		auth.Middleware(authOpts),
-		srv.externalAuthzMiddleware(extauthz.ActionStreamRead),
 		srv.injectDefaultStreamUserMiddleware(),
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}
@@ -1942,6 +1938,10 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 			r.Use(streamCallerMiddleware(admission...))
 		}
 		r.Use(admission...)
+		// The external check stays out of admission: a stream outlives its
+		// short identity token, so its heartbeats ask the PDP again with
+		// the subject the token named instead of verifying it again.
+		r.Use(srv.apiV1.ExternalStreamAuthorization)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)
@@ -2109,7 +2109,7 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 		r.Use(auth.QueryTokenMiddleware())
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
-		r.Use(srv.externalAuthzMiddleware(extauthz.ActionMCPUse))
+		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())
 		r.Use(srv.mcpAuditSubjectMiddleware())
 		r.Use(clearWriteDeadlineMiddleware)
@@ -2235,14 +2235,26 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 	}
 }
 
-// externalAuthzMiddleware applies the external authorization hook to a whole
-// surface. The event stream and the MCP tools call the API handlers
-// directly, so they need one action for the surface.
-func (srv *Server) externalAuthzMiddleware(action extauthz.Action) func(http.Handler) http.Handler {
-	if srv.externalAuthz == nil {
-		return func(next http.Handler) http.Handler { return next }
+// streamRecheck returns the check that an event stream runs at each
+// heartbeat, or nil when none applies: the project check while projects are
+// on, and the external check while the external authorization hook is on.
+func (srv *Server) streamRecheck() func(context.Context) error {
+	projects := srv.projectStreams != nil
+	external := srv.config.Server.Auth.External.Enabled
+	if !projects && !external {
+		return nil
 	}
-	return srv.externalAuthz.Middleware(action)
+	return func(ctx context.Context) error {
+		if projects {
+			if err := srv.recheckStream(ctx); err != nil {
+				return err
+			}
+		}
+		if external {
+			return srv.apiV1.RecheckExternalStream(ctx)
+		}
+		return nil
+	}
 }
 
 func (srv *Server) injectDefaultStreamUserMiddleware() func(http.Handler) http.Handler {

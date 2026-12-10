@@ -278,3 +278,102 @@ func (a *API) externalIdentityMiddleware(isPublic func(path string) bool) func(h
 		})
 	}
 }
+
+// externalQuestion is one action the PDP is asked about on one resource.
+type externalQuestion struct {
+	action   extauthz.Action
+	resource extauthz.Resource
+}
+
+// externalGrant is the question that let a subject open a stream, kept in
+// the stream's context so that RecheckExternalStream can ask it again.
+type externalGrant struct {
+	subject  extauthz.Subject
+	question externalQuestion
+}
+
+type externalGrantKey struct{}
+
+// ExternalStreamAuthorization verifies the identity token of an event stream
+// request and asks the PDP whether its subject may read the stream:
+// stream.read on the project the stream names, or remote_nodes.use on the
+// remote node the stream is forwarded to. It passes every request when the
+// external authorization hook is off.
+func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
+	return a.externalSurfaceAuthorization(next, func(r *http.Request) externalQuestion {
+		if isRemoteNodeRequest(r) {
+			return externalQuestion{extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(r.URL.Query().Get("remoteNode"))}
+		}
+		name := a.externalStreamProject(r.Context(), r.URL.Query().Get(projectParam))
+		return externalQuestion{extauthz.ActionStreamRead, extauthz.ProjectResource(name)}
+	})
+}
+
+// ExternalMCPAuthorization verifies the identity token of an MCP request and
+// asks the PDP whether its subject may use the MCP tools: mcp.use on the
+// server. It passes every request when the external authorization hook is
+// off.
+func (a *API) ExternalMCPAuthorization(next http.Handler) http.Handler {
+	return a.externalSurfaceAuthorization(next, func(*http.Request) externalQuestion {
+		return externalQuestion{extauthz.ActionMCPUse, extauthz.ServerResource()}
+	})
+}
+
+// externalSurfaceAuthorization lets a request through to a surface that
+// calls the API handlers directly when the PDP allows its subject the
+// question that ask returns for it.
+func (a *API) externalSurfaceAuthorization(next http.Handler, ask func(*http.Request) externalQuestion) http.Handler {
+	if a.externalAuthz == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		subject, err := a.externalAuthz.Authenticate(r)
+		if err != nil {
+			logger.Debug(r.Context(), "External identity token rejected", tag.Error(err))
+			WriteErrorResponse(w, errAuthRequired)
+			return
+		}
+		ctx := extauthz.WithSubject(r.Context(), subject)
+		question := ask(r)
+		if err := a.externalAuthz.Check(ctx, subject, question.action, question.resource); err != nil {
+			WriteErrorResponse(w, externalCheckError(err))
+			return
+		}
+		ctx = context.WithValue(ctx, externalGrantKey{}, externalGrant{subject: subject, question: question})
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// RecheckExternalStream asks the PDP again the question that let the caller
+// of ctx open its event stream. It returns an error, which tells the caller
+// that its access ended, once the PDP denies it or gives no decision, and
+// nil for a stream that ExternalStreamAuthorization did not admit.
+func (a *API) RecheckExternalStream(ctx context.Context) error {
+	grant, ok := ctx.Value(externalGrantKey{}).(externalGrant)
+	if !ok || a.externalAuthz == nil {
+		return nil
+	}
+	err := a.externalAuthz.Check(ctx, grant.subject, grant.question.action, grant.question.resource)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, extauthz.ErrDenied):
+		return errors.New("access to the event stream ended: the external authorization policy denies it")
+	default:
+		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
+	}
+}
+
+// externalStreamProject returns the name of the project called name, as the
+// API resolves the project of a request: the default project when name is
+// empty or projects are off. A name that resolves to no project is returned
+// as given, since the stream serves nothing for it.
+func (a *API) externalStreamProject(ctx context.Context, name string) string {
+	if name == "" || !a.ProjectsEnabled() {
+		return project.DefaultName
+	}
+	if access, err := a.projectAccessFor(ctx, name); err == nil {
+		return access.Project.Name
+	}
+	return name
+}
