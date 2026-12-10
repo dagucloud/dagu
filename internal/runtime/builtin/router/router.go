@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 var _ executor.Executor = (*routerExecutor)(nil)
@@ -91,6 +92,20 @@ func secretMasker(ctx context.Context) *masking.Masker {
 	return masking.NewMasker(masking.SourcedEnvVars{Secrets: envs})
 }
 
+// routeConfigSchema names the only with keys router.route accepts. It is closed
+// so a misspelled key is rejected the same way as other action configs. Value
+// and route shapes are checked by the step builder; this schema only closes
+// the key set, which is what the suggestion of a nearby key needs.
+var routeConfigSchema = &jsonschema.Schema{
+	Type:                 "object",
+	AdditionalProperties: &jsonschema.Schema{Not: &jsonschema.Schema{}},
+	Properties: map[string]*jsonschema.Schema{
+		"value":  {Description: "Route value or expression."},
+		"routes": {Description: "Map of patterns to target steps."},
+	},
+}
+
 func init() {
 	executor.RegisterExecutor("router", newRouter, nil, registry.ExecutorCapabilities{SideEffectFree: true})
+	registry.RegisterExecutorConfigSchema(ir.ExecutorTypeRouter, routeConfigSchema)
 }

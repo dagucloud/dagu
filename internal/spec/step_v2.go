@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -956,11 +957,32 @@ func normalizeRouterAction(normalized map[string]any, with map[string]any) error
 	if err != nil {
 		return err
 	}
+	// value and routes move onto the step, and with is dropped, so the
+	// executor-config check never sees a key other than those two.
+	if err := rejectUnknownRouterWith(with); err != nil {
+		return err
+	}
 	normalized["value"] = value
 	normalized["routes"] = cloneAny(routes)
 	delete(normalized, "with")
 	normalized["type"] = "router"
 	delete(normalized, "action")
+	return nil
+}
+
+// rejectUnknownRouterWith fails when with holds a key other than value and
+// routes. The closed router schema suggests a nearby defined key, as the
+// other action configs do. Without that schema the key is still rejected.
+func rejectUnknownRouterWith(with map[string]any) error {
+	for key := range with {
+		if key == "value" || key == "routes" {
+			continue
+		}
+		if err := registry.ValidateExecutorConfig(ir.ExecutorTypeRouter, with); err != nil {
+			return ir.NewValidationError("with", nil, err)
+		}
+		return ir.NewValidationError("with", nil, fmt.Errorf("router.route does not accept with.%s", key))
+	}
 	return nil
 }
 
