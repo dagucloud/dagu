@@ -35,16 +35,20 @@ type staticState struct {
 }
 
 // UpdateStatic applies u to conn, a static mcp connection, and returns the
-// record as stored after the change and the record it replaced. Under the
-// connection's lock, the values and the resource are written together,
+// record as stored after the change and the record it replaced. It holds
+// the connection's lock throughout, so no listing sends a value that the
+// change replaces. The values and the resource are written together,
 // encrypted in the token state, by one compare-and-swap that increases the
-// generation, and the record then takes the resource's origin. When the
-// record write fails, the credential it followed is put back. A change
-// that leaves the values and the resource as stored writes nothing.
+// generation and sets pending. That write is the commit: the record then
+// takes the resource's origin, and when that write fails the credential
+// and status it replaced are put back. A record that a stopped process
+// left behind its credential is repaired by the next change, even one
+// that changes nothing else, and by a Test.
 //
-// After a write, and outside the lock, it lists the tools with the
-// credential it wrote, as Spec 095 "Connection Status" states: a listing
-// sets connected, and a failed one sets pending with the error.
+// After a write, it lists the tools with the credential it wrote, as Spec
+// 095 "Connection Status" states: a listing sets connected, and a failed
+// one leaves pending with the error. A failed status write leaves pending,
+// which the returned record's token state shows.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the values or
 // the record would be invalid, or when u changes the resource of a
@@ -76,14 +80,20 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 	if err := next.Validate(); err != nil {
 		return nil, nil, err
 	}
-	w, err := e.writeStatic(ctx, conn, u)
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
+	// Once the credential is written, the record and the status follow it
+	// even when the caller goes away.
+	ctx = context.WithoutCancel(ctx)
+	w, err := e.writeStatic(ctx, conn, lock, u)
 	if err != nil {
 		return nil, nil, err
 	}
 	if w.written {
-		// The listing outlives a caller that goes away, so the status
-		// follows the credential.
-		_ = e.listStatic(context.WithoutCancel(ctx), w.updated, w.cred, w.generation, true)
+		_ = e.listStatic(ctx, w.updated, lock, w.cred, w.generation, w.replaced)
 	}
 	return w.updated, w.previous, nil
 }
@@ -95,28 +105,21 @@ type staticWrite struct {
 	cred       connection.StaticCredential
 	generation int64
 	written    bool
+	// replaced is the status that the write replaced.
+	replaced connection.TokenStatus
 	// updated and previous are the record as stored after the write and
 	// the record it replaced.
 	updated, previous *connection.Connection
 }
 
 // writeStatic writes the credential that u makes of conn's stored one,
-// then sets the record's resource to that credential's origin, under the
-// connection's lock. Its written is false when u leaves the credential as
-// stored.
-func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (staticWrite, error) {
+// with the status pending, then sets the record's resource to that
+// credential's origin, while lock is held. Its written is false when u
+// leaves the credential as stored.
+func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, u StaticUpdate) (staticWrite, error) {
 	var w staticWrite
-	lock, err := e.lock(ctx, conn.Key())
-	if err != nil {
-		return w, fmt.Errorf("connection %q: %w", conn.Name, err)
-	}
-	defer lock.Unlock()
-	// Once the credential is written, the record follows it even when the
-	// caller goes away.
-	ctx = context.WithoutCancel(ctx)
-
 	var replaced staticState
-	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		if err := lock.Held(); err != nil {
 			return err
 		}
@@ -133,7 +136,10 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u
 		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
 		st.StaticCredential = &next
 		st.Generation++
-		w.generation = st.Generation
+		// Until its listing succeeds, no stored status vouches for the new
+		// credential, also when a later status write fails.
+		st.Status, st.StatusReason = connection.TokenStatusPending, ""
+		w.generation, w.replaced = st.Generation, replaced.Status
 		return nil
 	})
 	w.written = err == nil
@@ -222,10 +228,18 @@ func (e *Engine) restoreStatic(ctx context.Context, conn *connection.Connection,
 }
 
 // testStatic lists the tools of conn, a static mcp connection, with its
-// stored values, and settles its status as a Test does: a listing sets a
-// pending connection connected. A connection in needs_reconnect sends
-// nothing, since only a rotation clears that status.
+// stored values, holding the connection's lock so that no change replaces
+// them meanwhile, and settles its status as a Test does: a listing sets a
+// pending connection connected. It first repairs a record that a stopped
+// change left behind its credential. A connection in needs_reconnect
+// sends nothing, since only a rotation clears that status, and one whose
+// create stopped before its credential was written has nothing to send.
 func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([]connection.Probe, error) {
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
 	state, err := e.store.TokenState(ctx, conn)
 	if err != nil {
 		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
@@ -238,38 +252,39 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 		return nil, fmt.Errorf("connection %q: unknown status %q", conn.Name, state.Status)
 	}
 	cred := state.StaticCredential
-	if cred == nil || cred.Origin() != conn.Resource {
-		return nil, fmt.Errorf("connection %q has no stored credential for %s", conn.Name, conn.Resource)
+	if cred == nil {
+		return nil, fmt.Errorf("connection %q has no stored credential: its create did not finish; remove it and add it again", conn.Name)
+	}
+	if origin := cred.Origin(); origin != conn.Resource {
+		repaired, _, err := e.writeStaticRecord(ctx, conn, lock, origin)
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: repair the record: %w", conn.Name, err)
+		}
+		conn = repaired
 	}
 	probe := connection.Probe{}
-	if err := e.listStatic(ctx, conn, *cred, state.Generation, false); err != nil {
+	if err := e.listStatic(ctx, conn, lock, *cred, state.Generation, state.Status); err != nil {
 		probe.Error = err.Error()
 	}
 	return []connection.Probe{probe}, nil
 }
 
 // listStatic lists conn's tools with cred, the credential of generation,
-// saves the catalog, and settles conn's status. rotation marks a listing
-// that follows a credential write. The error it returns holds no secret;
-// it is the listing's, or, after a listing, the status write's.
-func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64, rotation bool) error {
+// saves the catalog, and settles conn's status, while lock is held. from
+// is the status before the change or Test that lists. The error it
+// returns holds no secret; it is the listing's, or, after a listing, the
+// status write's.
+func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, cred connection.StaticCredential, generation int64, from connection.TokenStatus) error {
 	if e.catalog == nil {
 		return fmt.Errorf("%w: no tool catalog", ErrUnsupported)
 	}
 	callCtx, cancel := e.callContext(ctx)
 	defer cancel()
-	lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(ctx context.Context) error {
-		st, err := e.store.TokenState(ctx, conn)
-		switch {
-		case err != nil:
-			return fmt.Errorf("connection %q: %w", conn.Name, err)
-		case st.Generation != generation:
-			return fmt.Errorf("connection %q: its credential changed during the listing", conn.Name)
-		}
-		return nil
+	lister := toolcatalog.StaticLister{Credential: cred, Base: e.transport, Current: func(context.Context) error {
+		return lock.Held()
 	}}
 	_, listErr := e.catalog.Probe(callCtx, conn, "", lister)
-	if err := e.settleStatic(ctx, conn, generation, listErr, rotation); err != nil && listErr == nil {
+	if err := e.settleStatic(ctx, conn, lock, generation, listErr, from); err != nil && listErr == nil {
 		// The tools were listed, but the status they earn was not saved.
 		return fmt.Errorf("connection %q: the tools were listed, but the status was not saved: %w", conn.Name, err)
 	}
@@ -277,28 +292,29 @@ func (e *Engine) listStatic(ctx context.Context, conn *connection.Connection, cr
 }
 
 // settleStatic sets conn's status after a listing with the credential of
-// generation, only while that generation is stored: connected after a
-// listing, and pending with the error after a failure of a pending
-// connection or of the listing that follows a rotation. A Test that fails
+// generation, while lock is held: connected after a listing, reporting a
+// change from needs_reconnect, the status from held before; and the error
+// as the reason of a pending connection after a failure. A Test that fails
 // on a connected connection leaves its status. It returns the error of a
 // status write that failed.
-func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, generation int64, listErr error, rotation bool) error {
+func (e *Engine) settleStatic(ctx context.Context, conn *connection.Connection, lock connection.Lock, generation int64, listErr error, from connection.TokenStatus) error {
 	ctx, cancel := writeContext(ctx)
 	defer cancel()
-	var from connection.TokenStatus
 	_, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		if err := lock.Held(); err != nil {
+			return err
+		}
 		if st.Generation != generation {
 			return errUnchanged
 		}
-		from = st.Status
 		switch {
 		case listErr == nil:
 			if st.Status == connection.TokenStatusConnected && st.StatusReason == "" {
 				return errUnchanged
 			}
 			st.Status, st.StatusReason = connection.TokenStatusConnected, ""
-		case rotation || st.Status == connection.TokenStatusPending:
-			st.Status, st.StatusReason = connection.TokenStatusPending, truncate(listErr.Error(), maxReasonBytes)
+		case st.Status == connection.TokenStatusPending:
+			st.StatusReason = truncate(listErr.Error(), maxReasonBytes)
 		default:
 			return errUnchanged
 		}

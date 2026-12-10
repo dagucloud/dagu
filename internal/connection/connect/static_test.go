@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -31,6 +33,9 @@ type staticMCP struct {
 	mu       sync.Mutex
 	status   int
 	requests int
+	keys     []string
+	// onRequest, when set, runs before each request is answered.
+	onRequest func()
 }
 
 func newStaticMCP(t *testing.T) *staticMCP {
@@ -45,8 +50,12 @@ func newStaticMCP(t *testing.T) *staticMCP {
 	m.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		m.requests++
-		status := m.status
+		m.keys = append(m.keys, r.Header.Get("X-Api-Key"))
+		status, onRequest := m.status, m.onRequest
 		m.mu.Unlock()
+		if onRequest != nil {
+			onRequest()
+		}
 		if status != 0 {
 			http.Error(w, "refused "+r.Header.Get("Authorization"), status)
 			return
@@ -67,6 +76,18 @@ func (m *staticMCP) requestCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.requests
+}
+
+func (m *staticMCP) sentKeys() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.keys)
+}
+
+func (m *staticMCP) setOnRequest(fn func()) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onRequest = fn
 }
 
 func (m *staticMCP) resource() string { return m.srv.URL + staticSecretPath + "?sig=query-secret" }
@@ -324,4 +345,94 @@ func TestTestStatic(t *testing.T) {
 	_, err = f.engine.Test(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	assert.Equal(t, requests, mcp.requestCount())
+}
+
+// A rotation's credential write marks the connection pending, so a
+// rotation whose listing fails, and whose status write then fails too,
+// never leaves the new credential marked connected.
+func TestUpdateStaticStatusWriteFails(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mcp := newStaticMCP(t)
+	f, conn := newStaticFixture(t, mcp)
+	conn, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: mcp.resource(), Values: keyValues("key-1")})
+	require.NoError(t, err)
+	require.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+
+	// The listing fails, and every token state write after it fails too.
+	mcp.answer(http.StatusBadGateway)
+	mcp.setOnRequest(func() { f.writes.fail(errors.New("disk full")) })
+	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.NoError(t, err)
+	f.writes.fail(nil)
+	st := f.stateOf(t, conn)
+	assert.Equal(t, "key-2", st.StaticCredential.Headers["x-api-key"])
+	assert.Equal(t, connection.TokenStatusPending, st.Status)
+}
+
+// A change that stopped after its credential write, before its record
+// followed, is repaired by a Test, which then lists at the stored URL.
+func TestTestStaticRepairsRecord(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mcp := newStaticMCP(t)
+	f, conn := newStaticFixture(t, mcp)
+	conn, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: mcp.resource(), Values: keyValues("key-1")})
+	require.NoError(t, err)
+
+	// A closed port on the loopback answers at once, without any network.
+	moved := "https://[::1]:1/mcp"
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.StaticCredential.Resource = moved
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+
+	probes, err := f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	require.Len(t, probes, 1)
+	assert.NotEmpty(t, probes[0].Error, "the listing went to the stored URL, which is closed")
+	got, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, "https://[::1]:1", got.Resource)
+}
+
+// A Test waits while a change holds the connection's lock, and then sends
+// the values that the change stored, never the ones it replaced.
+func TestTestStaticWaitsForChange(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	mcp := newStaticMCP(t)
+	f, conn := newStaticFixture(t, mcp)
+	conn, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: mcp.resource(), Values: keyValues("key-1")})
+	require.NoError(t, err)
+	before := len(mcp.sentKeys())
+
+	lock, err := f.stores.ConnectionLocks().TryLock(ctx, conn.Key())
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Test(ctx, conn)
+		done <- err
+	}()
+	select {
+	case <-f.locks.contended:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the Test did not wait for the connection's lock")
+	}
+	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.StaticCredential.Headers = map[string]string{"x-api-key": "key-2"}
+		st.Generation++
+		return nil
+	})
+	require.NoError(t, err)
+	lock.Unlock()
+	require.NoError(t, <-done)
+
+	sent := mcp.sentKeys()[before:]
+	require.NotEmpty(t, sent)
+	for _, key := range sent {
+		assert.Equal(t, "key-2", key)
+	}
 }
