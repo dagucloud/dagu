@@ -181,6 +181,26 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 	return projectResource(), true
 }
 
+// requireExternalLibraryWrite asks the PDP whether the caller of ctx may
+// change the definition of the library workflow called name. It passes a
+// request that reached the API through none of the hook's gates, such as a
+// call from Dagu Cloud, which carries no subject, and every request when the
+// hook is off.
+func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) error {
+	if a.externalAuthz == nil {
+		return nil
+	}
+	subject, ok := extauthz.SubjectFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	resource := extauthz.LibraryWorkflowResource(fileutil.TrimYAMLFileExtension(name))
+	if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
+}
+
 // externalWorkflow returns the resource of the workflow called name in the
 // project the request of ctx addresses. A YAML extension is trimmed, since
 // "report" and "report.yaml" address the same workflow.

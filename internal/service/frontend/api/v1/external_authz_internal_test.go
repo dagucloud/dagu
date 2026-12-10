@@ -22,6 +22,7 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
@@ -515,6 +516,31 @@ func TestExternalStreamRecheck(t *testing.T) {
 
 	require.NoError(t, env.api.RecheckExternalStream(context.Background()),
 		"a stream the hook did not admit has nothing to ask again")
+}
+
+// A library workflow's definition is shared by every project, so changing
+// it needs a grant on the library workflow itself, not only on the
+// workflow in the project the request addresses.
+func TestExternalLibraryWrite(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice workflows.write library_workflow:report")
+	library := t.TempDir()
+	file := filepath.Join(library, "report.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps: []\n"), 0o600))
+	env.api.config.Paths.AltDAGsDir = library
+	env.api.projectRequests = &projectaccess.Checker{}
+	env.api.projectAPIs = func(project.Project) (*API, bool) { return env.api, true }
+	dag := &ir.DAG{Location: file}
+	as := func(sub string) context.Context {
+		return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
+	}
+
+	require.NoError(t, env.api.requireLibraryWrite(as("alice"), "report.yaml", dag))
+	require.Equal(t, errExternalDenied, env.api.requireLibraryWrite(as("bob"), "report", dag))
+	require.Equal(t, []string{
+		"alice workflows.write library_workflow:report",
+		"bob workflows.write library_workflow:report",
+	}, env.pdp.questions())
 }
 
 func TestExternalAuthzDisabled(t *testing.T) {

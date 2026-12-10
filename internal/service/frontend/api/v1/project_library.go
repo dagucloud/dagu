@@ -210,9 +210,10 @@ func (a *API) inLibraryDir(path string) bool {
 }
 
 // requireLibraryWrite requires an admin to change, rename, or delete dag,
-// called name, when its file is in the library while projects are on. A
-// library DAG is shared by every project, so a role in one project does not
-// cover it.
+// called name, when its file is in the library while projects are on, and
+// the external policy to allow the change when the external authorization
+// hook is on. A library DAG is shared by every project, so a role or grant
+// in one project does not cover it.
 func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
 	if !a.ProjectsEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
@@ -225,7 +226,7 @@ func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG)
 				"to change it for this project alone, create a DAG of that name in the project", name),
 		}
 	}
-	return nil
+	return a.requireExternalLibraryWrite(ctx, name)
 }
 
 // errLibraryRename refuses a start of the library DAG called name under
