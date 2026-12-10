@@ -104,12 +104,17 @@ steps:
 	require.Equal(t, "prod", resolved)
 
 	cmd := backfillStartCommand()
-	require.NoError(t, cmd.ParseFlags([]string{"--from", "2026-10-02", "--to", "2026-10-02", "--dry-run", "--format", "json"}))
+	require.NoError(t, cmd.ParseFlags([]string{"--from", "2026-10-02", "--to", "2026-10-02", "--yes", "--format", "json"}))
 	var output bytes.Buffer
 	cmd.SetOut(&output)
 	ctx.Command = cmd
 	require.NoError(t, runBackfillStart(ctx, []string{dag.Location}))
 	require.Contains(t, output.String(), `"action":"run"`)
+	// The dispatcher runs every slot with the recorded profile.
+	records, err := ctx.Persistence.BackfillStore.List(ctx, dag.Name)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "prod", records[0].Options.Profile)
 
 	explicit := backfillStartCommand()
 	require.NoError(t, explicit.ParseFlags([]string{"--from", "2026-10-02", "--to", "2026-10-02", "--dry-run", "--format", "json", "--profile", "staging"}))
