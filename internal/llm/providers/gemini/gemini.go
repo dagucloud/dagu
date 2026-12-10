@@ -22,7 +22,6 @@ const (
 	// Endpoint format: /models/{model}:generateContent
 	generateContentPath = "/models/%s:generateContent"
 	streamContentPath   = "/models/%s:streamGenerateContent"
-	streamPrefix        = "data: "
 )
 
 func init() {
@@ -513,12 +512,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		// Gemini streaming uses SSE format with "data: " prefix
-		if !strings.HasPrefix(line, streamPrefix) {
+		// Gemini streaming uses SSE format
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 
 		var chunk generateContentResponse
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
