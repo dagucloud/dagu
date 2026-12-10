@@ -177,9 +177,7 @@ const loopPrompt = "Keep calling the tool forever."
 
 // max_tool_iterations bounds the tool loop: reaching it still succeeds the
 // step (it is not a failure), stopping after exactly that many requests.
-// With no override, the default is 10. The subtest "list form" runs the
-// fixtures of the released list form of tools, which is deprecated, with no
-// change.
+// With no override, the default is 10.
 func TestToolIterationLimit(t *testing.T) {
 	t.Parallel()
 
@@ -190,37 +188,41 @@ func TestToolIterationLimit(t *testing.T) {
 		{"tool_calling_default_max_iterations.yaml", 10},
 		{"tool_calling_custom_max_iterations.yaml", 3},
 	} {
-		toolForms(t, tc.fixture, func(t *testing.T, fixture string) {
-			var requestCount atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				// Other conformance processes can reach a reused loopback
-				// port, so only this run's chat requests count.
-				var req toolChatRequest
-				if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" ||
-					json.NewDecoder(r.Body).Decode(&req) != nil ||
-					len(req.Messages) == 0 || req.Messages[0].Content != loopPrompt {
-					http.Error(w, "unexpected request", http.StatusNotFound)
-					return
-				}
-				requestCount.Add(1)
-				w.Header().Set("Content-Type", "application/json")
-				// Unknown calls keep the request loop active without spawning tool DAGs.
-				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"still working",
-					"tool_calls":[{"id":"call_X","type":"function","function":{"name":"unknown-tool","arguments":"{}"}}]},
-					"finish_reason":"tool_calls"}]}`))
-			}))
-			t.Cleanup(srv.Close)
+		t.Run(tc.fixture, func(t *testing.T) {
+			t.Parallel()
 
-			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv([]string{"LLM_BASE_URL=" + srv.URL}, "start", fixture)
-			srv.Close()
-			result.ExpectExitCode(0)
+			toolForms(t, tc.fixture, func(t *testing.T, fixture string) {
+				var requestCount atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					// Other conformance processes can reach a reused loopback
+					// port, so only this run's chat requests count.
+					var req toolChatRequest
+					if r.Method != http.MethodPost || r.URL.Path != "/chat/completions" ||
+						json.NewDecoder(r.Body).Decode(&req) != nil ||
+						len(req.Messages) == 0 || req.Messages[0].Content != loopPrompt {
+						http.Error(w, "unexpected request", http.StatusNotFound)
+						return
+					}
+					requestCount.Add(1)
+					w.Header().Set("Content-Type", "application/json")
+					// Unknown calls keep the request loop active without spawning tool DAGs.
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"still working",
+						"tool_calls":[{"id":"call_X","type":"function","function":{"name":"unknown-tool","arguments":"{}"}}]},
+						"finish_reason":"tool_calls"}]}`))
+				}))
+				t.Cleanup(srv.Close)
 
-			require.EqualValues(t, tc.maxIterations, requestCount.Load())
+				dagu := harness.NewRunner(t)
+				result := dagu.RunWithEnv([]string{"LLM_BASE_URL=" + srv.URL}, "start", fixture)
+				srv.Close()
+				result.ExpectExitCode(0)
 
-			data, err := os.ReadFile(dagu.ProjectPath("result.out"))
-			require.NoError(t, err)
-			require.Equal(t, "still working\n", string(data))
+				require.EqualValues(t, tc.maxIterations, requestCount.Load())
+
+				data, err := os.ReadFile(dagu.ProjectPath("result.out"))
+				require.NoError(t, err)
+				require.Equal(t, "still working\n", string(data))
+			})
 		})
 	}
 }
