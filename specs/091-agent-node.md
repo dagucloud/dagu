@@ -731,10 +731,9 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 `claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
-bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A local
-OpenAI-compatible model API serves the test of `chat.completion`. Each project has a model
-connection that the fixtures name. Its model API is a stub that the fake `claude` never calls. No
-test needs an external service or the user ID 0.
+bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. Each
+project has a model connection that the fixtures name. Its model API is a stub that the fake
+`claude` never calls. No test needs an external service or the user ID 0.
 
 ## Not covered by this spec
 
