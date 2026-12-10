@@ -457,12 +457,19 @@ func axWindowOf(app uintptr, w WindowID, d display) uintptr {
 	refs := cfArray(windows)
 	candidates := make([]axCandidate, len(refs))
 	for i, window := range refs {
-		frame, ok := axFrame(window)
-		candidates[i] = axCandidate{
-			number: axWindowNumber(window),
-			framed: ok && nearRect(d.pixelRect(frame), w.Bounds, int(math.Ceil(frameTolerance*d.scale))),
-			titled: w.Title != "" && axString(window, "AXTitle") == w.Title,
+		// A number settles a candidate by itself, so its frame and title
+		// are read only for a window that gives none.
+		number := axWindowNumber(window)
+		candidates[i].number = number
+		if number != 0 && uint64(number) == w.Handle {
+			break
 		}
+		if number != 0 {
+			continue
+		}
+		frame, ok := axFrame(window)
+		candidates[i].framed = ok && nearRect(d.pixelRect(frame), w.Bounds, int(math.Ceil(frameTolerance*d.scale)))
+		candidates[i].titled = w.Title != "" && axString(window, "AXTitle") == w.Title
 	}
 	i := sameWindow(candidates, w)
 	if i < 0 {

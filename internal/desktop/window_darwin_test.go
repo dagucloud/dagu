@@ -45,9 +45,9 @@ func TestSameWindow(t *testing.T) {
 	}
 }
 
-// On a real desktop, every window the system gives a number for is found
-// by that number. The test only reads: it moves no window and sends no
-// input.
+// On a real desktop, every window on the screen whose application lists an
+// Accessibility window with its number is found, and by that number. The
+// test only reads: it moves no window and sends no input.
 func TestAXWindowIsFoundByItsNumber(t *testing.T) {
 	if os.Getenv("DAGU_DESKTOP_E2E") != "1" {
 		t.Skip("set DAGU_DESKTOP_E2E=1 to run on an interactive desktop")
@@ -58,6 +58,22 @@ func TestAXWindowIsFoundByItsNumber(t *testing.T) {
 	t.Cleanup(func() { _ = backend.Close() })
 	require.NotNil(t, axUIElementGetWindow, "this macOS gives no window numbers")
 
+	// numbered lists the numbers an application's Accessibility windows
+	// give, read apart from the lookup under test.
+	numbered := func(app uintptr) map[uint64]bool {
+		windows := axCopy(app, "AXWindows")
+		if windows == 0 {
+			return nil
+		}
+		defer cfRelease(windows)
+		numbers := map[uint64]bool{}
+		for _, window := range cfArray(windows) {
+			if number := axWindowNumber(window); number != 0 {
+				numbers[uint64(number)] = true
+			}
+		}
+		return numbers
+	}
 	checked := 0
 	for _, info := range backend.listWindows() {
 		if info.layer != 0 {
@@ -67,13 +83,13 @@ func TestAXWindowIsFoundByItsNumber(t *testing.T) {
 		if app == 0 {
 			continue
 		}
-		window := backend.axWindow(app, info.id)
-		if window != 0 {
-			if number := axWindowNumber(window); number != 0 {
-				assert.Equal(t, info.id.Handle, uint64(number), "window %q of %s", info.id.Title, info.id.App)
-				checked++
+		if numbered(app)[info.id.Handle] {
+			window := backend.axWindow(app, info.id)
+			if assert.NotZero(t, window, "window %q of %s is not found", info.id.Title, info.id.App) {
+				assert.Equal(t, info.id.Handle, uint64(axWindowNumber(window)), "window %q of %s", info.id.Title, info.id.App)
+				cfRelease(window)
 			}
-			cfRelease(window)
+			checked++
 		}
 		cfRelease(app)
 	}
