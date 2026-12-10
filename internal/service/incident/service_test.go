@@ -141,6 +141,14 @@ func TestServiceSuppressesFailureIncidentUntilAutoRetriesAreExhausted(t *testing
 
 	assert.Empty(t, svc.NotificationDestinationsForEvent(event))
 
+	unsettled := failedEvent("daily", "run-2")
+	unsettled.Status.AutoRetryCount = 1
+	unsettled.Status.AutoRetryLimit = 3
+	unsettled.Status.Nodes = []*ir.Node{
+		{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true},
+	}
+	assert.NotEmpty(t, svc.NotificationDestinationsForEvent(unsettled))
+
 	event.Status.AutoRetryCount = 3
 	assert.NotEmpty(t, svc.NotificationDestinationsForEvent(event))
 }

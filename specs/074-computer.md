@@ -155,8 +155,9 @@ step that fails while an operation is unsettled says which element it was,
 and neither its `retry_policy` nor its `repeat_policy` runs it again, since
 a second attempt could do the action twice. A pattern the element refused,
 one that only opens a control, and one the operation ended before sending
-leave nothing unsettled. A DAG-level `retry_policy` and a manual retry
-still run the step again.
+leave nothing unsettled. A DAG-level `retry_policy` skips the run too; a
+manual retry still runs the step again once a person has checked the
+application.
 
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation

@@ -194,6 +194,14 @@ func (s *RetryScanner) processFailedRunFromSummary(
 			)
 			return nil
 		}
+		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
+			logger.Debug(ctx, "Retry scanner skipped DAG run",
+				tag.DAG(listed.Name),
+				tag.RunID(listed.DAGRunID),
+				slog.String("skip_reason", "unsettled_failure"),
+			)
+			return nil
+		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
 				tag.DAG(listed.Name),
@@ -291,6 +299,14 @@ func (s *RetryScanner) processFailedRunLegacy(
 			)
 			return nil
 		}
+		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
+			logger.Debug(ctx, "Retry scanner skipped DAG run",
+				tag.DAG(latestStatus.Name),
+				tag.RunID(latestStatus.DAGRunID),
+				slog.String("skip_reason", "unsettled_failure"),
+			)
+			return nil
+		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
 				tag.DAG(latestStatus.Name),
@@ -322,6 +338,9 @@ func (s *RetryScanner) evaluateRetryDecision(
 ) retryDecision {
 	if metadata.limit <= 0 {
 		return retryDecision{reason: "retry_policy_missing"}
+	}
+	if status.HasUnsettledFailure() {
+		return retryDecision{reason: "unsettled_failure"}
 	}
 	if status.AutoRetryCount >= metadata.limit {
 		return retryDecision{reason: "retry_exhausted"}
