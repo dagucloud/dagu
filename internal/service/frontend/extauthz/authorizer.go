@@ -107,22 +107,6 @@ func (a *Authorizer) Check(ctx context.Context, subject Subject, action Action, 
 	return nil
 }
 
-// Allowed returns one decision per resource. Any PDP error denies all.
-func (a *Authorizer) Allowed(ctx context.Context, subject Subject, action Action, resources []Resource) ([]bool, error) {
-	if len(resources) == 0 {
-		return nil, nil
-	}
-	decisions, err := a.pdp.EvaluateBatch(ctx, subject, action, resources)
-	if err != nil {
-		logger.Warn(ctx, "External batch authorization failed; denying the request",
-			slog.String("subject", subject.ID),
-			slog.String("action", string(action)),
-			tag.Error(err))
-		return nil, err
-	}
-	return decisions, nil
-}
-
 type subjectKey struct{}
 
 // WithSubject stores the verified subject in the context.

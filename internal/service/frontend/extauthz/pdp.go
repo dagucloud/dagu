@@ -18,9 +18,7 @@ import (
 
 const (
 	evaluationPath    = "/access/v1/evaluation"
-	evaluationsPath   = "/access/v1/evaluations"
 	maxPDPAnswerBytes = 1 << 20
-	maxBatchSize      = 100
 	maxCacheEntries   = 10000
 )
 
@@ -49,20 +47,6 @@ type evaluationRequest struct {
 
 type evaluationResponse struct {
 	Decision *bool `json:"decision"`
-}
-
-type batchItem struct {
-	Resource Resource `json:"resource"`
-}
-
-type batchRequest struct {
-	Subject     Subject     `json:"subject"`
-	Action      actionBody  `json:"action"`
-	Evaluations []batchItem `json:"evaluations"`
-}
-
-type batchResponse struct {
-	Evaluations []evaluationResponse `json:"evaluations"`
 }
 
 // PDPConfig configures the AuthZEN client.
@@ -104,14 +88,19 @@ func NewPDPClient(cfg PDPConfig) *PDPClient {
 
 // Evaluate asks the PDP for one decision.
 func (c *PDPClient) Evaluate(ctx context.Context, subject Subject, action Action, resource Resource) (bool, error) {
-	key := cacheKey(subject, action, resource)
+	payload, err := json.Marshal(evaluationRequest{Subject: subject, Action: actionBody{Name: string(action)}, Resource: resource})
+	if err != nil {
+		return false, err
+	}
+	// The request body is the cache key, so two questions share a decision
+	// only when the PDP would receive the same request.
+	key := string(payload)
 	if decision, ok := c.cache.get(key); ok {
 		return decision, nil
 	}
 
 	var answer evaluationResponse
-	req := evaluationRequest{Subject: subject, Action: actionBody{Name: string(action)}, Resource: resource}
-	if err := c.post(ctx, evaluationPath, req, &answer); err != nil {
+	if err := c.post(ctx, payload, &answer); err != nil {
 		return false, err
 	}
 	if answer.Decision == nil {
@@ -121,52 +110,11 @@ func (c *PDPClient) Evaluate(ctx context.Context, subject Subject, action Action
 	return *answer.Decision, nil
 }
 
-// EvaluateBatch asks the PDP for one decision per resource with the
-// evaluations endpoint. The result has the same order as resources.
-func (c *PDPClient) EvaluateBatch(ctx context.Context, subject Subject, action Action, resources []Resource) ([]bool, error) {
-	decisions := make([]bool, len(resources))
-	var pending []int
-	for i, r := range resources {
-		if decision, ok := c.cache.get(cacheKey(subject, action, r)); ok {
-			decisions[i] = decision
-			continue
-		}
-		pending = append(pending, i)
-	}
-
-	for start := 0; start < len(pending); start += maxBatchSize {
-		chunk := pending[start:min(start+maxBatchSize, len(pending))]
-		req := batchRequest{Subject: subject, Action: actionBody{Name: string(action)}}
-		for _, i := range chunk {
-			req.Evaluations = append(req.Evaluations, batchItem{Resource: resources[i]})
-		}
-		var answer batchResponse
-		if err := c.post(ctx, evaluationsPath, req, &answer); err != nil {
-			return nil, err
-		}
-		if len(answer.Evaluations) != len(chunk) {
-			return nil, fmt.Errorf("PDP answered %d evaluations for %d requests", len(answer.Evaluations), len(chunk))
-		}
-		for j, i := range chunk {
-			if answer.Evaluations[j].Decision == nil {
-				return nil, fmt.Errorf("PDP evaluation %d has no boolean decision", j)
-			}
-			decisions[i] = *answer.Evaluations[j].Decision
-			c.cache.put(cacheKey(subject, action, resources[i]), decisions[i])
-		}
-	}
-	return decisions, nil
-}
-
-func (c *PDPClient) post(ctx context.Context, path string, body, answer any) error {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
+func (c *PDPClient) post(ctx context.Context, payload []byte, answer *evaluationResponse) error {
 	ctx, cancel := context.WithTimeout(ctx, c.cfg.Timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.cfg.BaseURL+evaluationPath, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
@@ -197,11 +145,6 @@ func (c *PDPClient) post(ctx context.Context, path string, body, answer any) err
 		return fmt.Errorf("decode PDP answer: %w", err)
 	}
 	return nil
-}
-
-func cacheKey(subject Subject, action Action, resource Resource) string {
-	runID, _ := resource.Properties["run_id"].(string)
-	return strings.Join([]string{subject.Type, subject.ID, string(action), resource.Type, resource.ID, runID}, "\x00")
 }
 
 type cacheEntry struct {

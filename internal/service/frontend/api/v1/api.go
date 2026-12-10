@@ -821,13 +821,14 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
-		// The last middleware runs first, so the external authorization
-		// check happens before any handler or name validation.
+		// The last middleware runs first, so the external check runs before
+		// name validation and the handler, and after the project scope that
+		// dispatchProjects adds, so it sees the request's project.
 		middlewares := []api.StrictMiddlewareFunc{
 			validateDAGFileNameMiddleware,
 			resetSyncWriteDeadline(writeTimeout),
 			localhostOrigin(a.evaluateBasePath(ctx)),
-			a.externalAuthorizationMiddleware(),
+			a.externalAuthorizationMiddleware(newProjectOperations(swagger).takes),
 		}
 		options := api.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, _ error) {

@@ -6,6 +6,7 @@ package extauthz
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -16,8 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakePDP is an AuthZEN PDP for tests. It allows the (subject, action,
-// resource id) triples in allow and records the requests it receives.
+// fakePDP is an AuthZEN PDP for tests. It allows the questions in allow,
+// built by decisionKey, and records the requests it receives.
 type fakePDP struct {
 	t     *testing.T
 	mu    sync.Mutex
@@ -41,8 +42,8 @@ func newFakePDP(t *testing.T, allowed ...string) (*fakePDP, *httptest.Server) {
 	return pdp, srv
 }
 
-func decisionKey(subject, action, resourceID string) string {
-	return subject + "|" + action + "|" + resourceID
+func decisionKey(subject string, action Action, resource Resource) string {
+	return subject + "|" + string(action) + "|" + resource.Type + ":" + resource.ID
 }
 
 func (p *fakePDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -69,24 +70,15 @@ func (p *fakePDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	switch r.URL.Path {
-	case evaluationPath:
-		var req evaluationRequest
-		assert.NoError(p.t, json.NewDecoder(r.Body).Decode(&req))
-		assert.Equal(p.t, SubjectTypeUser, req.Subject.Type)
-		decision := p.allow[decisionKey(req.Subject.ID, req.Action.Name, req.Resource.ID)]
-		_ = json.NewEncoder(w).Encode(map[string]any{"decision": decision})
-	case evaluationsPath:
-		var req batchRequest
-		assert.NoError(p.t, json.NewDecoder(r.Body).Decode(&req))
-		var out []map[string]any
-		for _, e := range req.Evaluations {
-			out = append(out, map[string]any{"decision": p.allow[decisionKey(req.Subject.ID, req.Action.Name, e.Resource.ID)]})
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"evaluations": out})
-	default:
+	if r.URL.Path != evaluationPath {
 		w.WriteHeader(http.StatusNotFound)
+		return
 	}
+	var req evaluationRequest
+	assert.NoError(p.t, json.NewDecoder(r.Body).Decode(&req))
+	assert.Equal(p.t, SubjectTypeUser, req.Subject.Type)
+	decision := p.allow[decisionKey(req.Subject.ID, Action(req.Action.Name), req.Resource)]
+	_ = json.NewEncoder(w).Encode(map[string]any{"decision": decision})
 }
 
 func (p *fakePDP) set(answer string, status int, delay time.Duration) {
@@ -101,18 +93,25 @@ func (p *fakePDP) callCount() int {
 	return len(p.calls)
 }
 
-var alice = Subject{Type: SubjectTypeUser, ID: "alice"}
+var (
+	alice       = Subject{Type: SubjectTypeUser, ID: "alice"}
+	dailyReport = WorkflowResource(Workflow{Project: "default", Name: "daily-report"})
+)
+
+func workflow(name string) Resource {
+	return WorkflowResource(Workflow{Project: "default", Name: name})
+}
 
 func TestEvaluateAllowAndDeny(t *testing.T) {
 	t.Parallel()
-	pdp, srv := newFakePDP(t, decisionKey("alice", "runs.start", "daily-report"))
+	pdp, srv := newFakePDP(t, decisionKey("alice", ActionRunsStart, dailyReport))
 	client := NewPDPClient(PDPConfig{BaseURL: srv.URL + "/", Token: "pdp-token", Timeout: time.Second})
 
-	allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, WorkflowResource("daily-report", ""))
+	allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 	require.NoError(t, err)
 	require.True(t, allowed)
 
-	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource("daily-report", "r1"))
+	allowed, err = client.Evaluate(context.Background(), alice, ActionRunsStop, WorkflowResource(Workflow{Project: "default", Name: "daily-report", RunID: "r1"}))
 	require.NoError(t, err)
 	require.False(t, allowed)
 
@@ -120,6 +119,32 @@ func TestEvaluateAllowAndDeny(t *testing.T) {
 	defer pdp.mu.Unlock()
 	require.Equal(t, []string{evaluationPath, evaluationPath}, pdp.calls)
 	require.Equal(t, []string{"Bearer pdp-token", "Bearer pdp-token"}, pdp.auth)
+}
+
+// Policies match on the request the PDP receives, so its shape is part of
+// the contract.
+func TestEvaluateRequestBody(t *testing.T) {
+	t.Parallel()
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"decision":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
+
+	run := WorkflowResource(Workflow{Project: "analytics", Name: "etl", Library: true, RunID: "r1"})
+	_, err := client.Evaluate(context.Background(), alice, ActionRunsStop, run)
+	require.NoError(t, err)
+	require.JSONEq(t, `{
+		"subject": {"type": "user", "id": "alice"},
+		"action": {"name": "runs.stop"},
+		"resource": {
+			"type": "workflow",
+			"id": "analytics/etl",
+			"properties": {"project": "analytics", "name": "etl", "library": true, "run_id": "r1"}
+		}
+	}`, string(body))
 }
 
 func TestEvaluateFailsOnBadAnswers(t *testing.T) {
@@ -140,11 +165,11 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			pdp, srv := newFakePDP(t, decisionKey("alice", "runs.start", "daily-report"))
+			pdp, srv := newFakePDP(t, decisionKey("alice", ActionRunsStart, dailyReport))
 			pdp.set(tt.answer, tt.status, tt.delay)
 			client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: 50 * time.Millisecond})
 
-			allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, WorkflowResource("daily-report", ""))
+			allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 			require.Error(t, err)
 			require.False(t, allowed)
 		})
@@ -155,7 +180,7 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 		_, srv := newFakePDP(t)
 		srv.Close()
 		client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
-		_, err := client.Evaluate(context.Background(), alice, ActionRunsStart, WorkflowResource("daily-report", ""))
+		_, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 		require.Error(t, err)
 	})
 }
@@ -164,14 +189,14 @@ func TestEvaluateFailsOnBadAnswers(t *testing.T) {
 // treats it as a failure instead of following it.
 func TestEvaluateRefusesRedirect(t *testing.T) {
 	t.Parallel()
-	target, targetSrv := newFakePDP(t, decisionKey("alice", "runs.start", "daily-report"))
+	target, targetSrv := newFakePDP(t, decisionKey("alice", ActionRunsStart, dailyReport))
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, targetSrv.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(redirect.Close)
 	client := NewPDPClient(PDPConfig{BaseURL: redirect.URL, Token: "pdp-token", Timeout: time.Second})
 
-	allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, WorkflowResource("daily-report", ""))
+	allowed, err := client.Evaluate(context.Background(), alice, ActionRunsStart, dailyReport)
 	require.ErrorContains(t, err, "HTTP 307")
 	require.False(t, allowed)
 	require.Zero(t, target.callCount(), "the redirect target never receives the PDP token")
@@ -179,7 +204,7 @@ func TestEvaluateRefusesRedirect(t *testing.T) {
 
 func TestEvaluateCache(t *testing.T) {
 	t.Parallel()
-	pdp, srv := newFakePDP(t, decisionKey("alice", "workflows.read", "a"))
+	pdp, srv := newFakePDP(t, decisionKey("alice", ActionWorkflowsRead, workflow("a")))
 	now := testNow
 	var mu sync.Mutex
 	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
@@ -187,10 +212,10 @@ func TestEvaluateCache(t *testing.T) {
 	ctx := context.Background()
 
 	for range 3 {
-		allowed, err := client.Evaluate(ctx, alice, ActionWorkflowsRead, WorkflowResource("a", ""))
+		allowed, err := client.Evaluate(ctx, alice, ActionWorkflowsRead, workflow("a"))
 		require.NoError(t, err)
 		require.True(t, allowed)
-		allowed, err = client.Evaluate(ctx, alice, ActionWorkflowsRead, WorkflowResource("b", ""))
+		allowed, err = client.Evaluate(ctx, alice, ActionWorkflowsRead, workflow("b"))
 		require.NoError(t, err)
 		require.False(t, allowed)
 	}
@@ -199,69 +224,22 @@ func TestEvaluateCache(t *testing.T) {
 	mu.Lock()
 	now = now.Add(5 * time.Second)
 	mu.Unlock()
-	_, err := client.Evaluate(ctx, alice, ActionWorkflowsRead, WorkflowResource("a", ""))
+	_, err := client.Evaluate(ctx, alice, ActionWorkflowsRead, workflow("a"))
 	require.NoError(t, err)
 	require.Equal(t, 3, pdp.callCount(), "an expired decision is asked again")
 }
 
 func TestEvaluateErrorsAreNotCached(t *testing.T) {
 	t.Parallel()
-	pdp, srv := newFakePDP(t, decisionKey("alice", "workflows.read", "a"))
+	pdp, srv := newFakePDP(t, decisionKey("alice", ActionWorkflowsRead, workflow("a")))
 	pdp.set("", http.StatusBadGateway, 0)
 	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second, CacheTTL: time.Minute})
 
-	_, err := client.Evaluate(context.Background(), alice, ActionWorkflowsRead, WorkflowResource("a", ""))
+	_, err := client.Evaluate(context.Background(), alice, ActionWorkflowsRead, workflow("a"))
 	require.Error(t, err)
 
 	pdp.set("", 0, 0)
-	allowed, err := client.Evaluate(context.Background(), alice, ActionWorkflowsRead, WorkflowResource("a", ""))
+	allowed, err := client.Evaluate(context.Background(), alice, ActionWorkflowsRead, workflow("a"))
 	require.NoError(t, err)
 	require.True(t, allowed)
-}
-
-func TestEvaluateBatch(t *testing.T) {
-	t.Parallel()
-	pdp, srv := newFakePDP(t,
-		decisionKey("alice", "workflows.read", "a"),
-		decisionKey("alice", "workflows.read", "c"),
-	)
-	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second, CacheTTL: time.Minute})
-	resources := []Resource{WorkflowResource("a", ""), WorkflowResource("b", ""), WorkflowResource("c", "")}
-
-	decisions, err := client.EvaluateBatch(context.Background(), alice, ActionWorkflowsRead, resources)
-	require.NoError(t, err)
-	require.Equal(t, []bool{true, false, true}, decisions)
-	require.Equal(t, 1, pdp.callCount())
-
-	// Cached decisions are not asked again.
-	decisions, err = client.EvaluateBatch(context.Background(), alice, ActionWorkflowsRead, resources)
-	require.NoError(t, err)
-	require.Equal(t, []bool{true, false, true}, decisions)
-	require.Equal(t, 1, pdp.callCount())
-}
-
-func TestEvaluateBatchChunks(t *testing.T) {
-	t.Parallel()
-	pdp, srv := newFakePDP(t)
-	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
-	resources := make([]Resource, maxBatchSize+1)
-	for i := range resources {
-		resources[i] = WorkflowResource(string(rune('a'+i%26))+time.Duration(i).String(), "")
-	}
-
-	decisions, err := client.EvaluateBatch(context.Background(), alice, ActionWorkflowsRead, resources)
-	require.NoError(t, err)
-	require.Len(t, decisions, len(resources))
-	require.Equal(t, 2, pdp.callCount())
-}
-
-func TestEvaluateBatchRejectsWrongLength(t *testing.T) {
-	t.Parallel()
-	pdp, srv := newFakePDP(t)
-	pdp.set(`{"evaluations":[{"decision":true}]}`, 0, 0)
-	client := NewPDPClient(PDPConfig{BaseURL: srv.URL, Timeout: time.Second})
-
-	_, err := client.EvaluateBatch(context.Background(), alice, ActionWorkflowsRead,
-		[]Resource{WorkflowResource("a", ""), WorkflowResource("b", "")})
-	require.Error(t, err)
 }

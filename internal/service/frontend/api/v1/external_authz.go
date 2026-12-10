@@ -8,10 +8,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/go-chi/chi/v5"
 )
@@ -46,132 +49,40 @@ func externalCheckError(err error) *Error {
 	return errExternalUnavailable
 }
 
-// externalScope tells how the PDP resource is built from the request.
+// externalScope tells which resource an external check is asked on.
 type externalScope int
 
 const (
-	// scopeServer sends the server resource.
+	// scopeServer is the server.
 	scopeServer externalScope = iota
-	// scopeDAGFile sends the workflow named by the fileName path parameter.
-	scopeDAGFile
-	// scopeDAGRun sends the workflow named by the name path parameter and
-	// the dagRunId path parameter as the run_id property.
-	scopeDAGRun
+	// scopeProject is the project the request addresses, or the server for
+	// an operation that takes no project or a search of every project.
+	scopeProject
+	// scopeWorkflow is the workflow of the fileName path parameter, with the
+	// run of the dagRunId path parameter when the path has one.
+	scopeWorkflow
+	// scopeRun is the workflow of the name path parameter, which names the
+	// workflow its runs are recorded under, with the run of the dagRunId
+	// path parameter.
+	scopeRun
+	// scopeNewWorkflow is the workflow a create names in its body.
+	scopeNewWorkflow
+	// scopeRenamedWorkflow is the workflow a rename gives the file in its
+	// body.
+	scopeRenamedWorkflow
+	// scopeRunAs is the workflow whose name a start or retry gives the run
+	// in its body. The check applies only when that name differs from the
+	// workflow of the path, since the run is then recorded under it.
+	scopeRunAs
+	// scopeValidatedWorkflow is the workflow a validation names in its body,
+	// or the project when it names none.
+	scopeValidatedWorkflow
 )
 
-type externalOperation struct {
+// externalCheck is one action the PDP must allow on the resource of scope.
+type externalCheck struct {
 	action extauthz.Action
 	scope  externalScope
-}
-
-func externalOps(action extauthz.Action, scope externalScope, operationIDs ...string) map[string]externalOperation {
-	ops := make(map[string]externalOperation, len(operationIDs))
-	for _, id := range operationIDs {
-		ops[id] = externalOperation{action: action, scope: scope}
-	}
-	return ops
-}
-
-// externalOperations maps REST operations to PDP actions. An operation that
-// is not listed here is sent as settings.read (GET) or settings.write (other
-// methods) on the server resource.
-var externalOperations = mergeExternalOps(
-	externalOps(extauthz.ActionWorkflowsRead, scopeServer,
-		"ListDAGs", "SearchDAGs", "SearchDAGFeed", "GetAllDAGLabels", "GetAllDAGTags",
-		"ValidateDAGSpec", "ListWebhooks"),
-	externalOps(extauthz.ActionWorkflowsRead, scopeDAGFile,
-		"GetDAGDetails", "GetDAGSpec", "SearchDagMatches", "GetDAGWebhook", "GetDAGWebhookPublic",
-		"GetDAGSettings", "GetDAGNotifications", "GetDAGIncidents"),
-	externalOps(extauthz.ActionWorkflowsWrite, scopeServer,
-		"CreateNewDAG", "ExecuteDAGRunFromSpec", "EnqueueDAGRunFromSpec"),
-	externalOps(extauthz.ActionWorkflowsWrite, scopeDAGFile,
-		"DeleteDAG", "UpdateDAGSpec", "RenameDAG", "UpdateDAGSuspensionState", "ClearDAGBrowserCache",
-		"CreateDAGWebhook", "DeleteDAGWebhook", "RegenerateDAGWebhookToken",
-		"ConfigureDAGWebhookProfileSelection", "CreateDAGWebhookProfileToken", "RevokeDAGWebhookProfileToken",
-		"ToggleDAGWebhook", "EnableDAGWebhookHMAC", "ConfigureDAGWebhookHMAC",
-		"RegenerateDAGWebhookHMACSecret", "DisableDAGWebhookHMAC", "EnableDAGWebhookPublic",
-		"DisableDAGWebhookPublic", "RegenerateDAGWebhookPublicURL", "ConfigureDAGWebhookPublicSender",
-		"DismissDAGWebhookPublicMissed", "UpdateDAGSettings", "DeleteDAGSettings", "PinDAG", "UnpinDAG",
-		"UpdateDAGNotifications", "DeleteDAGNotifications", "TestDAGNotifications",
-		"UpdateDAGIncidents", "DeleteDAGIncidents"),
-	externalOps(extauthz.ActionRunsStart, scopeDAGFile,
-		"ExecuteDAG", "ExecuteDAGSync", "EnqueueDAGDAGRun"),
-	externalOps(extauthz.ActionRunsRead, scopeServer,
-		"ListDAGRuns", "GetDAGRunActivity", "ListArtifacts"),
-	externalOps(extauthz.ActionRunsRead, scopeDAGFile,
-		"GetDAGDAGRunHistory", "GetDAGDAGRunDetails"),
-	externalOps(extauthz.ActionRunsRead, scopeDAGRun,
-		"ListDAGRunsByName", "GetDAGRunDetails", "GetDAGRunSpec", "GetSubDAGRuns",
-		"GetDAGRunArtifacts", "GetDAGRunArtifactPreview", "DownloadDAGRunArtifact", "GetDAGRunOutputs",
-		"GetDAGRunForeachItems", "GetDAGRunForeachItem", "GetDAGRunStepMessages",
-		"GetSubDAGRunDetails", "GetSubDAGRunSpec", "GetSubDAGRunArtifacts", "GetSubDAGRunArtifactPreview",
-		"DownloadSubDAGRunArtifact", "GetSubDAGRunForeachItems", "GetSubDAGRunForeachItem",
-		"GetSubDAGRunStepMessages"),
-	externalOps(extauthz.ActionLogsRead, scopeDAGRun,
-		"GetDAGRunLog", "DownloadDAGRunLog", "GetDAGRunStepLog", "DownloadDAGRunStepLog",
-		"GetDAGRunForeachStepLog", "DownloadDAGRunForeachStepLog", "DownloadDAGRunStepLogs",
-		"DownloadDAGRunStepLogsForm", "GetSubDAGRunLog", "DownloadSubDAGRunLog", "GetSubDAGRunStepLog",
-		"DownloadSubDAGRunStepLog", "GetSubDAGRunForeachStepLog", "DownloadSubDAGRunForeachStepLog",
-		"DownloadSubDAGRunStepLogs", "DownloadSubDAGRunStepLogsForm"),
-	externalOps(extauthz.ActionRunsStop, scopeDAGFile, "StopAllDAGRuns"),
-	externalOps(extauthz.ActionRunsStop, scopeDAGRun, "TerminateDAGRun", "DequeueDAGRun"),
-	externalOps(extauthz.ActionRunsRetry, scopeDAGRun,
-		"RetryDAGRun", "RescheduleDAGRun", "PreviewEditRetryDAGRun", "EditRetryDAGRun",
-		"ResumeDAGRun", "ResumeHumanTaskDAGRun"),
-	externalOps(extauthz.ActionRunsUpdate, scopeDAGRun,
-		"CompleteHumanTask", "PushBackHumanTask", "UpdateDAGRunStepStatus", "ApproveDAGRunStep",
-		"RejectDAGRunStep", "PushBackDAGRunStep", "RespondDAGRunStepAgentInteraction",
-		"RestartDAGRunStepAgentSession", "UpdateSubDAGRunStepStatus", "ApproveSubDAGRunStep",
-		"RejectSubDAGRunStep", "PushBackSubDAGRunStep", "RespondSubDAGRunStepAgentInteraction",
-		"RestartSubDAGRunStepAgentSession"),
-	externalOps(extauthz.ActionRunsDelete, scopeDAGRun, "DeleteDAGRun"),
-	externalOps(extauthz.ActionQueuesRead, scopeServer, "ListQueues", "GetQueue", "ListQueueItems"),
-	externalOps(extauthz.ActionMetricsRead, scopeServer,
-		"GetMetrics", "GetResourceHistory", "GetWorkers", "GetSchedulerStatus",
-		"GetSchedulerPauseState", "GetCoordinatorStatus", "GetTunnelStatus"),
-)
-
-func mergeExternalOps(sets ...map[string]externalOperation) map[string]externalOperation {
-	merged := map[string]externalOperation{}
-	for _, set := range sets {
-		for id, op := range set {
-			if _, dup := merged[id]; dup {
-				panic("duplicate external authorization mapping for " + id)
-			}
-			merged[id] = op
-		}
-	}
-	return merged
-}
-
-func externalOperationFor(operationID, method string) externalOperation {
-	if op, ok := externalOperations[operationID]; ok {
-		return op
-	}
-	if method == http.MethodGet || method == http.MethodHead {
-		return externalOperation{action: extauthz.ActionSettingsRead, scope: scopeServer}
-	}
-	return externalOperation{action: extauthz.ActionSettingsWrite, scope: scopeServer}
-}
-
-func (op externalOperation) resource(r *http.Request) extauthz.Resource {
-	switch op.scope {
-	case scopeServer:
-		return extauthz.ServerResource()
-	case scopeDAGFile:
-		return extauthz.WorkflowResource(pathParam(r, "fileName"), pathParam(r, "dagRunId"))
-	case scopeDAGRun:
-		return extauthz.WorkflowResource(pathParam(r, "name"), pathParam(r, "dagRunId"))
-	}
-	return extauthz.ServerResource()
-}
-
-func pathParam(r *http.Request, name string) string {
-	raw := chi.URLParam(r, name)
-	if value, err := url.PathUnescape(raw); err == nil {
-		return value
-	}
-	return raw
 }
 
 // externalPublicKey marks the context of a request that needs no credential,
@@ -185,13 +96,17 @@ func isExternalPublic(ctx context.Context) bool {
 	return public
 }
 
-// externalAuthorizationMiddleware asks the PDP before each REST operation.
-// The subject comes from externalIdentityMiddleware.
-func (a *API) externalAuthorizationMiddleware() api.StrictMiddlewareFunc {
+// externalAuthorizationMiddleware asks the PDP the checks of each REST
+// operation before it runs. The subject comes from
+// externalIdentityMiddleware. takesProject holds the IDs of the operations
+// that take the project parameter.
+func (a *API) externalAuthorizationMiddleware(takesProject map[string]bool) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
 		if a.externalAuthz == nil {
 			return next
 		}
+		checks, mapped := externalOperations[operationID]
+		takes := takesProject[operationID]
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			if isExternalPublic(ctx) {
 				return next(ctx, w, r, request)
@@ -200,41 +115,132 @@ func (a *API) externalAuthorizationMiddleware() api.StrictMiddlewareFunc {
 			if !ok {
 				return nil, errAuthRequired
 			}
-			op := externalOperationFor(operationID, r.Method)
-			if err := a.externalAuthz.Check(ctx, subject, op.action, op.resource(r)); err != nil {
-				return nil, externalCheckError(err)
+			if !mapped {
+				logger.Error(ctx, "External authorization has no action for the operation; denying it",
+					tag.Operation(operationID))
+				return nil, errExternalDenied
 			}
-			response, err := next(ctx, w, r, request)
-			if err != nil {
-				return response, err
+			for _, check := range checks {
+				resource, applies := a.externalResource(ctx, r, request, check.scope, takes)
+				if !applies {
+					continue
+				}
+				if err := a.externalAuthz.Check(ctx, subject, check.action, resource); err != nil {
+					return nil, externalCheckError(err)
+				}
 			}
-			if list, ok := response.(api.ListDAGs200JSONResponse); ok {
-				return a.filterExternalDAGList(ctx, subject, list)
-			}
-			return response, nil
+			return next(ctx, w, r, request)
 		}
 	}
 }
 
-// filterExternalDAGList keeps the workflows that the subject may read. The
-// pagination counters still describe the unfiltered page.
-func (a *API) filterExternalDAGList(ctx context.Context, subject extauthz.Subject, list api.ListDAGs200JSONResponse) (any, error) {
-	resources := make([]extauthz.Resource, len(list.Dags))
-	for i, dag := range list.Dags {
-		resources[i] = extauthz.WorkflowResource(dag.FileName, "")
+// externalResource returns the resource a check of scope is asked on for a
+// request, and false when the check does not apply to it. takesProject
+// tells whether the request's operation takes the project parameter.
+func (a *API) externalResource(ctx context.Context, r *http.Request, request any, scope externalScope, takesProject bool) (extauthz.Resource, bool) {
+	projectResource := func() extauthz.Resource {
+		if !takesProject || a.searchesAllProjects(ctx) {
+			return extauthz.ServerResource()
+		}
+		return extauthz.ProjectResource(externalProjectName(ctx))
 	}
-	decisions, err := a.externalAuthz.Allowed(ctx, subject, extauthz.ActionWorkflowsRead, resources)
-	if err != nil {
-		return nil, externalCheckError(err)
-	}
-	kept := list.Dags[:0:0]
-	for i, dag := range list.Dags {
-		if decisions[i] {
-			kept = append(kept, dag)
+	switch scope {
+	case scopeServer:
+		return extauthz.ServerResource(), true
+	case scopeProject:
+		return projectResource(), true
+	case scopeWorkflow:
+		return externalWorkflow(ctx, pathParam(r, "fileName"), pathParam(r, "dagRunId")), true
+	case scopeRun:
+		return externalWorkflow(ctx, pathParam(r, "name"), pathParam(r, "dagRunId")), true
+	case scopeNewWorkflow:
+		if req, ok := request.(api.CreateNewDAGRequestObject); ok && req.Body != nil {
+			return externalWorkflow(ctx, string(req.Body.Name), ""), true
+		}
+	case scopeRenamedWorkflow:
+		if req, ok := request.(api.RenameDAGRequestObject); ok && req.Body != nil {
+			return externalWorkflow(ctx, req.Body.NewFileName, ""), true
+		}
+	case scopeRunAs:
+		name := runAsName(request)
+		source := pathParam(r, "fileName")
+		if source == "" {
+			source = pathParam(r, "name")
+		}
+		if name == "" || fileutil.TrimYAMLFileExtension(name) == fileutil.TrimYAMLFileExtension(source) {
+			return extauthz.Resource{}, false
+		}
+		return externalWorkflow(ctx, name, ""), true
+	case scopeValidatedWorkflow:
+		if req, ok := request.(api.ValidateDAGSpecRequestObject); ok && req.Body != nil && valueOf(req.Body.Name) != "" {
+			return externalWorkflow(ctx, *req.Body.Name, ""), true
 		}
 	}
-	list.Dags = kept
-	return list, nil
+	// A body that names no workflow is asked on its project, which only a
+	// grant on every workflow of the project allows.
+	return projectResource(), true
+}
+
+// externalWorkflow returns the resource of the workflow called name in the
+// project the request of ctx addresses. A YAML extension is trimmed, since
+// "report" and "report.yaml" address the same workflow.
+func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource {
+	return extauthz.WorkflowResource(extauthz.Workflow{
+		Project: externalProjectName(ctx),
+		Name:    fileutil.TrimYAMLFileExtension(name),
+		Library: inLibraryScope(ctx),
+		RunID:   runID,
+	})
+}
+
+// externalProjectName returns the name of the project a request addresses:
+// the default project when it names none or projects are off.
+func externalProjectName(ctx context.Context) string {
+	if scope, ok := projectScopeFrom(ctx); ok {
+		return scope.Project.Name
+	}
+	return project.DefaultName
+}
+
+// runAsName returns the name a start or retry request gives its run in its
+// body, or "" when it gives none.
+func runAsName(request any) string {
+	var name *string
+	switch req := request.(type) {
+	case api.ExecuteDAGRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	case api.ExecuteDAGSyncRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	case api.EnqueueDAGDAGRunRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	case api.RescheduleDAGRunRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	case api.EditRetryDAGRunRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	case api.PreviewEditRetryDAGRunRequestObject:
+		if req.Body != nil {
+			name = req.Body.DagName
+		}
+	}
+	return strings.TrimSpace(valueOf(name))
+}
+
+func pathParam(r *http.Request, name string) string {
+	raw := chi.URLParam(r, name)
+	if value, err := url.PathUnescape(raw); err == nil {
+		return value
+	}
+	return raw
 }
 
 // externalIdentityMiddleware verifies the identity token of each request
@@ -261,7 +267,8 @@ func (a *API) externalIdentityMiddleware(isPublic func(path string) bool) func(h
 			}
 			ctx := extauthz.WithSubject(r.Context(), subject)
 
-			if node := r.URL.Query().Get("remoteNode"); node != "" && node != "local" {
+			if isRemoteNodeRequest(r) {
+				node := r.URL.Query().Get("remoteNode")
 				if err := a.externalAuthz.Check(ctx, subject, extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(node)); err != nil {
 					WriteErrorResponse(w, externalCheckError(err))
 					return

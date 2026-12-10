@@ -63,7 +63,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	keysFile := filepath.Join(t.TempDir(), "keys.pem")
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
-	allowed := map[string]bool{"alice settings.read server": true}
+	allowed := map[string]bool{"alice server.read server": true}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Subject  struct{ ID string }

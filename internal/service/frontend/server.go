@@ -1929,7 +1929,7 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 		auth.QueryTokenMiddleware(),
 		auth.ClientIPMiddleware(),
 		auth.Middleware(authOpts),
-		srv.externalAuthzMiddleware(extauthz.ActionEventsRead),
+		srv.externalAuthzMiddleware(extauthz.ActionStreamRead),
 		srv.injectDefaultStreamUserMiddleware(),
 		srv.apiV1.RemoteNodeStreamAuthorization,
 	}

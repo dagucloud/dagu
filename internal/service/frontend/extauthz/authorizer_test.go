@@ -18,7 +18,7 @@ import (
 func TestNewReadsFiles(t *testing.T) {
 	t.Parallel()
 	keys := newTestKeys(t)
-	pdp, srv := newFakePDP(t, decisionKey("alice", "events.read", ServerResourceID))
+	pdp, srv := newFakePDP(t, decisionKey("alice", ActionStreamRead, ServerResource()))
 
 	cfg := config.AuthExternal{
 		Enabled: true,
@@ -104,14 +104,14 @@ func TestAuthenticateHeader(t *testing.T) {
 func TestCheckDecisions(t *testing.T) {
 	t.Parallel()
 	keys := newTestKeys(t)
-	authz, pdp := newTestAuthorizer(t, keys, decisionKey("alice", "runs.read", "a"))
+	authz, pdp := newTestAuthorizer(t, keys, decisionKey("alice", ActionRunsRead, workflow("a")))
 	ctx := context.Background()
 
-	require.NoError(t, authz.Check(ctx, alice, ActionRunsRead, WorkflowResource("a", "")))
-	require.ErrorIs(t, authz.Check(ctx, alice, ActionRunsRead, WorkflowResource("b", "")), ErrDenied)
+	require.NoError(t, authz.Check(ctx, alice, ActionRunsRead, workflow("a")))
+	require.ErrorIs(t, authz.Check(ctx, alice, ActionRunsRead, workflow("b")), ErrDenied)
 
 	pdp.set("", http.StatusServiceUnavailable, 0)
-	err := authz.Check(ctx, alice, ActionRunsRead, WorkflowResource("a", ""))
+	err := authz.Check(ctx, alice, ActionRunsRead, workflow("a"))
 	require.Error(t, err)
 	require.False(t, errors.Is(err, ErrDenied))
 }
@@ -119,9 +119,9 @@ func TestCheckDecisions(t *testing.T) {
 func TestMiddleware(t *testing.T) {
 	t.Parallel()
 	keys := newTestKeys(t)
-	authz, pdp := newTestAuthorizer(t, keys, decisionKey("alice", "events.read", ServerResourceID))
+	authz, pdp := newTestAuthorizer(t, keys, decisionKey("alice", ActionStreamRead, ServerResource()))
 	var seen Subject
-	handler := authz.Middleware(ActionEventsRead)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := authz.Middleware(ActionStreamRead)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen, _ = SubjectFromContext(r.Context())
 		w.WriteHeader(http.StatusNoContent)
 	}))

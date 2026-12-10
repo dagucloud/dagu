@@ -15,22 +15,27 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/dagucloud/dagu/v2/internal/service/projectaccess"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// externalTestPDP allows the "subject action resource-id" triples in allow
-// and records every question it receives.
+// externalTestPDP allows the questions in allow, written as
+// "subject action type:id", with "#<run_id>" appended for a run and
+// "+library" for a library workflow, and records every question it
+// receives.
 type externalTestPDP struct {
 	t     *testing.T
 	mu    sync.Mutex
@@ -48,40 +53,34 @@ func (p *externalTestPDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	type res struct {
-		Type       string         `json:"type"`
-		ID         string         `json:"id"`
-		Properties map[string]any `json:"properties"`
-	}
 	var req struct {
-		Subject     struct{ ID string }      `json:"subject"`
-		Action      struct{ Name string }    `json:"action"`
-		Resource    res                      `json:"resource"`
-		Evaluations []struct{ Resource res } `json:"evaluations"`
+		Subject struct {
+			ID string `json:"id"`
+		} `json:"subject"`
+		Action struct {
+			Name string `json:"name"`
+		} `json:"action"`
+		Resource struct {
+			Type       string         `json:"type"`
+			ID         string         `json:"id"`
+			Properties map[string]any `json:"properties"`
+		} `json:"resource"`
 	}
 	assert.NoError(p.t, json.NewDecoder(r.Body).Decode(&req))
 
+	question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
+	if runID, _ := req.Resource.Properties["run_id"].(string); runID != "" {
+		question += "#" + runID
+	}
+	if library, _ := req.Resource.Properties["library"].(bool); library {
+		question += "+library"
+	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	decide := func(rs res) bool {
-		runID, _ := rs.Properties["run_id"].(string)
-		key := req.Subject.ID + " " + req.Action.Name + " " + rs.Type + ":" + rs.ID
-		if runID != "" {
-			key += "#" + runID
-		}
-		p.asked = append(p.asked, key)
-		return p.allow[key]
-	}
+	p.asked = append(p.asked, question)
+	decision := p.allow[question]
+	p.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	if r.URL.Path == "/access/v1/evaluations" {
-		out := make([]map[string]bool, 0, len(req.Evaluations))
-		for _, e := range req.Evaluations {
-			out = append(out, map[string]bool{"decision": decide(e.Resource)})
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"evaluations": out})
-		return
-	}
-	_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decide(req.Resource)})
+	_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
 }
 
 func (p *externalTestPDP) questions() []string {
@@ -102,8 +101,7 @@ func newExternalTestEnv(t *testing.T, allowed ...string) externalTestEnv {
 	require.NoError(t, err)
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	require.NoError(t, err)
-	dir := t.TempDir()
-	keysFile := filepath.Join(dir, "keys.pem")
+	keysFile := filepath.Join(t.TempDir(), "keys.pem")
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
 	pdp := &externalTestPDP{t: t, allow: map[string]bool{}}
@@ -139,65 +137,88 @@ func (e externalTestEnv) token(t *testing.T, sub string) string {
 	return signed
 }
 
-// router mounts the identity middleware and one strict operation, as
-// ConfigureRoutes does for the generated handlers.
-func (e externalTestEnv) router(pattern, method, operationID string, handler generatedapi.StrictHandlerFunc) http.Handler {
+// externalRoute is one strict operation mounted for a test.
+type externalRoute struct {
+	method, pattern, operationID string
+	// takesProject tells that the operation takes the project parameter.
+	takesProject bool
+	// scope, when set, decorates the request context as the project
+	// dispatch does before the operation runs.
+	scope func(context.Context) context.Context
+	// request is the decoded request object the operation receives.
+	request any
+}
+
+// serve sends one request for target to route as sub, or without a token
+// when sub is empty, through the identity middleware and the operation's
+// checks as ConfigureRoutes mounts them. It returns the status and whether
+// the operation's handler ran.
+func (e externalTestEnv) serve(t *testing.T, route externalRoute, target, sub string) (int, bool) {
+	t.Helper()
+	var called bool
+	handler := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+		called = true
+		return nil, nil
+	}
+	takes := map[string]bool{route.operationID: route.takesProject}
+	wrapped := e.api.externalAuthorizationMiddleware(takes)(handler, route.operationID)
+
 	r := chi.NewRouter()
 	r.Use(e.api.externalIdentityMiddleware(frontendauth.PublicPathMatcher(frontendauth.Options{
 		PublicPaths:        []string{"/api/v1/health"},
 		PublicPathPrefixes: []string{"/api/v1/webhooks/"},
 	})))
-	wrapped := e.api.externalAuthorizationMiddleware()(handler, operationID)
-	r.Method(method, pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp, err := wrapped(r.Context(), w, r, nil)
-		if err != nil {
+	r.Method(route.method, route.pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if route.scope != nil {
+			ctx = route.scope(ctx)
+		}
+		if _, err := wrapped(ctx, w, r, route.request); err != nil {
 			WriteErrorResponse(w, err)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(resp)
 	}))
-	return r
-}
 
-func serveExternal(h http.Handler, method, target, token string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, target, nil)
-	if token != "" {
-		req.Header.Set("X-Identity-Token", token)
+	req := httptest.NewRequest(route.method, target, nil)
+	if sub != "" {
+		req.Header.Set("X-Identity-Token", e.token(t, sub))
 	}
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec
+	r.ServeHTTP(rec, req)
+	return rec.Code, called
 }
 
-func okHandler(called *bool) generatedapi.StrictHandlerFunc {
-	return func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
-		*called = true
-		return map[string]string{"ok": "yes"}, nil
+func inProject(name string) func(context.Context) context.Context {
+	return func(ctx context.Context) context.Context {
+		return withProjectScope(ctx, projectaccess.Access{Project: project.Project{Name: name}})
 	}
+}
+
+var startRoute = externalRoute{
+	method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/start", operationID: "ExecuteDAG", takesProject: true,
+	request: generatedapi.ExecuteDAGRequestObject{Body: &generatedapi.ExecuteDAGJSONRequestBody{}},
 }
 
 func TestExternalAuthzStartWorkflow(t *testing.T) {
 	t.Parallel()
-	env := newExternalTestEnv(t, "alice runs.start workflow:daily-report")
-	var called bool
-	h := env.router("/api/v1/dags/{fileName}/start", http.MethodPost, "ExecuteDAG", okHandler(&called))
+	env := newExternalTestEnv(t, "alice runs.start workflow:default/daily-report")
 
-	rec := serveExternal(h, http.MethodPost, "/api/v1/dags/daily-report/start", "")
-	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	code, called := env.serve(t, startRoute, "/api/v1/dags/daily-report/start", "")
+	require.Equal(t, http.StatusUnauthorized, code)
 	require.False(t, called)
 	require.Empty(t, env.pdp.questions(), "the PDP is not asked without a valid token")
 
-	rec = serveExternal(h, http.MethodPost, "/api/v1/dags/daily-report/start", env.token(t, "bob"))
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	code, called = env.serve(t, startRoute, "/api/v1/dags/daily-report/start", "bob")
+	require.Equal(t, http.StatusForbidden, code)
 	require.False(t, called)
 
-	rec = serveExternal(h, http.MethodPost, "/api/v1/dags/daily-report/start", env.token(t, "alice"))
-	require.Equal(t, http.StatusOK, rec.Code)
+	code, called = env.serve(t, startRoute, "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusOK, code)
 	require.True(t, called)
 	require.Equal(t, []string{
-		"bob runs.start workflow:daily-report",
-		"alice runs.start workflow:daily-report",
+		"bob runs.start workflow:default/daily-report",
+		"alice runs.start workflow:default/daily-report",
 	}, env.pdp.questions())
 }
 
@@ -205,124 +226,291 @@ func TestExternalAuthzStartWorkflow(t *testing.T) {
 // outage is not mistaken for a policy denial.
 func TestExternalAuthzPDPDown(t *testing.T) {
 	t.Parallel()
-	env := newExternalTestEnv(t, "alice runs.start workflow:daily-report")
+	env := newExternalTestEnv(t, "alice runs.start workflow:default/daily-report")
 	env.pdp.mu.Lock()
 	env.pdp.down = true
 	env.pdp.mu.Unlock()
-	var called bool
-	h := env.router("/api/v1/dags/{fileName}/start", http.MethodPost, "ExecuteDAG", okHandler(&called))
 
-	rec := serveExternal(h, http.MethodPost, "/api/v1/dags/daily-report/start", env.token(t, "alice"))
-	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	code, called := env.serve(t, startRoute, "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusServiceUnavailable, code)
 	require.False(t, called)
+}
+
+// A file name with a YAML extension addresses the same workflow, so a rule
+// on the name holds for every spelling.
+func TestExternalAuthzTrimsYAMLExtension(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice runs.start workflow:default/daily-report")
+
+	for _, target := range []string{"/api/v1/dags/daily-report.yaml/start", "/api/v1/dags/daily-report.yml/start"} {
+		code, called := env.serve(t, startRoute, target, "alice")
+		require.Equal(t, http.StatusOK, code, target)
+		require.True(t, called, target)
+	}
+}
+
+// The project and library scope of a request are part of the workflow
+// resource, so a grant in one project does not reach a workflow of the
+// same name in another project or in the library.
+func TestExternalAuthzWorkflowProject(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t, "alice runs.start workflow:analytics/daily-report")
+
+	inAnalytics := startRoute
+	inAnalytics.scope = inProject("analytics")
+	code, _ := env.serve(t, inAnalytics, "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusOK, code)
+
+	inBilling := startRoute
+	inBilling.scope = inProject("billing")
+	code, _ = env.serve(t, inBilling, "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
+	library := startRoute
+	library.scope = func(ctx context.Context) context.Context {
+		return context.WithValue(inProject("analytics")(ctx), libraryScopeKey{}, true)
+	}
+	code, _ = env.serve(t, library, "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
+	require.Equal(t, []string{
+		"alice runs.start workflow:analytics/daily-report",
+		"alice runs.start workflow:billing/daily-report",
+		"alice runs.start workflow:analytics/daily-report+library",
+	}, env.pdp.questions())
 }
 
 func TestExternalAuthzRunResource(t *testing.T) {
 	t.Parallel()
-	env := newExternalTestEnv(t, "alice runs.stop workflow:etl#r-42")
-	var called bool
-	h := env.router("/api/v1/dag-runs/{name}/{dagRunId}/stop", http.MethodPost, "TerminateDAGRun", okHandler(&called))
+	env := newExternalTestEnv(t, "alice runs.stop workflow:default/etl#r-42")
+	route := externalRoute{
+		method: http.MethodPost, pattern: "/api/v1/dag-runs/{name}/{dagRunId}/stop", operationID: "TerminateDAGRun", takesProject: true,
+	}
 
-	rec := serveExternal(h, http.MethodPost, "/api/v1/dag-runs/etl/r-42/stop", env.token(t, "alice"))
-	require.Equal(t, http.StatusOK, rec.Code)
+	code, called := env.serve(t, route, "/api/v1/dag-runs/etl/r-42/stop", "alice")
+	require.Equal(t, http.StatusOK, code)
 	require.True(t, called)
 
-	rec = serveExternal(h, http.MethodPost, "/api/v1/dag-runs/etl/r-43/stop", env.token(t, "alice"))
-	require.Equal(t, http.StatusForbidden, rec.Code)
+	code, _ = env.serve(t, route, "/api/v1/dag-runs/etl/r-43/stop", "alice")
+	require.Equal(t, http.StatusForbidden, code)
 }
 
-func TestExternalAuthzFallbackActions(t *testing.T) {
+// A start that records its run under another name puts the run in that
+// workflow's history, so it needs the start on both workflows.
+func TestExternalAuthzRunAsName(t *testing.T) {
 	t.Parallel()
-	env := newExternalTestEnv(t, "alice settings.read server:dagu")
-	var called bool
-	get := env.router("/api/v1/wiki", http.MethodGet, "ListWikiPages", okHandler(&called))
-	post := env.router("/api/v1/wiki", http.MethodPost, "CreateWikiPage", okHandler(&called))
+	env := newExternalTestEnv(t, "alice runs.start workflow:default/daily-report")
+	startAs := func(name string) externalRoute {
+		route := startRoute
+		route.request = generatedapi.ExecuteDAGRequestObject{Body: &generatedapi.ExecuteDAGJSONRequestBody{DagName: &name}}
+		return route
+	}
 
-	require.Equal(t, http.StatusOK, serveExternal(get, http.MethodGet, "/api/v1/wiki", env.token(t, "alice")).Code)
-	require.Equal(t, http.StatusForbidden, serveExternal(post, http.MethodPost, "/api/v1/wiki", env.token(t, "alice")).Code)
+	code, called := env.serve(t, startAs("other"), "/api/v1/dags/daily-report/start", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+	require.False(t, called)
+
+	code, called = env.serve(t, startAs("daily-report"), "/api/v1/dags/daily-report.yaml/start", "alice")
+	require.Equal(t, http.StatusOK, code)
+	require.True(t, called)
+
 	require.Equal(t, []string{
-		"alice settings.read server:dagu",
-		"alice settings.write server:dagu",
+		"alice runs.start workflow:default/daily-report",
+		"alice runs.start workflow:default/other",
+		"alice runs.start workflow:default/daily-report",
 	}, env.pdp.questions())
+}
+
+// Creating or renaming a workflow writes the workflow its body names.
+func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice workflows.write workflow:default/draft",
+		"alice workflows.write workflow:default/report",
+	)
+
+	create := externalRoute{
+		method: http.MethodPost, pattern: "/api/v1/dags", operationID: "CreateNewDAG", takesProject: true,
+		request: generatedapi.CreateNewDAGRequestObject{Body: &generatedapi.CreateNewDAGJSONRequestBody{Name: "draft"}},
+	}
+	code, _ := env.serve(t, create, "/api/v1/dags", "alice")
+	require.Equal(t, http.StatusOK, code)
+
+	rename := externalRoute{
+		method: http.MethodPost, pattern: "/api/v1/dags/{fileName}/rename", operationID: "RenameDAG", takesProject: true,
+		request: generatedapi.RenameDAGRequestObject{Body: &generatedapi.RenameDAGJSONRequestBody{NewFileName: "deploy"}},
+	}
+	code, _ = env.serve(t, rename, "/api/v1/dags/report/rename", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
+	require.Equal(t, []string{
+		"alice workflows.write workflow:default/draft",
+		"alice workflows.write workflow:default/report",
+		"alice workflows.write workflow:default/deploy",
+	}, env.pdp.questions())
+}
+
+// An operation of a project is asked on the project the request addresses;
+// one that takes no project, or searches every project, is asked on the
+// server.
+func TestExternalAuthzProjectResource(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t,
+		"alice secrets.read project:analytics",
+		"alice users.read server:dagu",
+	)
+
+	secrets := externalRoute{
+		method: http.MethodGet, pattern: "/api/v1/secrets", operationID: "ListSecrets", takesProject: true,
+		scope: inProject("analytics"),
+	}
+	code, _ := env.serve(t, secrets, "/api/v1/secrets", "alice")
+	require.Equal(t, http.StatusOK, code)
+
+	secrets.scope = nil
+	code, _ = env.serve(t, secrets, "/api/v1/secrets", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
+	users := externalRoute{method: http.MethodGet, pattern: "/api/v1/users", operationID: "ListUsers"}
+	code, _ = env.serve(t, users, "/api/v1/users", "alice")
+	require.Equal(t, http.StatusOK, code)
+
+	env.api.projectRequests = &projectaccess.Checker{}
+	feed := externalRoute{
+		method: http.MethodGet, pattern: "/api/v1/dags/search/feed", operationID: "SearchDAGFeed", takesProject: true,
+		scope: func(ctx context.Context) context.Context {
+			return context.WithValue(ctx, allProjectsSearchKey{}, true)
+		},
+	}
+	code, _ = env.serve(t, feed, "/api/v1/dags/search/feed", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
+	require.Equal(t, []string{
+		"alice secrets.read project:analytics",
+		"alice secrets.read project:default",
+		"alice users.read server:dagu",
+		"alice workflows.search server:dagu",
+	}, env.pdp.questions())
+}
+
+// An operation absent from externalOperations is denied without asking the
+// PDP.
+func TestExternalAuthzUnmappedOperation(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t)
+	route := externalRoute{method: http.MethodGet, pattern: "/api/v1/new", operationID: "NoSuchOperation"}
+
+	code, called := env.serve(t, route, "/api/v1/new", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+	require.False(t, called)
+	require.Empty(t, env.pdp.questions())
 }
 
 func TestExternalAuthzPublicPaths(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t)
-	var called bool
-	health := env.router("/api/v1/health", http.MethodGet, "GetHealthStatus", okHandler(&called))
-	require.Equal(t, http.StatusOK, serveExternal(health, http.MethodGet, "/api/v1/health", "").Code)
-	require.True(t, called)
 
-	called = false
-	hook := env.router("/api/v1/webhooks/{fileName}", http.MethodPost, "TriggerWebhook", okHandler(&called))
-	require.Equal(t, http.StatusOK, serveExternal(hook, http.MethodPost, "/api/v1/webhooks/daily-report", "").Code)
-	require.True(t, called)
-
-	called = false
-	projectHook := env.router("/api/v1/webhooks/{project}/{fileName}", http.MethodPost, "TriggerProjectWebhook", okHandler(&called))
-	require.Equal(t, http.StatusOK, serveExternal(projectHook, http.MethodPost, "/api/v1/webhooks/analytics/daily-report", "").Code)
-	require.True(t, called)
+	for _, tc := range []struct {
+		route  externalRoute
+		target string
+	}{
+		{externalRoute{method: http.MethodGet, pattern: "/api/v1/health", operationID: "GetHealthStatus"}, "/api/v1/health"},
+		{externalRoute{method: http.MethodPost, pattern: "/api/v1/webhooks/{fileName}", operationID: "TriggerWebhook"}, "/api/v1/webhooks/daily-report"},
+		{externalRoute{method: http.MethodPost, pattern: "/api/v1/webhooks/{project}/{fileName}", operationID: "TriggerProjectWebhook"}, "/api/v1/webhooks/analytics/daily-report"},
+	} {
+		code, called := env.serve(t, tc.route, tc.target, "")
+		require.Equal(t, http.StatusOK, code, tc.target)
+		require.True(t, called, tc.target)
+	}
 	require.Empty(t, env.pdp.questions())
 }
 
 func TestExternalAuthzRemoteNode(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t,
-		"alice workflows.read server:dagu",
+		"alice workflows.list project:default",
 		"alice remote_nodes.use remote_node:edge",
 	)
-	var called bool
-	h := env.router("/api/v1/dags", http.MethodGet, "ListDAGs", okHandler(&called))
+	route := externalRoute{method: http.MethodGet, pattern: "/api/v1/dags", operationID: "ListDAGs", takesProject: true}
 
-	require.Equal(t, http.StatusOK, serveExternal(h, http.MethodGet, "/api/v1/dags?remoteNode=local", env.token(t, "alice")).Code)
-	require.Equal(t, http.StatusOK, serveExternal(h, http.MethodGet, "/api/v1/dags?remoteNode=edge", env.token(t, "alice")).Code)
-	require.Equal(t, http.StatusForbidden, serveExternal(h, http.MethodGet, "/api/v1/dags?remoteNode=core", env.token(t, "alice")).Code)
-}
-
-func TestExternalAuthzFiltersDAGList(t *testing.T) {
-	t.Parallel()
-	env := newExternalTestEnv(t,
-		"alice workflows.read server:dagu",
-		"alice workflows.read workflow:a",
-		"alice workflows.read workflow:c",
-	)
-	list := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
-		return generatedapi.ListDAGs200JSONResponse{Dags: []generatedapi.DAGFile{
-			{FileName: "a"}, {FileName: "b"}, {FileName: "c"},
-		}}, nil
-	}
-	h := env.router("/api/v1/dags", http.MethodGet, "ListDAGs", list)
-
-	rec := serveExternal(h, http.MethodGet, "/api/v1/dags", env.token(t, "alice"))
-	require.Equal(t, http.StatusOK, rec.Code)
-	var body generatedapi.ListDAGs200JSONResponse
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	var names []string
-	for _, d := range body.Dags {
-		names = append(names, d.FileName)
-	}
-	require.Equal(t, []string{"a", "c"}, names)
+	code, _ := env.serve(t, route, "/api/v1/dags?remoteNode=local", "alice")
+	require.Equal(t, http.StatusOK, code)
+	code, _ = env.serve(t, route, "/api/v1/dags?remoteNode=edge", "alice")
+	require.Equal(t, http.StatusOK, code)
+	code, _ = env.serve(t, route, "/api/v1/dags?remoteNode=core", "alice")
+	require.Equal(t, http.StatusForbidden, code)
 }
 
 func TestExternalAuthzDisabled(t *testing.T) {
 	t.Parallel()
 	a := &API{config: &config.Config{}}
 	var called bool
-	next := okHandler(&called)
-	wrapped := a.externalAuthorizationMiddleware()(next, "ExecuteDAG")
+	next := func(context.Context, http.ResponseWriter, *http.Request, any) (any, error) {
+		called = true
+		return nil, nil
+	}
+	wrapped := a.externalAuthorizationMiddleware(nil)(next, "ExecuteDAG")
 	_, err := wrapped(context.Background(), nil, httptest.NewRequest(http.MethodPost, "/", nil), nil)
 	require.NoError(t, err)
 	require.True(t, called)
 }
 
-// The mapping refers only to operations of the generated server interface,
-// so that a renamed operation cannot silently fall back to settings.*.
-func TestExternalOperationsExist(t *testing.T) {
+// Every operation of the API either needs no credential, by the rule
+// authentication applies, or has checks in externalOperations, so that a
+// new operation cannot ship without an action. Each check's scope must fit
+// the operation's path and parameters.
+func TestExternalOperationsCoverAPI(t *testing.T) {
 	t.Parallel()
-	iface := reflect.TypeFor[generatedapi.StrictServerInterface]()
-	for id := range externalOperations {
-		_, ok := iface.MethodByName(id)
-		require.Truef(t, ok, "external authorization maps unknown operation %q", id)
+	swagger, err := loadBaseOpenAPISpec()
+	require.NoError(t, err)
+	cfg := &config.Config{}
+	cfg.Server.Auth.Mode = config.AuthModeNone
+	opts, err := (&API{config: cfg}).buildAuthOptions("/api/v1")
+	require.NoError(t, err)
+	isPublic := frontendauth.PublicPathMatcher(opts)
+	takes := newProjectOperations(swagger).takes
+	pathParam := regexp.MustCompile(`\{[^}]+\}`)
+
+	seen := map[string]bool{}
+	for path, item := range swagger.Paths.Map() {
+		for _, op := range item.Operations() {
+			id := op.OperationID
+			seen[id] = true
+			checks, mapped := externalOperations[id]
+			if isPublic("/api/v1" + pathParam.ReplaceAllString(path, "x")) {
+				require.Falsef(t, mapped, "%s needs no credential but has external checks", id)
+				continue
+			}
+			require.Truef(t, mapped, "%s (%s) has no external checks: add it to externalOperations", id, path)
+			for _, check := range checks {
+				switch check.scope {
+				case scopeServer:
+					require.Falsef(t, takes[id], "%s takes project but is checked on the server", id)
+				case scopeWorkflow:
+					require.Containsf(t, path, "{fileName}", "%s is checked on the workflow of a fileName it lacks", id)
+				case scopeRun:
+					require.Containsf(t, path, "{name}", "%s is checked on the runs of a name it lacks", id)
+				case scopeRunAs:
+					requireRunAsName(t, id)
+				}
+			}
+		}
 	}
+	for id := range externalOperations {
+		require.Truef(t, seen[id], "externalOperations names unknown operation %s", id)
+	}
+}
+
+// requireRunAsName fails unless runAsName reads the run name from the body
+// of the request of operation id, since a check it misses is skipped.
+func requireRunAsName(t *testing.T, id string) {
+	t.Helper()
+	method, ok := reflect.TypeFor[generatedapi.StrictServerInterface]().MethodByName(id)
+	require.True(t, ok, id)
+	request := reflect.New(method.Type.In(1)).Elem()
+	body := reflect.New(request.FieldByName("Body").Type().Elem())
+	name := "other"
+	body.Elem().FieldByName("DagName").Set(reflect.ValueOf(&name))
+	request.FieldByName("Body").Set(body)
+	require.Equalf(t, "other", runAsName(request.Interface()), "runAsName misses the run name of %s", id)
 }

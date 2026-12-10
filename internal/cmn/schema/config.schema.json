@@ -838,7 +838,7 @@
           "properties": {
             "base_url": {
               "type": "string",
-              "description": "PDP base URL. Dagu calls <base_url>/access/v1/evaluation and <base_url>/access/v1/evaluations."
+              "description": "PDP base URL. Dagu calls <base_url>/access/v1/evaluation."
             },
             "timeout": {
               "type": "string",
