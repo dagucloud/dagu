@@ -22,7 +22,7 @@ const mutateMock = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
-  useCanWriteForWorkspace: () => false,
+  useCanWriteWorkspaceSettings: () => false,
   useIsAdmin: () => false,
 }));
 
