@@ -7,6 +7,7 @@ package untrusted
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -35,17 +36,29 @@ func init() {
 // runProbeHelper switches to the user and the group of its arguments, which
 // checks its IDs, and exits with 0 when the switch succeeded.
 func runProbeHelper(uidArg, gidArg string) int {
-	uid, uidErr := strconv.Atoi(uidArg)
-	gid, gidErr := strconv.Atoi(gidArg)
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid <= 0 {
-		_, _ = fmt.Fprintln(os.Stderr, "invalid user or group ID")
+	uid, gid, err := parseProbeIDs(uidArg, gidArg)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if err := changeToUser(uid, gid); err != nil {
+	// The conversion keeps the 32 bits of an ID, also where int has 32: the
+	// kernel and os.Getuid read them back as the same ID.
+	if err := changeToUser(int(uid), int(gid)); err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, err)
 		return 3
 	}
 	return 0
+}
+
+// parseProbeIDs reads the user ID and the group ID of the probe: each from
+// 1 to 4294967295.
+func parseProbeIDs(uidArg, gidArg string) (uint32, uint32, error) {
+	uid, uidErr := strconv.ParseUint(uidArg, 10, 32)
+	gid, gidErr := strconv.ParseUint(gidArg, 10, 32)
+	if uidErr != nil || gidErr != nil || uid == 0 || gid == 0 {
+		return 0, 0, errors.New("invalid user or group ID")
+	}
+	return uint32(uid), uint32(gid), nil
 }
 
 // checkSwitch checks that the process can switch to the user and the group:
