@@ -243,7 +243,6 @@ export const baseFrench = {
   '(more available)': '(autres lignes disponibles)',
   '(optional) can be used as an idempotency key.':
     '(facultatif) peut servir de clé d’idempotence.',
-  '(Parent)': '(Parent)',
   'main': 'DAG principal',
   '(Running)': '(En cours)',
   '(sha256=<hex>)': '(sha256=<hex>)',
@@ -1713,7 +1712,6 @@ export const baseFrench = {
     'L’agent choisit l’étape à exécuter\u00a0: les étapes n’ont donc pas d’ordre.',
   'Hide YAML': 'Masquer le YAML',
   Handlers: 'Gestionnaires',
-  Document: 'Document',
   'Export graph': 'Exporter le graphe',
   'Convert steps': 'Convertir les étapes',
   'Run only the step {name} now? Its command runs for real.':

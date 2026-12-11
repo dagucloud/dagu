@@ -238,7 +238,6 @@ export const baseJapanese = {
   '(more available)': '(さらに表示可能)',
   '(optional) can be used as an idempotency key.':
     '（任意）は、冪等性キーとして使用できます。',
-  '(Parent)': '(親)',
   'main': 'メイン DAG',
   '(Running)': '(実行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
@@ -1687,7 +1686,6 @@ export const baseJapanese = {
     'どのステップを実行するかはエージェントが選ぶため、ステップに順序はありません。',
   'Hide YAML': 'YAML を隠す',
   Handlers: 'ハンドラー',
-  Document: 'ドキュメント',
   'Export graph': 'グラフをエクスポート',
   'Convert steps': 'ステップを変換',
   'Run only the step {name} now? Its command runs for real.':

@@ -233,7 +233,6 @@ export const baseEnglish = {
   '(more available)': '(more available)',
   '(optional) can be used as an idempotency key.':
     '(optional) can be used as an idempotency key.',
-  '(Parent)': '(Parent)',
   'main': 'main',
   '(Running)': '(Running)',
   '(sha256=<hex>)': '(sha256=<hex>)',
@@ -1668,7 +1667,6 @@ export const baseEnglish = {
     'The agent chooses which step to run, so the steps have no order.',
   'Hide YAML': 'Hide YAML',
   Handlers: 'Handlers',
-  Document: 'Document',
   'Export graph': 'Export graph',
   'Convert steps': 'Convert steps',
   'Run only the step {name} now? Its command runs for real.':

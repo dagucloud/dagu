@@ -226,7 +226,6 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
   'main': '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
@@ -1626,7 +1625,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':

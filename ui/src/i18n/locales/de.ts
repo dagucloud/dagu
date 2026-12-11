@@ -243,7 +243,6 @@ export const baseGerman = {
   '(more available)': '(weitere vorhanden)',
   '(optional) can be used as an idempotency key.':
     '(optional) kann als Idempotenzschlüssel dienen.',
-  '(Parent)': '(Übergeordnet)',
   'main': 'Haupt-DAG',
   '(Running)': '(Läuft)',
   '(sha256=<hex>)': '(sha256=<hex>)',
@@ -1691,7 +1690,6 @@ export const baseGerman = {
     'Der Agent wählt den auszuführenden Schritt, daher haben die Schritte keine Reihenfolge.',
   'Hide YAML': 'YAML ausblenden',
   Handlers: 'Handler',
-  Document: 'Dokument',
   'Export graph': 'Graph exportieren',
   'Convert steps': 'Schritte umwandeln',
   'Run only the step {name} now? Its command runs for real.':
