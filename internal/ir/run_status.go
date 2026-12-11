@@ -140,8 +140,8 @@ func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 
 // Messages of NoSandboxWorkerConditions.
 const (
-	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker has a sandbox. Set sandbox.mode in the configuration of a worker that runs in a container."
-	NoSandboxWorkerReadyMessage    = "No healthy matching worker has a sandbox. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
 )
 
 // Messages of NoProjectWorkerConditions.

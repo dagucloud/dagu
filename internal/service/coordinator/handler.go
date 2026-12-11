@@ -137,10 +137,18 @@ var (
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
-	errNoSandboxWorkers             = fmt.Errorf("%w: no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", errNoMatchingWorkers)
+	errNoSandboxWorkers             = noMatchError("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
+
+// noMatchError is a refusal for want of a matching worker whose message, as
+// Spec 092 states it, leaves out the text of errNoMatchingWorkers.
+type noMatchError string
+
+func (e noMatchError) Error() string { return string(e) }
+
+func (noMatchError) Unwrap() error { return errNoMatchingWorkers }
 
 type preparedDispatchAttempt struct {
 	attempt      dagrun.Attempt

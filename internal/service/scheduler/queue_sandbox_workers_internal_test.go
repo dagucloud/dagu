@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -41,6 +42,8 @@ func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
 		assert.True(t, available, mode)
 	}
 
-	refusal := errors.New("no workers match the required selector: no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
+	refusal := errors.New("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
 	assert.Equal(t, noSandboxWorkerConditionDefs, queuedDispatchCondition(refusal))
+	// A run bound to a worker node fails rather than waits (Spec 089).
+	assert.True(t, isWorkerNodeUnreachable(fmt.Errorf(`worker node "gpu-1": %w`, refusal)))
 }
