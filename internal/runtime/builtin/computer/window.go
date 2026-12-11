@@ -207,23 +207,28 @@ const (
 // application the launch names, or the one a launch naming none brought
 // forward, is then the one the step works in; another application that
 // took the front first is not. A host that did not say which window was in
-// front before goes on as it is. A launch whose window never comes to the
-// front goes on too, and the application it names is still the one the step
-// works in, so the windows a person had open stay theirs; see confine.go.
+// front before goes on as it is, as does a launch whose window never comes
+// to the front. The application a launch names is the one the step works
+// in whichever way the wait ends, so the windows a person had open stay
+// theirs; see confine.go.
 // A launch naming none that brings forward a window the step
 // never operates, such as another application's a person had open, does
 // not make that application one the step works in.
 func (r *run) awaitLaunched(ctx context.Context, index int, spec launchSpec, before desktop.WindowID, wait time.Duration) error {
+	app := spec.app()
+	if app != "" && !r.runsIn(app) {
+		r.trustWorkApp(app)
+		r.workApp = app
+	}
 	if !before.Known() {
 		return nil
 	}
-	app := spec.app()
 	deadline := time.Now().Add(wait)
 	for {
 		w := r.driver.FocusedWindow()
 		named := app != "" && strings.EqualFold(w.App, app)
 		if w.Known() && (named || w.Handle != before.Handle) {
-			if (named && !r.driver.Owned(w)) || (app == "" && !r.offLimits(w)) {
+			if app == "" && !r.offLimits(w) {
 				r.trustWorkApp(w.App)
 			}
 			if named || app == "" {
@@ -233,9 +238,6 @@ func (r *run) awaitLaunched(ctx context.Context, index int, spec launchSpec, bef
 		}
 		if !time.Now().Before(deadline) {
 			logAction(r.timeline, index, fmt.Sprintf("nothing it opened came to the front within %s", wait))
-			if app != "" && !r.runsIn(app) {
-				r.trustWorkApp(app)
-			}
 			return nil
 		}
 		if err := sleep(ctx, launchFrontPoll); err != nil {

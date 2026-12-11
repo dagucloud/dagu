@@ -43,10 +43,11 @@ func (r *run) worksIn(app string) bool {
 }
 
 // runsIn reports whether app is the application that runs the step, which
-// it never works in.
+// it never works in. An application that only shows one of its pages, such
+// as a browser, is not.
 func (r *run) runsIn(app string) bool {
 	return slices.ContainsFunc(r.driver.Windows(), func(w desktop.WindowID) bool {
-		return strings.EqualFold(w.App, app) && r.driver.Owned(w)
+		return strings.EqualFold(w.App, app) && r.driver.Owned(w) && !r.driver.OwnedPage(w)
 	})
 }
 

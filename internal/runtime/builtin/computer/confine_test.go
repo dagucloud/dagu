@@ -186,3 +186,37 @@ func TestALaunchThatBringsNothingForwardLeavesOtherAppsAlone(t *testing.T) {
 		assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Terminal, which was open before this step and is not an app it works in; work in Ledger")
 	})
 }
+
+// The app a launch names is the one the step works in when another app's
+// window comes forward first, and when the host cannot say which window was
+// in front before the launch.
+func TestANamedLaunchConfinesTheStepHoweverItsWaitEnds(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name string
+		// before is the window in front when the launch runs.
+		before desktop.WindowID
+		// after is the window in front once the launch returns.
+		after desktop.WindowID
+	}{
+		{"another app comes forward", expenseApp, terminal},
+		{"the front window is unknown", desktop.WindowID{}, terminal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				run := confinedRun(t, terminal)
+				run.backend.focus = tc.before
+				run.onLaunch = func() { run.backend.focusOn(tc.after) }
+				session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
+				run.sessions = []*scriptedSession{session}
+				execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"launch": {"command": "open", "args": ["-a", "Ledger"]}}, {"act": "Open the ledger"}]}`, nil)
+				require.NoError(t, execution.err)
+				assert.Empty(t, run.backend.inputs(), "nothing reached the terminal")
+				require.Len(t, session.observations, 2)
+				assert.Contains(t, session.observations[1].Results[0].Error, "is not an app it works in; work in Ledger")
+			})
+		})
+	}
+}
