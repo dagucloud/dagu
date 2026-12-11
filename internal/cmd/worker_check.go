@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -57,7 +59,22 @@ func runWorkerCheck(ctx *Context) error {
 			failed++
 		}
 	}
-	return workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0)
+	sandboxErr := checkWorkerSandbox(out, ctx.Config.Sandbox)
+	return errors.Join(sandboxErr, workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0))
+}
+
+// checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at
+// start (Spec 092) and prints its result. Another mode needs no check.
+func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig) error {
+	if sandbox.Mode != config.SandboxModeUser {
+		return nil
+	}
+	if err := untrusted.CheckSandbox(sandbox); err != nil {
+		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
+		return err
+	}
+	_, _ = fmt.Fprintf(out, "Sandbox: user, can switch to user ID %d and group ID %d\n", sandbox.UID, sandbox.GID)
+	return nil
 }
 
 // workerCheckVerdict returns how the check ends after failed of total
