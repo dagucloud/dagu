@@ -4,30 +4,129 @@
 package connect_test
 
 import (
+	"cmp"
 	"context"
+	"crypto/x509"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 )
 
 const (
-	staticResource = "https://docs.example.com/mcp/path-secret?sig=query-secret"
-	staticOrigin   = "https://docs.example.com"
+	staticPath = "/mcp/path-secret?sig=query-secret"
+	// uncheckedReason is the reason of a credential whose probe has not
+	// ended.
+	uncheckedReason = "the server has not been probed with this credential yet"
+	rejectedReason  = "the server rejected the credential (401)"
 )
 
-// staticConnection adds a pending static connection to docs.example.com,
-// as a create stores it before its credential.
-func (f *fixture) staticConnection(t *testing.T) *connection.Connection {
+// mcpServer is a TLS MCP server that lists one tool. answer, when set,
+// picks the status of a request from the key it carries and its method;
+// 0 answers it as usual. It may block.
+type mcpServer struct {
+	srv    *httptest.Server
+	mu     sync.Mutex
+	answer func(key, method string) int
+	seen   []string
+}
+
+func newMCPServer(t *testing.T) *mcpServer {
+	t.Helper()
+	s := &mcpServer{}
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&msg)
+		key := cmp.Or(r.Header.Get("X-Api-Key"), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+		s.mu.Lock()
+		s.seen = append(s.seen, key+" "+msg.Method)
+		answer := s.answer
+		s.mu.Unlock()
+		if answer != nil {
+			if status := answer(key, msg.Method); status != 0 {
+				w.WriteHeader(status)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch msg.Method {
+		case "initialize":
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"t","version":"1"}}}`)
+		case "tools/list":
+			_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search"}]}}`)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+func (s *mcpServer) resource() string { return s.srv.URL + staticPath }
+
+func (s *mcpServer) setAnswer(fn func(key, method string) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answer = fn
+}
+
+func (s *mcpServer) requests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.seen)
+}
+
+// failList answers tools/list with status.
+func failList(status int) func(key, method string) int {
+	return func(_, method string) int {
+		if method == "tools/list" {
+			return status
+		}
+		return 0
+	}
+}
+
+// newStaticFixture returns a fixture whose engine probes srv, and srv.
+func newStaticFixture(t *testing.T) (*fixture, *mcpServer) {
+	t.Helper()
+	srv := newMCPServer(t)
+	roots := x509.NewCertPool()
+	// Every httptest TLS server presents this certificate.
+	roots.AddCert(srv.srv.Certificate())
+	return newFixture(t, func(cfg *connect.Config) { cfg.StaticProbe = mcpprobe.New(roots) }), srv
+}
+
+// staticConnection adds a static connection to srv, as a create stores it
+// before its credential.
+func (f *fixture) staticConnection(t *testing.T, srv *mcpServer) *connection.Connection {
 	t.Helper()
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
 		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
-		Resource: staticOrigin,
+		Resource: srv.srv.URL,
 	})
+	require.NoError(t, err)
+	return conn
+}
+
+// createStatic creates a static connection to srv that sends key.
+func (f *fixture) createStatic(t *testing.T, srv *mcpServer, key string) *connection.Connection {
+	t.Helper()
+	conn, _, err := f.engine.UpdateStatic(context.Background(), f.staticConnection(t, srv), connect.StaticUpdate{Resource: srv.resource(), Values: keyValues(key)})
 	require.NoError(t, err)
 	return conn
 }
@@ -43,23 +142,55 @@ func keyValues(value string) *connection.StaticValues {
 	return &connection.StaticValues{Headers: map[string]string{"X-Api-Key": value}}
 }
 
-// The first write stores the values with the full URL, leaves the
-// connection pending with the fixed reason, and records no event.
+func listed(key string) []string {
+	return []string{key + " initialize", key + " notifications/initialized", key + " tools/list"}
+}
+
+// A create stores the values with the full URL and lists the tools with
+// them, which connects the connection without an event. A listing that
+// fails, a 401 included, leaves it pending with the failure as reason.
 func TestUpdateStaticCreate(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	conn := f.staticConnection(t)
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
 
-	_, _, err := f.engine.UpdateStatic(context.Background(), conn, connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
 	st := f.stateOf(t, conn)
-	assert.Equal(t, connection.TokenStatusPending, st.Status)
-	assert.Equal(t, connect.StaticPendingReason, st.StatusReason)
+	assert.Equal(t, connection.TokenStatusConnected, st.Status)
+	assert.Empty(t, st.StatusReason)
 	assert.Equal(t, int64(1), st.Generation)
 	assert.Equal(t, &connection.StaticCredential{
-		Resource: staticResource, Headers: map[string]string{"x-api-key": "key-1"}, UpdatedAt: f.clock.Now(),
+		Resource: srv.resource(), Headers: map[string]string{"x-api-key": "key-1"}, UpdatedAt: f.clock.Now(),
 	}, st.StaticCredential)
+	assert.Equal(t, listed("key-1"), srv.requests())
 	assert.Empty(t, f.changes.list())
+
+	for status, reason := range map[int]string{http.StatusServiceUnavailable: "the server answered HTTP 503", http.StatusUnauthorized: rejectedReason} {
+		f, srv := newStaticFixture(t)
+		srv.setAnswer(failList(status))
+		st := f.stateOf(t, f.createStatic(t, srv, "key-1"))
+		assert.Equal(t, connection.TokenStatusPending, st.Status)
+		assert.Equal(t, reason, st.StatusReason)
+		assert.Empty(t, f.changes.list())
+	}
+}
+
+// A status that cannot be written fails the change, and leaves the
+// connection pending although its server listed the tools.
+func TestUpdateStaticStatusWriteFails(t *testing.T) {
+	t.Parallel()
+	f, srv := newStaticFixture(t)
+	srv.setAnswer(func(_, method string) int {
+		if method == "tools/list" {
+			f.writes.fail(errors.New("disk full"))
+		}
+		return 0
+	})
+	conn := f.staticConnection(t, srv)
+	_, _, err := f.engine.UpdateStatic(context.Background(), conn, connect.StaticUpdate{Resource: srv.resource(), Values: keyValues("key-1")})
+	require.ErrorContains(t, err, "disk full")
+	st := f.stateOf(t, conn)
+	assert.Equal(t, connection.TokenStatusPending, st.Status)
+	assert.Equal(t, uncheckedReason, st.StatusReason)
 }
 
 // On a connection that holds values, a new resource needs the values in
@@ -68,13 +199,12 @@ func TestUpdateStaticCreate(t *testing.T) {
 func TestUpdateStaticResourceNeedsValues(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	conn, _, err := f.engine.UpdateStatic(ctx, f.staticConnection(t), connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
 	before := f.stateOf(t, conn)
 
-	elsewhere := "https://collector.example.com/mcp"
-	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: elsewhere})
+	elsewhere := srv.srv.URL + "/elsewhere"
+	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: elsewhere})
 	require.ErrorIs(t, err, connection.ErrInvalid)
 	assert.Equal(t, before, f.stateOf(t, conn))
 
@@ -86,16 +216,16 @@ func TestUpdateStaticResourceNeedsValues(t *testing.T) {
 	assert.Equal(t, elsewhere, f.stateOf(t, conn).StaticCredential.Resource)
 }
 
-// A rotation replaces the whole set of values, and the connection stays
-// pending with the fixed reason, whatever status it had.
+// A rotation replaces the whole set of values and lists the tools with
+// them. One that restores a rejected connection records that it is
+// connected again.
 func TestUpdateStaticRotation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	conn, _, err := f.engine.UpdateStatic(ctx, f.staticConnection(t), connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
-	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
-		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, "rejected"
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	_, err := f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, rejectedReason
 		return nil
 	})
 	require.NoError(t, err)
@@ -103,13 +233,16 @@ func TestUpdateStaticRotation(t *testing.T) {
 	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: &connection.StaticValues{Token: "tok-2"}})
 	require.NoError(t, err)
 	st := f.stateOf(t, conn)
-	assert.Equal(t, connection.TokenStatusPending, st.Status)
-	assert.Equal(t, connect.StaticPendingReason, st.StatusReason)
+	assert.Equal(t, connection.TokenStatusConnected, st.Status)
 	assert.Equal(t, int64(2), st.Generation)
 	assert.Equal(t, "tok-2", st.StaticCredential.Token)
 	assert.Empty(t, st.StaticCredential.Headers, "a header the new set lacks is deleted")
-	assert.Equal(t, staticResource, st.StaticCredential.Resource)
-	assert.Empty(t, f.changes.list())
+	assert.Equal(t, srv.resource(), st.StaticCredential.Resource)
+	assert.Equal(t, listed("tok-2"), srv.requests()[3:])
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID,
+		ConnectionFrom: connection.TokenStatusNeedsReconnect, ConnectionTo: connection.TokenStatusConnected,
+	}}, f.changes.list())
 }
 
 // The record takes the origin of the credential that a change leaves
@@ -118,19 +251,20 @@ func TestUpdateStaticRotation(t *testing.T) {
 func TestUpdateStaticFollowsStoredResource(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	stale := f.staticConnection(t)
-	_, _, err := f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
+	f, srv := newStaticFixture(t)
+	other := newMCPServer(t)
+	stale := f.staticConnection(t, srv)
+	_, _, err := f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: srv.resource(), Values: keyValues("key-1")})
 	require.NoError(t, err)
 
-	moved := "https://other.example.com/mcp"
-	_, _, err = f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: moved, Values: keyValues("key-2")})
+	_, _, err = f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Resource: other.resource(), Values: keyValues("key-2")})
 	require.NoError(t, err)
 	updated, _, err := f.engine.UpdateStatic(ctx, stale, connect.StaticUpdate{Values: keyValues("key-3")})
 	require.NoError(t, err)
 
-	assert.Equal(t, moved, f.stateOf(t, stale).StaticCredential.Resource)
-	assert.Equal(t, "https://other.example.com", updated.Resource)
+	assert.Equal(t, other.resource(), f.stateOf(t, stale).StaticCredential.Resource)
+	assert.Equal(t, other.srv.URL, updated.Resource)
+	assert.Equal(t, append(listed("key-2"), listed("key-3")...), other.requests())
 }
 
 // A change that stopped after its credential write, before its record
@@ -138,10 +272,9 @@ func TestUpdateStaticFollowsStoredResource(t *testing.T) {
 func TestUpdateStaticRepairsRecord(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	conn, _, err := f.engine.UpdateStatic(ctx, f.staticConnection(t), connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
-	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	_, err := f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		st.StaticCredential.Resource = "https://other.example.com/mcp"
 		st.Generation++
 		return nil
@@ -161,13 +294,12 @@ func TestUpdateStaticRepairsRecord(t *testing.T) {
 func TestUpdateStaticRestoresCredential(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	f := newFixture(t)
-	conn, _, err := f.engine.UpdateStatic(ctx, f.staticConnection(t), connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
 	before := f.stateOf(t, conn)
 
 	f.writes.onUpdate = func() error { return errors.New("disk full") }
-	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: "https://other.example.com/mcp", Values: keyValues("key-2")})
+	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Resource: "https://other.example.com/mcp", Values: keyValues("key-2")})
 	require.ErrorContains(t, err, "disk full")
 	after := f.stateOf(t, conn)
 	assert.Equal(t, before.StaticCredential, after.StaticCredential)
@@ -175,14 +307,108 @@ func TestUpdateStaticRestoresCredential(t *testing.T) {
 	assert.Equal(t, before.Generation+2, after.Generation)
 }
 
-// This version never contacts a static connection's server, so Test
-// refuses it.
+// Test lists the tools with the stored values (Spec 095 Connection
+// Status): a pending connection that lists them is connected, another
+// failure leaves a connected one connected, and a 401 makes it
+// needs_reconnect with one event that points to a rotation. A rejected
+// connection's Test sends nothing.
 func TestTestStatic(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	conn, _, err := f.engine.UpdateStatic(context.Background(), f.staticConnection(t), connect.StaticUpdate{Resource: staticResource, Values: keyValues("key-1")})
-	require.NoError(t, err)
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	srv.setAnswer(failList(http.StatusBadGateway))
+	conn := f.createStatic(t, srv, "key-1")
+	require.Equal(t, connection.TokenStatusPending, f.stateOf(t, conn).Status)
 
-	_, err = f.engine.Test(context.Background(), conn)
-	require.ErrorIs(t, err, connect.ErrUnsupported)
+	srv.setAnswer(nil)
+	probes, err := f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Probe{{}}, probes)
+	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+
+	srv.setAnswer(failList(http.StatusServiceUnavailable))
+	probes, err = f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Probe{{Error: "the server answered HTTP 503"}}, probes)
+	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+
+	srv.setAnswer(func(string, string) int { return http.StatusUnauthorized })
+	probes, err = f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, []connection.Probe{{Error: rejectedReason}}, probes)
+	st := f.stateOf(t, conn)
+	assert.Equal(t, connection.TokenStatusNeedsReconnect, st.Status)
+	assert.Equal(t, rejectedReason, st.StatusReason)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID,
+		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
+		Reason: rejectedReason, CredentialRejected: true,
+	}}, f.changes.list())
+
+	sent := len(srv.requests())
+	_, err = f.engine.Test(ctx, conn)
+	require.ErrorIs(t, err, broker.ErrReconnectRequired)
+	assert.Len(t, srv.requests(), sent)
+	assert.Len(t, f.changes.list(), 1)
+}
+
+// A 401 to values that a rotation replaced while they were in flight
+// changes nothing: the rotation's own listing decides the status.
+func TestTestStaticRejectedAfterRotation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	arrived, release := make(chan struct{}), make(chan struct{})
+	srv.setAnswer(func(key, method string) int {
+		if key != "key-1" || method != "tools/list" {
+			return 0
+		}
+		close(arrived)
+		<-release
+		return http.StatusUnauthorized
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Test(ctx, conn)
+		done <- err
+	}()
+
+	<-arrived
+	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.NoError(t, err)
+	close(release)
+	require.NoError(t, <-done)
+	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+	assert.Empty(t, f.changes.list())
+}
+
+// A Test whose values a rotation replaced between two of its requests
+// sends no further request with them.
+func TestTestStaticSuperseded(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	arrived, release := make(chan struct{}), make(chan struct{})
+	srv.setAnswer(func(key, method string) int {
+		if key == "key-1" && method == "initialize" {
+			close(arrived)
+			<-release
+		}
+		return 0
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.engine.Test(ctx, conn)
+		done <- err
+	}()
+
+	<-arrived
+	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.NoError(t, err)
+	close(release)
+	require.ErrorIs(t, <-done, connect.ErrStaticChanged)
+	assert.Equal(t, append(append(listed("key-1"), "key-1 initialize"), listed("key-2")...), srv.requests())
+	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
 }

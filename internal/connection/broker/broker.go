@@ -142,6 +142,9 @@ type StatusChange struct {
 	// KeyRejected marks a model connection whose provider refused its key,
 	// which a rotation fixes, not a reconnect.
 	KeyRejected bool
+	// CredentialRejected marks a static mcp connection whose server
+	// refused its credential, which a rotation fixes, not a reconnect.
+	CredentialRejected bool
 }
 
 // ModelKey is what the gateway sends a model connection's requests with.

@@ -130,6 +130,8 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 			Status:      string(change.ConnectionTo),
 			Reason:      change.Reason,
 			KeyRejected: change.KeyRejected,
+			// A static connection's rejected credential is rotated.
+			CredentialRejected: change.CredentialRejected,
 		}
 	}
 	result := &eventstore.ConnectionChange{

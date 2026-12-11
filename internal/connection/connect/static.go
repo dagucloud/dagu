@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 )
 
 // StaticUpdate is a change of a static mcp connection. A zero field keeps
@@ -22,10 +24,13 @@ type StaticUpdate struct {
 	Values *connection.StaticValues
 }
 
-// StaticPendingReason is the status reason of every static mcp
-// connection: this version stores its credential and never contacts its
-// server, so it stays pending.
-const StaticPendingReason = "this version stores the credential and does not contact the server yet"
+// staticUncheckedReason is the status reason of a static mcp connection
+// from the write of its values to the end of their probe.
+const staticUncheckedReason = "the server has not been probed with this credential yet"
+
+// ErrStaticChanged reports a Test of a static mcp connection whose
+// credential changed during the test, which then sent nothing more.
+var ErrStaticChanged = errors.New("the credential changed while the server was tested; test again")
 
 // staticState is the part of a static connection's token state that a
 // credential write replaces.
@@ -35,16 +40,28 @@ type staticState struct {
 	StatusReason string
 }
 
+// staticWrite is a credential write of UpdateStatic.
+type staticWrite struct {
+	credential connection.StaticCredential
+	generation int64
+	// from is the status that the write replaced.
+	from connection.TokenStatus
+}
+
 // UpdateStatic applies u to conn, a static mcp connection, and returns the
-// record as stored after the change and the record it replaced. It sends
-// nothing to the server. Under the connection's lock, the values and the
-// resource are written together, encrypted in the token state, by one
-// compare-and-swap that increases the generation and leaves the status
-// pending with StaticPendingReason. That write is the commit: the record
-// then takes the resource's origin, and when that write fails the
-// credential it followed is put back. A record that a stopped process left
-// behind its credential is repaired by the next change, even one that
-// changes nothing else.
+// record as stored after the change and the record it replaced. Under the
+// connection's lock, the values and the resource are written together,
+// encrypted in the token state, by one compare-and-swap that increases
+// the generation and leaves the status pending. That write is the commit:
+// the record then takes the resource's origin, and when that write fails
+// the credential it followed is put back. A record that a stopped process
+// left behind its credential is repaired by the next change, even one
+// that changes nothing else.
+//
+// After a credential write, and after the lock is released, the server is
+// probed with what the write stored, and the status set from the result
+// (Spec 095 Connection Status), unless a later change replaced the
+// credential first. A status that cannot be written fails the call.
 //
 // It fails with connection.ErrInvalid, writing nothing, when the values or
 // the record would be invalid, or when u changes the resource of a
@@ -76,9 +93,23 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 	if err := next.Validate(); err != nil {
 		return nil, nil, err
 	}
+	updated, previous, write, err := e.writeStatic(ctx, conn, u)
+	if err != nil || write == nil {
+		return updated, previous, err
+	}
+	if _, err := e.probeStatic(ctx, updated, write.credential, write.generation, write.from); err != nil {
+		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return updated, previous, nil
+}
+
+// writeStatic writes the credential that u makes of conn's stored one and
+// the record that follows it, under the connection's lock. It returns the
+// credential write, or nil when u left the credential as stored.
+func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (updated, previous *connection.Connection, write *staticWrite, err error) {
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	defer lock.Unlock()
 	// Once the credential is written, the record follows it even when the
@@ -87,7 +118,7 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 
 	var replaced staticState
 	var cred connection.StaticCredential
-	_, err = e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+	stored, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		if err := lock.Held(); err != nil {
 			return err
 		}
@@ -104,24 +135,121 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
 		st.StaticCredential = &next
 		st.Generation++
-		st.Status, st.StatusReason = connection.TokenStatusPending, StaticPendingReason
+		st.Status, st.StatusReason = connection.TokenStatusPending, staticUncheckedReason
 		return nil
 	})
-	written := err == nil
+	if err == nil {
+		write = &staticWrite{credential: cred, generation: stored.Generation, from: replaced.Status}
+	}
 	if errors.Is(err, errUnchanged) {
 		err = nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	updated, previous, err = e.writeStaticRecord(ctx, conn, lock, connection.ResourceOrigin(cred.Resource))
 	if err != nil {
-		if written {
+		if write != nil {
 			err = errors.Join(err, e.restoreStatic(ctx, conn, lock, replaced))
 		}
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	return updated, previous, nil
+	return updated, previous, write, nil
+}
+
+// testStatic probes the server of conn, a static mcp connection, with
+// the stored credential, and sets the status from the result. A
+// connection whose credential was rejected sends nothing: only a rotation
+// clears that status.
+func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([]connection.Probe, error) {
+	st, err := e.store.TokenState(ctx, conn)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	case st.StaticCredential == nil:
+		return nil, fmt.Errorf("%w: connection %q holds no credential; remove it and add it again", ErrUnsupported, conn.Name)
+	case st.Status == connection.TokenStatusNeedsReconnect:
+		return nil, fmt.Errorf("connection %q: %w: the server rejected the stored credential; rotate the credentials", conn.Name, broker.ErrReconnectRequired)
+	}
+	result, err := e.probeStatic(ctx, conn, *st.StaticCredential, st.Generation, st.Status)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	case result.Outcome == mcpprobe.Superseded:
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, ErrStaticChanged)
+	}
+	return []connection.Probe{{Error: result.Reason()}}, nil
+}
+
+// probeStatic probes conn's server with cred, the credential of
+// generation, and sets the status from the result while generation is
+// still stored. Each request of the probe is sent only while generation
+// is stored and not rejected, so no request carries values that a
+// rotation replaced or that the server refused; no lock is held over the
+// network. from is the status before the write of generation, which tells
+// a rotation that restores a rejected connection.
+func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64, from connection.TokenStatus) (mcpprobe.Result, error) {
+	// The result counts even when the caller goes away; the probe has its
+	// own deadline.
+	ctx = context.WithoutCancel(ctx)
+	current := func(ctx context.Context) bool {
+		st, err := e.store.TokenState(ctx, conn)
+		return err == nil && st.Generation == generation && st.Status != connection.TokenStatusNeedsReconnect
+	}
+	result := e.staticProbe.Probe(ctx, cred, current)
+	if result.Outcome == mcpprobe.Superseded {
+		return result, nil
+	}
+	var was connection.TokenStatus
+	stored, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		// A later write decides the status of its own credential.
+		if st.Generation != generation {
+			return errUnchanged
+		}
+		status, reason := nextStaticStatus(st.Status, st.StatusReason, result)
+		if status == st.Status && reason == st.StatusReason {
+			return errUnchanged
+		}
+		was = st.Status
+		st.Status, st.StatusReason = status, reason
+		return nil
+	})
+	switch {
+	case errors.Is(err, errUnchanged):
+		return result, nil
+	case err != nil:
+		return result, fmt.Errorf("write the status: %w", err)
+	}
+	switch {
+	case stored.Status == connection.TokenStatusNeedsReconnect && e.onStatusChange != nil:
+		e.onStatusChange(ctx, broker.StatusChange{
+			Connection: conn.Key(), ConnectionID: conn.ID,
+			ConnectionFrom: was, ConnectionTo: connection.TokenStatusNeedsReconnect,
+			Reason: stored.StatusReason, CredentialRejected: true,
+		})
+	case stored.Status == connection.TokenStatusConnected:
+		e.reportConnected(ctx, conn, from)
+	}
+	return result, nil
+}
+
+// nextStaticStatus returns the status and reason that result gives a
+// static connection of status (Spec 095 Connection Status). A listing
+// connects it. A 401 makes a connected one needs_reconnect. Another
+// failure leaves a connected one as it is and gives a pending one its
+// reason. Only a rotation, which sets pending, clears needs_reconnect.
+func nextStaticStatus(status connection.TokenStatus, reason string, result mcpprobe.Result) (connection.TokenStatus, string) {
+	switch {
+	case status == connection.TokenStatusNeedsReconnect:
+		return status, reason
+	case result.Outcome == mcpprobe.OK:
+		return connection.TokenStatusConnected, ""
+	case status == connection.TokenStatusConnected && result.Outcome == mcpprobe.Rejected:
+		return connection.TokenStatusNeedsReconnect, result.Reason()
+	case status == connection.TokenStatusConnected:
+		return status, reason
+	}
+	return connection.TokenStatusPending, result.Reason()
 }
 
 // nextStaticCredential returns the credential that u makes of stored.

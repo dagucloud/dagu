@@ -20,11 +20,12 @@ import (
 // checks after consent do, and returns one result per service. A
 // connection that cannot hand out a token fails with the token source's
 // error, such as broker.ErrReconnectRequired. Without a token source, Test
-// fails with ErrUnsupported, and so does a static mcp connection, whose
-// server this version never contacts.
+// fails with ErrUnsupported. A static mcp connection's server is probed
+// with the stored credential instead, as one service named "", and its
+// status follows the result.
 func (e *Engine) Test(ctx context.Context, conn *connection.Connection) ([]connection.Probe, error) {
 	if conn.Grant == connection.GrantStatic {
-		return nil, fmt.Errorf("%w: connection %q: %s", ErrUnsupported, conn.Name, StaticPendingReason)
+		return e.testStatic(ctx, conn)
 	}
 	if e.tokens == nil {
 		return nil, fmt.Errorf("%w: no token source", ErrUnsupported)
