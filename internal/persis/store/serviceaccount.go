@@ -50,15 +50,20 @@ func (s *ServiceAccountStore) Create(ctx context.Context, account *auth.ServiceA
 		return err
 	}
 	return s.lock.Do(ctx, func(held func() error) error {
-		// An account with the same ID is left out of the name check, so the
-		// create below reports the taken ID even when the name matches too.
+		_, err := s.col.Get(ctx, account.ID)
+		switch {
+		case err == nil:
+			return auth.ErrServiceAccountIDTaken
+		case !errors.Is(err, persis.ErrNotFound):
+			return err
+		}
 		if err := s.checkNameFree(ctx, account.ID, account.Name); err != nil {
 			return err
 		}
 		if err := held(); err != nil {
 			return err
 		}
-		err := s.col.Create(ctx, &persis.Record{
+		err = s.col.Create(ctx, &persis.Record{
 			ID:        account.ID,
 			Data:      data,
 			CreatedAt: account.CreatedAt,
@@ -204,19 +209,17 @@ func (s *ServiceAccountStore) removeProjectGrant(ctx context.Context, id, projec
 }
 
 // checkNameFree returns [auth.ErrServiceAccountNameTaken] when an account
-// other than id has name, ignoring case. The caller holds lock.
+// other than id has name, ignoring case. An account it cannot read fails the
+// check, since its name is unknown. The caller holds lock.
 func (s *ServiceAccountStore) checkNameFree(ctx context.Context, id, name string) error {
-	recs, err := listAll(ctx, s.col, persis.ListQuery{})
+	recs, err := listAllStrictExcept(ctx, s.col, persis.ListQuery{}, func(recID string) bool { return recID == id })
 	if err != nil {
 		return err
 	}
 	for _, rec := range recs {
-		if rec.ID == id {
-			continue
-		}
-		var stored auth.ServiceAccount
-		if persis.Decode(rec, &stored) != nil {
-			continue
+		stored, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
 		}
 		if strings.EqualFold(stored.Name, name) {
 			return auth.ErrServiceAccountNameTaken

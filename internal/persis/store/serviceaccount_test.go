@@ -97,6 +97,18 @@ func TestServiceAccountCreateIDTaken(t *testing.T) {
 	assert.ErrorIs(t, stores[1].Create(ctx, newServiceAccount("ci")), auth.ErrServiceAccountIDTaken)
 }
 
+// The ID is checked before the name, also when another account has the name.
+func TestServiceAccountCreateIDTakenBeforeName(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	require.NoError(t, s.Create(ctx, newServiceAccount("build")))
+
+	account := newServiceAccount("ci")
+	account.Name = "build"
+	assert.ErrorIs(t, s.Create(ctx, account), auth.ErrServiceAccountIDTaken)
+}
+
 // A name stored by one process is taken for another, ignoring case.
 func TestServiceAccountCreateNameTaken(t *testing.T) {
 	ctx := context.Background()
@@ -105,6 +117,21 @@ func TestServiceAccountCreateNameTaken(t *testing.T) {
 
 	dupe := newServiceAccount("CI-Bot")
 	assert.ErrorIs(t, stores[1].Create(ctx, dupe), auth.ErrServiceAccountNameTaken)
+}
+
+// An account whose name cannot be read may hold the name, so a create is
+// refused rather than risk a duplicate.
+func TestServiceAccountCreateUnreadableAccount(t *testing.T) {
+	ctx := context.Background()
+	backend := testutil.NewMemoryBackend()
+	col := backend.Collection(persis.CollectionServiceAccounts)
+	require.NoError(t, col.Put(ctx, &persis.Record{ID: "corrupt", Data: []byte("{")}))
+	s := store.NewServiceAccountStore(col, backend.Lock(persis.CollectionServiceAccounts))
+
+	err := s.Create(ctx, newServiceAccount("ci"))
+	require.Error(t, err)
+	_, err = s.GetByID(ctx, "id-ci")
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
 func TestServiceAccountGetByIDNotFound(t *testing.T) {
