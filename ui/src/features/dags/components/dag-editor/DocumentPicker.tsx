@@ -68,7 +68,7 @@ export function DocumentPicker({
               <span className="min-w-0 wrap-anywhere">{document.label}</span>
               {document.parent && (
                 <span className="ml-2 shrink-0 text-muted-foreground">
-                  {ts('(Main DAG)')}
+                  {ts('main')}
                 </span>
               )}
             </RadioItem>

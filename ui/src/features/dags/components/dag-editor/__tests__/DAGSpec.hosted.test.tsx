@@ -481,7 +481,7 @@ describe('a child workflow of the file', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: /\(Main DAG\)/ }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /main$/ }));
     await settle();
     expect(visual.props?.initialWorkflowOpen).toBe(false);
   });

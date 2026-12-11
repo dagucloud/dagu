@@ -244,7 +244,7 @@ export const baseFrench = {
   '(optional) can be used as an idempotency key.':
     '(facultatif) peut servir de clé d’idempotence.',
   '(Parent)': '(Parent)',
-  '(Main DAG)': '(DAG principal)',
+  'main': 'DAG principal',
   '(Running)': '(En cours)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(sans groupe)',

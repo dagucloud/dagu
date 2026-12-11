@@ -244,7 +244,7 @@ export const baseGerman = {
   '(optional) can be used as an idempotency key.':
     '(optional) kann als Idempotenzschlüssel dienen.',
   '(Parent)': '(Übergeordnet)',
-  '(Main DAG)': '(Haupt-DAG)',
+  'main': 'Haupt-DAG',
   '(Running)': '(Läuft)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ohne Gruppe)',

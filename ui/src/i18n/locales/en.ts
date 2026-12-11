@@ -234,7 +234,7 @@ export const baseEnglish = {
   '(optional) can be used as an idempotency key.':
     '(optional) can be used as an idempotency key.',
   '(Parent)': '(Parent)',
-  '(Main DAG)': '(Main DAG)',
+  'main': 'main',
   '(Running)': '(Running)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ungrouped)',
