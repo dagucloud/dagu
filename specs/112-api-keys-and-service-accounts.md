@@ -126,6 +126,9 @@ role ranks below `viewer`.
 
 - The owner's role in a project is the higher of the owner's server-wide
   role and the owner's grants there, group grants included.
+- If the key's or the owner's role in a project comes only from a
+  fallback grant (Spec 102), the key's role there is a fallback grant too,
+  which `effectiveAccess` shows as a `viewer` grant.
 - The owner is read on every request, so a change applies at once.
 - The key's own access never changes. Raising the owner restores the key
   up to its own access.
@@ -147,7 +150,8 @@ cannot run. After alice becomes `developer`, the key can run.
 | `DELETE /service-accounts/{id}/keys/{keyId}` | Delete a key. |
 
 Fields left out of a `PATCH` stay as they are. A `keyId` that names a
-user's key or another account's key is not found. A disabled account's keys can still be managed.
+user's key or another account's key is not found. A disabled account's
+keys can still be managed.
 
 Who may manage an account, and its keys:
 
@@ -160,8 +164,10 @@ Who may manage an account, and its keys:
 - A caller who can manage no account gets 403 on every path.
 - An account the caller cannot manage is not listed, and its paths answer
   404.
-- A create or change that would leave an account the caller cannot manage
-  answers 403.
+- A grant on a project the caller cannot see answers 400, as a project
+  that does not exist does.
+- Any other create or change that would leave an account the caller
+  cannot manage answers 403.
 
 ### `/api-keys`
 
@@ -169,8 +175,9 @@ Who may manage an account, and its keys:
 and create and change accept `expiresAt`.
 
 - The list shows every key the caller manages. A caller manages a
-  service-account key when it manages the account. Spec 102 decides who
-  manages a user's key.
+  service-account key when it manages the account. A user's key is
+  managed by an admin, or by its owner under the same project-manager
+  rule as an account.
 - Creating a service-account key also creates its account. The account
   takes its name from `serviceAccountName`, else the key name, and its
   access from the request. If the account cannot be created, the request
@@ -179,12 +186,18 @@ and create and change accept `expiresAt`.
   `allowedSurfaces`, or `expiresAt` changes the key.
 - A change to its `role`, `workspaceAccess`, `projectGrants`, or
   `serviceAccountName` changes the account, if the account has one key.
-  With more keys, it answers 409 naming the account.
 - Resending a field's current value is not a change. The UI resends every
   field on edit.
-- Changing `attributionClass` answers 400.
 - `ownerUserId` on a service-account key is ignored, as today.
 - Deleting the last key of an account keeps the account.
+
+`/api-keys` refuses three requests it accepted before:
+
+| Request | Answer |
+| --- | --- |
+| Create a service-account key whose account name is taken | 409 |
+| Change the access or `serviceAccountName` of a key whose account has other keys | 409, naming the account |
+| Change a key's `attributionClass` | 400 |
 
 ### Rotation
 
@@ -195,7 +208,10 @@ The account page has a Rotate action on each key. It creates a key with the
 old key's surfaces and a name the operator gives. It sets the old key to
 expire in 7 days, or at a time the operator gives, but never later than its
 current expiry. It shows the new secret once. When the account already
-holds 10 keys, Rotate answers 409 and changes nothing.
+holds 10 keys, Rotate answers 409 and changes nothing. If the new key is
+created but the old key's expiry cannot be set, both keys work, the old key
+keeps its expiry, and the UI shows the new secret and says the old key was
+not set to expire.
 
 ### Audit
 
@@ -229,7 +245,7 @@ an account to every service-account key that has none:
 | Account field | Value |
 | --- | --- |
 | `id` | The key's current subject ID. For keys made before this spec, `api_key:<key id>`. |
-| `name` | The key's `serviceAccountName`, or its name if empty, cut to 64 characters. A taken name gets `-2`, `-3`, and so on, still within 64 characters. |
+| `name` | The key's `serviceAccountName`, else its name, else its key ID, the first one not blank, cut to 64 characters. A taken name gets `-2`, `-3`, and so on, still within 64 characters. |
 | Access | The key's role and grants. The account is enabled. |
 | `createdAt`, `createdBy` | The key's. |
 
@@ -242,18 +258,25 @@ an account to every service-account key that has none:
 - Running the migration again changes nothing. Processes that start
   together create each account once.
 - The migration reads only keys and accounts.
-- If an account cannot be created, the process logs the key and starts.
-  That key answers 401 until a later start creates its account.
+- If an account cannot be stored, the process logs the key and does not
+  start, so no working key turns into a 401.
 - Users' keys do not migrate. A user's key with more access than its owner
   gets its owner's access after the upgrade.
+- Where Spec 102 converts or removes a key's workspace access or grants,
+  as when projects are turned on, it does so on a service-account key's
+  account, fallback grant included.
 
 ### Downgrade
 
 - Each service-account key stores a copy of its account's access and name.
   Every account change rewrites the copies. An older binary reads keys with
   that access and their subject ID.
-- An older binary ignores `disabled` and `expiresAt`. Delete keys of
-  disabled accounts and expired keys before downgrading.
+- An older binary ignores the owner limit, `disabled`, and `expiresAt`. A
+  capped user's key regains its own access, and keys of disabled accounts
+  and expired keys work again.
+- A change an older binary makes to a service-account key's access is not
+  carried to its account. After upgrading again, the account's access
+  applies.
 - An older binary that edits a service-account key sets its subject ID to
   `api_key:<key id>`. The next start with this spec gives that key an
   account of that ID if none exists.
@@ -278,7 +301,7 @@ A refused request changes nothing.
 | Key of a missing or disabled account, or of a missing or disabled owner | 401 |
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
 | Account name empty or over 64 characters | 400 |
-| Invalid role, workspace access, grant, or surface | 400 |
+| Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
 | `expiresAt` on create that is not in the future | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
 | Account name taken, ignoring case | 409 |

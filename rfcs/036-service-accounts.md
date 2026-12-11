@@ -272,8 +272,9 @@ each account once. The migration reads only the key collection.
 - **Users' keys.** A key whose role or grants exceed its owner's current
   ones works with the owner's access after the upgrade. The release notes
   say so, and the UI marks such keys.
-- **API.** `/api-keys` keeps its shape and gains fields. The one new refusal
-  is a change of access on a key whose account has other keys.
+- **API.** `/api-keys` keeps its shape and gains fields. The new refusals
+  are a change of access on a key whose account has other keys, a taken
+  account name, and a change of a key's `attributionClass`.
 - **Older binaries.** An older binary reads keys with their copied access and
   their subject ID, so they keep working. It ignores `disabled` and
   `expires_at`, so a downgrade revives keys of a disabled account and
