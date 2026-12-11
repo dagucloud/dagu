@@ -32,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -527,7 +528,8 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 			connection.ProviderOAuth2: generic.New(),
 			connection.ProviderMCP:    mcpauth.New(),
 		},
-		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		OnRevoke:    func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		StaticProbe: mcpprobe.New(httptestRoots()),
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{

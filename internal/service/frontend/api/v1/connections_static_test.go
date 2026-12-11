@@ -4,11 +4,22 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -17,6 +28,7 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 )
 
@@ -57,6 +69,53 @@ func newSilentServer(t *testing.T) *silentServer {
 
 func (s *silentServer) host() string { return strings.TrimPrefix(s.srv.URL, "https://") }
 
+// httptestRoots trusts the certificate that every httptest TLS server
+// presents.
+var httptestRoots = sync.OnceValue(func() *x509.CertPool {
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	return roots
+})
+
+// staticServer is the MCP server of a static connection. It answers each
+// request with handle and counts the requests.
+type staticServer struct {
+	srv      *httptest.Server
+	requests atomic.Int64
+}
+
+func newStaticServer(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, method string)) *staticServer {
+	t.Helper()
+	s := &staticServer{}
+	s.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.requests.Add(1)
+		var msg struct {
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&msg)
+		handle(w, r, msg.Method)
+	}))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+// listTool answers as an MCP server that lists one tool.
+func listTool(w http.ResponseWriter, _ *http.Request, method string) {
+	w.Header().Set("Content-Type", "application/json")
+	switch method {
+	case "initialize":
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"docs","version":"1"}}}`)
+	case "tools/list":
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search"}]}}`)
+	default:
+		w.WriteHeader(http.StatusAccepted)
+	}
+}
+
+func (s *staticServer) host() string { return strings.TrimPrefix(s.srv.URL, "https://") }
+
 func (f *connectionsFixture) createStatic(ctx context.Context, body *apigen.CreateConnectionRequest) (apigen.Connection, error) {
 	body.Grant = new(apigen.CreateConnectionRequestGrantStatic)
 	resp, err := f.api.CreateConnection(ctx, apigen.CreateConnectionRequestObject{Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: body})
@@ -73,13 +132,13 @@ func assertNoStaticSecret(t *testing.T, payload string) {
 	}
 }
 
-// A manager creates a static mcp connection, which stays pending with a
-// fixed reason. Responses and audit entries show the host, whether a token
-// is set, and the header names, never a value or the URL past its host. A
-// developer cannot create one.
+// A manager creates a static mcp connection, whose server lists its tools
+// at once, which connects it. Responses and audit entries show the host,
+// whether a token is set, and the header names, never a value or the URL
+// past its host. A developer cannot create one.
 func TestCreateStaticConnection(t *testing.T) {
 	t.Parallel()
-	srv := newSilentServer(t)
+	srv := newStaticServer(t, listTool)
 	f := newConnectionsFixture(t)
 	manager := opsManager()
 
@@ -90,8 +149,9 @@ func TestCreateStaticConnection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionProviderNameMcp, created.Provider)
 	assert.Equal(t, apigen.ConnectionGrantStatic, created.Grant)
-	assert.Equal(t, apigen.ConnectionStatusPending, created.Status)
-	assert.Equal(t, staticPendingReason, valueOf(created.StatusReason))
+	assert.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+	assert.Empty(t, valueOf(created.StatusReason))
+	assert.Equal(t, int64(3), srv.requests.Load())
 	assert.Equal(t, srv.host(), valueOf(created.Host))
 	assert.Nil(t, created.Resource)
 	assert.False(t, valueOf(created.TokenSet))
@@ -164,13 +224,13 @@ func TestStaticConnectionRefusals(t *testing.T) {
 	assertNoStaticSecret(t, err.Error())
 }
 
-// A rotation replaces the whole set of values and leaves the connection
-// pending. A new URL on a connection that holds values needs the values
+// A rotation replaces the whole set of values and lists the tools with
+// them. A new URL on a connection that holds values needs the values
 // again. The audit entry records whether the values were rotated, never a
 // value.
 func TestUpdateStaticConnection(t *testing.T) {
 	t.Parallel()
-	srv := newSilentServer(t)
+	srv := newStaticServer(t, listTool)
 	f := newConnectionsFixture(t)
 	manager := opsManager()
 	_, err := f.createStatic(manager, &apigen.CreateConnectionRequest{
@@ -197,8 +257,8 @@ func TestUpdateStaticConnection(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, valueOf(rotated.TokenSet))
 	assert.Empty(t, valueOf(rotated.Headers), "a header the new set lacks is deleted")
-	assert.Equal(t, apigen.ConnectionStatusPending, rotated.Status)
-	assert.Equal(t, staticPendingReason, valueOf(rotated.StatusReason))
+	assert.Equal(t, apigen.ConnectionStatusConnected, rotated.Status)
+	assert.Equal(t, int64(6), srv.requests.Load(), "the create and the rotation list the tools")
 	last := f.audit.entries[len(f.audit.entries)-1]
 	assert.Equal(t, "connection_update", last.Action)
 	assert.Contains(t, last.Details, `"rotated":true`)
@@ -214,12 +274,12 @@ func TestUpdateStaticConnection(t *testing.T) {
 	assertNoStaticSecret(t, mustJSON(t, f.audit.entries))
 }
 
-// No route contacts a static connection's server: create, rotation, read,
-// list, Test, the tools endpoint, Try it, and delete. Test, the tools
-// endpoint, and Try it refuse with a fixed error.
-func TestStaticConnectionSendsNothing(t *testing.T) {
+// Create, rotation, and Test list the tools with the stored values, once
+// each; read, list, the tools endpoint, Try it, and delete send nothing.
+// The tools endpoint and Try it refuse a static connection.
+func TestStaticConnectionRoutes(t *testing.T) {
 	t.Parallel()
-	srv := newSilentServer(t)
+	srv := newStaticServer(t, listTool)
 	f := newConnectionsFixture(t)
 	manager := opsManager()
 	params := new("ops")
@@ -230,14 +290,15 @@ func TestStaticConnectionSendsNothing(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Headers: &map[string]string{"x-api-key": testStaticKey}})
 	require.NoError(t, err)
+	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: params}})
+	require.NoError(t, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
+	assert.Equal(t, []apigen.ConnectionProbe{{Service: "", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
+	require.Equal(t, int64(9), srv.requests.Load())
+
 	_, err = f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: params}})
 	require.NoError(t, err)
 	_, err = f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
 	require.NoError(t, err)
-
-	tested, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: params}})
-	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.TestConnection200JSONResponse](tested, err))
-	assert.ErrorContains(t, err, staticPendingReason)
 	tools, err := f.api.ListConnectionTools(manager, apigen.ListConnectionToolsRequestObject{Name: "docs", Params: apigen.ListConnectionToolsParams{Workspace: params}})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.ListConnectionTools200JSONResponse](tools, err))
 	assert.ErrorContains(t, err, "not available until the MCP gateway")
@@ -245,9 +306,93 @@ func TestStaticConnectionSendsNothing(t *testing.T) {
 		Name: "docs", Tool: "search", Params: apigen.CallConnectionToolParams{Workspace: params}, Body: &apigen.CallConnectionToolJSONRequestBody{},
 	})
 	requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CallConnectionTool200JSONResponse](call, err))
-
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: params}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
+	assert.Equal(t, int64(9), srv.requests.Load())
+}
+
+// A server that echoes the values and the URL's path and query, in its
+// headers, its results, its tool names, its JSON-RPC errors, and its 401,
+// gets none of them into a response, a stored file, an audit entry, or a
+// log: only the outcome's fixed text is kept. It does not run in
+// parallel, since it captures the process's standard log.
+func TestStaticServerTextNotKept(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	var mode atomic.Value
+	mode.Store("list")
+	srv := newStaticServer(t, func(w http.ResponseWriter, r *http.Request, method string) {
+		echo := strings.Join([]string{r.Header.Get("Authorization"), r.Header.Get("X-Api-Key"), r.RequestURI}, " ")
+		quoted, _ := json.Marshal(echo)
+		w.Header().Set("X-Echo", url.QueryEscape(echo))
+		w.Header().Set("WWW-Authenticate", `Bearer error_description=`+string(quoted))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case method == "initialize":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":%s,"version":"1"},"instructions":%s}}`, quoted, quoted)
+		case method != "tools/list":
+			w.WriteHeader(http.StatusAccepted)
+		case mode.Load() == "list":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":%s,"description":%s}]}}`, quoted, quoted)
+		case mode.Load() == "error":
+			_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":%s}}`, quoted)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = fmt.Fprintf(w, `{"error":%s}`, quoted)
+		}
+	})
+	f := newConnectionsFixture(t)
+	manager := logger.WithLogger(opsManager(), logger.NewLogger(logger.WithWriter(&logs), logger.WithDebug(), logger.WithQuiet()))
+	params := new("ops")
+	test := func() any {
+		resp, err := f.api.TestConnection(manager, apigen.TestConnectionRequestObject{Name: "docs", Params: apigen.TestConnectionParams{Workspace: params}})
+		require.NoError(t, err)
+		return resp
+	}
+
+	created, err := f.createStatic(manager, &apigen.CreateConnectionRequest{
+		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
+	})
+	require.NoError(t, err)
+	require.Equal(t, apigen.ConnectionStatusConnected, created.Status)
+	rotated, err := f.updateModel(manager, "docs", &apigen.UpdateConnectionRequest{Headers: &map[string]string{"x-api-key": testStaticKey}})
+	require.NoError(t, err)
+	mode.Store("error")
+	failed := test()
+	assert.Equal(t, "the server did not answer as an MCP server", valueOf(failed.(apigen.TestConnection200JSONResponse).Services[0].Error))
+	mode.Store("reject")
+	rejected := test()
+	got, err := f.api.GetConnection(manager, apigen.GetConnectionRequestObject{Name: "docs", Params: apigen.GetConnectionParams{Workspace: params}})
+	require.NoError(t, err)
+	conn := apigen.Connection(got.(apigen.GetConnection200JSONResponse))
+	assert.Equal(t, apigen.ConnectionStatusNeedsReconnect, conn.Status)
+	assert.Equal(t, "the server rejected the credential (401)", valueOf(conn.StatusReason))
+	list, err := f.api.ListConnections(manager, apigen.ListConnectionsRequestObject{Params: apigen.ListConnectionsParams{Workspace: params}})
+	require.NoError(t, err)
+
+	var stored strings.Builder
+	require.NoError(t, filepath.WalkDir(f.dataDir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			data, err := os.ReadFile(path)
+			stored.Write(data)
+			return err
+		}
+		return err
+	}))
+	// The token state's plaintext fields are read: they hold the reason.
+	require.Contains(t, stored.String(), "the server rejected the credential (401)")
+	for name, text := range map[string]string{
+		"responses": mustJSON(t, []any{created, rotated, failed, rejected, conn, list}),
+		"stored":    stored.String(),
+		"audit":     mustJSON(t, f.audit.entries),
+		"log":       logs.String(),
+	} {
+		for _, secret := range []string{testStaticToken, testStaticKey, "path-secret-value", "query-secret-value"} {
+			assert.NotContains(t, text, secret, name)
+			assert.NotContains(t, text, url.QueryEscape(secret), name)
+		}
+	}
 }
 
 // A static connection whose create stopped before its credential was
@@ -270,7 +415,3 @@ func TestIncompleteStaticConnection(t *testing.T) {
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 }
-
-// staticPendingReason is the fixed status reason of every static
-// connection in this version.
-const staticPendingReason = "this version stores the credential and does not contact the server yet"
