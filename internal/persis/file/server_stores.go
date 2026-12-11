@@ -92,7 +92,6 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 			backend.Collection(persis.CollectionDispatchTasks),
 			store.WithDispatchAdmissionLiveness(leases, activeRuns),
 			store.WithDispatchTransitionLock(bundles.WithLock),
-			store.WithTaskSandboxNeed(TaskSandboxNeed),
 		),
 		WorkerHeartbeatStore:      store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats)),
 		DAGRunLeaseStore:          leases,
@@ -259,16 +258,4 @@ func (s *ServerStores) ConnectionStore() (connection.Store, error) {
 		enc:      enc,
 		projects: make(map[string]connection.Store),
 	}, nil
-}
-
-// TaskSandboxNeed reads the sandbox need of a task that an older coordinator
-// wrote from its definition. A definition that does not load needs one.
-func TaskSandboxNeed(task *dispatch.DispatchTask) bool {
-	return spec.DispatchNeedsSandbox(context.Background(), spec.DispatchDefinition{
-		Name:       task.Target,
-		YAML:       []byte(task.Definition),
-		BaseConfig: []byte(task.BaseConfig),
-		Queue:      task.QueueName,
-		NodeStep:   task.NodeStep,
-	})
 }

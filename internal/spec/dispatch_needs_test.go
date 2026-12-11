@@ -56,33 +56,33 @@ func TestDispatchNeedsSandbox(t *testing.T) {
 			dag, err := spec.LoadDispatchDefinition(t.Context(), d)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, tc.step(dag).Untrusted, "the effective trust of the step")
-			assert.Equal(t, tc.want, spec.DispatchNeedsSandbox(t.Context(), d))
+			assert.Equal(t, tc.want, spec.RunNeedsSandbox(dag, ""))
 		})
 	}
 }
 
 // The load for the need fetches no schema: a schema whose URL no one serves
 // leaves the need of the steps, and the load does not fail.
-func TestDispatchNeedsSandboxFetchesNoSchema(t *testing.T) {
+func TestLoadDispatchDefinitionFetchesNoSchema(t *testing.T) {
 	t.Parallel()
 
 	const params = "params:\n  schema: http://127.0.0.1:1/schema.json\n"
-	d := spec.DispatchDefinition{Name: "needs", YAML: []byte(params + "steps:\n  - id: build\n    run: make\n")}
-	_, err := spec.LoadDispatchDefinition(t.Context(), d)
-	require.NoError(t, err)
-	assert.False(t, spec.DispatchNeedsSandbox(t.Context(), d))
-
-	d.YAML = []byte(params + "steps:\n  - id: verify\n    untrusted: true\n    run: make test\n")
-	assert.True(t, spec.DispatchNeedsSandbox(t.Context(), d))
+	for yaml, want := range map[string]bool{
+		params + "steps:\n  - id: build\n    run: make\n":                            false,
+		params + "steps:\n  - id: verify\n    untrusted: true\n    run: make test\n": true,
+	} {
+		dag, err := spec.LoadDispatchDefinition(t.Context(), spec.DispatchDefinition{Name: "needs", YAML: []byte(yaml)})
+		require.NoError(t, err)
+		assert.Equal(t, want, spec.RunNeedsSandbox(dag, ""))
+	}
 }
 
-// A definition that does not load, and a node step that the definition does
-// not hold, need a sandbox: an unknown need never reads as trusted.
-func TestDispatchNeedsSandboxUnknown(t *testing.T) {
+// A node step that the definition does not hold needs a sandbox: an unknown
+// need never reads as trusted.
+func TestRunNeedsSandboxOfMissingNodeStep(t *testing.T) {
 	t.Parallel()
 
-	assert.True(t, spec.DispatchNeedsSandbox(t.Context(), spec.DispatchDefinition{Name: "needs", YAML: []byte("steps: [")}))
-	assert.True(t, spec.DispatchNeedsSandbox(t.Context(), spec.DispatchDefinition{
-		Name: "needs", YAML: []byte("steps:\n  - id: build\n    run: make\n"), NodeStep: "deploy",
-	}))
+	dag, err := spec.LoadDispatchDefinition(t.Context(), spec.DispatchDefinition{Name: "needs", YAML: []byte("steps:\n  - id: build\n    run: make\n")})
+	require.NoError(t, err)
+	assert.True(t, spec.RunNeedsSandbox(dag, "deploy"))
 }

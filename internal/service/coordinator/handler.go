@@ -1869,7 +1869,11 @@ func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[str
 func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinatorv1.Task) error {
 	h.mu.Lock()
 
-	needs := taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox == nil || *task.NeedsSandbox}
+	sandbox := dispatch.DefinitionMayNeedSandbox(task.Definition, task.BaseConfig)
+	if task.NeedsSandbox != nil {
+		sandbox = *task.NeedsSandbox
+	}
+	needs := taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: sandbox}
 	matched := false
 	for pollerID, worker := range h.waitingPollers {
 		if task.TargetWorkerId != "" && worker.workerID != task.TargetWorkerId {

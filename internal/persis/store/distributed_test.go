@@ -997,33 +997,26 @@ func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
 	})
 }
 
-// A task that an older coordinator wrote carries no sandbox need. The store
-// reads it from the task's definition, so an untrusted run still waits for a
-// worker with a mode and a trusted one does not. Without a reader the task
-// counts as needing a sandbox.
+// A task that an older coordinator wrote carries no sandbox need. One whose
+// definition may hold an untrusted step waits for a worker with a mode; one
+// that holds none, or has no definition, goes to any worker.
 func TestDispatchTaskStore_ReadsSandboxNeedOfOlderTask(t *testing.T) {
 	t.Parallel()
 
-	const untrusted = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
-	const trusted = "steps:\n  - name: build\n    run: make\n"
-	reader := store.WithTaskSandboxNeed(func(task *dispatch.DispatchTask) bool {
-		return strings.Contains(task.Definition, "untrusted: true")
-	})
-	for _, tc := range []struct {
-		name       string
+	for name, tc := range map[string]struct {
 		definition string
-		opts       []store.DispatchTaskStoreOption
 		claimed    bool
 	}{
-		{"untrusted", untrusted, []store.DispatchTaskStoreOption{reader}, false},
-		{"trusted", trusted, []store.DispatchTaskStoreOption{reader}, true},
-		{"no reader", trusted, nil, false},
+		"untrusted":     {"steps:\n  - name: verify\n    untrusted: true\n    run: make test\n", false},
+		"agent.run":     {"steps:\n  - name: code\n    action: agent.run\n", false},
+		"trusted":       {"steps:\n  - name: build\n    run: make\n", true},
+		"no definition": {"", true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"), tc.opts...)
+			s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
 			require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
 				Definition: tc.definition,

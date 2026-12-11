@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -317,6 +318,41 @@ func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
 	default:
 		return !needsSandbox
 	}
+}
+
+// SandboxNeed reports whether a claim of the task needs a worker with a
+// sandbox mode: the need the coordinator stated, or, for a task of an older
+// coordinator, whether its definition may name an untrusted step.
+func (t *DispatchTask) SandboxNeed() bool {
+	if t.NeedsSandbox != nil {
+		return *t.NeedsSandbox
+	}
+	return DefinitionMayNeedSandbox(t.Definition, t.BaseConfig)
+}
+
+// DefinitionMayNeedSandbox reports whether a definition and its base
+// configuration may hold an untrusted step (Spec 103). A step is untrusted
+// only by the key untrusted, as an agent.run step, or by the default that an
+// agent.run step brings, so a text with neither word, in any letter case,
+// and no escape that could spell one holds none. Any other text may, and
+// counts as needing a sandbox; it needs no loader.
+func DefinitionMayNeedSandbox(definition, baseConfig string) bool {
+	for _, text := range []string{definition, baseConfig} {
+		if strings.Contains(text, `\`) || containsFold(text, "untrusted") || containsFold(text, "agent.run") {
+			return true
+		}
+	}
+	return false
+}
+
+// containsFold reports whether s holds word, ignoring ASCII letter case.
+func containsFold(s, word string) bool {
+	for i := 0; i+len(word) <= len(s); i++ {
+		if strings.EqualFold(s[i:i+len(word)], word) {
+			return true
+		}
+	}
+	return false
 }
 
 // ReportedSandboxMode returns the sandbox mode a worker reported, user or

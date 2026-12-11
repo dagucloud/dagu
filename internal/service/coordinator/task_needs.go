@@ -45,22 +45,6 @@ func taskDefinition(task *coordinatorv1.Task) spec.DispatchDefinition {
 	}
 }
 
-// storedTaskNeedsSandbox reports whether a stored task needs a worker with a
-// sandbox mode. A task that an older coordinator wrote carries no need, which
-// is then read from its definition.
-func storedTaskNeedsSandbox(ctx context.Context, task *dispatch.DispatchTask) bool {
-	if task.NeedsSandbox != nil {
-		return *task.NeedsSandbox
-	}
-	return spec.DispatchNeedsSandbox(ctx, spec.DispatchDefinition{
-		Name:       task.Target,
-		YAML:       []byte(task.Definition),
-		BaseConfig: []byte(task.BaseConfig),
-		Queue:      task.QueueName,
-		NodeStep:   task.NodeStep,
-	})
-}
-
 // apply records the needs on task, where a claim reads them.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers

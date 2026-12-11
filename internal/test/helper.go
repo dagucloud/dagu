@@ -455,7 +455,6 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	activeDistributedRunStore := store.NewActiveDistributedRunStore(activeRunCollection)
 	dispatchStoreOpts := []store.DispatchTaskStoreOption{
 		store.WithDispatchAdmissionLiveness(dagRunLeaseStore, activeDistributedRunStore),
-		store.WithTaskSandboxNeed(file.TaskSandboxNeed),
 	}
 	if options.dispatchReservationTTL > 0 {
 		dispatchStoreOpts = append(dispatchStoreOpts, store.WithDispatchReservationTTL(options.dispatchReservationTTL))

@@ -55,7 +55,7 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		if err == nil && !gone && task.Project != (dispatch.ProjectScope{}) {
 			reason, gone, err = h.boundWorkerWithoutProjects(ctx, task.BoundNode)
 		}
-		if err == nil && !gone && storedTaskNeedsSandbox(ctx, task) {
+		if err == nil && !gone && task.SandboxNeed() {
 			reason, gone, err = h.boundWorkerWithoutSandbox(ctx, task.BoundNode)
 		}
 		if err != nil {

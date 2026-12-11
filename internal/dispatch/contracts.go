@@ -106,8 +106,8 @@ type DispatchTask struct {
 	ConnectionConsumers []string `json:",omitempty"`
 	// NeedsSandbox is true when the run's DAG or a local DAG has an
 	// untrusted step, so only a worker with a sandbox mode may claim the
-	// task. Nil when an older coordinator wrote the task: its need is then
-	// read from Definition.
+	// task. Nil when an older coordinator wrote the task; SandboxNeed then
+	// reads the need from the definition.
 	NeedsSandbox *bool `json:",omitempty"`
 
 	ExternalStepRetry   bool

@@ -47,11 +47,3 @@ func RunNeedsSandbox(dag *ir.DAG, nodeStep string) bool {
 	child, err := dag.NodeStepChild(nodeStep)
 	return err != nil || child.NeedsSandbox()
 }
-
-// DispatchNeedsSandbox reports whether the run of d needs a worker with a
-// sandbox mode. A definition that does not load counts as needing one, so an
-// unknown need never reads as trusted.
-func DispatchNeedsSandbox(ctx context.Context, d DispatchDefinition) bool {
-	dag, err := LoadDispatchDefinition(ctx, d)
-	return err != nil || RunNeedsSandbox(dag, d.NodeStep)
-}
