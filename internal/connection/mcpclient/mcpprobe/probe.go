@@ -161,9 +161,10 @@ func New(roots *x509.CertPool) *Client {
 }
 
 // Probe asks the server at cred.Resource, with cred's values, to list its
-// tools. Before each request it calls current, which reports whether
-// cred is still the stored credential; when it is not, the probe ends
-// with Superseded and sends nothing more. A nil current is always true.
+// tools. Before writing each request, once its connection is open, it
+// calls current, which reports whether cred is still the stored
+// credential; when it is not, the probe ends with Superseded and sends
+// nothing more. A nil current is always true.
 func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, current func(context.Context) bool) Result {
 	ctx, cancel := context.WithTimeout(ctx, c.probeTimeout)
 	defer cancel()
@@ -171,13 +172,10 @@ func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, cu
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
 		return Result{Outcome: Unreachable}
 	}
-	s := &session{c: c, target: target, header: credentialHeader(cred)}
+	s := &session{c: c, target: target, header: credentialHeader(cred), current: current}
 	for _, step := range []func(context.Context) Result{s.initialize, s.initialized, s.listTools} {
 		if ctx.Err() != nil {
 			return Result{Outcome: Timeout}
-		}
-		if current != nil && !current(ctx) {
-			return Result{Outcome: Superseded}
 		}
 		if r := step(ctx); r.Outcome != OK {
 			return r
@@ -200,9 +198,10 @@ func credentialHeader(cred connection.StaticCredential) http.Header {
 
 // session is one probe's requests to one server.
 type session struct {
-	c      *Client
-	target *url.URL
-	header http.Header
+	c       *Client
+	target  *url.URL
+	header  http.Header
+	current func(context.Context) bool
 }
 
 func (s *session) initialize(ctx context.Context) Result {
@@ -285,10 +284,17 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	req.Header = s.header.Clone()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	req.Header.Set("User-Agent", userAgent)
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
 	// One request per connection. No Accept-Encoding is sent, so a body
 	// arrives as the server wrote it and the cap counts its bytes.
 	req.Close = true
+	// Checked last before the values are written, so a rotation during the
+	// dial and the handshake stops them.
+	if s.current != nil && !s.current(ctx) {
+		return nil, nil, Result{Outcome: Superseded}
+	}
 	w := bufio.NewWriter(conn)
 	err = req.Write(w)
 	if err == nil {

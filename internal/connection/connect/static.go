@@ -207,12 +207,16 @@ func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, c
 		return result, nil
 	}
 	var was connection.TokenStatus
+	// connected is set when generation ends connected, also by a
+	// concurrent Test, so a rotation that restored it still reports so.
+	var connected bool
 	stored, err := e.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
 		// A later write decides the status of its own credential.
 		if st.Generation != generation {
 			return errUnchanged
 		}
 		status, reason := nextStaticStatus(st.Status, st.StatusReason, result)
+		connected = status == connection.TokenStatusConnected
 		if status == st.Status && reason == st.StatusReason {
 			return errUnchanged
 		}
@@ -222,6 +226,9 @@ func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, c
 	})
 	switch {
 	case errors.Is(err, errUnchanged):
+		if connected {
+			e.reportConnected(ctx, conn, from)
+		}
 		return result, nil
 	case err != nil:
 		return result, fmt.Errorf("write the status: %w", err)

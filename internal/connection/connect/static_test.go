@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -411,4 +412,44 @@ func TestTestStaticSuperseded(t *testing.T) {
 	require.ErrorIs(t, <-done, connect.ErrStaticChanged)
 	assert.Equal(t, append(append(listed("key-1"), "key-1 initialize"), listed("key-2")...), srv.requests())
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+}
+
+// A rotation that restores a rejected connection reports it, also when a
+// concurrent Test connected the rotation's values first.
+func TestUpdateStaticRestoredByTest(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	_, err := f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, rejectedReason
+		return nil
+	})
+	require.NoError(t, err)
+	arrived, release := make(chan struct{}), make(chan struct{})
+	// The rotation's listing waits; the Test's, which comes second, does not.
+	var lists atomic.Int64
+	srv.setAnswer(func(key, method string) int {
+		if key == "key-2" && method == "tools/list" && lists.Add(1) == 1 {
+			close(arrived)
+			<-release
+		}
+		return 0
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+		done <- err
+	}()
+
+	<-arrived
+	_, err = f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	close(release)
+	require.NoError(t, <-done)
+	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+	assert.Equal(t, []broker.StatusChange{{
+		Connection: conn.Key(), ConnectionID: conn.ID,
+		ConnectionFrom: connection.TokenStatusNeedsReconnect, ConnectionTo: connection.TokenStatusConnected,
+	}}, f.changes.list())
 }

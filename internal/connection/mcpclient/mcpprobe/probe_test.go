@@ -97,7 +97,7 @@ func newFixture(t *testing.T, handle http.HandlerFunc) *fixture {
 }
 
 func (f *fixture) credential() connection.StaticCredential {
-	return connection.StaticCredential{Resource: f.srv.URL + testPath, Token: testToken, Headers: map[string]string{"x-api-key": testKey}}
+	return connection.StaticCredential{Resource: f.srv.URL + testPath, Token: testToken, Headers: map[string]string{"x-api-key": testKey, "user-agent": "stored-agent"}}
 }
 
 // probe runs a probe and checks that every connection it dialed is closed
@@ -207,6 +207,7 @@ func TestProbeSDKServer(t *testing.T) {
 			assert.Equal(t, "Bearer "+testToken, s.header.Get("Authorization"))
 			assert.Equal(t, testKey, s.header.Get("X-Api-Key"))
 			assert.Empty(t, s.header.Get("Accept-Encoding"))
+			assert.Equal(t, "stored-agent", s.header.Get("User-Agent"), "a stored header is sent as stored")
 			if i > 0 {
 				assert.Equal(t, protocolVersion, s.header.Get(headerProtocolVersion))
 				assert.NotEmpty(t, s.header.Get(headerSessionID))
@@ -355,7 +356,8 @@ func TestProbeTimeout(t *testing.T) {
 	assert.Equal(t, all, f.requests())
 }
 
-// A credential that is no longer stored is not sent again.
+// A credential that is no longer stored is not sent again, also when it
+// was replaced while the connection was being opened.
 func TestProbeSuperseded(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, serveMCP)
@@ -363,6 +365,12 @@ func TestProbeSuperseded(t *testing.T) {
 	r := f.client.Probe(context.Background(), f.credential(), func(context.Context) bool { return calls.Add(1) == 1 })
 	assert.Equal(t, Result{Outcome: Superseded}, r)
 	assert.Equal(t, all[:1], f.requests())
+
+	replaced := newFixture(t, serveMCP)
+	r = replaced.client.Probe(context.Background(), replaced.credential(), func(context.Context) bool { return false })
+	assert.Equal(t, Result{Outcome: Superseded}, r)
+	assert.Len(t, replaced.conns, 1, "the connection was opened")
+	assert.Empty(t, replaced.requests())
 }
 
 // A server that cannot be reached, or whose certificate is not trusted,
