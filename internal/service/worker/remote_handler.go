@@ -561,30 +561,16 @@ func (h *remoteTaskHandler) loadDAG(ctx context.Context, task *coordinatorv1.Tas
 		loaded.cleanup()
 		return nil, err
 	}
-	if task.NodeStep != "" {
-		child, err := loaded.dag.NodeStepChild(task.NodeStep)
-		if err != nil {
-			loaded.cleanup()
-			return nil, fmt.Errorf("failed to load DAG: %w", err)
-		}
-		loaded.dag = child
+	if task.NodeStep == "" {
+		return loaded, nil
 	}
-	if err := undeclaredSandboxError(task, loaded.dag); err != nil {
+	child, err := loaded.dag.NodeStepChild(task.NodeStep)
+	if err != nil {
 		loaded.cleanup()
-		return nil, err
+		return nil, fmt.Errorf("failed to load DAG: %w", err)
 	}
+	loaded.dag = child
 	return loaded, nil
-}
-
-// undeclaredSandboxError refuses a DAG that needs a sandbox when the
-// coordinator matched its task as needing none, as when a workspace bundle
-// holds another revision than the definition the coordinator read. A task of
-// an older coordinator declares no need either way.
-func undeclaredSandboxError(task *coordinatorv1.Task, dag *ir.DAG) error {
-	if task.NeedsSandbox == nil || *task.NeedsSandbox || !dag.NeedsSandbox() {
-		return nil
-	}
-	return fmt.Errorf("the DAG %q that the worker loaded has an untrusted step, which the definition the coordinator matched the task by does not have; the run does not start", task.Target)
 }
 
 // lostNodeStepError refuses the child of a command step with nodes whose

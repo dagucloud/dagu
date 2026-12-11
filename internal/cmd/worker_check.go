@@ -28,16 +28,23 @@ func isWorkerCheck(cmd *cobra.Command) bool {
 	return check
 }
 
-// runWorkerCheck prints the worker's transport, then what each coordinator
-// it would use showed. It fails when a coordinator does not pass. Without
-// worker.coordinators it checks the coordinators in the service registry,
-// and fails since the worker does not start without them.
+// runWorkerCheck checks the sandbox of the worker, then prints the worker's
+// transport and what each coordinator it would use showed. It fails when the
+// sandbox check fails or a coordinator does not pass, and reports both.
+// Without worker.coordinators it checks the coordinators in the service
+// registry, and fails since the worker does not start without them.
 func runWorkerCheck(ctx *Context) error {
+	out := ctx.Command.OutOrStdout()
+	return errors.Join(checkWorkerSandbox(out, ctx.Config.Sandbox), checkWorkerLink(ctx, out))
+}
+
+// checkWorkerLink prints the worker's transport, then what each coordinator
+// it would use showed, and fails when a coordinator does not pass.
+func checkWorkerLink(ctx *Context, out io.Writer) error {
 	start, err := worker.CoordinatorClientConfig(ctx.Config, ctx.serverStores.ServiceRegistry)
 	if err != nil {
 		return err
 	}
-	out := ctx.Command.OutOrStdout()
 	line, ignored := peerTransport(ctx.Config, start.Config.StartTransport)
 	for _, setting := range ignored {
 		_, _ = fmt.Fprintln(out, ignoredSettingWarning(setting))
@@ -59,8 +66,7 @@ func runWorkerCheck(ctx *Context) error {
 			failed++
 		}
 	}
-	sandboxErr := checkWorkerSandbox(out, ctx.Config.Sandbox)
-	return errors.Join(sandboxErr, workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0))
+	return workerCheckVerdict(out, start.Removed, failed, len(members), len(ctx.Config.Worker.Coordinators) == 0)
 }
 
 // checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at

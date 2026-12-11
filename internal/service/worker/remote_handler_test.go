@@ -985,26 +985,6 @@ func TestLoadDAG(t *testing.T) {
 		assert.Contains(t, loaded.dag.Params, "version=1.2")
 	})
 
-	// A DAG with an untrusted step does not start from a task that the
-	// coordinator matched as needing no sandbox. A task of an older
-	// coordinator, which declares no need, loads.
-	t.Run("UndeclaredSandbox", func(t *testing.T) {
-		t.Parallel()
-		handler := &remoteTaskHandler{config: &config.Config{}}
-		task := &coordinatorv1.Task{
-			Target:       "verify",
-			Definition:   "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n",
-			NeedsSandbox: new(false),
-		}
-		_, err := handler.loadDAG(context.Background(), task)
-		require.ErrorContains(t, err, "has an untrusted step, which the definition the coordinator matched the task by does not have")
-
-		task.NeedsSandbox = nil
-		loaded, err := handler.loadDAG(context.Background(), task)
-		require.NoError(t, err)
-		t.Cleanup(loaded.cleanup)
-	})
-
 	// The steps take the skills that the task carries, never the skills
 	// directory of the worker.
 	t.Run("Skills", func(t *testing.T) {

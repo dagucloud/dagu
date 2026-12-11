@@ -500,11 +500,9 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 			)
 			require.Zero(t, dispatcher.callCount.Load())
 
-			// The worker has a sandbox, which the untrusted harness step needs.
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
 				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
-				SandboxMode: string(config.SandboxModeUser),
 			}))
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			require.Equal(t, int32(1), dispatcher.callCount.Load())
@@ -555,11 +553,9 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 			)
 			require.Zero(t, dispatcher.callCount.Load())
 
-			// The worker has a sandbox, which the untrusted harness step needs.
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 				WorkerID: "worker-2", LastHeartbeatAt: time.Now().UTC().UnixMilli(),
 				ConnectionTokens: true, ConnectionConsumers: spec.SupportedConnectionConsumers(),
-				SandboxMode: string(config.SandboxModeUser),
 			}))
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 			require.Equal(t, int32(1), dispatcher.callCount.Load())
