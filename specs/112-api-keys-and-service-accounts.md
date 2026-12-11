@@ -51,8 +51,10 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
-- An account holds at most 10 keys. Expired keys count until deleted.
-- An account may hold no keys.
+- An account holds 0 to 10 keys. Expired keys count until deleted.
+- An account named from a key takes the key's `serviceAccountName`, else
+  its name, else its ID, cut to 64 characters. A taken name gets `-2`,
+  `-3`, and so on, within 64 characters.
 - Deleting an account deletes its keys. Runs, audit entries, and A2A tasks
   keep its ID. Audit entries keep the name they recorded.
 - A change to an account applies to the next request with any of its keys.
@@ -65,7 +67,7 @@ across all keys. These fields are new or change meaning:
 | Field | Meaning |
 | --- | --- |
 | `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
-| `expiresAt` | Optional on any key. The key fails from this time on. |
+| `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
 | `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `projectGrants`. |
 
 - A service-account key has no access of its own. Answers show its
@@ -73,7 +75,6 @@ across all keys. These fields are new or change meaning:
   name.
 - `allowedSurfaces` stays on the key.
 - A key never moves to another account or changes its kind of owner.
-- New keys do not expire unless the request sets `expiresAt`.
 - On create, `expiresAt` must be in the future, else 400. A change may set
   any time. A past time expires the key at once. `null` removes the expiry.
 - An expired key stays listed until it is deleted.
@@ -119,16 +120,18 @@ the other.
 
 ### A User's Key Follows Its Owner
 
-In each scope, a user's key has the lower of its own role and its owner's
-current role there. A scope is the server, a workspace, or a project. Roles
-rank `viewer` < `operator` < `developer` < `manager` < `admin`. Having no
-role ranks below `viewer`.
+A user's key never has more access than its owner has now. A scope is the
+server, a workspace, or a project. In each scope, the first rule that
+applies gives the key's role there:
+
+1. If the key or its owner has no role there, the key has none.
+2. If either role comes only from a fallback grant (Spec 102), the key has
+   a fallback grant, which `effectiveAccess` shows as a `viewer` grant.
+3. Otherwise the key has the lower of the two roles, ranked `viewer` <
+   `operator` < `developer` < `manager` < `admin`.
 
 - The owner's role in a project is the higher of the owner's server-wide
   role and the owner's grants there, group grants included.
-- If the key's or the owner's role in a project comes only from a
-  fallback grant (Spec 102), the key's role there is a fallback grant too,
-  which `effectiveAccess` shows as a `viewer` grant.
 - The owner is read on every request, so a change applies at once.
 - The key's own access never changes. Raising the owner restores the key
   up to its own access.
@@ -161,11 +164,12 @@ Who may manage an account, and its keys:
   `manager`. An account with a server-wide role or a workspace grant needs
   an admin.
 - While projects are off, only admins manage accounts.
-- A caller who can manage no account gets 403 on every path.
+- A caller who is neither an admin nor, while projects are on, `manager`
+  in some project gets 403 on every path.
 - An account the caller cannot manage is not listed, and its paths answer
   404.
-- A grant on a project the caller cannot see answers 400, as a project
-  that does not exist does.
+- A grant on a project the caller cannot see gets the same answer, status
+  and body, as a project that does not exist: 400.
 - Any other create or change that would leave an account the caller
   cannot manage answers 403.
 
@@ -178,40 +182,36 @@ and create and change accept `expiresAt`.
   service-account key when it manages the account. A user's key is
   managed by an admin, or by its owner under the same project-manager
   rule as an account.
-- Creating a service-account key also creates its account. The account
-  takes its name from `serviceAccountName`, else the key name, and its
-  access from the request. If the account cannot be created, the request
-  creates nothing.
+- Creating a service-account key also creates its account, named from
+  the key, with the request's access. If the account cannot be created,
+  the request creates nothing.
 - A change to a service-account key's `name`, `description`,
   `allowedSurfaces`, or `expiresAt` changes the key.
 - A change to its `role`, `workspaceAccess`, `projectGrants`, or
   `serviceAccountName` changes the account, if the account has one key.
-- Resending a field's current value is not a change. The UI resends every
-  field on edit.
+  A new name follows the same naming rule. `/api-keys` never refuses a
+  request because of the account's name.
+- Resending a field's current value is not a change.
 - `ownerUserId` on a service-account key is ignored, as today.
 - Deleting the last key of an account keeps the account.
 
-`/api-keys` refuses three requests it accepted before:
+`/api-keys` refuses two requests it accepted before:
 
 | Request | Answer |
 | --- | --- |
-| Create a service-account key whose account name is taken | 409 |
 | Change the access or `serviceAccountName` of a key whose account has other keys | 409, naming the account |
 | Change a key's `attributionClass` | 400 |
 
 ### Rotation
-
-To rotate, create a new key on the account, deploy it, then delete the old
-key or let it expire.
 
 The account page has a Rotate action on each key. It creates a key with the
 old key's surfaces and a name the operator gives. It sets the old key to
 expire in 7 days, or at a time the operator gives, but never later than its
 current expiry. It shows the new secret once. When the account already
 holds 10 keys, Rotate answers 409 and changes nothing. If the new key is
-created but the old key's expiry cannot be set, both keys work, the old key
-keeps its expiry, and the UI shows the new secret and says the old key was
-not set to expire.
+created but the old key's expiry cannot be set, the new key stays created,
+the old key keeps its previous expiry, and the UI shows the new secret and
+says the old key was not set to expire.
 
 ### Audit
 
@@ -226,9 +226,8 @@ the account and, for a key change, the key. No entry holds a secret.
 
 - A `PATCH` that changes `disabled` and other fields writes two entries.
 - Deleting an account writes only `service_account_delete`.
-- Creating a service-account key through `/api-keys` writes
-  `service_account_create` and `api_key_create`.
-- A `/api-keys` change that changes the account writes
+- Through `/api-keys`, creating a service-account key also writes
+  `service_account_create`, and changing its account writes
   `service_account_update`.
 
 ### Project Delete
@@ -245,7 +244,7 @@ an account to every service-account key that has none:
 | Account field | Value |
 | --- | --- |
 | `id` | The key's current subject ID. For keys made before this spec, `api_key:<key id>`. |
-| `name` | The key's `serviceAccountName`, else its name, else its key ID, the first one not blank, cut to 64 characters. A taken name gets `-2`, `-3`, and so on, still within 64 characters. |
+| `name` | Named from the key, as in [Service Accounts](#service-accounts). |
 | Access | The key's role and grants. The account is enabled. |
 | `createdAt`, `createdBy` | The key's. |
 
@@ -260,8 +259,8 @@ an account to every service-account key that has none:
 - The migration reads only keys and accounts.
 - If an account cannot be stored, the process logs the key and does not
   start, so no working key turns into a 401.
-- Users' keys do not migrate. A user's key with more access than its owner
-  gets its owner's access after the upgrade.
+- Users' keys do not migrate. After the upgrade, a user's key has its
+  `effectiveAccess`.
 - Where Spec 102 converts or removes a key's workspace access or grants,
   as when projects are turned on, it does so on a service-account key's
   account, fallback grant included.
@@ -273,8 +272,9 @@ an account to every service-account key that has none:
   that access and their subject ID.
 - An older binary ignores the owner limit, `disabled`, and `expiresAt`. A
   capped user's key regains its own access, and keys of disabled accounts
-  and expired keys work again. Before downgrading, delete those keys and
-  lower each capped user's key to its owner's access.
+  and expired keys work again. Before downgrading, delete those keys, and
+  set each capped user's key to its `effectiveAccess`, or delete it when
+  that leaves it no role.
 - A change an older binary makes to a service-account key's access is not
   carried to its account. After upgrading again, the account's access
   applies.
@@ -301,14 +301,14 @@ A refused request changes nothing.
 | Unknown or expired key | 401 |
 | Key of a missing or disabled account, or of a missing or disabled owner | 401 |
 | Key without the request's surface | 403 on REST and MCP, 401 on A2A |
-| Account name empty or over 64 characters | 400 |
+| Account name empty or over 64 characters, on `/service-accounts` | 400 |
 | Invalid role, workspace access, grant, or surface, or a grant on a project the caller cannot see | 400 |
 | `expiresAt` on create that is not in the future | 400 |
 | `attributionClass` change through `/api-keys` | 400 |
-| Account name taken, ignoring case | 409 |
+| Account name taken, ignoring case, on `/service-accounts` | 409 |
 | Key name taken | 409 |
 | 11th key on an account | 409 |
 | Access or account name change through `/api-keys` on an account with other keys | 409, naming the account |
-| Caller who can manage no account | 403 |
+| Caller who is neither an admin nor a project `manager` | 403 |
 | Create or change the caller may not make | 403 |
 | Account or key that does not exist or that the caller cannot manage | 404 |
