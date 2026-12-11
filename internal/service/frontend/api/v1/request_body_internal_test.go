@@ -4,6 +4,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	oapimiddleware "github.com/oapi-codegen/nethttp-middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -129,105 +132,134 @@ func TestClosedBodyMiddleware(t *testing.T) {
 	assert.Equal(t, []string{"", ""}, reached)
 }
 
-const closedBodyTestKey = "sk-ant-api03-SECRET-VALUE-0123456789"
+// A connection write that sends a credential with the wrong JSON type, such
+// as a number out of range where a string is expected, is refused without
+// the value in the answer by the body check of the connection routes. The
+// strict request validation still checks every other route as before, so a
+// skills write without a Content-Type is refused.
+func TestConnectionWriteErrorsHoldNoValue(t *testing.T) {
+	t.Parallel()
+	swagger := testSwagger(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	closed := closedBodyMiddleware(swagger, "/api/v1")(next)
+	const value = "123456789123456789"
+	number := value + "e400"
+	for _, req := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/connections", `{"name":"docs","grant":"static","resource":"https://docs.example.com/mcp","token":` + number + `}`},
+		{http.MethodPost, "/api/v1/connections", `{"name":"docs","grant":"static","resource":"https://docs.example.com/mcp","headers":{"x-api-key":` + number + `}}`},
+		{http.MethodPatch, "/api/v1/connections/docs", `{"token":` + number + `}`},
+		{http.MethodPost, "/api/v1/connections", `{"name":"main","provider":"model","preset":"anthropic","key":` + number + `}`},
+		{http.MethodPatch, "/api/v1/connections/main", `{"key":` + number + `}`},
+	} {
+		w := sendRequest(closed, req.method, req.path, "application/json", req.body)
+		assert.Equal(t, http.StatusBadRequest, w.Code, req.body)
+		assert.NotContains(t, w.Body.String(), value, req.body)
+	}
 
-// closedBodyRecorder serves the closed-body middleware in front of a handler
-// that records each body it reads.
-type closedBodyRecorder struct {
-	handler http.Handler
-	reached []string
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
+	w := sendRequest(strict, http.MethodPut, "/api/v1/skills/demo", "", `{"content":"x"}`)
+	assert.Equal(t, http.StatusBadRequest, w.Code, "a skills write without a Content-Type is refused")
 }
 
-func newClosedBodyRecorder(t *testing.T) *closedBodyRecorder {
+// For a connection's create or change, every request the router sends to
+// those operations, also with an escaped character in the connection's
+// name, gets a 400 from strict validation that holds no substring of the
+// request body or of the path parameter: it names a field the schema
+// declares and the keyword it broke, and says that an unknown field was
+// sent without naming it.
+func TestStrictValidationQuotesNoRequestText(t *testing.T) {
+	t.Parallel()
+	swagger := testSwagger(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
+	const marker = "privatemarker"
+	number := "987654321987654321e400"
+	create := `"name":"docs","grant":"static","resource":"https://docs.example.com/mcp-` + marker + `"`
+	for _, tt := range []struct {
+		name, method, path, body, want string
+		secrets                        []string
+	}{
+		{name: "TokenType", method: http.MethodPost, path: "/api/v1/connections",
+			body: `{` + create + `,"token":` + number + `}`, want: `field "/token" breaks the schema rule "type"`,
+			secrets: []string{"987654321987654321", marker}},
+		{name: "HeaderType", method: http.MethodPost, path: "/api/v1/connections",
+			body: `{` + create + `,"headers":{"x-` + marker + `":` + number + `}}`, want: `field "/headers" breaks the schema rule "type"`,
+			secrets: []string{"987654321987654321", marker}},
+		{name: "UnknownField", method: http.MethodPost, path: "/api/v1/connections",
+			body: `{` + create + `,"secret_` + marker + `":"x"}`, want: "an unknown field was sent",
+			secrets: []string{marker}},
+		{name: "GrantEnum", method: http.MethodPost, path: "/api/v1/connections",
+			body: `{"name":"docs","grant":"grant-` + marker + `"}`, want: `field "/grant" breaks the schema rule "enum"`,
+			secrets: []string{marker}},
+		{name: "ProviderEnum", method: http.MethodPost, path: "/api/v1/connections",
+			body: `{"name":"docs","provider":"provider-` + marker + `"}`, want: `field "/provider" breaks the schema rule "enum"`,
+			secrets: []string{marker}},
+		{name: "ProtocolsKey", method: http.MethodPatch, path: "/api/v1/connections/docs",
+			body: `{"protocols":{"p-` + marker + `":{"baseUrl":42}}}`, want: `field "/protocols" breaks the schema rule "type"`,
+			secrets: []string{marker}},
+		{name: "EscapedSlashInName", method: http.MethodPatch, path: "/api/v1/connections/docs%2F" + marker,
+			body: `{"token":` + number + `}`, want: `field "/token"`,
+			secrets: []string{"987654321987654321", marker}},
+		{name: "EscapedSpaceInName", method: http.MethodPatch, path: "/api/v1/connections/docs%20" + marker,
+			body: `{"token":` + number + `}`, want: `field "/token"`,
+			secrets: []string{"987654321987654321", marker}},
+		{name: "EscapedPercentInName", method: http.MethodPatch, path: "/api/v1/connections/docs%25" + marker,
+			body: `{"token":` + number + `}`, want: `field "/token"`,
+			secrets: []string{"987654321987654321", marker}},
+	} {
+		w := sendRequest(strict, tt.method, tt.path, "application/json", tt.body)
+		assert.Equal(t, http.StatusBadRequest, w.Code, tt.name)
+		assert.Contains(t, w.Body.String(), tt.want, tt.name)
+		for _, secret := range tt.secrets {
+			assert.NotContains(t, w.Body.String(), secret, tt.name)
+		}
+	}
+}
+
+// Every request that is not a connection's create or change gets the
+// status and text of strict validation as on main, where the validator
+// had no error handler.
+func TestStrictValidationAnswersAsBefore(t *testing.T) {
+	t.Parallel()
+	swagger := testSwagger(t)
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	strict := (&API{}).createValidatorMiddleware(swagger)(next)
+	onMain := oapimiddleware.OapiRequestValidatorWithOptions(testSwagger(t), &oapimiddleware.Options{
+		SilenceServersWarning: true,
+		Options: openapi3filter.Options{
+			AuthenticationFunc: func(context.Context, *openapi3filter.AuthenticationInput) error { return nil },
+		},
+	})(next)
+	for _, req := range []struct{ method, path, contentType, body string }{
+		{http.MethodPost, "/api/v1/skills-download", "application/json", `{"names":"demo"}`},
+		{http.MethodPut, "/api/v1/skills/demo", "", `{"content":"x"}`},
+		{http.MethodPost, "/api/v1/notification-settings/connection", "application/json", `{"app":42,"scopes":[],"boundHosts":[]}`},
+		{http.MethodGet, "/api/v1/no-such-route", "", ""},
+		{http.MethodDelete, "/api/v1/connection-providers", "", ""},
+	} {
+		got := sendRequest(strict, req.method, req.path, req.contentType, req.body)
+		want := sendRequest(onMain, req.method, req.path, req.contentType, req.body)
+		assert.Equal(t, want.Code, got.Code, "%s %s", req.method, req.path)
+		assert.Equal(t, want.Body.String(), got.Body.String(), "%s %s", req.method, req.path)
+		assert.NotEqual(t, http.StatusNoContent, got.Code, "%s %s is refused", req.method, req.path)
+	}
+}
+
+func testSwagger(t *testing.T) *openapi3.T {
 	t.Helper()
 	base, err := loadBaseOpenAPISpec()
 	require.NoError(t, err)
 	swagger := *base
 	swagger.Servers = openapi3.Servers{&openapi3.Server{URL: "/api/v1"}}
-	rec := &closedBodyRecorder{}
-	rec.handler = closedBodyMiddleware(&swagger, "/api/v1")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		rec.reached = append(rec.reached, string(body))
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	return rec
+	return &swagger
 }
 
-// send serves one request. An empty contentType sends no Content-Type header.
-func (rec *closedBodyRecorder) send(method, path, contentType, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+func sendRequest(handler http.Handler, method, path, contentType, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
+		r.Header.Set("Content-Type", contentType)
 	}
 	w := httptest.NewRecorder()
-	rec.handler.ServeHTTP(w, req)
+	handler.ServeHTTP(w, r)
 	return w
-}
-
-// The AI and skills routes refuse a JSON body with a field that the schema does
-// not have, and a body over the limit, also with strict validation off. The
-// error never quotes a value of the body: a value can be a key.
-func TestClosedBodyMiddlewareAIRoutes(t *testing.T) {
-	t.Parallel()
-	rec := newClosedBodyRecorder(t)
-
-	good := `{"name":"cle1","preset":"anthropic","protocol":"anthropic","scope":"global","allow":{"workspaces":["*"],"dags":["*"]},"key":"` + closedBodyTestKey + `"}`
-	w := rec.send(http.MethodPost, "/api/v1/ai/endpoints", "application/json", good)
-	assert.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
-	require.Equal(t, []string{good}, rec.reached, "the handler reads the whole body")
-
-	for name, body := range map[string]string{
-		"unknown field":        `{"name":"cle1","preset":"anthropic","protocol":"anthropic","scope":"global","allow":{"dags":["*"]},"key":"` + closedBodyTestKey + `","baseURL":"x"}`,
-		"unknown nested field": `{"name":"cle1","preset":"anthropic","protocol":"anthropic","scope":"global","allow":{"dags":["*"],"dag":["x"]},"key":"` + closedBodyTestKey + `"}`,
-		"wrong type":           `{"name":"cle1","preset":"anthropic","protocol":"anthropic","scope":"global","allow":{"dags":["*"]},"key":123,"description":"` + closedBodyTestKey + `"}`,
-	} {
-		w := rec.send(http.MethodPost, "/api/v1/ai/endpoints", "application/json", body)
-		assert.Equal(t, http.StatusBadRequest, w.Code, name)
-		assert.Contains(t, w.Body.String(), `"code":"bad_request"`, name)
-		assert.NotContains(t, w.Body.String(), closedBodyTestKey, name)
-	}
-	w = rec.send(http.MethodPut, "/api/v1/ai/mcp-servers/docs/credentials", "application/json", `{"tokens":"x"}`)
-	assert.Equal(t, http.StatusBadRequest, w.Code, "a misspelled field does not clear the credentials")
-
-	w = rec.send(http.MethodPost, "/api/v1/ai/endpoints", "application/json", `{"description":"`+strings.Repeat("a", maxAIRequestBodyBytes)+`"}`)
-	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
-	w = rec.send(http.MethodPut, "/api/v1/skills/demo", "application/json", `{"content":"`+strings.Repeat("a", maxSkillsRequestBodyBytes)+`"}`)
-	assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code)
-
-	// Another route passes as it is.
-	rec.reached = nil
-	w = rec.send(http.MethodPost, "/api/v1/other", "application/json", `{"anything":1}`)
-	assert.Equal(t, http.StatusNoContent, w.Code)
-	assert.Equal(t, []string{`{"anything":1}`}, rec.reached)
-}
-
-// The generated handlers decode a JSON body whatever its Content-Type says, so a
-// body with no type or another type must not skip the check.
-func TestClosedBodyMiddlewareChecksEveryContentType(t *testing.T) {
-	t.Parallel()
-	rec := newClosedBodyRecorder(t)
-
-	for _, contentType := range []string{"", "text/plain"} {
-		w := rec.send(http.MethodPut, "/api/v1/ai/mcp-servers/docs/credentials", contentType, `{"tokens":"x"}`)
-		assert.Equal(t, http.StatusBadRequest, w.Code, "Content-Type %q", contentType)
-		w = rec.send(http.MethodPut, "/api/v1/ai/mcp-servers/docs/credentials", contentType, `{"description":"`+strings.Repeat("a", maxAIRequestBodyBytes)+`"}`)
-		assert.Equal(t, http.StatusRequestEntityTooLarge, w.Code, "Content-Type %q", contentType)
-	}
-	assert.Empty(t, rec.reached)
-
-	w := rec.send(http.MethodPost, "/api/v1/ai/endpoints/cle1/models/reload", "", "")
-	assert.Equal(t, http.StatusNoContent, w.Code, "a route with no body needs no Content-Type")
-}
-
-// A path or a method under /ai/ that the document does not have reaches the
-// router, which answers 404 or 405, not the 400 of a body check.
-func TestClosedBodyMiddlewarePassesUnknownRoutes(t *testing.T) {
-	t.Parallel()
-	rec := newClosedBodyRecorder(t)
-
-	w := rec.send(http.MethodPost, "/api/v1/ai/unknown", "application/json", `{"a":1}`)
-	assert.Equal(t, http.StatusNoContent, w.Code)
-	w = rec.send(http.MethodPut, "/api/v1/ai/endpoints", "application/json", `{"b":2}`)
-	assert.Equal(t, http.StatusNoContent, w.Code)
-	assert.Equal(t, []string{`{"a":1}`, `{"b":2}`}, rec.reached)
 }

@@ -65,7 +65,7 @@ func enterAsync(ctx context.Context, enter func(context.Context, *Node) (func(),
 // isolatedContext returns the context of a run of steps in a process with a
 // restricted user.
 func isolatedContext(steps ...ir.Step) context.Context {
-	ctx := config.WithConfig(context.Background(), &config.Config{Untrusted: config.UntrustedConfig{Enabled: true}})
+	ctx := config.WithConfig(context.Background(), &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser}})
 	return NewContext(ctx, &ir.DAG{Steps: steps}, "run-1", "dag.log")
 }
 
@@ -126,15 +126,15 @@ func TestStepGateLetsStepsPass(t *testing.T) {
 
 	agentStep := ir.Step{Name: "agent", Untrusted: true}
 	for name, tc := range map[string]struct {
-		cfg   config.UntrustedConfig
+		cfg   config.SandboxConfig
 		other ir.Step
 	}{
-		"no restricted user": {config.UntrustedConfig{IsolationOff: true}, ir.Step{Name: "check"}},
-		"foreach step":       {config.UntrustedConfig{Enabled: true}, ir.Step{Name: "items", Foreach: &ir.ForeachConfig{}}},
+		"no restricted user": {config.SandboxConfig{Mode: config.SandboxModeOff}, ir.Step{Name: "check"}},
+		"foreach step":       {config.SandboxConfig{Mode: config.SandboxModeUser}, ir.Step{Name: "items", Foreach: &ir.ForeachConfig{}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := config.WithConfig(context.Background(), &config.Config{Untrusted: tc.cfg})
+			ctx := config.WithConfig(context.Background(), &config.Config{Sandbox: tc.cfg})
 			ctx = NewContext(ctx, &ir.DAG{Steps: []ir.Step{agentStep, tc.other}}, "run-1", "dag.log")
 
 			agent, _ := gateNode(agentStep)
@@ -341,7 +341,7 @@ func TestCopyWebhookPayload(t *testing.T) {
 
 	session, err := untrusted.Begin(context.Background(), untrusted.Request{
 		StepName: "verify",
-		Config:   config.UntrustedConfig{IsolationOff: true},
+		Config:   config.SandboxConfig{Mode: config.SandboxModeOff},
 		Log:      io.Discard,
 	})
 	require.NoError(t, err)

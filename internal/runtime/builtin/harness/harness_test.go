@@ -2559,7 +2559,7 @@ func TestUntrustedHarnessRunsOnTheHost(t *testing.T) {
 	t.Parallel()
 
 	ctx := newHarnessTestContext(t, nil, ir.Step{Name: "review"})
-	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "review", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	step, err := untrusted.Begin(ctx, untrusted.Request{StepName: "review", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
 	require.NoError(t, err)
 	ctx = untrusted.WithStep(ctx, step)
 

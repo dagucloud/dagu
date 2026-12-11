@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -351,6 +352,23 @@ func TestCreateOAuthAppProviders(t *testing.T) {
 		resp, err := f.api.CreateOAuthApp(f.admin(), apigen.CreateOAuthAppRequestObject{Body: body})
 		requireStatus(t, http.StatusBadRequest, expectResponse[apigen.CreateOAuthApp201JSONResponse](resp, err))
 	}
+}
+
+// The API takes no provider microsoft and no service_account client type,
+// and refuses each as it refuses any other unknown provider or client type.
+func TestCreateOAuthAppRefusesRemovedValues(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true })
+	token := getAdminToken(t, server)
+	post := func(change map[string]any, status int) {
+		t.Helper()
+		body := map[string]any{"name": "Google", "provider": "google", "clientId": "client-id", "clientSecret": testClientSecret, "clientType": "web"}
+		maps.Copy(body, change)
+		server.Client().Post("/api/v1/oauth-apps", body).WithBearerToken(token).ExpectStatus(status).Send(t)
+	}
+	post(nil, http.StatusCreated)
+	post(map[string]any{"provider": "microsoft"}, http.StatusBadRequest)
+	post(map[string]any{"clientType": "service_account"}, http.StatusBadRequest)
 }
 
 // A workspace that owns connections cannot be deleted or renamed, since a

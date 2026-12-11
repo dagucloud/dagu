@@ -110,9 +110,9 @@ One computer step at a time holds a user's desktop, across every Dagu
 process that user runs on the host, whatever their data directories, and
 only a step that holds it sends pointer or key input or moves a window or
 the focus. An operation holds the desktop from the look at the screen its
-input is based on until it ends: a `launch`, an `act` the model drives, a
-replayed action other than an element performing a pattern itself, a
-model-read `extract`, a statement check, a `screenshot`, and the capture of
+input is based on until it ends: a `launch`, an `act` the model drives from
+its first action that needs the pointer or the keyboard, a replayed action
+other than an element performing a pattern itself, a model-read `extract`, a statement check, a `screenshot`, and the capture of
 a screenshot the step's `screenshots` policy takes. Focusing an element,
 which on Windows brings its window forward, bringing a window forward, and
 restoring a minimized one count as input too, and so does every element
@@ -136,6 +136,28 @@ the step works in no application yet, or that application's window is not
 open or is minimized, the operation holds the desktop and reads the window
 in front, as one holding the desktop always does.
 
+An `act` the model drives starts without the desktop when the step works in
+an application whose window is open and the host reads elements. The model
+is shown that application's windows alone, wherever they are, and never the
+window a person has in front; when they cannot be captured there, the act
+holds the desktop from that look. An element the model names by its id
+performs its pattern, or takes a field's value, in the window where it is.
+The act takes the desktop, waiting for a person using it to pause, and
+brings its window forward for the first action that needs more: an action
+at a position on the screen, keys, choosing an option, focusing a field, an
+element with no pattern for the action, and, on Windows, every element
+pattern. It then holds the desktop until it ends. Without the desktop an
+act maximizes no window.
+
+An element's pattern that fails once the element may have acted, as when
+the application does not answer in time, leaves the operation unsettled. A
+step that fails while an operation is unsettled says which element it was,
+and neither its `retry_policy` nor its `repeat_policy` runs it again, since
+a second attempt could do the action twice. A pattern the element refused,
+one that only opens a control, and one the operation ended before sending
+leave nothing unsettled. A DAG-level `retry_policy` and a manual retry
+still run the step again.
+
 Two steps working in one application take turns, since they share its
 windows. A step holds the application it works in from its first operation
 there until the step ends or works in another; a step that finds the
@@ -144,9 +166,9 @@ the application before the desktop and never waits for one while holding
 the desktop: before a look its next input is based on, a step that holds
 the desktop and needs an application another step holds lets the desktop
 go, waits for the application, and takes the desktop again, unless a button
-it pressed is still down. An `act` the model drives holds the desktop
-across its turns, so an application its actions move into is taken at the
-step's next operation.
+it pressed is still down. An `act` the model drives that holds the desktop
+holds it across its turns, so an application its actions move into is taken
+at the step's next operation.
 
 On Windows, a step cannot operate an application whose process runs at a
 higher integrity level than Dagu, such as one run as administrator when Dagu
@@ -352,6 +374,22 @@ not count toward `max_actions`. The waiting does not count toward the
 operation timeout, which bounds what the step does, not what it waits for;
 a person who keeps using the desktop for an hour fails the operation.
 `idle: 0` turns the waiting and the skipping off.
+
+`screen` sets how a step comes to take the desktop. Under `when_away`, the
+default, it takes it once nobody has used the desktop for `idle`. Under
+`ask` it takes it only once a person lets it: the first operation that
+needs the desktop puts the step in Waiting with a permission named
+`computer.screen`, holding neither the desktop nor its application, and
+nothing that needs the desktop runs meanwhile, a screenshot of a failure
+included. A person who allows it resumes the step at that operation, which
+then holds the desktop as under `when_away` for the rest of the attempt; one
+who refuses fails the step. An operation that pauses before any of its
+elements acted runs from its start. An `act` the model drives that pauses
+after elements acted in its window goes on with the model from what it
+carried out, which is neither repeated nor left out of its recording. Any
+other operation in which an element already acted takes the desktop as
+under `when_away`, since it cannot start over. The step waits up to 24
+hours for the answer.
 
 A step that runs in a remote desktop session rather than the one attached
 to the physical console does not wait for a person unless `with.idle` is

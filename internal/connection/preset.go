@@ -131,10 +131,7 @@ var presets = []Preset{
 }
 
 // userScopes are asked for by every connection of a provider that signs in
-// a user, whatever its services. Google's let Dagu show the account. A
-// service account connection takes its account from its subject instead,
-// and domain-wide delegation fails a token request for a scope the admin
-// did not authorize.
+// a user, whatever its services. Google's let Dagu show the account.
 var userScopes = map[Provider][]string{
 	ProviderGoogle: {"openid", "email"},
 }

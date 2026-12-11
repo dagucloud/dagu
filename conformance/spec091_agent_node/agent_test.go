@@ -105,10 +105,10 @@ func newProject(t *testing.T) *project {
 }
 
 // start runs dagu start on fixture with params. An agent.run step is
-// untrusted, and isolation off runs it without a restricted user (Spec 103).
+// untrusted, and sandbox.mode: off runs it without a restricted user (Spec 103).
 func (p *project) start(fixture string, params ...string) *harness.Result {
 	p.t.Helper()
-	args := []string{"start", "--config", "untrusted_off_config.yaml", fixture}
+	args := []string{"start", "--config", "sandbox_off_config.yaml", fixture}
 	if len(params) > 0 {
 		args = append(append(args, "--"), params...)
 	}

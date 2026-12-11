@@ -9,9 +9,8 @@ import (
 	"sort"
 )
 
-// The blocks agent_tools, ai, untrusted and coordinator.worker_pools are closed.
-// These helpers read their values and make their error messages. The loader
-// changes no value to make it fit.
+// The blocks sandbox and agent_tools are closed. These helpers read their
+// values and make their error messages. The loader changes no value to make it fit.
 
 // showConfigValue shows a raw value in an error message.
 func showConfigValue(value any) string {

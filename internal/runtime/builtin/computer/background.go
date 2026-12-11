@@ -5,6 +5,7 @@ package computer
 
 import (
 	"context"
+	"image"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -74,6 +75,40 @@ func (r *run) ownRead() (w desktop.WindowID, scoped bool, err error) {
 		return desktop.WindowID{}, false, desktop.ErrNoWindow
 	}
 	return *r.own, true, nil
+}
+
+// working names the window the step works in now: the one in front while
+// it holds the desktop, and its own while it does not.
+func (r *run) working() desktop.WindowID {
+	if r.lease == nil && r.own != nil {
+		return *r.own
+	}
+	return r.driver.FocusedWindow()
+}
+
+// appAt names the application an action at a display position lands in:
+// the one whose window is there while the step holds the desktop, and its
+// own window's while it does not, whatever covers that window.
+func (r *run) appAt(at image.Point) string {
+	if r.lease == nil && r.own != nil {
+		return r.own.App
+	}
+	return r.driver.WindowAt(at).App
+}
+
+// reachAct makes the window of the application the step works in the one
+// an act looks at and reads, where it is, when the host reads elements,
+// which an act needs to work a window it cannot point at. Otherwise the act
+// holds the desktop from its first look, as it does once an action needs
+// the pointer or the keyboard; see actLoop.takeScreen.
+func (r *run) reachAct(ctx context.Context) error {
+	if r.lease != nil {
+		return nil
+	}
+	if _, err := r.elementsIfAvailable(); err != nil {
+		return r.takeDesktop(ctx, r.homeApp())
+	}
+	return r.reach(ctx, r.homeApp(), "")
 }
 
 // settledWindows lists the windows whose opening and closing the step lets

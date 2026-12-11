@@ -216,35 +216,35 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
-    "untrusted": {
+    "sandbox": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "isolation": {
+        "mode": {
           "type": "string",
-          "enum": ["on", "off"],
-          "default": "on",
-          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user; for development only."
+          "enum": ["user", "off"],
+          "description": "How an untrusted step runs. With user, it runs as the restricted user of uid and gid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
         },
         "uid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
-          "description": "User ID of the restricted user that runs untrusted steps. Not the user ID of the process."
+          "description": "User ID of the restricted user of the mode user. Not the user ID of the process."
         },
         "gid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
-          "description": "Group ID of the restricted user. Not the group ID of the process."
+          "description": "Group ID of the restricted user of the mode user. Not the group ID of the process."
         }
       },
-      "dependencies": { "uid": ["gid"], "gid": ["uid"] },
-      "not": {
-        "properties": { "isolation": { "const": "off" } },
-        "required": ["isolation", "uid"]
+      "if": {
+        "properties": { "mode": { "const": "user" } },
+        "required": ["mode"]
       },
-      "description": "The restricted user of untrusted steps (Spec 103). Read from the configuration file only."
+      "then": { "required": ["uid", "gid"] },
+      "else": { "not": { "anyOf": [{ "required": ["uid"] }, { "required": ["gid"] }] } },
+      "description": "The sandbox of untrusted steps (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"

@@ -37,7 +37,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	}
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
-		Config:      config.GetConfig(ctx).Untrusted,
+		Config:      config.GetConfig(ctx).Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		ManagedRoot: config.GetConfig(ctx).Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
@@ -130,8 +130,8 @@ func copyFile(src, dst string) (err error) {
 // The caller calls the returned function at the end of the step, which
 // removes the private HOME.
 func withTrustedHome(ctx context.Context, node *Node) (context.Context, func(), error) {
-	cfg := config.GetConfig(ctx).Untrusted
-	if !cfg.Enabled {
+	cfg := config.GetConfig(ctx).Sandbox
+	if cfg.Mode != config.SandboxModeUser {
 		return ctx, func() {}, nil
 	}
 	env, ok := LookupEnv(ctx)
@@ -164,7 +164,7 @@ func untrustedRun(ctx context.Context) bool {
 // isolatedRun reports whether the run has an untrusted step and the
 // configuration has a restricted user.
 func isolatedRun(ctx context.Context) bool {
-	return untrustedRun(ctx) && config.GetConfig(ctx).Untrusted.Enabled
+	return untrustedRun(ctx) && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
 }
 
 // gatedStep reports whether the step takes a place in the gate of its run. A

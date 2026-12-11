@@ -268,7 +268,7 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.
-- `services`, `scopes`, `subject`, `bound_hosts`, and `resource` do not
+- `services`, `scopes`, `bound_hosts`, and `resource` do not
   apply.
 - `allow_token_export` is always off. No step, `secrets` entry, or route
   reads the key of a model connection. Only the steps of [Keys](#keys)
@@ -325,7 +325,7 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 
 - A shared key is an app with the provider `model`. It holds `preset`,
   `protocols`, `models_url`, and the key, encrypted as Spec 107 keeps a
-  service account key. It has no `kind`, `client_id`, `client_type`, or
+  client secret. It has no `kind`, `client_id`, `client_type`, or
   `endpoints`. Apps are server-wide, as Spec 107 states.
 - Only an admin creates, changes, rotates, shares, or deletes a shared
   key. A rotation works while connections use the key. Only a delete
@@ -573,7 +573,7 @@ admission with `protocol_mismatch`.
   point at the gateway.
 - A step that runs as the Dagu user can read `<data_dir>`, which holds
   `auth/encryption_key` by default. That is every trusted step, and an
-  untrusted step under `untrusted.isolation: off`, which Spec 092 needs
+  untrusted step under `sandbox.mode: off`, which Spec 092 needs
   when the coordinator is off. For such a step, a connection does not
   hide its key from the agent or from DAG authors. Creating a connection
   on such a server says so, as Spec 107 states.

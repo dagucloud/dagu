@@ -12,8 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
 // processPrivileges reads /proc/self/status.
@@ -136,54 +134,6 @@ func checkPtraceScope(value string) error {
 func workerGroups() []int {
 	groups, _ := os.Getgroups()
 	return append(groups, os.Getegid())
-}
-
-// CheckExecutable reports whether the restricted user of cfg can run the
-// regular file at path: each folder above it lets the user pass, and the mode
-// of the file lets the user run it. Spec 092, "Start", check 3, can use it for
-// the binary of an agent worker. The error names the path.
-func CheckExecutable(path string, cfg config.UntrustedConfig) error {
-	if !cfg.Enabled {
-		return errors.New(`key "untrusted.uid" is not set`)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("binary %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("binary %s is not a regular file", path)
-	}
-	return checkRunnable(path, cfg.UID, cfg.GID)
-}
-
-// checkRunnable reports whether the user uid of the group gid can run the
-// regular file at path.
-func checkRunnable(path string, uid, gid uint32) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Errorf("binary %s: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("binary %s is not a regular file", path)
-	}
-	if err := (&isolation{uid: uid, gid: gid}).checkTraversable(path); err != nil {
-		return fmt.Errorf("binary %s: %w", path, err)
-	}
-	owner, group := ownerOf(info)
-	perm := info.Mode().Perm()
-	var runnable bool
-	switch {
-	case owner == int(uid):
-		runnable = perm&0o100 != 0
-	case group == int(gid):
-		runnable = perm&0o010 != 0
-	default:
-		runnable = perm&0o001 != 0
-	}
-	if !runnable {
-		return fmt.Errorf("binary %s has the mode %04o: the restricted user %d cannot run it", path, perm, uid)
-	}
-	return nil
 }
 
 // procHidePID returns the option hidepid of the mount /proc when it hides

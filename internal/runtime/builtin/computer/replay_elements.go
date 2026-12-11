@@ -638,11 +638,22 @@ func (r *run) recordedApp(rec recordedAction) string {
 // pattern refused before it acted sent nothing, so a person's input just
 // before it still counts, as does any a step without the desktop meets: its
 // patterns send no keys, and the input is a person's that the step's next
-// input must make way for.
+// input must make way for. A pattern that failed once the element may have
+// acted leaves the operation unsettled, unless it only opens a control,
+// which changes nothing a second time would change again. An operation
+// that ended first sent the element nothing: the reader waits for a still
+// window under the operation's context before it has the element act.
 func (r *run) applyPattern(els desktop.Elements, e desktop.Element, pattern desktop.Pattern, value string) error {
 	err := els.Apply(e, pattern, value)
 	if r.lease != nil && (err == nil || !desktop.Refused(err)) {
 		r.driver.AssumeInputSent(time.Now())
+	}
+	if err == nil || !desktop.Refused(err) {
+		r.acted = true
+	}
+	ended := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	if err != nil && !desktop.Refused(err) && !ended && pattern != desktop.PatternExpand {
+		r.unsettled = describeElement(e)
 	}
 	return err
 }

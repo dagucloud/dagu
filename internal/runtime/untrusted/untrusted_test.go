@@ -23,30 +23,29 @@ func TestNestedUntrustedStep(t *testing.T) {
 	t.Parallel()
 
 	ctx := WithStep(context.Background(), &Step{name: "code"})
-	_, err := Begin(ctx, Request{StepName: "verify", Config: config.UntrustedConfig{Enabled: true}})
+	_, err := Begin(ctx, Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeUser}})
 	assert.EqualError(t, err, `untrusted step "verify" cannot run inside the untrusted step "code"`)
 
-	step, err := Begin(ctx, Request{StepName: "verify", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	step, err := Begin(ctx, Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
 	assert.NoError(t, err)
 	assert.False(t, step.Isolated())
 }
 
-// Without a restricted user, an untrusted step fails before it starts, unless
-// the configuration turns the isolation off (Spec 103, "Without isolation").
+// Without sandbox.mode, an untrusted step fails before it starts. With
+// sandbox.mode: off, it runs without isolation (Spec 103, "Without isolation").
 func TestBeginWithoutRestrictedUser(t *testing.T) {
 	t.Parallel()
 
 	_, err := Begin(context.Background(), Request{StepName: "verify", Log: io.Discard})
-	require.ErrorIs(t, err, ErrIsolationRequired)
-	for _, part := range []string{`untrusted step "verify"`, reasonIsolationRequired, "untrusted.uid", "untrusted.gid", "untrusted.isolation"} {
-		assert.Contains(t, err.Error(), part)
-	}
+	require.ErrorIs(t, err, ErrSandboxRequired)
+	assert.EqualError(t, err, `untrusted step "verify": sandbox_required: this step needs a sandbox: `+
+		`run Dagu in a container with sandbox.mode: user, or set sandbox.mode: off to run without one`)
 
 	var log strings.Builder
-	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.UntrustedConfig{IsolationOff: true}, Log: &log})
+	step, err := Begin(context.Background(), Request{StepName: "verify", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: &log})
 	require.NoError(t, err)
 	assert.False(t, step.Isolated())
-	assert.Equal(t, IsolationOffLine+"\n", log.String())
+	assert.Equal(t, SandboxOffLine+"\n", log.String())
 }
 
 // A restricted user with the ID 0, or with the IDs of the worker user, fails
@@ -55,18 +54,18 @@ func TestBeginWithoutRestrictedUser(t *testing.T) {
 func TestBeginWithRestrictedUserFails(t *testing.T) {
 	t.Parallel()
 
-	configs := []config.UntrustedConfig{
-		{Enabled: true},
-		{Enabled: true, UID: 64011},
+	configs := []config.SandboxConfig{
+		{Mode: config.SandboxModeUser},
+		{Mode: config.SandboxModeUser, UID: 64011},
 	}
 	// Windows has no user ID: Geteuid returns -1 there.
 	if euid := os.Geteuid(); euid >= 0 {
-		configs = append(configs, config.UntrustedConfig{Enabled: true, UID: uint32(euid), GID: 64011}) //nolint:gosec // A user ID fits in uint32.
+		configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(euid), GID: 64011}) //nolint:gosec // A user ID fits in uint32.
 	}
 	for _, cfg := range configs {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
-		assert.ErrorContains(t, err, `untrusted step "verify": untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user`)
+		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user`)
 	}
 }
 
@@ -76,7 +75,7 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 func TestTempDir(t *testing.T) {
 	t.Parallel()
 
-	for name, step := range map[string]*Step{"Trusted": nil, "IsolationOff": {name: "verify"}} {
+	for name, step := range map[string]*Step{"Trusted": nil, "SandboxOff": {name: "verify"}} {
 		dir, remove, err := step.TempDir("dagu-test-")
 		require.NoError(t, err, name)
 		entries, err := os.ReadDir(dir)

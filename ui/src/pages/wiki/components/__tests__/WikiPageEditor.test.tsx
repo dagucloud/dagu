@@ -39,7 +39,6 @@ vi.mock('@/components/editors/MarkdownEditor', async () => {
         getContainerDomNode: () => HTMLDivElement;
         getSelection: () => null;
         onDidDispose: (callback: () => void) => void;
-        updateOptions: () => void;
       }) => void;
     }) => {
       const containerRef = React.useRef<HTMLDivElement>(null);
@@ -50,7 +49,6 @@ vi.mock('@/components/editors/MarkdownEditor', async () => {
           getContainerDomNode: () => containerRef.current!,
           getSelection: () => null,
           onDidDispose: (callback) => disposeCallbacks.push(callback),
-          updateOptions: () => {},
         });
         return () => disposeCallbacks.forEach((callback) => callback());
       }, []);

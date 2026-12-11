@@ -328,14 +328,6 @@ var (
 		bindViper: true,
 	}
 
-	// workerAgentFlag has no configuration key and no environment variable: only
-	// the command line makes an agent worker (Spec 092).
-	workerAgentFlag = commandLineFlag{
-		name:          flagAgent,
-		usage:         "Make an agent worker of a CLI provider: <provider>=<absolute path of its binary>. The worker takes one run, then exits",
-		isStringArray: true,
-	}
-
 	workerInviteFlag = commandLineFlag{
 		name:      "worker.invite",
 		usage:     "Invite that lets the worker join its coordinators over built-in TLS (create one with dagu worker invite)",

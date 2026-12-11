@@ -626,7 +626,7 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
 	}
-	if err := l.loadUntrustedConfig(&cfg); err != nil {
+	if err := l.loadSandboxConfig(&cfg); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionCoordinator) {

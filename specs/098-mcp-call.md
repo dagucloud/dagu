@@ -66,8 +66,8 @@ With `connection`, the call sends the connection's access token in place of
 an `Authorization` header, following Spec 107
 [Using a Connection](107-connections.md#using-a-connection).
 
-- The endpoint is `url` when set. Otherwise, a `google` or `microsoft`
-  connection calls the MCP server of the preset that `server` names, such
+- The endpoint is `url` when set. Otherwise, a `google` connection calls
+  the MCP server of the preset that `server` names, such
   as `https://gmailmcp.googleapis.com/mcp/v1` for `gmail`, and an `mcp`
   connection calls its own server, the connection's `resource`, which
   takes no `server`: a run that names one beside it fails before its first

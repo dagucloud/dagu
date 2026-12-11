@@ -43,18 +43,17 @@ type Connection struct {
 	Name      string
 	Provider  Provider
 	// App is the ID of the App that holds the client. It is empty for a
-	// model connection.
+	// model connection and a static mcp connection.
 	App      string
 	Grant    Grant
 	Services []Service
 	// Scopes are requested beyond those of the services' presets.
 	Scopes []string
-	// Subject is the user a service account impersonates, or the mailbox a
-	// Microsoft client credentials connection sends from.
-	Subject string
 	// BoundHosts may receive the token beyond the services' presets.
 	BoundHosts []string
-	// Resource is the canonical server URL of an MCP connection.
+	// Resource is the canonical server URL of an MCP connection. A static
+	// one keeps only the URL's origin here; the full URL can hold a secret,
+	// so it is in its StaticCredential.
 	Resource         string
 	AllowTokenExport bool
 	// Model is set only for ProviderModel.
@@ -78,11 +77,12 @@ const (
 	GrantAuthorizationCode Grant = "authorization_code"
 	GrantDeviceCode        Grant = "device_code"
 	GrantClientCredentials Grant = "client_credentials"
-	GrantServiceAccount    Grant = "service_account"
 	// GrantAPIKey is a model connection with its own key.
 	GrantAPIKey Grant = "api_key"
 	// GrantNone is a model connection of a local model, with no key.
 	GrantNone Grant = "none"
+	// GrantStatic is an mcp connection with a fixed token or headers.
+	GrantStatic Grant = "static"
 )
 
 // Access is the level of access a connection asks of a service.
@@ -122,26 +122,28 @@ func (c *Connection) Validate() error {
 	if err := validateProvider(c.Provider); err != nil {
 		return err
 	}
-	if c.Provider.HoldsModelKey() {
+	switch {
+	case c.Provider.HoldsModelKey():
 		if err := c.validateModel(); err != nil {
 			return err
 		}
-	} else if c.App == "" {
+	case c.Grant == GrantStatic:
+		if err := c.validateStatic(); err != nil {
+			return err
+		}
+	case c.App == "":
 		return invalidf("app is required")
-	} else if c.Model != nil {
+	case c.Model != nil:
 		return invalidf("model settings are set only for %s", ProviderModel)
 	}
 	switch c.Grant {
-	case GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, GrantServiceAccount:
+	case GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, GrantStatic:
 	case GrantAPIKey, GrantNone:
 		if !c.Provider.HoldsModelKey() {
 			return invalidf("the %s grant is only for %s", c.Grant, ProviderModel)
 		}
 	default:
 		return invalidf("unknown grant %q", c.Grant)
-	}
-	if c.Provider == ProviderOAuth2 && c.Grant == GrantServiceAccount {
-		return invalidf("an %s connection uses the %s, %s, or %s grant, not %s", ProviderOAuth2, GrantAuthorizationCode, GrantDeviceCode, GrantClientCredentials, c.Grant)
 	}
 	if err := c.validateResource(); err != nil {
 		return err
@@ -166,7 +168,8 @@ func (c *Connection) Validate() error {
 
 // validateResource reports whether c's Resource fits its provider: an mcp
 // connection signs in with the authorization code grant to the canonical
-// URL of its MCP server, and no other connection has a resource.
+// URL of its MCP server, or holds a static credential, and no other
+// connection has a resource.
 func (c *Connection) validateResource() error {
 	if c.Provider != ProviderMCP {
 		if c.Resource != "" {
@@ -174,8 +177,12 @@ func (c *Connection) validateResource() error {
 		}
 		return nil
 	}
+	if c.Grant == GrantStatic {
+		// validateStatic checked the resource.
+		return nil
+	}
 	if c.Grant != GrantAuthorizationCode {
-		return invalidf("an %s connection uses the %s grant, not %s", ProviderMCP, GrantAuthorizationCode, c.Grant)
+		return invalidf("an %s connection uses the %s or %s grant, not %s", ProviderMCP, GrantAuthorizationCode, GrantStatic, c.Grant)
 	}
 	canonical, err := CanonicalResource(c.Resource)
 	if err != nil {

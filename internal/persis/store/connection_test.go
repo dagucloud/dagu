@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 // behind as an interrupted write would.
 type connectionFixture struct {
 	store    *store.ConnectionStore
+	apps     persis.Collection
 	conns    persis.Collection
 	tokens   persis.Collection
 	catalogs persis.Collection
@@ -47,10 +49,11 @@ func newConnectionFixtureWith(
 	t.Helper()
 	enc, err := crypto.NewEncryptor("test-key")
 	require.NoError(t, err)
+	apps := backend.Collection(persis.CollectionOAuthApps)
 	conns := backend.Collection(persis.CollectionConnections)
 	catalogs := backend.Collection(persis.CollectionConnectionCatalogs)
 	s, err := store.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
+		apps,
 		conns,
 		tokens,
 		catalogs,
@@ -58,7 +61,7 @@ func newConnectionFixtureWith(
 		enc,
 	)
 	require.NoError(t, err)
-	return connectionFixture{store: s, conns: conns, tokens: tokens, catalogs: catalogs}
+	return connectionFixture{store: s, apps: apps, conns: conns, tokens: tokens, catalogs: catalogs}
 }
 
 func newTestApp() *connection.App {
@@ -492,6 +495,42 @@ func TestModelConnectionRoundTrip(t *testing.T) {
 	}
 }
 
+// A static mcp connection's values and the path and query of its resource
+// are stored only encrypted.
+func TestStaticConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	want, err := f.store.UpdateTokenState(ctx, conn, func(state *connection.TokenState) error {
+		state.Status = connection.TokenStatusConnected
+		state.StaticCredential = &connection.StaticCredential{
+			Resource:  "https://docs.example.com/path-marker?q=query-marker",
+			Token:     "token-marker",
+			Headers:   map[string]string{"x-api-key": "header-marker"},
+			UpdatedAt: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC),
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, want, state)
+
+	for _, col := range []persis.Collection{f.conns, f.tokens} {
+		rec, err := col.Get(ctx, "ops/docs")
+		require.NoError(t, err)
+		for _, marker := range []string{"path-marker", "query-marker", "token-marker", "header-marker", "x-api-key"} {
+			assert.NotContains(t, string(rec.Data), marker)
+		}
+	}
+}
+
 func TestConnectionUpdateKeepsKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -500,17 +539,79 @@ func TestConnectionUpdateKeepsKey(t *testing.T) {
 	require.NoError(t, err)
 
 	updated, err := f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
-		c.Subject = "user@example.com"
+		c.Scopes = []string{"extra"}
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "user@example.com", updated.Subject)
+	assert.Equal(t, []string{"extra"}, updated.Scopes)
 
 	_, err = f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
 		c.Name = "other"
 		return nil
 	})
 	assert.ErrorIs(t, err, connection.ErrInvalid)
+}
+
+// An earlier build could store an app and a connection of the provider
+// microsoft, with a tenant, a service account client, the service_account
+// grant, and a subject, which this build does not have. The store still
+// reads and deletes them, and refuses to write them back.
+func TestRecordsOfRemovedValues(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	app, err := f.store.CreateApp(ctx, newTestApp())
+	require.NoError(t, err)
+	conn := newTestConnection("payments", "mail")
+	conn.App = app.ID
+	conn, err = f.store.Create(ctx, conn)
+	require.NoError(t, err)
+	rewrite := func(col persis.Collection, id string, fields map[string]any) {
+		t.Helper()
+		rec, err := col.Get(ctx, id)
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(rec.Data, &stored))
+		maps.Copy(stored, fields)
+		rec.Data, err = json.Marshal(stored)
+		require.NoError(t, err)
+		require.NoError(t, col.Put(ctx, rec))
+	}
+	rewrite(f.apps, app.ID, map[string]any{"provider": "microsoft", "tenant": "contoso", "client_type": "service_account"})
+	rewrite(f.conns, "payments/mail", map[string]any{"provider": "microsoft", "grant": "service_account", "subject": "ops@example.com"})
+
+	gotApp, err := f.store.GetApp(ctx, app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, connection.Provider("microsoft"), gotApp.Provider)
+	assert.Equal(t, connection.ClientType("service_account"), gotApp.ClientType)
+	apps, err := f.store.ListApps(ctx)
+	require.NoError(t, err)
+	assert.Len(t, apps, 1)
+	_, err = f.store.UpdateApp(ctx, app.ID, func(a *connection.App) error {
+		a.Name = "renamed"
+		return nil
+	})
+	assert.ErrorIs(t, err, connection.ErrInvalid)
+
+	gotConn, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, connection.Provider("microsoft"), gotConn.Provider)
+	assert.Equal(t, connection.Grant("service_account"), gotConn.Grant)
+	conns, err := f.store.List(ctx, "payments")
+	require.NoError(t, err)
+	assert.Len(t, conns, 1)
+	_, err = f.store.Update(ctx, conn.Key(), func(c *connection.Connection) error {
+		c.AllowTokenExport = true
+		return nil
+	})
+	assert.ErrorIs(t, err, connection.ErrInvalid)
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	_, err = f.store.Get(ctx, conn.Key())
+	assert.ErrorIs(t, err, connection.ErrNotFound)
+	require.NoError(t, f.store.DeleteApp(ctx, app.ID))
+	_, err = f.store.GetApp(ctx, app.ID)
+	assert.ErrorIs(t, err, connection.ErrAppNotFound)
 }
 
 func TestAppCreateRefusesHostedKind(t *testing.T) {
