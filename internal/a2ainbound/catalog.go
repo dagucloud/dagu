@@ -43,8 +43,9 @@ type catalog struct {
 func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 	res, err := s.Registry.Load(r.Context())
 	if r.Context().Err() != nil {
-		// The client is gone, and what an ended context found may be only
-		// the end itself: nothing is reported or served.
+		// What an ended context found may be only the end itself, such as a
+		// disconnect or a shutdown: nothing is reported or served.
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if err != nil {

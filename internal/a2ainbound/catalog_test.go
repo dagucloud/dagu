@@ -99,8 +99,10 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 	g := newRig(t, time.Second)
 	var logs bytes.Buffer
 	ctx := logger.WithFixedLogger(t.Context(), logger.NewLogger(logger.WithWriter(&logs), logger.WithFormat("json")))
-	get := func(ctx context.Context) {
-		g.agents.Catalog(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+	get := func(ctx context.Context) int {
+		rec := httptest.NewRecorder()
+		g.agents.Catalog(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+		return rec.Code
 	}
 	ended, cancel := context.WithCancel(ctx)
 	cancel()
@@ -110,9 +112,11 @@ func TestCatalogIgnoresEndedRequest(t *testing.T) {
 
 	// when a live request, an ended one, and a live one follow
 	get(ctx)
-	get(ended)
+	code := get(ended)
 	get(ctx)
 
-	// then only the invalid file is warned of, once
+	// then the ended request is answered as unavailable, and only the
+	// invalid file is warned of, once
+	assert.Equal(t, http.StatusServiceUnavailable, code)
 	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
 }
