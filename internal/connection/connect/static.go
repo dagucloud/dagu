@@ -29,8 +29,16 @@ type StaticUpdate struct {
 const staticUncheckedReason = "the server has not been probed with this credential yet"
 
 // ErrStaticChanged reports a Test of a static mcp connection whose
-// credential changed during the test, which then sent nothing more.
+// credential changed during the test, whose result then counts for
+// nothing.
 var ErrStaticChanged = errors.New("the credential changed while the server was tested; test again")
+
+// errStaticSuperseded and errStaticRejected stop a probe whose
+// credential a rotation replaced, or a concurrent probe saw rejected.
+var (
+	errStaticSuperseded = errors.New("the probed credential is no longer stored")
+	errStaticRejected   = errors.New("the probed credential was rejected")
+)
 
 // staticState is the part of a static connection's token state that a
 // credential write replaces.
@@ -47,8 +55,6 @@ type staticWrite struct {
 	written    bool
 	credential connection.StaticCredential
 	generation int64
-	// from is the status that the credential write replaced.
-	from connection.TokenStatus
 }
 
 // UpdateStatic applies u to conn, a static mcp connection, and returns the
@@ -102,7 +108,10 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 		return nil, nil, err
 	}
 	if write.written {
-		if _, err := e.probeStatic(ctx, write.updated, write.credential, write.generation, write.from); err != nil {
+		_, err := e.probeStatic(ctx, write.updated, write.credential, write.generation)
+		// Another write decides the status of a credential it replaced or
+		// rejected.
+		if err != nil && !errors.Is(err, errStaticSuperseded) && !errors.Is(err, errStaticRejected) {
 			// The credential is committed, so the records are returned too.
 			return write.updated, write.previous, fmt.Errorf("connection %q: %w", conn.Name, err)
 		}
@@ -140,6 +149,9 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u
 			return errUnchanged
 		}
 		replaced = staticState{Credential: st.StaticCredential, Status: st.Status, StatusReason: st.StatusReason}
+		// Until the new values connect, the rejection they follow stands.
+		next.ReplacesRejected = next.ReplacesRejected || st.Status == connection.TokenStatusNeedsReconnect
+		cred = next
 		st.StaticCredential = &next
 		st.Generation++
 		st.Status, st.StatusReason = connection.TokenStatusPending, staticUncheckedReason
@@ -147,7 +159,7 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u
 	})
 	var write staticWrite
 	if err == nil {
-		write = staticWrite{written: true, credential: cred, generation: stored.Generation, from: replaced.Status}
+		write = staticWrite{written: true, credential: cred, generation: stored.Generation}
 	}
 	if errors.Is(err, errUnchanged) {
 		err = nil
@@ -177,90 +189,110 @@ func (e *Engine) testStatic(ctx context.Context, conn *connection.Connection) ([
 	case st.StaticCredential == nil:
 		return nil, fmt.Errorf("%w: connection %q holds no credential; remove it and add it again", ErrUnsupported, conn.Name)
 	case st.Status == connection.TokenStatusNeedsReconnect:
-		return nil, fmt.Errorf("connection %q: %w: the server rejected the stored credential; rotate the credentials", conn.Name, broker.ErrReconnectRequired)
+		return nil, errStaticRotate(conn)
 	}
-	result, err := e.probeStatic(ctx, conn, *st.StaticCredential, st.Generation, st.Status)
-	if err != nil {
-		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
-	}
-	if result.Outcome != mcpprobe.Superseded {
-		return []connection.Probe{{Error: result.Reason()}}, nil
-	}
-	// Tell a rejection by a concurrent Test from a rotation.
-	now, err := e.store.TokenState(ctx, conn)
+	result, err := e.probeStatic(ctx, conn, *st.StaticCredential, st.Generation)
 	switch {
+	case errors.Is(err, errStaticRejected):
+		return nil, errStaticRotate(conn)
+	case errors.Is(err, errStaticSuperseded):
+		return nil, fmt.Errorf("connection %q: %w", conn.Name, ErrStaticChanged)
 	case err != nil:
 		return nil, fmt.Errorf("connection %q: %w", conn.Name, err)
-	case now.Generation == st.Generation && now.Status == connection.TokenStatusNeedsReconnect:
-		return nil, fmt.Errorf("connection %q: %w: the server rejected the stored credential; rotate the credentials", conn.Name, broker.ErrReconnectRequired)
 	}
-	return nil, fmt.Errorf("connection %q: %w", conn.Name, ErrStaticChanged)
+	return []connection.Probe{{Error: result.Reason()}}, nil
+}
+
+func errStaticRotate(conn *connection.Connection) error {
+	return fmt.Errorf("connection %q: %w: the server rejected the stored credential; rotate the credentials", conn.Name, broker.ErrReconnectRequired)
 }
 
 // probeStatic probes conn's server with cred, the credential of
-// generation, and sets the status from the result while generation is
-// still stored. Each request of the probe is sent only while generation
-// is stored and not rejected, so no request carries values that a
-// rotation replaced or that the server refused; no lock is held over the
-// network. from is the status before the write of generation, which tells
-// a rotation that restores a rejected connection. The result is
-// Superseded when generation was replaced before the result was written.
-func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64, from connection.TokenStatus) (mcpprobe.Result, error) {
+// generation, and sets the status from the result. No lock is held over
+// the network. Before each request the probe stops, with
+// errStaticSuperseded or errStaticRejected, once generation is replaced
+// or rejected; a request already under way may still carry cred, but
+// only to the URL stored with it. The result is written only while
+// generation is still stored, and fails with errStaticSuperseded
+// otherwise.
+func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, cred connection.StaticCredential, generation int64) (mcpprobe.Result, error) {
 	// The result counts even when the caller goes away; the probe has its
 	// own deadline.
 	ctx = context.WithoutCancel(ctx)
-	current := func(ctx context.Context) bool {
+	current := func(ctx context.Context) error {
 		st, err := e.store.TokenState(ctx, conn)
-		return err == nil && st.Generation == generation && st.Status != connection.TokenStatusNeedsReconnect
+		switch {
+		case err != nil:
+			return fmt.Errorf("read the credential: %w", err)
+		case st.Generation != generation:
+			return errStaticSuperseded
+		case st.Status == connection.TokenStatusNeedsReconnect:
+			return errStaticRejected
+		}
+		return nil
 	}
-	result := e.staticProbe.Probe(ctx, cred, current)
-	if result.Outcome == mcpprobe.Superseded {
-		return result, nil
+	result, err := e.staticProbe.Probe(ctx, cred, current)
+	if err != nil {
+		return result, err
 	}
-	var was connection.TokenStatus
-	// connected is set when generation ends connected, also by a
-	// concurrent Test, so a rotation that restored it still reports so.
-	var connected, replaced bool
+	return result, e.writeStaticStatus(ctx, conn, generation, result)
+}
+
+// writeStaticStatus sets the status that result gives conn while
+// generation is stored, and records the change. It holds the
+// connection's lock from the write to the record, so changes are recorded
+// in the order they were written. A connect that follows a rejection is
+// recorded as one from needs_reconnect, which reports the connection
+// connected again; a first connect is audited only.
+func (e *Engine) writeStaticStatus(ctx context.Context, conn *connection.Connection, generation int64, result mcpprobe.Result) error {
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return fmt.Errorf("write the status: %w", err)
+	}
+	defer lock.Unlock()
 	wctx, cancel := writeContext(ctx)
 	defer cancel()
-	stored, err := e.store.UpdateTokenState(wctx, conn, func(st *connection.TokenState) error {
-		connected, replaced = false, false
-		// A later write decides the status of its own credential.
+	var change *broker.StatusChange
+	_, err = e.store.UpdateTokenState(wctx, conn, func(st *connection.TokenState) error {
+		change = nil
+		if err := lock.Held(); err != nil {
+			return err
+		}
 		if st.Generation != generation {
-			replaced = true
-			return errUnchanged
+			return errStaticSuperseded
 		}
 		status, reason := nextStaticStatus(st.Status, st.StatusReason, result)
-		connected = status == connection.TokenStatusConnected
 		if status == st.Status && reason == st.StatusReason {
 			return errUnchanged
 		}
-		was = st.Status
+		if status != st.Status {
+			change = &broker.StatusChange{
+				Connection: conn.Key(), ConnectionID: conn.ID,
+				ConnectionFrom: st.Status, ConnectionTo: status, Reason: reason,
+				CredentialRejected: status == connection.TokenStatusNeedsReconnect,
+			}
+			if cred := st.StaticCredential; status == connection.TokenStatusConnected && cred != nil && cred.ReplacesRejected {
+				change.ConnectionFrom = connection.TokenStatusNeedsReconnect
+				connected := *cred
+				connected.ReplacesRejected = false
+				st.StaticCredential = &connected
+			}
+		}
 		st.Status, st.StatusReason = status, reason
 		return nil
 	})
 	switch {
-	case errors.Is(err, errUnchanged) && replaced:
-		return mcpprobe.Result{Outcome: mcpprobe.Superseded}, nil
 	case errors.Is(err, errUnchanged):
-		if connected {
-			e.reportConnected(ctx, conn, from)
-		}
-		return result, nil
+		return nil
+	case errors.Is(err, errStaticSuperseded):
+		return err
 	case err != nil:
-		return result, fmt.Errorf("write the status: %w", err)
+		return fmt.Errorf("write the status: %w", err)
 	}
-	switch {
-	case stored.Status == connection.TokenStatusNeedsReconnect && e.onStatusChange != nil:
-		e.onStatusChange(ctx, broker.StatusChange{
-			Connection: conn.Key(), ConnectionID: conn.ID,
-			ConnectionFrom: was, ConnectionTo: connection.TokenStatusNeedsReconnect,
-			Reason: stored.StatusReason, CredentialRejected: true,
-		})
-	case stored.Status == connection.TokenStatusConnected:
-		e.reportConnected(ctx, conn, from)
+	if change != nil && e.onStatusChange != nil {
+		e.onStatusChange(ctx, *change)
 	}
-	return result, nil
+	return nil
 }
 
 // nextStaticStatus returns the status and reason that result gives a

@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -309,6 +310,26 @@ func TestStaticConnectionRoutes(t *testing.T) {
 	deleted, err := f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "docs", Params: apigen.DeleteConnectionParams{Workspace: params}})
 	require.NoError(t, expectResponse[apigen.DeleteConnection204Response](deleted, err))
 	assert.Equal(t, int64(9), srv.requests.Load())
+}
+
+// A create whose status write fails after its credential was stored
+// answers an error, and keeps and audits the connection, which a
+// concurrent change may already have changed.
+func TestCreateStaticStatusWriteFails(t *testing.T) {
+	t.Parallel()
+	f := newConnectionsFixture(t)
+	srv := newStaticServer(t, func(w http.ResponseWriter, r *http.Request, method string) {
+		if method == "tools/list" {
+			f.states.fail(errors.New("disk full"))
+		}
+		listTool(w, r, method)
+	})
+	_, err := f.createStatic(opsManager(), &apigen.CreateConnectionRequest{
+		Name: "docs", Resource: new(srv.srv.URL + testStaticPath), Token: new(testStaticToken),
+	})
+	require.ErrorContains(t, err, "disk full")
+	assert.Equal(t, connection.TokenStatusPending, f.storedState(t, "docs").Status)
+	assert.Equal(t, []string{"connection_create"}, auditActions(f.audit))
 }
 
 // A server that echoes the values and the URL's path and query, in its

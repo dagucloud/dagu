@@ -1192,8 +1192,9 @@ func (p *fakeProvider) Probe(ctx context.Context, _ *connection.App, conn *conne
 type failingStore struct {
 	connection.Store
 
-	mu  sync.Mutex
-	err error
+	mu      sync.Mutex
+	err     error
+	readErr error
 	// onDelete runs before each Delete. An error it returns fails the
 	// Delete without calling the store.
 	onDelete func() error
@@ -1208,6 +1209,23 @@ func (s *failingStore) Update(ctx context.Context, key connection.Key, fn func(*
 		}
 	}
 	return s.Store.Update(ctx, key, fn)
+}
+
+// failReads makes each TokenState fail with err.
+func (s *failingStore) failReads(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readErr = err
+}
+
+func (s *failingStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
+	s.mu.Lock()
+	err := s.readErr
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return s.Store.TokenState(ctx, conn)
 }
 
 func (s *failingStore) fail(err error) {

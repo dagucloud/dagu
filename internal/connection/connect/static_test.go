@@ -175,13 +175,22 @@ func (h *hold) wait(t *testing.T) {
 	}
 }
 
+// change is the status change of conn from from to to.
+func change(conn *connection.Connection, from, to connection.TokenStatus, reason string) broker.StatusChange {
+	return broker.StatusChange{
+		Connection: conn.Key(), ConnectionID: conn.ID, ConnectionFrom: from, ConnectionTo: to,
+		Reason: reason, CredentialRejected: to == connection.TokenStatusNeedsReconnect,
+	}
+}
+
 func listed(key string) []string {
 	return []string{key + " initialize", key + " notifications/initialized", key + " tools/list"}
 }
 
 // A create stores the values with the full URL and lists the tools with
-// them, which connects the connection without an event. A listing that
-// fails, a 401 included, leaves it pending with the failure as reason.
+// them, which connects the connection and records the change, which the
+// recorder only audits. A listing that fails, a 401 included, leaves it
+// pending with the failure as reason.
 func TestUpdateStaticCreate(t *testing.T) {
 	t.Parallel()
 	f, srv := newStaticFixture(t)
@@ -195,7 +204,7 @@ func TestUpdateStaticCreate(t *testing.T) {
 		Resource: srv.resource(), Headers: map[string]string{"x-api-key": "key-1"}, UpdatedAt: f.clock.Now(),
 	}, st.StaticCredential)
 	assert.Equal(t, listed("key-1"), srv.requests())
-	assert.Empty(t, f.changes.list())
+	assert.Equal(t, []broker.StatusChange{change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, "")}, f.changes.list())
 
 	for status, reason := range map[int]string{http.StatusServiceUnavailable: "the server answered HTTP 503", http.StatusUnauthorized: rejectedReason} {
 		f, srv := newStaticFixture(t)
@@ -274,10 +283,8 @@ func TestUpdateStaticRotation(t *testing.T) {
 	assert.Empty(t, st.StaticCredential.Headers, "a header the new set lacks is deleted")
 	assert.Equal(t, srv.resource(), st.StaticCredential.Resource)
 	assert.Equal(t, listed("tok-2"), srv.requests()[3:])
-	assert.Equal(t, []broker.StatusChange{{
-		Connection: conn.Key(), ConnectionID: conn.ID,
-		ConnectionFrom: connection.TokenStatusNeedsReconnect, ConnectionTo: connection.TokenStatusConnected,
-	}}, f.changes.list())
+	assert.False(t, st.StaticCredential.ReplacesRejected)
+	assert.Equal(t, change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""), f.changes.list()[1])
 }
 
 // The record takes the origin of the credential that a change leaves
@@ -360,6 +367,8 @@ func TestTestStatic(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []connection.Probe{{}}, probes)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
+	connected := change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, "")
+	assert.Equal(t, []broker.StatusChange{connected}, f.changes.list(), "a Test that connects is audited")
 
 	srv.setAnswer(failList(http.StatusServiceUnavailable))
 	probes, err = f.engine.Test(ctx, conn)
@@ -374,17 +383,14 @@ func TestTestStatic(t *testing.T) {
 	st := f.stateOf(t, conn)
 	assert.Equal(t, connection.TokenStatusNeedsReconnect, st.Status)
 	assert.Equal(t, rejectedReason, st.StatusReason)
-	assert.Equal(t, []broker.StatusChange{{
-		Connection: conn.Key(), ConnectionID: conn.ID,
-		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
-		Reason: rejectedReason, CredentialRejected: true,
-	}}, f.changes.list())
+	rejected := change(conn, connection.TokenStatusConnected, connection.TokenStatusNeedsReconnect, rejectedReason)
+	assert.Equal(t, []broker.StatusChange{connected, rejected}, f.changes.list())
 
 	sent := len(srv.requests())
 	_, err = f.engine.Test(ctx, conn)
 	require.ErrorIs(t, err, broker.ErrReconnectRequired)
 	assert.Len(t, srv.requests(), sent)
-	assert.Len(t, f.changes.list(), 1)
+	assert.Len(t, f.changes.list(), 2)
 }
 
 // A 401 to values that a rotation replaced while they were in flight
@@ -415,7 +421,9 @@ func TestTestStaticRejectedAfterRotation(t *testing.T) {
 	h.release()
 	require.ErrorIs(t, <-done, connect.ErrStaticChanged)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
-	assert.Empty(t, f.changes.list())
+	for _, c := range f.changes.list() {
+		assert.NotEqual(t, connection.TokenStatusNeedsReconnect, c.ConnectionTo)
+	}
 }
 
 // A Test whose values a rotation replaced between two of its requests
@@ -480,8 +488,57 @@ func TestUpdateStaticRestoredByTest(t *testing.T) {
 	h.release()
 	require.NoError(t, <-done)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
-	assert.Equal(t, []broker.StatusChange{{
-		Connection: conn.Key(), ConnectionID: conn.ID,
-		ConnectionFrom: connection.TokenStatusNeedsReconnect, ConnectionTo: connection.TokenStatusConnected,
-	}}, f.changes.list())
+	// The create's connect, then one restore, from the Test that won.
+	assert.Equal(t, []broker.StatusChange{
+		change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, ""),
+		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""),
+	}, f.changes.list())
+}
+
+// A restore is recorded by the write that connects the rotated values,
+// also after a rejection of them by a concurrent Test came between, and
+// changes are recorded in the order they were written.
+func TestUpdateStaticRestoredAfterRejection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	_, err := f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status, st.StatusReason = connection.TokenStatusNeedsReconnect, rejectedReason
+		return nil
+	})
+	require.NoError(t, err)
+	// The rotation's listing is rejected; a later Test's lists the tools.
+	srv.setAnswer(failList(http.StatusUnauthorized))
+	_, _, err = f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.NoError(t, err)
+	st := f.stateOf(t, conn)
+	require.Equal(t, connection.TokenStatusPending, st.Status)
+	assert.True(t, st.StaticCredential.ReplacesRejected)
+
+	srv.setAnswer(nil)
+	_, err = f.engine.Test(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, []broker.StatusChange{
+		change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, ""),
+		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""),
+	}, f.changes.list())
+}
+
+// A failed read of the stored credential during a Test is returned as
+// such, not as a change of the credential, and sends nothing more.
+func TestTestStaticReadFails(t *testing.T) {
+	t.Parallel()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	srv.setAnswer(func(_, method string) int {
+		if method == "initialize" {
+			f.writes.failReads(errors.New("disk unreadable"))
+		}
+		return 0
+	})
+	_, err := f.engine.Test(context.Background(), conn)
+	require.ErrorContains(t, err, "disk unreadable")
+	require.NotErrorIs(t, err, connect.ErrStaticChanged)
+	assert.Equal(t, append(listed("key-1"), "key-1 initialize"), srv.requests())
 }

@@ -183,17 +183,26 @@ fixed headers.
 
 - A create, a rotation, and a Test list the tools by one probe: the
   requests `initialize`, `notifications/initialized`, and `tools/list`,
-  each to `resource` alone. The probe advertises no client capability,
-  answers no server request, and sends no request after a 401.
+  each to `resource` alone, directly and not through a proxy. The probe
+  advertises no client capability, answers no server request, and sends
+  no request after a 401.
+- A create or a rotation stores the new values with the status `pending`
+  until its probe ends, and then sets the status of the table. A step
+  that uses the connection meanwhile fails as with any status other than
+  `connected`.
 - `status_reason` and a Test's answer hold a fixed text of the failure,
   such as the HTTP status, never text that the server returned.
 - A Test that fails otherwise than with a 401 leaves a `connected`
   connection `connected`.
 - A Test of a `needs_reconnect` connection sends nothing and fails. Only
   a rotation clears that status.
-- A probe sends no request with values that a rotation has replaced, and
-  its result changes the status only while its values are still the
-  stored ones.
+- A probe's result changes the status only while its values are still
+  the stored ones. A probe that overlaps a rotation may still send the
+  replaced values, but only to the `resource` stored with them.
+- A connect that follows `needs_reconnect`, through the `pending` of a
+  rotation, is recorded as the change from `needs_reconnect` to
+  `connected`. Every change of the status is audited, in the order it was
+  written.
 - A 401 causes no refresh and no retry. It changes the status only when
   the rejected values, with their `resource`, are still the stored ones.
 - The change to `needs_reconnect` records the event
