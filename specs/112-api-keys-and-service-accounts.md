@@ -47,7 +47,7 @@ An account is an identity with access and keys. It never signs in to the UI.
 | `id` | A UUID for a new account. Never changes. |
 | `name` | 1 to 64 characters after trimming spaces. Unique, ignoring case. Can be renamed. |
 | `description` | Optional, at most 500 characters. |
-| `role`, `workspaceAccess`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. |
+| `role`, `workspaceAccess`, `projectGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
 | `disabled` | `true` stops every key of the account. New accounts are enabled. |
 | `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
 
@@ -273,7 +273,8 @@ an account to every service-account key that has none:
   that access and their subject ID.
 - An older binary ignores the owner limit, `disabled`, and `expiresAt`. A
   capped user's key regains its own access, and keys of disabled accounts
-  and expired keys work again.
+  and expired keys work again. Before downgrading, delete those keys and
+  lower each capped user's key to its owner's access.
 - A change an older binary makes to a service-account key's access is not
   carried to its account. After upgrading again, the account's access
   applies.
