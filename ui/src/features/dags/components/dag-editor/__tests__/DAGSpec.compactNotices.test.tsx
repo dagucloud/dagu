@@ -469,7 +469,7 @@ describe('DAGSpec compact notices: issues', () => {
       ] as React.ComponentProps<typeof DAGSpec>['localDags'],
     });
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -489,7 +489,7 @@ describe('DAGSpec compact notices: issues', () => {
       ] as React.ComponentProps<typeof DAGSpec>['localDags'],
     });
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'broken' }));
@@ -986,7 +986,7 @@ describe('DAGSpec compact notices: sub-runs of a child workflow', () => {
     });
     // The parent tab shows the run itself: no notice there.
     expect(screen.queryByText(/ran this workflow/)).not.toBeInTheDocument();
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));

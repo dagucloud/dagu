@@ -402,7 +402,7 @@ describe('DAGSpec host props', () => {
     });
     expect(drawer.panelId).toBeUndefined();
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -444,7 +444,7 @@ describe('a child workflow of the file', () => {
   it('edits its own document in place', async () => {
     await renderSpec({ localDags });
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -469,7 +469,7 @@ describe('a child workflow of the file', () => {
     await renderSpec({ localDags });
     act(() => visual.props?.onWorkflowOpenChange?.(true));
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -478,7 +478,7 @@ describe('a child workflow of the file', () => {
 
     act(() => visual.props?.onWorkflowOpenChange?.(false));
     // The first item is the parent document.
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: /\(Parent\)/ }));
@@ -490,7 +490,7 @@ describe('a child workflow of the file', () => {
     const onSelectedStepNameChange = vi.fn();
     await renderSpec({ localDags, onSelectedStepNameChange });
 
-    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+    fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
       key: 'Enter',
     });
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));

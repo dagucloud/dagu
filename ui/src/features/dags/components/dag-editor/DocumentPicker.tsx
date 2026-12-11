@@ -30,18 +30,20 @@ export function DocumentPicker({
   documents: DocumentChoice[];
 }): ReactElement {
   const { ts } = useI18n();
+  const label = documents.find((document) => document.value === value)?.label;
+  const listLabel = ts('DAG list');
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={ts('DAG list')}
-          title={ts('DAG list')}
-          className="pointer-events-auto flex h-7 border border-border bg-card/90 text-xs shrink-0 items-center gap-1.5 rounded px-2 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          aria-label={label ? `${listLabel}: ${label}` : listLabel}
+          title={label || listLabel}
+          className="pointer-events-auto flex h-7 min-w-0 max-w-[min(36vw,14rem)] border border-border bg-card/90 text-xs items-center gap-1.5 rounded px-2 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <List className="h-3.5 w-3.5" aria-hidden="true" />
-          <span className="hidden lg:inline">{ts('DAG list')}</span>
+          <List className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{label || listLabel}</span>
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

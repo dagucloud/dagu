@@ -1465,7 +1465,7 @@ describe('DAGSpec visual view', () => {
     it('offers the parent and the sub-DAGs in the DAG list', async () => {
       await renderSpec({ localDags });
 
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       const tabs = screen.getAllByRole('menuitemradio');
@@ -1480,7 +1480,7 @@ describe('DAGSpec visual view', () => {
     it('shows a sub-DAG as a read-only canvas, with its step details', async () => {
       await renderSpec({ localDags });
 
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1491,7 +1491,7 @@ describe('DAGSpec visual view', () => {
       ).not.toBeInTheDocument();
       expect(screen.getByTestId('details-canvas')).toHaveTextContent('load');
       // The DAG list and the YAML button stay in the canvas toolbar.
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       expect(
@@ -1506,7 +1506,7 @@ describe('DAGSpec visual view', () => {
     // the actions last, as for the parent.
     it('keeps the toolbar order of the parent in a sub-DAG', async () => {
       await renderSpec({ localDags });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1514,7 +1514,7 @@ describe('DAGSpec visual view', () => {
 
       const toolbar = within(screen.getByTestId('details-canvas'));
       const order = [
-        toolbar.getByRole('button', { name: 'DAG list' }),
+        toolbar.getByRole('button', { name: /^DAG list:/ }),
         toolbar.getByRole('button', { name: 'YAML' }),
         toolbar.getByRole('button', { name: 'Save' }),
       ];
@@ -1530,7 +1530,7 @@ describe('DAGSpec visual view', () => {
     // open: a sub-DAG had a text button instead.
     it('gives a sub-DAG the YAML icon of the parent', async () => {
       await renderSpec({ localDags });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1550,7 +1550,7 @@ describe('DAGSpec visual view', () => {
     // The YAML of the drawer is the whole file: its edits need Save here.
     it('keeps Save in the toolbar of a sub-DAG, and Copy in the YAML panel', async () => {
       await renderSpec({ localDags });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1579,7 +1579,7 @@ describe('DAGSpec visual view', () => {
       ['removed', []],
     ])('falls back to the parent when the sub-DAG is %s', async (_, next) => {
       const view = await renderSpec({ localDags });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1599,7 +1599,7 @@ describe('DAGSpec visual view', () => {
       fireEvent.click(screen.getByText('Open form'));
       expect(screen.getByLabelText('DAG spec')).not.toBeVisible();
 
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1622,7 +1622,7 @@ describe('DAGSpec visual view', () => {
       const editor = screen.getByLabelText('DAG spec');
       const parentEdit = twoDocs.replace('echo hello', 'echo bye');
       fireEvent.change(editor, { target: { value: parentEdit } });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1650,7 +1650,7 @@ describe('DAGSpec visual view', () => {
       fireEvent.change(screen.getByLabelText('DAG spec'), {
         target: { value: twoDocs.replace('echo load', 'echo unload') },
       });
-      fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      fireEvent.keyDown(screen.getByRole('button', { name: /^DAG list:/ }), {
         key: 'Enter',
       });
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
@@ -1668,7 +1668,7 @@ describe('DAGSpec visual view', () => {
       await renderSpec();
 
       expect(
-        screen.queryByRole('button', { name: 'DAG list' })
+        screen.queryByRole('button', { name: /^DAG list:/ })
       ).not.toBeInTheDocument();
     });
   });

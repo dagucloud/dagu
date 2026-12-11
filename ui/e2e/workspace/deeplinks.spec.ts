@@ -304,10 +304,11 @@ test.describe('workspace deep links', () => {
     );
 
     const lastName = children.at(-1)!;
-    const jump = page.getByRole('button', { name: 'DAG list' });
+    const jump = page.getByRole('button', { name: /^DAG list:/ });
     await jump.click();
     await page.getByRole('menuitemradio', { name: lastName }).click();
     await expect(page.getByRole('menu')).toBeHidden();
+    await expect(jump).toHaveText(lastName);
 
     await jump.click();
     await expect(

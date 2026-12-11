@@ -24,7 +24,10 @@ describe('DocumentPicker', () => {
   it('lists all documents with the parent first and jumps by keyboard', async () => {
     const onChange = renderTabs('child');
     const user = userEvent.setup();
-    screen.getByRole('button', { name: 'DAG list' }).focus();
+    expect(
+      screen.getByRole('button', { name: 'DAG list: child' })
+    ).toHaveTextContent('child');
+    screen.getByRole('button', { name: /^DAG list:/ }).focus();
     await user.keyboard('{Enter}');
     const items = screen.getAllByRole('menuitemradio');
     expect(items.map((item) => item.textContent)).toEqual([
