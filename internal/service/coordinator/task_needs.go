@@ -23,11 +23,12 @@ type taskNeeds struct {
 }
 
 // loadTaskNeeds reads the needs of the definition of task. The load runs no
-// eval, so it has no side effect, and reads no skill. A definition that
-// fails to load needs nothing here; preparing its attempt reports the
-// failure.
+// eval, so it has no side effect, and reads no skill. It takes the admitted
+// queue, as preparing the attempt does, so a definition loads here whenever
+// it loads there. A definition that fails to load needs nothing here;
+// preparing its attempt reports the failure.
 func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead()}
+	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead(), spec.WithQueue(task.QueueName)}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
 	}

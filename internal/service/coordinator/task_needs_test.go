@@ -57,3 +57,17 @@ func TestTaskNeedsSandboxOfNodeStep(t *testing.T) {
 	task.NodeStep = ""
 	assert.True(t, loadTaskNeeds(t.Context(), task).sandbox, "the whole definition has an untrusted step")
 }
+
+// A run admitted to a queue that overrides one the definition cannot name
+// keeps its sandbox need.
+func TestTaskNeedsSandboxWithQueueOverride(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{
+		Target:    "needs",
+		QueueName: "agents",
+		Definition: "params:\n  - name: other\n    default: x\nqueue: ${params.lane}\n" +
+			"steps:\n  - id: verify\n    untrusted: true\n    run: make test\n",
+	}
+	assert.True(t, loadTaskNeeds(t.Context(), task).sandbox)
+}
