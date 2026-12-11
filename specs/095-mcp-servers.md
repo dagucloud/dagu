@@ -21,23 +21,24 @@ Implemented so far:
   holds values needs the values in the same request. The [Errors](#errors) of the routes, with status 400.
   Responses and Spec 107 audit entries show `host`, `tokenSet`, and the
   header names, never a value or the URL past its host.
-- This version stores and shows a static connection and never contacts
-  its server: no code path sends the stored values anywhere. A created
-  or rotated connection is `pending`, with a fixed reason that says so,
-  and never becomes `connected`. `POST /connections/{name}/test`,
-  `GET /connections/{name}/tools`, and Try it
-  (`POST /connections/{name}/tools/{tool}/call`) refuse it before any
-  request, and no tool catalog is kept for it. A connection whose create
-  stopped before its credential was written shows as `broken`.
+- The probe of [Connection Status](#connection-status): a create, a
+  rotation, and `POST /connections/{name}/test` list the server's tools
+  with the stored values, and the status follows the table there. A
+  Test answers one result, for the service `""`, with the fixed text of
+  the failure. Nothing the server returns is kept, shown, or logged.
+- `GET /connections/{name}/tools` and Try it
+  (`POST /connections/{name}/tools/{tool}/call`) refuse a static
+  connection before any request, and no tool catalog is kept for it. A
+  connection whose create stopped before its credential was written
+  shows as `broken`.
 - Admission: every consumer of Spec 107 but `mcp_servers` refuses a
   static connection, and so do the token broker and the coordinator's
   token answers to workers. A run on a worker fails admission with a
   loopback `resource`.
 
-A probe of the server, the transitions of
-[Connection Status](#connection-status), Test, the tool catalog, the
-removal of the values from what the server returns, `mcp_servers`, the
-MCP gateway of RFC 026, the CLI, and the
+The tool catalog of a static connection, its tools listing and Try it,
+the removal of the values from what the server returns, `mcp_servers`,
+the MCP gateway of RFC 026, the CLI, and the
 [User Interface](#user-interface) come later.
 
 **Open items.** These points are not decided:
@@ -174,9 +175,32 @@ fixed headers.
 | none | `connected` | The connection is created, and its first `tools/list` succeeds |
 | none | `pending` | The connection is created, and its first `tools/list` fails. `status_reason` holds the error |
 | `pending` | `connected` | A rotation, or a Test, lists the tools |
+| `pending` | `pending` | A rotation's or a Test's `tools/list` fails. `status_reason` holds the error |
 | `connected` | `needs_reconnect` | The server answers 401 to a request that carried the stored values |
+| `connected`, `needs_reconnect` | `pending` | A rotation's `tools/list` fails. `status_reason` holds the error |
 | `needs_reconnect` | `connected` | A rotation lists the tools |
 
+- A create, a rotation, and a Test list the tools by one probe: the
+  requests `initialize`, `notifications/initialized`, and `tools/list`,
+  each to `resource` alone, directly and not through a proxy. The probe
+  advertises no client capability, answers no server request, and sends
+  no request after a 401.
+- A create or a rotation stores the new values with the status `pending`
+  until its probe ends, and then sets the status of the table. A step
+  that uses the connection meanwhile fails as with any status other than
+  `connected`.
+- `status_reason` and a Test's answer hold a fixed text of the failure,
+  such as the HTTP status, never text that the server returned.
+- A Test that fails otherwise than with a 401 leaves a `connected`
+  connection `connected`.
+- A Test of a `needs_reconnect` connection sends nothing and fails. Only
+  a rotation clears that status.
+- A probe's result changes the status only while its values are still
+  the stored ones. A probe that overlaps a rotation may still send the
+  replaced values, but only to the `resource` stored with them.
+- A connect that follows `needs_reconnect`, through the `pending` of a
+  rotation, records the event `connection.restored` of Spec 107, once.
+  Every change of the status is audited, in the order it was written.
 - A 401 causes no refresh and no retry. It changes the status only when
   the rejected values, with their `resource`, are still the stored ones.
 - The change to `needs_reconnect` records the event

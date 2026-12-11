@@ -19,13 +19,16 @@ import (
 )
 
 // createStatic creates the static mcp connection that body describes in
-// ws, with its credential. It sends nothing to the server.
+// ws, with its credential, and probes its server. A create whose
+// credential was stored is audited, also when it then fails.
 func (a *API) createStatic(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
 	created, err := a.createStaticConnection(ctx, ws, body)
+	if created != nil {
+		a.logAudit(ctx, audit.CategoryConnection, "connection_create", a.staticAuditDetails(ctx, created))
+	}
 	if err != nil {
 		return nil, err
 	}
-	a.logAudit(ctx, audit.CategoryConnection, "connection_create", a.staticAuditDetails(ctx, created))
 	resp, err := a.connectionResponse(ctx, created)
 	if err != nil {
 		return nil, err
@@ -34,9 +37,11 @@ func (a *API) createStatic(ctx context.Context, ws string, body *api.CreateConne
 }
 
 // createStaticConnection stores the record of the static mcp connection
-// that body describes in ws, then its credential. A
-// credential write that fails removes the record again, so no connection
-// is left without the values it was created with.
+// that body describes in ws, then its credential. A credential write that
+// fails removes the record again, so no connection is left without the
+// values it was created with. A failure after the credential is stored,
+// such as a status write, keeps the connection, which a concurrent change
+// may already have changed, and returns it with the error.
 func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.CreateConnectionRequest) (*connection.Connection, error) {
 	switch {
 	case body.Provider != nil && *body.Provider != api.CreateConnectionRequestProviderMcp:
@@ -73,8 +78,11 @@ func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.C
 		return nil, err
 	}
 	updated, _, err := a.connectEngine.UpdateStatic(ctx, created, connect.StaticUpdate{Resource: resource, Values: &values})
+	if err != nil && updated != nil {
+		return updated, connectionWriteError("check the connection's server", err)
+	}
 	if err != nil {
-		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
+		if _, removeErr := a.connectEngine.RemoveIncompleteStatic(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a static mcp connection whose credential was not saved", tag.Name(created.Name), tag.Error(removeErr))
 		}
 		return nil, connectionWriteError("save the connection's credential", err)
@@ -106,18 +114,21 @@ func (a *API) updateStaticConnection(ctx context.Context, conn *connection.Conne
 		u.Values = &values
 	}
 	updated, previous, err := a.connectEngine.UpdateStatic(ctx, conn, u)
+	// A change that committed is audited, also when its status write failed.
+	if updated != nil {
+		details := a.staticAuditDetails(ctx, updated)
+		details["rotated"] = u.Values != nil
+		if previous.Resource != updated.Resource {
+			details["previous_host"] = staticHost(previous)
+		}
+		a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
+	}
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
 	}
 	if err != nil {
 		return api.Connection{}, connectionWriteError("update connection", err)
 	}
-	details := a.staticAuditDetails(ctx, updated)
-	details["rotated"] = u.Values != nil
-	if previous.Resource != updated.Resource {
-		details["previous_host"] = staticHost(previous)
-	}
-	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
 	return a.connectionResponse(ctx, updated)
 }
 

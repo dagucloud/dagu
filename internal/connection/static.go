@@ -56,6 +56,10 @@ type StaticCredential struct {
 	Headers map[string]string
 	// UpdatedAt is when the values were last set.
 	UpdatedAt time.Time
+	// ReplacesRejected is set while the credential follows one whose
+	// server rejected it, until a listing connects it, so that the
+	// connection is reported connected again then (Spec 095).
+	ReplacesRejected bool
 }
 
 // StaticValues are the token and headers of a static connection, which a

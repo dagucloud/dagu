@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -527,7 +529,8 @@ func newConnectionsFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFi
 			connection.ProviderOAuth2: generic.New(),
 			connection.ProviderMCP:    mcpauth.New(),
 		},
-		OnRevoke: func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		OnRevoke:    func(ctx context.Context, r connect.Revocation) { f.api.AuditRevocation(ctx, r) },
+		StaticProbe: mcpprobe.New(httptestRoots()),
 	})
 	require.NoError(t, err)
 	opts = append([]apiv1.APIOption{
@@ -642,12 +645,23 @@ func (s *failingTokens) Token(ctx context.Context, conn *connection.Connection, 
 // fails with err once it is set.
 type failingStates struct {
 	connection.Store
+	// mu guards err, which a server handler may set.
+	mu  sync.Mutex
 	err error
 }
 
+func (s *failingStates) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+}
+
 func (s *failingStates) UpdateTokenState(ctx context.Context, conn *connection.Connection, fn func(*connection.TokenState) error) (*connection.TokenState, error) {
-	if err := s.err; err != nil {
-		s.err = nil
+	s.mu.Lock()
+	err := s.err
+	s.err = nil
+	s.mu.Unlock()
+	if err != nil {
 		return nil, err
 	}
 	return s.Store.UpdateTokenState(ctx, conn, fn)
