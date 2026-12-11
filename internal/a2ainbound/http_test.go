@@ -129,7 +129,11 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 	}
 	publish("incident.yaml", "dag: incident\ntext_param: PROMPT\n")
 	publish("old.yaml", "dag: legacy\nretired: true\n")
-	resolve := func(_ context.Context, name string) (*ir.DAG, error) {
+	// Like the DAG store, the resolver fails once ctx has ended.
+	resolve := func(ctx context.Context, name string) (*ir.DAG, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return &ir.DAG{Name: name, Location: "/d/" + name + ".yaml", ParamDefs: []ir.ParamDef{{Name: "PROMPT", Required: true}},
 			Outputs: map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}}}, nil
 	}
