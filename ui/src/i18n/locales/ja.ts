@@ -238,7 +238,7 @@ export const baseJapanese = {
   '(more available)': '(さらに表示可能)',
   '(optional) can be used as an idempotency key.':
     '（任意）は、冪等性キーとして使用できます。',
-  'main': 'メイン DAG',
+  main: 'メイン DAG',
   '(Running)': '(実行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未グループ化)',

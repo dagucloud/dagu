@@ -226,7 +226,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  'main': '主 DAG',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
