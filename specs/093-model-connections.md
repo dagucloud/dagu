@@ -573,7 +573,7 @@ admission with `protocol_mismatch`.
   point at the gateway.
 - A step that runs as the Dagu user can read `<data_dir>`, which holds
   `auth/encryption_key` by default. That is every trusted step, and an
-  untrusted step under `untrusted.isolation: off`, which Spec 092 needs
+  untrusted step under `sandbox.mode: off`, which Spec 092 needs
   when the coordinator is off. For such a step, a connection does not
   hide its key from the agent or from DAG authors. Creating a connection
   on such a server says so, as Spec 107 states.

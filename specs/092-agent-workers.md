@@ -75,7 +75,7 @@ credentials.
  |        ^                                                           |
  |        | 127.0.0.1 only                                            |
  |  +-----+--------------------------------------------------------+  |
- |  | restricted user (untrusted.uid, untrusted.gid)               |  |
+ |  | restricted user (sandbox.uid, sandbox.gid)                   |  |
  |  | the CLI agent, every process it starts, untrusted steps      |  |
  |  +--------------------------------------------------------------+  |
  +-----------------------------------+--------------------------------+
@@ -216,8 +216,8 @@ with exit code 1. The error names the key or the option, the expected value and 
 5. The connection to the coordinator uses mutual TLS: `peer.insecure` is `false`,
    `peer.skip_tls_verify` is `false`, and `peer.cert_file`, `peer.key_file` and
    `peer.client_ca_file` are set.
-6. The configuration sets `untrusted.uid` and `untrusted.gid`, and `untrusted.isolation` is not
-   `off`. See [Spec 103](103-untrusted-steps.md#the-restricted-user).
+6. The configuration sets `sandbox.uid` and `sandbox.gid`, and `sandbox.mode` is
+   `user`. See [Spec 103](103-untrusted-steps.md#the-restricted-user).
 7. The process can switch to the restricted user: its effective user ID is 0, and its effective
    capabilities include `CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`
    and `CAP_KILL`. The error names the first missing capability.
@@ -303,7 +303,7 @@ approval in a parent DAG.
     +-- coordinator.enabled: true (default) --> coordinator --> agent worker of the provider
     |
     +-- coordinator.enabled: false -----------> the local process runs it, as the host user;
-                                                needs untrusted.isolation: off
+                                                needs sandbox.mode: off
 ```
 
 A process has a coordinator when its key `coordinator.enabled` is true. This is the default. The
@@ -326,7 +326,7 @@ directory of the DAG fails the dispatch, and the error names the file.
 
 A process with `coordinator.enabled: false` runs the DAG itself. The CLI agent then runs on the
 host, as a process of the host user. This is the mode for development. It needs
-`untrusted.isolation: off` ([Spec 103](103-untrusted-steps.md#without-isolation)).
+`sandbox.mode: off` ([Spec 103](103-untrusted-steps.md#without-isolation)).
 
 ### Match
 
@@ -1062,7 +1062,8 @@ peer:
   client_ca_file: /etc/dagu/tls/ca.crt
 worker:
   coordinators: [dagu-coordinator:50055]
-untrusted:
+sandbox:
+  mode: user
   uid: 10001
   gid: 10001
 env_passthrough:

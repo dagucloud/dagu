@@ -25,9 +25,9 @@ func TestLocalAgentRun(t *testing.T) {
 	fake := &provider{}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	// An agent.run step is untrusted; isolation off runs it without a
+	// An agent.run step is untrusted; sandbox.mode: off runs it without a
 	// restricted user (Spec 103).
-	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "untrusted_off_config.yaml", "agent_run.yaml")
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", "agent_run.yaml")
 	result.ExpectExitCode(0)
 
 	require.Equal(t, []string{"POST /v1/messages " + modelKey}, fake.requests())
@@ -67,7 +67,7 @@ func TestLocalAgentRunKeyRejected(t *testing.T) {
 	fake := &provider{status: http.StatusUnauthorized}
 	env, _, _ := gatewayHome(t, fake.start(t))
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "untrusted_off_config.yaml", "agent_run_retry.yaml")
+	result := dagu.RunWithEnv(claudeEnv(t, dagu, env), "start", "--config", "sandbox_off_config.yaml", "agent_run_retry.yaml")
 
 	output := result.Stdout() + result.Stderr()
 	require.Contains(t, output, `agent attempt ended auth_required (key_rejected): connection "anthropic-main": key_rejected`)

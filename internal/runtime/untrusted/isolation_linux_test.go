@@ -85,7 +85,7 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 	t.Helper()
 	return Request{
 		StepName:    "verify",
-		Config:      config.UntrustedConfig{Enabled: true, UID: testUID, GID: testGID},
+		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID},
 		WorkDir:     workDir,
 		WorkingDir:  workingDir,
 		OutputLimit: 1 << 20,

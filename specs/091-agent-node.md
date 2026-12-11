@@ -336,7 +336,7 @@ directory at the end of the attempt.
 The worker user owns the agent directory and every file in it. With isolation ([Spec
 103](103-untrusted-steps.md#isolation)), the CLI runs as the restricted user. Each directory and
 file has the group of the restricted user, each directory the mode 0750 and each file the mode
-0440, so the CLI can read a skill and cannot change it. With `untrusted.isolation: off`, each
+0440, so the CLI can read a skill and cannot change it. With `sandbox.mode: off`, each
 directory has the mode 0700 and each file the mode 0400. The CLI then runs as the owner and can
 change the directory, as it can change any file of the worker user ([Spec
 103](103-untrusted-steps.md#without-isolation)). Dagu never runs a script of a skill and gives no

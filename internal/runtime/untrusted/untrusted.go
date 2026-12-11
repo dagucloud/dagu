@@ -35,20 +35,20 @@ import (
 // cannot give a safe work directory to a later step.
 var ErrRunAborted = errors.New("the run stops")
 
-// IsolationOffLine is the line of the step log when the configuration sets
-// untrusted.isolation to off.
-const IsolationOffLine = "untrusted: isolation is off: the key untrusted.isolation is off"
+// SandboxOffLine is the line of the step log when the configuration sets
+// sandbox.mode to off.
+const SandboxOffLine = "sandbox: off (this step runs as the Dagu user)"
 
-// reasonIsolationRequired is the failure reason of an untrusted step that finds
-// no restricted user in the configuration, while untrusted.isolation is on.
-const reasonIsolationRequired = "isolation_required"
+// reasonSandboxRequired is the failure reason of an untrusted step when the
+// configuration sets no sandbox.mode.
+const reasonSandboxRequired = "sandbox_required"
 
-// ErrIsolationRequired is the error of an untrusted step that cannot start
-// because the configuration has no restricted user and does not turn the
-// isolation off. The step fails before it starts.
-var ErrIsolationRequired = errors.New(reasonIsolationRequired +
-	": the configuration sets no untrusted.uid and no untrusted.gid, and untrusted.isolation is on:" +
-	" set untrusted.uid and untrusted.gid, or set untrusted.isolation to off for development")
+// ErrSandboxRequired is the error of an untrusted step that cannot start
+// because the configuration sets no sandbox.mode. The step fails before it
+// starts.
+var ErrSandboxRequired = errors.New(reasonSandboxRequired +
+	": this step needs a sandbox: run Dagu in a container with sandbox.mode: user," +
+	" or set sandbox.mode: off to run without one")
 
 // WaitingLine is the line of the step log while the step waits for the end of
 // another untrusted step.
@@ -73,8 +73,8 @@ const systemVarPrefix = "DAGU_"
 type Request struct {
 	// StepName names the step in the errors.
 	StepName string
-	// Config is the block untrusted of the configuration.
-	Config config.UntrustedConfig
+	// Config is the block sandbox of the configuration.
+	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
 	WorkDir string
 	// ManagedRoot is the root of the work directories that Dagu makes for
@@ -156,19 +156,20 @@ func FromContext(ctx context.Context) *Step {
 	return step
 }
 
-// Begin prepares an untrusted step. Without a restricted user in the
-// configuration, it fails the step with ErrIsolationRequired, unless the
-// configuration sets untrusted.isolation to off: then it writes IsolationOffLine
-// to the step log and the step runs without isolation. With a restricted user,
-// the step runs with isolation, and a failure of the isolation fails the step.
+// Begin prepares an untrusted step. Without sandbox.mode in the configuration,
+// it fails the step with ErrSandboxRequired. With sandbox.mode: off, it writes
+// SandboxOffLine to the step log and the step runs without isolation. With
+// sandbox.mode: user, the step runs with isolation as the restricted user, and
+// a failure of the isolation fails the step.
 func Begin(ctx context.Context, req Request) (*Step, error) {
 	step := &Step{name: req.StepName}
-	if !req.Config.Enabled {
-		if !req.Config.IsolationOff {
-			return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrIsolationRequired)
-		}
-		writeLine(req.Log, IsolationOffLine)
+	switch req.Config.Mode {
+	case config.SandboxModeUser:
+	case config.SandboxModeOff:
+		writeLine(req.Log, SandboxOffLine)
 		return step, nil
+	default:
+		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, ErrSandboxRequired)
 	}
 	if parent, ok := ctx.Value(ancestorKey{}).(string); ok {
 		// The parent step holds the restricted user until it ends: a wait for it
@@ -178,7 +179,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
-		return nil, fmt.Errorf("untrusted step %q: untrusted.uid and untrusted.gid must not be 0 or the IDs of the worker user", req.StepName)
+		return nil, fmt.Errorf("untrusted step %q: sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user", req.StepName)
 	}
 	return isolate(ctx, req, step)
 }
@@ -186,7 +187,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 // separateUser reports whether the restricted user of cfg is neither the user
 // ID 0 nor the worker user, and its group neither 0 nor the group of the
 // worker.
-func separateUser(cfg config.UntrustedConfig) bool {
+func separateUser(cfg config.SandboxConfig) bool {
 	return cfg.UID != 0 && cfg.GID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.GID) != int64(os.Getegid())
 }
 

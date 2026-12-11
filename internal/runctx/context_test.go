@@ -757,7 +757,7 @@ func TestNewContextChildOfUntrustedGetsGitSafety(t *testing.T) {
 	t.Parallel()
 
 	parent := runctx.NewContext(context.Background(), &ir.DAG{Name: "agent"}, "run-1", "")
-	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.UntrustedConfig{IsolationOff: true}, Log: io.Discard})
+	step, err := untrusted.Begin(parent, untrusted.Request{StepName: "ask", Config: config.SandboxConfig{Mode: config.SandboxModeOff}, Log: io.Discard})
 	require.NoError(t, err)
 	gitSafety := func(ctx context.Context) bool {
 		scope := runctx.GetContext(runctx.NewContext(ctx, &ir.DAG{Name: "tool"}, "child-1", "")).EnvScope
