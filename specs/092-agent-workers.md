@@ -1,160 +1,137 @@
-# Spec 092: Agent Workers
+# Spec 092: Agent Runs on Workers
 
 ## Status
 
-Not implemented.
+Not implemented. Worker support for `agent.run` is planned.
 
-No version of Dagu reads the keys of this spec yet. A configuration that sets
-`coordinator.worker_pools` or `coordinator.dispatchers` has no effect. An `agent.run` step runs
-only in a local run ([Spec 091](091-agent-node.md#status)): on a worker, it fails before its CLI
-starts.
+On main:
+
+- On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
+  `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
+  without a worker`. Admission can refuse the run before any step starts, and the sandbox setup of
+  [Spec 103](103-untrusted-steps.md) can fail the step before executor setup, such as with
+  `sandbox_required` when the worker sets no `sandbox.mode`.
+- A worker runs the other untrusted steps of Spec 103 with the sandbox of its own configuration.
+  Before each isolated untrusted step, it checks the prerequisites of isolation, and a failed
+  check fails that step.
+- When a task returns, the worker tries to remove the work directory and the staging directories
+  that it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the
+  process leaves the files.
+- After Spec 103 stops the isolation of the process, the worker keeps polling, and later execution
+  that the isolation check of Spec 103 covers fails in that process. A run with no untrusted step
+  still runs.
+- On a worker, a `harness.run` attempt with a model connection sends its requests through the relay
+  to the gateway in the coordinator, within the limits of [Spec 094](094-ai-gateway.md#status).
+- A worker reports the status of each step, with its child runs, to the coordinator. A task carries
+  a snapshot of each skill of its DAG.
+
+Not implemented yet: the report of the sandbox mode and the match of [Routing](#routing), the
+[check at start](#start), the [clean state between runs](#clean-state-between-runs), the stop of a
+worker [when isolation is lost](#when-isolation-is-lost), and [`agent.run` on a
+worker](#agentrun-on-a-worker).
 
 ## Scope
 
 This spec defines:
 
-- the agent worker: the option `--agent` of `dagu worker` and the rules it sets
-- how a run that needs a CLI agent is routed to an agent worker
-- worker pools: the labels that each client certificate may announce
-- the path of model traffic from an agent worker
-- the network and credential requirements of a deployment of agent workers
-- the threat model of an agent run
+- how a run that has an untrusted step reaches a worker with a sandbox
+- what a worker with a sandbox does at start, between runs, and when isolation is lost
+- what `agent.run` needs on a worker
+- the requirements on a deployment of workers that run agent steps, and its threat model
 
 This spec does not define:
 
-- the keys of `agent.run`, the typed result and the failure kinds. See Spec 091.
-- the tools and skills of an `agent.run` step. See Spec 090 and Spec 091.
-- the step keys `secrets` and `untrusted`, and the isolation of an untrusted step. See
-  [Spec 103](103-untrusted-steps.md).
+- the action `agent.run`. See [Spec 091](091-agent-node.md).
+- the step keys `secrets` and `untrusted`, the block `sandbox` and the isolation of an untrusted
+  step. See Spec 103.
 - the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
 - the egress proxy. See [Spec 105](105-egress-proxy.md).
-- the secret providers. See [Spec 069](069-secrets-providers.md).
-- a controller that starts workers. The deployment starts them.
-
-## Related Specs
-
-| Spec | Defines |
-| --- | --- |
-| [090: Agent Tools](090-agent-tools.md) | The tools that an `agent.run` step selects. |
-| [091: Agent Node](091-agent-node.md) | The action `agent.run` and the tool bridge that gives Dagu tools to the CLI agent. |
-| 092: Agent Workers | This spec. |
-| [093: Model Connections](093-model-connections.md) | Model API connections and the step keys that name them. |
-| [094: Model Gateway](094-ai-gateway.md) | The gateway that adds the key of a model connection, and the relay that carries a step's model requests to it. |
-| [096: Skills](096-skills.md) | Skills and the workspace bundle that carries them. |
-| [103: Untrusted Steps and Step Secrets](103-untrusted-steps.md) | Per-step secrets and the restricted user. |
-| [104: References to Agent Output](104-agent-output.md) | Where a step may reference agent output. |
-| [105: Egress Proxy](105-egress-proxy.md) | `dagu egress-proxy serve`. |
+- the route of an MCP server of `mcp_servers`. See [Spec 095](095-mcp-servers.md).
+- the credentials of a worker. See [Spec 108](108-peer-transport.md).
 
 ## Goal
 
-A workflow author chains a CLI agent, a test script and a git push in one DAG and one run. The
-agent never sees the push token or the model API key. The author writes no image, no network rule
-and no container option in a step. The deployment fixes the image, the network and the
-credentials.
+A workflow author puts a CLI agent and the steps that check its work in one DAG. The run goes to an
+ordinary worker. In the `user` deployment, Dagu withholds step-scoped secrets from the agent and
+keeps connection keys at the coordinator. A CLI without an adapter uses the proxy route of
+[Spec 105](105-egress-proxy.md#key-injection) with a placeholder, subject to that spec's limits. The
+deployment, not the DAG, fixes the image, the network and the credentials.
+
+## Sandbox modes
+
+A worker reports the mode of its block `sandbox`: `user`, `off`, or no mode. The isolation
+guarantees and the container requirements of this spec apply to `sandbox.mode: user`. A worker with
+`sandbox.mode: off` is eligible for the same runs, and runs their untrusted steps with the access of
+the worker user, as [Spec 103](103-untrusted-steps.md#without-isolation) states. An operator selects
+`off` where `user` is not available, such as on a bare Linux host, on macOS and on Windows.
+
+Ordinary worker limits, such as `worker.max_active_runs`, apply to every mode.
 
 ## Architecture
 
 ```text
-  dispatchers                  coordinator                         outside
- +-------------+   mTLS    +--------------------+   HTTPS   +-------------------+
- | server      |---------->| worker pools       |---------->| model provider    |
- | scheduler   | dispatch  | registry secrets   |   (key)   | API               |
- | CLI         |           | model gateway      |           +-------------------+
- +-------------+           +--------------------+
-                                     ^
-                                     | gRPC over mTLS, pool certificate
-                                     |
- +-----------------------------------+--------------------------------+
- | agent worker: one container or pod, one run, then exit             |
+                             coordinator                              outside
+ server, scheduler,    +-----------------------+   HTTPS, key   +-----------------+
+ CLI  --- dispatch --->| match: sandbox mode   |--------------->| model provider  |
+                       | registry secrets      |                +-----------------+
+                       | model gateway (094)   |
+                       +-----------------------+
+                                  ^
+                                  | TLS: polls with the sandbox mode, status, logs,
+                                  | the secrets of one step, model requests
+ +--------------------------------+-----------------------------------+
+ | worker container, sandbox.mode: user                               |
  |                                                                    |
- |  dagu worker --agent claude=/usr/local/bin/claude                  |
- |  user 0 with six capabilities                                      |
- |  holds the certificate, the configuration and the step secrets     |
- |  runs trusted steps                                                |
- |  serves the relay (Spec 094) and the tool bridge (Spec 091)        |
- |        ^                                                           |
- |        | 127.0.0.1 only                                            |
+ |  worker process: user 0 with the capabilities of the switch        |
+ |  holds the worker credential, the configuration, the step secrets  |
+ |  serves the relay and the tool bridge                              |
+ |        ^ 127.0.0.1 only                                            |
  |  +-----+--------------------------------------------------------+  |
- |  | restricted user (sandbox.uid, sandbox.gid)                   |  |
- |  | the CLI agent, every process it starts, untrusted steps      |  |
+ |  | restricted user (sandbox.uid, sandbox.gid); one per worker   |  |
+ |  | by default (Open items): the CLI agent, every process it     |  |
+ |  | starts, untrusted steps                                      |  |
  |  +--------------------------------------------------------------+  |
- +-----------------------------------+--------------------------------+
-                                     |
-                                     | HTTP_PROXY, HTTPS_PROXY
-                                     v
-                           +--------------------+   allowed     +-------------+
-                           | egress proxy       |-------------->| git server, |
-                           | (Spec 105)         | destinations  | other hosts |
-                           +--------------------+               +-------------+
+ +--------------------------------+-----------------------------------+
+                                  | HTTP_PROXY, HTTPS_PROXY
+                                  v
+                        +--------------------+   allowed      +-------------+
+                        | egress proxy       |--------------->| other hosts |
+                        | (Spec 105)         |  destinations  +-------------+
+                        +--------------------+
 ```
 
-The worker has two network paths: the coordinator and the egress proxy. The model requests of a
-`claude` step go through the relay and the coordinator, never through the proxy. See [Model
-traffic](#model-traffic).
-
-A run on an agent worker:
-
-```text
- scheduler           coordinator                 agent worker              egress proxy
-    |                     |                            |                         |
-    |-- dispatch run ---->|  selector gets             |                         |
-    |                     |  agent.provider.claude     |                         |
-    |                     |<---- poll with labels -----|                         |
-    |                     |----- task ---------------->|                         |
-    |                     |<---- acknowledge claim ----|  polls no more          |
-    |                     |                            |                         |
-    |                     |<---- secret for "clone" ---|  trusted step           |
-    |                     |                            |---- git clone --------->|
-    |                     |<---- model requests -------|  agent step, via relay  |
-    |                     |                            |  verify step, as the    |
-    |                     |                            |  restricted user        |
-    |                     |<---- secret for "push" ----|  trusted step           |
-    |                     |                            |---- git push ---------->|
-    |                     |<---- final status, logs ---|                         |
-    |                     |<---- offline heartbeat ----|                         |
-    |                     |                            X  exit 0; the deployment |
-    |                     |                               starts a new worker    |
-```
+The worker is a normal, long-lived `dagu worker`. The model requests of a step with a model
+connection go through the relay and the coordinator, not through the proxy.
 
 ## Terms
 
-**Agent worker.** A `dagu worker` process started with the option `--agent`.
+**Sandbox mode of a worker.** The value of `sandbox.mode` in its configuration: `user`, `off`, or
+no mode ([Spec 103](103-untrusted-steps.md#the-restricted-user)).
 
-**General worker.** A `dagu worker` process without the option `--agent`.
+**Needs a sandbox.** A DAG needs a sandbox when it has an untrusted step, by the key `untrusted` or
+by its [default](103-untrusted-steps.md#default-of-the-key). Dagu counts the steps, the handler
+steps and the steps in the body of each `foreach` step, of the DAG and of each local DAG of its
+file. A DAG with an `agent.run` step always needs a sandbox.
 
-**CLI provider.** A provider of Spec 091, such as `claude`.
-
-**Needs a provider.** A DAG needs a provider when it has an `agent.run` step with that CLI
-provider. Dagu counts the steps of the DAG, the steps in the body of each `foreach` step and the
-handler steps (init, success, failure, abort, exit and wait). A step of a sub-DAG does not count
-for the parent.
-
-**Agent run.** A run of a DAG that needs a provider.
-
-**Worker pool.** A named set of certificate identities and the labels they may announce.
-
-**Identity.** The Common Name (CN) of the subject of a client certificate.
-
-**Dispatcher.** An identity that sends runs to the coordinator, such as the server, the scheduler
-or the command line.
+**Restricted identity.** The restricted user and group of Spec 103.
 
 **Untrusted step, trusted step, restricted user, work directory.** Defined in
-[Spec 103](103-untrusted-steps.md#terms).
-
-**Agent data.** Defined in [Spec 104](104-agent-output.md#terms).
-
-**Proxy.** The egress proxy of the deployment ([Spec 105](105-egress-proxy.md)). It limits the
-destinations and adds the real credential of the model API.
+[Spec 103](103-untrusted-steps.md#terms). **Agent data.** Defined in
+[Spec 104](104-agent-output.md#terms).
 
 ## Threat model
+
+This section applies to `sandbox.mode: user`. Each control is marked: **main** (on main),
+**planned** (in this spec, not built), or **deployment** (a requirement that Dagu does not check).
+The rows assume the defaults of [Open items](#open-items). Worker `agent.run` support is planned:
+on main, `agent.run` runs only in a local run.
 
 ### Assets
 
 - the secrets of the DAG, such as a git token
 - the model API key
-- the client certificate, the private key and the configuration of the worker
-- the repository history that a trusted step writes, such as a push
-- the runs of other DAGs
+- the credential and the configuration of the worker
+- the data of the other runs on the same worker, and of the later runs
 
 ### Trust
 
@@ -162,934 +139,247 @@ destinations and adds the real credential of the model API.
 | --- | --- |
 | The DAG author and the code of a trusted step | Trusted. |
 | The Dagu worker process, the coordinator, the server, the scheduler and the proxy | Trusted. |
-| The deployment: the image, the certificates, the network, the restart policy | Trusted. |
+| The deployment: the image, the network, the volumes, the credentials | Trusted. |
 | The CLI agent, every process it starts, and every untrusted step | Not trusted. A prompt, a repository file or a tool result can control it. |
-| A process that holds a client certificate | Trusted for the pool of its certificate only. |
+| A process that holds the peer token or a worker certificate | Trusted as a worker ([Spec 108](108-peer-transport.md)). |
 
 ### Threats and controls
 
 | Threat | Control | What remains |
 | --- | --- | --- |
-| The agent reads a DAG secret. | The agent step gets no secret. The restricted user cannot read the memory, the environment or the files of the worker. The coordinator gives a registry secret only to the step that lists it. ([103](103-untrusted-steps.md)) | Nothing for a secret that the agent step does not list. An agent step cannot list one. |
-| The agent reads or misuses the model API key. | A step of a CLI with an adapter names a model connection ([093](093-model-connections.md)): the key stays in the coordinator, and the agent holds only the relay secret (Spec 094). A CLI with no adapter holds a placeholder, and the proxy adds the real key ([105](105-egress-proxy.md#key-injection)). | The agent can send model requests billed to the key owner. |
-| The agent sends data out. | The worker reaches only the coordinator and the proxy, and no worker DNS query leaves the deployment ([Deployment](#deployment-requirements)). The proxy allows a list of destinations. A destination that needs the proxy credential is closed to the agent ([105](105-egress-proxy.md)). | Data can go to an allowed destination, such as the model API or the git server. |
-| The agent changes `.git` so that a later trusted step runs its code: hooks, `core.fsmonitor`, a new `.git`. | The restricted user cannot write `.git` and cannot rename or replace it ([103](103-untrusted-steps.md#isolation)). | A trusted step that runs a file of the work directory runs agent code. Authors do not do this. |
-| Agent output becomes code that Dagu or a trusted step runs. | A step may reference agent data in two forms only ([104](104-agent-output.md)). | A program that runs a value or reads a variable by name. Agent data that reaches a step without a reference, such as a file of the work directory. |
-| The agent leaves a process behind to watch a later step. | At the end of each untrusted step, Dagu kills every process of the restricted user. Untrusted steps run one at a time ([103](103-untrusted-steps.md#isolation)). | Nothing. |
-| The agent connects to the coordinator. | The coordinator requires a client certificate, and the restricted user cannot read it. | Nothing. |
-| The agent calls a tool of the tool bridge with bad arguments. | The tools are DAGs of the author. The bridge needs the secret of the attempt. The agent cannot set a fixed input of `params`, or an input that the tool does not expose. The child run gets the inputs as one JSON object, and each input that the agent sets is agent data in the child run. | A tool that trusts its arguments. Authors design each tool to accept any argument. |
-| A general worker claims an agent run, or an agent worker claims another run. | The coordinator takes the labels from the pool of the certificate. An agent pool claims only runs of its provider ([Worker pools](#worker-pools)). | A stolen pool certificate acts as that pool. |
-| Files or processes of one run reach the next run. | An agent worker takes one run, then exits. On Docker, each container start gets a new `tmpfs`. | On Kubernetes, an `emptyDir` lives as long as the pod. A container that restarts in the same pod keeps the files of `/tmp` and of the Dagu home, and the next run on the pod can read them. See [Open items](#open-items). A deployment that keeps another volume keeps its files too. |
-| The agent returns a false result. | The typed result fixes the shape. A gate that Dagu runs and `human.task` protect an action. | The content of a result can be false. |
-| The agent escapes the restricted user through a kernel flaw. | Out of scope. A user namespace or a runtime such as gVisor reduces the risk. | The flaw. |
-
-With an OAuth token, the agent uses the subscription of the token owner. The owner makes sure that
-the terms of the subscription allow this use.
-
-Specs 103, 104 and 105 list the limits that remain for each of their controls.
-
-## The agent worker
-
-### Start
-
-```text
-dagu worker --agent <provider>=<path>
-```
-
-`<provider>` is a CLI provider of Spec 091. `<path>` is the absolute path of its binary in the
-worker image. The image holds the binary and every package that the agent and the tests need. Dagu
-installs nothing at run time.
-
-The worker runs these checks before it connects to the coordinator. A failed check stops the worker
-with exit code 1. The error names the key or the option, the expected value and the actual value.
-
-1. The option has the form `<provider>=<path>`, and the worker has exactly one option `--agent`.
-2. The provider is a CLI provider, and the path is absolute.
-3. The path is a regular file that the restricted user can run.
-4. The configuration does not set `worker.max_active_runs`. The flag `--worker.max-active-runs`,
-   the variable `DAGU_WORKER_MAX_ACTIVE_RUNS` and the configuration file key are each an error:
-
-   ```text
-   --agent: key "worker.max_active_runs" is set to "4": an agent worker always runs one run
-   ```
-
-5. The connection to the coordinator uses mutual TLS: `peer.insecure` is `false`,
-   `peer.skip_tls_verify` is `false`, and `peer.cert_file`, `peer.key_file` and
-   `peer.client_ca_file` are set.
-6. The configuration sets `sandbox.uid` and `sandbox.gid`, and `sandbox.mode` is
-   `user`. See [Spec 103](103-untrusted-steps.md#the-restricted-user).
-7. The process can switch to the restricted user: its effective user ID is 0, and its effective
-   capabilities include `CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE`
-   and `CAP_KILL`. The error names the first missing capability.
-8. The process has the no-new-privileges flag (`NoNewPrivs: 1` in `/proc/self/status`).
-
-### Rules that `--agent` sets
-
-No other option or key changes these rules.
-
-- The worker runs one run at a time, with one poller.
-- The worker takes one run. After it acknowledges one claim, it stops polling.
-- The worker announces the label `agent.provider.<provider>` with the value `true`, next to the
-  labels `os` and `arch` and the labels of `worker.labels`.
-- The worker takes only runs that need its provider. See [Routing](#routing).
-
-### Lifecycle
-
-```text
-  start
-    |
-  checks of Start ---- fail ---------------------------------> exit 1
-    |
-  connect, poll ------ stop signal before a claim ------------------+
-    |                                                               |
-    | claim acknowledged; no more polling                           |
-    v                                                               |
-  run the DAG          a stop signal stops the run as on a          |
-    |                  general worker                               |
-    v                                                               |
-  send final status, logs and artifacts                             |
-    |                                                               |
-    v                                                               v
-  offline heartbeat                                         offline heartbeat
-    |                                                               |
-  exit 0, or exit 1 when the final status was not sent            exit 0
-
-  After each exit, the deployment starts a new worker.
-```
-
-### End
-
-The run ends with a final status. The worker sends the final status, the logs and the artifacts to
-the coordinator, then exits with code 0. The status of the run does not change the exit code. A
-failure to send the final status gives exit code 1.
-
-A stop signal before a claim stops the worker with code 0. A stop signal during the run stops the
-run as on a general worker. Then the worker sends the status and exits.
-
-Before it exits, the worker sends a last heartbeat that marks it offline. This heartbeat goes
-through the same checks as any heartbeat, so only the pool of the worker ID can mark the worker
-offline. The coordinator then stops counting the worker as available, and a new run waits for the
-next worker. A worker that cannot send this heartbeat stays available for 30 seconds after its last
-heartbeat.
-
-The deployment starts a new worker after each exit. Dagu does not start it. A run that a worker
-claimed and did not finish follows the coordinator rules for a lost worker.
-
-A retry of a step stays in the run, on the same worker. A retry of a run is a new task for any
-agent worker of the provider.
+| The agent reads a DAG secret. | Main: untrusted steps receive no DAG secret, and the coordinator checks the step's list for a per-step registry request. A registry secret that a DAG field read only by Dagu refers to can resolve at run start ([103](103-untrusted-steps.md#step-scope)). | A secret that a trusted step writes to a file that the restricted user can read, or passes in a process argument. |
+| The agent reads or misuses the model API key. | Main: a step names a model connection, the key stays in the gateway, and the agent holds only the relay secret ([094](094-ai-gateway.md)). | The agent can send model requests billed to the key owner. |
+| The agent sends data out. | Deployment: the worker reaches only the coordinator and the proxy, and no DNS query of the worker leaves the deployment ([Network](#network)). Main: the proxy allows a list of destinations ([105](105-egress-proxy.md)). | Data can go to an allowed destination, such as the model API. |
+| The agent changes `.git` so that a later trusted step runs its code. | Main: the restricted user cannot write, rename or replace `.git` ([103](103-untrusted-steps.md#isolation)). | A trusted step that runs a file of the work directory runs agent code, with the rights of the worker user. |
+| Agent output becomes code that Dagu or a trusted step runs. | Main: the reference check of [104](104-agent-output.md), as far as its Status states. | A program that runs a value. Agent data that reaches a step without a reference, such as a file. |
+| The agent leaves a process to watch a later step. | Main: at the end of each untrusted step, Dagu attempts to kill every process of the restricted user, and isolated untrusted steps take turns ([103](103-untrusted-steps.md#isolation)). A failed kill loses isolation. Planned: the worker stops [when isolation is lost](#when-isolation-is-lost). | On main, a worker that lost isolation keeps polling and runs trusted-only runs. |
+| The agent leaves a file for a later run. | Main: Dagu attempts to remove the private `HOME` and `TMPDIR` of an untrusted step at its end ([103](103-untrusted-steps.md#isolation)), and the worker attempts to remove the work directory. Planned: the [clean state between runs](#clean-state-between-runs). | On main, a file in another place that the restricted user can write stays for later runs. A trusted step, of the same run or of a run with no untrusted step beside it, can read files from places that the restricted user can write before the cleanup at the end of the run. |
+| The agent reads a file of the worker or of another run. | Deployment: the worker files and the data of other runs are not readable by the restricted user. | The restricted user can read every file that Unix permissions let it read, and can see the arguments of every process ([103](103-untrusted-steps.md#limits)). |
+| A run with an untrusted step goes to a worker without a sandbox. | Planned: a run that needs a sandbox goes only to a worker that reports a mode ([Routing](#routing)). Main: a worker with no mode fails each untrusted step with `sandbox_required`. | A worker with `off` runs it with the access of the worker user. The coordinator trusts the mode that a worker reports. |
+| The agent calls the coordinator. | Deployment: TLS and `coordinator.require_token: true`, and the restricted user cannot read the token or the worker key ([Security settings](#security-settings)). | Health calls, and enrollment with an invite, follow their own rules ([108](108-peer-transport.md)). |
+| A worker credential is stolen, or a worker is compromised. | Main: a built-in worker certificate acts for a run only when it accepted the run, and can be revoked ([108](108-peer-transport.md)). Deployment: only user 0 can read the credential. | A compromised worker exposes its current and later runs, its readable volumes, its credentials and its network paths. A stolen certificate can act as that worker, including claiming work, until it expires or is revoked. A stolen peer token has broader scope, subject to the attempt checks. |
+| The agent calls a tool of the tool bridge. | Main: a tool of the bridge takes no input that the agent sets ([091](091-agent-node.md#status)). An input that the agent sets later is agent data under 104. | The agent can call any trusted tool in its allowed catalog. A tool that trusts its arguments. |
+| The agent returns a false result. | Main: a local `agent.run` checks the shape of the result when the step sets `output_schema`, and a workflow can add a gate. | The content of a result can be false. |
+| The agent escapes the restricted user through a kernel flaw. | Out of scope. A user namespace or a runtime such as gVisor reduces the risk. | The flaw. The agent then holds the worker process and the runs that it takes until it is replaced. |
 
 ## Routing
 
-### Implied selector
-
-A DAG that needs the provider `<P>` has the implied label `agent.provider.<P>: "true"`. Dagu adds it
-to the `worker_selector` of the DAG.
-
-A DAG that needs two providers is a validation error, because one agent worker runs the whole run:
-
-```text
-the DAG needs the providers "claude" and "codex": a run goes to one agent worker
-```
-
-A DAG that needs a provider cannot have `worker_selector: local` and cannot have a step with
-`approval`. An agent worker takes one run and exits, so it cannot wait for a person. Put the
-approval in a parent DAG.
-
-### Dispatch
-
-```text
-  run of a DAG that needs a provider
-    |
-    +-- coordinator.enabled: true (default) --> coordinator --> agent worker of the provider
-    |
-    +-- coordinator.enabled: false -----------> the local process runs it, as the host user;
-                                                needs sandbox.mode: off
-```
-
-A process has a coordinator when its key `coordinator.enabled` is true. This is the default. The
-process does not check that the coordinator answers, so an outage never moves an agent onto the
-scheduler host.
-
-When the process has a coordinator, a run of a DAG that needs a provider always goes to the
-coordinator, on the same path as a DAG with a `worker_selector`. A sub-DAG run that needs a
-provider also goes to the coordinator, with its own implied selector. `dagu start`, `dagu retry`
-and `dagu restart` place a run as the API and the scheduler do, so they send such a run to the
-coordinator too. A start or retry that a Dagu process launches on its host for a run it placed there
-runs there and is not placed again.
-
-The dispatch of a DAG that uses skills carries the skills that the run received, as
-[Spec 090](090-agent-tools.md#skill-list) states. The agent worker never reads a skills directory.
-
-A process with `coordinator.enabled: false` runs the DAG itself. The CLI agent then runs on the
-host, as a process of the host user. This is the mode for development. It needs
-`sandbox.mode: off` ([Spec 103](103-untrusted-steps.md#without-isolation)).
+This section is planned.
 
 ### Match
 
-A task matches a worker when each label of the task selector has the same value on the worker. This
-rule does not change. This spec adds one rule: a worker with a label `agent.provider.<P>` matches
-only a task whose selector has the label `agent.provider.<P>`.
+A worker reports its sandbox mode with its polls and heartbeats. The match of a run and a worker
+keeps its rules, such as `worker_selector` and the connection consumers of
+[Spec 094](094-ai-gateway.md#version-check), and adds one: a run of a DAG that needs a sandbox
+goes only to a worker that reports `user` or `off`.
 
-| Worker | Task selector | Match |
+| Worker reports | A DAG that needs a sandbox | A DAG that needs none |
 | --- | --- | --- |
-| Agent worker, `agent.provider.claude: true` | `{agent.provider.claude: "true"}` | Yes. |
-| Agent worker, `agent.provider.claude: true` | `{agent.provider.codex: "true"}` | No. Another provider. |
-| Agent worker, `agent.provider.claude: true`, `zone: eu` | `{zone: eu}` | No. An agent worker takes only runs of its provider. |
-| General worker, `zone: eu` | `{agent.provider.claude: "true"}` | No. The worker lacks the label. |
+| `user` or `off` | Matches. | Matches. |
+| No mode | Does not match. | Matches. |
 
-So an agent run goes only to an agent worker of its provider, and a run that needs no provider never
-goes to an agent worker. The coordinator, the scheduler and the check of available workers use the
-same rules.
+The coordinator, the scheduler and the check of available workers use the same rule. The rule moves
+no run to a worker: a run goes to a worker only by the rules that send it there today.
 
-### No match
+A child run that the coordinator dispatches matches by its own DAG. A child run that a worker runs
+in its own process uses the sandbox mode of that worker, and fails its untrusted step with
+`sandbox_required` when the worker has no mode.
 
-A run with no matching worker waits for `coordinator.worker_wait_timeout`, like a run with an
-unmatched `worker_selector`. The condition of the run and the final error name the provider:
+### No worker with a sandbox
 
-```text
-no agent worker serves the provider "claude": the selector is {agent.provider.claude: "true"}
-```
-
-A worker can stop after its last heartbeat and before the coordinator sees it as stale. A run that
-the coordinator accepts in that window also waits for `coordinator.worker_wait_timeout`, or for 90
-seconds when this key is 0. The next matching worker takes it. If no worker takes it, the run fails,
-and the error names the provider. The start of a run does not fail when no worker takes the run
-during the start request.
-
-An agent worker takes one run and restarts. With `coordinator.worker_wait_timeout` at 0, the
-coordinator refuses a run that arrives while the worker restarts. So a coordinator with an agent
-pool and this key at 0 logs a warning at start. Set a wait above 0.
-
-### Reserved labels
-
-Dagu sets the labels that start with `agent.`. These cases are errors:
-
-| Where | Result |
-| --- | --- |
-| A key of `worker_selector` in a DAG or a step | `dagu validate` rejects it. |
-| A key of the selector of a run, from the API or the option `--worker-label` | The start of the run fails. |
-| A key of `worker.labels` | The worker stops at start. |
-
-## Worker pools
-
-### Configuration
-
-The coordinator binds the labels of a worker to its client certificate. The key
-`coordinator.worker_pools` is a list of pools.
-
-```yaml
-coordinator:
-  worker_pools:
-    - name: agent-claude
-      identities: [agent-claude]
-      labels:
-        agent.provider.claude: "true"
-    - name: general
-      identities: [general-worker]
-      labels:
-        zone: "*"
-  dispatchers: [dagu-server, dagu-scheduler]
-```
-
-| Key | Type | Rule |
-| --- | --- | --- |
-| `name` | string | Required. Matches `^[a-z][a-z0-9-]*$`. Unique. |
-| `identities` | list | Required. Not empty. Each item is the CN of a client certificate. An identity is in one pool only. |
-| `labels` | map | Optional. A label key and its allowed value. The value `*` allows any value. |
-
-The key `coordinator.dispatchers` is a list of dispatcher identities.
-
-| Key | Type | Rule |
-| --- | --- | --- |
-| `dispatchers` | list | Required with `worker_pools`. Not valid without `worker_pools`. Not empty. Each item is the CN of a client certificate, listed once, and not an identity of a pool. |
-
-A pool with a label `agent.provider.<P>` is an agent pool.
-
-The schema is closed. An unknown key, a duplicate key or a wrong type stops the coordinator at
-start. These cases also stop it at start:
-
-- `worker_pools` without `peer.cert_file`, `peer.key_file` and `peer.client_ca_file` on the
-  coordinator. The error names `coordinator.worker_pools` and the missing key.
-- `worker_pools` without `dispatchers`, or `dispatchers` without `worker_pools`.
-- an identity that is both a dispatcher and a pool member. An identity has one role.
-- a label `agent.provider.<P>` with a value other than `true`, or a `<P>` that is not a CLI
-  provider.
-- a label key `os` or `arch`. Dagu sets these labels, and every pool allows them with any value.
-- two labels `agent.provider.<P>` in one pool. An agent worker serves one provider.
-- a label key that starts with `agent.` and is not `agent.provider.<P>`.
-
-No environment variable sets these keys. `dagu config` prints the pools (name, identities and
-labels) and the dispatchers.
-
-### Behavior
-
-With `worker_pools`, the coordinator authorizes each call by the identity of its client
-certificate:
+A run bound to a worker node keeps its admission rules ([Spec 089](089-node-targeting.md)). Other
+runs follow the rules for a run with no matching worker: the coordinator holds a direct dispatch for
+`coordinator.worker_wait_timeout`, or refuses it at once when the timeout is 0, and a run of the
+scheduler's queue stays queued. A run that waits only for a sandbox mode has `Runnable` and
+`WorkerReady` false, with the reason `NoMatchingWorker` and a message that names the missing mode.
+A dispatch that fails has the error:
 
 ```text
-  client certificate identity
-    |
-    +-- listed in coordinator.dispatchers --> may dispatch root runs and make the
-    |                                         other calls
-    |
-    +-- listed in a pool ------------------> may make worker calls:
-    |                                          - each announced label is allowed by the pool
-    |                                          - calls about an attempt come from the pool
-    |                                            that claimed it
-    |                                          - other calls only with a fresh lease
-    |
-    +-- neither ----------------------------> PermissionDenied
+no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container
 ```
 
-**Worker calls.** Each worker call MUST come from an identity in a pool. The worker calls are:
+### Versions
 
-- the poll, the heartbeat, the acknowledgment of a claim and the heartbeat of a run
-- the status report, and the log and artifact streams
-- the resolution of a secret or of a runtime profile
-- the claim and the completion of an agent session cleanup
-- the model gateway call `RelayModelRequest`
+- A worker of an older release reports no mode, so it gets no run that needs a sandbox. Upgrade
+  workers before their coordinator.
+- A coordinator of an older release ignores the mode. A worker with no mode then fails each
+  untrusted step with `sandbox_required`.
 
-A call from another identity fails with the gRPC code `PermissionDenied`:
+## The worker
 
-```text
-certificate identity "rogue" is in no worker pool
-```
+This section is planned, except where it says main.
 
-**Labels.** Each label that a worker announces in a poll or a heartbeat MUST be allowed by its pool.
-A label that the pool does not allow fails the call with `PermissionDenied`, and the error names the
-label, its value and the pool. The coordinator keeps no label of a refused call. A worker of an
-agent pool MUST announce the label `agent.provider.<P>` of its pool with the value `true`. A poll
-or a heartbeat without it fails with `PermissionDenied`.
+### Start
 
-**Attempts.** The coordinator records the pool of the claiming worker in the claim and in the lease
-of the attempt. Each later call for this attempt MUST come from a certificate of the same pool. A
-call from another pool fails with `PermissionDenied`. A status report for an attempt with no lease,
-such as a report after the final status, also fails. A worker ID belongs to the pool of its last
-heartbeat, and a heartbeat or a cleanup call for that worker ID from another pool fails.
+Before it enrolls or polls, a worker with `sandbox.mode: user` verifies the prerequisites of
+isolation ([Spec 103](103-untrusted-steps.md#isolation), [Security settings](#security-settings))
+and that it can switch to the configured `sandbox.uid` and `sandbox.gid`. A failure names the
+failed check and stops the worker with exit code 1.
 
-**Selectors.** The coordinator sets the labels that start with `agent.` in the selector of each
-task. It removes such labels from the request and adds the implied selector of the DAG.
+With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its check of the link
+to the coordinator ([Spec 108](108-peer-transport.md)). On main, Dagu checks the same prerequisites
+before each isolated untrusted step, and `dagu worker --check` checks only the link.
 
-**Other calls.** Every other call MUST come from a dispatcher, or from a worker for its own runs. A
-worker makes such a call only while its pool holds a fresh lease:
+### Clean state between runs
 
-| Call | A pool may make it while it holds |
-| --- | --- |
-| Dispatch of a root run | Never. A dispatcher only. |
-| Dispatch of a child run; status or cancel of a run | A lease of the same root run. |
-| Read of a workspace bundle | A lease of that bundle. |
-| DAG, state, check or write of a bundle, list of workers | Any lease. |
+At the end of each run on a worker, Dagu removes the local work directory of that run. With
+`sandbox.mode: user`, when the attempt of an outermost run, a run that no other run of the same
+process started, ends on a worker, at a waiting checkpoint of [Spec 031](031-human-task.md)
+included, Dagu also clears what the restricted user left outside the work directories, if that
+attempt or a child run in its process still holds the restricted identity. A worker that cannot
+clean up stops claiming runs, lets the runs that it holds end, and then exits with a nonzero exit
+code, so the deployment replaces it. After a failed cleanup, the restricted identity is out of use
+on that worker: a held run that needs it fails that step without waiting. On main, Dagu attempts its
+existing cleanup of a step and of a task; a cleanup at the end of a run of what the restricted user
+left outside the work directory is planned.
 
-A call that breaks these rules fails with `PermissionDenied`, and the error names the identity:
+Before a replacement worker takes work on storage that an earlier worker used, Dagu or the
+deployment removes what the earlier worker left there. The data directory of the worker, which
+keeps its credential, has its own lifecycle ([Spec 108](108-peer-transport.md)).
 
-```text
-certificate identity "rogue" is not a dispatcher and is in no worker pool
-```
+### When isolation is lost
 
-**Without `worker_pools`.** The coordinator accepts the labels that a worker announces, except the
-labels that start with `agent.`. A poll or a heartbeat with such a label fails with
-`PermissionDenied`:
+Isolation is lost for the whole process when Dagu cannot clear the processes of the restricted
+user, or when a protected `.git` entry or git folder entry changed or is missing
+([Spec 103](103-untrusted-steps.md#isolation)). The worker then stops claiming tasks and starting
+steps, cancels the runs that it holds, reports their outcome and the cause where it can, and exits
+with a nonzero exit code. The deployment replaces it.
 
-```text
-label "agent.provider.claude" needs coordinator.worker_pools
-```
+A failure that Spec 103 limits to one work directory does not stop the worker.
 
-So without pools, no worker serves an agent run, and an agent run waits, then fails.
+## `agent.run` on a worker
 
-## Model traffic
+This section is planned. Until it is built, an `agent.run` step on a worker is refused, as
+[Status](#status) states.
 
-```text
-  a CLI with an adapter: the step names a model connection (required)
+A worker reports whether it supports the contract of this section. The coordinator sends a run of a
+DAG with an `agent.run` step only to a worker that reports this support, and only when the
+coordinator supports it too. A sandbox mode alone does not show this support. A worker runs an
+`agent.run` step only when it supports the contract and its coordinator also states that it
+supports it. Otherwise the worker refuses the step before the CLI starts. How each side states its
+support is left to the implementation.
 
-    +-----------+  relay base URL      +-----------+  gRPC  +-------------+  key  +----------+
-    | CLI agent |--------------------->| relay     |------->| coordinator |------>| model    |
-    |           |  relay secret        | 127.0.0.1 |        | (Spec 094)  |       | provider |
-    +-----------+                      +-----------+        +-------------+       +----------+
+The contract adds to what main has, the status of each step and the skill snapshots:
 
-  a CLI with no adapter
+- The coordinator keeps the stream file of each execution of the step, masked, as a local run keeps
+  it, also for a failed execution. When the stream cannot be saved, an otherwise successful attempt
+  fails with the reason `stdout`, as in a local run ([Spec 091](091-agent-node.md#failure-kinds)).
+- The child runs of the tool bridge report to the coordinator as the child runs of a local run do.
+  The references to them travel in the step status, so they follow the rules of step status.
+- The CLI gets every file of the version of each skill that the run names, under the access rules
+  of [Spec 091](091-agent-node.md#skills) for the configured mode.
 
-    +-----------+  placeholder key     +--------------+  real key                 +----------+
-    | CLI agent |--------------------->| egress proxy |-------------------------->| model    |
-    |           |                      | --upstream   |                           | provider |
-    +-----------+                      | (Spec 105)   |                           +----------+
-                                       +--------------+
-```
-
-**A CLI with an adapter.** The step MUST name a model connection: its `connection` and `model`,
-or the DAG's `llm` ([Spec 093](093-model-connections.md#keys)). The adapter points the CLI at the
-relay address of the attempt, with the relay secret as its key, and removes every other credential
-source of the CLI ([Adapters](093-model-connections.md#adapters)). For `claude`, Dagu sets
-`ANTHROPIC_BASE_URL` and `ANTHROPIC_API_KEY`, and the CLI gets no other variable that starts with
-`ANTHROPIC_` or `CLAUDE_CODE_USE_`, and no `CLAUDE_CODE_OAUTH_TOKEN`, from the environment. Its
-model traffic does not go through the proxy, so the proxy needs no model route for it.
-
-A model connection holds an API key, never a subscription token (Spec 093). The worker never holds
-the key.
-
-**A CLI with no adapter.** A step cannot list a secret for a CLI agent
-([Spec 103](103-untrusted-steps.md)). The provider gets its model credential from the deployment:
-a placeholder in its variables, which the proxy replaces with the real key on the upstream route
+A step with a model connection sends its model requests through the relay to the gateway in the
+coordinator ([Spec 094](094-ai-gateway.md#where-the-gateway-runs)), not through the proxy. The
+worker never holds the key. A CLI with no adapter gets its key from the key injection of the proxy
 ([Spec 105](105-egress-proxy.md#key-injection)).
-
-**The relay on an agent worker.** [Spec 094](094-ai-gateway.md) defines the gateway. On an agent
-worker:
-
-- The relay listens on `127.0.0.1` and a random port, for one attempt, like the tool bridge of
-  Spec 091. The CLI gets the relay secret in a variable. For `mcp_servers`, the CLI gets the
-  gateway token of RFC 026 in the form its adapter takes, never in process arguments. Only the step's user
-  can read a file that holds a secret of the attempt.
-- Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` of a step that uses the relay. The deployment
-  does not need to set them for this step.
-- The worker reports the connection consumer `model`, and `model.<cli>` for each CLI adapter it
-  runs ([Spec 094](094-ai-gateway.md#version-check)). A run with a step that uses a model
-  connection goes only to a worker that reports each consumer the run uses.
-- The coordinator checks each relay stream as it checks a connection token request of Spec 107:
-  the claim token or the worker certificate of the attempt, and its lease. With
-  `coordinator.worker_pools`, the checks of [Worker pools](#worker-pools) apply too.
-- The coordinator needs outbound access to the provider. The worker still reaches only the
-  coordinator and the proxy.
-
-The proxy stays in use for other traffic. A trusted step uses it for the git clone and push, for
-example to `github.com`.
 
 ## Deployment requirements
 
-### Network
-
-```text
-              internal network                    :          outside
-                                                  :
-    +--------------+        +-------------+       :
-    | agent worker |------->| coordinator |---------------->  model provider API
-    +--------------+        +-------------+       :
-           |                                      :
-           |                +--------------+      :
-           +--------------->| egress proxy |---------------->  allowed destinations
-                            +--------------+      :
-                                                  :
-  The worker has no route across the line, and no DNS query of the worker crosses it.
-```
-
-The container or pod of an agent worker reaches only the coordinator and the proxy. It has no other
-route. The proxy reaches the allowed destinations. The proxy is a separate container on Docker and a
-separate pod on Kubernetes. A proxy in the same pod as the worker does not limit the worker, because
-a pod has one network namespace.
-
-No DNS query of the worker leaves the deployment. A resolver forwards the query for a name to the
-server of that name, so the agent could send data out in the labels of names, past the proxy. The
-worker needs only the names of the coordinator and the proxy, and the proxy resolves every other
-name.
-
-- On Docker, the DNS of an internal network answers for its containers and, from Docker Engine 26.0,
-  forwards no other name (CVE-2024-29018).
-- On Kubernetes, the `NetworkPolicy` allows no DNS, and `hostAliases` give the worker the Service
-  IPs of the coordinator and the proxy.
+This section applies to a worker with `sandbox.mode: user`. Dagu does not check it, except the
+prerequisites that the worker checks at [Start](#start).
 
 ### Security settings
+
+The worker runs in a container or a pod.
 
 | Property | Docker Compose | Kubernetes |
 | --- | --- | --- |
 | User | `user: "0:0"` | `runAsUser: 0`, and `hostUsers: false` when the cluster supports user namespaces |
-| Capabilities | `cap_drop: [ALL]`, `cap_add` of the six capabilities of [Start](#start) | `drop: [ALL]`, `add` of the same six |
+| Capabilities | `cap_drop: [ALL]`, `cap_add` of `CAP_SETUID`, `CAP_SETGID`, `CAP_CHOWN`, `CAP_FOWNER`, `CAP_DAC_OVERRIDE` and `CAP_KILL` | `drop: [ALL]`, `add` of the same six |
 | No new privileges | `security_opt: [no-new-privileges:true]` | `allowPrivilegeEscalation: false` |
-| Root file system | `read_only: true`, `tmpfs` with the option `exec` for `/tmp` and the Dagu home | `readOnlyRootFilesystem: true`, `emptyDir` with `medium: Memory` |
+| Kernel | `fs.protected_hardlinks` is 1, `kernel.yama.ptrace_scope` is 1 or more, and `/proc` hides no process from the worker | The same, on the node |
+| Root file system | `read_only: true`, with `tmpfs` volumes for the folders that the worker writes | `readOnlyRootFilesystem: true`, with `emptyDir` volumes |
 | Seccomp | The default profile | `seccompProfile: RuntimeDefault` |
 | Account token | None | `automountServiceAccountToken: false` |
-| Network | An internal network with the coordinator and the proxy, on Docker Engine 26.0 or later | A `NetworkPolicy` that allows the coordinator and the proxy, and no DNS; `hostAliases` with their Service IPs |
-| Certificate | A read-only file, owner 0, mode `0400` | A `Secret` volume with `defaultMode: 0400` |
-| Restart | `restart: always` | A `Deployment` |
+| Worker credential | Readable only by user 0 | The same |
+| Coordinator | TLS that the worker verifies, `coordinator.require_tls: true` on a coordinator with the built-in CA, and `coordinator.require_token: true` | The same |
 
-The worker starts as user ID 0 because switching to the restricted user needs `CAP_SETUID`. The Pod
-Security Standard `restricted` forbids this, so a deployment uses the level `baseline`. See [Open
-items](#open-items).
+The Pod Security Standard `restricted` forbids user 0 and the capabilities, so a namespace of such
+workers uses the level `baseline`. A long-lived worker fits a `Deployment`.
+
+`coordinator.require_token: true` refuses a worker call that carries neither the peer token nor a
+valid built-in worker certificate. A worker with custom TLS files still needs the peer token. Health
+calls and enrollment with an invite follow their own rules ([Spec 108](108-peer-transport.md)).
+
+### Network
+
+The worker reaches only the coordinator and the proxy, and no DNS query of the worker leaves the
+deployment. The proxy runs outside the network namespace of the worker: a separate container on
+Docker, a separate pod on Kubernetes. Dagu does not check the routes of the worker and does not stop
+a DNS query.
 
 ### Environment of the worker
 
-The deployment gives these variables to the agent worker, and the configuration option
-`env_passthrough` passes them to the steps.
-
-| Variable | Value |
-| --- | --- |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | The URL of the proxy. `git` reads only the lower-case `http_proxy`. |
-| `NO_PROXY`, `no_proxy` | The host of the coordinator, the host of the proxy, `127.0.0.1` and `localhost`. |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, `DISABLE_TELEMETRY`, `DISABLE_AUTOUPDATER`, `DISABLE_ERROR_REPORTING` | `1`. |
-
-`NO_PROXY` names `127.0.0.1` and `localhost` because Claude Code sends tool bridge requests through
-`HTTP_PROXY` otherwise. The proxy refuses them, and the step fails with the reason
-`bridge_unavailable`.
-
-The host of an inline `mcp` entry goes through the proxy unless `NO_PROXY` names it, so the proxy
-must allow it. A server of `mcp_servers` goes to the MCP gateway of the step on `127.0.0.1`. The
-gateway, in the worker process, reaches the server through the proxy with the proxy credential, so
-the proxy must allow that host too. See [Spec 095](095-mcp-servers.md#on-an-agent-worker).
+The deployment sets the proxy variables that the clients of its steps honour, and passes them to
+the steps with `env_passthrough`. Its proxy exclusions name the coordinator, `127.0.0.1` and
+`localhost`, so that loopback traffic to the relay, the tool bridge and the MCP gateway of a step
+never goes to the proxy. On main, Dagu adds `127.0.0.1` and `localhost` to `NO_PROXY` and
+`no_proxy` of a step that uses the relay.
 
 ## Errors
 
 | Case | Result |
 | --- | --- |
-| A DAG that needs two CLI providers | `dagu validate` rejects it. |
-| `worker_selector: local`, or a step with `approval`, in a DAG that needs a provider | `dagu validate` rejects it. |
-| A key of `worker_selector` that starts with `agent.` | `dagu validate` rejects it. |
-| A key of a step `worker_selector` with a value reference, such as `${K}` | `dagu validate` rejects it. |
-| A failed check of [Start](#start) | The agent worker exits with code 1. |
-| A key of `worker.labels` that starts with `agent.` | The worker exits with code 1 at start. |
-| An invalid `coordinator.worker_pools` or `coordinator.dispatchers`, or one without the other | The coordinator exits with code 1 at start. |
-| `dagu retry` or `dagu restart` of a DAG that needs a provider | The command refuses the DAG. |
-| A key that starts with `agent.` in the selector of a run, from the API or `--worker-label` | The start of the run fails. |
-| A key of a step selector that starts with `agent.` after the run resolves it | The step fails. |
-| A worker call from an identity in no pool, or with a label that the pool does not allow | `PermissionDenied`. |
-| A worker call for a lease of another pool | `PermissionDenied`. |
-| A status report with no lease, with `worker_pools` | The report is refused. |
-| Another call from an identity that is not a dispatcher, when its pool holds no fresh lease for the call | `PermissionDenied`. |
-| A dispatch of a root run from an identity that is not a dispatcher | `PermissionDenied`. |
-| A label that starts with `agent.` without `worker_pools` | `PermissionDenied`. |
-| No agent worker for the provider within `coordinator.worker_wait_timeout` | The run fails. |
+| A run that needs a sandbox, when workers match the other rules and none reports a mode | The rules of [No worker with a sandbox](#no-worker-with-a-sandbox). |
+| A failed check of [Start](#start) | The worker exits with code 1. |
+| An untrusted step on a worker with no mode | The step fails with the reason `sandbox_required` ([Spec 103](103-untrusted-steps.md#without-isolation)). |
+| Isolation lost for the whole process | The step fails and the run stops (Spec 103). The worker cancels the runs that it holds and exits with a nonzero exit code. |
+| A worker that cannot clean the state of the restricted identity between runs | The worker stops claiming runs, lets the runs that it holds end, and exits with a nonzero exit code. |
+| An `agent.run` step on a worker that does not support [its contract](#agentrun-on-a-worker), or on main | The step fails before its CLI starts. |
 
 ## Examples
 
-### Complete DAG
+### DAG
 
-The file `dev-with-agent.yaml` sets each key of `agent.run` that the provider `claude` accepts. It
-is one DAG and one run, with three rounds of a verify loop: Claude changes the code, a script
-verifies it, and a failed verify gives Claude its log for another round. After a passing verify,
-trusted steps check the changed paths and push a branch. The DAG needs the tools
-`lookup-ticket.yaml` and `ops_notify.yaml` that follow it. `dagu validate` accepts it.
-
-```text
-  clone
-    |
-    v
-  code_1 --> verify_1 --- pass -----------------------------+
-                |                                           |
-              exit 1                                        |
-                v                                           |
-             code_2 --> verify_2 --- pass ------------------+
-                           |                                |
-                         exit 1                             |
-                           v                                v
-                        code_3 --> verify_3 --- pass --> check_paths --> message --> push
-                                      |
-                                    fails --> the run fails; nothing is pushed
-
-  After a pass, Dagu skips the later code and verify steps. verify_3 has
-  continue_on skipped, so check_paths still runs. A verify step that fails
-  without exit code 1 fails the run.
-```
-
-| Step | Kind | Trust | Secrets |
-| --- | --- | --- | --- |
-| `clone` | `git.checkout` | Not a process step; the key `untrusted` does not apply. | `GIT_TOKEN` |
-| `code_1`, `code_2`, `code_3` | `agent.run` with `claude` | Untrusted: a CLI provider. | None |
-| `verify_1`, `verify_2`, `verify_3` | `run` | Untrusted by default: the DAG has an `agent.run` step. Runs as the restricted user. | None |
-| `check_paths` | `run` | Trusted: `untrusted: false`. | None |
-| `message` | `chat.completion` | Not a process step. | None |
-| `push` | `run` | Trusted: `untrusted: false`. | `GIT_TOKEN` |
+The DAG shows an agent step and an untrusted verify step on a worker. The agent writes a script,
+and the verify step runs it as the restricted user, since it is untrusted by default in a DAG with
+an `agent.run` step.
 
 ```yaml
-description: Claude develops, a script verifies, the code pushes to a branch. A failed verify gives Claude its log for a new round, with 3 rounds at most. One DAG, one run.
-type: graph
-params:
-  - name: TASK
-    type: string
-    default: Fix the failing test of the calculator.
-  - name: REPO
-    type: string
-    default: http://git-server:8080/app.git
-  - name: BRANCH
-    type: string
-    default: agent/fix-calculator
-  - name: MCP_URL
-    type: string
-    default: http://docs.internal:8080/mcp
-secrets:
-  - name: GIT_TOKEN
-    ref: git-token
 steps:
-  - id: clone
-    action: git.checkout
-    secrets: [GIT_TOKEN]
-    with: { repository: "${REPO}", path: repo, token: "${GIT_TOKEN}" }
-
-  # Round 1.
-  - id: code_1
-    depends: [clone]
-    working_dir: repo
+  - id: code
     action: agent.run
-    timeout_sec: 1800
-    retry_policy: { limit: 12, interval_sec: 300, exit_code: [75] }
-    preconditions:
-      - condition: "${TASK}"
-        expected: "re:.+"
-    output_schema:
-      type: object
-      additionalProperties: false
-      properties:
-        verdict: { type: string, enum: [done, blocked] }
-        summary: { type: string }
-      required: [verdict, summary]
     with:
-      prompt: |
-        ${TASK}
-        Run ./scripts/test.sh and fix the code until it passes.
-      system: Write small, tested changes. Never edit the files of the CI.
       provider: claude
       connection: cle1
       model: sonnet
-      max_tool_iterations: 40
-      max_tool_calls: 50
-      dags:
-        - name: lookup-ticket
-          params:
-            CUSTOMER_ID:
-              from_ai:
-                description: The ID of the customer of the ticket
-        - name: ops_notify
-          params:
-            text:
-              from_ai:
-                description: The message to post on the ops channel
+      prompt: Write the script hello.sh, which prints the word hello.
       tools:
-        mcp:
-          - name: docs
-            url: ${MCP_URL}
-            headers: { X-Team: dev }
-            allow: [search]
-        builtin:
-          read: true
-          write: true
-          edit: true
-          search: true
-          shell:
-            allow: ["./scripts/test.sh", "git diff *", "git status *", "git log *"]
-            deny: ["git push *", "git remote *"]
+        builtin: { read: true, write: true }
 
-  # The verify runs a stricter script than the one that Claude knows. This step is untrusted
-  # by default, so it runs as the restricted user. Its exit code is the verdict: each failure
-  # of the script exits 1, and only 1 starts the next round. Any other failure of the step
-  # fails the run. The log goes to a file in the work directory, for the next round.
-  - id: verify_1
-    depends: [code_1]
-    working_dir: repo
-    continue_on: { exit_code: [1] }
-    run: |
-      rc=0
-      ./scripts/verify.sh > "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log" 2>&1 || rc=1
-      cat "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log"
-      exit $rc
-
-  # Round 2. The step runs only when verify_1 failed. Dagu skips it, and the steps of the
-  # last round, when verify_1 passed.
-  - id: code_2
-    depends: [verify_1]
-    working_dir: repo
-    action: agent.run
-    timeout_sec: 1800
-    retry_policy: { limit: 12, interval_sec: 300, exit_code: [75] }
-    preconditions:
-      - condition: "${verify_1.exit_code}"
-        expected: "0"
-        negate: true
-    with:
-      prompt: |
-        ${TASK}
-        The check of the project failed after your last change. The log is in the file
-        ${DAG_RUN_WORK_DIR}/verify_1.log
-        Read the log, fix the code, and run ./scripts/test.sh again.
-      system: Write small, tested changes. Never edit the files of the CI.
-      provider: claude
-      connection: cle1
-      model: sonnet
-      max_tool_iterations: 40
-      tools:
-        builtin:
-          read: true
-          write: true
-          edit: true
-          search: true
-          shell:
-            allow: ["./scripts/test.sh", "git diff *", "git status *", "git log *"]
-            deny: ["git push *", "git remote *"]
-
-  - id: verify_2
-    depends: [code_2]
-    working_dir: repo
-    continue_on: { exit_code: [1] }
-    run: |
-      rc=0
-      ./scripts/verify.sh > "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log" 2>&1 || rc=1
-      cat "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log"
-      exit $rc
-
-  # Round 3, the last. The step verify_3 does not continue after a failure: a failed
-  # verify_3 fails the run, and the steps after the loop do not run.
-  - id: code_3
-    depends: [verify_2]
-    working_dir: repo
-    action: agent.run
-    timeout_sec: 1800
-    retry_policy: { limit: 12, interval_sec: 300, exit_code: [75] }
-    preconditions:
-      - condition: "${verify_2.exit_code}"
-        expected: "0"
-        negate: true
-    with:
-      prompt: |
-        ${TASK}
-        The check of the project failed after your last change. The log is in the file
-        ${DAG_RUN_WORK_DIR}/verify_2.log
-        Read the log, fix the code, and run ./scripts/test.sh again.
-      system: Write small, tested changes. Never edit the files of the CI.
-      provider: claude
-      connection: cle1
-      model: sonnet
-      max_tool_iterations: 40
-      tools:
-        builtin:
-          read: true
-          write: true
-          edit: true
-          search: true
-          shell:
-            allow: ["./scripts/test.sh", "git diff *", "git status *", "git log *"]
-            deny: ["git push *", "git remote *"]
-
-  # Dagu skips this step when a round before it passed, because it skipped code_3. With
-  # continue_on skipped, the steps after the loop still run.
-  - id: verify_3
-    depends: [code_3]
-    working_dir: repo
-    continue_on: { skipped: true }
-    run: |
-      rc=0
-      ./scripts/verify.sh > "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log" 2>&1 || rc=1
-      cat "${DAG_RUN_WORK_DIR}/${DAG_RUN_STEP_NAME}.log"
-      exit $rc
-
-  # The steps after the loop run on the last verify. They are trusted: untrusted: false.
-  # check_paths keeps a change to a test, a script or the CI out of the push.
-  - id: check_paths
-    depends: [verify_3]
-    untrusted: false
-    working_dir: repo
-    run: |
-      # The globs match a test file or a folder tests/ at any depth. A repository that keeps
-      # its tests in other paths adds them.
-      changed=$(git status --porcelain -- scripts/ .github/ \
-        ':(glob)**/test_*' ':(glob)**/*_test.*' ':(glob)**/tests/**')
-      if [ -n "$changed" ]; then
-        echo "the agent changed a test, a script or the CI" >&2; exit 1
-      fi
-
-  - id: message
-    depends: [check_paths]
-    action: chat.completion
-    with:
-      provider: local
-      model: mock
-      base_url: http://mock-llm:8099/v1
-      stream: false
-      prompt: "Write a one-line commit message for: ${TASK}"
-    output: COMMIT_MSG
-
-  - id: push
-    depends: [message]
-    working_dir: repo
-    untrusted: false
-    secrets: [GIT_TOKEN]
-    with: { shell: bash }
-    run: |
-      git checkout -b "${BRANCH}"
-      git add -A
-      git -c user.name=dagu -c user.email=dagu@localhost commit -m "$COMMIT_MSG"
-      git -c credential.helper='!f() { echo username=git; echo "password=$GIT_TOKEN"; }; f' push origin "${BRANCH}"
+  - id: verify
+    depends: [code]
+    run: 'output=$(sh hello.sh) && [ "$output" = hello ]'
 ```
 
-The run goes to an agent worker with the label `agent.provider.claude`. The steps `clone` and
-`push` are the only steps that get `GIT_TOKEN`.
+The example assumes:
 
-The step `message` writes the commit message from the text of the task, not from an agent result.
-A model can still write any text, so the step `push` reads the reply the way it reads agent data:
-only as `"$COMMIT_MSG"`, in a `run` that `bash` runs ([Spec 104](104-agent-output.md)). Dagu does
-not put the reply in the script and does not expand a `$NAME` in it, so the reply cannot run as
-code or pull `GIT_TOKEN` into the message.
+- The dispatching process uses distributed execution, such as with `default_execution_mode:
+  distributed`.
+- Connections are on (`experimental_connections` of [Spec 107](107-connections.md)).
+- The worker is the `user` worker shown below, with `claude` on its `PATH`, and `cle1` is a model
+  connection for `claude` in the default project.
+- The defaults of [Open items](#open-items).
 
-The step `code_1` gives Claude Code the DAGs `lookup-ticket` and `ops_notify` through the tool
-bridge of Spec 091, and the MCP server `docs` at `MCP_URL`. A call of a Dagu tool runs a trusted
-child run on the agent worker. The agent sets `CUSTOMER_ID` and `text`, so each tool reads its
-input only as `"$NAME"` in a `run` that `bash` runs. Rounds 2 and 3 have the built-in tools only.
+Main accepts this YAML in `dagu validate` and refuses the step `code` on a worker.
 
-The tool `lookup-ticket.yaml`:
+### Worker configuration
 
-```yaml
-description: Look up a ticket by the ID of its customer
-params:
-  - name: CUSTOMER_ID
-    type: string
-    description: Customer ID
-    required: true
-steps:
-  - id: lookup
-    with: { shell: bash }
-    run: jq -nc --arg id "$CUSTOMER_ID" '{id: $id, plan: "gold", open_tickets: 2}'
-    output: CUSTOMER
-```
-
-The tool `ops_notify.yaml`:
+A worker on built-in TLS, which enrolls with an invite of Spec 108. The deployment gives the invite
+in `DAGU_WORKER_INVITE`, and mounts `paths.data_dir` as a writable volume that only user 0 can read,
+so the worker keeps its certificate there.
 
 ```yaml
-description: Post a message on the ops channel
-params:
-  - name: text
-    type: string
-    description: Message to post
-    required: true
-steps:
-  - id: post
-    with: { shell: bash }
-    run: printf '%s\n' "$text"
-```
-
-### How the verify loop works
-
-The loop needs no sub-DAG and no new key. It is a chain of rounds in one DAG:
-
-- `repeat_policy` repeats one step, and a group of steps does not repeat. The agent step and the
-  verify step are two steps.
-- A sub-DAG is another run. An agent worker takes one run and exits, so a sub-DAG run that needs a
-  provider goes to another agent worker, which does not have the repository.
-
-So each round is a pair of steps, and the number of rounds is fixed. Use 2 or 3. The whole loop is
-one run, so it stays on one agent worker, with the repository that the first step cloned.
-
-Round `n` has the step `code_<n>` (an `agent.run` step) and the step `verify_<n>` (a step that runs
-the verify script). These keys link the rounds:
-
-| Step | Keys | Effect |
-| --- | --- | --- |
-| `verify_<n>`, not the last | `depends: [code_<n>]`, `continue_on: {exit_code: [1]}`, and a `run` that exits 1 for each failure of the script | A failed verify script does not stop the run. A verify step that fails in another way stops it. |
-| `code_<n+1>` | `depends: [verify_<n>]`, and a precondition with `condition: "${verify_<n>.exit_code}"`, `expected: "0"` and `negate: true` | The step runs only when `verify_<n>` failed. Otherwise Dagu skips it. |
-| `verify_<last>` | `depends: [code_<last>]`, `continue_on: {skipped: true}` | A failed verify fails the run. A skipped verify does not stop the steps after the loop. |
-| The steps after the loop | `depends: [verify_<last>]` | They run once, after the last verify. |
-
-Dagu records the exit code of a step. The step cannot write it as an output.
-
-A verify step continues only on exit code 1, not on every failure. `${verify_<n>.exit_code}` is `0`
-for a step that fails before its process starts, and can be `0` for a step whose script passed and
-that then fails a check of [Spec 103](103-untrusted-steps.md#isolation). With
-`continue_on: {failure: true}`, the precondition would skip the next round after such a failure,
-and the steps after the loop would push a change that no verify passed.
-
-The outcomes:
-
-| What happens | Result |
-| --- | --- |
-| A verify passes in round `n`. | Dagu skips each later `code` and `verify` step. The steps after the loop run. |
-| A verify script fails, and a round remains. | The step exits 1, so the next `code` step runs, then its verify. |
-| A verify step fails, and its script did not exit 1: it fails before its script starts, fails a check of Spec 103 after its script passed, or times out. | The next steps do not run, and the run fails. Nothing is pushed. |
-| The last verify fails. | The run fails. The steps after the loop do not run, so nothing is pushed. |
-| A `code` step fails, also after its retries. | The next steps do not run, and the run fails. The `verify` step of this round does not run. |
-
-| Run | Final status |
-| --- | --- |
-| No verify failed. | `succeeded` |
-| A verify failed, and a later verify passed. The push is done. | `partially succeeded` |
-| The last verify failed. | `failed` |
-
-`dagu start` returns exit code 1 for a `partially succeeded` run, because a step failed.
-
-**The log.** A `verify` step writes the output of the script to
-`${DAG_RUN_WORK_DIR}/verify_<n>.log` and prints it to its own log. The prompt of `code_<n+1>` holds
-the path of this file, not its text, and the agent reads the file with its `read` tool. The
-restricted user writes the file in the work directory of the run. The log is agent data, because
-an untrusted step wrote it, so no trusted step puts it in a command. The agent
-starts the next round from the files that the previous round left. It has no other memory of the
-earlier round.
-
-**What the verdict proves.** The verdict is the exit code of the verify script. The verify runs the
-script, the tests and the code they test, and the agent can change each of them. An untrusted step
-can also change a file and put it back before a later step checks it. So no check of the files
-after the verify shows that the verdict is true. The verdict tells whether an agent that works as
-asked fixed the code. An agent that a prompt controls can make a verify pass.
-
-The step `check_paths` refuses a change to the verify script, the tests or the CI that is still in
-the files when it runs, so the push carries no such change. A review of the pushed branch decides
-whether the change is used.
-
-**Limits of the loop.**
-
-- To add a round, copy a pair, change `continue_on` of the old last verify to `{exit_code: [1]}`,
-  and change the `depends` of the steps after the loop.
-- Each round is a full agent run. The cost in tokens and time is up to the number of rounds times
-  the cost of one round. `timeout_sec` and `max_tool_iterations` apply to each round.
-- `max_active_runs: 1` and the lock of untrusted steps cause no problem. The loop is one run, and
-  its steps run one after the other.
-
-**Existing behavior that the loop relies on.** Dagu has this behavior without this spec:
-
-- `repeat_policy` repeats one whole step, and each repetition is a new execution of the step. A
-  group of steps does not repeat.
-- A parent step reads the outputs that a sub-DAG publishes (`outputs.write` or `stdout.outputs`) as
-  `${steps.<id>.outputs.<name>}`. A plain `output:` variable of the sub-DAG is not an output of the
-  parent step.
-- The output limit is `max_output_size` of the DAG, 1048576 bytes by default. An `output:` capture
-  or a published output above the limit fails the step. Dagu does not cut the value. Keep a diff in
-  a file of the work directory, or in an artifact, and publish its path.
-- A `repeat_policy` condition cannot read `${steps.<id>.outputs.<name>}` of its own step (Spec 007,
-  reason `self_reference`). The reference stays as text. Use a command condition that reads the
-  stdout file of the step.
-- A step with `continue_on: {exit_code: [1]}` that exits 1 stays `failed` in the run view, and the
-  next step runs. A step that fails before its process starts has no exit code, so it never matches
-  `exit_code`, and `${<id>.exit_code}` is `0` for it.
-- A precondition on `${verify_1.exit_code}` with `expected: "0"` and `negate: true` skips the next
-  step when the exit code is 0, and runs it for every other exit code.
-- A skipped step makes the steps that depend on it skip, until a step has
-  `continue_on: {skipped: true}`. A failed step makes the steps that depend on it `aborted`.
-- `${DAG_RUN_STEP_NAME}` is the name of the current step. A step with an `id` and no `name` has its
-  `id` as its name. A `run` can use it in a file name in `${DAG_RUN_WORK_DIR}`, so the same text
-  serves each `verify` step.
-
-### Configuration of an agent worker
-
-```yaml
-peer:
-  insecure: false
-  cert_file: /etc/dagu/tls/agent-claude.crt
-  key_file: /etc/dagu/tls/agent-claude.key
-  client_ca_file: /etc/dagu/tls/ca.crt
 worker:
   coordinators: [dagu-coordinator:50055]
+paths:
+  data_dir: /var/lib/dagu
 sandbox:
   mode: user
   uid: 10001
   gid: 10001
-env_passthrough:
-  - HTTP_PROXY
-  - HTTPS_PROXY
-  - NO_PROXY
-  - http_proxy
-  - https_proxy
-  - no_proxy
-  - CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
-  - DISABLE_TELEMETRY
-  - DISABLE_AUTOUPDATER
-  - DISABLE_ERROR_REPORTING
-```
-
-```text
-dagu worker --config /etc/dagu/config.yaml --agent claude=/usr/local/bin/claude
-```
-
-### Errors at start
-
-```text
-$ dagu worker --agent claude=/usr/local/bin/claude --worker.max-active-runs 4
---agent: key "worker.max_active_runs" is set to "4": an agent worker always runs one run
-
-$ dagu worker --agent claude=/opt/none/claude
---agent: provider "claude": binary /opt/none/claude does not exist
-
-$ dagu worker --agent claude=/usr/local/bin/claude --peer.insecure=true
---agent: key "peer.insecure" is true: an agent worker needs mutual TLS to the coordinator
+env_passthrough: [HTTP_PROXY, HTTPS_PROXY, NO_PROXY, http_proxy, https_proxy, no_proxy]
 ```
 
 ## Open items
@@ -1098,17 +388,16 @@ Each item has a default. The default applies until the owner decides.
 
 | Item | Default |
 | --- | --- |
-| Switching user in a pod of the level `restricted`, which forbids `CAP_SETUID`. A path with no capability, such as Landlock, is a candidate. | Level `baseline`, user ID 0 with six capabilities, `hostUsers: false` when the cluster supports it. A worker that cannot switch user stops at start. |
-| The Kubernetes restart delay after each container exit, also with code 0. | A `Deployment`. A controller that starts one Job per run is a later item. |
-| The files of an earlier run on a Kubernetes pod. A container that restarts in the same pod keeps its `emptyDir` volumes. | The files stay. A worker that empties `/tmp` and its run folders before it polls, or one Job per run, is a later item. |
-| A real rate limit with `retry_policy` and `exit_code: [75]`. | Not verified. |
-| The name of the label `agent.provider.<provider>`. | As in this spec. |
+| Concurrency. One restricted identity for a worker, or one for each run. And may isolated steps of overlapping runs interleave under one identity? | By default, a worker uses one restricted identity and gives it to another run only after the clearing of [Clean state between runs](#clean-state-between-runs) completes for the attempt that held it. A child run that the worker runs in its own process shares the identity of the run that started it. At a waiting checkpoint, that clearing and the release of the identity come before the checkpoint becomes actionable, as the release of capacity does in [Spec 031](031-human-task.md). If the clearing fails there, the worker still releases the waiting attempt so that the checkpoint can be completed. The cost: at most one outermost run, with its child runs in the same process, holds the restricted identity of a worker at a time, and a run with no untrusted step can run beside them. A deployment that needs more agent runs at once adds workers. |
+| Root for trusted steps. May trusted steps on a `user` worker run as UID 0? The alternative is a worker that also drops its privileges for trusted steps. | Trusted steps run as the worker user, user 0 in the container. Which DAGs such a worker serves is deployment policy. |
 
 ## Conformance
 
-Black-box tests go in `conformance/spec092_agent_workers/`. They use static fixtures, test
-certificates, a fake CLI and a fake model API. No test is there yet.
+No black-box test exists for this spec. `TestAgentRunClaudeRefused` covers the refusal of
+`agent.run` on a worker at the executor.
 
-A test that starts an agent worker needs Linux, user ID 0 and the no-new-privileges flag, like the
-tests of the restricted user in [Spec 103](103-untrusted-steps.md#conformance). It skips on other
-hosts.
+Planned black-box tests cover the match by sandbox mode and its condition, the check at start, the
+residue of the restricted identity across two runs on the same worker, a failed cleanup, a run that
+is active when isolation is lost, and `agent.run` on a worker with a fake `claude`. A test that
+switches to the restricted user needs Linux, user ID 0 and the no-new-privileges flag, like the
+tests of [Spec 103](103-untrusted-steps.md#conformance).

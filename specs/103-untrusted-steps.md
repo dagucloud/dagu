@@ -43,7 +43,8 @@ This spec does not define:
 - the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
 - the `secrets:` block of a DAG and the secret providers. See
   [Spec 069](069-secrets-providers.md).
-- the agent worker and its start checks. See [Spec 092](092-agent-workers.md).
+- the routing of a run with an untrusted step to a worker, and the checks of a worker at start.
+  See [Spec 092](092-agent-workers.md).
 - the action `agent.run`. See Spec 091.
 
 ## Goal
@@ -285,7 +286,8 @@ worker. A DAG that has no agent node does not change: a step is untrusted only w
 `untrusted: true`.
 
 The author makes a step trusted with `untrusted: false`. The step then runs as the worker user and
-keeps its `DAGU_` variables.
+keeps its `DAGU_` variables. Spec 092 gives the open trusted-step policy for a worker with
+`sandbox.mode: user`.
 
 The key `secrets` does not change the default:
 
@@ -329,15 +331,16 @@ These rules apply to every untrusted step, in every process:
 - The step gets no secret.
 - The step process gets no variable whose name starts with `DAGU_`, except `DAGU_OUTPUT_FILE`.
 
-The preconditions, the command substitutions (`$(...)`), the capture of `output` and the handlers
-of the step are trusted. Dagu runs them as the worker user, so the author does not run a file of
-the work directory in them.
+The preconditions, the command substitutions (`$(...)`) that Dagu evaluates in its own fields, the
+capture of `output` and the handlers of the step are trusted. Dagu runs them as the worker user, so
+the author does not run a file of the work directory in them. The shell of the step evaluates a
+substitution in `run` under the identity of the step.
 
 ### Isolation
 
 A process whose configuration sets `sandbox.mode: user` runs every untrusted step with isolation.
-An agent worker always has isolation. A process without `sandbox.mode` fails every untrusted step.
-See [Without isolation](#without-isolation).
+A process without `sandbox.mode` fails every untrusted step. See [Without
+isolation](#without-isolation).
 
 The life of an untrusted step with isolation:
 
@@ -575,12 +578,6 @@ has the line:
 sandbox: off (this step runs as the Dagu user)
 ```
 
-An agent worker does not start with `sandbox.mode: off`:
-
-```text
---agent: key "sandbox.mode" is "off", not "user": an agent worker always has isolation
-```
-
 ### Protections for later trusted steps
 
 An untrusted step can leave files behind that a later trusted step reads. Dagu closes these paths:
@@ -641,7 +638,6 @@ These cases stop a process at start with exit code 1:
 - an invalid `sandbox.mode`, `sandbox.uid` or `sandbox.gid`, `sandbox.mode: user` without both
   IDs, or an ID with `sandbox.mode: off` or without a mode
 - the variable `DAGU_SANDBOX` in the environment
-- `sandbox.mode: off` on an agent worker
 
 These cases fail a step or a run:
 

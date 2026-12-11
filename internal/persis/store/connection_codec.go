@@ -117,6 +117,8 @@ type staticCredentialRecord struct {
 	Token     string            `json:"token,omitempty"`
 	Headers   map[string]string `json:"headers,omitempty"`
 	UpdatedAt time.Time         `json:"updated_at,omitzero"`
+	// ReplacesRejected is absent for a credential of an older version.
+	ReplacesRejected bool `json:"replaces_rejected,omitempty"`
 }
 
 type modelCredentialRecord struct {
@@ -506,10 +508,11 @@ func (c connectionCodec) staticCredentialToRecord(cred *connection.StaticCredent
 		return "", nil
 	}
 	plain, err := json.Marshal(staticCredentialRecord{
-		Resource:  cred.Resource,
-		Token:     cred.Token,
-		Headers:   cred.Headers,
-		UpdatedAt: cred.UpdatedAt,
+		Resource:         cred.Resource,
+		Token:            cred.Token,
+		Headers:          cred.Headers,
+		UpdatedAt:        cred.UpdatedAt,
+		ReplacesRejected: cred.ReplacesRejected,
 	})
 	if err != nil {
 		return "", fmt.Errorf("connection store: encode static credential: %w", err)
@@ -527,10 +530,11 @@ func (c connectionCodec) staticCredentialFromRecord(encoded string) (*connection
 		return nil, fmt.Errorf("connection store: decode static credential: %w", err)
 	}
 	return &connection.StaticCredential{
-		Resource:  rec.Resource,
-		Token:     rec.Token,
-		Headers:   rec.Headers,
-		UpdatedAt: rec.UpdatedAt,
+		Resource:         rec.Resource,
+		Token:            rec.Token,
+		Headers:          rec.Headers,
+		UpdatedAt:        rec.UpdatedAt,
+		ReplacesRejected: rec.ReplacesRejected,
 	}, nil
 }
 
