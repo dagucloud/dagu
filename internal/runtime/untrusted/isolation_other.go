@@ -24,6 +24,9 @@ func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
 	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets sandbox.mode: user", req.StepName, errNeedsLinux)
 }
 
+// checkIsolationSupport fails: the restricted user exists on Linux only.
+func checkIsolationSupport() error { return errNeedsLinux }
+
 func (*isolation) end(context.Context) error { return nil }
 
 func (*isolation) started(int) error { return nil }

@@ -184,6 +184,24 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	return isolate(ctx, req, step)
 }
 
+// CheckSandbox checks, when a process starts, that it can run an untrusted
+// step with the sandbox of cfg, as the first such step would check. With
+// sandbox.mode: user, the process must be able to change to the restricted
+// user, which needs Linux. Another mode needs no check.
+func CheckSandbox(cfg config.SandboxConfig) error {
+	if cfg.Mode != config.SandboxModeUser {
+		return nil
+	}
+	err := checkIsolationSupport()
+	if err == nil && !separateUser(cfg) {
+		err = errors.New("sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user")
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
+	}
+	return nil
+}
+
 // separateUser reports whether the restricted user of cfg is neither the user
 // ID 0 nor the worker user, and its group neither 0 nor the group of the
 // worker.

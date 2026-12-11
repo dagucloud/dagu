@@ -39,6 +39,8 @@ type Poller struct {
 	// projects is set for a worker with projects on: it claims the tasks
 	// of every project, from coordinators that serve every project.
 	projects bool
+	// sandboxMode is the worker's sandbox.mode, or empty.
+	sandboxMode string
 }
 
 // NewPoller creates a new poller instance
@@ -222,6 +224,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		ConnectionTokens:    true,
 		ConnectionConsumers: spec.SupportedConnectionConsumers(),
 		Projects:            p.projects,
+		SandboxMode:         p.sandboxMode,
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover
