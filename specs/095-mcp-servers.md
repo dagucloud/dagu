@@ -42,10 +42,9 @@ MCP gateway of RFC 026, the CLI, and the
 
 **Open items.** These points are not decided:
 
-- The route by which the MCP gateway of a step on an agent worker reaches
-  a server: through the egress proxy with the proxy credential, as
-  [On an Agent Worker](#on-an-agent-worker) states, or through the
-  coordinator.
+- The route by which the MCP gateway of a step on a worker reaches a
+  server: through the egress proxy with the proxy credential, as
+  [On a Worker](#on-a-worker) states, or through the coordinator.
 - An adapter for the `opencode` CLI outside ACP, and one for pi.
 - Whether `mcp.call` takes a static connection, which needs Spec 098 to
   state the static rules beside its OAuth ones.
@@ -97,7 +96,7 @@ sequenceDiagram
   participant G as MCP gateway of the step
   participant S as MCP server
   A->>G: tools/list, gateway token
-  Note over G,S: On an agent worker, through the egress proxy
+  Note over G,S: On a worker the route is open. See On a Worker
   G->>S: tools/list, stored token or headers
   S-->>G: every tool
   G-->>A: only the tools that the step lists
@@ -163,8 +162,8 @@ fixed headers.
   each request uses the `resource` saved with the values it sends.
 - Wherever a step runs, a server that trusts its network instead of a
   credential is reachable from the agent only through the gateway. The
-  deployment arranges this. [On an Agent Worker](#on-an-agent-worker)
-  states the worker case.
+  deployment arranges this. [On a Worker](#on-a-worker) states the
+  worker case.
 - A loopback `resource` names the Dagu host. A run on a worker fails
   admission with such a connection, since the worker cannot reach it.
 
@@ -209,8 +208,8 @@ mcp_servers:
 - A server of a static connection is not a preset, so RFC 026 counts each
   of its tools as a write tool. Only an agent DAG waits for a person before
   a write tool. `chat.completion` and `harness.run` refuse a write tool
-  that `unattended` does not name, as RFC 026 states, and so does
-  `agent.run`, whose agent worker cannot wait for a person (Spec 092). The
+  that `unattended` does not name, as RFC 026 states. When `agent.run`
+  supports `mcp_servers`, it applies the same rule as `harness.run`. The
   editor warns about such a tool.
 - An entry with `url` in place of `connection` is the inline entry of
   [Spec 090](090-agent-tools.md#mcp-servers). The DAG file names the
@@ -236,7 +235,10 @@ adapter:
 step "triage": harness provider "pi" cannot use mcp_servers: Dagu has no MCP adapter for pi; remove mcp_servers, or use claude, codex, or an ACP agent
 ```
 
-### On an Agent Worker
+### On a Worker
+
+This section is the current design option for the route that
+[Status](#status) lists as open.
 
 - The gateway runs in the Dagu worker process, which Spec 092 trusts, and
   serves the agent on `127.0.0.1` only. The agent holds only the gateway

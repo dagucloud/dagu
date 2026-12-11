@@ -45,8 +45,8 @@ no server, the adapter of `claude` of
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
 `auth_required`. A step with no model connection fails before its CLI starts with
-`connection_required`. A step on a worker fails before its CLI starts, since an agent worker of
-[Spec 092](092-agent-workers.md) runs it.
+`connection_required`. A step on a worker fails before its CLI starts: Dagu does not run
+`agent.run` on a worker yet ([Spec 092](092-agent-workers.md#status)).
 
 The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
 the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
@@ -92,7 +92,8 @@ This spec does not define:
 
 - the key `dags`, the tool map with its category `builtin`, and the inline entry of
   `mcp_servers`. See [Spec 090](090-agent-tools.md).
-- the place where a CLI agent runs and the routing of a run to an agent worker. See Spec 092.
+- the routing of a run with an agent node to a worker, and what such a run needs there. See Spec
+  092.
 - the step keys `secrets` and `untrusted`, and the isolation of an untrusted step. See
   [Spec 103](103-untrusted-steps.md).
 - the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
@@ -212,7 +213,7 @@ adds no controller.
 | A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
 | Parallel judges | `parallel` with an `agent.run` child. A process runs one untrusted step at a time, so the judges run at once only on separate workers ([Spec 103](103-untrusted-steps.md#isolation)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
-| A new round after a failed verify | A chain of `code_<n>` and `verify_<n>` steps. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works). |
+| A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
 | A wait | `wait.until`, `wait.file`, `wait.http` |
 
@@ -221,7 +222,7 @@ A gate is a step that Dagu runs. An agent never decides whether its own result p
 `repeat_policy` repeats one step. A group of steps does not repeat. An agent step can run the tests
 itself, with a `builtin` shell pattern. A verify step that Dagu runs gives the verdict. When the
 verdict is a failure, the author chains more rounds of an agent step and a verify step in the same
-DAG. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works).
+DAG.
 
 ## Prompt template
 
@@ -347,8 +348,8 @@ The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the
 event `system/init`, and lists the agent directory in `additional_directories`. The tool `Skill` gives
 the text of `SKILL.md` to the model.
 
-On an agent worker, the skills of the DAG reach the worker in the workspace bundle of the run. The
-worker reads them from the bundle and does not read the skills directory of the coordinator.
+On a worker, the mount needs every file of the version of each skill that the run names, which a
+worker task does not carry yet. See [Spec 092](092-agent-workers.md#agentrun-on-a-worker).
 
 An `agent.run` step has no tool `load_skill`, because the CLI reads the files. The record of the
 step lists the skills in `skillDefinitions`: the name, the description and the hash of each skill.
@@ -375,7 +376,7 @@ of the step also stops the child runs.
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
 header `Authorization: Bearer <secret>`.
 A proxy of the environment must not get the requests of the CLI to the bridge or to the MCP
-gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-an-agent-worker)): put
+gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-a-worker)): put
 `127.0.0.1` and `localhost` in `NO_PROXY` ([Spec
 092](092-agent-workers.md#environment-of-the-worker)).
 

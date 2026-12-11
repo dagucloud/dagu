@@ -49,7 +49,7 @@ can share the folder.
 
 - Spec 090: Agent Tools
 - Spec 091: Agent Node
-- Spec 092: Agent Workers
+- Spec 092: Agent Runs on Workers
 - Spec 093: Model Connections
 
 ## Terms
