@@ -240,7 +240,9 @@ order for every request.
 
 `extract` and conditions ask for a `respond` tool call whose parameters are
 the answer schema. A reply without a tool call is accepted when its text is
-valid JSON. Any other reply gets one correction: the next request to the same
+valid JSON. Text through a closing `</think>` tag, in any letter case, is
+ignored when the rest is valid JSON; the earliest such tag counts.
+Any other reply gets one correction: the next request to the same
 model carries the rejected reply as an assistant message, followed by a user
 message stating why it was rejected, and the step log shows the rejected reply
 after `warning: <provider>/<model> answer rejected: <reason>`. When the

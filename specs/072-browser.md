@@ -155,6 +155,8 @@ listed, each model request tries them in order.
 
 Every model request asks for a tool call whose parameters are the response
 schema. A reply without a tool call is accepted when its text is valid JSON.
+Text through a closing `</think>` tag, in any letter case, is ignored when
+the rest is valid JSON; the earliest such tag counts.
 Any other reply gets one correction: the next request to the same model
 carries the rejected reply as an assistant message, followed by a user message
 stating why it was rejected, and the step log shows the rejected reply. When
