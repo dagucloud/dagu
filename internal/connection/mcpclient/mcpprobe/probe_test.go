@@ -4,14 +4,18 @@
 package mcpprobe
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -80,7 +84,6 @@ func newFixture(t *testing.T, handle http.HandlerFunc) *fixture {
 	pool := x509.NewCertPool()
 	pool.AddCert(f.srv.Certificate())
 	f.client = New(pool)
-	f.client.proxy = func(*http.Request) (*url.URL, error) { return nil, nil }
 	dial := f.client.dial
 	f.client.dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		conn, err := dial(ctx, network, addr)
@@ -100,17 +103,23 @@ func (f *fixture) credential() connection.StaticCredential {
 	return connection.StaticCredential{Resource: f.srv.URL + testPath, Token: testToken, Headers: map[string]string{"x-api-key": testKey, "user-agent": "stored-agent"}}
 }
 
-// probe runs a probe and checks that every connection it dialed is closed
-// when it returns.
 func (f *fixture) probe(t *testing.T) Result {
 	t.Helper()
-	r := f.client.Probe(context.Background(), f.credential(), nil)
+	r, err := f.client.Probe(context.Background(), f.credential(), nil)
+	require.NoError(t, err)
+	return r
+}
+
+// closed reports whether every connection the probe dialed is closed.
+func (f *fixture) closed() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, conn := range f.conns {
-		assert.ErrorIs(t, conn.SetDeadline(time.Time{}), net.ErrClosed)
+		if !errors.Is(conn.SetDeadline(time.Time{}), net.ErrClosed) {
+			return false
+		}
 	}
-	return r
+	return true
 }
 
 // requests returns the JSON-RPC methods of the requests the server saw.
@@ -253,6 +262,9 @@ func TestProbeFailures(t *testing.T) {
 				_ = conn.Close()
 			}
 		}), Result{Outcome: HTTPStatus, Status: 101}, all[:1]},
+		{"NotificationAnswered200", on("notifications/initialized", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}), Result{Outcome: NotMCP}, all[:2]},
 		{"Compressed", on("initialize", func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Encoding", "gzip")
 			writeJSON(w, "\x1f\x8b\x08\x00\x00\x00\x00\x00")
@@ -362,47 +374,82 @@ func TestProbeEventsLineEnds(t *testing.T) {
 	assert.Less(t, time.Since(start), requestTimeout/2)
 }
 
-// An answer that ends at the body cap counts, even when more bytes follow
-// in the same read.
-func TestProbeAnswerAtCap(t *testing.T) {
+// An answer that ends at the body cap counts when the byte past the cap
+// comes in the same read, and the read after it fails.
+func TestCapReaderAtCap(t *testing.T) {
 	t.Parallel()
 	answer := "data: " + `{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}` + "\n\n"
-	f := newFixture(t, on("tools/list", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		pad := ":" + strings.Repeat("a", maxBodyBytes-len(answer)-2) + "\n"
-		_, _ = io.WriteString(w, pad+answer+strings.Repeat("b", 4<<10))
-	}))
-	assert.Equal(t, Result{}, f.probe(t))
+	capped := &capReader{r: strings.NewReader(answer + "beyond"), left: int64(len(answer))}
+	p := make([]byte, 1<<10)
+	n, err := capped.Read(p)
+	require.NoError(t, err)
+	assert.Equal(t, answer, string(p[:n]))
+	_, err = capped.Read(p)
+	require.ErrorIs(t, err, errTooLarge)
+
+	capped = &capReader{r: strings.NewReader(answer + "beyond"), left: int64(len(answer))}
+	result, r := readEvents(capped, "2")
+	assert.Equal(t, Result{}, r)
+	assert.JSONEq(t, `{"tools":[]}`, string(result))
 }
 
-// A server that does not answer ends the probe at the request deadline,
-// with its connection closed. Interim responses are skipped.
+// errReader returns its data and its error in one read, as a chunked
+// body that ends in a framing error can.
+type errReader struct {
+	data string
+	err  error
+}
+
+func (r *errReader) Read(p []byte) (int, error) {
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, r.err
+}
+
+// An answer read together with a framing error does not count.
+func TestReadEventsFramingError(t *testing.T) {
+	t.Parallel()
+	body := &errReader{data: "data: " + `{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}` + "\n\n", err: errors.New("malformed chunked encoding")}
+	_, r := readEvents(&capReader{r: body, left: maxBodyBytes}, "2")
+	assert.Equal(t, Result{Outcome: Unreachable}, r)
+}
+
+// A probe ends when its context does, also while the server holds a
+// request; the cancel comes once the server has the request.
 func TestProbeTimeout(t *testing.T) {
 	t.Parallel()
+	arrived := make(chan struct{})
 	f := newFixture(t, on("tools/list", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusEarlyHints)
+		close(arrived)
 		<-r.Context().Done()
 	}))
-	f.client.requestTimeout = 200 * time.Millisecond
-	assert.Equal(t, Result{Outcome: Timeout}, f.probe(t))
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-arrived
+		cancel()
+	}()
+	r, err := f.client.Probe(ctx, f.credential(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, Result{Outcome: Timeout}, r)
 	assert.Equal(t, all, f.requests())
 }
 
-// A credential that is no longer stored is not sent again, also when it
-// was replaced while the connection was being opened.
-func TestProbeSuperseded(t *testing.T) {
+// An error of current ends the probe with that error and no further
+// request.
+func TestProbeStops(t *testing.T) {
 	t.Parallel()
+	stop := errors.New("credential replaced")
 	f := newFixture(t, serveMCP)
 	var calls atomic.Int64
-	r := f.client.Probe(context.Background(), f.credential(), func(context.Context) bool { return calls.Add(1) == 1 })
-	assert.Equal(t, Result{Outcome: Superseded}, r)
+	_, err := f.client.Probe(context.Background(), f.credential(), func(context.Context) error {
+		if calls.Add(1) == 2 {
+			return stop
+		}
+		return nil
+	})
+	require.ErrorIs(t, err, stop)
 	assert.Equal(t, all[:1], f.requests())
-
-	replaced := newFixture(t, serveMCP)
-	r = replaced.client.Probe(context.Background(), replaced.credential(), func(context.Context) bool { return false })
-	assert.Equal(t, Result{Outcome: Superseded}, r)
-	assert.Len(t, replaced.conns, 1, "the connection was opened")
-	assert.Empty(t, replaced.requests())
 }
 
 // A server that cannot be reached, or whose certificate is not trusted,
@@ -419,59 +466,105 @@ func TestProbeConnectFailures(t *testing.T) {
 	assert.Equal(t, Result{Outcome: Unreachable}, closed.probe(t))
 }
 
-// Through the environment's proxy, the probe tunnels to the server.
-func TestProbeProxy(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t, serveMCP)
-	var tunnels []string
-	var mu sync.Mutex
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		tunnels = append(tunnels, r.Method+" "+r.Host)
-		mu.Unlock()
-		upstream, err := net.Dial("tcp", r.Host)
-		if err != nil {
-			w.WriteHeader(http.StatusBadGateway)
-			return
-		}
-		defer func() { _ = upstream.Close() }()
-		conn, buf, err := w.(http.Hijacker).Hijack()
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.Close() }()
-		_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
-		go func() { _, _ = io.Copy(upstream, buf) }()
-		_, _ = io.Copy(conn, upstream)
-	}))
-	t.Cleanup(proxy.Close)
-	proxyURL, err := url.Parse(proxy.URL)
+// A server that sends bytes right after the handshake, before any
+// request, gets them read only as a malformed response, never into the
+// process log, where net/http writes bytes it finds on an idle
+// connection. It does not run in parallel, since it captures the log.
+func TestProbeUnsolicitedBytes(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	certs := httptest.NewTLSServer(http.NotFoundHandler())
+	cfg := certs.TLS.Clone()
+	certs.Close()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
 	require.NoError(t, err)
-	f.client.proxy = func(*http.Request) (*url.URL, error) { return proxyURL, nil }
-
-	assert.Equal(t, Result{}, f.probe(t))
-	assert.Equal(t, all, f.requests())
-	host := strings.TrimPrefix(f.srv.URL, "https://")
-	assert.Equal(t, []string{"CONNECT " + host, "CONNECT " + host, "CONNECT " + host}, tunnels)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				if conn.(*tls.Conn).Handshake() != nil {
+					return
+				}
+				_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 18\r\n\r\n"+testToken)
+				_, _ = io.Copy(io.Discard, conn)
+			}()
+		}
+	}()
+	roots := x509.NewCertPool()
+	roots.AddCert(certs.Certificate())
+	client := New(roots)
+	for range 20 {
+		r, err := client.Probe(context.Background(), connection.StaticCredential{Resource: "https://" + ln.Addr().String() + "/mcp", Token: testToken}, nil)
+		require.NoError(t, err)
+		assert.NotEqual(t, OK, r.Outcome)
+	}
+	assert.Empty(t, logs.String())
 }
 
-// No goroutine of a probe runs after it returns, neither of the probe nor
-// of net/http's client transport, also after a timeout and on a stream
-// that the server keeps open. It does not run in parallel, so that the
-// goroutines it sees are its own.
+// fakeConn records whether a read reached it.
+type fakeConn struct {
+	net.Conn
+	reads atomic.Int64
+}
+
+func (c *fakeConn) Read([]byte) (int, error)    { c.reads.Add(1); return 0, io.EOF }
+func (c *fakeConn) Write(p []byte) (int, error) { return len(p), nil }
+func (c *fakeConn) Close() error                { return nil }
+
+// The gate passes no read to the connection before a write; a read on a
+// gate closed before any write fails without reading.
+func TestGatedConn(t *testing.T) {
+	t.Parallel()
+	closed := &fakeConn{}
+	gate := newGatedConn(closed)
+	require.NoError(t, gate.Close())
+	_, err := gate.Read(make([]byte, 1))
+	require.ErrorIs(t, err, net.ErrClosed)
+	assert.Zero(t, closed.reads.Load())
+
+	written := &fakeConn{}
+	gate = newGatedConn(written)
+	_, err = gate.Write([]byte("POST"))
+	require.NoError(t, err)
+	_, err = gate.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	assert.Equal(t, int64(1), written.reads.Load())
+}
+
+// Once a probe returns, its connections close and the transport's
+// goroutines end, also after a timeout and on a stream that the server
+// keeps open. It does not run in parallel, so that the goroutines it sees
+// are its own.
 func TestProbeLeavesNothingRunning(t *testing.T) {
 	f := newFixture(t, on("tools/list", func(w http.ResponseWriter, r *http.Request) {
 		writeEvents(w, `data: {"jsonrpc":"2.0","id":2,"result":{"tools":[]}}`)
 		<-r.Context().Done()
 	}))
 	require.Equal(t, Result{}, f.probe(t))
-	slow := newFixture(t, on("initialize", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
-	slow.client.requestTimeout = 100 * time.Millisecond
-	require.Equal(t, Result{Outcome: Timeout}, slow.probe(t))
+	arrived := make(chan struct{})
+	slow := newFixture(t, on("initialize", func(_ http.ResponseWriter, r *http.Request) {
+		close(arrived)
+		<-r.Context().Done()
+	}))
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-arrived
+		cancel()
+	}()
+	r, err := slow.client.Probe(ctx, slow.credential(), nil)
+	require.NoError(t, err)
+	require.Equal(t, Result{Outcome: Timeout}, r)
 
-	buf := make([]byte, 1<<20)
-	stacks := string(buf[:runtime.Stack(buf, true)])
-	for _, frame := range []string{"mcpprobe.(*Client)", "mcpprobe.(*session)", "mcpprobe.watch", "net/http.(*persistConn)", "net/http.(*Transport)"} {
-		assert.NotContains(t, stacks, frame)
-	}
+	require.Eventually(t, func() bool {
+		buf := make([]byte, 1<<20)
+		stacks := string(buf[:runtime.Stack(buf, true)])
+		return f.closed() && slow.closed() &&
+			!strings.Contains(stacks, "net/http.(*persistConn)") && !strings.Contains(stacks, "mcpprobe.(*Client)")
+	}, 5*time.Second, 10*time.Millisecond)
 }

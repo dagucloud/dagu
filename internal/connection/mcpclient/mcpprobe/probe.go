@@ -10,14 +10,11 @@
 //	     '-- any failure, a 401 included, ends the probe here
 //
 // It trusts nothing that the server returns. It follows no redirect,
-// reads every response through a cap, takes from a response only the
-// one JSON-RPC answer it waits for, and answers no server request. Its
-// result is an Outcome and at most an HTTP status code: no server text
-// leaves the package. It uses neither the MCP SDK nor net/http's
-// Transport: each request is dialed, written, read, and closed in the
-// caller's goroutine, so no connection of a probe, and no goroutine that
-// watches one, outlives it. A name lookup that the system resolver runs
-// for a dial may.
+// reads every response through a cap, takes from a response only the one
+// JSON-RPC answer it waits for, and answers no server request. Its result
+// is an Outcome and at most an HTTP status code: no server text, and no
+// error text of the standard library, which quotes the URL, leaves the
+// package.
 package mcpprobe
 
 import (
@@ -26,7 +23,6 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,9 +30,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -49,12 +46,10 @@ const (
 	protocolVersion = "2025-11-25"
 	// maxBodyBytes caps each response body.
 	maxBodyBytes = 256 << 10
-	// maxHeaderBytes caps the status lines and headers of one response,
-	// interim responses included.
+	// maxHeaderBytes caps the status line and headers of one response.
 	maxHeaderBytes = 32 << 10
-	// framingBytes allows for the chunk framing and trailers of a body.
-	framingBytes = 16 << 10
-	// requestTimeout bounds one request, from the dial to the close.
+	// requestTimeout bounds one request, from the dial to the last byte
+	// read.
 	requestTimeout = 10 * time.Second
 	// probeTimeout bounds a whole probe.
 	probeTimeout = 20 * time.Second
@@ -75,15 +70,17 @@ const (
 	userAgent             = "dagu"
 )
 
-// proxyPorts are the default ports of the proxy schemes that a probe
-// tunnels through.
-var proxyPorts = map[string]string{"http": "80", "https": "443"}
-
 // supportedVersions are the versions a server may answer initialize with.
 var supportedVersions = []string{protocolVersion, "2025-06-18", "2025-03-26", "2024-11-05"}
 
-// errTooLarge ends a read past a cap.
-var errTooLarge = errors.New("response too large")
+var (
+	// errTooLarge ends a read past a cap.
+	errTooLarge = errors.New("response too large")
+	// errDial and errTLS mark the failures of a dial, without the
+	// address, which the standard library's errors quote.
+	errDial = errors.New("dial failed")
+	errTLS  = errors.New("TLS handshake failed")
+)
 
 // Outcome is how a probe ended.
 type Outcome int
@@ -95,17 +92,14 @@ const (
 	TLSFailure
 	Timeout
 	Redirect
-	// HTTPStatus: the server answered with a status other than 2xx, 3xx,
-	// or 401. Result.Status holds it.
+	// HTTPStatus: the server answered with a status other than the one
+	// the transport allows, a 3xx, or a 401. Result.Status holds it.
 	HTTPStatus
 	// Rejected: the server answered 401.
 	Rejected
 	// NotMCP: the server broke the protocol.
 	NotMCP
 	TooLarge
-	// Superseded: the credential changed before a request, which was not
-	// sent. It says nothing about the server.
-	Superseded
 )
 
 // reasons are the texts of the outcomes but HTTPStatus.
@@ -117,7 +111,6 @@ var reasons = map[Outcome]string{
 	Rejected:    "the server rejected the credential (401)",
 	NotMCP:      "the server did not answer as an MCP server",
 	TooLarge:    "the server's answer was too large",
-	Superseded:  "the credential changed while the server was probed",
 }
 
 // Result is the result of a probe. It holds nothing the server chose but
@@ -140,50 +133,112 @@ func (r Result) Reason() string {
 type Client struct {
 	roots *x509.CertPool
 	// The fields below replace the defaults in tests.
-	proxy          func(*http.Request) (*url.URL, error)
 	dial           func(ctx context.Context, network, addr string) (net.Conn, error)
 	requestTimeout time.Duration
 	probeTimeout   time.Duration
 }
 
 // New returns a client that verifies servers with roots, or with the
-// system's roots when roots is nil. It reaches a server through the proxy
-// that the environment names, as Dagu's other MCP requests do.
+// system's roots when roots is nil, as Dagu's other MCP requests do. It
+// connects directly, without a proxy: net/http does the TLS of a proxied
+// request itself, below which the probe could not hold back bytes that a
+// server sends before the request (see gatedConn).
 func New(roots *x509.CertPool) *Client {
-	// A negative fallback delay dials the addresses one after another in
-	// the caller's goroutine.
-	dialer := &net.Dialer{FallbackDelay: -1}
 	return &Client{
 		roots:          roots,
-		proxy:          http.ProxyFromEnvironment,
-		dial:           dialer.DialContext,
+		dial:           (&net.Dialer{}).DialContext,
 		requestTimeout: requestTimeout,
 		probeTimeout:   probeTimeout,
 	}
 }
 
 // Probe asks the server at cred.Resource, with cred's values, to list its
-// tools. Before writing each request, once its connection is open, it
-// calls current, which reports whether cred is still the stored
-// credential; when it is not, the probe ends with Superseded and sends
-// nothing more. A nil current is always true.
-func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, current func(context.Context) bool) Result {
+// tools. Before each request it calls current, which returns an error
+// when the probe must stop; Probe then returns that error, with no
+// further request. A nil current never stops it. Every other ending is
+// a Result.
+func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, current func(context.Context) error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.probeTimeout)
 	defer cancel()
 	target, err := url.Parse(cred.Resource)
 	if err != nil || target.Scheme != "https" || target.Hostname() == "" {
-		return Result{Outcome: Unreachable}
+		return Result{Outcome: Unreachable}, nil
 	}
-	s := &session{c: c, target: target, header: credentialHeader(cred), current: current}
+	transport := c.transport()
+	defer transport.CloseIdleConnections()
+	s := &session{
+		c: c, target: target, header: credentialHeader(cred),
+		client: &http.Client{
+			Transport: transport,
+			// A 3xx is answered as Redirect, never followed.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
 	for _, step := range []func(context.Context) Result{s.initialize, s.initialized, s.listTools} {
 		if ctx.Err() != nil {
-			return Result{Outcome: Timeout}
+			return Result{Outcome: Timeout}, nil
+		}
+		if current != nil {
+			if err := current(ctx); err != nil {
+				return Result{}, err
+			}
 		}
 		if r := step(ctx); r.Outcome != OK {
-			return r
+			return r, nil
 		}
 	}
-	return Result{}
+	return Result{}, nil
+}
+
+// transport returns the HTTP/1.1 transport of one probe: one request per
+// connection, no proxy, no compression, and no HTTP/2, also not through
+// ALPN.
+func (c *Client) transport() *http.Transport {
+	return &http.Transport{
+		DialTLSContext:         c.dialTLS,
+		DisableKeepAlives:      true,
+		DisableCompression:     true,
+		ForceAttemptHTTP2:      false,
+		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxResponseHeaderBytes: maxHeaderBytes,
+		ResponseHeaderTimeout:  c.requestTimeout,
+		// TLSHandshakeTimeout does not apply: dialTLS bounds its handshake.
+	}
+}
+
+// dialTLS dials addr and completes a TLS handshake that verifies the
+// server as the transport's default configuration does, offering only
+// HTTP/1.1. The connection it returns holds back reads until the first
+// write.
+func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
+	// The transport detaches a dial from the request's deadline.
+	ctx, cancel := context.WithTimeout(ctx, c.requestTimeout)
+	defer cancel()
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, errDial
+	}
+	raw, err := c.dial(ctx, network, addr)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, errDial
+	}
+	conn := tls.Client(raw, &tls.Config{
+		ServerName: host,
+		RootCAs:    c.roots,
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"http/1.1"},
+	})
+	if err := conn.HandshakeContext(ctx); err != nil {
+		_ = raw.Close()
+		if ctx.Err() != nil {
+			return nil, context.DeadlineExceeded
+		}
+		return nil, errTLS
+	}
+	return newGatedConn(conn), nil
 }
 
 // credentialHeader returns the headers that carry cred's values.
@@ -200,10 +255,10 @@ func credentialHeader(cred connection.StaticCredential) http.Header {
 
 // session is one probe's requests to one server.
 type session struct {
-	c       *Client
-	target  *url.URL
-	header  http.Header
-	current func(context.Context) bool
+	c      *Client
+	client *http.Client
+	target *url.URL
+	header http.Header
 }
 
 func (s *session) initialize(ctx context.Context) Result {
@@ -265,20 +320,12 @@ func (s *session) listTools(ctx context.Context) Result {
 	return Result{}
 }
 
-// send posts body on a new connection and closes it before returning.
-// For a request, whose id is not empty, it returns the result of the
-// answer with that id and the response's headers; a notification needs
-// only a 2xx status.
+// send posts body. For a request, whose id is not empty, it returns the
+// result of the answer with that id and the response's headers; a
+// notification needs only a 202, as the transport requires.
 func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMessage, http.Header, Result) {
 	ctx, cancel := context.WithTimeout(ctx, s.c.requestTimeout)
 	defer cancel()
-	conn, r := s.c.connect(ctx, s.target)
-	if r.Outcome != OK {
-		return nil, nil, r
-	}
-	defer func() { _ = conn.Close() }()
-	metered := &meteredConn{Conn: conn, budget: maxHeaderBytes}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.target.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, nil, Result{Outcome: Unreachable}
@@ -289,43 +336,31 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	if req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", userAgent)
 	}
-	// One request per connection. No Accept-Encoding is sent, so a body
-	// arrives as the server wrote it and the cap counts its bytes.
-	req.Close = true
-	// Checked last before the values are written, so a rotation during the
-	// dial and the handshake stops them.
-	if s.current != nil && !s.current(ctx) {
-		return nil, nil, Result{Outcome: Superseded}
-	}
-	w := bufio.NewWriter(conn)
-	err = req.Write(w)
-	if err == nil {
-		err = w.Flush()
-	}
+	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, nil, failure(ctx, metered, err, Unreachable)
+		return nil, nil, failure(ctx, err)
 	}
-
-	resp, r := readResponse(ctx, bufio.NewReader(metered), req, metered)
-	if r.Outcome != OK {
-		return nil, nil, r
+	defer func() { _ = resp.Body.Close() }()
+	want := http.StatusOK
+	if id == "" {
+		want = http.StatusAccepted
 	}
-	switch code := resp.status; {
+	switch code := resp.StatusCode; {
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
 	case 300 <= code && code < 400:
 		return nil, nil, Result{Outcome: Redirect}
 	case code < 200 || code >= 300:
 		return nil, nil, Result{Outcome: HTTPStatus, Status: code}
+	case code != want:
+		return nil, nil, Result{Outcome: NotMCP}
 	case id == "":
 		return nil, nil, Result{}
-	case code != http.StatusOK:
-		return nil, nil, Result{Outcome: NotMCP}
 	}
-	metered.budget += maxBodyBytes + framingBytes
-	capped := &capReader{r: resp.body, left: maxBodyBytes}
-	mediaType, _, _ := mime.ParseMediaType(resp.header.Get("Content-Type"))
+	capped := &capReader{r: resp.Body, left: maxBodyBytes}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	var result json.RawMessage
+	var r Result
 	switch mediaType {
 	case "application/json":
 		result, r = readJSON(capped, id)
@@ -335,111 +370,9 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 		return nil, nil, Result{Outcome: NotMCP}
 	}
 	if r.Outcome == Unreachable {
-		r = failure(ctx, metered, capped.err, Unreachable)
+		r = failure(ctx, capped.err)
 	}
-	return result, resp.header, r
-}
-
-// connect dials the server, through the environment's proxy if it names
-// one, and completes a TLS handshake that offers only HTTP/1.1. The
-// connection's reads and writes end when ctx does.
-func (c *Client) connect(ctx context.Context, target *url.URL) (net.Conn, Result) {
-	addr := hostPort(target, "443")
-	proxy, err := c.proxy(&http.Request{URL: target})
-	if err != nil {
-		return nil, Result{Outcome: Unreachable}
-	}
-	dialAddr := addr
-	if proxy != nil {
-		port, ok := proxyPorts[proxy.Scheme]
-		if !ok {
-			return nil, Result{Outcome: Unreachable}
-		}
-		dialAddr = hostPort(proxy, port)
-	}
-	raw, err := c.dial(ctx, "tcp", dialAddr)
-	if err != nil {
-		return nil, failure(ctx, nil, err, Unreachable)
-	}
-	conn := watch(ctx, raw)
-	if proxy != nil {
-		tunnel, r := c.tunnel(ctx, conn.Conn, proxy, addr)
-		if r.Outcome != OK {
-			_ = conn.Close()
-			return nil, r
-		}
-		conn.Conn = tunnel
-	}
-	tlsConn := tls.Client(conn.Conn, &tls.Config{
-		ServerName: target.Hostname(),
-		RootCAs:    c.roots,
-		MinVersion: tls.VersionTLS12,
-		NextProtos: []string{"http/1.1"},
-	})
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		_ = conn.Close()
-		return nil, failure(ctx, nil, err, TLSFailure)
-	}
-	conn.Conn = tlsConn
-	return conn, Result{}
-}
-
-// tunnel asks proxy, which conn reaches, to connect to addr, and returns
-// the connection that carries the tunnel.
-func (c *Client) tunnel(ctx context.Context, conn net.Conn, proxy *url.URL, addr string) (net.Conn, Result) {
-	if proxy.Scheme == "https" {
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: proxy.Hostname(), RootCAs: c.roots, MinVersion: tls.VersionTLS12})
-		if err := tlsConn.HandshakeContext(ctx); err != nil {
-			return nil, failure(ctx, nil, err, Unreachable)
-		}
-		conn = tlsConn
-	}
-	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: addr}, Host: addr, Header: http.Header{"User-Agent": {userAgent}}}
-	if u := proxy.User; u != nil {
-		password, _ := u.Password()
-		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(u.Username()+":"+password)))
-	}
-	if err := req.Write(conn); err != nil {
-		return nil, failure(ctx, nil, err, Unreachable)
-	}
-	metered := &meteredConn{Conn: conn, budget: maxHeaderBytes}
-	resp, r := readResponse(ctx, bufio.NewReader(metered), req, metered)
-	switch {
-	case r.Outcome == NotMCP || (r.Outcome == OK && resp.status != http.StatusOK):
-		// What the proxy answers says nothing about the server.
-		return nil, Result{Outcome: Unreachable}
-	case r.Outcome != OK:
-		return nil, r
-	}
-	return conn, Result{}
-}
-
-// response is what the probe reads of a response.
-type response struct {
-	status int
-	header http.Header
-	body   io.Reader
-}
-
-// readResponse reads the final response to req, skipping interim ones as
-// net/http does. A 101 is final, and its connection is never read again.
-func readResponse(ctx context.Context, br *bufio.Reader, req *http.Request, metered *meteredConn) (response, Result) {
-	for {
-		// The body is never closed, since closing drains it; the caller
-		// closes the connection instead.
-		resp, err := http.ReadResponse(br, req) //nolint:bodyclose // see above
-		if err != nil {
-			var opErr *net.OpError
-			otherwise := NotMCP
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &opErr) {
-				otherwise = Unreachable
-			}
-			return response{}, failure(ctx, metered, err, otherwise)
-		}
-		if resp.StatusCode < 100 || resp.StatusCode > 199 || resp.StatusCode == http.StatusSwitchingProtocols {
-			return response{status: resp.StatusCode, header: resp.Header, body: resp.Body}, Result{}
-		}
-	}
+	return result, resp.Header, r
 }
 
 // readJSON returns the result of the one JSON-RPC answer that body holds,
@@ -458,6 +391,8 @@ func readJSON(body *capReader, id string) (json.RawMessage, Result) {
 
 // readEvents reads server-sent events until one carries the answer to id,
 // then stops. Every other event, a server request included, is ignored.
+// An answer counts only while the body has read without an error but the
+// end of the body or of the cap.
 func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 4<<10), maxBodyBytes+1)
@@ -484,6 +419,10 @@ func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 		// A blank line dispatches the event.
 		var msg message
 		if (event == "" || event == "message") && json.Unmarshal(data.Bytes(), &msg) == nil && msg.answers(id) {
+			// A framing or read error that came with the event voids it.
+			if err := body.err; err != nil && err != io.EOF && err != errTooLarge {
+				return nil, Result{Outcome: Unreachable}
+			}
 			return msg.result()
 		}
 		data.Reset()
@@ -543,24 +482,25 @@ func (m *message) result() (json.RawMessage, Result) {
 	return m.Result, Result{}
 }
 
-// failure returns the outcome of err: TooLarge past a cap, Timeout when
-// the deadline passed, and otherwise.
-func failure(ctx context.Context, metered *meteredConn, err error, otherwise Outcome) Result {
+// failure maps an error of a request or of its body to an outcome by its
+// type, never by quoting it.
+func failure(ctx context.Context, err error) Result {
+	var netErr net.Error
+	var opErr *net.OpError
 	switch {
-	case errors.Is(err, errTooLarge) || (metered != nil && metered.over):
+	case errors.Is(err, errTooLarge),
+		// net/http gives this limit no type of its own.
+		err != nil && strings.Contains(err.Error(), "server response headers exceeded"):
 		return Result{Outcome: TooLarge}
-	case ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded):
+	case errors.Is(err, errTLS):
+		return Result{Outcome: TLSFailure}
+	case ctx.Err() != nil, errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
 		return Result{Outcome: Timeout}
+	case errors.Is(err, errDial), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.As(err, &opErr):
+		return Result{Outcome: Unreachable}
 	}
-	return Result{Outcome: otherwise}
-}
-
-func hostPort(u *url.URL, defaultPort string) string {
-	port := u.Port()
-	if port == "" {
-		port = defaultPort
-	}
-	return net.JoinHostPort(u.Hostname(), port)
+	// A response that net/http could not parse.
+	return Result{Outcome: NotMCP}
 }
 
 // visibleASCII reports whether s holds only visible ASCII characters, as
@@ -574,54 +514,40 @@ func visibleASCII(s string) bool {
 	return true
 }
 
-// watchedConn is a connection whose reads and writes fail once the
-// context it watches ends. Close stops the watch, waits for it, and closes
-// the dialed connection without a TLS close_notify, so nothing of the
-// connection outlives Close.
-type watchedConn struct {
-	// Conn is the layer that carries the requests: the dialed connection,
-	// a tunnel, or TLS over either.
+// gatedConn holds back every read until the first write, or until it is
+// closed. net/http's transport reads a new connection at once, and logs
+// the bytes it finds there before its request ("Unsolicited response
+// received on idle HTTP channel"). Behind the gate, a read starts only
+// once the request is being written, after which the transport expects a
+// response, so bytes that a server sends early are read as a malformed
+// response, which is never logged.
+type gatedConn struct {
 	net.Conn
-	raw  net.Conn
-	stop func() bool
-	done chan struct{}
+	written, closed      chan struct{}
+	writeOnce, closeOnce sync.Once
 }
 
-func watch(ctx context.Context, raw net.Conn) *watchedConn {
-	c := &watchedConn{Conn: raw, raw: raw, done: make(chan struct{})}
-	c.stop = context.AfterFunc(ctx, func() {
-		defer close(c.done)
-		_ = raw.SetDeadline(time.Unix(1, 0))
-	})
-	return c
+func newGatedConn(conn net.Conn) *gatedConn {
+	return &gatedConn{Conn: conn, written: make(chan struct{}), closed: make(chan struct{})}
 }
 
-func (c *watchedConn) Close() error {
-	if !c.stop() {
-		<-c.done
+func (c *gatedConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.written:
+	case <-c.closed:
+		return 0, net.ErrClosed
 	}
-	return c.raw.Close()
+	return c.Conn.Read(p)
 }
 
-// meteredConn fails a read past its budget of bytes read from the
-// connection, headers, framing, and body alike.
-type meteredConn struct {
-	net.Conn
-	budget int64
-	over   bool
+func (c *gatedConn) Write(p []byte) (int, error) {
+	c.writeOnce.Do(func() { close(c.written) })
+	return c.Conn.Write(p)
 }
 
-func (c *meteredConn) Read(p []byte) (int, error) {
-	if c.budget <= 0 {
-		c.over = true
-		return 0, errTooLarge
-	}
-	if int64(len(p)) > c.budget {
-		p = p[:c.budget]
-	}
-	n, err := c.Conn.Read(p)
-	c.budget -= int64(n)
-	return n, err
+func (c *gatedConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
 
 // capReader fails a read past its budget of body bytes, and keeps the
