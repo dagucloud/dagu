@@ -388,7 +388,7 @@ func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispat
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		entry.connectionConsumers = payload.Task.ConnectionConsumers
-		entry.needsSandbox = payload.Task.SandboxNeed()
+		entry.needsSandbox = payload.Task.NeedsSandbox
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
@@ -763,7 +763,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, payload.Task.SandboxNeed()) {
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, payload.Task.NeedsSandbox) {
 			s.index.addPending(rec, payload)
 			continue
 		}

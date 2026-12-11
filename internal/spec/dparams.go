@@ -312,9 +312,12 @@ func paramPlanHasEval(plan *dagParamPlan) bool {
 }
 
 func buildDAGParamPlan(ctx buildContext, d *dag) (*dagParamPlan, error) {
-	if _, ok := extractParamsSchemaDeclaration(d.Params); ok {
+	if decl, ok := extractParamsSchemaDeclaration(d.Params); ok {
 		if ctx.opts.Has(buildFlagSkipSchemaValidation) {
 			return buildLegacyParamPlan(extractSchemaValues(d.Params))
+		}
+		if _, isRef := decl.(string); isRef && ctx.opts.Has(buildFlagNoSchemaFetch) {
+			return &dagParamPlan{kind: dagParamKindExternalSchema}, nil
 		}
 		// A relative schema path is anchored to the file the author wrote, not
 		// to the temporary copy a worker or an in-process child runs from.

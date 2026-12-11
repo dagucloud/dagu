@@ -951,8 +951,8 @@ func TestDispatchTaskStore_ClaimsUnnamedConnectionTask(t *testing.T) {
 
 // A task that needs a sandbox waits for a worker with a sandbox mode, even
 // after the same worker polled without one, as an older worker does; the
-// modes user and off both count. A task that needs none goes to a worker
-// without a mode.
+// modes user and off both count. A task that needs none, as one that an
+// older coordinator wrote, goes to a worker without a mode.
 func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
 	t.Parallel()
 
@@ -964,7 +964,7 @@ func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
 			s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
 			require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
-				NeedsSandbox: new(true),
+				NeedsSandbox: true,
 			}))
 
 			claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
@@ -987,7 +987,6 @@ func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
 		s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
 		require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
 			DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
-			NeedsSandbox: new(false),
 		}))
 
 		claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
@@ -995,44 +994,6 @@ func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
 		require.NotNil(t, claimed)
 		assert.Equal(t, "run-a", claimed.Task.DAGRunID)
 	})
-}
-
-// A task that an older coordinator wrote carries no sandbox need. One whose
-// definition may hold an untrusted step waits for a worker with a mode; one
-// that holds none, or has no definition, goes to any worker.
-func TestDispatchTaskStore_ReadsSandboxNeedOfOlderTask(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		definition string
-		claimed    bool
-	}{
-		"untrusted":     {"steps:\n  - name: verify\n    untrusted: true\n    run: make test\n", false},
-		"agent.run":     {"steps:\n  - name: code\n    action: agent.run\n", false},
-		"trusted":       {"steps:\n  - name: build\n    run: make\n", true},
-		"no definition": {"", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-			s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
-			require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
-				DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
-				Definition: tc.definition,
-			}))
-
-			claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
-			require.NoError(t, err)
-			assert.Equal(t, tc.claimed, claimed != nil)
-
-			claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
-				WorkerID: "worker-b", PollerID: "poller-b", SandboxMode: string(config.SandboxModeUser),
-			})
-			require.NoError(t, err)
-			assert.Equal(t, !tc.claimed, claimed != nil, "a worker with a mode takes what the other left")
-		})
-	}
 }
 
 func TestDispatchTaskStore_ClaimsLegacyProtoJSONTaskRecord(t *testing.T) {

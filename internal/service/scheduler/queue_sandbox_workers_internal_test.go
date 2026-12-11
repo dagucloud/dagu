@@ -26,7 +26,7 @@ func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
 	now := time.Now()
 	labels := map[string]string{"gpu": "true"}
 	untrusted := &ir.DAG{Name: "verify", WorkerSelector: labels, Steps: []ir.Step{{Name: "verify", Untrusted: true}}}
-	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli()}
+	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new("")}
 
 	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
 	assert.False(t, available)
@@ -37,7 +37,7 @@ func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
 	assert.True(t, available, "a run without an untrusted step takes a worker without a mode")
 
 	for _, mode := range []config.SandboxMode{config.SandboxModeUser, config.SandboxModeOff} {
-		worker.SandboxMode = string(mode)
+		worker.SandboxMode = new(string(mode))
 		available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
 		assert.True(t, available, mode)
 	}

@@ -6,55 +6,88 @@ package coordinator
 import (
 	"context"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // taskNeeds is what the definition of a task needs of the worker that
-// claims it.
+// claims it. The sandbox need only places the run: a worker without a mode
+// fails an untrusted step whatever the need says (Spec 103).
 type taskNeeds struct {
 	// connectionConsumers are the connection consumers that the definition
 	// and its local DAGs use.
 	connectionConsumers []string
 	// sandbox is set when the definition or a local DAG has an untrusted
-	// step (Spec 103).
+	// step (Spec 092).
 	sandbox bool
 }
 
-// loadTaskNeeds reads the needs of the definition of task, with a load that
-// does no I/O and has no side effect. A definition that fails to load needs a
-// sandbox here, so an unknown need never reads as trusted; preparing its
-// attempt reports the failure.
+// loadTaskNeeds reads the needs of the definition of task. A definition that
+// fails to load needs nothing here, so the task is matched as before;
+// preparing its attempt reports the failure.
 func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
-	dag, err := spec.LoadDispatchDefinition(ctx, taskDefinition(task))
+	dag, err := loadNeedsDAG(ctx, task)
 	if err != nil {
-		return taskNeeds{sandbox: true}
+		return taskNeeds{}
 	}
-	return taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: spec.RunNeedsSandbox(dag, task.NodeStep)}
+	return taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: runNeedsSandbox(dag, task.NodeStep)}
 }
 
-// taskDefinition returns the definition that task carries.
-func taskDefinition(task *coordinatorv1.Task) spec.DispatchDefinition {
-	return spec.DispatchDefinition{
-		Name:       task.Target,
-		YAML:       []byte(task.Definition),
-		BaseConfig: []byte(task.BaseConfig),
-		Queue:      task.QueueName,
-		NodeStep:   task.NodeStep,
+// loadNeedsDAG loads the definition of task to read what its steps declare.
+// The load does no I/O and has no side effect: it runs no eval, reads no
+// params schema and no skill, and resolves no queue.
+func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error) {
+	opts := []spec.LoadOption{
+		spec.WithName(task.Target), spec.WithoutEval(), spec.WithoutSchemaFetch(), spec.SkipSkillRead(),
+		spec.WithQueue(task.QueueName), spec.DeferQueue(),
 	}
+	if task.BaseConfig != "" {
+		opts = append(opts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
+	}
+	return spec.LoadYAML(ctx, []byte(task.Definition), opts...)
+}
+
+// runNeedsSandbox reports whether a run of dag, or of its command step with
+// nodes nodeStep when one is named, needs a worker with a sandbox mode. A
+// step that dag does not hold needs none here.
+func runNeedsSandbox(dag *ir.DAG, nodeStep string) bool {
+	if nodeStep == "" {
+		return dag.NeedsSandbox()
+	}
+	child, err := dag.NodeStepChild(nodeStep)
+	return err == nil && child.NeedsSandbox()
 }
 
 // apply records the needs on task, where a claim reads them.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = len(n.connectionConsumers) > 0
-	task.NeedsSandbox = new(n.sandbox)
+	task.NeedsSandbox = n.sandbox
 }
 
-// metBy reports whether a worker that runs consumers and has the sandbox
-// mode sandboxMode meets the needs.
-func (n taskNeeds) metBy(consumers []string, sandboxMode string) bool {
-	return dispatch.RunsConnectionConsumers(consumers, n.connectionConsumers) &&
-		dispatch.MeetsSandboxNeed(sandboxMode, n.sandbox)
+// metByPoller reports whether a waiting poller's worker meets the needs.
+func (n taskNeeds) metByPoller(worker *workerInfo) bool {
+	return dispatch.RunsConnectionConsumers(worker.connectionConsumers, n.connectionConsumers) &&
+		dispatch.MeetsSandboxNeed(worker.sandboxMode, n.sandbox)
+}
+
+// metByRecord reports whether the worker of a heartbeat record meets the
+// needs.
+func (n taskNeeds) metByRecord(record dispatch.WorkerHeartbeatRecord) bool {
+	return dispatch.RunsConnectionConsumers(record.ConnectionConsumers, n.connectionConsumers) &&
+		record.RunsSandboxNeed(n.sandbox)
+}
+
+// reportedSandboxMode returns the sandbox mode a worker reported, user or
+// off, or empty for any other value.
+func reportedSandboxMode(mode string) string {
+	switch config.SandboxMode(mode) {
+	case config.SandboxModeUser, config.SandboxModeOff:
+		return mode
+	default:
+		return ""
+	}
 }

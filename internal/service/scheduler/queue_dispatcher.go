@@ -1737,7 +1737,7 @@ func workerAvailableInSnapshot(
 			tooOld = true
 			continue
 		}
-		if !dispatch.MeetsSandboxNeed(record.SandboxMode, needsSandbox) {
+		if !record.RunsSandboxNeed(needsSandbox) {
 			withoutSandbox = true
 			continue
 		}

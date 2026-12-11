@@ -70,10 +70,12 @@ func newHoldFixture(t *testing.T, wait time.Duration) *holdFixture {
 	return f
 }
 
+// heartbeat records a heartbeat of a worker with no sandbox mode, as this
+// coordinator records it.
 func (f *holdFixture) heartbeat(t *testing.T, workerID string, labels map[string]string) {
 	t.Helper()
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(),
+		WorkerID: workerID, Labels: labels, LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new(""),
 	}))
 }
 
@@ -437,7 +439,7 @@ func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
 
 	require.NoError(t, refused.heartbeats.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
 		WorkerID: "worker-user", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
-		SandboxMode: string(config.SandboxModeUser),
+		SandboxMode: new(string(config.SandboxModeUser)),
 	}))
 	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-user")})
 	require.NoError(t, err)
@@ -511,25 +513,33 @@ func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
 	assert.Equal(t,
 		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
-		heldDispatchFailure(task, time.Minute, nil))
+		heldDispatchFailure(task, time.Minute))
 }
 
-// A run held only for a sandbox mode fails, once its wait passes, with the
-// error of Spec 092.
+// A held run that needs a sandbox fails, once its wait passes, with the
+// error of Spec 092 when only the sandbox mode is missing then, also when it
+// was held for want of any matching worker and one without a mode came
+// later. A run that still has no matching worker gets the generic error.
 func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	t.Parallel()
 
 	f := newHoldFixture(t, holdWait)
 	task := cpuTask("run-sandbox")
-	task.WorkerSelector = map[string]string{"type": "gpu"}
 	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
+	unmatched := cpuTask("run-unmatched")
+	unmatched.WorkerSelector = map[string]string{"type": "tpu"}
+	unmatched.Definition = task.Definition
+	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: unmatched})
+	require.NoError(t, err)
+	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 
 	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
 	runStatus := f.status(t, "run-sandbox")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
+	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
 }
 
 // A retry admitted to a queue that overrides a queue field naming an
@@ -560,7 +570,8 @@ func TestHeartbeatRecordsOnlyKnownSandboxModes(t *testing.T) {
 		require.NoError(t, err)
 		record, err := f.heartbeats.Get(t.Context(), "worker-"+want)
 		require.NoError(t, err)
-		assert.Equal(t, want, record.SandboxMode, mode)
+		require.NotNil(t, record.SandboxMode)
+		assert.Equal(t, want, *record.SandboxMode, mode)
 	}
 }
 
@@ -849,7 +860,7 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	f := newHoldFixture(t, holdWait)
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
-		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: "off",
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: new("off"),
 	}))
 	task := boundTask("run-bound")
 	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
@@ -858,8 +869,15 @@ func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
 
 	now := time.Now().Add(2 * holdWait)
 	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	// A record that an older coordinator wrote does not say, so the run waits.
 	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
 		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, ir.NotStarted, f.status(t, "run-bound").Status)
+
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""),
 	}))
 	f.h.expireGoneWorkerDispatches(t.Context(), now)
 

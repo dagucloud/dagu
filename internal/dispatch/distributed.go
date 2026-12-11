@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -183,9 +182,10 @@ type WorkerHeartbeatRecord struct {
 	ConnectionConsumers []string `json:"connectionConsumers,omitempty"`
 	// Projects is set for a worker that runs the tasks of every project.
 	Projects bool `json:"projects,omitempty"`
-	// SandboxMode is the worker's sandbox.mode; empty when it sets none or
-	// reports none.
-	SandboxMode string `json:"sandboxMode,omitempty"`
+	// SandboxMode is the worker's sandbox.mode, empty when it sets none or
+	// reports none; nil when a coordinator predating the mode wrote the
+	// record.
+	SandboxMode *string `json:"sandboxMode,omitempty"`
 	// Connection is how the heartbeat reached the coordinator; empty when
 	// a coordinator that predates it wrote the record.
 	Connection WorkerConnection `json:"connection,omitempty"`
@@ -320,50 +320,11 @@ func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
 	}
 }
 
-// SandboxNeed reports whether a claim of the task needs a worker with a
-// sandbox mode: the need the coordinator stated, or, for a task of an older
-// coordinator, whether its definition may name an untrusted step.
-func (t *DispatchTask) SandboxNeed() bool {
-	if t.NeedsSandbox != nil {
-		return *t.NeedsSandbox
-	}
-	return DefinitionMayNeedSandbox(t.Definition, t.BaseConfig)
-}
-
-// DefinitionMayNeedSandbox reports whether a definition and its base
-// configuration may hold an untrusted step (Spec 103). A step is untrusted
-// only by the key untrusted, as an agent.run step, or by the default that an
-// agent.run step brings, so a text with neither word, in any letter case,
-// and no escape that could spell one holds none. Any other text may, and
-// counts as needing a sandbox; it needs no loader.
-func DefinitionMayNeedSandbox(definition, baseConfig string) bool {
-	for _, text := range []string{definition, baseConfig} {
-		if strings.Contains(text, `\`) || containsFold(text, "untrusted") || containsFold(text, "agent.run") {
-			return true
-		}
-	}
-	return false
-}
-
-// containsFold reports whether s holds word, ignoring ASCII letter case.
-func containsFold(s, word string) bool {
-	for i := 0; i+len(word) <= len(s); i++ {
-		if strings.EqualFold(s[i:i+len(word)], word) {
-			return true
-		}
-	}
-	return false
-}
-
-// ReportedSandboxMode returns the sandbox mode a worker reported, user or
-// off, or empty for any other value.
-func ReportedSandboxMode(mode string) string {
-	switch config.SandboxMode(mode) {
-	case config.SandboxModeUser, config.SandboxModeOff:
-		return mode
-	default:
-		return ""
-	}
+// RunsSandboxNeed reports whether the worker of the record may run a task
+// that needs, or does not need, a sandbox. A record that a coordinator
+// predating the sandbox mode wrote does not say, and counts as one that may.
+func (r WorkerHeartbeatRecord) RunsSandboxNeed(needsSandbox bool) bool {
+	return r.SandboxMode == nil || MeetsSandboxNeed(*r.SandboxMode, needsSandbox)
 }
 
 // WorkerHeartbeatStore persists shared worker presence across coordinators.

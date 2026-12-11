@@ -128,31 +128,16 @@ func TestWorkerHeartbeatMatches(t *testing.T) {
 	}
 }
 
-// A text with neither the key untrusted nor agent.run, in any letter case,
-// nor an escape that could spell one, holds no untrusted step. Any other
-// text may, and counts as needing a sandbox.
-func TestDefinitionMayNeedSandbox(t *testing.T) {
+// A record runs a task that needs a sandbox when its worker reported user
+// or off. One that reports no mode does not; one that does not say, as an
+// older coordinator writes it, counts as one that may.
+func TestWorkerHeartbeatRecordRunsSandboxNeed(t *testing.T) {
 	t.Parallel()
 
-	for name, tc := range map[string]struct {
-		definition, baseConfig string
-		want                   bool
-	}{
-		"trusted":               {"steps:\n  - run: make\n", "env:\n  - A: b\n", false},
-		"empty":                 {"", "", false},
-		"untrusted":             {"steps:\n  - run: make\n    untrusted: true\n", "", true},
-		"untrusted in any case": {"steps:\n  - run: make\n    Untrusted: true\n", "", true},
-		"agent.run":             {"steps:\n  - action: agent.run\n", "", true},
-		"escape":                {"steps:\n  - action: \"agent\\x2erun\"\n", "", true},
-		"base config":           {"steps:\n  - run: make\n", "handler_on:\n  exit:\n    untrusted: true\n    run: x\n", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, dispatch.DefinitionMayNeedSandbox(tc.definition, tc.baseConfig))
-			task := &dispatch.DispatchTask{Definition: tc.definition, BaseConfig: tc.baseConfig}
-			assert.Equal(t, tc.want, task.SandboxNeed(), "a task that states no need")
-			task.NeedsSandbox = new(false)
-			assert.False(t, task.SandboxNeed(), "a stated need wins")
-		})
+	for mode, want := range map[string]bool{"user": true, "off": true, "": false} {
+		record := dispatch.WorkerHeartbeatRecord{SandboxMode: new(mode)}
+		assert.Equal(t, want, record.RunsSandboxNeed(true), mode)
+		assert.True(t, record.RunsSandboxNeed(false), mode)
 	}
+	assert.True(t, dispatch.WorkerHeartbeatRecord{}.RunsSandboxNeed(true))
 }

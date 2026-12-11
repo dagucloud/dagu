@@ -47,7 +47,7 @@ func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coor
 	const named = 3
 	var without []string
 	for _, worker := range workers {
-		if !needs.metBy(worker.ConnectionConsumers, worker.SandboxMode) ||
+		if !needs.metByRecord(worker) ||
 			!dispatch.WorkerHeartbeatMatches(worker, task.WorkerSelector, task.TargetWorkerId) {
 			continue
 		}
