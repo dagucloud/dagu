@@ -394,12 +394,12 @@ func TestProbeProxy(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		defer upstream.Close()
+		defer func() { _ = upstream.Close() }()
 		conn, buf, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		_, _ = io.WriteString(conn, "HTTP/1.1 200 Connection established\r\n\r\n")
 		go func() { _, _ = io.Copy(upstream, buf) }()
 		_, _ = io.Copy(conn, upstream)
