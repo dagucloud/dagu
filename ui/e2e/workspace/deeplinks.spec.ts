@@ -314,6 +314,44 @@ test.describe('workspace deep links', () => {
     ).toBeVisible({ timeout: 30_000 });
   });
 
+  test(
+    'keeps the sub-run canvas above activity in short viewports',
+    { tag: '@desktop' },
+    async ({ page, request, inlineDAG, gotoWorkspace }) => {
+      const parent = await inlineDAG(PARENT_WITH_CHILD, 'e2e-ws-child-layout');
+      const api = { request, token: parent.token };
+      const rootId = await runToEnd(api, parent);
+      const subId = await subRunOf(api, parent.dagName, rootId, 'call-child');
+
+      await page.setViewportSize({ width: 1568, height: 713 });
+      await gotoWorkspace(
+        page,
+        withCarry(
+          `/dags/${encodeURIComponent(parent.fileName)}?run=${rootId}&subRun=${subId}`
+        )
+      );
+      const dialog = page.getByRole('dialog', { name: 'deeplink-child' });
+      const canvas = dialog.getByRole('region', { name: 'Workflow canvas' });
+      const activity = dialog.getByRole('region', { name: 'Activity' });
+      await expect(canvas).toBeVisible({ timeout: 30_000 });
+
+      for (const height of [713, 500]) {
+        await page.setViewportSize({ width: 1568, height });
+        await expect
+          .poll(async () => {
+            const graph = await canvas.boundingBox();
+            const panel = await activity.boundingBox();
+            return graph && panel ? graph.y + graph.height - panel.y : Infinity;
+          })
+          .toBeLessThanOrEqual(0);
+      }
+
+      const log = activity.getByRole('tab', { name: 'Run log' });
+      await log.click();
+      await expect(log).toHaveAttribute('aria-selected', 'true');
+    }
+  );
+
   // R11: the old Executions route is the workflow route. It redirects, with
   // replace, to /dags/:f with every key; ?run opens the Run panel on the run
   // (parity:chg-classic-executions-link parity:history-selection-url).
