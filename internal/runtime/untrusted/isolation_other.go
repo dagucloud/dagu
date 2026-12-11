@@ -27,6 +27,9 @@ func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
 // checkIsolationSupport fails: the restricted user exists on Linux only.
 func checkIsolationSupport() error { return errNeedsLinux }
 
+// checkSwitch fails: the restricted user exists on Linux only.
+func checkSwitch(uint32, uint32) error { return errNeedsLinux }
+
 func (*isolation) end(context.Context) error { return nil }
 
 func (*isolation) started(int) error { return nil }

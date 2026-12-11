@@ -93,6 +93,17 @@ func runKillHelperAs(uid, gid uint32) error {
 	}
 }
 
+// checkSwitch checks that the process can switch to the user and the group,
+// by one run of the kill helper, which switches to them as the first
+// isolated step does. At start no process of the user belongs to this
+// worker, so the helper stops none of its steps.
+func checkSwitch(uid, gid uint32) error {
+	if err := runKillHelperAs(uid, gid); err != nil {
+		return fmt.Errorf("switch to the user ID %d and the group ID %d: %w", uid, gid, err)
+	}
+	return nil
+}
+
 // killUser stops each process of the user and waits until no live task of the
 // user is left. A round counts only when the kill helper ran: the /proc scan
 // alone can miss a process that forks in a loop.
