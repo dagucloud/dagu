@@ -173,6 +173,9 @@ func (c *Client) Probe(ctx context.Context, cred connection.StaticCredential, cu
 	}
 	s := &session{c: c, target: target, header: credentialHeader(cred)}
 	for _, step := range []func(context.Context) Result{s.initialize, s.initialized, s.listTools} {
+		if ctx.Err() != nil {
+			return Result{Outcome: Timeout}
+		}
 		if current != nil && !current(ctx) {
 			return Result{Outcome: Superseded}
 		}
@@ -272,7 +275,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	if r.Outcome != OK {
 		return nil, nil, r
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	metered := &meteredConn{Conn: conn, budget: maxHeaderBytes}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.target.String(), bytes.NewReader(body))
@@ -299,7 +302,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	if r.Outcome != OK {
 		return nil, nil, r
 	}
-	switch code := resp.StatusCode; {
+	switch code := resp.status; {
 	case code == http.StatusUnauthorized:
 		return nil, nil, Result{Outcome: Rejected}
 	case 300 <= code && code < 400:
@@ -312,8 +315,8 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 		return nil, nil, Result{Outcome: NotMCP}
 	}
 	metered.budget += maxBodyBytes + framingBytes
-	capped := &capReader{r: resp.Body, left: maxBodyBytes}
-	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	capped := &capReader{r: resp.body, left: maxBodyBytes}
+	mediaType, _, _ := mime.ParseMediaType(resp.header.Get("Content-Type"))
 	var result json.RawMessage
 	switch mediaType {
 	case "application/json":
@@ -326,7 +329,7 @@ func (s *session) send(ctx context.Context, body []byte, id string) (json.RawMes
 	if r.Outcome == Unreachable {
 		r = failure(ctx, metered, capped.err, Unreachable)
 	}
-	return result, resp.Header, r
+	return result, resp.header, r
 }
 
 // connect dials the server, through the environment's proxy if it names
@@ -394,7 +397,7 @@ func (c *Client) tunnel(ctx context.Context, conn net.Conn, proxy *url.URL, addr
 	metered := &meteredConn{Conn: conn, budget: maxHeaderBytes}
 	resp, r := readResponse(ctx, bufio.NewReader(metered), req, metered)
 	switch {
-	case r.Outcome == NotMCP || (r.Outcome == OK && resp.StatusCode != http.StatusOK):
+	case r.Outcome == NotMCP || (r.Outcome == OK && resp.status != http.StatusOK):
 		// What the proxy answers says nothing about the server.
 		return nil, Result{Outcome: Unreachable}
 	case r.Outcome != OK:
@@ -403,21 +406,30 @@ func (c *Client) tunnel(ctx context.Context, conn net.Conn, proxy *url.URL, addr
 	return conn, Result{}
 }
 
+// response is what the probe reads of a response.
+type response struct {
+	status int
+	header http.Header
+	body   io.Reader
+}
+
 // readResponse reads the final response to req, skipping interim ones as
 // net/http does. A 101 is final, and its connection is never read again.
-func readResponse(ctx context.Context, br *bufio.Reader, req *http.Request, metered *meteredConn) (*http.Response, Result) {
+func readResponse(ctx context.Context, br *bufio.Reader, req *http.Request, metered *meteredConn) (response, Result) {
 	for {
-		resp, err := http.ReadResponse(br, req)
+		// The body is never closed, since closing drains it; the caller
+		// closes the connection instead.
+		resp, err := http.ReadResponse(br, req) //nolint:bodyclose // see above
 		if err != nil {
 			var opErr *net.OpError
 			otherwise := NotMCP
 			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &opErr) {
 				otherwise = Unreachable
 			}
-			return nil, failure(ctx, metered, err, otherwise)
+			return response{}, failure(ctx, metered, err, otherwise)
 		}
 		if resp.StatusCode < 100 || resp.StatusCode > 199 || resp.StatusCode == http.StatusSwitchingProtocols {
-			return resp, Result{}
+			return response{status: resp.StatusCode, header: resp.Header, body: resp.Body}, Result{}
 		}
 	}
 }

@@ -40,11 +40,14 @@ type staticState struct {
 	StatusReason string
 }
 
-// staticWrite is a credential write of UpdateStatic.
+// staticWrite is what a change of UpdateStatic wrote.
 type staticWrite struct {
+	updated, previous *connection.Connection
+	// written is set when the change wrote credential, as generation.
+	written    bool
 	credential connection.StaticCredential
 	generation int64
-	// from is the status that the write replaced.
+	// from is the status that the credential write replaced.
 	from connection.TokenStatus
 }
 
@@ -93,23 +96,25 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 	if err := next.Validate(); err != nil {
 		return nil, nil, err
 	}
-	updated, previous, write, err := e.writeStatic(ctx, conn, u)
-	if err != nil || write == nil {
-		return updated, previous, err
+	write, err := e.writeStatic(ctx, conn, u)
+	if err != nil {
+		return nil, nil, err
 	}
-	if _, err := e.probeStatic(ctx, updated, write.credential, write.generation, write.from); err != nil {
-		return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+	if write.written {
+		if _, err := e.probeStatic(ctx, write.updated, write.credential, write.generation, write.from); err != nil {
+			return nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		}
 	}
-	return updated, previous, nil
+	return write.updated, write.previous, nil
 }
 
 // writeStatic writes the credential that u makes of conn's stored one and
-// the record that follows it, under the connection's lock. It returns the
-// credential write, or nil when u left the credential as stored.
-func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (updated, previous *connection.Connection, write *staticWrite, err error) {
+// the record that follows it, under the connection's lock. The credential
+// is not written when u leaves it as stored.
+func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (staticWrite, error) {
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	defer lock.Unlock()
 	// Once the credential is written, the record follows it even when the
@@ -138,23 +143,24 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u
 		st.Status, st.StatusReason = connection.TokenStatusPending, staticUncheckedReason
 		return nil
 	})
+	var write staticWrite
 	if err == nil {
-		write = &staticWrite{credential: cred, generation: stored.Generation, from: replaced.Status}
+		write = staticWrite{written: true, credential: cred, generation: stored.Generation, from: replaced.Status}
 	}
 	if errors.Is(err, errUnchanged) {
 		err = nil
 	}
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	updated, previous, err = e.writeStaticRecord(ctx, conn, lock, connection.ResourceOrigin(cred.Resource))
+	write.updated, write.previous, err = e.writeStaticRecord(ctx, conn, lock, connection.ResourceOrigin(cred.Resource))
 	if err != nil {
-		if write != nil {
+		if write.written {
 			err = errors.Join(err, e.restoreStatic(ctx, conn, lock, replaced))
 		}
-		return nil, nil, nil, fmt.Errorf("connection %q: %w", conn.Name, err)
+		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
-	return updated, previous, write, nil
+	return write, nil
 }
 
 // testStatic probes the server of conn, a static mcp connection, with
