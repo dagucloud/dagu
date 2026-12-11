@@ -35,7 +35,13 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	if err != nil {
 		return taskNeeds{}
 	}
-	return taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: dag.NeedsSandbox()}
+	needs := taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: dag.NeedsSandbox()}
+	// A run of one command step with nodes runs that step alone.
+	if task.NodeStep != "" {
+		child, err := dag.NodeStepChild(task.NodeStep)
+		needs.sandbox = err == nil && child.NeedsSandbox()
+	}
+	return needs
 }
 
 // apply records the needs on task, where a claim reads them.

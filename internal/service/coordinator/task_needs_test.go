@@ -40,3 +40,20 @@ func TestTaskNeedsSandbox(t *testing.T) {
 		})
 	}
 }
+
+// A run of one command step with nodes needs a sandbox only for that step,
+// which is never untrusted, whatever the other steps of the definition are.
+func TestTaskNeedsSandboxOfNodeStep(t *testing.T) {
+	t.Parallel()
+
+	task := &coordinatorv1.Task{
+		Target:   "needs",
+		NodeStep: "deploy",
+		Definition: "steps:\n  - id: verify\n    untrusted: true\n    run: make test\n" +
+			"  - id: deploy\n    nodes: [web-1]\n    run: ./deploy.sh\n",
+	}
+	assert.False(t, loadTaskNeeds(t.Context(), task).sandbox)
+
+	task.NodeStep = ""
+	assert.True(t, loadTaskNeeds(t.Context(), task).sandbox, "the whole definition has an untrusted step")
+}
