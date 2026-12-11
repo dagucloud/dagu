@@ -402,7 +402,10 @@ describe('DAGSpec host props', () => {
     });
     expect(drawer.panelId).toBeUndefined();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(drawer.panelId).toBe('subdag-step');
   });
@@ -441,7 +444,10 @@ describe('a child workflow of the file', () => {
   it('edits its own document in place', async () => {
     await renderSpec({ localDags });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(visual.props?.text).toBe(
       'name: child\nsteps:\n  - command: echo child\n'
@@ -463,13 +469,19 @@ describe('a child workflow of the file', () => {
     await renderSpec({ localDags });
     act(() => visual.props?.onWorkflowOpenChange?.(true));
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
     await settle();
     expect(visual.props?.initialWorkflowOpen).toBe(true);
 
     act(() => visual.props?.onWorkflowOpenChange?.(false));
-    // The first tab is the parent document.
-    fireEvent.click(screen.getAllByRole('tab')[0]!);
+    // The first item is the parent document.
+    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /\(Parent\)/ }));
     await settle();
     expect(visual.props?.initialWorkflowOpen).toBe(false);
   });
@@ -478,7 +490,10 @@ describe('a child workflow of the file', () => {
     const onSelectedStepNameChange = vi.fn();
     await renderSpec({ localDags, onSelectedStepNameChange });
 
-    fireEvent.click(screen.getByRole('tab', { name: 'child' }));
+    fireEvent.keyDown(screen.getByRole('button', { name: 'DAG list' }), {
+      key: 'Enter',
+    });
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'child' }));
 
     expect(onSelectedStepNameChange).toHaveBeenCalledWith(null);
   });

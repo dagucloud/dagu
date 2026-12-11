@@ -281,7 +281,7 @@ test.describe('workspace deep links', () => {
     }
   });
 
-  test('jumps to a child workflow beyond the visible tabs', async ({
+  test('switches between the main DAG and a child from the DAG list', async ({
     page,
     inlineDAG,
     gotoWorkspace,
@@ -303,23 +303,10 @@ test.describe('workspace deep links', () => {
       withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
     );
 
-    const strip = page.getByRole('tablist', { name: 'Document' });
     const lastName = children.at(-1)!;
-    const lastTab = strip.getByRole('tab', { name: lastName, exact: true });
-    const visible = () =>
-      lastTab.evaluate((tab) => {
-        const strip = tab.closest('[role="tablist"]')!;
-        const bounds = strip.getBoundingClientRect();
-        const rect = tab.getBoundingClientRect();
-        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
-      });
-    await expect.poll(visible).toBe(false);
-
     const jump = page.getByRole('button', { name: 'DAG list' });
     await jump.click();
     await page.getByRole('menuitemradio', { name: lastName }).click();
-    await expect(lastTab).toHaveAttribute('aria-selected', 'true');
-    await expect.poll(visible).toBe(true);
     await expect(page.getByRole('menu')).toBeHidden();
 
     await jump.click();
@@ -327,8 +314,9 @@ test.describe('workspace deep links', () => {
       page.getByRole('menuitemradio', { name: lastName })
     ).toHaveAttribute('aria-checked', 'true');
     await page.getByRole('menuitemradio', { name: /\(Parent\)/ }).click();
-    await expect(strip.getByRole('tab', { name: dag.dagName })).toHaveAttribute(
-      'aria-selected',
+    await jump.click();
+    await expect(page.getByRole('menuitemradio').first()).toHaveAttribute(
+      'aria-checked',
       'true'
     );
   });

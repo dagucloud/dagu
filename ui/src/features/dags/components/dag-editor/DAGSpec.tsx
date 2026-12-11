@@ -68,7 +68,7 @@ import {
 } from './customActionSchema';
 import type { QuickFixSource } from './quickFixProvider';
 import { childDocumentSpan, replaceSpan } from './childDocument';
-import { DocumentTabs } from './DocumentTabs';
+import { DocumentPicker } from './DocumentPicker';
 import { buildIssueMarkers } from './issueMarkers';
 import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
@@ -1843,8 +1843,8 @@ function DAGSpec({
   // A file with several documents shows one at a time. The parent is the
   // one that the editor edits; a sub-DAG shows read-only, as its YAML is part
   // of the same text.
-  const documentTabs = hasLocalDags ? (
-    <DocumentTabs
+  const documentPicker = hasLocalDags ? (
+    <DocumentPicker
       value={activeTab}
       onChange={switchDocument}
       documents={[
@@ -2414,7 +2414,7 @@ function DAGSpec({
                           initialYamlMode={yamlKind}
                           initialWorkflowOpen={workflowOpen}
                           onWorkflowOpenChange={setWorkflowOpen}
-                          toolbarStart={documentTabs}
+                          toolbarStart={documentPicker}
                           toolbarTrail={specActions}
                           yamlTools={
                             yamlKind === 'file' ? yamlTools : undefined
@@ -2491,7 +2491,7 @@ function DAGSpec({
                         editable={editable}
                         isDirty={localHasUnsavedChanges}
                         savedText={savedChildText}
-                        toolbarStart={documentTabs}
+                        toolbarStart={documentPicker}
                         toolbarTrail={childTrail}
                         onRevertToSave={
                           editable ? requestChildRevert : undefined
@@ -2530,7 +2530,7 @@ function DAGSpec({
                         workflowPanel={<WorkflowPanel dag={preview.dag} />}
                         // The order of the parent: selector, Workflow, YAML,
                         // then the actions.
-                        toolbarStart={documentTabs}
+                        toolbarStart={documentPicker}
                         toolbarTrail={childTrail}
                         onSelectStep={(name) => {
                           setSelectedSpecStepName(name);
