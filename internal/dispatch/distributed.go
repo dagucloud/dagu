@@ -319,6 +319,17 @@ func MeetsSandboxNeed(mode string, needsSandbox bool) bool {
 	}
 }
 
+// ReportedSandboxMode returns the sandbox mode a worker reported, user or
+// off, or empty for any other value.
+func ReportedSandboxMode(mode string) string {
+	switch config.SandboxMode(mode) {
+	case config.SandboxModeUser, config.SandboxModeOff:
+		return mode
+	default:
+		return ""
+	}
+}
+
 // WorkerHeartbeatStore persists shared worker presence across coordinators.
 type WorkerHeartbeatStore interface {
 	Upsert(ctx context.Context, record WorkerHeartbeatRecord) error

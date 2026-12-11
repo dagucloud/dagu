@@ -532,6 +532,38 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
 }
 
+// A retry admitted to a queue that overrides a queue field naming an
+// undeclared param is refused for want of a sandbox, as its first
+// admission is, not with an internal error.
+func TestDispatchRetryKeepsQueueForSandboxRefusal(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	task := cpuTask("run-retry")
+	task.WorkerSelector = map[string]string{"type": "gpu"}
+	task.AttemptId, task.QueueName = "attempt-1", "agents"
+	task.Definition = "params:\n  - name: other\n    default: x\nqueue: ${params.lane}\n" +
+		"steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
+	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+}
+
+// A worker that reports a mode other than user or off counts, and is
+// recorded, as one without a mode.
+func TestHeartbeatRecordsOnlyKnownSandboxModes(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	for mode, want := range map[string]string{"user": "user", "off": "off", "sandboxed-by-a-very-long-name": ""} {
+		_, err := f.h.Heartbeat(t.Context(), &coordinatorv1.HeartbeatRequest{WorkerId: "worker-" + want, SandboxMode: mode})
+		require.NoError(t, err)
+		record, err := f.heartbeats.Get(t.Context(), "worker-"+want)
+		require.NoError(t, err)
+		assert.Equal(t, want, record.SandboxMode, mode)
+	}
+}
+
 // A run bound to a worker node fails at once while its worker is offline,
 // even when dispatches are held for workers (RFC 013 §Matching).
 func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
@@ -808,6 +840,32 @@ func TestBoundDispatchFailsWhenWorkerLosesProjects(t *testing.T) {
 	runStatus := f.status(t, "run-bound")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Contains(t, runStatus.Error, "without projects")
+}
+
+// A bound run whose worker restarts without a sandbox mode fails, rather
+// than waiting for a claim the worker never makes.
+func TestBoundDispatchFailsWhenWorkerLosesSandbox(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), SandboxMode: "off",
+	}))
+	task := boundTask("run-bound")
+	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	now := time.Now().Add(2 * holdWait)
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: now.UnixMilli(),
+	}))
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+
+	runStatus := f.status(t, "run-bound")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, `worker node "tokyo-gw": no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container`, runStatus.Error)
 }
 
 // A run is not failed before its task has waited the grace, however long ago

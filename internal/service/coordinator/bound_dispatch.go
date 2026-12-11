@@ -55,6 +55,9 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 		if err == nil && !gone && task.Project != (dispatch.ProjectScope{}) {
 			reason, gone, err = h.boundWorkerWithoutProjects(ctx, task.BoundNode)
 		}
+		if err == nil && !gone && storedTaskNeedsSandbox(ctx, task) {
+			reason, gone, err = h.boundWorkerWithoutSandbox(ctx, task.BoundNode)
+		}
 		if err != nil {
 			logger.Warn(ctx, "Failed to tell whether a bound worker is gone",
 				tag.WorkerID(task.BoundNode), tag.RunID(task.DAGRunID), tag.Error(err))
@@ -119,31 +122,46 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, now time.Tim
 // heartbeat says it has no projects, so it takes no task of another
 // project, and the run error that says why.
 func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (string, bool, error) {
-	var projects bool
-	var version string
-	if h.workerHeartbeatStore == nil {
-		h.mu.Lock()
-		info, ok := h.heartbeats[node]
-		h.mu.Unlock()
-		if !ok {
-			return "", false, nil
-		}
-		projects, version = info.projects, info.version
-	} else {
-		record, err := h.workerHeartbeatStore.Get(ctx, node)
-		if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		projects, version = record.Projects, record.Version
-	}
-	if projects {
-		return "", false, nil
+	record, ok, err := h.boundWorkerHeartbeat(ctx, node)
+	if !ok || err != nil || record.Projects {
+		return "", false, err
 	}
 	return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
-		node, daguVersion(version), daguVersion(config.Version)), true, nil
+		node, daguVersion(record.Version), daguVersion(config.Version)), true, nil
+}
+
+// boundWorkerWithoutSandbox reports whether the worker node's last
+// heartbeat reports no sandbox mode, so it takes no task that needs one, and
+// the run error that says why.
+func (h *Handler) boundWorkerWithoutSandbox(ctx context.Context, node string) (string, bool, error) {
+	record, ok, err := h.boundWorkerHeartbeat(ctx, node)
+	if !ok || err != nil || dispatch.MeetsSandboxNeed(record.SandboxMode, true) {
+		return "", false, err
+	}
+	return fmt.Sprintf("worker node %q: %v", node, errNoSandboxWorkers), true, nil
+}
+
+// boundWorkerHeartbeat returns the last heartbeat of the worker node, as the
+// shared presence record or, without that store, this coordinator's copy
+// holds it; false when none is held.
+func (h *Handler) boundWorkerHeartbeat(ctx context.Context, node string) (dispatch.WorkerHeartbeatRecord, bool, error) {
+	if h.workerHeartbeatStore == nil {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		info, ok := h.heartbeats[node]
+		if !ok {
+			return dispatch.WorkerHeartbeatRecord{}, false, nil
+		}
+		return dispatch.WorkerHeartbeatRecord{Projects: info.projects, Version: info.version, SandboxMode: info.sandboxMode}, true, nil
+	}
+	record, err := h.workerHeartbeatStore.Get(ctx, node)
+	if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
+		return dispatch.WorkerHeartbeatRecord{}, false, nil
+	}
+	if err != nil {
+		return dispatch.WorkerHeartbeatRecord{}, false, err
+	}
+	return *record, true, nil
 }
 
 // workerLastSeen returns when the worker sent its last heartbeat, as the

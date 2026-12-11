@@ -630,7 +630,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
 			projects:            req.Projects && h.servesProjects(),
-			sandboxMode:         req.SandboxMode,
+			sandboxMode:         dispatch.ReportedSandboxMode(req.SandboxMode),
 		}
 		h.mu.Unlock()
 
@@ -689,7 +689,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 
 			ConnectionConsumers: consumers,
 			Projects:            req.Projects && h.servesProjects(),
-			SandboxMode:         req.SandboxMode,
+			SandboxMode:         dispatch.ReportedSandboxMode(req.SandboxMode),
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -1630,7 +1630,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval())...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval(), spec.WithQueue(task.QueueName))...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -2439,7 +2439,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connection:          connection,
 		environment:         req.Environment,
 		projects:            req.Projects,
-		sandboxMode:         req.SandboxMode,
+		sandboxMode:         dispatch.ReportedSandboxMode(req.SandboxMode),
 
 		host: req.Host,
 	}
@@ -2481,7 +2481,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Projects:            req.Projects,
-			SandboxMode:         req.SandboxMode,
+			SandboxMode:         info.sandboxMode,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
