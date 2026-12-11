@@ -270,9 +270,10 @@ message Task {
   // Skills that the steps of the definition list, as JSON: the snapshot the
   // run received when it was admitted. Empty when no step lists a skill.
   string skills_json = 53;
-  // Set by the coordinator when the definition or a local DAG has an
+  // Set by the coordinator: true when the definition or a local DAG has an
   // untrusted step, so only a worker with a sandbox mode claims the task.
-  bool needs_sandbox = 54;
+  // Unset when an older coordinator wrote the task.
+  optional bool needs_sandbox = 54;
 }
 
 // ProjectScope addresses the runs of one project: those of its own DAGs, or

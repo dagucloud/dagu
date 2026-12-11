@@ -511,18 +511,25 @@ func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
 	assert.Equal(t,
 		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
-		heldDispatchFailure(task, time.Minute))
+		heldDispatchFailure(task, time.Minute, nil))
 }
 
-// A held run whose wait passes says that a matching worker must have a
-// sandbox.
-func TestHeldDispatchFailureNamesSandbox(t *testing.T) {
+// A run held only for a sandbox mode fails, once its wait passes, with the
+// error of Spec 092.
+func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	t.Parallel()
 
-	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsSandbox: true}
-	assert.Equal(t,
-		"no worker matched the selector {type: gpu} within 1m0s; the DAG has an untrusted step, so the matching workers must have a sandbox: set sandbox.mode in the configuration of a worker that runs in a container",
-		heldDispatchFailure(task, time.Minute))
+	f := newHoldFixture(t, holdWait)
+	task := cpuTask("run-sandbox")
+	task.WorkerSelector = map[string]string{"type": "gpu"}
+	task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
+	runStatus := f.status(t, "run-sandbox")
+	assert.Equal(t, ir.Failed, runStatus.Status)
+	assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", runStatus.Error)
 }
 
 // A run bound to a worker node fails at once while its worker is offline,

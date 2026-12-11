@@ -104,10 +104,11 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
-	// NeedsSandbox is set when the run's DAG or a local DAG has an
+	// NeedsSandbox is true when the run's DAG or a local DAG has an
 	// untrusted step, so only a worker with a sandbox mode may claim the
-	// task.
-	NeedsSandbox bool `json:",omitempty"`
+	// task. Nil when an older coordinator wrote the task: its need is then
+	// read from Definition.
+	NeedsSandbox *bool `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool

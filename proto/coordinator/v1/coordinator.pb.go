@@ -1014,9 +1014,10 @@ type Task struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
-	// Set by the coordinator when the definition or a local DAG has an
+	// Set by the coordinator: true when the definition or a local DAG has an
 	// untrusted step, so only a worker with a sandbox mode claims the task.
-	NeedsSandbox  bool `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3" json:"needs_sandbox,omitempty"`
+	// Unset when an older coordinator wrote the task.
+	NeedsSandbox  *bool `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3,oneof" json:"needs_sandbox,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1411,8 +1412,8 @@ func (x *Task) GetSkillsJson() string {
 }
 
 func (x *Task) GetNeedsSandbox() bool {
-	if x != nil {
-		return x.NeedsSandbox
+	if x != nil && x.NeedsSandbox != nil {
+		return *x.NeedsSandbox
 	}
 	return false
 }
@@ -1626,7 +1627,7 @@ func (x *Task) SetSkillsJson(v string) {
 }
 
 func (x *Task) SetNeedsSandbox(v bool) {
-	x.NeedsSandbox = v
+	x.NeedsSandbox = &v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1650,6 +1651,13 @@ func (x *Task) HasProject() bool {
 	return x.Project != nil
 }
 
+func (x *Task) HasNeedsSandbox() bool {
+	if x == nil {
+		return false
+	}
+	return x.NeedsSandbox != nil
+}
+
 func (x *Task) ClearPreviousStatus() {
 	x.PreviousStatus = nil
 }
@@ -1660,6 +1668,10 @@ func (x *Task) ClearBaseConfigWorkspace() {
 
 func (x *Task) ClearProject() {
 	x.Project = nil
+}
+
+func (x *Task) ClearNeedsSandbox() {
+	x.NeedsSandbox = nil
 }
 
 type Task_builder struct {
@@ -1758,9 +1770,10 @@ type Task_builder struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
-	// Set by the coordinator when the definition or a local DAG has an
+	// Set by the coordinator: true when the definition or a local DAG has an
 	// untrusted step, so only a worker with a sandbox mode claims the task.
-	NeedsSandbox bool
+	// Unset when an older coordinator wrote the task.
+	NeedsSandbox *bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -12092,7 +12105,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xa1\x12\n" +
+	"\x10DispatchResponse\"\xb8\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12160,12 +12173,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
 	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
-	"skillsJson\x12#\n" +
-	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x1aA\n" +
+	"skillsJson\x12(\n" +
+	"\rneeds_sandbox\x186 \x01(\bH\x01R\fneedsSandbox\x88\x01\x01\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
-	"\x16_base_config_workspace\"G\n" +
+	"\x16_base_config_workspaceB\x10\n" +
+	"\x0e_needs_sandbox\"G\n" +
 	"\fProjectScope\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +

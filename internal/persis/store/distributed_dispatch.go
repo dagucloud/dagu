@@ -53,6 +53,15 @@ type DispatchTaskStoreOption func(*DispatchTaskStore)
 
 // WithDispatchTransitionLock serializes task transitions with external users
 // of the same shared lock.
+// WithTaskSandboxNeed sets how the store reads the sandbox need of a task
+// that an older coordinator wrote, which carries none. Without it, such a
+// task counts as needing a sandbox.
+func WithTaskSandboxNeed(needOf func(*dispatch.DispatchTask) bool) DispatchTaskStoreOption {
+	return func(store *DispatchTaskStore) {
+		store.sandboxNeedOf = needOf
+	}
+}
+
 func WithDispatchTransitionLock(
 	lock func(context.Context, func(context.Context) error) error,
 ) DispatchTaskStoreOption {
@@ -73,6 +82,7 @@ type DispatchTaskStore struct {
 	lastReservationCleanupAt time.Time
 	index                    *dispatchTaskIndex
 	transitionLock           func(context.Context, func(context.Context) error) error
+	sandboxNeedOf            func(*dispatch.DispatchTask) bool
 	// mu protects the in-memory index and serializes dispatch transitions;
 	// per-record CompareAndDelete provides cross-process safety.
 	mu sync.Mutex
@@ -84,6 +94,8 @@ type dispatchTaskIndex struct {
 	claims       map[string]dispatchTaskIndexEntry
 	noMatch      map[string]struct{}
 	reconciledAt time.Time
+	// sandboxNeedOf is the store's sandboxNeedOf.
+	sandboxNeedOf func(*dispatch.DispatchTask) bool
 }
 
 type dispatchTaskIndexEntry struct {
@@ -189,11 +201,30 @@ var legacyDispatchTaskJSONMarkers = func() [][]byte {
 	return markers
 }()
 
-func newDispatchTaskIndex() *dispatchTaskIndex {
+func newDispatchTaskIndex(sandboxNeedOf func(*dispatch.DispatchTask) bool) *dispatchTaskIndex {
 	return &dispatchTaskIndex{
-		pending: make(map[string]dispatchTaskIndexEntry),
-		claims:  make(map[string]dispatchTaskIndexEntry),
-		noMatch: make(map[string]struct{}),
+		pending:       make(map[string]dispatchTaskIndexEntry),
+		claims:        make(map[string]dispatchTaskIndexEntry),
+		noMatch:       make(map[string]struct{}),
+		sandboxNeedOf: sandboxNeedOf,
+	}
+}
+
+// sandboxNeed reports whether a claim of task needs a worker with a sandbox
+// mode. A task that an older coordinator wrote carries no need: it is read
+// from the task's definition, or counts as a need without a reader, so an
+// unknown need never reads as trusted. A task without a definition has no
+// step to need one.
+func (idx *dispatchTaskIndex) sandboxNeed(task *dispatch.DispatchTask) bool {
+	switch {
+	case task.NeedsSandbox != nil:
+		return *task.NeedsSandbox
+	case task.Definition == "":
+		return false
+	case idx.sandboxNeedOf != nil:
+		return idx.sandboxNeedOf(task)
+	default:
+		return true
 	}
 }
 
@@ -201,7 +232,7 @@ func (idx *dispatchTaskIndex) addPending(rec *persis.Record, payload dispatchTas
 	if idx == nil || rec == nil {
 		return
 	}
-	entry := dispatchTaskIndexEntryFromRecord(rec, payload)
+	entry := idx.entryFromRecord(rec, payload)
 	if _, ok := idx.pending[rec.ID]; !ok {
 		idx.insertPendingID(rec.ID)
 	}
@@ -225,7 +256,7 @@ func (idx *dispatchTaskIndex) addClaim(rec *persis.Record, payload dispatchTaskP
 	if idx == nil || rec == nil {
 		return
 	}
-	idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+	idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	idx.invalidateDerivedState()
 }
 
@@ -249,7 +280,7 @@ func (idx *dispatchTaskIndex) replacePendingWithClaim(pendingID string, claimRec
 		idx.removePendingID(pendingID)
 	}
 	if claimRec != nil {
-		idx.claims[claimRec.ID] = dispatchTaskIndexEntryFromRecord(claimRec, payload)
+		idx.claims[claimRec.ID] = idx.entryFromRecord(claimRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -263,7 +294,7 @@ func (idx *dispatchTaskIndex) replaceClaimWithPending(claimID string, pendingRec
 		if _, ok := idx.pending[pendingRec.ID]; !ok {
 			idx.insertPendingID(pendingRec.ID)
 		}
-		idx.pending[pendingRec.ID] = dispatchTaskIndexEntryFromRecord(pendingRec, payload)
+		idx.pending[pendingRec.ID] = idx.entryFromRecord(pendingRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -368,7 +399,7 @@ func (idx *dispatchTaskIndex) hasNoMatch(key string) bool {
 	return ok
 }
 
-func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
+func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
 	entry := dispatchTaskIndexEntry{
 		id:           rec.ID,
 		taskFileName: payload.TaskFileName,
@@ -388,7 +419,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		entry.connectionConsumers = payload.Task.ConnectionConsumers
-		entry.needsSandbox = payload.Task.NeedsSandbox
+		entry.needsSandbox = idx.sandboxNeed(payload.Task)
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
@@ -536,7 +567,7 @@ func (s *DispatchTaskStore) rebuildDispatchIndex(ctx context.Context) error {
 }
 
 func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTaskIndex, error) {
-	idx := newDispatchTaskIndex()
+	idx := newDispatchTaskIndex(s.sandboxNeedOf)
 	pendingRecs, err := s.listDispatchRecords(ctx, dispatchPendingPrefix)
 	if err != nil {
 		return nil, err
@@ -546,7 +577,7 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.pending[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.pending[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	idx.rebuildPendingIDs()
 
@@ -559,7 +590,7 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	return idx, nil
 }
@@ -651,7 +682,7 @@ func (s *DispatchTaskStore) Enqueue(ctx context.Context, task *dispatch.Dispatch
 			return err
 		}
 		if s.index == nil {
-			s.index = newDispatchTaskIndex()
+			s.index = newDispatchTaskIndex(s.sandboxNeedOf)
 		}
 		s.index.addPending(rec, payload)
 		return nil
@@ -763,7 +794,7 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
-		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, payload.Task.NeedsSandbox) {
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, s.index.sandboxNeed(payload.Task)) {
 			s.index.addPending(rec, payload)
 			continue
 		}

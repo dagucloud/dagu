@@ -8,35 +8,29 @@ import (
 
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// A definition needs a sandbox when a step, a handler, a foreach body step
-// or a step of a local DAG is untrusted (Spec 103): by untrusted: true, as
-// an agent.run step, or by the default in a DAG with an agent.run step.
+// The task carries the sandbox need of its definition. A definition that
+// does not load needs one. Spec tests cover each place of an untrusted step.
 func TestTaskNeedsSandbox(t *testing.T) {
 	t.Parallel()
 
-	const agentRun = "    action: agent.run\n    with: {prompt: hello, provider: claude}\n"
 	for name, tc := range map[string]struct {
 		definition string
 		want       bool
 	}{
 		"none":           {"steps:\n  - id: build\n    run: make\n", false},
 		"untrusted true": {"steps:\n  - id: verify\n    untrusted: true\n    run: make test\n", true},
-		"agent.run":      {"steps:\n  - id: code\n" + agentRun, true},
-		"default": {"steps:\n  - id: code\n" + agentRun +
-			"  - id: verify\n    depends: [code]\n    run: make test\n", true},
-		"handler": {"steps:\n  - id: build\n    run: make\nhandler_on:\n  exit:\n    untrusted: true\n    run: ./collect.sh\n", true},
-		// A foreach body cannot have agent.run or the key untrusted, so a
-		// body step is untrusted only by the default.
-		"foreach body": {"steps:\n  - id: code\n" + agentRun +
-			"  - id: each\n    depends: [code]\n    foreach:\n      items: [a, b]\n      steps:\n        - id: verify\n          run: make test\n", true},
-		"local DAG": {"steps:\n  - id: child\n    call: child\n---\nname: child\nsteps:\n  - id: verify\n    untrusted: true\n    run: make test\n", true},
+		"agent.run":      {"steps:\n  - id: code\n    action: agent.run\n    with: {prompt: hello, provider: claude}\n", true},
+		"unloadable":     {"steps: [", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition}
-			assert.Equal(t, tc.want, loadTaskNeeds(t.Context(), task).sandbox)
+			loadTaskNeeds(t.Context(), task).apply(task)
+			require.NotNil(t, task.NeedsSandbox, "the coordinator always states the need")
+			assert.Equal(t, tc.want, *task.NeedsSandbox)
 		})
 	}
 }

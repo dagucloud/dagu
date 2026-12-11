@@ -22,34 +22,50 @@ type taskNeeds struct {
 	sandbox bool
 }
 
-// loadTaskNeeds reads the needs of the definition of task. The load runs no
-// eval, so it has no side effect, and reads no skill. It takes the admitted
-// queue, as preparing the attempt does, so a definition loads here whenever
-// it loads there. A definition that fails to load needs nothing here;
-// preparing its attempt reports the failure.
+// loadTaskNeeds reads the needs of the definition of task, with a load that
+// does no I/O and has no side effect. A definition that fails to load needs a
+// sandbox here, so an unknown need never reads as trusted; preparing its
+// attempt reports the failure.
 func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead(), spec.WithQueue(task.QueueName)}
-	if task.BaseConfig != "" {
-		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	}
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := spec.LoadDispatchDefinition(ctx, taskDefinition(task))
 	if err != nil {
-		return taskNeeds{}
+		return taskNeeds{sandbox: true}
 	}
-	needs := taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: dag.NeedsSandbox()}
-	// A run of one command step with nodes runs that step alone.
-	if task.NodeStep != "" {
-		child, err := dag.NodeStepChild(task.NodeStep)
-		needs.sandbox = err == nil && child.NeedsSandbox()
+	return taskNeeds{connectionConsumers: spec.ConnectionConsumers(dag), sandbox: spec.RunNeedsSandbox(dag, task.NodeStep)}
+}
+
+// taskDefinition returns the definition that task carries.
+func taskDefinition(task *coordinatorv1.Task) spec.DispatchDefinition {
+	return spec.DispatchDefinition{
+		Name:       task.Target,
+		YAML:       []byte(task.Definition),
+		BaseConfig: []byte(task.BaseConfig),
+		Queue:      task.QueueName,
+		NodeStep:   task.NodeStep,
 	}
-	return needs
+}
+
+// storedTaskNeedsSandbox reports whether a stored task needs a worker with a
+// sandbox mode. A task that an older coordinator wrote carries no need, which
+// is then read from its definition.
+func storedTaskNeedsSandbox(ctx context.Context, task *dispatch.DispatchTask) bool {
+	if task.NeedsSandbox != nil {
+		return *task.NeedsSandbox
+	}
+	return spec.DispatchNeedsSandbox(ctx, spec.DispatchDefinition{
+		Name:       task.Target,
+		YAML:       []byte(task.Definition),
+		BaseConfig: []byte(task.BaseConfig),
+		Queue:      task.QueueName,
+		NodeStep:   task.NodeStep,
+	})
 }
 
 // apply records the needs on task, where a claim reads them.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = len(n.connectionConsumers) > 0
-	task.NeedsSandbox = n.sandbox
+	task.NeedsSandbox = new(n.sandbox)
 }
 
 // metBy reports whether a worker that runs consumers and has the sandbox

@@ -959,7 +959,7 @@ type Task struct {
 	xxx_hidden_ConnectionConsumers        []string               `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	xxx_hidden_Project                    *ProjectScope          `protobuf:"bytes,52,opt,name=project,proto3"`
 	xxx_hidden_SkillsJson                 string                 `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3"`
-	xxx_hidden_NeedsSandbox               bool                   `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3"`
+	xxx_hidden_NeedsSandbox               bool                   `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3,oneof"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1576,6 +1576,7 @@ func (x *Task) SetSkillsJson(v string) {
 
 func (x *Task) SetNeedsSandbox(v bool) {
 	x.xxx_hidden_NeedsSandbox = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 52, 53)
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1599,6 +1600,13 @@ func (x *Task) HasProject() bool {
 	return x.xxx_hidden_Project != nil
 }
 
+func (x *Task) HasNeedsSandbox() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[1]), 52)
+}
+
 func (x *Task) ClearPreviousStatus() {
 	x.xxx_hidden_PreviousStatus = nil
 }
@@ -1610,6 +1618,11 @@ func (x *Task) ClearBaseConfigWorkspace() {
 
 func (x *Task) ClearProject() {
 	x.xxx_hidden_Project = nil
+}
+
+func (x *Task) ClearNeedsSandbox() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[1]), 52)
+	x.xxx_hidden_NeedsSandbox = false
 }
 
 type Task_builder struct {
@@ -1708,9 +1721,10 @@ type Task_builder struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
-	// Set by the coordinator when the definition or a local DAG has an
+	// Set by the coordinator: true when the definition or a local DAG has an
 	// untrusted step, so only a worker with a sandbox mode claims the task.
-	NeedsSandbox bool
+	// Unset when an older coordinator wrote the task.
+	NeedsSandbox *bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1772,7 +1786,10 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	x.xxx_hidden_Project = b.Project
 	x.xxx_hidden_SkillsJson = b.SkillsJson
-	x.xxx_hidden_NeedsSandbox = b.NeedsSandbox
+	if b.NeedsSandbox != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 52, 53)
+		x.xxx_hidden_NeedsSandbox = *b.NeedsSandbox
+	}
 	return m0
 }
 
@@ -12011,7 +12028,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xa1\x12\n" +
+	"\x10DispatchResponse\"\xb8\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12079,12 +12096,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
 	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
-	"skillsJson\x12#\n" +
-	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x1aA\n" +
+	"skillsJson\x12(\n" +
+	"\rneeds_sandbox\x186 \x01(\bH\x01R\fneedsSandbox\x88\x01\x01\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
-	"\x16_base_config_workspace\"G\n" +
+	"\x16_base_config_workspaceB\x10\n" +
+	"\x0e_needs_sandbox\"G\n" +
 	"\fProjectScope\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x18\n" +

@@ -14,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1868,7 +1869,7 @@ func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[str
 func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinatorv1.Task) error {
 	h.mu.Lock()
 
-	needs := taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+	needs := taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox == nil || *task.NeedsSandbox}
 	matched := false
 	for pollerID, worker := range h.waitingPollers {
 		if task.TargetWorkerId != "" && worker.workerID != task.TargetWorkerId {
@@ -2127,7 +2128,7 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		failed := *runStatus
 		failed.Status = ir.Failed
 		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = cmp.Or(task.ExpiredReason, heldDispatchFailure(task, h.workerWaitTimeout))
+		failed.Error = cmp.Or(task.ExpiredReason, heldDispatchFailure(task, h.workerWaitTimeout, runStatus.Conditions))
 		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
 			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
@@ -2243,8 +2244,15 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 	return attempt.Write(ctx, runStatus)
 }
 
-// heldDispatchFailure is the run error for a held dispatch no worker took.
-func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string {
+// heldDispatchFailure is the run error for a held dispatch no worker took. A
+// run that waited only for a sandbox mode, as its conditions show, gets the
+// error of Spec 092.
+func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration, conditions []ir.DAGRunCondition) string {
+	if slices.ContainsFunc(conditions, func(c ir.DAGRunCondition) bool {
+		return c.Type == ir.DAGRunConditionWorkerReady && c.Message == ir.NoSandboxWorkerReadyMessage
+	}) {
+		return errNoSandboxWorkers.Error()
+	}
 	var reason string
 	switch {
 	case len(task.WorkerSelector) > 0:
@@ -2256,9 +2264,6 @@ func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string
 	}
 	if task.NeedsConnectionTokens {
 		reason += "; the DAG declares connections, so the matching workers must support them: upgrade older ones"
-	}
-	if task.NeedsSandbox {
-		reason += "; the DAG has an untrusted step, so the matching workers must have a sandbox: set sandbox.mode in the configuration of a worker that runs in a container"
 	}
 	return reason
 }
