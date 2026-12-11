@@ -940,6 +940,7 @@ export const baseEnglish = {
   'items? This cannot be undone.': 'items? This cannot be undone.',
   Iteration: 'Iteration',
   'Jump to line:': 'Jump to line:',
+  'DAG list': 'DAG list',
   'Keep Token and Add HMAC': 'Keep Token and Add HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Keep your changes (you may overwrite external changes when saving)',

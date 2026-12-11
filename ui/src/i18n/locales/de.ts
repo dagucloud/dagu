@@ -963,6 +963,7 @@ export const baseGerman = {
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
   'Jump to line:': 'Zu Zeile springen:',
+  'DAG list': 'DAG-Liste',
   'Keep Token and Add HMAC': 'Token behalten und HMAC hinzufügen',
   'Keep your changes (you may overwrite external changes when saving)':
     'Deine Änderungen behalten (beim Speichern werden externe Änderungen evtl. überschrieben)',

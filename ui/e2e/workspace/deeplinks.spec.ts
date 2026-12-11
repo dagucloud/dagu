@@ -281,6 +281,58 @@ test.describe('workspace deep links', () => {
     }
   });
 
+  test('jumps to a child workflow beyond the visible tabs', async ({
+    page,
+    inlineDAG,
+    gotoWorkspace,
+  }) => {
+    const children = [
+      'extract-orders-from-source-system',
+      'normalize-customer-records-from-import',
+      'publish-daily-report-to-operations',
+      'reconcile-orders-with-warehouse',
+    ];
+    const spec = children.reduce(
+      (text, name) =>
+        `${text}---\nname: ${name}\nsteps:\n  - name: child-step\n    run: echo child\n`,
+      labelledSpec('parent')
+    );
+    const dag = await inlineDAG(spec, 'e2e-ws-document-jump');
+    await gotoWorkspace(
+      page,
+      withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
+    );
+
+    const strip = page.getByRole('tablist', { name: 'Document' });
+    const lastName = children.at(-1)!;
+    const lastTab = strip.getByRole('tab', { name: lastName, exact: true });
+    const visible = () =>
+      lastTab.evaluate((tab) => {
+        const strip = tab.closest('[role="tablist"]')!;
+        const bounds = strip.getBoundingClientRect();
+        const rect = tab.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+      });
+    await expect.poll(visible).toBe(false);
+
+    const jump = page.getByRole('button', { name: 'DAG list' });
+    await jump.click();
+    await page.getByRole('menuitemradio', { name: lastName }).click();
+    await expect(lastTab).toHaveAttribute('aria-selected', 'true');
+    await expect.poll(visible).toBe(true);
+    await expect(page.getByRole('menu')).toBeHidden();
+
+    await jump.click();
+    await expect(
+      page.getByRole('menuitemradio', { name: lastName })
+    ).toHaveAttribute('aria-checked', 'true');
+    await page.getByRole('menuitemradio', { name: /\(Parent\)/ }).click();
+    await expect(strip.getByRole('tab', { name: dag.dagName })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+  });
+
   // R4. parity:run-page-subrun-deeplink parity:shell-subdag-run-load
   test('opens /spec of a sub-run on the root run of that sub-run', async ({
     page,

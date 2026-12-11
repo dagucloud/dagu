@@ -972,6 +972,7 @@ export const baseFrench = {
     'éléments\u00a0? Cette action est irréversible.',
   Iteration: 'Itération',
   'Jump to line:': 'Aller à la ligne\u00a0:',
+  'DAG list': 'Liste des DAG',
   'Keep Token and Add HMAC': 'Conserver le jeton et ajouter HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Conserver vos modifications (l’enregistrement risque d’écraser les modifications externes)',

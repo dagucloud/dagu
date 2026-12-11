@@ -951,6 +951,7 @@ export const baseJapanese = {
   'items? This cannot be undone.': '項目？これは元に戻せません。',
   Iteration: 'イテレーション',
   'Jump to line:': '行へジャンプ:',
+  'DAG list': 'DAG 一覧',
   'Keep Token and Add HMAC': 'トークンを保持し HMAC を追加',
   'Keep your changes (you may overwrite external changes when saving)':
     '変更を保持する（保存時に外部の変更を上書きする可能性があります）',

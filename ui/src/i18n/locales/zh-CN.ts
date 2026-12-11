@@ -921,6 +921,7 @@ export const baseChinese = {
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',

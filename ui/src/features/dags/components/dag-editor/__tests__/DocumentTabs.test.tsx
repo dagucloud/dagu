@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import { describe, expect, it, vi } from 'vitest';
 import { DocumentTabs } from '../DocumentTabs';
 
@@ -46,5 +47,23 @@ describe('DocumentTabs', () => {
     fireEvent.keyDown(tablist, { key: 'ArrowRight' });
 
     expect(onChange.mock.calls).toEqual([['other'], ['child']]);
+  });
+
+  it('lists all documents in tab order and jumps by keyboard', async () => {
+    const onChange = renderTabs('child');
+    const user = userEvent.setup();
+    screen.getByRole('button', { name: 'DAG list' }).focus();
+    await user.keyboard('{Enter}');
+    const items = screen.getAllByRole('menuitemradio');
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining('main'),
+      expect.stringContaining('child'),
+      expect.stringContaining('other'),
+    ]);
+    expect(items[1]).toHaveAttribute('aria-checked', 'true');
+    await user.keyboard('o');
+    await waitFor(() => expect(items[2]).toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('other');
   });
 });
