@@ -5,6 +5,8 @@ package store_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 )
@@ -119,18 +123,25 @@ func TestServiceAccountCreateNameTaken(t *testing.T) {
 	assert.ErrorIs(t, stores[1].Create(ctx, dupe), auth.ErrServiceAccountNameTaken)
 }
 
-// An account whose name cannot be read may hold the name, so a create is
-// refused rather than risk a duplicate.
+// An account whose record file cannot be read may hold the name, so a create
+// is refused rather than risk a duplicate. The file backend's listing skips
+// such a file, which a check over that listing would miss.
 func TestServiceAccountCreateUnreadableAccount(t *testing.T) {
 	ctx := context.Background()
-	backend := testutil.NewMemoryBackend()
-	col := backend.Collection(persis.CollectionServiceAccounts)
-	require.NoError(t, col.Put(ctx, &persis.Record{ID: "corrupt", Data: []byte("{")}))
-	s := store.NewServiceAccountStore(col, backend.Lock(persis.CollectionServiceAccounts))
+	dataDir := t.TempDir()
+	backend := file.NewBackend(config.PathsConfig{DataDir: dataDir})
+	s := store.NewServiceAccountStore(
+		backend.Collection(persis.CollectionServiceAccounts),
+		backend.Lock(persis.CollectionServiceAccounts),
+	)
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	corruptPath := filepath.Join(dataDir, "service-accounts", "id-ci.json")
+	require.NoError(t, os.WriteFile(corruptPath, []byte("{"), 0o600))
 
-	err := s.Create(ctx, newServiceAccount("ci"))
-	require.Error(t, err)
-	_, err = s.GetByID(ctx, "id-ci")
+	dupe := newServiceAccount("ci")
+	dupe.ID = "id-dupe"
+	require.ErrorIs(t, s.Create(ctx, dupe), persis.ErrCorrupt)
+	_, err := s.GetByID(ctx, dupe.ID)
 	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
 
