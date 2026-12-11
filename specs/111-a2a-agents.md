@@ -113,7 +113,7 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 ### Audit
 
-`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
+`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries name the key's ID and name as the credential, and hold no key secret and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
 
 A request refused with HTTP 401 records the entry REST records for its own refusals: `api_key_request_denied` (category `api_key`) when it presented an API key, else `auth_request_denied` (category `system`), with source `a2a`, resource type `a2a_request`, the request path, and the denial reason. A key that validated is named in the entry.
 
