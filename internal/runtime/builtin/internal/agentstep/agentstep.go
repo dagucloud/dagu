@@ -106,6 +106,13 @@ func ToolParameters(schema map[string]any) map[string]any {
 	return parameters
 }
 
+// thinkClose is the end of a reasoning block some models leave in the text
+// before the JSON answer. A local template can emit only this tag.
+const thinkClose = "</think>"
+
+// thinkBlock matches one reasoning block, including a block that spans lines.
+var thinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
+
 // StructuredAnswer returns the JSON the model produced, preferring the
 // respond tool call and falling back to JSON in the text content.
 func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
@@ -114,15 +121,43 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 			return json.RawMessage(call.Function.Arguments), nil
 		}
 	}
-	text := strings.TrimSpace(resp.Content)
+	if answer, ok := jsonAnswer(resp.Content); ok {
+		return answer, nil
+	}
+	if answer, ok := jsonAnswer(withoutThink(resp.Content)); ok {
+		return answer, nil
+	}
+	return nil, errors.New("model did not return structured output")
+}
+
+// jsonAnswer returns text when it is JSON, after one markdown fence is removed.
+func jsonAnswer(content string) (json.RawMessage, bool) {
+	text := strings.TrimSpace(content)
 	text = strings.TrimPrefix(text, "```json")
 	text = strings.TrimPrefix(text, "```")
 	text = strings.TrimSuffix(text, "```")
 	text = strings.TrimSpace(text)
 	if text != "" && json.Valid([]byte(text)) {
-		return json.RawMessage(text), nil
+		return json.RawMessage(text), true
 	}
-	return nil, errors.New("model did not return structured output")
+	return nil, false
+}
+
+// withoutThink drops reasoning that precedes a JSON answer. A closed think
+// block is removed. Text after a lone closing tag is kept, and cutting stops
+// once that text is JSON, so a quoted tag inside the answer stays.
+func withoutThink(content string) string {
+	text := thinkBlock.ReplaceAllString(content, "")
+	for {
+		if _, ok := jsonAnswer(text); ok {
+			return text
+		}
+		end := strings.Index(strings.ToLower(text), thinkClose)
+		if end < 0 {
+			return text
+		}
+		text = text[end+len(thinkClose):]
+	}
 }
 
 const (
