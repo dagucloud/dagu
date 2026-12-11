@@ -211,7 +211,7 @@ adds no controller.
 | --- | --- |
 | Stages and order | `depends` |
 | A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
-| Parallel judges | `parallel` with an `agent.run` child. A process runs one untrusted step at a time, so the judges run at once only on separate workers ([Spec 103](103-untrusted-steps.md#isolation)). |
+| Parallel judges | `parallel` with an `agent.run` child. Untrusted steps that share a restricted user run one at a time, so judges that run in the process of their parent take turns ([Spec 103](103-untrusted-steps.md#isolation)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
 | A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
@@ -368,9 +368,11 @@ that is open at that time gets the status 401, unless its response has already s
 response ends with its connection.
 
 A step with no entry of `dags` starts no bridge. The bridge runs in the process that
-executes the step. A tool call starts a child run in the normal way. The child run is trusted: it
-does not run as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). A stop request
-of the step also stops the child runs.
+executes the step. A tool call starts a child run in the normal way. Its trusted steps run as the
+worker user, not as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). With
+`sandbox.mode: user`, an untrusted step of the child run fails before it waits for the restricted
+user (Spec 103, rule 1); with `sandbox.mode: off`, it runs without isolation. A stop request of the
+step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
