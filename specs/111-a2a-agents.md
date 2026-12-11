@@ -66,7 +66,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
 - It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once per change of the file.
 - An unreadable publishing directory answers HTTP 500.
-- A request that ends before the document is built, as on server shutdown, answers HTTP 503 and logs no invalid file.
+- A request that ends while the publishing files and their DAGs are read, as on server shutdown, answers HTTP 503 and logs no invalid file.
 
 ### SendMessage
 
