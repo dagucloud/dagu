@@ -121,7 +121,8 @@ func (e *Engine) UpdateStatic(ctx context.Context, conn *connection.Connection, 
 
 // writeStatic writes the credential that u makes of conn's stored one and
 // the record that follows it, under the connection's lock. The credential
-// is not written when u leaves it as stored.
+// is not written when u leaves it as stored. A write that moves the status
+// to pending is recorded once the record follows, still under the lock.
 func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u StaticUpdate) (staticWrite, error) {
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
@@ -174,7 +175,53 @@ func (e *Engine) writeStatic(ctx context.Context, conn *connection.Connection, u
 		}
 		return staticWrite{}, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
+	if write.written && replaced.Status != connection.TokenStatusPending {
+		e.recordStatus(ctx, broker.StatusChange{
+			Connection: conn.Key(), ConnectionID: conn.ID,
+			ConnectionFrom: replaced.Status, ConnectionTo: connection.TokenStatusPending, Reason: staticUncheckedReason,
+		})
+	}
 	return write, nil
+}
+
+// recordStatus passes change to the status recorder, if any. Callers hold
+// the connection's lock, so changes are recorded in the order written.
+func (e *Engine) recordStatus(ctx context.Context, change broker.StatusChange) {
+	if e.onStatusChange != nil {
+		e.onStatusChange(context.WithoutCancel(ctx), change)
+	}
+}
+
+// RemoveIncompleteStatic deletes conn, a static mcp connection whose
+// create failed before its credential was stored, under the lock that
+// Remove takes, and only while it still holds no credential, so a
+// concurrent change that stored one keeps it. It reports whether it
+// deleted.
+func (e *Engine) RemoveIncompleteStatic(ctx context.Context, conn *connection.Connection) (bool, error) {
+	lock, err := e.lock(ctx, conn.Key())
+	if err != nil {
+		return false, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	defer lock.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	st, err := e.store.TokenState(ctx, conn)
+	if err != nil {
+		return false, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	current, err := e.store.Get(ctx, conn.Key())
+	if errors.Is(err, connection.ErrNotFound) || (err == nil && current.ID != conn.ID) || st.StaticCredential != nil {
+		return false, nil
+	}
+	if err == nil {
+		err = lock.Held()
+	}
+	if err == nil {
+		err = e.store.Delete(ctx, conn.Key())
+	}
+	if err != nil {
+		return false, fmt.Errorf("connection %q: %w", conn.Name, err)
+	}
+	return true, nil
 }
 
 // testStatic probes the server of conn, a static mcp connection, with
@@ -241,9 +288,9 @@ func (e *Engine) probeStatic(ctx context.Context, conn *connection.Connection, c
 // writeStaticStatus sets the status that result gives conn while
 // generation is stored, and records the change. It holds the
 // connection's lock from the write to the record, so changes are recorded
-// in the order they were written. A connect that follows a rejection is
-// recorded as one from needs_reconnect, which reports the connection
-// connected again; a first connect is audited only.
+// in the order they were written. A connect of a credential that follows
+// a rejection is marked Restored, which reports the connection connected
+// again; a first connect is audited only.
 func (e *Engine) writeStaticStatus(ctx context.Context, conn *connection.Connection, generation int64, result mcpprobe.Result) error {
 	lock, err := e.lock(ctx, conn.Key())
 	if err != nil {
@@ -272,7 +319,7 @@ func (e *Engine) writeStaticStatus(ctx context.Context, conn *connection.Connect
 				CredentialRejected: status == connection.TokenStatusNeedsReconnect,
 			}
 			if cred := st.StaticCredential; status == connection.TokenStatusConnected && cred != nil && cred.ReplacesRejected {
-				change.ConnectionFrom = connection.TokenStatusNeedsReconnect
+				change.Restored = true
 				connected := *cred
 				connected.ReplacesRejected = false
 				st.StaticCredential = &connected
@@ -289,8 +336,8 @@ func (e *Engine) writeStaticStatus(ctx context.Context, conn *connection.Connect
 	case err != nil:
 		return fmt.Errorf("write the status: %w", err)
 	}
-	if change != nil && e.onStatusChange != nil {
-		e.onStatusChange(ctx, *change)
+	if change != nil {
+		e.recordStatus(ctx, *change)
 	}
 	return nil
 }

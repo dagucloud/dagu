@@ -82,7 +82,7 @@ func (a *API) createStaticConnection(ctx context.Context, ws string, body *api.C
 		return updated, connectionWriteError("check the connection's server", err)
 	}
 	if err != nil {
-		if removeErr := a.connectEngine.Remove(context.WithoutCancel(ctx), created); removeErr != nil {
+		if _, removeErr := a.connectEngine.RemoveIncompleteStatic(context.WithoutCancel(ctx), created); removeErr != nil {
 			logger.Warn(ctx, "Failed to remove a static mcp connection whose credential was not saved", tag.Name(created.Name), tag.Error(removeErr))
 		}
 		return nil, connectionWriteError("save the connection's credential", err)

@@ -200,9 +200,8 @@ fixed headers.
   the stored ones. A probe that overlaps a rotation may still send the
   replaced values, but only to the `resource` stored with them.
 - A connect that follows `needs_reconnect`, through the `pending` of a
-  rotation, is recorded as the change from `needs_reconnect` to
-  `connected`. Every change of the status is audited, in the order it was
-  written.
+  rotation, records the event `connection.restored` of Spec 107, once.
+  Every change of the status is audited, in the order it was written.
 - A 401 causes no refresh and no retry. It changes the status only when
   the rejected values, with their `resource`, are still the stored ones.
 - The change to `needs_reconnect` records the event

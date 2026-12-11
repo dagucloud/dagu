@@ -374,8 +374,9 @@ func TestProbeEventsLineEnds(t *testing.T) {
 	assert.Less(t, time.Since(start), requestTimeout/2)
 }
 
-// An answer that ends at the body cap counts when the byte past the cap
-// comes in the same read, and the read after it fails.
+// A read that crosses the body cap returns the bytes within it and fails
+// the next read, and an answer found in that read does not count. A
+// framing error that comes with the overrun is kept.
 func TestCapReaderAtCap(t *testing.T) {
 	t.Parallel()
 	answer := "data: " + `{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}` + "\n\n"
@@ -388,9 +389,15 @@ func TestCapReaderAtCap(t *testing.T) {
 	require.ErrorIs(t, err, errTooLarge)
 
 	capped = &capReader{r: strings.NewReader(answer + "beyond"), left: int64(len(answer))}
-	result, r := readEvents(capped, "2")
-	assert.Equal(t, Result{}, r)
-	assert.JSONEq(t, `{"tools":[]}`, string(result))
+	_, r := readEvents(capped, "2")
+	assert.Equal(t, Result{Outcome: Unreachable}, r)
+	require.ErrorIs(t, capped.err, errTooLarge)
+
+	framing := errors.New("malformed chunked encoding")
+	capped = &capReader{r: &errReader{data: answer + "beyond", err: framing}, left: int64(len(answer))}
+	_, r = readEvents(capped, "2")
+	assert.Equal(t, Result{Outcome: Unreachable}, r)
+	require.ErrorIs(t, capped.err, framing)
 }
 
 // errReader returns its data and its error in one read, as a chunked
@@ -522,19 +529,64 @@ func (c *fakeConn) Close() error                { return nil }
 func TestGatedConn(t *testing.T) {
 	t.Parallel()
 	closed := &fakeConn{}
-	gate := newGatedConn(closed)
+	gate := newGatedConn(closed, closed)
 	require.NoError(t, gate.Close())
 	_, err := gate.Read(make([]byte, 1))
 	require.ErrorIs(t, err, net.ErrClosed)
 	assert.Zero(t, closed.reads.Load())
 
 	written := &fakeConn{}
-	gate = newGatedConn(written)
+	gate = newGatedConn(written, written)
 	_, err = gate.Write([]byte("POST"))
 	require.NoError(t, err)
 	_, err = gate.Read(make([]byte, 1))
 	require.ErrorIs(t, err, io.EOF)
 	assert.Equal(t, int64(1), written.reads.Load())
+}
+
+// rawConn records the writes on a dialed socket and whether it was closed.
+type rawConn struct {
+	net.Conn
+	writes atomic.Int64
+	closed atomic.Bool
+}
+
+func (c *rawConn) Write(p []byte) (int, error) { c.writes.Add(1); return c.Conn.Write(p) }
+func (c *rawConn) Close() error                { c.closed.Store(true); return c.Conn.Close() }
+
+// Closing a probe's connection closes its socket without a write, so a
+// server that stops reading after the handshake cannot hold it.
+func TestGatedConnClosesSocket(t *testing.T) {
+	t.Parallel()
+	certs := httptest.NewTLSServer(http.NotFoundHandler())
+	cfg := certs.TLS.Clone()
+	roots := x509.NewCertPool()
+	roots.AddCert(certs.Certificate())
+	certs.Close()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_ = conn.(*tls.Conn).Handshake()
+		<-stop // reads nothing more
+	}()
+	dialed, err := net.Dial("tcp", ln.Addr().String())
+	require.NoError(t, err)
+	raw := &rawConn{Conn: dialed}
+	conn := tls.Client(raw, &tls.Config{ServerName: "127.0.0.1", RootCAs: roots, MinVersion: tls.VersionTLS12})
+	require.NoError(t, conn.Handshake())
+	handshake := raw.writes.Load()
+
+	require.NoError(t, newGatedConn(conn, raw).Close())
+	assert.True(t, raw.closed.Load())
+	assert.Equal(t, handshake, raw.writes.Load(), "no close_notify is written")
 }
 
 // Once a probe returns, its connections close and the transport's

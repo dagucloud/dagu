@@ -113,6 +113,7 @@ func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 		change.AppTo == connection.AppStatusInvalid:
 		return eventstore.TypeConnectionNeedsAttention, true
 	case change.ConnectionFrom == connection.TokenStatusNeedsReconnect && change.ConnectionTo == connection.TokenStatusConnected,
+		change.Restored && change.ConnectionTo == connection.TokenStatusConnected,
 		change.AppFrom == connection.AppStatusInvalid && change.AppTo == connection.AppStatusOK:
 		return eventstore.TypeConnectionRestored, true
 	default:

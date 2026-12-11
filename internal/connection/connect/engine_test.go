@@ -1211,7 +1211,7 @@ func (s *failingStore) Update(ctx context.Context, key connection.Key, fn func(*
 	return s.Store.Update(ctx, key, fn)
 }
 
-// failReads makes each TokenState fail with err.
+// failReads makes the next TokenState fail with err.
 func (s *failingStore) failReads(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1221,6 +1221,7 @@ func (s *failingStore) failReads(err error) {
 func (s *failingStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
 	s.mu.Lock()
 	err := s.readErr
+	s.readErr = nil
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err

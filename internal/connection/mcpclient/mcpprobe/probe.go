@@ -238,7 +238,7 @@ func (c *Client) dialTLS(ctx context.Context, network, addr string) (net.Conn, e
 		}
 		return nil, errTLS
 	}
-	return newGatedConn(conn), nil
+	return newGatedConn(conn, raw), nil
 }
 
 // credentialHeader returns the headers that carry cred's values.
@@ -391,8 +391,9 @@ func readJSON(body *capReader, id string) (json.RawMessage, Result) {
 
 // readEvents reads server-sent events until one carries the answer to id,
 // then stops. Every other event, a server request included, is ignored.
-// An answer counts only while the body has read without an error but the
-// end of the body or of the cap.
+// An answer counts only while the body has read without an error other
+// than its end: an error that came in the same read wins, an overrun of
+// the cap included.
 func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 4<<10), maxBodyBytes+1)
@@ -419,8 +420,8 @@ func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 		// A blank line dispatches the event.
 		var msg message
 		if (event == "" || event == "message") && json.Unmarshal(data.Bytes(), &msg) == nil && msg.answers(id) {
-			// A framing or read error that came with the event voids it.
-			if err := body.err; err != nil && err != io.EOF && err != errTooLarge {
+			// The caller maps the reader's error to the outcome.
+			if err := body.err; err != nil && err != io.EOF {
 				return nil, Result{Outcome: Unreachable}
 			}
 			return msg.result()
@@ -521,14 +522,20 @@ func visibleASCII(s string) bool {
 // once the request is being written, after which the transport expects a
 // response, so bytes that a server sends early are read as a malformed
 // response, which is never logged.
+//
+// Close closes the dialed socket under the TLS layer, sending no
+// close_notify: closing the TLS layer can wait on a peer that does not
+// read, and net/http closes the connection to end a request at its
+// deadline or cancellation.
 type gatedConn struct {
 	net.Conn
+	raw                  net.Conn
 	written, closed      chan struct{}
 	writeOnce, closeOnce sync.Once
 }
 
-func newGatedConn(conn net.Conn) *gatedConn {
-	return &gatedConn{Conn: conn, written: make(chan struct{}), closed: make(chan struct{})}
+func newGatedConn(conn, raw net.Conn) *gatedConn {
+	return &gatedConn{Conn: conn, raw: raw, written: make(chan struct{}), closed: make(chan struct{})}
 }
 
 func (c *gatedConn) Read(p []byte) (int, error) {
@@ -547,7 +554,7 @@ func (c *gatedConn) Write(p []byte) (int, error) {
 
 func (c *gatedConn) Close() error {
 	c.closeOnce.Do(func() { close(c.closed) })
-	return c.Conn.Close()
+	return c.raw.Close()
 }
 
 // capReader fails a read past its budget of body bytes, and keeps the
@@ -568,9 +575,12 @@ func (c *capReader) Read(p []byte) (int, error) {
 	}
 	n, err := c.r.Read(p)
 	if int64(n) > c.left {
-		// The bytes within the budget are still read, so an answer that
-		// ends at the cap counts; the next read fails.
+		// A read error that came with the overrun, such as a framing
+		// error, is kept over errTooLarge.
 		n, c.left, c.err = int(c.left), 0, errTooLarge
+		if err != nil && err != io.EOF {
+			c.err = err
+		}
 		if n == 0 {
 			return 0, c.err
 		}

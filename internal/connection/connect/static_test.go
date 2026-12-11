@@ -183,6 +183,13 @@ func change(conn *connection.Connection, from, to connection.TokenStatus, reason
 	}
 }
 
+// restored is the change of conn's connect that ends a rejection.
+func restored(conn *connection.Connection) broker.StatusChange {
+	c := change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, "")
+	c.Restored = true
+	return c
+}
+
 func listed(key string) []string {
 	return []string{key + " initialize", key + " notifications/initialized", key + " tools/list"}
 }
@@ -284,7 +291,10 @@ func TestUpdateStaticRotation(t *testing.T) {
 	assert.Equal(t, srv.resource(), st.StaticCredential.Resource)
 	assert.Equal(t, listed("tok-2"), srv.requests()[3:])
 	assert.False(t, st.StaticCredential.ReplacesRejected)
-	assert.Equal(t, change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""), f.changes.list()[1])
+	assert.Equal(t, []broker.StatusChange{
+		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusPending, uncheckedReason),
+		restored(conn),
+	}, f.changes.list()[1:])
 }
 
 // The record takes the origin of the credential that a change leaves
@@ -488,10 +498,12 @@ func TestUpdateStaticRestoredByTest(t *testing.T) {
 	h.release()
 	require.NoError(t, <-done)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
-	// The create's connect, then one restore, from the Test that won.
+	// The create's connect, the rotation's pending, then one restore, from
+	// the Test that won.
 	assert.Equal(t, []broker.StatusChange{
 		change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, ""),
-		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""),
+		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusPending, uncheckedReason),
+		restored(conn),
 	}, f.changes.list())
 }
 
@@ -521,12 +533,52 @@ func TestUpdateStaticRestoredAfterRejection(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []broker.StatusChange{
 		change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, ""),
-		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusConnected, ""),
+		change(conn, connection.TokenStatusNeedsReconnect, connection.TokenStatusPending, uncheckedReason),
+		restored(conn),
 	}, f.changes.list())
 }
 
+// A rotation of a connected connection whose listing fails records the
+// change to pending, and leaves the failure as the reason.
+func TestUpdateStaticRotationFails(t *testing.T) {
+	t.Parallel()
+	f, srv := newStaticFixture(t)
+	conn := f.createStatic(t, srv, "key-1")
+	srv.setAnswer(failList(http.StatusServiceUnavailable))
+	_, _, err := f.engine.UpdateStatic(context.Background(), conn, connect.StaticUpdate{Values: keyValues("key-2")})
+	require.NoError(t, err)
+	st := f.stateOf(t, conn)
+	assert.Equal(t, connection.TokenStatusPending, st.Status)
+	assert.Equal(t, "the server answered HTTP 503", st.StatusReason)
+	assert.Equal(t, []broker.StatusChange{
+		change(conn, connection.TokenStatusPending, connection.TokenStatusConnected, ""),
+		change(conn, connection.TokenStatusConnected, connection.TokenStatusPending, uncheckedReason),
+	}, f.changes.list())
+}
+
+// The cleanup of a failed create removes a connection only while it holds
+// no credential, so one that a concurrent change gave values stays.
+func TestRemoveIncompleteStatic(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f, srv := newStaticFixture(t)
+	incomplete := f.staticConnection(t, srv)
+	removed, err := f.engine.RemoveIncompleteStatic(ctx, incomplete)
+	require.NoError(t, err)
+	assert.True(t, removed)
+	_, err = f.store.Get(ctx, incomplete.Key())
+	require.ErrorIs(t, err, connection.ErrNotFound)
+
+	rotated := f.createStatic(t, srv, "key-1")
+	removed, err = f.engine.RemoveIncompleteStatic(ctx, rotated)
+	require.NoError(t, err)
+	assert.False(t, removed)
+	assert.NotNil(t, f.stateOf(t, rotated).StaticCredential)
+}
+
 // A failed read of the stored credential during a Test is returned as
-// such, not as a change of the credential, and sends nothing more.
+// such, not as a change of the credential, and sends nothing more, also
+// when the read after it succeeds.
 func TestTestStaticReadFails(t *testing.T) {
 	t.Parallel()
 	f, srv := newStaticFixture(t)
