@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -946,6 +947,53 @@ func TestDispatchTaskStore_ClaimsUnnamedConnectionTask(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, claimed)
 	assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+}
+
+// A task that needs a sandbox waits for a worker with a sandbox mode, even
+// after the same worker polled without one, as an older worker does; the
+// modes user and off both count. A task that needs none goes to a worker
+// without a mode.
+func TestDispatchTaskStore_ClaimsSandboxTaskOnlyWithMode(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []config.SandboxMode{config.SandboxModeUser, config.SandboxModeOff} {
+		t.Run(string(mode), func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+			require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+				DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
+				NeedsSandbox: true,
+			}))
+
+			claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+			require.NoError(t, err)
+			assert.Nil(t, claimed)
+
+			claimed, err = s.ClaimNext(ctx, dispatch.DispatchTaskClaim{
+				WorkerID: "worker-a", PollerID: "poller-b", SandboxMode: string(mode),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+		})
+	}
+
+	t.Run("no need", func(t *testing.T) {
+		t.Parallel()
+
+		ctx := context.Background()
+		s := store.NewDispatchTaskStore(testutil.NewMemoryBackend().Collection("dispatch_tasks"))
+		require.NoError(t, s.Enqueue(ctx, &dispatch.DispatchTask{
+			DAGRunID: "run-a", Target: "dag-a", AttemptID: "attempt-a", AttemptKey: "key-a",
+		}))
+
+		claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "worker-a", PollerID: "poller-a"})
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		assert.Equal(t, "run-a", claimed.Task.DAGRunID)
+	})
 }
 
 func TestDispatchTaskStore_ClaimsLegacyProtoJSONTaskRecord(t *testing.T) {

@@ -114,6 +114,8 @@ type dispatchTaskIndexEntry struct {
 	// NeedsConnectionTokens and ConnectionConsumers.
 	needsConnectionTokens bool
 	connectionConsumers   []string
+	// needsSandbox is the task's NeedsSandbox.
+	needsSandbox bool
 }
 
 type dispatchTaskPayload struct {
@@ -316,6 +318,9 @@ func (idx *dispatchTaskIndex) candidatePendingIDs(claim dispatch.DispatchTaskCla
 		if !claimRunsProject(claim, entry.project) {
 			continue
 		}
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, entry.needsSandbox) {
+			continue
+		}
 		if !ir.MatchWorkerSelector(claim.Labels, entry.workerSelector) {
 			continue
 		}
@@ -383,6 +388,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		entry.connectionConsumers = payload.Task.ConnectionConsumers
+		entry.needsSandbox = payload.Task.NeedsSandbox
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
@@ -424,10 +430,10 @@ func claimRunsProject(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectSc
 	return claim.Projects || scope == (dispatch.ProjectScope{})
 }
 
-// dispatchNoMatchKey identifies a claim's worker, label set, and the
-// connection consumers it runs in the no-match cache. Every field is
-// length-prefixed so boundaries stay unambiguous regardless of the bytes
-// in the worker ID, consumers, keys, and values.
+// dispatchNoMatchKey identifies, in the no-match cache, a claim's worker,
+// label set, the connection consumers it runs, and whether it has a
+// sandbox. Every field is length-prefixed so boundaries stay unambiguous
+// regardless of the bytes in the worker ID, consumers, keys, and values.
 func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	workerID, labels := claim.WorkerID, claim.Labels
 	workerIDLength := strconv.Itoa(len(workerID))
@@ -442,8 +448,9 @@ func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.Grow(size + 2)
+	b.Grow(size + 3)
 	b.WriteString(strconv.FormatBool(claim.Projects)[:1])
+	b.WriteString(strconv.FormatBool(dispatch.MeetsSandboxNeed(claim.SandboxMode, true))[:1])
 	b.WriteString(strconv.Itoa(len(claim.ConnectionConsumers)))
 	b.WriteByte(':')
 	for _, consumer := range claim.ConnectionConsumers {
@@ -753,6 +760,10 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			continue
 		}
 		if !claimRunsProject(claim, payload.Task.Project) {
+			s.index.addPending(rec, payload)
+			continue
+		}
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, payload.Task.NeedsSandbox) {
 			s.index.addPending(rec, payload)
 			continue
 		}

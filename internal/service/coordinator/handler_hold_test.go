@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -396,6 +397,59 @@ func TestDispatchConnectionTaskWaitsForTokenWorker(t *testing.T) {
 	assert.ErrorContains(t, err, `worker node "worker-gpu": no workers match the required selector: the DAG declares connections`)
 }
 
+// A run with an untrusted step goes only to a worker that reports a sandbox
+// mode, user or off. While no matching worker reports one, the run waits
+// under the sandbox conditions, or is refused with the hold off, and a
+// worker without a mode, as an older worker, never takes it.
+func TestDispatchSandboxTaskWaitsForSandboxWorker(t *testing.T) {
+	t.Parallel()
+
+	gpu := map[string]string{"type": "gpu"}
+	sandboxTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.WorkerSelector = gpu
+		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+		return task
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-sandbox")})
+	require.NoError(t, err)
+	held := f.status(t, "run-sandbox")
+	assert.Equal(t, ir.Queued, held.Status)
+	workerReady, ok := conditionOf(held.Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoSandboxWorkerReadyMessage, workerReady.Message)
+	f.pollNone(t, "worker-gpu", gpu)
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-off", PollerId: "p1", Labels: gpu, SandboxMode: string(config.SandboxModeOff),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-sandbox", polled.Task.DagRunId)
+
+	refused := newHoldFixture(t, 0)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.ErrorContains(t, err, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
+
+	require.NoError(t, refused.heartbeats.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-user", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
+		SandboxMode: string(config.SandboxModeUser),
+	}))
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: sandboxTask("run-user")})
+	require.NoError(t, err)
+	refused.pollNone(t, "worker-gpu", gpu)
+	polled, err = refused.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-user", PollerId: "p2", Labels: gpu, SandboxMode: string(config.SandboxModeUser),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-user", polled.Task.DagRunId)
+}
+
 // A heartbeat record that a coordinator predating connection consumers
 // wrote for a worker with a certificate counts as a worker that runs
 // mcp.call, so a run that needs only mcp.call is not refused.
@@ -418,26 +472,26 @@ func TestDispatchCountsLegacyCertificateWorkerRecord(t *testing.T) {
 
 // The declaration load runs no eval: this one fails when it runs, which
 // would fail the load and hide the connection.
-func TestTaskConnectionConsumersRunsNoEval(t *testing.T) {
+func TestTaskNeedsRunsNoEval(t *testing.T) {
 	t.Parallel()
 
 	task := &coordinatorv1.Task{
 		Target:     "mail",
 		Definition: "params:\n  - name: v\n    type: string\n    eval: \"`exit 3`\"\nsteps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n",
 	}
-	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, loadTaskNeeds(t.Context(), task).connectionConsumers)
 }
 
 // The declaration load reads no skill, so a DAG whose steps use skills still
 // declares its connections.
-func TestTaskConnectionConsumersReadsNoSkill(t *testing.T) {
+func TestTaskNeedsReadsNoSkill(t *testing.T) {
 	t.Parallel()
 
 	task := &coordinatorv1.Task{
 		Target:     "mail",
 		Definition: "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n  - name: ask\n    action: chat.completion\n    with: {provider: local, model: m, prompt: hi, skills: [tone]}\n",
 	}
-	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, taskConnectionConsumers(t.Context(), task))
+	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, loadTaskNeeds(t.Context(), task).connectionConsumers)
 }
 
 // A held run whose wait passes says that the matching workers must support
@@ -448,6 +502,17 @@ func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
 	assert.Equal(t,
 		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		heldDispatchFailure(task, time.Minute))
+}
+
+// A held run whose wait passes says that a matching worker must have a
+// sandbox.
+func TestHeldDispatchFailureNamesSandbox(t *testing.T) {
+	t.Parallel()
+
+	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsSandbox: true}
+	assert.Equal(t,
+		"no worker matched the selector {type: gpu} within 1m0s; the DAG has an untrusted step, so the matching workers must have a sandbox: set sandbox.mode in the configuration of a worker that runs in a container",
 		heldDispatchFailure(task, time.Minute))
 }
 

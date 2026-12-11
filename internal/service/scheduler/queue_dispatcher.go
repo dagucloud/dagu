@@ -281,6 +281,20 @@ var (
 			message:       ir.NoConnectionWorkerReadyMessage,
 		},
 	}
+	noSandboxWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoSandboxWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoSandboxWorkerReadyMessage,
+		},
+	}
 	noProjectWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -1705,8 +1719,9 @@ func workerAvailableInSnapshot(
 	if dag.DeclaresConnections() {
 		consumers = spec.ConnectionConsumers(dag)
 	}
+	needsSandbox := dag.NeedsSandbox()
 	healthyWorkers := 0
-	tooOld, withoutProjects := false, false
+	tooOld, withoutSandbox, withoutProjects := false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1716,9 +1731,14 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with projects runs another project's run.
+		// it, only one with a sandbox mode runs an untrusted step, and only
+		// one with projects runs another project's run.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			tooOld = true
+			continue
+		}
+		if !dispatch.MeetsSandboxNeed(record.SandboxMode, needsSandbox) {
+			withoutSandbox = true
 			continue
 		}
 		if otherProject && !record.Projects {
@@ -1730,6 +1750,8 @@ func workerAvailableInSnapshot(
 	switch {
 	case withoutProjects:
 		return false, noProjectWorkerConditionDefs
+	case withoutSandbox:
+		return false, noSandboxWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
@@ -1759,6 +1781,9 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
 	}
+	if isNoSandboxWorker(err) {
+		return noSandboxWorkerConditionDefs
+	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
 	}
@@ -1786,6 +1811,12 @@ func isNoProjectWorker(err error) bool {
 // declares connections when no matching worker supports them.
 func isNoConnectionWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
+// isNoSandboxWorker reports the coordinator's refusal of a DAG with an
+// untrusted step when no matching worker has a sandbox mode.
+func isNoSandboxWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no worker has a sandbox")
 }
 
 func isNoAvailableWorker(err error) bool {

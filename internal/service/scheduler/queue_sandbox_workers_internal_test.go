@@ -1,0 +1,46 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package scheduler
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+)
+
+// A queued run with an untrusted step waits under the sandbox condition
+// while no matching worker reports a sandbox mode, as an older worker does,
+// and goes to a worker with user or off. A run without one takes any
+// matching worker. The coordinator's refusal maps to the same condition.
+func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	labels := map[string]string{"gpu": "true"}
+	untrusted := &ir.DAG{Name: "verify", WorkerSelector: labels, Steps: []ir.Step{{Name: "verify", Untrusted: true}}}
+	worker := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-1", Labels: labels, LastHeartbeatAt: now.UnixMilli()}
+
+	available, defs := workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
+	assert.False(t, available)
+	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
+
+	trusted := &ir.DAG{Name: "build", WorkerSelector: labels, Steps: []ir.Step{{Name: "build"}}}
+	available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, trusted, nil, false)
+	assert.True(t, available, "a run without an untrusted step takes a worker without a mode")
+
+	for _, mode := range []config.SandboxMode{config.SandboxModeUser, config.SandboxModeOff} {
+		worker.SandboxMode = string(mode)
+		available, _ = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{worker}, now, time.Minute, untrusted, nil, false)
+		assert.True(t, available, mode)
+	}
+
+	refusal := errors.New("no workers match the required selector: no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
+	assert.Equal(t, noSandboxWorkerConditionDefs, queuedDispatchCondition(refusal))
+}

@@ -43,11 +43,11 @@ func (h *Handler) logDefaultOnlyWorker(ctx context.Context, workerID, workerVers
 // projectWorkerShortfall returns errNoProjectWorkers, naming the matching
 // workers that lack projects and their versions, when no worker that runs
 // another project's task matches task; nil when one does.
-func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, consumers []string) error {
+func projectWorkerShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) error {
 	const named = 3
 	var without []string
 	for _, worker := range workers {
-		if !dispatch.RunsConnectionConsumers(worker.ConnectionConsumers, consumers) ||
+		if !needs.metBy(worker.ConnectionConsumers, worker.SandboxMode) ||
 			!dispatch.WorkerHeartbeatMatches(worker, task.WorkerSelector, task.TargetWorkerId) {
 			continue
 		}
