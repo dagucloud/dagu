@@ -495,6 +495,42 @@ func TestModelConnectionRoundTrip(t *testing.T) {
 	}
 }
 
+// A static mcp connection's values and the path and query of its resource
+// are stored only encrypted.
+func TestStaticConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+
+	want, err := f.store.UpdateTokenState(ctx, conn, func(state *connection.TokenState) error {
+		state.Status = connection.TokenStatusConnected
+		state.StaticCredential = &connection.StaticCredential{
+			Resource:  "https://docs.example.com/path-marker?q=query-marker",
+			Token:     "token-marker",
+			Headers:   map[string]string{"x-api-key": "header-marker"},
+			UpdatedAt: time.Date(2026, 11, 4, 10, 0, 0, 0, time.UTC),
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, want, state)
+
+	for _, col := range []persis.Collection{f.conns, f.tokens} {
+		rec, err := col.Get(ctx, "ops/docs")
+		require.NoError(t, err)
+		for _, marker := range []string{"path-marker", "query-marker", "token-marker", "header-marker", "x-api-key"} {
+			assert.NotContains(t, string(rec.Data), marker)
+		}
+	}
+}
+
 func TestConnectionUpdateKeepsKey(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

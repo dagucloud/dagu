@@ -19,6 +19,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 )
 
+// errStaticNotContacted refuses a Test of a static mcp connection.
+const errStaticNotContacted = "A static mcp connection cannot be tested yet: " + connect.StaticPendingReason
+
 // errNotListedYet reports a service whose tools no listing has saved, such
 // as one whose sign-in has not finished.
 var errNotListedYet = errors.New("the tools were not listed yet; the connection page and dagu connection tools list them")
@@ -94,6 +97,10 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 	if err != nil {
 		return nil, err
 	}
+	// This version never contacts a static connection's server.
+	if conn.Grant == connection.GrantStatic {
+		return nil, badConnectionRequest(errStaticNotContacted)
+	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {
 		return nil, connectError(err)
@@ -110,6 +117,9 @@ func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectio
 	}
 	if a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
+	}
+	if conn.Grant == connection.GrantStatic {
+		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
 	}
 	servers := mcpServers(conn)
 	if request.Params.Server != nil {

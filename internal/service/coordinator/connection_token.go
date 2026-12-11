@@ -153,6 +153,16 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 			Provider: string(conn.Provider), ModelProtocols: modelProtocols(conn),
 		}}, nil
 	}
+	// A static mcp connection's values stay with the coordinator too, and
+	// its binding shows only the origin of its MCP server.
+	if conn.Grant == connection.GrantStatic {
+		if !req.GetCheckOnly() {
+			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrStaticConnection)
+		}
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
+	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {
 		return resp, nil

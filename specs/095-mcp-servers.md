@@ -2,10 +2,43 @@
 
 ## Status
 
-Not implemented.
+Partly implemented, behind the `experimental_connections` switch of
+Spec 107.
 
-This spec describes planned behavior. No version of Dagu accepts a static
-credential for an `mcp` connection yet.
+Implemented so far:
+
+- The grant `static` of an `mcp` connection
+  ([Static Credentials](#static-credentials)): `resource`, `token`, and
+  `headers`, no `app`, and `allow_token_export` always off, with the rules
+  on the URL, the header names, and the values. A URL with an IPv6 zone,
+  or with a malformed percent escape in its query, is refused. The values and the full
+  `resource` are kept encrypted together in the connection's token
+  state; the record keeps the URL's origin.
+- `POST /connections` with `grant: static`, and `PATCH
+  /connections/{name}` with `resource`, `token`, and `headers`: a
+  rotation replaces the whole set, a token of spaces alone is blank and
+  keeps the stored values, and a new `resource` on a connection that
+  holds values needs the values in the same request. The [Errors](#errors) of the routes, with status 400.
+  Responses and Spec 107 audit entries show `host`, `tokenSet`, and the
+  header names, never a value or the URL past its host.
+- This version stores and shows a static connection and never contacts
+  its server: no code path sends the stored values anywhere. A created
+  or rotated connection is `pending`, with a fixed reason that says so,
+  and never becomes `connected`. `POST /connections/{name}/test`,
+  `GET /connections/{name}/tools`, and Try it
+  (`POST /connections/{name}/tools/{tool}/call`) refuse it before any
+  request, and no tool catalog is kept for it. A connection whose create
+  stopped before its credential was written shows as `broken`.
+- Admission: every consumer of Spec 107 but `mcp_servers` refuses a
+  static connection, and so do the token broker and the coordinator's
+  token answers to workers. A run on a worker fails admission with a
+  loopback `resource`.
+
+A probe of the server, the transitions of
+[Connection Status](#connection-status), Test, the tool catalog, the
+removal of the values from what the server returns, `mcp_servers`, the
+MCP gateway of RFC 026, the CLI, and the
+[User Interface](#user-interface) come later.
 
 **Open items.** These points are not decided:
 
@@ -86,7 +119,7 @@ fixed headers.
 
 | Field | Values and rules |
 | --- | --- |
-| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information and no fragment |
+| `resource` | The server's URL, as in Spec 107. `https` only. A query is valid. No user information, no fragment, and no IPv6 zone, since a zone names an interface of one machine |
 | `token` | Optional. Sent as `authorization: Bearer <token>` |
 | `headers` | Optional. A map from a header name to a write-only value. At most 16 entries |
 
