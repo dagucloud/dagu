@@ -32,7 +32,9 @@ func TestStructuredAnswer(t *testing.T) {
 
 // A reasoning model can leave the JSON after a think block. A draft object
 // inside the block is not the answer. Text that is already JSON stays as
-// written, even when a string quotes the tag. An unclosed block is still
+// written, even when a string quotes the tag or a whole think block after
+// another block. A character whose lowercase form changes length, before a
+// lone closing tag, does not hide the JSON. An unclosed block is still
 // not an answer.
 func TestStructuredAnswerAfterThinkBlock(t *testing.T) {
 	t.Parallel()
@@ -78,6 +80,25 @@ func TestStructuredAnswerAfterThinkBlock(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"note":"<think>keep</think>"}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>plan</think>\n{\"quote\":\"<think>keep</think>\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"quote":"<think>keep</think>"}`, string(answer))
+
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "<think>plan</think>\n{\"note\":\"see <think>this</think> please\"}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"note":"see <think>this</think> please"}`, string(answer))
+
+	// İ (U+0130) is two bytes and its simple lowercase is one byte.
+	answer, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
+		Content: "\u0130</think>{\"ok\":true}",
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"ok":true}`, string(answer))
 
 	_, err = agentstep.StructuredAnswer(&llmpkg.ChatResponse{
 		Content: "<think>still going {\"ok\":true}",

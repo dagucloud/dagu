@@ -106,12 +106,10 @@ func ToolParameters(schema map[string]any) map[string]any {
 	return parameters
 }
 
-// thinkClose is the end of a reasoning block some models leave in the text
-// before the JSON answer. A local template can emit only this tag.
-const thinkClose = "</think>"
-
-// thinkBlock matches one reasoning block, including a block that spans lines.
-var thinkBlock = regexp.MustCompile(`(?is)<think>.*?</think>`)
+// thinkClosePattern matches one closing think tag. FindStringIndex reports
+// byte offsets of the original text, so the cut stays aligned when a
+// character's lowercase form has a different length.
+var thinkClosePattern = regexp.MustCompile(`(?i)</think>`)
 
 // StructuredAnswer returns the JSON the model produced, preferring the
 // respond tool call and falling back to JSON in the text content.
@@ -143,20 +141,21 @@ func jsonAnswer(content string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// withoutThink drops reasoning that precedes a JSON answer. A closed think
-// block is removed. Text after a lone closing tag is kept, and cutting stops
-// once that text is JSON, so a quoted tag inside the answer stays.
+// withoutThink drops reasoning that precedes a JSON answer. While the
+// remainder is not JSON, the prefix through the next closing think tag is
+// cut. A closed block and a lone closing tag are both covered, and cutting
+// stops once the remainder is JSON, so a quoted tag inside the answer stays.
 func withoutThink(content string) string {
-	text := thinkBlock.ReplaceAllString(content, "")
+	text := content
 	for {
 		if _, ok := jsonAnswer(text); ok {
 			return text
 		}
-		end := strings.Index(strings.ToLower(text), thinkClose)
-		if end < 0 {
+		loc := thinkClosePattern.FindStringIndex(text)
+		if loc == nil {
 			return text
 		}
-		text = text[end+len(thinkClose):]
+		text = text[loc[1]:]
 	}
 }
 
