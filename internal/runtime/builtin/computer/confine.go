@@ -42,6 +42,14 @@ func (r *run) worksIn(app string) bool {
 	return slices.ContainsFunc(r.workApps, func(a string) bool { return strings.EqualFold(a, app) })
 }
 
+// runsIn reports whether app is the application that runs the step, which
+// it never works in.
+func (r *run) runsIn(app string) bool {
+	return slices.ContainsFunc(r.driver.Windows(), func(w desktop.WindowID) bool {
+		return strings.EqualFold(w.App, app) && r.driver.Owned(w)
+	})
+}
+
 // foreign reports a window of an application the step does not work in,
 // which was on the screen when the step began. Until the step works in an
 // application, no window is, nor is one whose application the host does not

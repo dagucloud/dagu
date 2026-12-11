@@ -166,3 +166,23 @@ func TestALaunchDoesNotTrustAnAppItDidNotOpen(t *testing.T) {
 		assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Terminal")
 	})
 }
+
+// A launch whose application never comes to the front still names the app
+// the step works in, so the next act does not operate the window a person
+// has in front instead.
+func TestALaunchThatBringsNothingForwardLeavesOtherAppsAlone(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run := confinedRun(t, terminal)
+		run.backend.windows = []desktop.WindowID{terminal}
+		run.backend.focus = terminal
+		session := &scriptedSession{turns: []*computeruse.Turn{actions(clickAt(350, 50)), done("Stopped")}}
+		run.sessions = []*scriptedSession{session}
+		execution := run.execute(`{"idle": "0", "maximize": false, "do": [{"launch": {"command": "open", "args": ["-a", "Ledger"]}, "timeout": "200ms"}, {"act": "Open the ledger"}]}`, nil)
+		require.NoError(t, execution.err)
+		assert.Empty(t, run.backend.inputs(), "nothing reached the terminal")
+		require.Len(t, session.observations, 2)
+		assert.Contains(t, session.observations[1].Results[0].Error, "that is a window of Terminal, which was open before this step and is not an app it works in; work in Ledger")
+	})
+}
