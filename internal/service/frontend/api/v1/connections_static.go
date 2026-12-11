@@ -106,18 +106,21 @@ func (a *API) updateStaticConnection(ctx context.Context, conn *connection.Conne
 		u.Values = &values
 	}
 	updated, previous, err := a.connectEngine.UpdateStatic(ctx, conn, u)
+	// A change that committed is audited, also when its status write failed.
+	if updated != nil {
+		details := a.staticAuditDetails(ctx, updated)
+		details["rotated"] = u.Values != nil
+		if previous.Resource != updated.Resource {
+			details["previous_host"] = staticHost(previous)
+		}
+		a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
+	}
 	if errors.Is(err, connection.ErrNotFound) {
 		return api.Connection{}, errConnectionNotFound
 	}
 	if err != nil {
 		return api.Connection{}, connectionWriteError("update connection", err)
 	}
-	details := a.staticAuditDetails(ctx, updated)
-	details["rotated"] = u.Values != nil
-	if previous.Resource != updated.Resource {
-		details["previous_host"] = staticHost(previous)
-	}
-	a.logAudit(ctx, audit.CategoryConnection, "connection_update", details)
 	return a.connectionResponse(ctx, updated)
 }
 

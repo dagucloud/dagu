@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -143,6 +144,37 @@ func keyValues(value string) *connection.StaticValues {
 	return &connection.StaticValues{Headers: map[string]string{"X-Api-Key": value}}
 }
 
+// hold blocks a server handler until the test releases it. The test's
+// end releases it too, so a failed test leaves no handler blocked.
+type hold struct {
+	arrived, released chan struct{}
+	release           func()
+}
+
+func newHold(t *testing.T) *hold {
+	t.Helper()
+	h := &hold{arrived: make(chan struct{}), released: make(chan struct{})}
+	h.release = sync.OnceFunc(func() { close(h.released) })
+	t.Cleanup(h.release)
+	return h
+}
+
+// block marks the handler arrived and waits for the release.
+func (h *hold) block() {
+	close(h.arrived)
+	<-h.released
+}
+
+// wait waits for the handler, and fails the test after a bound.
+func (h *hold) wait(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.arrived:
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "the request never arrived")
+	}
+}
+
 func listed(key string) []string {
 	return []string{key + " initialize", key + " notifications/initialized", key + " tools/list"}
 }
@@ -175,8 +207,9 @@ func TestUpdateStaticCreate(t *testing.T) {
 	}
 }
 
-// A status that cannot be written fails the change, and leaves the
-// connection pending although its server listed the tools.
+// A status that cannot be written fails the change, which still returns
+// its record, and leaves the connection pending although its server
+// listed the tools.
 func TestUpdateStaticStatusWriteFails(t *testing.T) {
 	t.Parallel()
 	f, srv := newStaticFixture(t)
@@ -187,8 +220,9 @@ func TestUpdateStaticStatusWriteFails(t *testing.T) {
 		return 0
 	})
 	conn := f.staticConnection(t, srv)
-	_, _, err := f.engine.UpdateStatic(context.Background(), conn, connect.StaticUpdate{Resource: srv.resource(), Values: keyValues("key-1")})
+	updated, _, err := f.engine.UpdateStatic(context.Background(), conn, connect.StaticUpdate{Resource: srv.resource(), Values: keyValues("key-1")})
 	require.ErrorContains(t, err, "disk full")
+	assert.NotNil(t, updated, "the committed change is returned")
 	st := f.stateOf(t, conn)
 	assert.Equal(t, connection.TokenStatusPending, st.Status)
 	assert.Equal(t, uncheckedReason, st.StatusReason)
@@ -354,19 +388,19 @@ func TestTestStatic(t *testing.T) {
 }
 
 // A 401 to values that a rotation replaced while they were in flight
-// changes nothing: the rotation's own listing decides the status.
+// changes nothing: the rotation's own listing decides the status, and
+// the Test answers that the credential changed.
 func TestTestStaticRejectedAfterRotation(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f, srv := newStaticFixture(t)
 	conn := f.createStatic(t, srv, "key-1")
-	arrived, release := make(chan struct{}), make(chan struct{})
+	h := newHold(t)
 	srv.setAnswer(func(key, method string) int {
 		if key != "key-1" || method != "tools/list" {
 			return 0
 		}
-		close(arrived)
-		<-release
+		h.block()
 		return http.StatusUnauthorized
 	})
 	done := make(chan error, 1)
@@ -375,11 +409,11 @@ func TestTestStaticRejectedAfterRotation(t *testing.T) {
 		done <- err
 	}()
 
-	<-arrived
+	h.wait(t)
 	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
 	require.NoError(t, err)
-	close(release)
-	require.NoError(t, <-done)
+	h.release()
+	require.ErrorIs(t, <-done, connect.ErrStaticChanged)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
 	assert.Empty(t, f.changes.list())
 }
@@ -391,11 +425,10 @@ func TestTestStaticSuperseded(t *testing.T) {
 	ctx := context.Background()
 	f, srv := newStaticFixture(t)
 	conn := f.createStatic(t, srv, "key-1")
-	arrived, release := make(chan struct{}), make(chan struct{})
+	h := newHold(t)
 	srv.setAnswer(func(key, method string) int {
 		if key == "key-1" && method == "initialize" {
-			close(arrived)
-			<-release
+			h.block()
 		}
 		return 0
 	})
@@ -405,10 +438,10 @@ func TestTestStaticSuperseded(t *testing.T) {
 		done <- err
 	}()
 
-	<-arrived
+	h.wait(t)
 	_, _, err := f.engine.UpdateStatic(ctx, conn, connect.StaticUpdate{Values: keyValues("key-2")})
 	require.NoError(t, err)
-	close(release)
+	h.release()
 	require.ErrorIs(t, <-done, connect.ErrStaticChanged)
 	assert.Equal(t, append(append(listed("key-1"), "key-1 initialize"), listed("key-2")...), srv.requests())
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
@@ -426,13 +459,12 @@ func TestUpdateStaticRestoredByTest(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	arrived, release := make(chan struct{}), make(chan struct{})
+	h := newHold(t)
 	// The rotation's listing waits; the Test's, which comes second, does not.
 	var lists atomic.Int64
 	srv.setAnswer(func(key, method string) int {
 		if key == "key-2" && method == "tools/list" && lists.Add(1) == 1 {
-			close(arrived)
-			<-release
+			h.block()
 		}
 		return 0
 	})
@@ -442,10 +474,10 @@ func TestUpdateStaticRestoredByTest(t *testing.T) {
 		done <- err
 	}()
 
-	<-arrived
+	h.wait(t)
 	_, err = f.engine.Test(ctx, conn)
 	require.NoError(t, err)
-	close(release)
+	h.release()
 	require.NoError(t, <-done)
 	assert.Equal(t, connection.TokenStatusConnected, f.stateOf(t, conn).Status)
 	assert.Equal(t, []broker.StatusChange{{

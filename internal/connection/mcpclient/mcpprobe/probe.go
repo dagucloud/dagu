@@ -15,7 +15,9 @@
 // result is an Outcome and at most an HTTP status code: no server text
 // leaves the package. It uses neither the MCP SDK nor net/http's
 // Transport: each request is dialed, written, read, and closed in the
-// caller's goroutine, so nothing of a probe runs after it returns.
+// caller's goroutine, so no connection of a probe, and no goroutine that
+// watches one, outlives it. A name lookup that the system resolver runs
+// for a dial may.
 package mcpprobe
 
 import (
@@ -459,11 +461,14 @@ func readJSON(body *capReader, id string) (json.RawMessage, Result) {
 func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 4<<10), maxBodyBytes+1)
-	scanner.Split(scanLines)
+	scanner.Split(lineSplitter())
 	var data bytes.Buffer
 	event := ""
-	for scanner.Scan() {
+	for first := true; scanner.Scan(); first = false {
 		line := scanner.Bytes()
+		if first {
+			line = bytes.TrimPrefix(line, []byte("\xef\xbb\xbf"))
+		}
 		if len(line) > 0 {
 			field, value, _ := bytes.Cut(line, []byte(":"))
 			value = bytes.TrimPrefix(value, []byte(" "))
@@ -491,26 +496,28 @@ func readEvents(body *capReader, id string) (json.RawMessage, Result) {
 	return nil, Result{Outcome: NotMCP}
 }
 
-// scanLines splits server-sent events at CRLF, LF, or CR.
-func scanLines(data []byte, atEOF bool) (int, []byte, error) {
-	i := bytes.IndexAny(data, "\r\n")
-	switch {
-	case i < 0 && atEOF && len(data) > 0:
-		return len(data), data, nil
-	case i < 0:
-		return 0, nil, nil
-	case data[i] == '\n':
-		return i + 1, data[:i], nil
-	case i+1 < len(data):
-		if data[i+1] == '\n' {
-			return i + 2, data[:i], nil
+// lineSplitter splits server-sent events at CRLF, LF, or CR. A CR ends
+// its line at once, so an event ended by CRs is dispatched without
+// waiting for another byte; an LF right after it is skipped with the next
+// line, since a split that returns no line makes the scanner read again.
+func lineSplitter() bufio.SplitFunc {
+	afterCR := false
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		skip := 0
+		if afterCR && len(data) > 0 && data[0] == '\n' {
+			skip = 1
 		}
-		return i + 1, data[:i], nil
-	case atEOF:
-		return i + 1, data[:i], nil
+		if i := bytes.IndexAny(data[skip:], "\r\n"); i >= 0 {
+			i += skip
+			afterCR = data[i] == '\r'
+			return i + 1, data[skip:i], nil
+		}
+		if atEOF && len(data) > skip {
+			afterCR = false
+			return len(data), data[skip:], nil
+		}
+		return 0, nil, nil
 	}
-	// A CR at the end of the data may start a CRLF.
-	return 0, nil, nil
 }
 
 // message is a JSON-RPC message, as far as the probe reads one.
@@ -635,8 +642,13 @@ func (c *capReader) Read(p []byte) (int, error) {
 	}
 	n, err := c.r.Read(p)
 	if int64(n) > c.left {
-		c.err = errTooLarge
-		return 0, c.err
+		// The bytes within the budget are still read, so an answer that
+		// ends at the cap counts; the next read fails.
+		n, c.left, c.err = int(c.left), 0, errTooLarge
+		if n == 0 {
+			return 0, c.err
+		}
+		return n, nil
 	}
 	c.left -= int64(n)
 	if err != nil {

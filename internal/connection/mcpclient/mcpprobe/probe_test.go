@@ -339,8 +339,40 @@ func TestProbeEvents(t *testing.T) {
 		)
 		<-r.Context().Done()
 	}))
+	// Past the deadline, buffered events would still be read, so a probe
+	// that waited for more bytes shows only in its duration.
+	start := time.Now()
 	assert.Equal(t, Result{}, f.probe(t))
+	assert.Less(t, time.Since(start), requestTimeout/2)
 	assert.Equal(t, all, f.requests())
+}
+
+// A stream may start with a byte order mark, and an event ended by CRs
+// counts at once, on a stream that stays open.
+func TestProbeEventsLineEnds(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, on("tools/list", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "\xef\xbb\xbfdata: "+`{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}`+"\r\r")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	start := time.Now()
+	assert.Equal(t, Result{}, f.probe(t))
+	assert.Less(t, time.Since(start), requestTimeout/2)
+}
+
+// An answer that ends at the body cap counts, even when more bytes follow
+// in the same read.
+func TestProbeAnswerAtCap(t *testing.T) {
+	t.Parallel()
+	answer := "data: " + `{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}` + "\n\n"
+	f := newFixture(t, on("tools/list", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		pad := ":" + strings.Repeat("a", maxBodyBytes-len(answer)-2) + "\n"
+		_, _ = io.WriteString(w, pad+answer+strings.Repeat("b", 4<<10))
+	}))
+	assert.Equal(t, Result{}, f.probe(t))
 }
 
 // A server that does not answer ends the probe at the request deadline,
