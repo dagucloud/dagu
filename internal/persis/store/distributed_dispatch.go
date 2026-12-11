@@ -770,19 +770,23 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 
 		var claimed *dispatch.ClaimedDispatchTask
 		var stale bool
+		// The closure captures these fields, not claim: a claim larger than
+		// the closure's by-value limit would move to the heap on every call,
+		// an idle one included.
+		workerID, pollerID, owner := claim.WorkerID, claim.PollerID, claim.Owner
 		transition := func(lockCtx context.Context) error {
 			claimToken := uuid.NewString()
 			claimedAt := time.Now().UTC()
-			task, err := applyDispatchTaskClaim(payload.Task, claim.Owner, claimToken)
+			task, err := applyDispatchTaskClaim(payload.Task, owner, claimToken)
 			if err != nil {
 				return err
 			}
 			payload.Task = task
 			payload.ClaimToken = claimToken
 			payload.ClaimedAt = claimedAt.UnixMilli()
-			payload.WorkerID = claim.WorkerID
-			payload.PollerID = claim.PollerID
-			payload.Owner = claim.Owner
+			payload.WorkerID = workerID
+			payload.PollerID = pollerID
+			payload.Owner = owner
 
 			claimRec, err := s.newDispatchRecord(claimDispatchRecordID(claimToken), payload, rec.CreatedAt, claimedAt)
 			if err != nil {
@@ -806,9 +810,9 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 				Task:       cloneDispatchTask(task),
 				ClaimToken: claimToken,
 				ClaimedAt:  claimedAt,
-				WorkerID:   claim.WorkerID,
-				PollerID:   claim.PollerID,
-				Owner:      claim.Owner,
+				WorkerID:   workerID,
+				PollerID:   pollerID,
+				Owner:      owner,
 			}
 			return nil
 		}
