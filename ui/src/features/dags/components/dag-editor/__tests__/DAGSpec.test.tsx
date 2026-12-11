@@ -1470,7 +1470,7 @@ describe('DAGSpec visual view', () => {
       });
       const tabs = screen.getAllByRole('menuitemradio');
       expect(tabs.map((tab) => tab.textContent)).toEqual([
-        'example(Parent)',
+        'example(Main DAG)',
         'child',
       ]);
       expect(tabs[0]).toHaveAttribute('aria-checked', 'true');

@@ -314,7 +314,7 @@ test.describe('workspace deep links', () => {
     await expect(
       page.getByRole('menuitemradio', { name: lastName })
     ).toHaveAttribute('aria-checked', 'true');
-    await page.getByRole('menuitemradio', { name: /\(Parent\)/ }).click();
+    await page.getByRole('menuitemradio', { name: /\(Main DAG\)/ }).click();
     await jump.click();
     await expect(page.getByRole('menuitemradio').first()).toHaveAttribute(
       'aria-checked',
