@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { RadioItem } from '@radix-ui/react-dropdown-menu';
-import { List, Workflow } from 'lucide-react';
+import { Workflow } from 'lucide-react';
 import type { ReactElement } from 'react';
 import {
   DropdownMenu,
@@ -42,7 +42,7 @@ export function DocumentPicker({
           title={label || listLabel}
           className="pointer-events-auto flex h-7 min-w-0 max-w-[min(36vw,14rem)] border border-border bg-card/90 text-xs items-center gap-1.5 rounded px-2 text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          <List className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <Workflow className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="truncate">{label || listLabel}</span>
         </button>
       </DropdownMenuTrigger>
@@ -61,12 +61,10 @@ export function DocumentPicker({
                 document.parent && 'mb-1 border-b border-border'
               )}
             >
-              {!document.parent && (
-                <Workflow
-                  className="absolute left-2 top-2 size-4"
-                  aria-hidden="true"
-                />
-              )}
+              <Workflow
+                className="absolute left-2 top-2 size-4"
+                aria-hidden="true"
+              />
               <span className="min-w-0 wrap-anywhere">{document.label}</span>
               {document.parent && (
                 <span className="ml-2 shrink-0 text-muted-foreground">
