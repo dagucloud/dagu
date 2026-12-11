@@ -273,8 +273,8 @@ an account to every service-account key that has none:
 - An older binary ignores the owner limit, `disabled`, and `expiresAt`. A
   capped user's key regains its own access, and keys of disabled accounts
   and expired keys work again. Before downgrading, delete those keys, and
-  set each capped user's key to its `effectiveAccess`, or delete it when
-  that leaves it no role.
+  set each capped user's key to its `effectiveAccess`, keeping a fallback
+  grant a fallback grant, or delete it when that leaves it no role.
 - A change an older binary makes to a service-account key's access is not
   carried to its account. After upgrading again, the account's access
   applies.

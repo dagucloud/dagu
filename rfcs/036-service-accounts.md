@@ -269,9 +269,10 @@ each account once. The migration reads only the key collection.
 
 - **Subjects.** Every existing service-account key keeps its subject ID.
   Runs, audit entries, and A2A tasks recorded under it still match.
-- **Users' keys.** A key whose role or grants exceed its owner's current
-  ones works with the owner's access after the upgrade. The release notes
-  say so, and the UI marks such keys.
+- **Users' keys.** After the upgrade, a key whose role or grants exceed
+  its owner's current ones is limited, in each scope, to the lower of its
+  own role and its owner's. The release notes say so, and the UI marks
+  such keys.
 - **API.** `/api-keys` keeps its shape and gains fields. The new refusals
   are a change of access on a key whose account has other keys, and a
   change of a key's `attributionClass`.
