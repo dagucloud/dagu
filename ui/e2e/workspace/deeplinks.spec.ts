@@ -297,7 +297,7 @@ test.describe('workspace deep links', () => {
         `${text}---\nname: ${name}\nsteps:\n  - name: child-step\n    run: echo child\n`,
       labelledSpec('parent')
     );
-    const dag = await inlineDAG(spec, 'e2e-ws-document-jump');
+    const dag = await inlineDAG(spec, 'e2e-ws-dag-picker');
     await gotoWorkspace(
       page,
       withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
@@ -305,6 +305,10 @@ test.describe('workspace deep links', () => {
 
     const lastName = children.at(-1)!;
     const jump = page.getByRole('button', { name: /^DAG list:/ });
+    // The hosted toolbar is hidden in the workspace-mobile project.
+    await expect(jump).toBeVisible();
+    const graph = page.getByRole('button', { name: 'Graph', exact: true });
+    if (await graph.isVisible()) await graph.click();
     await jump.click();
     await page.getByRole('menuitemradio', { name: lastName }).click();
     await expect(page.getByRole('menu')).toBeHidden();
@@ -314,12 +318,12 @@ test.describe('workspace deep links', () => {
     await expect(
       page.getByRole('menuitemradio', { name: lastName })
     ).toHaveAttribute('aria-checked', 'true');
-    await page.getByRole('menuitemradio', { name: /main$/ }).click();
+    const main = page.getByRole('menuitemradio').first();
+    await expect(main).toHaveAccessibleName(`${dag.dagName} main`);
+    await main.click();
+    await expect(jump).toHaveText(dag.dagName);
     await jump.click();
-    await expect(page.getByRole('menuitemradio').first()).toHaveAttribute(
-      'aria-checked',
-      'true'
-    );
+    await expect(main).toHaveAttribute('aria-checked', 'true');
   });
 
   // R4. parity:run-page-subrun-deeplink parity:shell-subdag-run-load
