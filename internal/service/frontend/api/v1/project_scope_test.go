@@ -89,6 +89,19 @@ func errorMessage(t *testing.T, resp *test.Response) string {
 	return body.Message
 }
 
+// errorProjects returns details.projects of an error response, or nil when
+// the response has none.
+func errorProjects(t *testing.T, resp *test.Response) []any {
+	t.Helper()
+	var body api.Error
+	resp.Unmarshal(t, &body)
+	if body.Details == nil {
+		return nil
+	}
+	projects, _ := (*body.Details)["projects"].([]any)
+	return projects
+}
+
 // A DAG path serves the DAGs of the project that project names, matched
 // without regard to case, and of the default project without it (Spec 102
 // "Choosing a Project", API).
@@ -117,6 +130,12 @@ func TestProjectParam_MissingDAGNamesProjects(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Equal(t, "DAG etl not found in project default; projects with a DAG of that name: infra, payments",
 		errorMessage(t, resp))
+	assert.Equal(t, []any{"infra", "payments"}, errorProjects(t, resp))
+
+	// A run path names its DAG too.
+	resp = projectGet(t, server, adminToken, "/api/v1/dag-runs/etl/run-1")
+	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
+	assert.Equal(t, []any{"infra", "payments"}, errorProjects(t, resp))
 
 	// A project the caller cannot see is not named.
 	paymentsViewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
@@ -124,6 +143,7 @@ func TestProjectParam_MissingDAGNamesProjects(t *testing.T) {
 	resp = projectGet(t, server, paymentsViewer.Key, "/api/v1/dags/report?project=payments")
 	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
 	assert.Equal(t, "DAG report not found in project payments", errorMessage(t, resp))
+	assert.Nil(t, errorProjects(t, resp))
 }
 
 // A caller with no role in a project gets 404 for its DAGs, the default

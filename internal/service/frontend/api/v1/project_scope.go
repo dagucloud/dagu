@@ -33,6 +33,9 @@ const (
 	// libraryParam is the query parameter that, set to true, addresses the
 	// library DAGs that run in the project of a request.
 	libraryParam = "library"
+	// dagRunsPathPrefix starts the path of each operation on the runs of
+	// the DAG that {name} names.
+	dagRunsPathPrefix = "/dag-runs/{name}"
 )
 
 // While projects are on, a request reaches the API of the project it names:
@@ -103,6 +106,9 @@ type projectOperations struct {
 	// byRoute holds the ID of each operation by its method and path
 	// template, such as "GET /dags/{fileName}".
 	byRoute map[string]string
+	// runs holds the IDs of the operations on the runs of a DAG, whose path
+	// names the DAG with {name}.
+	runs map[string]bool
 }
 
 func newProjectOperations(swagger *openapi3.T) projectOperations {
@@ -110,10 +116,14 @@ func newProjectOperations(swagger *openapi3.T) projectOperations {
 		takes:   make(map[string]bool),
 		library: make(map[string]bool),
 		byRoute: make(map[string]string),
+		runs:    make(map[string]bool),
 	}
 	for path, item := range swagger.Paths.Map() {
 		for method, op := range item.Operations() {
 			ops.byRoute[method+" "+path] = op.OperationID
+			if strings.HasPrefix(path, dagRunsPathPrefix) {
+				ops.runs[op.OperationID] = true
+			}
 			for _, param := range op.Parameters {
 				if param.Value == nil || param.Value.In != openapi3.ParameterInQuery {
 					continue
@@ -245,7 +255,7 @@ func (a *API) dispatchProjects(
 ) http.Handler {
 	ops := newProjectOperations(swagger)
 	build := func(target *API) http.Handler {
-		scoped := append(slices.Clone(middlewares), target.projectScopeMiddleware(ops.takes))
+		scoped := append(slices.Clone(middlewares), target.projectScopeMiddleware(ops))
 		return api.Handler(api.NewStrictHandlerWithOptions(target, scoped, options))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -303,10 +313,14 @@ func (a *API) dispatchProjects(
 // project in the audit entries the operation logs. A search that names no
 // project reads every project the caller can see, so it gets no default
 // access.
-func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddlewareFunc {
+func (a *API) projectScopeMiddleware(ops projectOperations) api.StrictMiddlewareFunc {
 	return func(next api.StrictHandlerFunc, operationID string) api.StrictHandlerFunc {
-		if !takes[operationID] {
+		if !ops.takes[operationID] {
 			return next
+		}
+		dagParam := "fileName"
+		if ops.runs[operationID] {
+			dagParam = "name"
 		}
 		return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 			scope, ok := projectScopeFrom(ctx)
@@ -322,7 +336,7 @@ func (a *API) projectScopeMiddleware(takes map[string]bool) api.StrictMiddleware
 			}
 			ctx = withAuditProject(ctx, scope.Project)
 			response, err := next(ctx, w, r, request)
-			return response, a.dagNotFoundInProject(ctx, chi.URLParam(r, "fileName"), err)
+			return response, a.dagNotFoundInProject(ctx, chi.URLParam(r, dagParam), err)
 		}
 	}
 }
@@ -407,8 +421,15 @@ func (a *API) dagNotFoundInProject(ctx context.Context, name string, err error) 
 			others = append(others, access.Project.Name)
 		}
 	}
-	message := project.DAGNotFoundMessage(name, scope.Project.Name, others)
-	return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: message}
+	notFound := &Error{
+		HTTPStatus: http.StatusNotFound,
+		Code:       api.ErrorCodeNotFound,
+		Message:    project.DAGNotFoundMessage(name, scope.Project.Name, others),
+	}
+	if len(others) > 0 {
+		notFound.Details = map[string]any{"projects": others}
+	}
+	return notFound
 }
 
 // errProjectSettingsUnreadable is what a check of checkProjects returns when
