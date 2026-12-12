@@ -13,13 +13,13 @@ Partially implemented. Implemented:
   its account, a change of the key's access or `serviceAccountName`
   changes the account, deleting the key keeps the account, and a change of
   `attributionClass` answers 400.
+- [Project Delete](#project-delete), and the conversion of an account's
+  access by Spec 102.
 
 Not implemented: `expiresAt`, users' keys following their owner, the
 [Management API](#management-api), the 409 of `/api-keys` for an account
 with other keys, the 10-key limit, [Rotation](#rotation), the account
-entries of [Audit](#audit), [Project Delete](#project-delete), the
-conversion of an account's access by Spec 102, and the
-[User Interface](#user-interface).
+entries of [Audit](#audit), and the [User Interface](#user-interface).
 
 ## Scope
 
