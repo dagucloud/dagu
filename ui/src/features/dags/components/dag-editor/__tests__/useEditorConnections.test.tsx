@@ -11,6 +11,7 @@ import {
 } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useSSE } from '@/hooks/useSSE';
+import { applyEdit } from '@/features/visual-editor/doc';
 import { useEditorConnections } from '../useEditorConnections';
 
 vi.mock('@/hooks/api', () => ({ useClient: vi.fn(), useQuery: vi.fn() }));
@@ -116,6 +117,7 @@ describe('useEditorConnections', () => {
         },
       ],
       refresh: expect.any(Function),
+      readTools: expect.any(Function),
     });
   });
 
@@ -149,6 +151,7 @@ describe('useEditorConnections', () => {
   it.each([
     ['a comment', 'steps:\n  - with:\n      connection: tracker # issues\n'],
     ['a flow mapping', 'steps:\n  - with: {connection: tracker, tool: x}\n'],
+    ['a quoted key', 'steps:\n  - with: {"connection": "tracker"}\n'],
   ])('lists the tools of a connection named before %s', async (_, spec) => {
     renderConnections('local', spec);
 
@@ -209,24 +212,126 @@ describe('useEditorConnections', () => {
     expect(getTools).toHaveBeenCalledTimes(2);
   });
 
-  // A connection picked in the visual editor reaches the document, whose
-  // edit names it: its tools are read without a reload.
-  it('lists the tools of a connection that an edit names', async () => {
-    const { result, rerender } = renderConnections('local', 'steps: []\n');
-    expect(getTools).not.toHaveBeenCalled();
+  // A connection that the step form picks reaches the text through the
+  // editor's own edit, from which the YAML editor completes its tools.
+  it.each([
+    [
+      'a block mapping',
+      'steps:\n  - action: mcp.call\n    with:\n      tool: x\n',
+      'tracker',
+    ],
+    [
+      'a flow mapping',
+      'steps:\n  - action: mcp.call\n    with: {tool: x}\n',
+      'tracker',
+    ],
+    [
+      'a name that YAML quotes',
+      'steps:\n  - action: mcp.call\n    with:\n      tool: x\n',
+      '123',
+    ],
+  ])(
+    'lists the tools of a connection that the form sets in %s',
+    async (_, text, name) => {
+      useQueryMock.mockReturnValue({
+        data: { connections: [{ ...tracker, name }] },
+        mutate,
+      });
+      const edit = applyEdit(text, {
+        kind: 'setStepField',
+        step: 'steps[0]',
+        path: ['with', 'connection'],
+        value: name,
+      });
+      if (!edit.ok) throw new Error(edit.message);
 
-    rerender({ spec: 'steps:\n  - with:\n      connection: tracker\n' });
-    const tools = () =>
-      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+      renderConnections('local', edit.text);
+      await waitFor(() => expect(getTools).toHaveBeenCalledTimes(1));
+      expect(getTools.mock.calls[0]?.[1]).toMatchObject({
+        params: { path: { name } },
+      });
+    }
+  );
+
+  // A field asks for the tools of the connection that it shows, whatever
+  // the text names.
+  it('lists the tools that a field asks for, once', async () => {
+    const { result } = renderConnections('local', '');
+    const ready = () => {
+      if (result.current.state !== 'ready') throw new Error('not ready');
+      return result.current;
+    };
+
+    act(() => ready().readTools('tracker'));
     await waitFor(() =>
-      expect(tools()).toEqual({ state: 'ready', servers: [] })
+      expect(ready().list[0]?.tools).toEqual({ state: 'ready', servers: [] })
     );
+    act(() => ready().readTools('tracker'));
     expect(getTools).toHaveBeenCalledTimes(1);
   });
 
+  // A failed listing stays shown, marked, while a refresh reads it again.
+  it('keeps a failed listing while it is read again', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    getTools
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderConnections('local', 'connection: tracker\n');
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() => expect(tools()).toEqual({ state: 'failed' }));
+
+    act(() => {
+      if (result.current.state === 'ready') result.current.refresh();
+    });
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'failed', retrying: true })
+    );
+    await act(async () => answer({ data: { servers: [] } }));
+    expect(tools()).toEqual({ state: 'ready', servers: [] });
+  });
+
+  // The servers that listed stay shown while the one that failed is read
+  // again: the fields keep their controls under the cursor.
   it('lists again on refresh the tools that a server failed', async () => {
+    const listed = { server: 'gmail', tools: [] };
     const failed = { server: 'drive', tools: [], error: 'API disabled' };
-    getTools.mockResolvedValueOnce({ data: { servers: [failed] } });
+    let answer: (value: unknown) => void = () => undefined;
+    getTools
+      .mockResolvedValueOnce({ data: { servers: [listed, failed] } })
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderConnections('local', 'connection: tracker\n');
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'ready', servers: [listed, failed] })
+    );
+
+    act(() => {
+      if (result.current.state === 'ready') result.current.refresh();
+    });
+    await waitFor(() =>
+      expect(tools()).toEqual({
+        state: 'ready',
+        servers: [listed, failed],
+        retrying: true,
+      })
+    );
+    await act(async () =>
+      answer({ data: { servers: [listed, { server: 'drive', tools: [] }] } })
+    );
+    expect(tools()).toEqual({
+      state: 'ready',
+      servers: [listed, { server: 'drive', tools: [] }],
+    });
+    expect(getTools).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the listed servers when a listing read again fails', async () => {
+    const failed = { server: 'drive', tools: [], error: 'API disabled' };
+    getTools
+      .mockResolvedValueOnce({ data: { servers: [failed] } })
+      .mockRejectedValueOnce(new Error('offline'));
     const { result } = renderConnections('local', 'connection: tracker\n');
     const tools = () =>
       result.current.state === 'ready' ? result.current.list[0]?.tools : null;
@@ -237,9 +342,9 @@ describe('useEditorConnections', () => {
     act(() => {
       if (result.current.state === 'ready') result.current.refresh();
     });
+    await waitFor(() => expect(getTools).toHaveBeenCalledTimes(2));
     await waitFor(() =>
-      expect(tools()).toEqual({ state: 'ready', servers: [] })
+      expect(tools()).toEqual({ state: 'ready', servers: [failed] })
     );
-    expect(getTools).toHaveBeenCalledTimes(2);
   });
 });

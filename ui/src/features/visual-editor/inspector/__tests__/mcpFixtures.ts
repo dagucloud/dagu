@@ -150,7 +150,13 @@ export const github: EditorConnectionHint = {
 };
 
 export function ready(list: EditorConnectionHint[]): EditorConnections {
-  return { state: 'ready', workspace: 'ops', list, refresh: vi.fn() };
+  return {
+    state: 'ready',
+    workspace: 'ops',
+    list,
+    refresh: vi.fn(),
+    readTools: vi.fn(),
+  };
 }
 
 /** Renders the mcp.call form with connections. */

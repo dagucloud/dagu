@@ -601,6 +601,7 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
             },
           ],
           refresh: vi.fn(),
+          readTools: vi.fn(),
         },
       });
       openForm('ve-canvas-node-steps[0]');

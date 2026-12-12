@@ -70,7 +70,13 @@ const claude: EditorConnectionHint = {
 };
 
 function ready(list: EditorConnectionHint[]): EditorConnections {
-  return { state: 'ready', workspace: 'ops', list, refresh: vi.fn() };
+  return {
+    state: 'ready',
+    workspace: 'ops',
+    list,
+    refresh: vi.fn(),
+    readTools: vi.fn(),
+  };
 }
 
 function renderField(

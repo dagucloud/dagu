@@ -16,16 +16,22 @@ export type ConnectionTool = components['schemas']['ConnectionTool'];
  * The MCP servers of a connection and their tools, as the editor read them.
  * `none` for a connection without MCP servers, `unlisted` for a static mcp
  * connection, whose tools the server does not list, and `unread` while no
- * step names the connection: the editor lists the tools of a named
- * connection alone.
+ * step names the connection and no field asks for them: the editor lists
+ * the tools of a named connection alone. `retrying` marks a listing that
+ * failed, as a whole or for a server, while it is read again: it stays
+ * shown until the new listing replaces it.
  */
 export type EditorConnectionTools =
   | { state: 'none' }
   | { state: 'unlisted' }
   | { state: 'unread' }
   | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; servers: ConnectionToolServer[] };
+  | { state: 'failed'; retrying?: boolean }
+  | {
+      state: 'ready';
+      servers: ConnectionToolServer[];
+      retrying?: boolean;
+    };
 
 /** A connection of the DAG's workspace, as the editor offers it. */
 export interface EditorConnectionHint {
@@ -43,7 +49,8 @@ export interface EditorConnectionHint {
  * off, before the DAG is read, and for a DAG of a remote node, whose
  * connections this server does not serve. `workspace` is the workspace
  * that the list was read for, as the connection pages name it. `refresh`
- * reads the list again, and the tools that failed to list.
+ * reads the list again, and the tools that failed to list. `readTools`
+ * asks for the tools of a connection that a field shows, once.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
@@ -54,6 +61,7 @@ export type EditorConnections =
       workspace: string;
       list: EditorConnectionHint[];
       refresh(): void;
+      readTools(name: string): void;
     };
 
 /** The connections of an editor without a list. */

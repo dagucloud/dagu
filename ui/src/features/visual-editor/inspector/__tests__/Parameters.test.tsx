@@ -239,6 +239,7 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
       },
     ],
     refresh: vi.fn(),
+    readTools: vi.fn(),
   };
   const step = (connection: string): StepView => ({
     ...httpStep,
