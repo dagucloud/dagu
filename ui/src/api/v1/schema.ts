@@ -10650,6 +10650,7 @@ export interface components {
             role: components["schemas"]["UserRole"];
             workspaceAccess: components["schemas"]["WorkspaceAccess"];
             projectGrants?: components["schemas"]["ProjectGrants"];
+            effectiveAccess?: components["schemas"]["APIKeyAccess"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: APIKeyAllowedSurfaces[];
             /**
@@ -10686,6 +10687,12 @@ export interface components {
              * @description Last authentication timestamp
              */
             lastUsedAt?: string | null;
+        };
+        /** @description Access of a user's API key under its owner's current access: in the server, each workspace, and each project, the lower of the key's role and the owner's, and no role where either has none. Present only on a user's key whose owner exists and is enabled. */
+        APIKeyAccess: {
+            role: components["schemas"]["UserRole"];
+            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description API key response */
         APIKeyResponse: {

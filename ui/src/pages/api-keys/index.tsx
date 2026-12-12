@@ -43,7 +43,60 @@ import { I18nProps } from '@/i18n/I18nProps';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 
 type APIKey = components['schemas']['APIKey'];
+type APIKeyAccess = components['schemas']['APIKeyAccess'];
 const COMMUNITY_API_KEY_LIMIT = 2;
+
+/** Describes project grants so that equal grants, in any order, compare equal. */
+function grantsSignature(access: APIKeyAccess): string {
+  return (access.projectGrants ?? [])
+    .map((grant) => `${grant.project}=${grant.role}`)
+    .sort()
+    .join(',');
+}
+
+/** Describes access so that equal access, in any order, compares equal. */
+function accessSignature(access: APIKeyAccess): string {
+  const workspaces = access.workspaceAccess.all
+    ? '*'
+    : access.workspaceAccess.grants
+        .map((grant) => `${grant.workspace}=${grant.role}`)
+        .sort()
+        .join(',');
+  return `${access.role}|${workspaces}|${grantsSignature(access)}`;
+}
+
+/**
+ * Shows the access a user's key runs with when its owner's current access
+ * limits it below the key's own access, and nothing otherwise.
+ */
+function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
+  const effective = apiKey.effectiveAccess;
+  if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
+    return null;
+  }
+  const grants = effective.projectGrants ?? [];
+  return (
+    <div className="mt-1 flex flex-col items-start gap-0.5 text-xs text-muted-foreground">
+      <span className="flex items-center gap-1">
+        <AlertTriangle className="h-3 w-3 shrink-0 text-warning" />
+        <I18nText text="Owner's access limits it to" />
+      </span>
+      <RoleBadge
+        role={effective.role}
+        workspaceAccess={effective.workspaceAccess}
+      />
+      {grantsSignature(effective) !== grantsSignature(apiKey) && (
+        <span>
+          {grants.length > 0 ? (
+            grants.map((grant) => `${grant.project}: ${grant.role}`).join(', ')
+          ) : (
+            <I18nText text="No project roles" />
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function surfaceLabel(surface: string): string {
   if (surface === 'rest_api') return 'REST';
@@ -283,6 +336,7 @@ export default function APIKeysPage() {
                       role={key.role}
                       workspaceAccess={key.workspaceAccess}
                     />
+                    <OwnerLimit apiKey={key} />
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">

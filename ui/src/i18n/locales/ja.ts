@@ -1168,6 +1168,7 @@ export const baseJapanese = {
   'No path information available': 'パス情報が利用できません',
   'No profile': 'プロファイルなし',
   'No profiles found.': 'プロファイルが見つかりません。',
+  'No project roles': 'プロジェクトのロールなし',
   'No queued items in this queue.':
     'このキューにキューイングされた項目はありません。',
   'No remote nodes configured': 'リモートノードが設定されていません',
@@ -1336,6 +1337,7 @@ export const baseJapanese = {
   Overview: '概要',
   'Overview views': '概要ビュー',
   'Owner User ID': 'オーナーユーザー ID',
+  "Owner's access limits it to": 'オーナーの権限による上限:',
   Page: 'ページ',
   'Page 1': '1 ページ目',
   'page to activate one.': 'ページでアクティベートしてください。',

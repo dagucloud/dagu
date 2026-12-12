@@ -355,6 +355,40 @@ describe('APIKeysPage', () => {
       await screen.findByText(/Community installs can manage up to 2 API keys/i)
     ).toBeVisible();
   });
+
+  // A user's key whose owner has less access shows the access it runs
+  // with beside its own; one its owner does not limit shows only its own.
+  it('shows the access an owner limits a user key to', async () => {
+    const userKey = (id: string, effectiveRole: UserRole): APIKey => ({
+      ...makeAPIKey(id),
+      role: UserRole.developer,
+      attributionClass: APIKeyAttributionClass.user_owned,
+      ownerUserId: 'user-alice',
+      ownerUsername: 'alice',
+      effectiveAccess: {
+        role: effectiveRole,
+        workspaceAccess: { all: true, grants: [] },
+      },
+    });
+    renderPage({
+      license: { valid: true, plan: 'pro', community: false, source: 'file' },
+      apiKeys: [
+        userKey('limited', UserRole.viewer),
+        userKey('full', UserRole.developer),
+      ],
+    });
+
+    const limited = (await screen.findByText('api-key-limited')).closest('tr');
+    expect(
+      within(limited!).getByText("Owner's access limits it to")
+    ).toBeVisible();
+    expect(within(limited!).getByText('developer')).toBeVisible();
+    expect(within(limited!).getByText('viewer')).toBeVisible();
+    const full = screen.getByText('api-key-full').closest('tr');
+    expect(
+      within(full!).queryByText("Owner's access limits it to")
+    ).not.toBeInTheDocument();
+  });
 });
 
 describe('buildMCPServerURL', () => {

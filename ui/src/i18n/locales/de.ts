@@ -1177,6 +1177,7 @@ export const baseGerman = {
   'No path information available': 'Keine Pfadangaben vorhanden',
   'No profile': 'Kein Profil',
   'No profiles found.': 'Keine Profile gefunden.',
+  'No project roles': 'Keine Projektrollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
   'No remote nodes configured': 'Keine entfernten Knoten eingerichtet',
@@ -1351,6 +1352,7 @@ export const baseGerman = {
   Overview: 'Übersicht',
   'Overview views': 'Übersichtsansichten',
   'Owner User ID': 'Benutzer-ID des Besitzers',
+  "Owner's access limits it to": 'Durch den Zugriff des Besitzers begrenzt auf',
   Page: 'Seite',
   'Page 1': 'Seite 1',
   'page to activate one.': 'Seite, um eine zu aktivieren.',
