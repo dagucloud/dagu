@@ -1593,6 +1593,19 @@ export const baseFrench = {
   'Use the name {name}': 'Utiliser le nom {name}',
   'Clear the connection': 'Effacer la connexion',
   'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
+  'Open connection': 'Ouvrir la connexion',
+  'Open connection {name}': 'Ouvrir la connexion {name}',
+  '{name} was added but is not listed yet.':
+    '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
+  '{name} was added but is not connected yet.':
+    '{name} a été ajoutée mais n’est pas encore connectée.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Seul un gestionnaire de cet espace de travail ajoute ou reconnecte des connexions.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Seul un gestionnaire de ce projet ajoute ou reconnecte des connexions.',
+  'Add a model connection with {command}.':
+    'Ajoutez une connexion de modèle avec {command}.',
+  "Couldn't load the connections.": 'Impossible de charger les connexions.',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',

@@ -15,11 +15,11 @@ import {
   type ConnectionTool,
   type ConnectionToolServer,
   type ConnectionUse,
-  type EditorConnectionHint,
 } from '../connectionSchema';
 import { buildAugmentedDAGSchema } from '../customActionSchema';
+import { connectionHint } from './connectionHint';
 
-const tracker: EditorConnectionHint = {
+const tracker = connectionHint({
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
   status: ConnectionStatus.connected,
@@ -44,15 +44,15 @@ const tracker: EditorConnectionHint = {
       },
     ],
   },
-};
-const github: EditorConnectionHint = {
+});
+const github = connectionHint({
   name: 'github',
   provider: ConnectionProviderName.oauth2,
   status: ConnectionStatus.connected,
   tools: { state: 'none' },
-};
+});
 // A connection whose services are presets with MCP servers.
-const notes: EditorConnectionHint = {
+const notes = connectionHint({
   name: 'notes',
   provider: ConnectionProviderName.google,
   status: ConnectionStatus.needs_reconnect,
@@ -65,13 +65,13 @@ const notes: EditorConnectionHint = {
       },
     ],
   },
-};
-const claude: EditorConnectionHint = {
+});
+const claude = connectionHint({
   name: 'claude',
   provider: ConnectionProviderName.model,
   status: ConnectionStatus.connected,
   tools: { state: 'none' },
-};
+});
 
 // Two services of one connection that list a tool of the same name.
 const search = (description: string): ConnectionTool => ({

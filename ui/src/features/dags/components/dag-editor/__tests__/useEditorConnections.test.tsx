@@ -101,21 +101,13 @@ describe('useEditorConnections', () => {
     expect(options).toMatchObject({ shouldRetryOnError: false });
   });
 
-  it('gives the status and account of each connection', () => {
+  it('gives each connection as the server lists it', () => {
     const { result } = renderConnections('local', '', { workspace: 'ops' });
 
     expect(result.current).toEqual({
       state: 'ready',
       workspace: 'ops',
-      list: [
-        {
-          name: 'tracker',
-          provider: 'mcp',
-          status: 'needs_reconnect',
-          account: 'ops@example.com',
-          tools: { state: 'unread' },
-        },
-      ],
+      list: [{ ...tracker, tools: { state: 'unread' } }],
       refresh: expect.any(Function),
       readTools: expect.any(Function),
     });

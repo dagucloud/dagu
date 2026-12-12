@@ -209,9 +209,10 @@ export function useEditorConnections(
     }
   }, [client, refreshes, scope, tools, toolsKey, wantedKey]);
 
-  const refresh = React.useCallback(() => {
-    void mutate();
+  const refresh = React.useCallback(async () => {
     setRefreshes((count) => count + 1);
+    // A failed read keeps the last list and resolves all the same.
+    await mutate();
   }, [mutate]);
   useConnectionAttentionChange(enabled, refresh);
 
@@ -236,10 +237,7 @@ export function useEditorConnections(
       state: 'ready',
       workspace: scope,
       list: connections.map((connection) => ({
-        name: connection.name,
-        provider: connection.provider,
-        status: connection.status,
-        account: connection.account || undefined,
+        ...connection,
         tools: isUnlisted(connection)
           ? UNLISTED_TOOLS
           : hasTools(connection)

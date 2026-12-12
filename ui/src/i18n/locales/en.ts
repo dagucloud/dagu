@@ -1541,6 +1541,19 @@ export const baseEnglish = {
   'Use the name {name}': 'Use the name {name}',
   'Clear the connection': 'Clear the connection',
   'Open the connection to fix it': 'Open the connection to fix it',
+  'Open connection': 'Open connection',
+  'Open connection {name}': 'Open connection {name}',
+  '{name} was added but is not listed yet.':
+    '{name} was added but is not listed yet.',
+  '{name} was added but is not connected yet.':
+    '{name} was added but is not connected yet.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Only a manager of this workspace adds or reconnects connections.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Only a manager of this project adds or reconnects connections.',
+  'Add a model connection with {command}.':
+    'Add a model connection with {command}.',
+  "Couldn't load the connections.": "Couldn't load the connections.",
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
   Routes: 'Routes',
   'Add entry': 'Add entry',

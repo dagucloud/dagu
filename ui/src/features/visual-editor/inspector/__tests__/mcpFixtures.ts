@@ -4,6 +4,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { vi } from 'vitest';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import type {
   ConnectionTool,
   EditorConnectionTools,
@@ -87,12 +88,13 @@ export function tracker(
     servers: [{ server: '', tools: [createIssue, listIssues, ping] }],
   }
 ): EditorConnectionHint {
-  return {
+  return connectionHint({
     name: 'tracker',
     provider: ConnectionProviderName.mcp,
     status: ConnectionStatus.connected,
+    resource: 'https://mcp.example.com/mcp',
     tools,
-  };
+  });
 }
 
 /** A google connection: a server for each of its services. */
@@ -134,28 +136,28 @@ export function work(
     ],
   }
 ): EditorConnectionHint {
-  return {
+  return connectionHint({
     name: 'work',
     provider: ConnectionProviderName.google,
     status: ConnectionStatus.connected,
     tools,
-  };
+  });
 }
 
 /** An OAuth2 connection without MCP servers. */
-export const github: EditorConnectionHint = {
+export const github: EditorConnectionHint = connectionHint({
   name: 'github',
   provider: ConnectionProviderName.oauth2,
   status: ConnectionStatus.connected,
   tools: { state: 'none' },
-};
+});
 
 export function ready(list: EditorConnectionHint[]): EditorConnections {
   return {
     state: 'ready',
     workspace: 'ops',
     list,
-    refresh: vi.fn(),
+    refresh: vi.fn(async () => undefined),
     readTools: vi.fn(),
   };
 }
