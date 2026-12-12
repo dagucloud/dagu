@@ -1859,8 +1859,8 @@ func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[str
 	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, taskNeeds{connectionConsumers: needs.connectionConsumers}) {
 		return errNoConnectionWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, needs) {
-		return errNoSandboxWorkers
+	if err := sandboxShortfall(healthyWorkers, &coordinatorv1.Task{WorkerSelector: selector, TargetWorkerId: targetWorkerID}, needs); err != nil {
+		return err
 	}
 	return errNoAvailableWorkers
 }
@@ -2008,14 +2008,20 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 			return err
 		}
 	}
-	// The sandbox is what is missing only when no worker that passes every
-	// other criterion has a mode.
-	if !slices.ContainsFunc(healthyWorkers, func(worker dispatch.WorkerHeartbeatRecord) bool {
-		return workerTakes(worker, task, needs())
+	return sandboxShortfall(healthyWorkers, task, needs())
+}
+
+// sandboxShortfall returns errNoSandboxWorkers when no worker of workers can
+// take task by every criterion of the match, the sandbox need included. It
+// is the last step of each diagnosis, so the workers that reach it pass every
+// other criterion and the sandbox is what is missing.
+func sandboxShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) error {
+	if slices.ContainsFunc(workers, func(worker dispatch.WorkerHeartbeatRecord) bool {
+		return workerTakes(worker, task, needs)
 	}) {
-		return errNoSandboxWorkers
+		return nil
 	}
-	return nil
+	return errNoSandboxWorkers
 }
 
 // workerTakes reports whether the worker of record can take task by every
