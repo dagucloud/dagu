@@ -4,6 +4,7 @@
 package runtime_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
@@ -116,9 +118,246 @@ func TestUnsettledFailureIsNotRetried(t *testing.T) {
 			))
 			result := plan.assertRun(t, ir.Failed)
 			result.assertNodeStatus(t, "probe", ir.NodeFailed)
+			assert.True(t, result.nodeByName(t, "probe").State().Unsettled)
 			assert.Equal(t, int32(1), calls.Load())
 		})
 	}
+}
+
+// An unsettled failure is not retried automatically by DAG-level retry_policy,
+// so the failure handler runs immediately instead of waiting for an auto-retry.
+func TestUnsettledFailureRunsOnFailure(t *testing.T) {
+	t.Parallel()
+	calls := &atomic.Int32{}
+	failureRuns := &atomic.Int32{}
+	probeType := "test-unsettled-handler-probe-" + t.Name()
+	handlerType := "test-unsettled-handler-ok-" + t.Name()
+	runtimeexec.RegisterExecutor(probeType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return unsettledProbe{calls: calls}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return countProbe{calls: failureRuns}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(probeType)
+		runtimeexec.UnregisterExecutor(handlerType)
+	})
+
+	r := setupRunner(t,
+		withDAGAutoRetry(0, 2, true),
+		withOnFailure(newStep("onFailure", withExecutorType(handlerType))),
+	)
+	result := r.newPlan(t, newStep("probe", withExecutorType(probeType))).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "probe", ir.NodeFailed)
+	assert.True(t, result.nodeByName(t, "probe").State().Unsettled)
+	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, int32(1), failureRuns.Load())
+}
+
+// If a settled step fails while automatic DAG retries remain, onFailure is
+// initially deferred; if onExit then fails unsettled, automatic retries will
+// be skipped so the deferred onFailure must still run.
+func TestUnsettledOnExitRunsDeferredOnFailure(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		exitUnsettled bool
+		wantFailure   int32
+	}{
+		"unsettled onExit runs deferred onFailure": {exitUnsettled: true, wantFailure: 1},
+		"settled onExit keeps onFailure deferred":  {exitUnsettled: false, wantFailure: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stepCalls := &atomic.Int32{}
+			exitCalls := &atomic.Int32{}
+			failureRuns := &atomic.Int32{}
+			stepType := "test-settled-step-" + t.Name()
+			exitType := "test-exit-probe-" + t.Name()
+			handlerType := "test-failure-probe-" + t.Name()
+			runtimeexec.RegisterExecutor(stepType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return settledFailProbe{calls: stepCalls}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			runtimeexec.RegisterExecutor(exitType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				if tc.exitUnsettled {
+					return unsettledProbe{calls: exitCalls}, nil
+				}
+				return settledFailProbe{calls: exitCalls}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return countProbe{calls: failureRuns}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() {
+				runtimeexec.UnregisterExecutor(stepType)
+				runtimeexec.UnregisterExecutor(exitType)
+				runtimeexec.UnregisterExecutor(handlerType)
+			})
+
+			r := setupRunner(t,
+				withDAGAutoRetry(0, 2, true),
+				withOnExit(newStep("onExit", withExecutorType(exitType))),
+				withOnFailure(newStep("onFailure", withExecutorType(handlerType))),
+			)
+			result := r.newPlan(t, newStep("step", withExecutorType(stepType))).assertRun(t, ir.Failed)
+			result.assertNodeStatus(t, "step", ir.NodeFailed)
+			assert.False(t, result.nodeByName(t, "step").State().Unsettled)
+			assert.Equal(t, int32(1), stepCalls.Load())
+			assert.Equal(t, int32(1), exitCalls.Load())
+			assert.Equal(t, tc.wantFailure, failureRuns.Load())
+		})
+	}
+}
+
+type settledFailProbe struct{ calls *atomic.Int32 }
+
+func (settledFailProbe) SetStdout(io.Writer)  {}
+func (settledFailProbe) SetStderr(io.Writer)  {}
+func (settledFailProbe) Kill(os.Signal) error { return nil }
+func (p settledFailProbe) Run(context.Context) error {
+	p.calls.Add(1)
+	return io.ErrUnexpectedEOF
+}
+
+// A DAG-level timeout on an unsettled step aborts the node while failing the
+// run; the unsettled flag still runs onFailure immediately instead of waiting
+// for an automatic DAG retry.
+func TestUnsettledDAGTimeoutRunsOnFailure(t *testing.T) {
+	t.Parallel()
+	calls := &atomic.Int32{}
+	failureRuns := &atomic.Int32{}
+	probeType := "test-unsettled-dag-timeout-probe-" + t.Name()
+	handlerType := "test-unsettled-dag-timeout-ok-" + t.Name()
+	runtimeexec.RegisterExecutor(probeType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return blockingUnsettledProbe{calls: calls}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	runtimeexec.RegisterExecutor(handlerType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return countProbe{calls: failureRuns}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() {
+		runtimeexec.UnregisterExecutor(probeType)
+		runtimeexec.UnregisterExecutor(handlerType)
+	})
+
+	r := setupRunner(t,
+		withTimeout(30*time.Millisecond),
+		withDAGAutoRetry(0, 2, true),
+		withOnFailure(newStep("onFailure", withExecutorType(handlerType))),
+	)
+	result := r.newPlan(t, newStep("probe", withExecutorType(probeType))).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "probe", ir.NodeAborted)
+	assert.True(t, result.nodeByName(t, "probe").State().Unsettled)
+	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, int32(1), failureRuns.Load())
+}
+
+// A step-level timeout that arrives while an operation is unsettled preserves
+// the unsettled flag and prevents step-level retries and repeats.
+func TestUnsettledStepTimeoutPreservesFlag(t *testing.T) {
+	t.Parallel()
+	calls := &atomic.Int32{}
+	probeType := "test-unsettled-step-timeout-probe-" + t.Name()
+	runtimeexec.RegisterExecutor(probeType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return blockingUnsettledProbe{calls: calls}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(probeType) })
+
+	r := setupRunner(t)
+	result := r.newPlan(t, newStep("probe",
+		withExecutorType(probeType),
+		withRetryPolicy(2, 10*time.Millisecond),
+		withRepeatPolicy(true, 10*time.Millisecond),
+		func(step *ir.Step) {
+			step.Timeout = 30 * time.Millisecond
+			step.RepeatPolicy.Limit = 3
+		},
+	)).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "probe", ir.NodeFailed)
+	assert.True(t, result.nodeByName(t, "probe").State().Unsettled)
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// An output-capture failure after an unsettled step error still preserves the
+// unsettled marker so step-level retry and repeat policies do not rerun it.
+func TestUnsettledOutputCaptureErrorNoRetry(t *testing.T) {
+	t.Parallel()
+	calls := &atomic.Int32{}
+	probeType := "test-unsettled-output-capture-probe-" + t.Name()
+	runtimeexec.RegisterExecutor(probeType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &oversizedUnsettledProbe{calls: calls}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(probeType) })
+
+	r := setupRunner(t)
+	result := r.newPlan(t, newStep("probe",
+		withExecutorType(probeType),
+		withOutput("OUT"),
+		withRetryPolicy(2, 10*time.Millisecond),
+		withRepeatPolicy(true, 10*time.Millisecond),
+		func(step *ir.Step) { step.RepeatPolicy.Limit = 3 },
+	)).assertRun(t, ir.Failed)
+	result.assertNodeStatus(t, "probe", ir.NodeFailed)
+	state := result.nodeByName(t, "probe").State()
+	assert.True(t, state.Unsettled)
+	assert.ErrorContains(t, state.Error, "output exceeded maximum size limit")
+	assert.Equal(t, int32(1), calls.Load())
+}
+
+// A manual retry plan resets a failed unsettled node so a person can rerun it
+// after checking the application, clearing the unsettled marker for the new attempt.
+func TestUnsettledManualRetryClearsFlag(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{Name: "probe"}
+	dag := &ir.DAG{Name: "manual-retry", Steps: []ir.Step{step}}
+	node := runtime.NewNode(step, runtime.NodeState{
+		Status:    ir.NodeFailed,
+		Error:     runtimeexec.Unsettled(io.ErrUnexpectedEOF),
+		Unsettled: true,
+	})
+
+	retryPlan, err := runtime.CreateRetryPlan(t.Context(), dag, node)
+	require.NoError(t, err)
+	reset := retryPlan.GetNodeByName("probe")
+	require.NotNil(t, reset)
+	assert.Equal(t, ir.NodeNotStarted, reset.State().Status)
+	assert.False(t, reset.State().Unsettled)
+	assert.Nil(t, reset.State().Error)
+}
+
+type blockingUnsettledProbe struct{ calls *atomic.Int32 }
+
+func (blockingUnsettledProbe) SetStdout(io.Writer)  {}
+func (blockingUnsettledProbe) SetStderr(io.Writer)  {}
+func (blockingUnsettledProbe) Kill(os.Signal) error { return nil }
+func (p blockingUnsettledProbe) Run(ctx context.Context) error {
+	p.calls.Add(1)
+	<-ctx.Done()
+	return fmt.Errorf("probe: %w", runtimeexec.Unsettled(io.ErrUnexpectedEOF))
+}
+
+type oversizedUnsettledProbe struct {
+	calls  *atomic.Int32
+	stdout io.Writer
+}
+
+func (p *oversizedUnsettledProbe) SetStdout(w io.Writer) { p.stdout = w }
+func (*oversizedUnsettledProbe) SetStderr(io.Writer)     {}
+func (*oversizedUnsettledProbe) Kill(os.Signal) error    { return nil }
+func (p *oversizedUnsettledProbe) Run(context.Context) error {
+	p.calls.Add(1)
+	if p.stdout != nil {
+		_, _ = p.stdout.Write(bytes.Repeat([]byte("x"), 1024*1024+16))
+	}
+	return fmt.Errorf("probe: %w", runtimeexec.Unsettled(io.ErrUnexpectedEOF))
+}
+
+type countProbe struct{ calls *atomic.Int32 }
+
+func (countProbe) SetStdout(io.Writer)  {}
+func (countProbe) SetStderr(io.Writer)  {}
+func (countProbe) Kill(os.Signal) error { return nil }
+func (p countProbe) Run(context.Context) error {
+	p.calls.Add(1)
+	return nil
 }
 
 // logProbe records the stdout log that the runner gives it.

@@ -2237,6 +2237,8 @@ func TestApplyAgentSessionRestart(t *testing.T) {
 
 	node := &ir.Node{
 		Status:       ir.NodeWaiting,
+		Error:        "unconfirmed action",
+		Unsettled:    true,
 		ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleAssistant, Content: "old"}},
 		AgentSession: &ir.AgentSession{
 			Provider: "opencode", SessionID: "session-old", Generation: 2,
@@ -2251,6 +2253,8 @@ func TestApplyAgentSessionRestart(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	assert.Empty(t, node.Error)
+	assert.False(t, node.Unsettled)
 	assert.Equal(t, 3, node.AgentSession.Generation)
 	assert.Empty(t, node.AgentSession.SessionID)
 	assert.Equal(t, "session-old", node.AgentSession.DiscardedSessionID)

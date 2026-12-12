@@ -724,6 +724,28 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 	}
 }
 
+// HasUnsettledFailure reports whether any failed or aborted node in the run
+// recorded an unsettled failure. Automatic DAG-level retries skip such runs so
+// an unconfirmed action is not repeated without a person checking first.
+func (st *DAGRunStatus) HasUnsettledFailure() bool {
+	if st == nil {
+		return false
+	}
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
+		return true
+	}
+	for _, h := range st.handlerNodes() {
+		if isUnsettledFailureNode(h.node) {
+			return true
+		}
+	}
+	return false
+}
+
+func isUnsettledFailureNode(node *Node) bool {
+	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
+}
+
 func normalizeAbortHandlerLookup(name string) string {
 	if name == legacyAbortHandlerName {
 		return canonicalAbortHandlerName
