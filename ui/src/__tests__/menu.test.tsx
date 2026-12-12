@@ -463,13 +463,12 @@ describe('sidebar menu', () => {
     ).toBeNull();
   });
 
-  it('shows Git Sync to all-workspace viewers', () => {
+  it('shows Git Sync to server-wide viewers', () => {
     useAuthMock.mockReturnValue({
       user: {
         id: 'viewer-1',
         username: 'viewer',
         role: UserRole.viewer,
-        workspaceAccess: { all: true, grants: [] },
       },
     });
 

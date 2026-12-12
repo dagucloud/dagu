@@ -15,7 +15,7 @@ import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatAbsoluteTime } from '@/lib/dagRunTiming';
 import { DEFAULT_PROJECT_NAME } from '@/lib/project';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
 import { DotenvBlock } from './DotenvBlock';
 import {

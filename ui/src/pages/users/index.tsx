@@ -333,9 +333,15 @@ export default function UsersPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
-                      {user.role}
-                    </span>
+                    {user.role ? (
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
+                        {user.role}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">
+                        <I18nText text={'None'} />
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     <AuthProviderBadge

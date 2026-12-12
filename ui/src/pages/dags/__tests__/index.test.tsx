@@ -49,7 +49,6 @@ const {
   showErrorMock,
   updateViewMock,
   userPreferences,
-  workspaceWriteCheckMock,
   permissions,
 } = vi.hoisted(() => ({
   clientDeleteMock: vi.fn(),
@@ -67,7 +66,6 @@ const {
   userPreferences: {
     pageLimit: 200,
   },
-  workspaceWriteCheckMock: vi.fn(),
   permissions: { write: true, views: true },
 }));
 
@@ -81,7 +79,6 @@ vi.mock('@/contexts/UserPreference', () => ({
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => permissions.write,
   useCanManageViews: () => permissions.views,
-  useWorkspaceWriteCheck: () => workspaceWriteCheckMock,
 }));
 
 vi.mock('@/components/ui/error-modal', () => ({
@@ -514,8 +511,6 @@ describe('DagsPage', () => {
     clientPutMock.mockResolvedValue({});
     listMutateMock.mockReset();
     showErrorMock.mockReset();
-    workspaceWriteCheckMock.mockReset();
-    workspaceWriteCheckMock.mockReturnValue(true);
     sharedWorkflowViewState.views = [];
     createViewMock.mockReset();
     updateViewMock.mockReset();
@@ -1175,23 +1170,15 @@ describe('DagsPage', () => {
     expect(listMutateMock).toHaveBeenCalledTimes(reloadsBefore + 1);
   });
 
-  // Write access can differ between workflows of different workspaces.
-  it('checks edit and pin permission against each workflow workspace', () => {
-    dagsPageResponse.dags = [
-      { fileName: 'demo.yaml', dag: { name: 'demo' }, latestDAGRun: {} },
-      {
-        fileName: 'ops.yaml',
-        dag: { name: 'ops', workspace: 'ops' } as { name: string },
-        latestDAGRun: {},
-      },
-    ];
-    workspaceWriteCheckMock.mockImplementation(
-      (workspace?: string) => workspace === 'ops'
-    );
+  // The role in the project decides edits and pins of every workflow.
+  it('checks edit and pin permission against the write role', () => {
+    permissions.write = false;
+    onTestFinished(() => {
+      permissions.write = true;
+    });
     renderPage();
 
     for (const permission of ['data-can-edit', 'data-can-pin']) {
-      expect(screen.getByText('ops.yaml')).toHaveAttribute(permission, 'true');
       expect(screen.getByText('demo.yaml')).toHaveAttribute(
         permission,
         'false'

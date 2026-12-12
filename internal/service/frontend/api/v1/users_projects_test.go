@@ -14,14 +14,12 @@ import (
 )
 
 // newProjectUserRequest returns a request for a user whose only roles are
-// grants on projects: viewer limited to no workspace, plus the grants.
+// grants on projects: no server-wide role, and the grants.
 func newProjectUserRequest(username string, grants ...api.ProjectGrant) api.CreateUserRequest {
 	return api.CreateUserRequest{
-		Username:        username,
-		Password:        "testpass123",
-		Role:            api.UserRoleViewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-		ProjectGrants:   &grants,
+		Username:      username,
+		Password:      "testpass123",
+		ProjectGrants: &grants,
 	}
 }
 
@@ -60,6 +58,7 @@ func TestUsers_ProjectGrants(t *testing.T) {
 
 	created := createUser(t, server, adminToken, newProjectUserRequest("alice",
 		api.ProjectGrant{Project: "Payments", Role: api.UserRoleDeveloper}))
+	assert.Nil(t, created.Role)
 	require.NotNil(t, created.ProjectGrants)
 	assert.Equal(t, api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}, *created.ProjectGrants)
 
@@ -86,14 +85,6 @@ func TestUsers_ProjectGrants(t *testing.T) {
 	assert.Equal(t, grants, *read.User.ProjectGrants)
 	assert.Equal(t, map[string]api.UserRole{"infra": api.UserRoleOperator}, projectRoles(t, server, userToken))
 
-	// A change of role and workspace access that leaves the grants out keeps
-	// them, so it may leave the user no server-wide role.
-	viewer := api.UserRoleViewer
-	server.Client().Patch("/api/v1/users/"+created.Id, api.UpdateUserRequest{
-		Role:            &viewer,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
-	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
-
 	refused := []struct {
 		name    string
 		request api.CreateUserRequest
@@ -109,4 +100,67 @@ func TestUsers_ProjectGrants(t *testing.T) {
 				Send(t)
 		})
 	}
+}
+
+// A user's server-wide role is set with role and removed with clearRole; a
+// user without one has only the roles of its grants, and the API leaves its
+// role out. workspaceAccess, which v3.0 removed, is ignored as any unknown
+// field is, so it grants nothing.
+func TestUsers_ServerWideRole(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "payments")
+	adminToken := getAdminToken(t, server)
+
+	created := createUser(t, server, adminToken, api.CreateUserRequest{
+		Username: "alice",
+		Password: "testpass123",
+		Role:     new(api.UserRoleOperator),
+	})
+	require.NotNil(t, created.Role)
+	assert.Equal(t, api.UserRoleOperator, *created.Role)
+
+	grants := api.ProjectGrants{{Project: "payments", Role: api.UserRoleDeveloper}}
+	update := func(request api.UpdateUserRequest, status int) api.User {
+		t.Helper()
+		resp := server.Client().Patch("/api/v1/users/"+created.Id, request).
+			WithBearerToken(adminToken).
+			ExpectStatus(status).
+			Send(t)
+		var result api.UserResponse
+		resp.Unmarshal(t, &result)
+		return result.User
+	}
+
+	// Without grants, removing the role would leave the user no role at all.
+	update(api.UpdateUserRequest{ClearRole: new(true)}, http.StatusBadRequest)
+	update(api.UpdateUserRequest{Role: new(api.UserRoleViewer), ClearRole: new(true)}, http.StatusBadRequest)
+
+	updated := update(api.UpdateUserRequest{ClearRole: new(true), ProjectGrants: &grants}, http.StatusOK)
+	assert.Nil(t, updated.Role)
+	require.NotNil(t, updated.ProjectGrants)
+	assert.Equal(t, grants, *updated.ProjectGrants)
+	userToken := loginAndGetToken(t, server, "alice", "testpass123")
+	assert.Equal(t, map[string]api.UserRole{"payments": api.UserRoleDeveloper}, projectRoles(t, server, userToken))
+
+	// Setting a role again makes it server-wide and keeps the grants.
+	updated = update(api.UpdateUserRequest{Role: new(api.UserRoleViewer)}, http.StatusOK)
+	require.NotNil(t, updated.Role)
+	assert.Equal(t, api.UserRoleViewer, *updated.Role)
+	require.NotNil(t, updated.ProjectGrants)
+	assert.Equal(t, grants, *updated.ProjectGrants)
+
+	resp := server.Client().Post("/api/v1/users", map[string]any{
+		"username":        "bob",
+		"password":        "testpass123",
+		"workspaceAccess": map[string]any{"all": true, "grants": []any{}},
+		"projectGrants":   grants,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	var bob api.UserResponse
+	resp.Unmarshal(t, &bob)
+	assert.Nil(t, bob.User.Role)
+
+	server.Client().Post("/api/v1/users", api.CreateUserRequest{
+		Username: "carol",
+		Password: "testpass123",
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
 }

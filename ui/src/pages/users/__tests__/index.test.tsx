@@ -87,11 +87,6 @@ function makeUser(overrides: Partial<User> = {}): User {
   return {
     id: 'oidc-user',
     username: 'oidc-user@example.com',
-    role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants: [{ workspace: 'payments', role: UserRole.operator }],
-    },
     authProvider: UserAuthProvider.oidc,
     isDisabled: false,
     createdAt: '2026-07-20T00:00:00Z',
@@ -401,14 +396,12 @@ describe('UsersPage', () => {
     expect(JSON.parse(request.body as string)).toEqual({
       username: 'alice',
       password: 'password123',
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
       projectGrants: [{ project: 'payments', role: UserRole.developer }],
     });
   });
 
   // An edit leaves out the access it did not change, so a revocation made
-  // since the form opened stays, and so do the workspace grants it hides.
+  // since the form opened stays.
   it('keeps the access of a user it edits', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -452,9 +445,9 @@ describe('UsersPage', () => {
     });
   });
 
-  // A user limited to workspaces has no role the editor shows, but an edit
-  // that leaves access alone is still saved.
-  it('saves a rename of a user limited to workspaces', async () => {
+  // A user with no role the editor shows is still saved by an edit that
+  // leaves access alone.
+  it('saves a rename of a user without roles', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
@@ -515,7 +508,7 @@ describe('UsersPage', () => {
             <UserFormModal
               open
               user={makeUser({
-                workspaceAccess: { all: true, grants: [] },
+                role: UserRole.viewer,
                 projectGrants: [
                   { project: 'payments', role: UserRole.operator },
                 ],
@@ -545,7 +538,7 @@ describe('UsersPage', () => {
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const body = JSON.parse(request.body as string);
     expect(body).not.toHaveProperty('role');
-    expect(body.workspaceAccess).toEqual({ all: false, grants: [] });
+    expect(body.clearRole).toBe(true);
   });
 
   it('renders proxy authorization as read-only when managed', () => {

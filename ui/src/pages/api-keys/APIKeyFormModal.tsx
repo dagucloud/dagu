@@ -91,13 +91,7 @@ export function APIKeyFormModal({
       if (apiKey) {
         setName(apiKey.name);
         setDescription(apiKey.description || '');
-        setProjectAccess(
-          projectAccessOf(
-            apiKey.role,
-            apiKey.workspaceAccess,
-            apiKey.projectGrants
-          )
-        );
+        setProjectAccess(projectAccessOf(apiKey.role, apiKey.projectGrants));
         setAllowedSurfaces(
           apiKey.allowedSurfaces?.length
             ? apiKey.allowedSurfaces

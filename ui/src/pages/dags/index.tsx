@@ -14,11 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import {
-  useCanManageViews,
-  useCanWrite,
-  useWorkspaceWriteCheck,
-} from '../../contexts/AuthContext';
+import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
 import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
@@ -279,14 +275,7 @@ function DAGsContent() {
   const canManageWorkflowViews = useCanManageViews();
   // Saved views are kept for the whole server; workflows, per project.
   const canDeleteDAGs = useCanWrite();
-  const canWriteWorkspace = useWorkspaceWriteCheck();
-  // The server authorizes a pin or an edit against the workflow's own
-  // workspace.
-  const canWriteDAG = React.useCallback(
-    (dag: components['schemas']['DAGFile']) =>
-      canWriteWorkspace(dag.dag.workspace),
-    [canWriteWorkspace]
-  );
+  const canWriteDAG = React.useCallback(() => canDeleteDAGs, [canDeleteDAGs]);
   const {
     views: sharedWorkflowViews,
     isLoading: workflowViewsLoading,

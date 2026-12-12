@@ -104,7 +104,6 @@ function makeAPIKey(id: string): APIKey {
     id,
     name: `api-key-${id}`,
     role: UserRole.viewer,
-    workspaceAccess: { all: true, grants: [] },
     allowedSurfaces: [
       APIKeyAllowedSurfaces.rest_api,
       APIKeyAllowedSurfaces.mcp,

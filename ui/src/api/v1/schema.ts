@@ -10112,27 +10112,13 @@ export interface components {
          * @enum {string}
          */
         UserAuthProvider: UserAuthProvider;
-        /** @description Workspace name. The reserved names all, default, and global are not allowed. */
-        WorkspaceName: string;
-        /** @description Role granted for a specific workspace */
-        WorkspaceGrant: {
-            workspace: components["schemas"]["WorkspaceName"];
-            role: components["schemas"]["UserRole"];
-        };
-        /** @description Workspace access policy. all=true grants the top-level role in every workspace. all=false requires explicit workspace grants and a top-level viewer role. */
-        WorkspaceAccess: {
-            /** @description Whether this identity can access all workspaces */
-            all: boolean;
-            /** @description Workspace-specific grants used when all=false */
-            grants: components["schemas"]["WorkspaceGrant"][];
-        };
         /** @description Role granted in one project. */
         ProjectGrant: {
             /** @description Project name */
             project: string;
             role: components["schemas"]["UserRole"];
         };
-        /** @description Roles in single projects. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants. */
+        /** @description Roles in single projects. An account without a server-wide role has only these roles. */
         ProjectGrants: components["schemas"]["ProjectGrant"][];
         /** @description Request body for initial admin account setup */
         SetupRequest: {
@@ -10320,16 +10306,18 @@ export interface components {
             username: string;
             /** @description User's password */
             password: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
         };
         /** @description Request body for updating a user */
         UpdateUserRequest: {
             /** @description New username (must be unique) */
             username?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Whether to disable the user account */
             isDisabled?: boolean;
@@ -10340,8 +10328,8 @@ export interface components {
             id: string;
             /** @description User's username */
             username: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a user whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             authProvider?: components["schemas"]["UserAuthProvider"];
             /** @description Whether the user account is disabled */
@@ -10379,8 +10367,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Absent for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: APIKeyAllowedSurfaces[];
@@ -10433,8 +10421,8 @@ export interface components {
             name: string;
             /** @description Purpose description */
             description?: string;
-            role: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Server-wide role, which applies in every project. Omit it for a key whose only roles are its project grants. */
+            role?: components["schemas"]["UserRole"];
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces: CreateAPIKeyRequestAllowedSurfaces[];
@@ -10460,8 +10448,10 @@ export interface components {
             name?: string;
             /** @description New description */
             description?: string;
+            /** @description Server-wide role to set, which applies in every project. Cannot be sent with clearRole. */
             role?: components["schemas"]["UserRole"];
-            workspaceAccess?: components["schemas"]["WorkspaceAccess"];
+            /** @description Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role. */
+            clearRole?: boolean;
             projectGrants?: components["schemas"]["ProjectGrants"];
             /** @description Interfaces where this API key may be accepted */
             allowedSurfaces?: UpdateAPIKeyRequestAllowedSurfaces[];

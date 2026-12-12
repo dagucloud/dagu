@@ -801,7 +801,7 @@ func createRuntimeProfileUserToken(t *testing.T, server testhelper.Server, admin
 	server.Client().Post("/api/v1/users", apigen.CreateUserRequest{
 		Username: username,
 		Password: password,
-		Role:     role,
+		Role:     new(role),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 
 	resp := server.Client().Post("/api/v1/auth/login", apigen.LoginRequest{

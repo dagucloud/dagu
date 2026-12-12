@@ -44,7 +44,7 @@ import { useConfig } from '@/contexts/ConfigContext';
 import { useProjectRole } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /** A page the current user can open from the app navigation. */
 export type NavigationLink = {

@@ -24169,46 +24169,6 @@ components:
         - oidc
         - proxy
 
-    WorkspaceName:
-      type: string
-      description: "Workspace name. The reserved names all, default, and global are not allowed."
-      minLength: 1
-      maxLength: 64
-      pattern: "^[A-Za-z0-9_-]+$"
-      not:
-        enum:
-          - all
-          - default
-          - global
-
-    WorkspaceGrant:
-      type: object
-      description: "Role granted for a specific workspace"
-      properties:
-        workspace:
-          $ref: "#/components/schemas/WorkspaceName"
-        role:
-          $ref: "#/components/schemas/UserRole"
-      required:
-        - workspace
-        - role
-
-    WorkspaceAccess:
-      type: object
-      description: "Workspace access policy. all=true grants the top-level role in every workspace. all=false requires explicit workspace grants and a top-level viewer role."
-      properties:
-        all:
-          type: boolean
-          description: "Whether this identity can access all workspaces"
-        grants:
-          type: array
-          description: "Workspace-specific grants used when all=false"
-          items:
-            $ref: "#/components/schemas/WorkspaceGrant"
-      required:
-        - all
-        - grants
-
     ProjectGrant:
       type: object
       description: "Role granted in one project."
@@ -24224,7 +24184,7 @@ components:
 
     ProjectGrants:
       type: array
-      description: "Roles in single projects. A user or key whose workspaceAccess has all=false and no grants has no role outside these grants."
+      description: "Roles in single projects. An account without a server-wide role has only these roles."
       items:
         $ref: "#/components/schemas/ProjectGrant"
 
@@ -24550,15 +24510,14 @@ components:
           description: "User's password"
           minLength: 8
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Omit it for a user whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
       required:
         - username
         - password
-        - role
 
     UpdateUserRequest:
       type: object
@@ -24570,9 +24529,12 @@ components:
           minLength: 1
           maxLength: 64
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role to set, which applies in every project. Cannot be sent with clearRole."
+        clearRole:
+          type: boolean
+          description: "Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         isDisabled:
@@ -24590,9 +24552,9 @@ components:
           type: string
           description: "User's username"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Absent for a user whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         authProvider:
@@ -24611,8 +24573,6 @@ components:
       required:
         - id
         - username
-        - role
-        - workspaceAccess
         - createdAt
         - updatedAt
 
@@ -24667,9 +24627,9 @@ components:
           type: string
           description: "Purpose description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Absent for a key whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:
@@ -24721,8 +24681,6 @@ components:
       required:
         - id
         - name
-        - role
-        - workspaceAccess
         - allowedSurfaces
         - attributionClass
         - keyPrefix
@@ -24764,9 +24722,9 @@ components:
           maxLength: 500
           description: "Purpose description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role, which applies in every project. Omit it for a key whose only roles are its project grants."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:
@@ -24789,7 +24747,6 @@ components:
           description: "Service-account display name when attributionClass is service_account"
       required:
         - name
-        - role
         - allowedSurfaces
         - attributionClass
 
@@ -24820,9 +24777,12 @@ components:
           maxLength: 500
           description: "New description"
         role:
-          $ref: "#/components/schemas/UserRole"
-        workspaceAccess:
-          $ref: "#/components/schemas/WorkspaceAccess"
+          allOf:
+            - $ref: "#/components/schemas/UserRole"
+          description: "Server-wide role to set, which applies in every project. Cannot be sent with clearRole."
+        clearRole:
+          type: boolean
+          description: "Remove the server-wide role, leaving only the roles of the project grants. Cannot be sent with role."
         projectGrants:
           $ref: "#/components/schemas/ProjectGrants"
         allowedSurfaces:

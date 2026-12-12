@@ -81,6 +81,9 @@ export function UserFormModal({
       ? ts('Managed by {provider}', { provider: managedProviderLabel })
       : ts('Role managed by {provider}', { provider: managedProviderLabel });
   }
+  // While a provider manages roles, an admin may turn only viewer on or off
+  // server-wide, so a user without a server-wide role is offered viewer.
+  const managedRole = user?.role ?? UserRole.viewer;
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -94,9 +97,7 @@ export function UserFormModal({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setProjectAccess(
-        projectAccessOf(user.role, user.workspaceAccess, user.projectGrants)
-      );
+      setProjectAccess(projectAccessOf(user.role, user.projectGrants));
       setPassword('');
     } else {
       setUsername('');
@@ -132,14 +133,12 @@ export function UserFormModal({
       const remoteNode = encodeURIComponent(
         appBarContext.selectedRemoteNode || 'local'
       );
-      const access = projectAccessPayload(projectAccess, user);
+      // Whether the user has a server-wide role is part of its project
+      // access, which a provider that manages only roles leaves to admins.
       const payload = {
         username,
-        ...(!roleManaged && { role: access.role }),
-        ...(!workspaceAccessManaged && {
-          workspaceAccess: access.workspaceAccess,
-          projectGrants: access.projectGrants,
-        }),
+        ...(!workspaceAccessManaged &&
+          projectAccessPayload(projectAccess, user)),
       };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
@@ -233,10 +232,10 @@ export function UserFormModal({
             value={projectAccess}
             onChange={setProjectAccess}
             projects={projects.projects}
-            managedRole={roleManaged ? user.role : undefined}
+            managedRole={roleManaged ? managedRole : undefined}
             roleDisabled={
               roleManaged &&
-              (workspaceAccessManaged || user.role !== UserRole.viewer)
+              (workspaceAccessManaged || managedRole !== UserRole.viewer)
             }
             grantsDisabled={workspaceAccessManaged}
           />

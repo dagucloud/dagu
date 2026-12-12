@@ -5,8 +5,6 @@ package api
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -20,84 +18,6 @@ import (
 )
 
 const invalidWorkspaceLabelName = "\x00invalid-workspace-label"
-
-func toAPIWorkspaceAccess(access *auth.WorkspaceAccess) api.WorkspaceAccess {
-	normalized := auth.NormalizeWorkspaceAccess(access)
-	grants := make([]api.WorkspaceGrant, 0, len(normalized.Grants))
-	for _, grant := range normalized.Grants {
-		grants = append(grants, api.WorkspaceGrant{
-			Workspace: grant.Workspace,
-			Role:      api.UserRole(grant.Role),
-		})
-	}
-	return api.WorkspaceAccess{
-		All:    normalized.All,
-		Grants: grants,
-	}
-}
-
-func fromAPIWorkspaceAccess(access *api.WorkspaceAccess) (*auth.WorkspaceAccess, error) {
-	if access == nil {
-		return auth.AllWorkspaceAccess(), nil
-	}
-
-	grants := make([]auth.WorkspaceGrant, 0, len(access.Grants))
-	for _, grant := range access.Grants {
-		role, err := auth.ParseRole(string(grant.Role))
-		if err != nil {
-			return nil, err
-		}
-		grants = append(grants, auth.WorkspaceGrant{
-			Workspace: grant.Workspace,
-			Role:      role,
-		})
-	}
-
-	return &auth.WorkspaceAccess{
-		All:    access.All,
-		Grants: grants,
-	}, nil
-}
-
-func (a *API) parseAndValidateWorkspaceAccess(
-	ctx context.Context,
-	role auth.Role,
-	access *api.WorkspaceAccess,
-) (*auth.WorkspaceAccess, error) {
-	parsed, err := fromAPIWorkspaceAccess(access)
-	if err != nil {
-		return nil, badWorkspaceAccessError("Invalid workspace role")
-	}
-
-	var validationErr error
-	if !auth.NormalizeWorkspaceAccess(parsed).All {
-		if a.workspaceStore == nil {
-			return nil, workspaceStoreUnavailable()
-		}
-		workspaces, err := a.workspaceStore.List(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to list workspaces for access validation: %w", err)
-		}
-		names := make(map[string]struct{}, len(workspaces))
-		for _, ws := range workspaces {
-			names[ws.Name] = struct{}{}
-		}
-		validationErr = auth.ValidateWorkspaceAccess(role, parsed, func(name string) bool {
-			_, ok := names[name]
-			return ok
-		})
-	} else {
-		validationErr = auth.ValidateWorkspaceAccess(role, parsed, nil)
-	}
-	if validationErr != nil {
-		if errors.Is(validationErr, auth.ErrInvalidWorkspaceAccess) {
-			return nil, badWorkspaceAccessError(validationErr.Error())
-		}
-		return nil, validationErr
-	}
-
-	return auth.CloneWorkspaceAccess(parsed), nil
-}
 
 func badWorkspaceAccessError(message string) *Error {
 	return &Error{
