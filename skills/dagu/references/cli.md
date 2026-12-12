@@ -8,9 +8,9 @@ Advanced and deprecated flags below remain implemented in `internal/cmd/start.go
 
 One server serves several projects, each with its own DAGs, runs, base config, secrets, profiles, notification routes, incident policies, wiki, and access. The default project's DAG directory is `paths.dags_dir` and its base config `paths.base_config`. Every other project's DAG directory is `<paths.projects_dir>/<name>/`, holding its DAG files, its base config in `base.yaml` (not a DAG), and its wiki in `wiki/`. `paths.projects_dir` (`DAGU_PROJECTS_DIR`, or `--projects-dir` on `server`, `scheduler`, and `start-all`) defaults to `projects` beside the default `dags` directory. A project's state lives in `<paths.data_dir>/projects/<name>/`, never in its DAG directory; a set `paths.log_dir`, `artifact_dir`, `dag_runs_dir`, or `dag_run_work_dir` holds that kind in `.projects/<name>/` under it. A project made from a v2 workspace reads its v2 base config and wiki pages in place until it has its own. Child DAGs that several projects call live in the library, `paths.alt_dags_dir`: library DAGs are not scheduled and are left out of DAG lists, which show them only with `library=true`, and run in the project of the run that calls or starts them, with that project's settings.
 
-A command addresses the project named by `--project`, else by `DAGU_PROJECT`, else the project whose DAG directory holds the current directory, else `default`. Names match without regard to case, and a name that no project has fails the command.
+A command addresses the project named by `--project`, else by `DAGU_PROJECT`, else the project whose DAG directory holds the current directory, else `default`. Names match without regard to case. A name that no project has fails the command with `project "<name>" does not exist; --project names it` (or `DAGU_PROJECT names it`), so a stale `DAGU_PROJECT` shows; `dagu project list` lists the projects.
 
-- A DAG given by name resolves in the addressed project. A DAG file given by path must belong to the addressed project or lie in the library; a file of another project is refused, and the error names that project. A file outside every project and the library, such as one in `/tmp`, runs in the addressed project.
+- A DAG given by name resolves in the addressed project. When the project lacks it and other projects or the library have a DAG of that name, `start`, `enqueue`, `dry`, `stop`, `restart`, `validate`, `test`, `backfill`, and `calendar fires` fail with the API's 404 text and the fix, such as `DAG slow not found in project default; projects with a DAG of that name: weather. Run the command with --project weather`, or the library DAG's file to pass. `status`, `history`, `retry`, and `dequeue` look the name up in run history and keep their run-not-found errors. A DAG file given by path must belong to the addressed project or lie in the library; a file of another project is refused, and the error names that project. A file outside every project and the library, such as one in `/tmp`, runs in the addressed project.
 - A library DAG given by its file's path, as to `dagu start`, `status`, `retry`, or `stop`, runs or reads its runs in the addressed project. A start is refused when the project has a DAG of the same name.
 - `dag.run` resolves its target in the caller's file and project, then the library; a target in another project fails the step with a load error that names both projects.
 - Every step that runs on the server gets `DAGU_PROJECT` set to its run's project, so a `dagu` command in a step addresses that project from any directory. A step on a worker does not.
@@ -21,13 +21,13 @@ A command addresses the project named by `--project`, else by `DAGU_PROJECT`, el
 ```sh
 dagu project list
 dagu project create <name>
-dagu project delete <name>
+dagu project delete [--yes/-y] <name>
 dagu migrate workspaces [--config <file>] [--dagu-home <dir>]
 ```
 
 - `list` — Each project with its display name, state, and DAG directory. A `missing` project's DAG directory is gone: it is not scheduled, and keeps its runs, settings, and grants until the directory returns or the project is deleted. `deleting` marks a delete that is running or stopped partway; deleting the project again finishes it
 - `create` — Registers a project and creates its DAG directory when it does not exist; a directory that is already there, such as from a git checkout, becomes the project's. Every server, scheduler, and coordinator starts using it without a restart. A name is 1 to 64 ASCII letters, digits, `-`, and `_`, starting with a letter or digit, unique without regard to case; `default` and Windows device names such as `con` are refused. A name never changes; pages show a display name, which an admin changes in the UI or API
-- `delete` — Once every server, scheduler, and coordinator has let go of the project, removes its DAG directory, its state, its grants, and each API key left with no role. Refused, changing nothing, for the default project, while a run of the project is queued, running, or waiting, while a git checkout tracks files in its DAG directory, while the project has a record of a file that runs in place as its own, even when the file is gone, while the wiki folder of the v2 workspace it came from holds pages, and while the project owns connections, which the error names
+- `delete` — Once every server, scheduler, and coordinator has let go of the project, removes its DAG directory, its state, its grants, and each API key and service account left with no role. It first names what it removes and asks `Continue? [y/N]`; any answer but yes prints `Cancelled.` and changes nothing. `--yes` deletes without asking, and is required without a terminal, where it otherwise fails with `no terminal to confirm the delete of project <name> on; pass --yes to delete it`. Refused, changing nothing, for the default project, while a run of the project is queued, running, or waiting, while a git checkout tracks files in its DAG directory, while the project has a record of a file that runs in place as its own, even when the file is gone, while the wiki folder of the v2 workspace it came from holds pages, and while the project owns connections, which the error names
 - `migrate workspaces` — Prints what the first v3 start does to a v2 install: the project each workspace becomes, the DAG files that run in place, the state paths that move, and each item that needs attention, with what to do. It changes nothing on disk and takes no lock, so it can run against a live v2 install or a copy; point it at the install with `--config` or `--dagu-home`. Once the install is migrated, it prints the report that the migration recorded. Exits 0 whether or not items need attention, and non-zero when it cannot read the install or a migration has started and not finished. Local context only
 
 ## Core Commands
@@ -109,13 +109,13 @@ Flags:
 
 ### dagu dequeue
 
-Dequeue a DAG run from a queue (marks it as aborted): `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`
+Remove a queued DAG run, or the oldest item of a queue: `dagu dequeue <queue-name> [--dag-run/-d <dag:run-id>]`. The run leaves the queue and the run history; a dequeued retry leaves the run as its earlier attempt ended. A run that a service's restart policy queued stays visible as aborted, and the service stays stopped. A queued run of a distributed DAG is also dropped at the coordinator, so no worker starts it later
 
 ### dagu stop
 
 Stop an active DAG run: `dagu stop <dag-name> [--run-id/-r <id>]`
 
-With `--run-id`, a root run waiting for an approval or a human task ends as aborted without running its remaining steps.
+With `--run-id`, a root run waiting for an approval or a human task ends as aborted without running its remaining steps, and a queued run of a distributed DAG that no worker has taken yet, such as one the coordinator holds while no worker matches, ends as aborted with `canceled before the run started`.
 
 ### dagu restart
 
@@ -391,13 +391,13 @@ dagu xlsx read <path> [--sheet <name>] [--range A2:F] [--header false] [--column
 
 ### dagu ps
 
-List running DAG processes.
+List runs on this host whose process has a fresh heartbeat: every project's runs and the library DAG runs each project started, whatever the current directory. `--project` or `DAGU_PROJECT` narrows it to that project and its library runs; an empty list then reads `No running processes in project <name>`.
 
 ```sh
-dagu ps [-d <dag-name>] [-r <run-id>]
+dagu ps [-d <dag-name>] [-r <run-id>] [--format/-f table|json]
 ```
 
-`-r`/`--run-id` accepts a partial run ID and matches accordingly.
+`-r`/`--run-id` accepts a partial run ID and matches accordingly. The table has `PROJECT`, `DAG`, `RUN_ID`, `ATTEMPT`, `STARTED` (UTC), `GROUP`, and `FRESH`; a library DAG's run reads `<DAG> (library)`. JSON is a list, empty when nothing runs; each item carries `project`, and `library: true` for a library run.
 
 ### dagu cleanup
 
@@ -566,7 +566,7 @@ Start distributed worker: `dagu worker --worker.coordinators <host:port,...> [--
 
 A worker on another host joins with `worker.invite` (`--worker.invite`, `DAGU_WORKER_INVITE`), an invite from **Add worker** on System Status or `dagu worker invite`. It checks the coordinator against the CA the invite names, enrolls for its own worker certificate, and from then on connects over built-in TLS with it, with no `peer.ca_cert_file` or `peer.token`. A restart reuses the certificate, so it does not use up a single-use invite. One worker uses one data directory, and a single-use invite needs a writable one. The coordinator must serve built-in TLS (no `peer.cert_file`/`peer.key_file`) and listen on an address other hosts reach (`coordinator.host: 0.0.0.0`, port published and open). `worker.invite` with `peer.insecure: true`, own certificate settings, `peer.skip_tls_verify: true`, or a `peer.ca_cert_file` of another CA exits at start. A worker removed from System Status (**Remove**) stops its runs and exits with `This worker was removed from the coordinator`; it joins again only with a new invite. A removal revokes only the certificate the workers list shows. A reusable invite stays valid, so a replacement worker can still join with it; delete the invite to stop further joins. A new dispatch bound to a node being removed fails with `worker node "<node>" is being removed`, while runs the coordinator already accepted and queued stay queued. Once revoked, the worker leaves `GET /api/v1/workers`. Beside `GET /health`, a worker serves `GET /ready` on its health port, which answers `503` until the worker receives its first successful heartbeat response from a coordinator.
 
-`dagu worker --check` loads the worker's configuration, dials each coordinator the worker would use, and prints `Transport`, `Reachable`, `Handshake`, `Credential` (the client certificate and where the peer token comes from, never the token), and `Coordinator answered`; an invite worker also gets `Invite pin`. It registers no worker and takes no task. Exits 0 when every coordinator passes, 1 otherwise. Use it on the worker host when a worker does not connect or join.
+`dagu worker --check` loads the worker's configuration, dials each coordinator the worker would use, and prints `Transport`, `Reachable`, `Handshake`, `Credential` (the client certificate and where the peer token comes from, never the token), and `Coordinator answered`; an invite worker also gets `Invite pin`. It registers no worker and takes no task. Exits 0 when every coordinator passes, 1 otherwise. A coordinator older than v3.0 fails with `serving, but the worker takes no task from it: it answers without projects, ...`, as the worker would refuse it. Use it on the worker host when a worker does not connect or join.
 
 ### dagu worker invite
 
