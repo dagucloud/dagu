@@ -11,9 +11,10 @@ On main:
   the rules of [Routing](#routing). A run that reaches a worker without a mode all the same fails
   its untrusted step with `sandbox_required`.
 - Before it enrolls or polls, a worker with `sandbox.mode: user` checks the kernel and privilege
-  prerequisites of an isolated step and that a child process can switch to the configured
-  `sandbox.uid` and `sandbox.gid`, which must be neither 0 nor its own IDs. A failure stops the
-  worker with exit code 1. `dagu worker --check` runs the same check.
+  prerequisites of an isolated step, that it can use each ID of its range of restricted users
+  ([Spec 103](103-untrusted-steps.md#the-restricted-user)) as a user ID and a group ID, and that a
+  child process can switch to the first ID of the range. A failure stops the worker with exit code
+  1. `dagu worker --check` runs the same check.
 
 - On a worker, an `agent.run` step fails when Dagu sets up its executor, before its CLI starts:
   `step "<name>": agent.run is not supported on a worker by this version of Dagu yet; run the DAG
@@ -21,10 +22,10 @@ On main:
   [Spec 103](103-untrusted-steps.md) can fail the step before executor setup, such as with
   `sandbox_required` when the worker sets no `sandbox.mode`.
 - A worker runs the other untrusted steps of Spec 103 with the sandbox of its own configuration.
-  With `sandbox.mode: user`, the process uses one restricted user for its isolated steps and runs
-  them one at a time, and a run with no untrusted step runs as the worker user. When it sets up an
-  isolated step, it checks the kernel and privilege prerequisites and clears the processes of its
-  restricted user, and a failure fails that step.
+  With `sandbox.mode: user`, the process uses the first ID of its range as its one restricted user
+  for its isolated steps and runs them one at a time, and a run with no untrusted step runs as the
+  worker user. When it sets up an isolated step, it checks the kernel and privilege prerequisites
+  and clears the processes of its restricted user, and a failure fails that step.
 - When a task returns, the worker tries to remove the work directory and the staging directories
   that it made for the run. A removal can fail, and the worker then logs it. An abrupt end of the
   process leaves the files.
@@ -37,8 +38,8 @@ On main:
   a snapshot of each skill of its DAG.
 
 Not implemented yet: one restricted user for each run
-([Spec 103](103-untrusted-steps.md#the-restricted-user)), the check of the range of restricted
-users at [start](#start), the [clean state between runs](#clean-state-between-runs), the stop of a worker [when isolation is
+([Spec 103](103-untrusted-steps.md#the-restricted-user)), the checks of a user before a run gets
+it, the [clean state between runs](#clean-state-between-runs), the stop of a worker [when isolation is
 lost](#when-isolation-is-lost), and [`agent.run` on a worker](#agentrun-on-a-worker).
 
 ## Scope
@@ -228,9 +229,9 @@ run gets it happen at assignment, as Spec 103 states.
 
 With `sandbox.mode: user`, `dagu worker --check` runs this check too, beside its check of the link
 to the coordinator ([Spec 108](108-peer-transport.md)). On main, the check at start and `dagu
-worker --check` verify the kernel and privilege prerequisites and the switch to the configured
-`sandbox.uid` and `sandbox.gid`, not a range, and Dagu checks the prerequisites again when it sets
-up each isolated step.
+worker --check` verify the kernel and privilege prerequisites, that the process can use each ID of
+the range, and the switch to the first ID of the range, and Dagu checks the prerequisites again when
+it sets up each isolated step. The checks of a user at assignment are planned.
 
 ### Clean state between runs
 
