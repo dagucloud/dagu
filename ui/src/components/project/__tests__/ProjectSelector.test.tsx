@@ -60,7 +60,8 @@ function DraftPage({ guard }: { guard: LeaveGuard }): null {
 function renderSelector(
   path: string,
   overrides: Partial<ProjectContextValue> = {},
-  guard?: LeaveGuard
+  guard?: LeaveGuard,
+  collapsed = false
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
@@ -75,7 +76,7 @@ function renderSelector(
   render(
     <MemoryRouter initialEntries={[path]}>
       <ProjectProvider value={value}>
-        <ProjectSelector />
+        <ProjectSelector collapsed={collapsed} />
         <Location />
         {guard && <DraftPage guard={guard} />}
       </ProjectProvider>
@@ -115,6 +116,43 @@ describe('ProjectSelector', () => {
     expect(
       screen.getAllByRole('option').map((option) => option.textContent)
     ).toEqual(['Operations', 'Infrastructure Team']);
+  });
+
+  // The icon rail has no room for the name: it shows the initials of the
+  // project, names it in the tooltip, and opens the list.
+  it('shows the initials of the project in the icon rail', async () => {
+    const { selectProject } = renderSelector(
+      '/dags',
+      { project: 'infra' },
+      undefined,
+      true
+    );
+    const selector = screen.getByRole('combobox', { name: 'Project' });
+    expect(selector).toHaveTextContent(/^IT$/);
+    expect(selector).toHaveAttribute('title', 'Infrastructure Team');
+
+    await choose('Operations');
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('ops'));
+  });
+
+  // A vowel sign or a separate accent stays with its letter, a letter that
+  // is two in upper case still gives two, and a leading emoji is no word.
+  it.each([
+    ['Operations', 'OP'],
+    ['किरण', 'किर'],
+    ['ßeta', 'SS'],
+    ['E\u0301quipe Production', 'E\u0301P'],
+    ['\u2699\ufe0f Infrastructure Team', 'IT'],
+  ])('shows %s as %s in the icon rail', (name, letters) => {
+    renderSelector(
+      '/dags',
+      { projects: [project('ops', name), INFRA] },
+      undefined,
+      true
+    );
+    expect(screen.getByRole('combobox', { name: 'Project' }).textContent).toBe(
+      letters
+    );
   });
 
   it('keeps a workflow page that the other project has', async () => {

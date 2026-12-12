@@ -21,6 +21,25 @@ type Props = {
   variant?: 'sidebar' | 'header';
 };
 
+// A word starts with a letter or digit, and keeps the marks of its letters.
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+// A letter with the marks that follow it, such as an accent or a vowel sign.
+const LETTER = /\P{M}\p{M}*/gu;
+
+/**
+ * Up to two letters that stand for a project name in the icon rail: the
+ * first letters of its first two words, or the first two of a single word.
+ */
+function initials(name: string): string {
+  // Upper case first, since a letter such as ß becomes two.
+  const words = name.toLocaleUpperCase().match(WORD) ?? [];
+  const letters =
+    words.length > 1
+      ? words.slice(0, 2).map((word) => word.match(LETTER)?.[0] ?? '')
+      : (words[0]?.match(LETTER) ?? []).slice(0, 2);
+  return letters.join('');
+}
+
 /**
  * The selector of the project the pages show. It lists the projects the user
  * can see by display name, and shows only when there is more than one. The
@@ -94,19 +113,23 @@ export function ProjectSelector({
           className={cn(
             'h-9 text-xs text-sidebar-foreground rounded-md',
             collapsed
-              ? 'w-9 px-2 bg-transparent border-transparent hover:bg-sidebar-hover [&>svg:last-child]:hidden'
+              ? 'w-9 justify-center px-0 bg-transparent border-transparent hover:bg-sidebar-hover [&>svg:last-child]:hidden'
               : 'w-full bg-sidebar-hover border-sidebar-border hover:bg-sidebar-active'
           )}
           title={collapsed ? label : undefined}
         >
-          <div className="flex items-center gap-2 min-w-0">
-            <Folders size={18} className="flex-shrink-0" />
-            {!collapsed && (
+          {collapsed ? (
+            <span className="flex size-6 items-center justify-center rounded-md bg-sidebar-active text-[10px] font-semibold leading-none">
+              {initials(label) || initials(project)}
+            </span>
+          ) : (
+            <div className="flex items-center gap-2 min-w-0">
+              <Folders size={18} className="flex-shrink-0" />
               <span className="overflow-hidden whitespace-nowrap min-w-0 max-w-[150px]">
                 <SelectValue>{label}</SelectValue>
               </span>
-            )}
-          </div>
+            </div>
+          )}
         </SelectTrigger>
         {options}
       </Select>

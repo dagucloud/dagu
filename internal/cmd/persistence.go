@@ -38,6 +38,7 @@ type Persistence struct {
 	DispatchTaskStore         dispatch.DispatchTaskStore
 	WorkerHeartbeatStore      dispatch.WorkerHeartbeatStore
 	DAGRunLeaseStore          dispatch.DAGRunLeaseStore
+	LeaseReleases             dispatch.LeaseReleaseWatcher
 	ActiveDistributedRunStore dispatch.ActiveDistributedRunStore
 	AgentSessionCleanupQueue  *agentsession.CleanupQueue
 	BackfillStore             backfill.Store
@@ -98,6 +99,7 @@ func newPersistence(server *file.ServerStores, stores *file.ProjectStores) Persi
 		DispatchTaskStore:         server.DispatchTaskStore,
 		WorkerHeartbeatStore:      server.WorkerHeartbeatStore,
 		DAGRunLeaseStore:          server.DAGRunLeaseStore,
+		LeaseReleases:             server.LeaseReleases,
 		ActiveDistributedRunStore: server.ActiveDistributedRunStore,
 		AgentSessionCleanupQueue:  stores.AgentSessionCleanupQueue,
 		BackfillStore:             stores.BackfillStore,

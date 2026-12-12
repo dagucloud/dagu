@@ -40,6 +40,7 @@ type ServerStores struct {
 	DispatchTaskStore         dispatch.DispatchTaskStore
 	WorkerHeartbeatStore      dispatch.WorkerHeartbeatStore
 	DAGRunLeaseStore          dispatch.DAGRunLeaseStore
+	LeaseReleases             dispatch.LeaseReleaseWatcher
 	ActiveDistributedRunStore dispatch.ActiveDistributedRunStore
 	SchedulerPauseStore       schedulerstate.PauseStore
 	// RestartBackoffStore holds the default project's restart backoff and
@@ -88,6 +89,7 @@ func NewServerStores(cfg *config.Config) *ServerStores {
 		),
 		WorkerHeartbeatStore:      store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats)),
 		DAGRunLeaseStore:          leases,
+		LeaseReleases:             leaseReleaseWatcher{dir: backend.specs[persis.CollectionDAGRunLeases].dir},
 		ActiveDistributedRunStore: activeRuns,
 		SchedulerPauseStore:       pauses,
 		RestartBackoffStore:       store.NewRestartBackoffStore(backend.Collection(persis.CollectionSchedulerProcess)),
