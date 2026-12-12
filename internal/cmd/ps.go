@@ -33,7 +33,7 @@ Flags:
   -r, --run-id string   Filter by run ID (partial match supported)
   -f, --format string   Output format: table or json (default: table)
 
-Columns: DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
+Columns: PROJECT, DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
 
 JSON output is a list, empty when nothing is running, so a script can read
 the result without parsing the table.
