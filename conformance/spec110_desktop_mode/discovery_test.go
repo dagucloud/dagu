@@ -173,6 +173,9 @@ func TestServerOutsideDesktopMode(t *testing.T) {
 	env := append([]string{"DAGU_HOME=" + home}, install.env...)
 
 	server := install.dagu.StartWithEnv(env, "server", "--port="+strconv.Itoa(port))
+	// The first start migrates the new data folder before the server
+	// listens, and the test stops a server that listens.
+	waitForOutput(t, server, serverListening)
 
 	shared := recordIn(t, filepath.Join(home, "data", webServersFolder))
 	instance := readRecord(t, shared)
