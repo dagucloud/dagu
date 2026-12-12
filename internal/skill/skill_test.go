@@ -4,6 +4,7 @@
 package skill_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -577,4 +578,20 @@ func TestTextRefusesAChangedFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "references", "a.md"), []byte("abce"), 0o600))
 	_, err = s.Text("references/a.md")
 	require.ErrorIs(t, err, skill.ErrFileChanged)
+}
+
+// A read whose context has ended stops with the error of the context, and
+// leaves a later read of the folder as it was.
+func TestReadContextCanceled(t *testing.T) {
+	t.Parallel()
+	dir := writeSkill(t, "demo", map[string]string{"SKILL.md": good, "assets/logo.bin": "logo"})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := skill.ReadContext(ctx, dir)
+	require.ErrorIs(t, err, context.Canceled)
+
+	s, err := skill.Read(dir)
+	require.NoError(t, err)
+	require.True(t, s.Valid())
 }

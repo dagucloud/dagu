@@ -173,6 +173,13 @@ func WithTriggerSubject(subject *TriggerSubject) StatusOption {
 	}
 }
 
+// WithA2AContextID sets the A2A contextId the run was started with.
+func WithA2AContextID(id string) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.A2AContextID = id
+	}
+}
+
 // WithRetryDisabled marks the run as not retryable once terminal.
 func WithRetryDisabled(disabled bool) StatusOption {
 	return func(status *DAGRunStatus) {

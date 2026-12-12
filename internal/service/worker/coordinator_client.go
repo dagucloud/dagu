@@ -132,6 +132,7 @@ func clientConfigOf(cfg *config.Config, localRegistry serviceregistry.ServiceReg
 	clientConfig := coordinator.ConfigFromPeer(cfg.Core.Peer)
 	clientConfig.WorkspaceBundleDir = workspacebundle.StoreDir(cfg.Paths.DataDir)
 	clientConfig.LocalRegistry = localRegistry
+	clientConfig.Projects = cfg.ProjectsEnabled
 	return clientConfig
 }
 

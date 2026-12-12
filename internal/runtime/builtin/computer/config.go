@@ -64,6 +64,10 @@ const (
 const (
 	confirmationFail  = "fail"
 	confirmationAllow = "allow"
+	// screenWhenAway takes the screen once nobody has used the desktop
+	// for idle, and screenAsk only once a person lets the step.
+	screenWhenAway = "when_away"
+	screenAsk      = "ask"
 )
 
 const (
@@ -109,6 +113,9 @@ type config struct {
 	MaxActions     int      `json:"max_actions,omitempty"`
 	OnConfirmation string   `json:"on_confirmation,omitempty"`
 	Idle           string   `json:"idle,omitempty"`
+	// Screen is how the step comes to take the pointer, the keyboard, and
+	// the window in front: when_away, the default, or ask.
+	Screen string `json:"screen,omitempty"`
 	// FindWithin is how long a replayed action waits for its element, or a
 	// replayed turn for its screen, before it is a miss.
 	FindWithin string `json:"find_within,omitempty"`
@@ -1053,6 +1060,7 @@ var configSchema = &jsonschema.Schema{
 		"cache":           {Type: "boolean"},
 		"max_actions":     positiveInteger(),
 		"on_confirmation": {Type: "string", Enum: []any{confirmationFail, confirmationAllow}},
+		"screen":          {Type: "string", Enum: []any{screenWhenAway, screenAsk}},
 		"idle":            agentstep.StringSchema(),
 		"find_within":     agentstep.StringSchema(),
 		"input":           inputSchema(),

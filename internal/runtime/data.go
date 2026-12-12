@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // Data is a thread-safe wrapper around NodeData.
@@ -78,6 +79,9 @@ type NodeState struct {
 	RetryNodeRunsDir string
 	// Error is the error that the executor encountered.
 	Error error
+	// Unsettled records that Error came from an attempt that may have changed
+	// something outside Dagu without confirming it.
+	Unsettled bool
 	// PreconditionResults records the latest precondition evaluation.
 	PreconditionResults []ir.ConditionResult
 	// StatusDetails tracks independently executed items within the node.
@@ -220,6 +224,7 @@ func (d *Data) ResetError() {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = nil
+	d.inner.State.Unsettled = false
 	d.inner.State.ExitCode = 0
 }
 
@@ -652,6 +657,11 @@ func (d *Data) SetError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	if err == nil {
+		d.inner.State.Unsettled = false
+	} else if executor.IsUnsettled(err) {
+		d.inner.State.Unsettled = true
+	}
 }
 
 // MatchExitCode reports whether the last attempt exited with one of exitCodes.
@@ -914,6 +924,11 @@ func (d *Data) MarkError(err error) {
 	defer d.mu.Unlock()
 
 	d.inner.State.Error = err
+	if err == nil {
+		d.inner.State.Unsettled = false
+	} else if executor.IsUnsettled(err) {
+		d.inner.State.Unsettled = true
+	}
 	d.inner.State.Status = ir.NodeFailed
 }
 

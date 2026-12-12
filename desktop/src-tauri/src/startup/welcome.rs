@@ -61,18 +61,20 @@ pub(super) fn open(app: &AppHandle, welcome: Welcome) {
             app.manage(Mutex::new(welcome));
         }
     }
-    crate::tray::window_opening(app);
-    let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
-        .title(TITLE)
-        .inner_size(SIZE.0, SIZE.1)
-        .resizable(false)
-        .center()
-        .devtools(cfg!(debug_assertions))
-        // The page loads nothing but its own files.
-        .on_navigation(is_page);
-    #[cfg(windows)]
-    let builder = crate::window::shared_settings(builder);
-    if let Err(err) = builder.build() {
+    let shown = crate::window::present(app.get_webview_window(LABEL), || {
+        let builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(PAGE.into()))
+            .title(TITLE)
+            .inner_size(SIZE.0, SIZE.1)
+            .resizable(false)
+            .center()
+            .devtools(cfg!(debug_assertions))
+            // The page loads nothing but its own files.
+            .on_navigation(is_page);
+        #[cfg(windows)]
+        let builder = crate::window::shared_settings(builder);
+        builder.build()
+    });
+    if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open the welcome panel: {err}");
     }
 }

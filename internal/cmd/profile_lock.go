@@ -20,6 +20,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 )
 
+// startLockPatience is how long a process waits for the start lock before
+// it logs that another process keeps it waiting.
+const startLockPatience = time.Second
+
 // profileHold is what a server holds on its profile in the runtime folder:
 // the start lock while it opens its listeners and while it closes them, and
 // for a server that locks its profile, the profile lock until it exits. A nil
@@ -70,7 +74,7 @@ func holdProfile(ctx context.Context, cfg *config.Config, id desktop.ProfileID, 
 		return nil, err
 	}
 	logger.Debug(ctx, "Taking the start lock of the profile", tag.ID(string(id)))
-	start, err := folder.LockStart(ctx, id)
+	start, err := lockStart(ctx, folder, id)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +138,7 @@ func holdStart(ctx context.Context, id desktop.ProfileID) (*profileHold, error) 
 	if folder == nil {
 		return nil, nil
 	}
-	start, err := folder.LockStart(ctx, id)
+	start, err := lockStart(ctx, folder, id)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, err
@@ -191,6 +195,28 @@ func (h *profileHold) started() {
 	}
 }
 
+// relock takes the start lock again if started released it, for the
+// listeners that the server opens next, waiting for it until ctx ends.
+func (h *profileHold) relock(ctx context.Context) error {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	held := h.start != nil
+	h.mu.Unlock()
+	if held {
+		return nil
+	}
+	start, err := lockStart(ctx, h.folder, h.id)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.start = start
+	return nil
+}
+
 // stop takes the start lock again as the server begins to stop, waiting for
 // it until ctx ends. Later calls return once the first is done.
 func (h *profileHold) stop(ctx context.Context) {
@@ -205,7 +231,7 @@ func (h *profileHold) stop(ctx context.Context) {
 		if held {
 			return
 		}
-		start, err := h.folder.LockStart(ctx, h.id)
+		start, err := lockStart(ctx, h.folder, h.id)
 		if err != nil {
 			logger.Warn(ctx, "Stopping without the start lock of the profile", tag.Error(err))
 			return
@@ -270,6 +296,16 @@ func (h *profileHold) release() {
 		_ = h.profile.Unlock()
 	}
 	h.releaseStart()
+}
+
+// lockStart takes the start lock of the profile id in folder, waiting for it
+// until ctx ends, and logs once when another process keeps it waiting.
+func lockStart(ctx context.Context, folder *desktop.RuntimeFolder, id desktop.ProfileID) (*fileutil.FileLock, error) {
+	waiting := time.AfterFunc(startLockPatience, func() {
+		logger.Info(ctx, "Waiting for another Dagu process to finish starting or stopping on this profile", tag.ID(string(id)))
+	})
+	defer waiting.Stop()
+	return folder.LockStart(ctx, id)
 }
 
 // removeLaunchRecord removes the launch record at path, if any.

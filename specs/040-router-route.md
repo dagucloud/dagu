@@ -112,6 +112,8 @@ the quoted wording below (exact surrounding phrasing may vary):
 
 - `with.value` is missing: `"with.value is required"`.
 - `with.routes` is missing: `"with.routes is required"`.
+- `with` has a key other than `value` or `routes`: `"unexpected additional properties"`.
+  A key close to one of those two also contains `"did you mean"`.
 - `with.routes` is empty: `"router step requires at least one route"`.
 - A route's pattern is empty: `"route pattern cannot be empty"`.
 - A route's pattern starts with `num:` and the rest is not an ordering operator

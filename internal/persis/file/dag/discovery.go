@@ -129,7 +129,7 @@ func discover(root string, opts DiscoveryOptions, match func(name string) bool) 
 				return nil
 			}
 			// The walk has already skipped the skip roots above the entry.
-			if targetInSkipRoot(skipRoots, realRoot, resolved) {
+			if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 				return nil
 			}
 			appendResolvedFile(&result, relPath, resolved)
@@ -256,6 +256,31 @@ func targetInSkipRoot(roots []skipRoot, realRoot string, resolved ResolvedFile) 
 	return resolved.Symlink && underSkipRoot(roots, realRoot, resolved.ResolvedPath)
 }
 
+// discoveryTargetSkipped reports whether discovery leaves out a file symlink
+// because its target lies in a skip root. A target outside root lies in no
+// directory below it, but can lie in a skip root elsewhere, such as the
+// publishing directory.
+func discoveryTargetSkipped(roots []skipRoot, realRoot string, resolved ResolvedFile) bool {
+	return targetInSkipRoot(roots, realRoot, resolved) ||
+		resolved.Symlink && resolved.ExternalSymlink && underAnySkipRoot(roots, resolved.ResolvedPath)
+}
+
+// underAnySkipRoot reports whether path lies in one of roots, wherever they
+// are.
+func underAnySkipRoot(roots []skipRoot, path string) bool {
+	if len(roots) == 0 {
+		return false
+	}
+	for current := filepath.Dir(path); ; current = filepath.Dir(current) {
+		if sameAsSkipRoot(roots, current) {
+			return true
+		}
+		if filepath.Dir(current) == current {
+			return false
+		}
+	}
+}
+
 // underSkipRoot reports whether path lies in one of roots below dir. Every
 // ancestor is compared by identity, since a path given to a lookup may spell
 // a root's name otherwise, such as by a Windows short name.
@@ -338,7 +363,7 @@ func scanRoot(root string, opts DiscoveryOptions, match func(name string) bool) 
 			continue
 		}
 		// An entry of root lies below no skip root; only its target can.
-		if targetInSkipRoot(skipRoots, realRoot, resolved) {
+		if discoveryTargetSkipped(skipRoots, realRoot, resolved) {
 			continue
 		}
 		appendResolvedFile(&result, filepath.ToSlash(entry.Name()), resolved)

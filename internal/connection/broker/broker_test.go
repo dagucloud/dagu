@@ -228,6 +228,23 @@ func TestUnknownResource(t *testing.T) {
 	assert.Len(t, f.state(t).AccessTokens, 1)
 }
 
+// A stored connection of a provider this build does not have, such as
+// microsoft, which an earlier build accepted, gets no token, even one it
+// holds.
+func TestUnknownProviderHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn := *f.conn
+	conn.Provider = "microsoft"
+
+	token, _, err := f.process(t).Token(f.ctx(t), &conn, "", minTTL)
+	require.ErrorContains(t, err, `provider "microsoft" is not supported`)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
+}
+
 // A model connection has no token: neither a token nor a rejection of one
 // reads its key, whatever its credential holds.
 func TestModelConnectionHasNoToken(t *testing.T) {

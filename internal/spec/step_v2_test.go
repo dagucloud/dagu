@@ -1833,3 +1833,69 @@ func TestStepSchemaV2_ActionA2ARejectsBadConfig(t *testing.T) {
 		assert.Error(t, err, name)
 	}
 }
+
+func TestStepSchemaV2_ActionRouterRouteRejectsUnknownWithKey(t *testing.T) {
+	t.Parallel()
+
+	dag, err := LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+  - id: done
+    run: echo ok
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Steps[0].Router)
+	assert.Equal(t, "${STATUS}", dag.Steps[0].Router.Value)
+	assert.Equal(t, []ir.RouteEntry{{Pattern: "ok", Targets: []string{"done"}}}, dag.Steps[0].Router.Routes)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+      defau: done
+  - id: done
+    run: echo ok
+`))
+	require.ErrorContains(t, err, `unexpected additional properties ["defau"]`)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - id: pick
+    action: router.route
+    with:
+      value: "${STATUS}"
+      routes:
+        ok: [done]
+      route:
+        ok: [done]
+  - id: done
+    run: echo ok
+`))
+	require.ErrorContains(t, err, `did you mean "routes" instead of "route"?`)
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - action: router.route
+    with:
+      routes:
+        ok: [done]
+`))
+	require.ErrorContains(t, err, "with.value is required")
+
+	_, err = LoadYAML(context.Background(), []byte(`
+steps:
+  - action: router.route
+    with:
+      value: "${STATUS}"
+`))
+	require.ErrorContains(t, err, "with.routes is required")
+}

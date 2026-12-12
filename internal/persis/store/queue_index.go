@@ -316,16 +316,15 @@ func (idx *queueReadIndex) slice(start, limit int) []string {
 }
 
 func (idx *queueReadIndex) findItemOffset(itemID string) int {
-	itemID = normalizeQueueItemID(itemID)
-	for pos, current := range idx.High {
-		if queueIndexItemID(current) == itemID {
-			return pos
-		}
+	entry := queueIndexEntryName(itemID)
+	if entry == "" {
+		return -1
 	}
-	for pos, current := range idx.Low {
-		if queueIndexItemID(current) == itemID {
-			return len(idx.High) + pos
-		}
+	if pos, ok := slices.BinarySearch(idx.High, entry); ok {
+		return pos
+	}
+	if pos, ok := slices.BinarySearch(idx.Low, entry); ok {
+		return len(idx.High) + pos
 	}
 	return -1
 }
@@ -394,29 +393,43 @@ func queuePriorityFromItemID(itemID string) queue.QueuePriority {
 }
 
 func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name string) (*queueReadIndex, error) {
-	cached, ok, err := s.cachedQueueIndexLocked(ctx, name)
+	idx, ok, err := s.loadQueueIndexLocked(ctx, name)
 	if err != nil {
 		return nil, err
 	}
 	if ok {
-		return cached, nil
+		return idx, nil
+	}
+	return s.rebuildQueueIndexLocked(ctx, name)
+}
+
+// loadQueueIndexLocked returns the named queue's stored index, and false
+// when the queue has none or it is not usable. It writes nothing to the
+// store.
+func (s *QueueStore) loadQueueIndexLocked(ctx context.Context, name string) (*queueReadIndex, bool, error) {
+	cached, ok, err := s.cachedQueueIndexLocked(ctx, name)
+	if err != nil {
+		return nil, false, err
+	}
+	if ok {
+		return cached, true, nil
 	}
 
 	version, versioned := s.queueIndexVersionLocked(ctx, name)
 	rec, err := s.col.Get(ctx, queueIndexRecordID(name))
 	if errors.Is(err, persis.ErrNotFound) {
-		return s.rebuildQueueIndexLocked(ctx, name)
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	loaded, ok := s.queueIndexFromRecord(rec)
 	if !ok {
-		return s.rebuildQueueIndexLocked(ctx, name)
+		return nil, false, nil
 	}
 	s.cacheQueueIndexLocked(name, loaded, version, versioned)
-	return loaded, nil
+	return loaded, true, nil
 }
 
 func (s *QueueStore) rebuildQueueIndexLocked(ctx context.Context, name string) (*queueReadIndex, error) {

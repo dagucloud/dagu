@@ -28,7 +28,19 @@ func TestDarwinCaptureCoveredWindow(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = backend.Close() })
 
-	target := findWindow(t, backend, startFixture(t, "testdata/color.js", nil, "dagu-capture-e2e", "magenta", "40", "60", "300", "200"), "dagu-capture-e2e")
+	fixture := startFixture(t, "testdata/color.js", nil, "dagu-capture-e2e", "magenta", "40", "60", "300", "200")
+	target := findWindow(t, backend, fixture, "dagu-capture-e2e")
+	// A window grows to its frame as it opens, so its bounds are read
+	// again until they hold still.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		before := target.Bounds
+		time.Sleep(200 * time.Millisecond)
+		target = findWindow(t, backend, fixture, "dagu-capture-e2e")
+		if target.Bounds == before {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the target never settled")
+	}
 	cover := findWindow(t, backend, startFixture(t, "testdata/color.js", nil, "dagu-cover-e2e", "green", "20", "40", "340", "240"), "dagu-cover-e2e")
 	at := target.Bounds.Min.Add(target.Bounds.Size().Div(2))
 	require.Eventually(t, func() bool { return backend.WindowAt(at.X, at.Y).Handle == cover.Handle }, 5*time.Second, 100*time.Millisecond,

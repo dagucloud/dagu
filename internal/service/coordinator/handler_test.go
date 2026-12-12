@@ -449,6 +449,9 @@ func (m *mockDAGRunStore) FindSubAttempt(_ context.Context, rootRef ir.DAGRunRef
 func (m *mockDAGRunStore) RemoveOldDAGRuns(_ context.Context, _ persis.DAGRunRetentionRequest) ([]ir.DAGRunRef, error) {
 	return nil, nil
 }
+func (m *mockDAGRunStore) RemoveExpiredDAGRuns(_ context.Context, _ persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	return persis.DAGRunExpiryResult{}, nil
+}
 func (m *mockDAGRunStore) RemoveDAGRun(_ context.Context, _ persis.DAGRunRemoveRequest) error {
 	return nil
 }
@@ -473,7 +476,11 @@ type mockAttempt struct {
 	// sharedReads makes ReadStatus hand every caller the stored status
 	// itself, as the file store's cache does.
 	sharedReads bool
-	mu          sync.Mutex
+	// outputs holds the outputs written last, and statusAtOutputs the
+	// status the attempt held when they were written.
+	outputs         *ir.DAGRunOutputs
+	statusAtOutputs ir.Status
+	mu              sync.Mutex
 }
 
 func (m *mockAttempt) ID() string {
@@ -583,11 +590,19 @@ func (m *mockAttempt) IsAborting(_ context.Context) (bool, error) {
 }
 func (m *mockAttempt) Hide(_ context.Context) error { return nil }
 func (m *mockAttempt) Hidden() bool                 { return false }
-func (m *mockAttempt) WriteOutputs(_ context.Context, _ *ir.DAGRunOutputs) error {
+func (m *mockAttempt) WriteOutputs(_ context.Context, outputs *ir.DAGRunOutputs) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.outputs = outputs
+	if m.status != nil {
+		m.statusAtOutputs = m.status.Status
+	}
 	return nil
 }
 func (m *mockAttempt) ReadOutputs(_ context.Context) (*ir.DAGRunOutputs, error) {
-	return nil, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.outputs, nil
 }
 func (m *mockAttempt) WriteStepMessages(_ context.Context, stepName string, messages []ir.LLMMessage) error {
 	m.mu.Lock()
@@ -1200,7 +1215,7 @@ func TestDispatchPollerCapacity(t *testing.T) {
 	h.waitingPollers["gpu-poller"] = &workerInfo{
 		workerID: "gpu-worker", labels: map[string]string{"type": "gpu"}, taskChan: busy,
 	}
-	require.NoError(t, h.ensureWaitingWorkerAvailability(ctx, task.WorkerSelector, task.TargetWorkerId, nil))
+	require.NoError(t, h.ensureWaitingWorkerAvailability(ctx, task.WorkerSelector, task.TargetWorkerId, taskNeeds{}))
 	require.ErrorIs(t, h.dispatchToWaitingPoller(ctx, task), errNoAvailableWorkers)
 	require.Empty(t, other)
 }
@@ -1950,8 +1965,8 @@ func (s *failingDispatchTaskStore) HasOutstandingAttemptUncached(context.Context
 	return false, s.outstandingErr
 }
 
-func (*failingDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
-	return false, nil
+func (*failingDispatchTaskStore) ProjectTask(context.Context, string) (*dispatch.DispatchTask, error) {
+	return nil, nil
 }
 
 func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
@@ -4422,6 +4437,53 @@ func TestHandler_ZombieDetection(t *testing.T) {
 	})
 }
 
+// A run on a worker records its outputs where a local run does, from the
+// nodes of its final status, before that status is written. A status that is
+// not final records none, and a node reported as null is passed over.
+func TestReportStatusRecordsRunOutputs(t *testing.T) {
+	t.Parallel()
+
+	store := newMockDAGRunStore()
+	h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+	ref := ir.DAGRunRef{Name: "etl", ID: "run-1"}
+	attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+		Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Running,
+	})
+	report := func(status ir.Status) {
+		t.Helper()
+		result, published := "hello", `{"count":2}`
+		protoStatus, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: status,
+			FinishedAt: "2026-12-12T09:00:00Z", ParamsList: []string{"day=mon"},
+			Nodes: []*ir.Node{
+				{Step: ir.Step{Name: "fetch", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: &result},
+				{Step: ir.Step{Name: "count"}, Status: ir.NodeSucceeded, OutputsValue: &published},
+				nil,
+			},
+		})
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted, resp.Error)
+	}
+
+	report(ir.Running)
+	outputs, err := attempt.ReadOutputs(t.Context())
+	require.NoError(t, err)
+	assert.Nil(t, outputs)
+
+	report(ir.Succeeded)
+	outputs, err = attempt.ReadOutputs(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, outputs)
+	assert.Equal(t, map[string]string{"result": "hello", "count": "2"}, outputs.Outputs)
+	assert.Equal(t, ir.OutputsMetadata{
+		DAGName: "etl", DAGRunID: "run-1", AttemptID: "attempt-1", Status: "succeeded",
+		CompletedAt: "2026-12-12T09:00:00Z", Params: `["day=mon"]`,
+	}, outputs.Metadata)
+	assert.Equal(t, ir.Running, attempt.statusAtOutputs, "outputs come before the final status")
+}
+
 func TestHandler_ReportStatus(t *testing.T) {
 	t.Parallel()
 
@@ -4540,6 +4602,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			Status:         ir.Queued,
 			TriggerSubject: subject,
 			RetryDisabled:  true,
+			A2AContextID:   "ctx-1",
 			TargetNodes:    []string{"web01"},
 			NodeList:       &ir.NodeListRecord{Ran: true},
 		})
@@ -4561,6 +4624,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.Equal(t, ir.Failed, persisted.Status)
 		assert.True(t, persisted.RetryDisabled)
 		assert.Equal(t, subject, persisted.TriggerSubject)
+		assert.Equal(t, "ctx-1", persisted.A2AContextID)
 		assert.Equal(t, []string{"web01"}, persisted.TargetNodes, "a report from a worker without node lists")
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
 	})
@@ -7270,4 +7334,52 @@ func TestReportStatusBootstrapClosesReplacedAttempt(t *testing.T) {
 	require.True(t, resp.Accepted)
 
 	assert.True(t, stale.WasClosed(), "the replaced cached attempt must be closed")
+}
+
+func TestDispatchDynamicQueue(t *testing.T) {
+	t.Parallel()
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	const def = "params:\n  - DEVICE_ID\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: wait\n    run: echo ok\n"
+	setup := func(t *testing.T) (*Handler, *mockDAGRunStore, dispatch.DAGRunLeaseStore) {
+		t.Helper()
+		ctx, baseDir := t.Context(), t.TempDir()
+		hs := newTestWorkerHeartbeatStore(baseDir)
+		require.NoError(t, hs.Upsert(ctx, dispatch.WorkerHeartbeatRecord{WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli()}))
+		runs := newMockDAGRunStore()
+		ls := newTestDAGRunLeaseStore(baseDir)
+		h := NewHandler(HandlerConfig{DAGRunRepository: runs.repository, DispatchTaskStore: newTestDispatchTaskStore(baseDir), DAGRunLeaseStore: ls, WorkerHeartbeatStore: hs})
+		t.Cleanup(func() { h.Close(context.Background()) })
+		return h, runs, ls
+	}
+
+	pollAndAck := func(t *testing.T, h *Handler, ls dispatch.DAGRunLeaseStore, task *coordinatorv1.Task, wantQueue string) {
+		t.Helper()
+		ctx := t.Context()
+		_, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
+		require.NoError(t, err)
+		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+		require.NoError(t, err)
+		require.NotNil(t, polled.Task)
+		assert.Equal(t, wantQueue, polled.Task.QueueName)
+		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{WorkerId: "worker-1", ClaimToken: polled.Task.ClaimToken, AttemptKey: polled.Task.AttemptKey})
+		require.NoError(t, err)
+		require.True(t, ack.Accepted)
+		lease, err := ls.Get(ctx, polled.Task.AttemptKey)
+		require.NoError(t, err)
+		assert.Equal(t, wantQueue, lease.QueueName)
+	}
+
+	h, runs, ls := setup(t)
+	prev := &ir.DAGRunStatus{Name: "dyn-dag", DAGRunID: "run-q", AttemptID: "att-q", Status: ir.Queued, ProcGroup: "bench-bench-a", ParamsList: []string{"DEVICE_ID=bench-a"}}
+	runs.addAttempt(ir.DAGRunRef{Name: "dyn-dag", ID: "run-q"}, prev).SetDAG(&ir.DAG{Name: "dyn-dag", Queue: "bench-bench-a", YamlData: []byte(def)})
+	protoPrev, err := convert.DAGRunStatusToProto(prev)
+	require.NoError(t, err)
+	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_RETRY, DagRunId: "run-q", Target: "dyn-dag", QueueName: "bench-bench-a", Definition: def, PreviousStatus: protoPrev}, "bench-bench-a")
+
+	admitted, err := h.admittedRepeat(t.Context(), &coordinatorv1.Task{DagRunId: "run-q", Target: "dyn-dag", AttemptId: "att-q", Definition: def}, false)
+	require.NoError(t, err)
+	assert.True(t, admitted)
+
+	pollAndAck(t, h, ls, &coordinatorv1.Task{Operation: coordinatorv1.Operation_OPERATION_START, DagRunId: "run-s", Target: "dyn-dag", Params: "DEVICE_ID=bench-b", Definition: def}, "bench-bench-b")
 }

@@ -232,6 +232,20 @@ export function useIsAdmin(): boolean {
 }
 
 /**
+ * Whether the user can open the API keys page: an admin, or while projects
+ * are on, a manager of a project, who manages the keys limited to the
+ * projects they manage.
+ */
+export function useCanManageAPIKeys(): boolean {
+  const isAdmin = useIsAdmin();
+  const { enabled, projects } = useProjects();
+  return (
+    isAdmin ||
+    (enabled && projects.some((project) => project.role === UserRole.manager))
+  );
+}
+
+/**
  * The user's role for what the server keeps per project, such as nodes and
  * webhooks: while projects are on, the role in the project of the page.
  */
@@ -289,7 +303,8 @@ export function useCanWrite(): boolean {
   const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
   const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   return roleAtLeast(roleIn(user, workspace), UserRole.developer);
 }
@@ -324,12 +339,29 @@ export function useWorkspaceWriteCheck(): (
   const { writeDags } = config.permissions;
   return useCallback(
     (workspace?: string | null) => {
-      if (authMode !== 'builtin') return writeDags;
+      if (!writeDags) return false;
+      if (authMode !== 'builtin') return true;
       if (!user) return false;
       return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
     },
     [authMode, roleIn, user, writeDags]
   );
+}
+
+/**
+ * Whether the user can change the settings of a workspace that are not DAG
+ * definitions, such as its profile defaults. The role in the workspace
+ * decides; the write_dags permission does not apply.
+ */
+export function useCanWriteWorkspaceSettings(
+  workspace?: string | null
+): boolean {
+  const { user } = useAuth();
+  const config = useConfig();
+  const roleIn = useWorkspaceRole();
+  if (config.authMode !== 'builtin') return true;
+  if (!user) return false;
+  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
 }
 
 /**
@@ -371,7 +403,8 @@ export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const projectRole = useProjectRole();
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   if (projectRole !== undefined) {
     return roleAtLeast(projectRole, UserRole.developer);
@@ -395,13 +428,30 @@ export function useCanExecute(): boolean {
 }
 
 export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
+  return useWorkspaceExecuteCheck()(workspace);
+}
+
+/**
+ * Returns a check for whether the current user can run DAGs in a workspace,
+ * for lists whose items belong to different workspaces.
+ */
+export function useWorkspaceExecuteCheck(): (
+  workspace?: string | null
+) => boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
-  if (!config.permissions.runDags) return false;
-  if (config.authMode !== 'builtin') return true;
-  if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+  const { authMode } = config;
+  const { runDags } = config.permissions;
+  return useCallback(
+    (workspace?: string | null) => {
+      if (!runDags) return false;
+      if (authMode !== 'builtin') return true;
+      if (!user) return false;
+      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+    },
+    [authMode, roleIn, runDags, user]
+  );
 }
 
 export function useCanAccessSystemStatus(): boolean {

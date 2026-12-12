@@ -61,8 +61,10 @@ const (
 	// version 4 gives each such project its workspace's settings and grants
 	// and puts the logs of sub-DAG runs beside their records; version 5
 	// moves the items of the queues defined in config.yaml from the default
-	// project's queues into the server-wide store.
-	planVersion = 5
+	// project's queues into the server-wide store; version 6 moves each
+	// workspace's connections into its project, and those of DAGs without
+	// a workspace label into the default project.
+	planVersion = 6
 	// firstPlanVersion is the first version that plans moves. Each version
 	// from it to planVersion is planned in turn, once the one before it is
 	// finished, since each moves state that the one before placed.
@@ -159,6 +161,9 @@ type Migrator struct {
 	// cancelled names the runs that the migration cancelled. Only the
 	// process that holds the lock sets it.
 	cancelled []string
+	// claimed is called once Run finds the lock held, by this process or
+	// another, or nil.
+	claimed func()
 
 	mu       sync.Mutex
 	progress Progress
@@ -286,11 +291,13 @@ func (m *Migrator) Run(ctx context.Context) error {
 		}
 		err := m.lock.TryLock()
 		if err == nil {
+			m.claim()
 			return m.migrateLocked(ctx, ticks)
 		}
 		if !errors.Is(err, dirlock.ErrLockConflict) {
 			return fmt.Errorf("take the migration lock: %w", err)
 		}
+		m.claim()
 		if !waitLogged {
 			logger.Info(ctx, "Waiting for another process to migrate state to projects",
 				tag.Dir(m.journal.dir))
@@ -299,6 +306,22 @@ func (m *Migrator) Run(ctx context.Context) error {
 		if err := waitTick(ctx, ticks); err != nil {
 			return err
 		}
+	}
+}
+
+// OnClaim makes Run call claimed once it holds the migration lock or finds
+// that another process holds it, so that no process can begin the
+// migration after that while the holder lives. Run does not call it when
+// the state is migrated before then. Call OnClaim before Run.
+func (m *Migrator) OnClaim(claimed func()) {
+	m.claimed = claimed
+}
+
+// claim calls the function that OnClaim set, the first time only.
+func (m *Migrator) claim() {
+	if claimed := m.claimed; claimed != nil {
+		m.claimed = nil
+		claimed()
 	}
 }
 

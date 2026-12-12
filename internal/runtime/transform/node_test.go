@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -156,4 +157,48 @@ func TestNodeEmptyChatMessages(t *testing.T) {
 
 	result := status.Nodes[0]
 	assert.Nil(t, result.ChatMessages)
+}
+
+func TestNodeUnsettledRoundTrip(t *testing.T) {
+	t.Run("WithError", func(t *testing.T) {
+		original := &ir.Node{
+			Step:      ir.Step{Name: "act"},
+			Status:    ir.NodeFailed,
+			Error:     "unconfirmed action",
+			Unsettled: true,
+		}
+
+		runtimeNode := transform.ToNode(original)
+		state := runtimeNode.State()
+		assert.True(t, state.Unsettled)
+		assert.True(t, executor.IsUnsettled(state.Error))
+
+		dag := &ir.DAG{Name: "test", Steps: []ir.Step{original.Step}}
+		status := ir.NewStatusBuilder(dag).Create("run-1", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{{Step: original.Step, State: state}}))
+		require.Len(t, status.Nodes, 1)
+		assert.True(t, status.Nodes[0].Unsettled)
+		assert.True(t, status.HasUnsettledFailure())
+	})
+
+	t.Run("WithoutErrorText", func(t *testing.T) {
+		original := &ir.Node{
+			Step:      ir.Step{Name: "act"},
+			Status:    ir.NodeFailed,
+			Unsettled: true,
+		}
+
+		runtimeNode := transform.ToNode(original)
+		state := runtimeNode.State()
+		assert.True(t, state.Unsettled)
+		assert.Nil(t, state.Error)
+
+		dag := &ir.DAG{Name: "test", Steps: []ir.Step{original.Step}}
+		status := ir.NewStatusBuilder(dag).Create("run-2", ir.Failed, 0, time.Now(),
+			transform.WithNodes([]runtime.NodeData{{Step: original.Step, State: state}}))
+		require.Len(t, status.Nodes, 1)
+		assert.True(t, status.Nodes[0].Unsettled)
+		assert.Empty(t, status.Nodes[0].Error)
+		assert.True(t, status.HasUnsettledFailure())
+	})
 }

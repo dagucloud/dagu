@@ -102,15 +102,17 @@ const (
 	buildFlagSkipBaseHandlers // Skip merging handlerOn from base config (for sub-DAG runs)
 	buildFlagValidateRuntimeParams
 	buildFlagDeferWorkerSelector
+	buildFlagDeferQueue
 	buildFlagBaseDefinition // Building a base config, before it merges into a DAG
 	buildFlagRunValues      // The run's dates and context are known
 	buildFlagDeferParamEval // Every params[].eval waits for the run
 	// buildFlagDeferAllParamEvals keeps every params[].eval waiting for the
-	// run, also when the worker selector reads a value.
+	// run, also when the worker selector or queue reads a value.
 	buildFlagDeferAllParamEvals
 	buildFlagKeepActionWith // Each action step keeps its with as written
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read
+	buildFlagNoSchemaFetch  // A params schema that a path or URL names is not read
 )
 
 // buildOpts is used to control the behavior of the builder.
@@ -134,6 +136,9 @@ type buildOpts struct {
 	ParametersList []string
 	// Name overrides the entrypoint DAG name.
 	Name string
+	// QueueOverride names the run's queue in place of the DAG's queue field,
+	// which then is not resolved.
+	QueueOverride string
 	// DefaultName is used when the entrypoint manifest omits a name.
 	DefaultName string
 	// DAGsDir is the directory containing the ir.DAG files.

@@ -128,12 +128,12 @@ export default defineMessages({
     'Open run {id}': 'Ouvrir l’exécution {id}',
     'The runs before {time} are not kept.':
       'Avant le {time}, les exécutions ne sont pas conservées.',
-    'Runs in the last {window}': 'Exécutions sur les dernières {window}',
-    'Longest gap': 'Lacune la plus longue',
+    'Runs in the last {window}': 'Exécutions sur {window}',
+    'Longest gap': 'Plus longue période sans exécution',
     'Runs in the last {window}: {count}, failed {failures}, success rate {availability}':
-      'Exécutions sur les dernières {window} : {count}, échecs {failures}, taux de réussite {availability}',
+      'Exécutions sur {window} : {count}, échecs {failures}, taux de réussite {availability}',
     'Runs in the last {window}: {count}, failed {failures}, success rate {availability}, uptime {uptime}':
-      'Exécutions sur les dernières {window} : {count}, échecs {failures}, taux de réussite {availability}, disponibilité {uptime}',
+      'Exécutions sur {window} : {count}, échecs {failures}, taux de réussite {availability}, disponibilité {uptime}',
     'Uptime {value}': 'Disponibilité {value}',
     'Success rate {value}': 'Taux de réussite {value}',
     'Runs {count} · Failed {failures}':

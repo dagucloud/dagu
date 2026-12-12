@@ -286,9 +286,10 @@ func TestDispatchTaskStore_ExpiredRefusedOnEarlierClock(t *testing.T) {
 	require.Len(t, listed, 1, "an expired task is listed before its HoldUntil")
 }
 
-// HasProjectTask sees a project's pending, held, and claimed tasks, its
-// library runs' included, also those another coordinator queued.
-func TestDispatchTaskStore_HasProjectTask(t *testing.T) {
+// ProjectTask finds a project's pending, held, and claimed tasks, its
+// library runs' included, also those another coordinator queued, and names
+// the run each starts.
+func TestDispatchTaskStore_ProjectTask(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	col := testutil.NewMemoryBackend().Collection("dispatch_tasks")
@@ -296,9 +297,9 @@ func TestDispatchTaskStore_HasProjectTask(t *testing.T) {
 	other := store.NewDispatchTaskStore(col, store.WithDispatchReservationTTL(time.Hour))
 	has := func(projectID string) bool {
 		t.Helper()
-		found, err := s.HasProjectTask(ctx, projectID)
+		found, err := s.ProjectTask(ctx, projectID)
 		require.NoError(t, err)
-		return found
+		return found != nil
 	}
 	require.False(t, has("ops"))
 
@@ -307,6 +308,10 @@ func TestDispatchTaskStore_HasProjectTask(t *testing.T) {
 	require.NoError(t, other.Enqueue(ctx, held))
 	assert.True(t, has("ops"), "a held task of the project's library")
 	assert.False(t, has("billing"))
+	found, err := s.ProjectTask(ctx, "ops")
+	require.NoError(t, err)
+	assert.Equal(t, held.DAGRunID, found.DAGRunID)
+	assert.Equal(t, held.Target, found.Target)
 
 	claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}, Projects: true})
 	require.NoError(t, err)

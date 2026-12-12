@@ -568,7 +568,7 @@ func TestCasePaths(t *testing.T) {
 	// install as in a real run. Explicit only says which paths were set; the
 	// paths it names are moved.
 	kept := []string{
-		"DAGsDir", "ProjectsDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "WikiDir", "WikiDirLegacy",
+		"DAGsDir", "ProjectsDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "A2ADir", "WikiDir", "WikiDirLegacy",
 		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "Explicit",
 	}
 

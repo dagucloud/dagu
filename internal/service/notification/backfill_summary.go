@@ -91,7 +91,7 @@ func backfillSummaryText(summary BackfillSummary, links runLinks) (string, strin
 	if summary.Succeeded {
 		outcome = "succeeded"
 	}
-	title := fmt.Sprintf("Backfill %s of %s %s", summary.ID, summary.DAGName, outcome)
+	title := links.withProject(fmt.Sprintf("Backfill %s of %s %s", summary.ID, summary.DAGName, outcome))
 	counts := []string{countOf(summary.Slots, "slot")}
 	for _, part := range []struct {
 		n    int

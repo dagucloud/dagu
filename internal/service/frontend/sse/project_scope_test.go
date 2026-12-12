@@ -23,6 +23,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 )
 
 type projectKey struct{}
@@ -55,9 +57,6 @@ func newProjectMux(t *testing.T, cfg StreamConfig) (*Multiplexer, *sync.Map) {
 		count, _ := fetches.LoadOrStore(project, new(atomic.Int64))
 		n := count.(*atomic.Int64).Add(1)
 		return map[string]any{"project": project, "dag": id, "fetch": n}, nil
-	})
-	mux.RegisterFetcher(TopicTypeConnectionAttention, func(context.Context, string) (any, error) {
-		return map[string]any{"count": 0}, nil
 	})
 	return mux, &fetches
 }
@@ -146,8 +145,8 @@ func TestWakeTopicTypeInEveryScope(t *testing.T) {
 	}
 }
 
-// A stream whose project cannot be served refuses each project topic with
-// the reason, and still serves the topics of server-wide state.
+// A stream whose project cannot be served refuses each topic with the
+// reason.
 func TestStreamRefusesUnservedProject(t *testing.T) {
 	t.Parallel()
 	mux, _ := newProjectMux(t, StreamConfig{})
@@ -155,14 +154,38 @@ func TestStreamRefusesUnservedProject(t *testing.T) {
 
 	control, _ := openProjectStream(t, server, url.Values{
 		"project": {"nowhere"},
-		"topic":   {"dag:etl", "connectionattention:all"},
+		"topic":   {"dag:etl"},
 	})
-	assert.Equal(t, []string{"connectionattention:all"}, control.Subscribed)
+	assert.Empty(t, control.Subscribed)
 	assert.Equal(t, []TopicMutationError{{
 		Topic:   "dag:etl",
 		Code:    "invalid_project",
 		Message: `project "nowhere" not found`,
 	}}, control.Errors)
+}
+
+// A project's stream reads the attention of the project's connections, and
+// a connection event, which every project's connections record in one
+// store, wakes it whatever the project.
+func TestConnectionAttentionInProject(t *testing.T) {
+	t.Parallel()
+	mux, _ := newProjectMux(t, StreamConfig{})
+	mux.SetRefreshMode(TopicTypeConnectionAttention, TopicRefreshModeOnDemand)
+	var fetches atomic.Int64
+	mux.RegisterFetcher(TopicTypeConnectionAttention, func(ctx context.Context, _ string) (any, error) {
+		project, _ := ctx.Value(projectKey{}).(string)
+		return map[string]any{"project": project, "fetch": fetches.Add(1)}, nil
+	})
+	server := newProjectServer(t, mux)
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"connectionattention:all"}})
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"project":"a"`)
+
+	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "a", Name: "work"}}}
+	wakeForConnectionEvents(defaultRunWakes(mux), []*eventstore.Event{
+		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now()),
+	}, nil)
+	assert.Contains(t, string(readTestMessage(t, reader).data), `"fetch":2`)
 }
 
 // A topic mutation adds topics in the project of its stream, and is refused
@@ -286,7 +309,7 @@ func TestEndScopeClosesTopics(t *testing.T) {
 	watches := newScopeWatches()
 	mux, _ := newProjectMux(t, StreamConfig{WatchScope: watches.watch})
 	server := newProjectServer(t, mux)
-	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl", "connectionattention:all"}})
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
 	readTestMessage(t, reader)
 
 	watches.mu.Lock()
@@ -315,13 +338,12 @@ func TestEndScopeClosesTopics(t *testing.T) {
 		}
 		return keys
 	}
-	assert.Equal(t, []string{"connectionattention:all"}, sessions())
+	assert.Empty(t, sessions())
 }
 
 // A stream checks its caller at each heartbeat, with the context its topics
-// fetch with. Lost access closes its project topics, each with the reason,
-// and keeps the server-wide ones; a caller that its credentials no longer
-// authenticate loses the whole stream.
+// fetch with. Lost access closes its topics, each with the reason; a caller
+// that its credentials no longer authenticate loses the whole stream.
 func TestRecheckEndsStream(t *testing.T) {
 	t.Parallel()
 	var (
@@ -343,7 +365,7 @@ func TestRecheckEndsStream(t *testing.T) {
 	}
 	mux, _ := newProjectMux(t, StreamConfig{HeartbeatInterval: 20 * time.Millisecond, RecheckStream: recheck})
 	server := newProjectServer(t, mux)
-	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl", "connectionattention:all"}})
+	_, reader := openProjectStream(t, server, url.Values{"project": {"a"}, "topic": {"dag:etl"}})
 	readTestMessage(t, reader)
 
 	setVerdict(errors.New("access to project \"a\" ended"))
@@ -356,7 +378,7 @@ func TestRecheckEndsStream(t *testing.T) {
 	assert.Equal(t, TopicMutationError{Topic: "dag:etl", Code: "invalid_project", Message: `access to project "a" ended`}, topicErr)
 	mux.mu.RLock()
 	for _, session := range mux.sessions {
-		assert.Equal(t, []string{"connectionattention:all"}, session.topicKeys())
+		assert.Empty(t, session.topicKeys())
 	}
 	mux.mu.RUnlock()
 

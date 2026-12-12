@@ -77,13 +77,17 @@ static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 pub(crate) fn run(hidden: bool) {
     #[cfg(windows)]
     webview2::clear_arguments_variable();
-    let app = build(
-        tauri::Builder::default()
-            // A second start of the app shows the window of the first.
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(tray::app_menu);
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut app = build(
+        builder
+            // A second start of the app opens Dagu as the first shows it.
             .plugin(tauri_plugin_single_instance::init(|app, args, _| {
                 if !args.iter().any(|arg| arg == tray::HIDDEN) {
                     let app = app.clone();
-                    thread::spawn(move || show(&app));
+                    thread::spawn(move || startup::open(&app));
                 }
             }))
             .plugin(crate::update::plugin())
@@ -100,6 +104,11 @@ pub(crate) fn run(hidden: bool) {
                 Ok(())
             }),
     );
+    // The app lives in the menu bar, as LSUIElement in Info.plist starts it.
+    // tao sets the activation policy as the app launches, Regular unless
+    // told otherwise, which would add the app to the Dock.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     app.run(tray::on_run_event);
 }
 
@@ -129,11 +138,11 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
             tray::settings::read_settings,
             tray::settings::save_port,
             tray::settings::save_coordinator,
-            tray::settings::save_open_at_login,
             tray::settings::show_peer_token,
             tray::settings::show_browser_password,
             tray::settings::change_browser_password,
             tray::settings::remove_app,
+            tray::settings::show_notices,
             startup::welcome::read_welcome,
             startup::welcome::keep_credentials,
             #[cfg(unix)]
@@ -159,24 +168,42 @@ pub(crate) fn build(builder: tauri::Builder<Wry>) -> App<Wry> {
 
 /// Shows the window of Dagu, and opens one when none is open.
 pub(crate) fn show(app: &AppHandle) {
-    tray::window_opening(app);
     let open = app
         .webview_windows()
         .into_iter()
         .find_map(|(label, window)| label.starts_with(LABEL_PREFIX).then_some(window));
-    if let Some(window) = open {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+    // WebView2 shows a new window once its runtime check passes.
+    #[cfg(windows)]
+    if open.is_none() {
+        if let Err(err) = webview2::open(app, &app.state::<Arc<Locator>>()) {
+            eprintln!("Dagu Desktop: cannot open the window: {err}");
+        }
         return;
     }
-    #[cfg(windows)]
-    let opened = webview2::open(app, &app.state::<Arc<Locator>>());
-    #[cfg(not(windows))]
-    let opened = open_window(app, WebviewUrl::CustomProtocol(start_url()), true).map(drop);
-    if let Err(err) = opened {
+    let shown = present(open, || {
+        open_window(app, WebviewUrl::CustomProtocol(start_url()), true)
+    });
+    if let Err(err) = shown {
         eprintln!("Dagu Desktop: cannot open the window: {err}");
     }
+}
+
+/// Brings window to the front of every app, or the one that open opens when
+/// window is None.
+pub(crate) fn present(
+    window: Option<WebviewWindow>,
+    open: impl FnOnce() -> tauri::Result<WebviewWindow>,
+) -> tauri::Result<()> {
+    let window = match window {
+        Some(window) => window,
+        None => open()?,
+    };
+    // macOS opens a window without activating the app, which stays behind
+    // the active one until set_focus activates it.
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
 }
 
 /// Loads the page of each window of Dagu again, as when the server it
@@ -185,6 +212,22 @@ pub(crate) fn reload(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with(LABEL_PREFIX) {
             let _ = window.reload();
+        }
+    }
+}
+
+/// Reports whether a window of Dagu is open.
+pub(crate) fn is_open(app: &AppHandle) -> bool {
+    app.webview_windows()
+        .keys()
+        .any(|label| label.starts_with(LABEL_PREFIX))
+}
+
+/// Closes each window of Dagu, as when none can sign in.
+pub(crate) fn close(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.close();
         }
     }
 }

@@ -1,0 +1,10 @@
+steps:
+  - action: router.route
+    with:
+      value: a
+      routes:
+        a: [t]
+      route:
+        a: [t]
+  - name: t
+    run: echo hi

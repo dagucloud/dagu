@@ -740,16 +740,18 @@ func TestInvalidatorWakesConnectionAttention(t *testing.T) {
 	t.Cleanup(cancel)
 	StartDAGRunEventInvalidation(ctx, "", service, mux, nil, nil, func() { told.Add(1) }, nil, 10*time.Millisecond)
 
+	// The start of the cursor tells of a change and wakes the topic, so the
+	// counts are taken once it started, and an event must raise both.
+	require.Eventually(t, func() bool { return told.Load() > 0 }, 2*time.Second, 10*time.Millisecond)
+	toldBefore, refreshesBefore := told.Load(), refreshes(topic)
+
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
 	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "ops", Name: "work"}}}
-	// The invalidator starts at the head of the store, so an event recorded
-	// before it bootstraps is not read; record until one is.
+	require.NoError(t, service.Emit(context.Background(),
+		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
 	require.Eventually(t, func() bool {
-		require.NoError(t, service.Emit(context.Background(),
-			eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now())))
-		return refreshes(topic) > 0
-	}, 2*time.Second, 50*time.Millisecond)
-	require.Positive(t, told.Load())
+		return told.Load() > toldBefore && refreshes(topic) > refreshesBefore
+	}, 2*time.Second, 10*time.Millisecond)
 }
 
 // The run events of a scope start in the background, so a slow event store
@@ -793,6 +795,28 @@ func TestLateCursorWakesRunTopics(t *testing.T) {
 
 	close(release)
 	require.Eventually(t, func() bool { return refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
+}
+
+// A watch starts at the head of its event store, so a connection event
+// recorded while no stream watched is never read; once the cursor starts,
+// the counts are read again and the badge that showed them refetches.
+func TestLateCursorTellsConnectionChange(t *testing.T) {
+	t.Parallel()
+
+	const topic = "connectionattention:all"
+	mux, refreshes := countingTopics(t, TopicTypeConnectionAttention, topic)
+	store, err := fileeventstore.New(t.TempDir())
+	require.NoError(t, err)
+	release := make(chan struct{})
+	var told atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	StartDAGRunEventInvalidation(ctx, "", eventstore.New(slowHeadStore{store, release}), mux, nil, nil, func() { told.Add(1) }, nil, time.Hour)
+	before := refreshes(topic)
+	require.Zero(t, told.Load())
+
+	close(release)
+	require.Eventually(t, func() bool { return told.Load() == 1 && refreshes(topic) > before }, 5*time.Second, 10*time.Millisecond)
 }
 
 // slowHeadStore is an event store whose head is read once release closes,

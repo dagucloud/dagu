@@ -33,3 +33,23 @@ func TestHasUntrustedStep(t *testing.T) {
 		})
 	}
 }
+
+// A run needs a sandbox when its only untrusted step is in a step, a handler,
+// a foreach body or a local DAG, and not when that step is trusted.
+func TestNeedsSandbox(t *testing.T) {
+	t.Parallel()
+
+	for _, untrusted := range []bool{true, false} {
+		step := ir.Step{Name: "verify", Untrusted: untrusted}
+		trusted := ir.Step{Name: "build"}
+		for name, dag := range map[string]*ir.DAG{
+			"step":         {Steps: []ir.Step{trusted, step}},
+			"handler":      {Steps: []ir.Step{trusted}, HandlerOn: ir.HandlerOn{Exit: &step}},
+			"foreach body": {Steps: []ir.Step{{Name: "each", Foreach: &ir.ForeachConfig{Steps: []ir.Step{step}}}}},
+			"local DAG":    {Steps: []ir.Step{trusted}, LocalDAGs: map[string]*ir.DAG{"child": {Steps: []ir.Step{step}}}},
+		} {
+			assert.Equal(t, untrusted, dag.NeedsSandbox(), "%s, untrusted %v", name, untrusted)
+		}
+	}
+	assert.False(t, (*ir.DAG)(nil).NeedsSandbox())
+}

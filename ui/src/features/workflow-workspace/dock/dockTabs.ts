@@ -38,7 +38,8 @@ export function dockFacts(
   return {
     ...runViewFacts(details, opts),
     approvalResumePending:
-      details.status === Status.Waiting && !!details.approvalResumePending,
+      (details.status === Status.Waiting || details.status === Status.Queued) &&
+      !!details.approvalResumePending,
     humanTaskResumePending:
       details.status === Status.Waiting && !!details.humanTaskResumePending,
     isAgentRun:

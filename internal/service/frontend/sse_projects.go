@@ -48,9 +48,7 @@ type streamProjectKey struct{}
 // inStreamProject returns the API of the project of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. Only project topics read with it: the access to one project
-// must not decide what a server-wide topic shows. While projects are off,
-// it returns the API and ctx unchanged.
+// has lost. While projects are off, it returns the API and ctx unchanged.
 func (srv *Server) inStreamProject(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -77,18 +75,6 @@ func asStreamCaller(ctx context.Context) (context.Context, error) {
 		return ctx, err
 	}
 	return authmodel.WithUser(ctx, user), nil
-}
-
-// streamCallerFetch returns a fetcher that reads fetch as the stream's
-// current caller, for a server-wide topic.
-func streamCallerFetch(fetch sse.FetchFunc) sse.FetchFunc {
-	return func(ctx context.Context, identifier string) (any, error) {
-		ctx, err := asStreamCaller(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return fetch(ctx, identifier)
-	}
 }
 
 // streamFetch returns a fetcher that reads with the API of the stream's
@@ -514,8 +500,10 @@ func (p *projectStreams) startRunEventWakes(ctx context.Context, proj project.Pr
 		feed := &runEventFeed{api: api}
 		changed, stop = feed.changed, feed.stop
 	}
+	// The project's connection events, which its store records while
+	// projects are on, change what the badge counts.
 	sse.StartDAGRunEventInvalidation(ctx, proj.ID, eventstore.New(events), p.srv.sseMultiplexer,
-		stores.DAGRepository.SavedServiceDAGNames, changed, nil, slog.Default(), time.Second)
+		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop
 }
 

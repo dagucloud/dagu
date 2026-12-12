@@ -30,6 +30,8 @@ type TokenState struct {
 	ImportHash string
 	// ModelCredential is set only for a model connection.
 	ModelCredential *ModelCredential
+	// StaticCredential is set only for a static mcp connection.
+	StaticCredential *StaticCredential
 }
 
 // RefreshError tells the processes that waited on a refresh that it
@@ -56,10 +58,8 @@ type Tokens struct {
 	RefreshToken string
 	// RefreshTokenExpiresAt is zero unless the provider reports it.
 	RefreshTokenExpiresAt time.Time
-	// AccessTokens are keyed by the resource each is for. A connection
-	// with one resource, such as a Google, OAuth2, or MCP connection, keeps
-	// its token under the empty key; a Microsoft connection has one per
-	// Microsoft resource it calls.
+	// AccessTokens are keyed by the resource each is for. Every connection
+	// keeps its one token under the empty key.
 	AccessTokens map[string]AccessToken
 	// GrantedScopes can be fewer than were requested.
 	GrantedScopes []string

@@ -15,12 +15,11 @@ import (
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // While the service admits no run, every request that would admit one gets
-// 503 with admission_closed and the reason the gate gives, the other
-// requests are served, and health reports why admission is closed.
+// 503 with admission_closed and the reason the gate gives, and the other
+// requests are served.
 func TestAdmissionClosed(t *testing.T) {
 	t.Parallel()
 	const reason = "Dagu is stopping and admits no new runs"
@@ -76,10 +75,4 @@ func TestAdmissionClosed(t *testing.T) {
 	}
 	server.Client().Get("/api/v1/dags/held").WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t)
-	var health api.HealthResponse
-	server.Client().Get("/api/v1/health").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &health)
-	require.NotNil(t, health.Admission)
-	assert.Equal(t, api.HealthResponseAdmissionClosed, *health.Admission)
-	require.NotNil(t, health.AdmissionReason)
-	assert.Equal(t, reason, *health.AdmissionReason)
 }

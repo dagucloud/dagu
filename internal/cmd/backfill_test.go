@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/backfill"
+	"github.com/dagucloud/dagu/v2/internal/dagsettings"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -74,4 +76,50 @@ func TestLoadsRangeCountsRuns(t *testing.T) {
 	plan.Slots = plan.Slots[:1]
 	from, to = loadsRange(plan, "target_day")
 	assert.Empty(t, from+to, "a plan that runs nothing loads nothing")
+}
+
+// A backfill with no --profile uses the DAG's saved default, the profile the
+// scheduler would run that schedule under.
+func TestBackfillUsesDAGDefaultProfile(t *testing.T) {
+	ctx, _ := newCaseTestContext(t)
+	dag := writeCaseDAG(t, ctx, "orders", `
+schedule:
+  - expression: "0 2 * * *"
+    profile: prod
+steps:
+  - run: echo orders
+`)
+	profiles := ctx.settings.ProfileStore(ctx)
+	require.NotNil(t, profiles)
+	prod, err := profile.New(profile.CreateInput{Name: "prod"}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, profiles.Create(ctx, prod))
+	settings, err := ctx.settings.DAGSettingsStore()
+	require.NoError(t, err)
+	item, err := dagsettings.New(dagsettings.UpdateInput{DAGName: dag.Name, Profile: "prod"}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, settings.Upsert(ctx, item))
+	resolved, err := dagsettings.ResolveProfile(ctx, settings, profiles, dag.Name, "")
+	require.NoError(t, err)
+	require.Equal(t, "prod", resolved)
+
+	cmd := backfillStartCommand()
+	require.NoError(t, cmd.ParseFlags([]string{"--from", "2026-10-02", "--to", "2026-10-02", "--yes", "--format", "json"}))
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	ctx.Command = cmd
+	require.NoError(t, runBackfillStart(ctx, []string{dag.Location}))
+	require.Contains(t, output.String(), `"action":"run"`)
+	// The dispatcher runs every slot with the recorded profile.
+	records, err := ctx.Persistence.BackfillStore.List(ctx, dag.Name)
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	assert.Equal(t, "prod", records[0].Options.Profile)
+
+	explicit := backfillStartCommand()
+	require.NoError(t, explicit.ParseFlags([]string{"--from", "2026-10-02", "--to", "2026-10-02", "--dry-run", "--format", "json", "--profile", "staging"}))
+	explicit.SetOut(&output)
+	ctx.Command = explicit
+	err = runBackfillStart(ctx, []string{dag.Location})
+	require.ErrorContains(t, err, `profile "staging"`)
 }

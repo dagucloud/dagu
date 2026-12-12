@@ -442,6 +442,28 @@ actions:
 		var defErr *dispatch.DefinitionError
 		assert.NotErrorAs(t, err, &defErr)
 	})
+
+	// The queue a run was admitted to replaces the queue field, so a template
+	// that would resolve to an invalid name does not fail the run.
+	t.Run("AdmittedQueueReplacesQueueTemplate", func(t *testing.T) {
+		t.Parallel()
+
+		client := coordinator.New(&mockServiceMonitor{}, coordinator.DefaultConfig())
+		err := client.Dispatch(context.Background(), dispatch.DispatchRequest{
+			Task: &dispatch.DispatchTask{
+				DAGRunID:   "run-123",
+				Target:     "test-dag",
+				Operation:  dispatch.DispatchOperationRetry,
+				QueueName:  "manual",
+				Params:     "DEVICE_ID=rack1/dev3",
+				Definition: "name: test-dag\nparams:\n  DEVICE_ID: d1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - name: s1\n    command: echo hello\n",
+			},
+		})
+
+		require.Error(t, err)
+		var defErr *dispatch.DefinitionError
+		assert.NotErrorAs(t, err, &defErr)
+	})
 }
 
 // Worker registration can complete after the first availability snapshot.

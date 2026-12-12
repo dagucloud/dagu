@@ -79,6 +79,7 @@ func TestFileBackendPreservesCollectionLayout(t *testing.T) {
 		{persis.CollectionSchedulerProcess, filepath.Join(dataDir, "scheduler"), true},
 		{persis.CollectionSchedulerState, filepath.Join(dataDir, "scheduler"), true},
 		{persis.CollectionSecrets, filepath.Join(dataDir, "secrets"), true},
+		{persis.CollectionServiceAccounts, filepath.Join(dataDir, "service-accounts"), true},
 		{persis.CollectionUpgradeCheck, filepath.Join(dataDir, "upgrade"), true},
 		{persis.CollectionUsers, paths.UsersDir, true},
 		{persis.CollectionViews, paths.ViewsDir, true},

@@ -22,11 +22,9 @@ var replayCacheStepFlag = commandLineFlag{
 // Browser returns the command group for browser sessions and browser step
 // state.
 func Browser() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "browser",
 		Short: "Work sites in browser sessions and manage state kept by browser steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(browserCacheCommand(), browserSessionCommand(), browserWritesCommand(), browserCertProxyCommand(), browserWriteGateCommand())
@@ -70,11 +68,9 @@ func browserCertProxyCommand() *cobra.Command {
 }
 
 func browserCacheCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "cache",
 		Short: "Manage the replay cache of browser steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(browserCacheClearCommand())

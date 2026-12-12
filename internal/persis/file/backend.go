@@ -103,9 +103,9 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 	return map[string]collectionSpec{
 		persis.CollectionAPIKeys:               {dir: paths.APIKeysDir, indented: true},
 		persis.CollectionActiveDistributedRuns: {dir: filepath.Join(distributedDir, "active-runs")},
-		persis.CollectionConnectionCatalogs:    {dir: filepath.Join(paths.DataDir, "connection-catalogs")},
-		persis.CollectionConnectionTokens:      {dir: filepath.Join(paths.DataDir, "connection-tokens")},
-		persis.CollectionConnections:           {dir: filepath.Join(paths.DataDir, "connections"), indented: true},
+		persis.CollectionConnectionCatalogs:    {dir: filepath.Join(paths.DataDir, connectionCatalogsDirName)},
+		persis.CollectionConnectionTokens:      {dir: filepath.Join(paths.DataDir, connectionTokensDirName)},
+		persis.CollectionConnections:           {dir: filepath.Join(paths.DataDir, connectionsDirName), indented: true},
 		persis.CollectionDAGRunLeases:          {dir: filepath.Join(distributedDir, "leases")},
 		persis.CollectionDispatchTasks: {
 			dir:        distributedDir,
@@ -129,6 +129,7 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 		persis.CollectionQueue:            {dir: SharedQueueDir(paths)},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
+		persis.CollectionServiceAccounts:  {dir: filepath.Join(paths.DataDir, "service-accounts"), indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},
 		persis.CollectionUsers:            {dir: paths.UsersDir, indented: true},
 		persis.CollectionWorkerHeartbeats: {dir: filepath.Join(distributedDir, "workers")},

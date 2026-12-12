@@ -1,6 +1,6 @@
 # RFC 036: Service Accounts
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Issue:** https://github.com/dagucloud/dagu/issues/4048
 - **Affected areas:** `auth` (service accounts, key expiry, owner limits),
@@ -269,11 +269,13 @@ each account once. The migration reads only the key collection.
 
 - **Subjects.** Every existing service-account key keeps its subject ID.
   Runs, audit entries, and A2A tasks recorded under it still match.
-- **Users' keys.** A key whose role or grants exceed its owner's current
-  ones works with the owner's access after the upgrade. The release notes
-  say so, and the UI marks such keys.
-- **API.** `/api-keys` keeps its shape and gains fields. The one new refusal
-  is a change of access on a key whose account has other keys.
+- **Users' keys.** After the upgrade, a key whose role or grants exceed
+  its owner's current ones is limited, in each scope, to the lower of its
+  own role and its owner's. The release notes say so, and the UI marks
+  such keys.
+- **API.** `/api-keys` keeps its shape and gains fields. The new refusals
+  are a change of access on a key whose account has other keys, and a
+  change of a key's `attributionClass`.
 - **Older binaries.** An older binary reads keys with their copied access and
   their subject ID, so they keep working. It ignores `disabled` and
   `expires_at`, so a downgrade revives keys of a disabled account and

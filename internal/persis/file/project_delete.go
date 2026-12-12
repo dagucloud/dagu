@@ -70,8 +70,8 @@ type DeleteProjectOptions struct {
 	// Users and APIKeys hold the grants on projects. Nil opens the server's.
 	Users   auth.UserStore
 	APIKeys auth.APIKeyStore
-	// GrantsLock, when set, is held while the grants and API keys change,
-	// so that other writes of API keys do not overwrite them.
+	// GrantsLock, when set, is held while the grants, service accounts, and
+	// API keys change, so that other writes do not overwrite them.
 	GrantsLock sync.Locker
 }
 
@@ -91,9 +91,10 @@ type ProjectWiki interface {
 // case, and returns it as it was. It marks the project deleting and waits
 // until every live server, scheduler, and coordinator has released it. It
 // then removes the project's DAG directory, its state directories, its
-// grants, each API key left with no role, and last its registry entry,
-// which holds its Dagu Cloud binding. One create or delete of a project
-// runs at a time, across every process that shares paths.data_dir.
+// grants, each service account left with no role with its keys, each API
+// key left with no role, and last its registry entry, which holds its Dagu
+// Cloud binding. One create or delete of a project runs at a time, across
+// every process that shares paths.data_dir.
 //
 // It returns an error wrapping project.ErrNotFound when no project has the
 // name, project.ErrDefaultProject for the default project,
@@ -101,8 +102,8 @@ type ProjectWiki interface {
 // project.ErrDeleteRefused while the project has a run that is not
 // finished, a git checkout tracks files in its DAG directory, its DAG
 // directory or a state directory holds a protected path, the registry records a file that runs
-// in place as the project's, its in-place wiki folder holds pages, or a
-// live process does not release it in time. A refused delete changes
+// in place as the project's, its in-place wiki folder holds pages, it owns
+// connections, or a live process does not release it in time. A refused delete changes
 // nothing, and removes the mark it set. A delete that fails while removing
 // keeps the mark, and a later delete of the project finishes it.
 func DeleteProject(
@@ -280,6 +281,16 @@ func checkDeletable(
 		return fmt.Errorf("%w: the registry records %s as a file that runs in place as its own; move it into %s first",
 			project.ErrDeleteRefused, files[0], paths.DAGsDir)
 	}
+	// Removing a connection revokes its tokens; removing the project's
+	// directories would not.
+	conns, err := projectConnectionNames(paths)
+	if err != nil {
+		return err
+	}
+	if len(conns) > 0 {
+		return fmt.Errorf("%w: it owns the connections %s; remove them first",
+			project.ErrDeleteRefused, strings.Join(conns, ", "))
+	}
 	if p.MigratedFrom != "" && opts.Wiki != nil {
 		holds, err := opts.Wiki.InPlacePages(ctx, p)
 		if err != nil {
@@ -299,12 +310,12 @@ func checkDeletable(
 // record runs, which create no DAG directory.
 func refuseUnfinishedRuns(ctx context.Context, cfg *config.Config, server *ServerStores, p project.Project) error {
 	// A dispatched run may record no status a worker has not started.
-	dispatched, err := server.DispatchTaskStore.HasProjectTask(ctx, p.ID)
+	dispatched, err := server.DispatchTaskStore.ProjectTask(ctx, p.ID)
 	if err != nil {
 		return fmt.Errorf("read the dispatched runs: %w", err)
 	}
-	if dispatched {
-		return fmt.Errorf("%w: a run of it is dispatched to a worker", project.ErrDeleteRefused)
+	if dispatched != nil {
+		return refuseRun(ir.DAGRunRef{Name: dispatched.Target, ID: dispatched.DAGRunID}, "dispatched to a worker")
 	}
 	// A worker that took a run holds its lease before it records a status.
 	leases, err := server.DAGRunLeaseStore.ListAll(ctx)
@@ -586,8 +597,9 @@ func removeLinkedState(cfg *config.Config, paths config.ProjectPaths, p project.
 	return nil
 }
 
-// removeGrants removes every grant on the project with the given ID, and
-// each API key that has no role without its grant.
+// removeGrants removes every grant on the project with the given ID, each
+// service account that has no role without its grant together with its
+// keys, and each API key that has no role without its grant.
 func removeGrants(ctx context.Context, server *ServerStores, id string, opts DeleteProjectOptions) error {
 	users, keys := opts.Users, opts.APIKeys
 	var err error
@@ -608,8 +620,36 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 	if err := users.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
+	if err := server.ServiceAccountStore().RemoveProjectGrants(ctx, id, accountKeysDeleter(keys)); err != nil {
+		return fmt.Errorf("remove the service account grants: %w", err)
+	}
 	if err := keys.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the API key grants: %w", err)
 	}
 	return nil
+}
+
+// accountKeysDeleter returns what deletes every key of a service account.
+// It reads the keys once, on its first call, so that one removal reads them
+// once however many accounts it deletes.
+func accountKeysDeleter(keys auth.APIKeyStore) func(ctx context.Context, accountID string) error {
+	var byAccount map[string][]*auth.APIKey
+	return func(ctx context.Context, accountID string) error {
+		if byAccount == nil {
+			list, err := keys.List(ctx)
+			if err != nil {
+				return fmt.Errorf("read the API keys: %w", err)
+			}
+			byAccount = make(map[string][]*auth.APIKey)
+			for _, key := range list {
+				byAccount[key.ServiceAccountID] = append(byAccount[key.ServiceAccountID], key)
+			}
+		}
+		for _, key := range byAccount[accountID] {
+			if err := keys.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+				return fmt.Errorf("delete API key %s: %w", key.Name, err)
+			}
+		}
+		return nil
+	}
 }

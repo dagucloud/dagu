@@ -42,8 +42,11 @@ type Config struct {
 	// Store opens the connection store, which names an app and its
 	// connections.
 	Store func() (connection.Store, error)
-	// Events receives the connection events. Nil records none.
-	Events *eventstore.Service
+	// Events returns the service that receives the event of a change made
+	// to the connections that owner holds: owner is the workspace of the
+	// changed connection's key, or "" for the change of an app or of the
+	// notification connection. Nil, or a nil service, records no event.
+	Events func(owner string) *eventstore.Service
 	// Audit opens the audit log. Nil writes no audit entry.
 	Audit  func() (audit.Store, error)
 	Source eventstore.Source
@@ -69,14 +72,18 @@ func New(cfg Config) *Recorder {
 func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 	occurredAt := time.Now().UTC()
 	eventType, reported := eventTypeOf(change)
-	reported = reported && r.cfg.Events != nil
+	var events *eventstore.Service
+	if reported {
+		events = r.events(change)
+	}
+	reported = reported && events != nil
 	if !reported && r.cfg.Audit == nil {
 		return
 	}
 	eventChange := r.eventChange(ctx, change, reported)
 	if reported {
 		event := eventstore.NewConnectionEvent(r.cfg.Source, eventType, *eventChange, occurredAt)
-		if err := r.cfg.Events.Emit(ctx, event); err != nil {
+		if err := events.Emit(ctx, event); err != nil {
 			logger.Warn(ctx, "Failed to record a connection event", tag.Error(err), slog.String("type", string(eventType)))
 		}
 	}
@@ -87,6 +94,18 @@ func (r *Recorder) Record(ctx context.Context, change broker.StatusChange) {
 	}
 }
 
+// events returns the service that receives the event of change, or nil.
+func (r *Recorder) events(change broker.StatusChange) *eventstore.Service {
+	if r.cfg.Events == nil {
+		return nil
+	}
+	owner := change.Connection.Workspace
+	if change.AppTo != "" {
+		owner = ""
+	}
+	return r.cfg.Events(owner)
+}
+
 // eventTypeOf returns the event type that reports change.
 func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 	switch {
@@ -94,6 +113,7 @@ func eventTypeOf(change broker.StatusChange) (eventstore.EventType, bool) {
 		change.AppTo == connection.AppStatusInvalid:
 		return eventstore.TypeConnectionNeedsAttention, true
 	case change.ConnectionFrom == connection.TokenStatusNeedsReconnect && change.ConnectionTo == connection.TokenStatusConnected,
+		change.Restored && change.ConnectionTo == connection.TokenStatusConnected,
 		change.AppFrom == connection.AppStatusInvalid && change.AppTo == connection.AppStatusOK:
 		return eventstore.TypeConnectionRestored, true
 	default:
@@ -111,6 +131,8 @@ func (r *Recorder) eventChange(ctx context.Context, change broker.StatusChange, 
 			Status:      string(change.ConnectionTo),
 			Reason:      change.Reason,
 			KeyRejected: change.KeyRejected,
+			// A static connection's rejected credential is rotated.
+			CredentialRejected: change.CredentialRejected,
 		}
 	}
 	result := &eventstore.ConnectionChange{

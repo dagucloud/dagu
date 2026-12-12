@@ -144,6 +144,14 @@ func CanonicalResource(raw string) (string, error) {
 	if !strings.EqualFold(u.Scheme, "https") {
 		return "", invalidf("MCP server URL: it must be HTTPS, since a token is sent only over HTTPS")
 	}
+	canonicalizeHTTPS(u)
+	return u.String(), nil
+}
+
+// canonicalizeHTTPS puts u, an HTTPS URL, in the canonical form of an MCP
+// server's URL: its scheme and host in lower case, without the default
+// port or a path of only "/".
+func canonicalizeHTTPS(u *url.URL) {
 	u.Scheme = "https"
 	host := strings.ToLower(u.Hostname())
 	if strings.Contains(host, ":") {
@@ -156,7 +164,6 @@ func CanonicalResource(raw string) (string, error) {
 	if u.Path == "/" {
 		u.Path, u.RawPath = "", ""
 	}
-	return u.String(), nil
 }
 
 // isLoopback reports whether host is localhost or a loopback IP literal.

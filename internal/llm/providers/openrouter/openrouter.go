@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/claudemodel"
@@ -23,7 +22,6 @@ import (
 const (
 	providerName        = "openrouter"
 	defaultChatEndpoint = "/chat/completions"
-	streamPrefix        = "data: "
 	streamDoneMarker    = "[DONE]"
 )
 
@@ -332,11 +330,10 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 			continue
 		}
 
-		if !strings.HasPrefix(line, streamPrefix) {
+		data, ok := llm.ParseSSEDataLine(line)
+		if !ok {
 			continue
 		}
-
-		data := strings.TrimPrefix(line, streamPrefix)
 		if data == streamDoneMarker {
 			events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: finishReason}
 			return

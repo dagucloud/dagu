@@ -3,11 +3,13 @@
 
 import { components } from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useSSE } from '@/hooks/useSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
+import { DEFAULT_PROJECT_NAME, findProject } from '@/lib/project';
 
 type ConnectionAttention = components['schemas']['ConnectionAttention'];
 
@@ -33,16 +35,30 @@ const NO_ATTENTION: ConnectionAttention = {
  * are off, it neither streams nor reads.
  */
 export function useConnectionAttention(): ConnectionAttention {
-  const enabled = useConfig().connectionsEnabled === true;
+  const projects = useProjects();
   const streamLocal = useRemoteNode() === LOCAL_NODE;
+  // Until the project list holds the selected project, it may be one the
+  // user cannot read, such as the default project before the list answers.
+  // The count of another node names this server's default project, so it
+  // does not wait.
+  const enabled =
+    useConfig().connectionsEnabled === true &&
+    (!streamLocal ||
+      !projects.enabled ||
+      findProject(projects.projects, projects.project) !== undefined);
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',
     enabled && streamLocal,
     LOCAL_NODE
   );
+  // The project selected for another node may not exist here, so while one
+  // is selected the count is this server's default project's.
+  const query = streamLocal
+    ? { remoteNode: LOCAL_NODE }
+    : { remoteNode: LOCAL_NODE, project: DEFAULT_PROJECT_NAME };
   const { data, mutate } = useQuery(
     '/connection-attention',
-    whenEnabled(enabled, { params: { query: { remoteNode: LOCAL_NODE } } }),
+    whenEnabled(enabled, { params: { query } }),
     sseFallbackOptions(sse, FALLBACK_INTERVAL_MS)
   );
   useSSECacheSync(sse, mutate);

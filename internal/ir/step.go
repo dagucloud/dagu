@@ -166,6 +166,10 @@ const (
 	StepDeclaredOutputTypeString = "string"
 	StepDeclaredOutputTypeJSON   = "json"
 
+	// StepDeclaredOutputDisplayLink shows a string output that holds a complete
+	// HTTP(S) URL as a link in the run inspector.
+	StepDeclaredOutputDisplayLink = "link"
+
 	// StepDeclaredOutputSourceCapture marks an output published from the step's
 	// captured output. An empty source means the step writes the value to
 	// DAGU_OUTPUT_FILE.
@@ -210,6 +214,9 @@ type StepOutputDeclaration struct {
 	Name string `json:"name"`
 	Type string `json:"type,omitempty"`
 	Path string `json:"path,omitempty"`
+	// Display is a presentation hint for a string value output. It does not
+	// change the published value.
+	Display string `json:"display,omitempty"`
 	// Source names the channel that publishes the value. An empty source means
 	// the step writes the value to DAGU_OUTPUT_FILE.
 	Source string `json:"source,omitempty"`

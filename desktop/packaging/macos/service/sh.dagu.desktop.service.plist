@@ -21,6 +21,11 @@
     <key>SuccessfulExit</key>
     <false/>
   </dict>
+  <!-- Interactive gives the host and the workflows it runs an app's CPU and
+       disk priority, as in Terminal. Without it, launchd clamps them to
+       utility QoS, throttled behind every app. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>AssociatedBundleIdentifiers</key>
   <array>
     <string>sh.dagu.desktop</string>

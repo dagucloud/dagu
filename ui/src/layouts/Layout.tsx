@@ -6,6 +6,7 @@ import { CommandPaletteProvider } from '@/components/command-palette/CommandPale
 import { DesktopSessionNotice } from '@/components/DesktopSessionNotice';
 import { LicenseBanner } from '@/components/LicenseBanner';
 import { MonitoringNotice } from '@/components/MonitoringNotice';
+import { MissingProjectBanner } from '@/components/project/MissingProjectBanner';
 import { SchedulerPauseBanner } from '@/components/SchedulerPauseBanner';
 import { TranslationLoadBanner } from '@/components/TranslationLoadBanner';
 import { UpdateBanner } from '@/components/UpdateBanner';
@@ -322,6 +323,7 @@ function Content({ navbarColor, children }: LayoutProps) {
             </>
           )}
           <SchedulerPauseBanner />
+          <MissingProjectBanner />
           <div
             className={cn(
               'min-h-0 flex-1 w-full',

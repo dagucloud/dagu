@@ -195,11 +195,17 @@ describe('dockFacts', () => {
     ).toBe(true);
   });
 
-  it('sets approvalResumePending only for a waiting run', () => {
+  it('sets approvalResumePending for waiting or queued runs', () => {
     const opts = { artifactEnabled: false };
     expect(
       dockFacts(run(Status.Waiting, true), opts).approvalResumePending
     ).toBe(true);
+    expect(
+      dockFacts(run(Status.Queued, true), opts).approvalResumePending
+    ).toBe(true);
+    expect(
+      dockFacts(run(Status.Queued, false), opts).approvalResumePending
+    ).toBe(false);
     expect(
       dockFacts(run(Status.Running, true), opts).approvalResumePending
     ).toBe(false);

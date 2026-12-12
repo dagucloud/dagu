@@ -568,6 +568,36 @@ func TestParseSeparatedValues(t *testing.T) {
 			wantErr:  false,
 		},
 		{
+			name:     "JsonArrayWithLargeIntegers",
+			input:    `[9007199254740992,9007199254740993,-9007199254740993,9223372036854775807,18446744073709551615]`,
+			expected: []string{"9007199254740992", "9007199254740993", "-9007199254740993", "9223372036854775807", "18446744073709551615"},
+		},
+		{
+			name:     "JsonArrayWithNestedLargeIntegers",
+			input:    `[{"id":9007199254740993,"values":[18446744073709551615,-9007199254740993]},[9007199254740993]]`,
+			expected: []string{`{"id":9007199254740993,"values":[18446744073709551615,-9007199254740993]}`, `[9007199254740993]`},
+		},
+		{
+			name:     "JsonArrayNumberFormattingUnchanged",
+			input:    `[1.0,1e3,1.10,-0,0.00001,{"decimal":1.0,"exponent":1e3},[1.10]]`,
+			expected: []string{"1", "1000", "1.1", "-0", "0.00001", `{"decimal":1,"exponent":1000}`, `[1.1]`},
+		},
+		{
+			name:    "JsonArrayWithOverflowingFloat",
+			input:   `[1e400]`,
+			wantErr: true,
+		},
+		{
+			name:    "JsonArrayWithNestedOverflowingFloat",
+			input:   `[{"values":[1e400]}]`,
+			wantErr: true,
+		},
+		{
+			name:    "JsonArrayWithOverwrittenOverflowingFloat",
+			input:   `[{"value":1e400,"value":1}]`,
+			wantErr: true,
+		},
+		{
 			name:     "InvalidJsonArrayDetectedAsQuoted",
 			input:    `["unclosed array"`,
 			expected: []string{`[`, `unclosed array`},

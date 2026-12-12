@@ -12,9 +12,18 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole, ViewSpecType, ViewWorkspaceScope } from '@/api/v1/schema';
+import {
+  ProjectState,
+  UserRole,
+  ViewSpecType,
+  ViewWorkspaceScope,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
@@ -31,6 +40,7 @@ const useCanViewEventLogsMock = vi.fn();
 const useCanManageWebhooksMock = vi.fn();
 const useCanManageProfilesMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
+const useCanManageAPIKeysMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
@@ -49,6 +59,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useCanManageProfiles: () => useCanManageProfilesMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
+  useCanManageAPIKeys: () => useCanManageAPIKeysMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -137,7 +148,8 @@ function renderMenu(
   configOverride: Partial<Config> = {},
   appBarOverride: Partial<React.ContextType<typeof AppBarContext>> = {},
   isOpen = true,
-  hideHeader = false
+  hideHeader = false,
+  projectState?: ProjectContextValue
 ): void {
   render(
     <UserPreferencesProvider>
@@ -161,7 +173,13 @@ function renderMenu(
                 ...appBarOverride,
               }}
             >
-              <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              {projectState ? (
+                <ProjectContext.Provider value={projectState}>
+                  <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+                </ProjectContext.Provider>
+              ) : (
+                <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              )}
             </AppBarContext.Provider>
           </ConfigContext.Provider>
         </MemoryRouter>
@@ -190,6 +208,7 @@ beforeEach(() => {
   useCanManageWebhooksMock.mockReturnValue(true);
   useCanManageProfilesMock.mockReturnValue(true);
   useCanViewAuditLogsMock.mockReturnValue(true);
+  useCanManageAPIKeysMock.mockReturnValue(true);
   useHasFeatureMock.mockReturnValue(true);
 });
 
@@ -221,15 +240,18 @@ describe('sidebar menu', () => {
     expect(
       screen.getByRole('button', { name: '收起侧边栏' })
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Webhook' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '集成' })).toHaveAttribute(
       'href',
-      '/webhooks'
+      '/integrations'
     );
     expect(screen.getByRole('link', { name: '配置与密钥' })).toHaveAttribute(
       'href',
       '/profiles'
     );
-    expect(screen.getByRole('group', { name: '系统管理' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '系统管理' })).toHaveAttribute(
+      'href',
+      '/administration'
+    );
     expect(screen.getByRole('combobox', { name: '主题' })).toHaveAttribute(
       'title',
       '跟随系统'
@@ -258,6 +280,41 @@ describe('sidebar menu', () => {
       'System'
     );
   });
+
+  it.each([['default', 'ops'], ['default']].map((names) => ({ names })))(
+    'renders the project picker independently of remote nodes for $names',
+    async ({ names }) => {
+      const selectProject = vi.fn();
+      renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
+        enabled: true,
+        project: 'default',
+        projects: names.map((name) => ({
+          name,
+          displayName: name,
+          createdAt: '2026-01-01T00:00:00Z',
+          state: ProjectState.active,
+          role: UserRole.admin,
+        })),
+        loaded: true,
+        error: null,
+        selectProject,
+        refresh: vi.fn(),
+      });
+      expect(
+        screen.queryByRole('combobox', { name: /remote node/i })
+      ).not.toBeInTheDocument();
+      if (names.length === 1) {
+        expect(
+          screen.queryByRole('combobox', { name: 'Project' })
+        ).not.toBeInTheDocument();
+        return;
+      }
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('combobox', { name: 'Project' }));
+      await user.click(screen.getByRole('option', { name: 'ops' }));
+      expect(selectProject).toHaveBeenCalledWith('ops');
+    }
+  );
 
   it('hides the remote node selector when local is the only option', () => {
     renderMenu('/cockpit', {}, { remoteNodes: ['local'] });
@@ -291,8 +348,9 @@ describe('sidebar menu', () => {
     );
   });
 
-  // Every page is one click away: no accordion groups hide destinations.
-  it('lists every page as a direct link in its section', () => {
+  // No accordion groups hide destinations. Pages that a hub page links to,
+  // such as the audit log behind Events, leave the sidebar to their hub.
+  it('lists pages as direct links in their sections', () => {
     renderMenu();
 
     const expectLinks = (
@@ -318,30 +376,25 @@ describe('sidebar menu', () => {
     expectLinks(screen.getByRole('group', { name: 'Monitor' }), [
       ['System Status', '/system-status'],
       ['Events', '/event-logs'],
-      ['Audit Logs', '/audit-logs'],
       ['Notifications', '/notifications'],
     ]);
     expectLinks(screen.getByRole('group', { name: 'Configure' }), [
       ['Profiles & Secrets', '/profiles'],
-      ['Connections', '/connections'],
+      ['Integrations', '/integrations'],
       ['Base Config', '/base-config'],
       ['Nodes', '/nodes'],
-      ['Webhooks', '/webhooks'],
       ['Git Sync', '/git-sync'],
-      ['API Reference', '/api-docs'],
+      ['Administration', '/administration'],
     ]);
-    expectLinks(screen.getByRole('group', { name: 'Administration' }), [
-      ['Users', '/users'],
-      ['API Keys', '/api-keys'],
-      ['Settings', '/settings'],
-      ['Terminal', '/terminal'],
-    ]);
+    for (const name of ['Audit Logs', 'Webhooks', 'Users', 'Settings']) {
+      expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+    }
     expect(
       screen.queryByRole('button', { name: 'Workflows' })
     ).not.toBeInTheDocument();
   });
 
-  it('marks Connections while connections need reconnecting', () => {
+  it('marks Integrations while connections need reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 2,
       refreshTokenExpiring: 0,
@@ -351,24 +404,13 @@ describe('sidebar menu', () => {
 
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
-    ).getByRole('link', { name: 'Connections, needing reconnect: 2' });
+    ).getByRole('link', { name: 'Integrations, needing reconnect: 2' });
     // The link opens a workspace that holds one of the connections.
     expect(link).toHaveAttribute('href', '/connections?workspace=dev');
     expect(link).toHaveAttribute('title', 'Connections needing reconnect: 2');
   });
 
-  it('leaves out Connections while connections are off', () => {
-    renderMenu('/cockpit', { connectionsEnabled: false });
-
-    expect(
-      within(screen.getByRole('group', { name: 'Configure' })).queryByRole(
-        'link',
-        { name: /Connections/ }
-      )
-    ).not.toBeInTheDocument();
-  });
-
-  it('marks Connections while a sign-in ends within two days', () => {
+  it('marks Integrations while a sign-in ends within two days', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 1,
       refreshTokenExpiring: 3,
@@ -379,7 +421,7 @@ describe('sidebar menu', () => {
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', {
-      name: 'Connections, needing reconnect: 1, sign-in ending within two days or ended: 3',
+      name: 'Integrations, needing reconnect: 1, sign-in ending within two days or ended: 3',
     });
     expect(link).toHaveAttribute('href', '/connections?workspace=ops');
     expect(link).toHaveAttribute(
@@ -401,14 +443,14 @@ describe('sidebar menu', () => {
     const link = within(
       screen.getByRole('group', { name: 'Configure' })
     ).getByRole('link', {
-      name: 'Connections, sign-in ending within two days or ended: 1',
+      name: 'Integrations, sign-in ending within two days or ended: 1',
     });
     expect(link.querySelector('.bg-warning')).not.toBeNull();
     expect(link.querySelector('.bg-error')).toBeNull();
   });
 
   // The notification connection belongs to no workspace, so Notifications
-  // carries its badge and Connections does not count it.
+  // carries its badge and Integrations does not count it.
   it('marks Notifications while the notification connection needs reconnecting', () => {
     useConnectionAttentionMock.mockReturnValue({
       needsReconnect: 0,
@@ -431,7 +473,7 @@ describe('sidebar menu', () => {
     expect(link.querySelector('.bg-error')).not.toBeNull();
     expect(
       within(screen.getByRole('group', { name: 'Configure' }))
-        .getByRole('link', { name: 'Connections' })
+        .getByRole('link', { name: 'Integrations' })
         .querySelector('.bg-error')
     ).toBeNull();
   });
@@ -461,18 +503,37 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('omits the Administration section for non-admins', () => {
+  it('omits Administration for non-admins', () => {
     useIsAdminMock.mockReturnValue(false);
 
     renderMenu();
 
     expect(
-      screen.queryByRole('group', { name: 'Administration' })
+      screen.queryByRole('link', { name: 'Administration' })
     ).not.toBeInTheDocument();
     expect(
       screen.queryByRole('link', { name: 'Remote Nodes' })
     ).not.toBeInTheDocument();
   });
+
+  // A manager of a project manages the API keys limited to the projects
+  // they manage, without the admin-only Administration page.
+  it.each([
+    { canManage: true, shown: true },
+    { canManage: false, shown: false },
+  ])(
+    'links API Keys for a non-admin who can manage keys: $shown',
+    ({ canManage, shown }) => {
+      useIsAdminMock.mockReturnValue(false);
+      useCanManageAPIKeysMock.mockReturnValue(canManage);
+
+      renderMenu();
+
+      const link = screen.queryByRole('link', { name: 'API Keys' });
+      if (shown) expect(link).toHaveAttribute('href', '/api-keys');
+      else expect(link).not.toBeInTheDocument();
+    }
+  );
 
   it('renders pinned views as standalone sidebar links', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
@@ -825,10 +886,11 @@ describe('sidebar menu', () => {
     ['/artifacts', 'Artifacts'],
     ['/system-status', 'System Status'],
     ['/event-logs', 'Events'],
+    ['/audit-logs', 'Events'],
     ['/notification-rules', 'Notifications'],
     ['/notification-channels', 'Notifications'],
-    ['/webhooks', 'Webhooks'],
-    ['/users', 'Users'],
+    ['/webhooks', 'Integrations'],
+    ['/users', 'Administration'],
   ])('marks %s as the active entry', (path, label) => {
     renderMenu(path);
 
@@ -836,21 +898,6 @@ describe('sidebar menu', () => {
       'aria-current',
       'page'
     );
-  });
-
-  it('does not append Pro labels to unavailable sidebar features', () => {
-    useHasFeatureMock.mockReturnValue(false);
-
-    renderMenu();
-
-    expect(screen.getByRole('link', { name: 'Audit Logs' })).toBeVisible();
-    expect(
-      screen.queryByRole('link', { name: 'Audit Logs (Pro)' })
-    ).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Users' })).toBeVisible();
-    expect(
-      screen.queryByRole('link', { name: 'Users (Pro)' })
-    ).not.toBeInTheDocument();
   });
 });
 

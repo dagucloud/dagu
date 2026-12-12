@@ -575,7 +575,7 @@ func TestReconcile_SyncedFileDeleted(t *testing.T) {
 	}}
 
 	// File does NOT exist on disk — should transition to missing
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -602,7 +602,7 @@ func TestReconcile_ModifiedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -629,7 +629,7 @@ func TestReconcile_ConflictFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -662,7 +662,7 @@ func TestReconcile_MissingFileReappears_Synced(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -695,7 +695,7 @@ func TestReconcile_MissingFileReappears_Modified(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -722,7 +722,7 @@ func TestReconcile_UntrackedFileDeleted(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.True(t, changed)
 
 	// Entry should be removed entirely
@@ -750,7 +750,7 @@ func TestReconcile_SyncedFileStillExists(t *testing.T) {
 		},
 	}}
 
-	changed := s.reconcile(state)
+	changed := s.reconcile(context.Background(), state)
 	require.False(t, changed)
 
 	ds := state.Items["my-dag"]
@@ -1636,4 +1636,42 @@ func TestMove_InvalidDAGID_Rejected(t *testing.T) {
 	err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
+}
+
+func TestSyncItemKindForIDA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, SyncItemKindA2APublishing, SyncItemKindForID("a2a/incident-diagnostics"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/nested/x"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a/not.valid"))
+	assert.Equal(t, SyncItemKindDAG, SyncItemKindForID("a2a"))
+}
+
+func TestScanLocalA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	tempDir := t.TempDir()
+	a2aPath := filepath.Join(tempDir, "agents")
+	require.NoError(t, os.MkdirAll(filepath.Join(a2aPath, "nested"), 0755))
+	for _, name := range []string{"ops.yaml", "ops.yml", "bad.id.yaml", filepath.Join("nested", "x.yaml")} {
+		require.NoError(t, os.WriteFile(filepath.Join(a2aPath, name), []byte("dag: ops\n"), 0600))
+	}
+
+	s := &serviceImpl{
+		dagsDir:      tempDir,
+		wikiDir:      filepath.Join(tempDir, "wiki"),
+		repoWikiDir:  wikiDir,
+		calendarsDir: filepath.Join(tempDir, "calendars"),
+		a2aDir:       a2aPath,
+		cfg:          &Config{},
+	}
+	state := &State{Items: make(map[string]*SyncItemState)}
+	require.NoError(t, s.scanLocalItems(state))
+
+	require.Len(t, state.Items, 1)
+	item := state.Items["a2a/ops"]
+	require.NotNil(t, item)
+	assert.Equal(t, SyncItemKindA2APublishing, item.Kind)
+	assert.Equal(t, StatusUntracked, item.Status)
+	assert.Equal(t, ".yaml", item.FileExtension)
 }

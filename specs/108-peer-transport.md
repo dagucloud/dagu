@@ -82,9 +82,6 @@ This spec does not define:
   and `peer.skip_tls_verify`, which stays as it is
 - the peer token itself and `coordinator.require_token`, which stay as they
   are, except that an unrevoked worker certificate counts as the peer token
-- worker pools and agent workers. [Spec 092](092-agent-workers.md) defines
-  them; an agent worker still needs its own certificate files, not an
-  invite.
 - Web UI and API HTTPS, and the HTTP health endpoints
 - reaching a coordinator behind NAT
 - the default listen address of the coordinator
@@ -110,8 +107,10 @@ wrong and what to do.
 
 - [RFC 029: Built-in Peer TLS and Worker Invites](../rfcs/029-built-in-peer-tls.md)
   gives the design and its reasons.
-- [Spec 092: Agent Workers](092-agent-workers.md) requires certificate files
-  for agent workers.
+- [Spec 092: Agent Runs on Workers](092-agent-workers.md) owns the
+  placement of untrusted steps on workers. Its deployment sets
+  `coordinator.require_token` on the coordinator and uses the worker
+  credentials of this spec.
 
 ## Terms
 
@@ -1304,6 +1303,11 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   of [Messages](#messages).
 - A coordinator that does not answer within the dial timeout gets that
   message, not a transport error.
+- A worker with projects on fails a coordinator that answers its call
+  without projects, as one older than the worker does, with the reason the
+  worker logs when it takes no task from it. The call's answer says whether
+  the coordinator serves projects; a worker that does not read it checks
+  as before.
 - It never enrolls, never consumes an invite, registers no worker, takes no
   task, and opens or ends no h2c window. Over h2c, the coordinator lists the
   host among its [h2c callers](#h2c-callers), as for any call that is not a

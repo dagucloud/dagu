@@ -1,0 +1,280 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec091_agent_node_test
+
+import (
+	"encoding/json"
+	"maps"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
+
+// The command of claude has the flags of Spec 091 in their order, with no
+// --bare, and the MCP config of an attempt with no DAG tool has no server,
+// only its owner reads it, and it ends with the attempt. A step with
+// output_schema writes the typed result to stdout as one line of JSON, and
+// publishes its properties and tool_calls. The saved step is the agent.run
+// step with its template, compiled to harness.run (Spec 091 §Flags of the
+// claude provider, §Typed result, §The action).
+func TestClaudeFlags(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.start("flags.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	mcpConfig := flagValue(t, argv, "--mcp-config")
+	require.Equal(t, []string{
+		"-p", "typed p-42",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--effort", "high",
+		"--append-system-prompt", "Be brief.",
+		"--tools", "Read,Grep,Glob,Bash",
+		"--allowedTools", "Read", "Grep", "Glob", "Bash(git diff *)",
+		"--disallowedTools", "Bash(git push *)",
+		"--strict-mcp-config", "--mcp-config", mcpConfig,
+		"--max-turns", "7",
+		"--json-schema", `{"additionalProperties":false,"properties":{"verdict":{"enum":["accept","reject"],"type":"string"}},"required":["verdict"],"type":"object"}`,
+		"--setting-sources", "user",
+	}, argv)
+	require.JSONEq(t, `{"mcpServers":{}}`, p.file("mcp.1.json"))
+	if runtime.GOOS != "windows" {
+		require.Equal(t, "-r--------", p.file("mcp.1.mode"))
+	}
+	require.NoFileExists(t, mcpConfig, "the MCP config ends with the attempt")
+
+	p.dagu.ExpectTextFileContent("review.out", `{"verdict":"accept"}`+"\n")
+	p.dagu.ExpectTextFileContent("check.out", `accept ["search"]`+"\n")
+
+	step := p.node("flags", "review").Step
+	require.NotNil(t, step.AgentRun)
+	require.Equal(t, "claude", step.AgentRun.Provider)
+	require.Equal(t, "anthropic-main", step.AgentRun.Connection)
+	require.Equal(t, "claude-sonnet-4-6", step.AgentRun.Model)
+	require.Equal(t, "typed ${PATCH_ID}", step.AgentRun.Prompt, "the saved step keeps the template")
+	require.Equal(t, "harness", step.ExecutorConfig.Type)
+}
+
+// A flag is absent when its key is absent; --tools is always present, empty
+// when the step has no built-in tool. A step with no model takes the model
+// of the llm block of the DAG (Spec 091 §Flags of the claude provider,
+// §Model).
+func TestClaudeFlagsMinimal(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.start("minimal.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	require.Equal(t, []string{
+		"-p", "quiet",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--tools", "",
+		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
+		"--setting-sources", "user",
+	}, argv)
+}
+
+// A step with no output_schema writes the text of the result to stdout as
+// written, reads no JSON from it, and publishes only tool_calls. tool_calls
+// lists each tool_use of the stream but StructuredOutput, with the names of
+// Spec 091. With no system, the built-in tools come right after the model,
+// with every allow and deny rule. The stream file next to the stdout log keeps the raw stream,
+// the line that is not JSON included (Spec 091 §Typed result, §Flags of the
+// claude provider).
+func TestClaudeTextResult(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.start("text.yaml").ExpectExitCode(0)
+
+	argv := p.argv(1)
+	require.Equal(t, []string{
+		"-p", "text",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--tools", "Read,Grep,Glob,Bash",
+		"--allowedTools", "Read", "Grep", "Glob", "Bash(git diff *)",
+		"--disallowedTools", "Bash(git push *)",
+		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
+		"--setting-sources", "user",
+	}, argv)
+
+	p.dagu.ExpectTextFileContent("review.out", `{ "verdict" :  "from the text" }`+"\n")
+	p.dagu.ExpectTextFileContent("check.out", `["read","search","search","shell","docs__search","WebFetch"]`+"\n")
+	node := p.node("text", "review")
+	require.NotNil(t, node.StepOutputsValue)
+	var outputs map[string]any
+	require.NoError(t, json.Unmarshal([]byte(*node.StepOutputsValue), &outputs))
+	require.Equal(t, []string{"tool_calls"}, slices.Collect(maps.Keys(outputs)), *node.StepOutputsValue)
+	stream := p.stream(node)
+	require.Contains(t, stream, "this line is not JSON\n")
+	require.Contains(t, stream, `"subtype":"init"`)
+	require.True(t, strings.HasSuffix(stream, `"result":"{ \"verdict\" :  \"from the text\" }"}`+"\n"), stream)
+}
+
+// An unusable typed result fails the attempt with the kind error and a
+// reason, and the step writes no stdout (Spec 091 §Typed result).
+func TestClaudeTypedResultFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ scenario, reason string }{
+		{"duplicate", "invalid_json"},
+		{"unknown", "schema_mismatch"},
+		{"mismatch", "schema_mismatch"},
+		{"untyped", "no_result"},
+		{"retries", "schema_mismatch"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t)
+			result := p.start("typed_failure.yaml", "SCENARIO="+tc.scenario)
+			result.ExpectExitCode(1)
+			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended error ("+tc.reason+")")
+			p.dagu.ExpectTextFileContent("review.out", "")
+			p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+		})
+	}
+}
+
+// Each attempt has a failure kind: auth_required gives the step exit code
+// 77, rate_limited 75, and error the exit code of the CLI, or 1. The kind
+// comes from the error of the last assistant message, the api_error_status
+// of the result, or the text of the result as a fallback. The step writes
+// one line for the failed attempt to its stderr (Spec 091 §Failure kinds).
+func TestClaudeFailureKinds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		scenario, kind, reason, code string
+	}{
+		{"auth", "auth_required", "auth_required", "77"},
+		{"auth-status", "auth_required", "auth_required", "77"},
+		{"auth-text", "auth_required", "auth_required", "77"},
+		{"rate", "rate_limited", "rate_limited", "75"},
+		{"rate-status", "rate_limited", "rate_limited", "75"},
+		{"rate-text", "rate_limited", "rate_limited", "75"},
+		{"max-turns", "error", "max_tool_iterations", "1"},
+		{"during", "error", "error_during_execution", "1"},
+		{"crash", "error", "exit", "3"},
+		{"silent", "error", "no_result", "1"},
+		{"success-exit", "error", "exit", "2"},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t)
+			result := p.start("failure.yaml", "SCENARIO="+tc.scenario)
+			require.Contains(t, result.Stdout()+result.Stderr(), "agent attempt ended "+tc.kind+" ("+tc.reason+")")
+			p.dagu.ExpectTextFileContent("code.txt", tc.code+"\n")
+			require.Equal(t, 1, strings.Count(p.file("review.err"), "agent: attempt ended "+tc.kind+"\n"))
+		})
+	}
+}
+
+// timeout_sec stops the CLI, and the attempt fails with the kind error
+// (Spec 091 §Keys and flags of claude, §Failure kinds). The fake prints its
+// event system/init and then waits until it is stopped, so the run ends only
+// through the timeout; the limit leaves room for the start of the attempt
+// on a slow runner.
+func TestClaudeTimeout(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	result := p.start("timeout.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), "step timed out")
+	require.Equal(t, 1, p.attempts(), "the CLI started")
+	node := p.node("timeout", "review")
+	require.Contains(t, p.stream(node), `"subtype":"init"`, "the CLI ran until the timeout")
+	p.dagu.ExpectFileContains("review.err", "agent: attempt ended error\n")
+}
+
+// retry_policy never retries auth_required, also when its exit_code selects
+// 77, and retries rate_limited and error as for any step. Each retry is a
+// new attempt with its own MCP config, and the stream file keeps the stream
+// of each attempt (Spec 091 §Failure kinds).
+func TestClaudeRetryPolicy(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		scenario string
+		attempts int
+		exitCode int
+	}{
+		{"auth", 1, 1},
+		{"rate-then-ok", 2, 0},
+		{"crash", 2, 1},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t)
+			p.start("retry.yaml", "SCENARIO="+tc.scenario).ExpectExitCode(tc.exitCode)
+			require.Equal(t, tc.attempts, p.attempts())
+			if tc.attempts < 2 {
+				return
+			}
+			first, second := p.argv(1), p.argv(2)
+			require.NotEqual(t, flagValue(t, first, "--mcp-config"), flagValue(t, second, "--mcp-config"))
+			stream := p.stream(p.node("retry", "review"))
+			require.Equal(t, 2, strings.Count(stream, `"subtype":"init"`), stream)
+		})
+	}
+}
+
+// A step with no model connection fails before its CLI starts with
+// connection_required: an agent node never uses the sign-in of the CLI
+// (Spec 091 §Status, §Model).
+func TestClaudeNeedsAConnection(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	result := p.start("no_connection.yaml")
+	result.ExpectNonZeroExitCode()
+	require.Contains(t, result.Stdout()+result.Stderr(), "connection_required")
+	require.Zero(t, p.attempts(), "the CLI did not start")
+}
+
+// A step with skills mounts the whole folder of each skill, with the
+// original bytes of SKILL.md, in the agent directory that claude gets with
+// --add-dir beside the tool Skill. The directory ends with the attempt, and
+// the record of the step lists each skill with its hash (Spec 091 §Skills).
+func TestClaudeSkills(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.start("skills.yaml").ExpectExitCode(0)
+
+	p.dagu.ExpectTextFileContent("mounted.txt",
+		"review-guide/SKILL.md\nreview-guide/assets/logo.txt\nreview-guide/references/checklist.md\n")
+	original, err := fileutil.ReadFile(p.dagu.ProjectPath("skills/review-guide/SKILL.md"))
+	require.NoError(t, err)
+	require.Equal(t, string(original), p.file("mounted-review-guide.md"))
+
+	argv := p.argv(1)
+	agentDir := flagValue(t, argv, "--add-dir")
+	require.Equal(t, []string{
+		"-p", "quiet",
+		"--output-format", "stream-json", "--verbose",
+		"--no-session-persistence",
+		"--permission-mode", "dontAsk",
+		"--model", "claude-sonnet-4-6",
+		"--tools", "Skill",
+		"--allowedTools", "Skill",
+		"--strict-mcp-config", "--mcp-config", flagValue(t, argv, "--mcp-config"),
+		"--add-dir", agentDir,
+		"--setting-sources", "user",
+	}, argv)
+	require.NoDirExists(t, agentDir, "the agent directory ends with the attempt")
+
+	skills := p.node("skills", "review").SkillDefinitions
+	require.Len(t, skills, 1)
+	require.Equal(t, "review-guide", skills[0].Name)
+	require.Equal(t, "How to review a change. Use when asked for a review.", skills[0].Description)
+	require.NotEmpty(t, skills[0].Hash)
+}

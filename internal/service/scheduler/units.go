@@ -57,6 +57,9 @@ type scope struct {
 	baseConfigFallback     []string // The base config while baseConfig does not exist
 	workspaceBaseConfigDir string
 	slotSeed               string
+	// displayName reads the project's display name as the registry holds
+	// it now, or is nil while projects are off.
+	displayName func() string
 }
 
 // configScope is the scope of the default project, on the configured paths.
@@ -95,11 +98,20 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // project found with no DAG directory, whose DAGs are the files that run
 // in place as its; its entry reader reads those alone.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
-	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
+	sc := projectScope(p, stores)
+	if s.units != nil {
+		sc.displayName = s.units.displayNameOf(p.Name)
+	}
+	unit, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
 	unit.dirless = dirless
+	// A project's DAGs missed no slot before it was created. A migrated
+	// project's DAGs ran on v2 before, so they keep the whole window.
+	if p.MigratedFrom == "" {
+		unit.planner.cfg.scheduledSince = p.CreatedAt
+	}
 	unit.disableHealthServer = true
 	unit.serviceRegistry = nil
 	unit.SetClock(s.clock)
@@ -110,6 +122,8 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	if s.units != nil {
 		unit.stopRetries = s.units.quit
 	}
+	unit.lockOwnerLost = s.lockLostError
+	unit.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return unit, nil
 }
 
@@ -190,6 +204,10 @@ type projectUnits struct {
 	// default one as last heard; replaced with each change, it is read
 	// without a lock.
 	registered atomic.Pointer[map[string]registration]
+	// displayNames holds the display name of each registered project, the
+	// default one included, by its name in lower case; replaced with each
+	// change, it is read without a lock.
+	displayNames atomic.Pointer[map[string]string]
 	// missing holds the projects last found missing, so each change is
 	// logged once. Only run changes it, under mu.
 	missing map[string]bool
@@ -262,6 +280,22 @@ type registration struct {
 	missing  bool
 }
 
+// displayNameOf returns what reads the display name of the project called
+// name as the registry was last heard, or name before the registry holds
+// it. It reads nothing while u is nil.
+func (u *projectUnits) displayNameOf(name string) func() string {
+	return func() string {
+		if u != nil {
+			if names := u.displayNames.Load(); names != nil {
+				if displayName, ok := (*names)[strings.ToLower(name)]; ok {
+					return displayName
+				}
+			}
+		}
+		return name
+	}
+}
+
 // registration returns how the project with the given ID was last left,
 // and false when the registry does not hold it.
 func (u *projectUnits) registration(id string) (registration, bool) {
@@ -289,6 +323,11 @@ func (u *projectUnits) awaited() []string {
 // publishRegistered replaces what registration and awaited read. The caller
 // holds mu.
 func (u *projectUnits) publishRegistered() {
+	displayNames := make(map[string]string, len(u.projects))
+	for _, p := range u.projects {
+		displayNames[strings.ToLower(p.Name)] = p.DisplayName
+	}
+	u.displayNames.Store(&displayNames)
 	registered := make(map[string]registration, len(u.projects))
 	for _, p := range u.projects {
 		if !strings.EqualFold(p.Name, project.DefaultName) {

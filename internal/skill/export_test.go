@@ -4,6 +4,7 @@
 package skill
 
 import (
+	"context"
 	"io/fs"
 	"testing"
 	"time"
@@ -33,10 +34,10 @@ func CacheCost(s *Skill) int64 { return cacheCost("", s) }
 func AroundReadFiles(t *testing.T, before, after func()) {
 	t.Helper()
 	orig := readFiles
-	readFiles = func(dir, name string, entries []entry, issues []Issue) (*Skill, error) {
+	readFiles = func(ctx context.Context, dir, name string, entries []entry, issues []Issue) (*Skill, error) {
 		before()
 		defer after()
-		return orig(dir, name, entries, issues)
+		return orig(ctx, dir, name, entries, issues)
 	}
 	t.Cleanup(func() { readFiles = orig })
 }

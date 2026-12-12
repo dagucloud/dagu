@@ -1,9 +1,8 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Starts the app at login, hidden in the tray, unless Settings turned that
-//! off (RFC 033 §Everyday use). The background service starts at login on
-//! its own, whatever this says.
+//! Starts the app at login, hidden in the tray, so that the tray icon shows
+//! while the background service runs Dagu (RFC 033 §Everyday use).
 //!
 //! | OS | Entry |
 //! | --- | --- |
@@ -39,8 +38,8 @@ pub(super) fn remove_if_starts(executable: &std::path::Path) -> io::Result<()> {
 /// not the copy it mounts; otherwise the running executable.
 pub(super) fn executable() -> io::Result<PathBuf> {
     #[cfg(target_os = "linux")]
-    if let Some(image) = std::env::var_os("APPIMAGE").filter(|image| !image.is_empty()) {
-        return Ok(crate::service::systemd::launcher().unwrap_or_else(|| PathBuf::from(image)));
+    if let Some(launcher) = crate::service::systemd::launcher() {
+        return Ok(launcher);
     }
     std::env::current_exe()
 }

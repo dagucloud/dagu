@@ -130,7 +130,7 @@ func (f *dispatchFixture) finish(runID string, status ir.Status) {
 
 // finishRetrying fails a queued run that the DAG's retry policy retries up
 // to limit times, after retries of them, as a run created at created.
-func (f *dispatchFixture) finishRetrying(runID string, retries, limit int, created time.Time) {
+func (f *dispatchFixture) finishRetrying(runID string, retries, limit int, created time.Time, unsettled bool) {
 	f.t.Helper()
 	attempt, err := f.repository.FindAttempt(f.ctx, ir.NewDAGRunRef(f.dag.Name, runID))
 	require.NoError(f.t, err)
@@ -140,6 +140,9 @@ func (f *dispatchFixture) finishRetrying(runID string, retries, limit int, creat
 	current.Status, current.FinishedAt = ir.Failed, f.clock.Format(time.RFC3339)
 	current.AutoRetryCount, current.AutoRetryLimit = retries, limit
 	current.CreatedAt = created.UnixMilli()
+	if unsettled {
+		current.Nodes = []*ir.Node{{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true}}
+	}
 	require.NoError(f.t, attempt.Write(f.ctx, *current))
 	require.NoError(f.t, attempt.Close(f.ctx))
 }
@@ -718,12 +721,14 @@ func TestRetryReopensAnEndedBackfill(t *testing.T) {
 func TestDispatchWaitsForTheRetryPolicy(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		retries int
-		window  time.Duration
-		age     time.Duration
-		waits   bool
+		retries   int
+		window    time.Duration
+		age       time.Duration
+		unsettled bool
+		waits     bool
 	}{
 		"retries left":         {retries: 0, window: 24 * time.Hour, waits: true},
+		"unsettled failure":    {retries: 0, window: 24 * time.Hour, unsettled: true},
 		"retries spent":        {retries: 2, window: 24 * time.Hour},
 		"no retry scan":        {retries: 0, window: 0},
 		"past the scan window": {retries: 0, window: time.Hour, age: 2 * time.Hour},
@@ -734,7 +739,7 @@ func TestDispatchWaitsForTheRetryPolicy(t *testing.T) {
 			f.dispatcher.RetryWindow = tc.window
 			record := f.submit(backfill.Options{})
 			f.tick()
-			f.finishRetrying(f.queued[0], tc.retries, 2, f.clock.Add(-tc.age))
+			f.finishRetrying(f.queued[0], tc.retries, 2, f.clock.Add(-tc.age), tc.unsettled)
 			f.tick()
 
 			if tc.waits {

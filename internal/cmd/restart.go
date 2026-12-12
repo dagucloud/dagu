@@ -22,7 +22,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/spf13/cobra"
 )
@@ -59,12 +58,17 @@ func runRestart(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get dag-run ID: %w", err)
 	}
-	name := args[0]
+	// A file that cannot be read, as one that is gone, names its runs by
+	// its file name, so its runs still restart from their snapshots.
+	name, err := extractDAGName(ctx, args[0])
+	if err != nil {
+		name = args[0]
+	}
 
 	// The scheduler follows the current definition, so it decides whether the
 	// DAG is a service. The snapshot of a run decides only once the definition
-	// is gone.
-	current, loadErr := spec.Load(ctx, args[0], ctx.projectLoadOptions()...)
+	// is gone, so a definition that cannot be read is left to the snapshot.
+	current, loadErr := ctx.loadDAGArg(args[0])
 	if loadErr == nil && current.RestartPolicy.Enabled() {
 		return errRestartServiceDAG(current.Name, current.RestartPolicy)
 	}
@@ -79,6 +83,10 @@ func runRestart(ctx *Context, args []string) error {
 		}
 	} else {
 		attempt, err = ctx.Persistence.DAGRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
+		// A name the project lacks, with no runs, is another project's.
+		if _, elsewhere := errors.AsType[*dagElsewhereError](loadErr); elsewhere && errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			return loadErr
+		}
 		if err != nil {
 			return fmt.Errorf("failed to find the latest execution history for DAG %s: %w", name, err)
 		}
@@ -298,6 +306,7 @@ func executeDAGWithRunID(
 			ScheduleWindow:           opts.scheduleWindow,
 			Dates:                    opts.dates,
 			ArtifactDir:              artifactDir,
+			SkillsDir:                ctx.projectSkillsDir(),
 			DAGRunLogDir:             ctx.projectPaths().LogDir,
 			DAGRunArtifactDir:        ctx.projectPaths().ArtifactDir,
 		})

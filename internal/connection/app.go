@@ -15,8 +15,7 @@ type App struct {
 	Provider Provider
 	Kind     AppKind
 	ClientID string
-	// ClientSecret is empty for a public client. For a service account it
-	// is the account's private key.
+	// ClientSecret is empty for a public client.
 	ClientSecret string
 	ClientType   ClientType
 	// CallbackURI is the localhost server callback, in full, that a web
@@ -26,9 +25,6 @@ type App struct {
 	// Agent records the admin's attestation that the client is set up for
 	// use by an AI-powered agent.
 	Agent bool
-	// Tenant is set only for ProviderMicrosoft: "common", "organizations",
-	// or a tenant ID.
-	Tenant string
 	// Endpoints is set only for ProviderOAuth2 and ProviderMCP.
 	Endpoints *Endpoints
 	// DisablePKCE turns PKCE off for a ProviderOAuth2 server that rejects
@@ -69,10 +65,9 @@ type Endpoints struct {
 type Provider string
 
 const (
-	ProviderGoogle    Provider = "google"
-	ProviderMicrosoft Provider = "microsoft"
-	ProviderOAuth2    Provider = "oauth2"
-	ProviderMCP       Provider = "mcp"
+	ProviderGoogle Provider = "google"
+	ProviderOAuth2 Provider = "oauth2"
+	ProviderMCP    Provider = "mcp"
 	// ProviderModel is a model API. Its connections hold their own key and
 	// have no app.
 	ProviderModel Provider = "model"
@@ -109,10 +104,9 @@ const (
 type ClientType string
 
 const (
-	ClientTypeWeb            ClientType = "web"
-	ClientTypeDesktop        ClientType = "desktop"
-	ClientTypePublic         ClientType = "public"
-	ClientTypeServiceAccount ClientType = "service_account"
+	ClientTypeWeb     ClientType = "web"
+	ClientTypeDesktop ClientType = "desktop"
+	ClientTypePublic  ClientType = "public"
 )
 
 // AppStatus says whether the provider accepts a client.
@@ -151,10 +145,6 @@ func (a *App) Validate() error {
 		if a.ClientSecret != "" {
 			return invalidf("a public client has no secret")
 		}
-	case ClientTypeServiceAccount:
-		if a.ClientSecret == "" {
-			return invalidf("a service account needs its key")
-		}
 	default:
 		return invalidf("unknown client type %q", a.ClientType)
 	}
@@ -165,9 +155,6 @@ func (a *App) Validate() error {
 		if err := validateCallbackURI(a.CallbackURI); err != nil {
 			return invalidf("callback URI %s: %v", a.CallbackURI, err)
 		}
-	}
-	if a.Tenant != "" && a.Provider != ProviderMicrosoft {
-		return invalidf("a tenant is set only for %s", ProviderMicrosoft)
 	}
 	if a.Endpoints != nil && a.Provider != ProviderOAuth2 && a.Provider != ProviderMCP {
 		return invalidf("endpoints are set only for %s and %s", ProviderOAuth2, ProviderMCP)
@@ -225,7 +212,7 @@ func (a *App) TokenURL() string {
 }
 
 func validateProvider(p Provider) error {
-	if _, ok := providerTraits[p]; !ok {
+	if !p.Known() {
 		return invalidf("unknown provider %q", p)
 	}
 	return nil

@@ -22,7 +22,7 @@ const mutateMock = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageProfiles: () => true,
   useCanManageSecrets: () => true,
-  useCanWriteForWorkspace: () => false,
+  useCanWriteWorkspaceSettings: () => false,
   useIsAdmin: () => false,
 }));
 
@@ -183,6 +183,16 @@ describe('ProfilesPage', () => {
     expect(profilesTab).toHaveFocus();
     expect(
       screen.getByRole('heading', { name: 'Profiles', level: 2 })
+    ).toBeVisible();
+  });
+
+  it('names the selected project while projects are on', () => {
+    renderInProject();
+
+    expect(
+      screen.getByText(
+        'Manage the environment profiles and secret references that runs in the Payments project use.'
+      )
     ).toBeVisible();
   });
 

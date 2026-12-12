@@ -116,7 +116,7 @@ that uses the account fails, saying connections are not enabled. Such an account
   still the stored one, and signs in again.
 
 The step records the connection in its node status when `with.mailbox` is a
-literal address. A `microsoft` connection is not supported yet.
+literal address.
 
 ### Gmail API accounts
 

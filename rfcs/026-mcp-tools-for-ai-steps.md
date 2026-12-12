@@ -23,8 +23,7 @@ requests reach a person in agent DAGs.
 From 2027-02-01, Google requires AI agents to reach Workspace data through
 its MCP servers. RFC 025 lets `mcp.call` reach them; this RFC lets AI steps
 do so. Harness steps ship in RFC 025's first milestone, M1. Agent DAGs and
-chat steps follow in M3, once confirmation requests are tested against
-Google's servers.
+chat steps follow in M3.
 
 ```text
  harness agent ---- loopback MCP ----+
@@ -123,7 +122,7 @@ mcp_servers:
   sends the draft.
 - **Google agent flag.** A harness, agent DAG, or chat step that uses a
   Google connection needs an app with `agent` set. Without it the run fails
-  at admission. A service account connection needs no flag.
+  at admission.
 
 ### Confirmation requests
 
@@ -137,11 +136,10 @@ describes. AI steps handle them by the kind of step:
   it waits, because the request is part of a call in flight. The person's
   answer, accept with the form's values, decline, or cancel, goes back to
   the server. By default the call waits as long as Google keeps the request
-  open, which RFC 025's tests measure. `llm.confirmation_timeout` shortens
-  the wait, and `0` declines at once, for a scheduled agent that nobody
-  watches. This needs Google to keep the request open while a person
-  answers. If RFC 025's tests against Google show it does not, agent DAGs
-  decline confirmation requests, as harness steps do.
+  open. `llm.confirmation_timeout` shortens the wait, and `0` declines at
+  once, for a scheduled agent that nobody watches. This needs Google to
+  keep the request open while a person answers. If Google does not, agent
+  DAGs decline confirmation requests, as harness steps do.
 - **Delivering the answer.** A human task today is answered while its run
   has no process. A confirmation needs a path to a live process, and reuses
   the ones that stop a run:
@@ -453,12 +451,11 @@ their own.
    ACP adapters, with pre-approved gateway tools, `unattended`, pinned
    tools, the compiled read-only lists, and declining confirmation requests.
    Write tools not listed in `unattended` are refused, with the editor
-   warning and the refused count. Declining confirmation requests needs no
-   Google test to be safe.
-2. **Agent DAGs and chat steps, in M3,** after RFC 025's tests against
-   Google. MCP tools, approval tasks before write tools with approval for
-   the rest of a run or for a DAG, confirmation tasks with their delivery
-   over the run socket and run heartbeat, and the Google policy lint.
+   warning and the refused count.
+2. **Agent DAGs and chat steps, in M3.** MCP tools, approval tasks before
+   write tools with approval for the rest of a run or for a DAG,
+   confirmation tasks with their delivery over the run socket and run
+   heartbeat, and the Google policy lint.
 
 ## Verification and acceptance criteria
 

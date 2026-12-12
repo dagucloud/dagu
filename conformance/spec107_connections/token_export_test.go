@@ -90,14 +90,23 @@ func TestTokenExportNotAllowed(t *testing.T) {
 }
 
 // exportConnection adds work-api to ops in the home that connections
-// makes: an oauth2 connection that refreshes at tokenURL and holds
-// storedToken, issued lifetime minus 40 minutes ago. It returns the
-// environment that points dagu at the home.
+// makes, as addExportConnection does. It returns the environment that
+// points dagu at the home.
 func exportConnection(t *testing.T, tokenURL string, allowExport bool, lifetime time.Duration) []string {
 	t.Helper()
 
-	ctx := context.Background()
 	env, store := connections(t)
+	addExportConnection(t, store, "ops", tokenURL, allowExport, lifetime)
+	return env
+}
+
+// addExportConnection adds work-api to workspace in store: an oauth2
+// connection that refreshes at tokenURL and holds storedToken, issued
+// lifetime minus 40 minutes ago.
+func addExportConnection(t *testing.T, store connection.Store, workspace, tokenURL string, allowExport bool, lifetime time.Duration) {
+	t.Helper()
+
+	ctx := context.Background()
 	app, err := store.CreateApp(ctx, &connection.App{
 		Name: "api", Provider: connection.ProviderOAuth2, Kind: connection.AppKindBYO,
 		ClientID: "client", ClientSecret: "secret", ClientType: connection.ClientTypeWeb,
@@ -105,7 +114,7 @@ func exportConnection(t *testing.T, tokenURL string, allowExport bool, lifetime 
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work-api", Provider: connection.ProviderOAuth2,
+		Workspace: workspace, Name: "work-api", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode, BoundHosts: []string{"api.example.com"},
 		AllowTokenExport: allowExport,
 	})
@@ -121,7 +130,6 @@ func exportConnection(t *testing.T, tokenURL string, allowExport bool, lifetime 
 		return nil
 	})
 	require.NoError(t, err)
-	return env
 }
 
 // newRefreshEndpoint grants refreshedToken, valid for two hours, to each

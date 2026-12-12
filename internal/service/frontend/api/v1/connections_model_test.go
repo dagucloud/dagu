@@ -225,7 +225,7 @@ func TestUpdateModelConnection(t *testing.T) {
 func TestCreateModelConnectionRollsBack(t *testing.T) {
 	t.Parallel()
 	f := newConnectionsFixture(t)
-	f.states.err = errors.New("disk full")
+	f.states.fail(errors.New("disk full"))
 
 	_, err := f.createModel(opsManager(), &apigen.CreateConnectionRequest{Name: "main", Preset: new("anthropic"), Key: new(testModelKey)})
 	require.ErrorContains(t, err, "disk full")

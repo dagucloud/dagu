@@ -4,13 +4,17 @@
 package intg_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
@@ -468,4 +472,149 @@ steps:
 		require.Contains(t, stdout, "Auth header: Bearer", "prefix should appear")
 		require.Contains(t, stdout, "DB pass:", "label should appear")
 	})
+
+	// A local child run inherits the secrets of its parent run without
+	// declaring them; its stored status masks them as its own.
+	t.Run("InheritedSecretMaskedInChildStatus", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses POSIX shell commands")
+		}
+		t.Parallel()
+
+		th := test.Setup(t)
+
+		secretValue := "inherited-secret-7f3a9c"
+		secretFile := th.TempFile(t, "inherited-secret.txt", []byte(secretValue))
+
+		dag := th.DAG(t, `
+secrets:
+  - name: PARENT_TOKEN
+    provider: file
+    key: `+secretFile+`
+steps:
+  - name: call-child
+    action: dag.run
+    with:
+      dag: inherits_secret
+---
+name: inherits_secret
+steps:
+  - name: publish
+    run: echo "token=${PARENT_TOKEN}"
+    output: RESULT
+  - name: connect
+    run: |
+      echo "postgres://app:${PARENT_TOKEN}@db" >&2
+      exit 1
+`)
+		dagAgent := dag.Agent()
+		dagAgent.RunError(t)
+
+		parent := dagAgent.Status(th.Context)
+		require.Len(t, parent.Nodes[0].SubRuns, 1)
+		attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context,
+			ir.NewDAGRunRef(dag.Name, parent.DAGRunID), parent.Nodes[0].SubRuns[0].DAGRunID)
+		require.NoError(t, err)
+		child, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+
+		publish, err := child.NodeByName("publish")
+		require.NoError(t, err)
+		require.NotNil(t, publish.OutputVariables)
+		require.Equal(t, "token=*******", publish.OutputVariables.Variables()["RESULT"])
+		connect, err := child.NodeByName("connect")
+		require.NoError(t, err)
+		require.Contains(t, connect.Error, "postgres://app:*******@db")
+
+		statusJSON, err := json.Marshal(child)
+		require.NoError(t, err)
+		require.NotContains(t, string(statusJSON), secretValue)
+	})
+
+	// The error a failed local child run hands back to its parent masks the
+	// secrets of the child, which the parent run does not hold.
+	t.Run("ChildSecretMaskedInParentStatus", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("fixture uses POSIX shell commands")
+		}
+		t.Parallel()
+
+		th := test.Setup(t)
+
+		secretValue := "child-secret-4b8e1d"
+		secretFile := th.TempFile(t, "child-secret.txt", []byte(secretValue))
+
+		dag := th.DAG(t, `
+steps:
+  - name: call-child
+    action: dag.run
+    with:
+      dag: owns_secret
+---
+name: owns_secret
+secrets:
+  - name: CHILD_TOKEN
+    provider: file
+    key: `+secretFile+`
+steps:
+  - name: connect
+    run: |
+      echo "postgres://app:${CHILD_TOKEN}@db" >&2
+      exit 1
+`)
+		dag.Agent().RunError(t)
+
+		parent, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+		require.NoError(t, err)
+		require.Contains(t, parent.Nodes[0].Error, "postgres://app:*******@db")
+
+		statusJSON, err := json.Marshal(parent)
+		require.NoError(t, err)
+		require.NotContains(t, string(statusJSON), secretValue)
+	})
+}
+
+// The run log holds startup warnings, such as a tracer endpoint that a
+// secret expands into, the errors of failed step attempts, and the error of
+// the run. It masks the secrets of the run as its stored status does.
+func TestSecretMaskedInRunLog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses POSIX shell commands")
+	}
+	t.Parallel()
+
+	th := test.SetupCommand(t)
+
+	secretValue := "run-log-secret-2c9d5e"
+	secretFile := th.TempFile(t, "run-log-secret.txt", []byte(secretValue))
+	th.CreateDAGFile(t, "run_log_secret.yaml", `
+secrets:
+  - name: DB_TOKEN
+    provider: file
+    key: `+secretFile+`
+otel:
+  enabled: true
+  endpoint: ftp://u:${DB_TOKEN}@host/v1/traces
+steps:
+  - name: connect
+    retry_policy:
+      limit: 1
+      interval_sec: 0
+    run: |
+      echo "postgres://app:${DB_TOKEN}@db" >&2
+      exit 1
+`)
+	runID := uuid.Must(uuid.NewV7()).String()
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+		Args: []string{"start", "--run-id", runID, "run_log_secret"},
+	})
+	require.Error(t, err)
+
+	// The harness sends the run log to LoggingOutput.
+	runLog := th.LoggingOutput.String()
+	require.Contains(t, runLog, "Failed to initialize OpenTelemetry tracer")
+	require.Contains(t, runLog, "Step execution failed; retrying")
+	require.Contains(t, runLog, "Failed to execute dag-run")
+	require.Contains(t, runLog, "postgres://app:*******@db")
+	require.NotContains(t, runLog, secretValue)
 }

@@ -88,6 +88,7 @@ func (w *referenceFieldWalker) walkDAG(dag *ir.DAG) {
 		w.add(root.withPathValue(path, arg).withField(cmnvalue.DAGShellField(path)))
 	}
 	w.add(root.withPathValue("working_dir", dag.WorkingDir).withField(cmnvalue.DAGWorkingDirField("working_dir")))
+	w.add(root.withPathValue("queue", dag.Queue).withField(cmnvalue.WorkflowField("queue")))
 	w.walkConditions("preconditions", dag.Preconditions, root)
 	w.walkContainer("container", dag.Container, root)
 	w.walkSSH("ssh", dag.SSH, root)

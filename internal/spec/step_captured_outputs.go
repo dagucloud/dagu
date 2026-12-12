@@ -69,7 +69,7 @@ func capturedOutputs(step *ir.Step) capturedOutputContract {
 	if step.AgentRun != nil {
 		// An agent.run step also publishes the normalized calls of the agent.
 		contract.declarations = append(contract.declarations, ir.StepOutputDeclaration{
-			Name:   agentRunToolCallsOutput,
+			Name:   ir.AgentToolCallsOutput,
 			Type:   ir.StepDeclaredOutputTypeJSON,
 			Source: ir.StepDeclaredOutputSourceCapture,
 		})

@@ -81,9 +81,29 @@ describe('DAGRunBatchActions', () => {
     expect(
       screen.getByRole('button', { name: 'Delete selected' })
     ).toBeEnabled();
+    // A partial selection can still be extended to every loaded run.
+    const selectAll = screen.getByRole('button', { name: 'Select all loaded' });
+    selectAll.focus();
+    fireEvent.click(selectAll);
+    expect(onSelectAllLoaded).toHaveBeenCalledTimes(2);
+
+    rerender(
+      renderBar(
+        Array.from({ length: 18 }, (_, index) => ({
+          name: 'alpha',
+          dagRunId: `run-${index}`,
+        }))
+      )
+    );
+
+    expect(screen.getByText('18 of 18 selected')).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Select all loaded' })
     ).not.toBeInTheDocument();
+    // Focus moves on from the button that went away.
+    expect(
+      screen.getByRole('button', { name: 'Clear selection' })
+    ).toHaveFocus();
   });
 
   it('submits reschedules sequentially and keeps failed items selected', async () => {

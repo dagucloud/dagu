@@ -60,6 +60,14 @@ func (DAGRunStoreStub) RemoveOldDAGRuns(context.Context, persis.DAGRunRetentionR
 	panic("unexpected DAG-run store call: RemoveOldDAGRuns")
 }
 
+func (DAGRunStoreStub) RemoveExpiredDAGRuns(context.Context, persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	panic("unexpected DAG-run store call: RemoveExpiredDAGRuns")
+}
+
+func (DAGRunStoreStub) SweepExpiredDAGRuns(context.Context, persis.DAGRunSweepRequest) (persis.DAGRunSweepResult, error) {
+	panic("unexpected DAG-run store call: SweepExpiredDAGRuns")
+}
+
 func (DAGRunStoreStub) RemoveDAGRun(context.Context, persis.DAGRunRemoveRequest) error {
 	panic("unexpected DAG-run store call: RemoveDAGRun")
 }

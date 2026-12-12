@@ -10,7 +10,6 @@
 
 /** English texts that French writes the same way. */
 export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
-  '(Parent)',
   '(sha256=<hex>)',
   'Action',
   'Actions',
@@ -38,7 +37,6 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'Date',
   'Dates',
   'Description',
-  'Document',
   'Documentation',
   'F',
   'Format',
@@ -172,13 +170,30 @@ function keepsEnds(value: string, english: string): boolean {
   return !/\s$/u.test(core) || /«[\u00a0\u202f]$/u.test(core);
 }
 
+// A setting written as code, such as peer.insecure: true: a dotted or
+// camelCase key, a colon, a space and a value. Each part of the key starts
+// with a dot or a capital, so the key splits one way only, and the value
+// leaves out a period that ends the sentence.
+const CODE_SETTING = /\b[a-z][a-z0-9_]*(?:[.A-Z][a-z0-9_]*)+: \w+(?:\.\w+)*/g;
+
+// The French text without the code settings that the English text also
+// shows, whose colon stays as in the code.
+function withoutCodeSettings(value: string, english: string): string {
+  const settings = new Set(english.match(CODE_SETTING));
+  return value.replace(CODE_SETTING, (setting) =>
+    settings.has(setting) ? ' ' : setting
+  );
+}
+
 function findPunctuationProblems(
   id: string,
   key: string,
-  value: string
+  value: string,
+  english: string
 ): string[] {
   const problems: string[] = [];
-  for (const [, before, mark] of value.matchAll(HIGH_PUNCTUATION)) {
+  const prose = withoutCodeSettings(value, english);
+  for (const [, before, mark] of prose.matchAll(HIGH_PUNCTUATION)) {
     if (!NO_BREAK_SPACES.includes(before ?? '')) {
       problems.push(`${id}: no no-break space before "${mark}" in "${key}"`);
     }
@@ -226,7 +241,7 @@ export function findFrenchTextProblems(
     problems.push(`${id}: "${key}" is not translated in fr`);
   }
   if (!KEEPS_ENGLISH_PUNCTUATION.has(english)) {
-    problems.push(...findPunctuationProblems(id, key, value));
+    problems.push(...findPunctuationProblems(id, key, value, english));
   }
   return problems;
 }

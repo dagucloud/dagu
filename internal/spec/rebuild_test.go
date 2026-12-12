@@ -167,6 +167,21 @@ func TestRebuildFromYAML_EmptyYAML(t *testing.T) {
 	assert.Equal(t, "Default", result.Queue)
 }
 
+// A run admitted with a queue override is rebuilt when it starts. The queue
+// template it bypassed, which its params cannot resolve, must not fail it.
+func TestRebuildFromYAML_KeepsAdmittedQueue(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	yaml := []byte("params:\n  DEVICE_ID: dev-1\nqueue: \"bench-${params.DEVICE_ID}\"\nsteps:\n  - run: echo ok\n")
+	dag, err := spec.LoadYAML(ctx, yaml, spec.WithParams("DEVICE_ID=usb/1"), spec.WithQueue("manual"))
+	require.NoError(t, err)
+
+	restored, err := spec.RebuildFromYAML(ctx, dag, spec.QuoteRuntimeParams(dag.Params, dag.ParamDefs))
+	require.NoError(t, err)
+	assert.Equal(t, "manual", restored.Queue)
+}
+
 func TestRebuildFromYAML_ParamsOverrideReplacesSnapshotParams(t *testing.T) {
 	t.Parallel()
 

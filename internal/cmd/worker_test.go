@@ -12,6 +12,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -161,4 +162,22 @@ func newWorkerContext(t *testing.T, args ...string) *cmd.Context {
 	ctx, err := cmd.NewContext(command, cmd.WorkerFlagsForTest)
 	require.NoError(t, err)
 	return ctx
+}
+
+// A worker with sandbox.mode: user that cannot use its sandbox stops before
+// it enrolls or polls, with the failed check (Spec 092, "Start").
+func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
+	t.Parallel()
+
+	if untrusted.CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}) == nil {
+		t.Skip("the process can switch to the restricted user")
+	}
+	home := t.TempDir()
+	configPath := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
+
+	command := cmd.CmdWorker()
+	command.SetArgs([]string{"--dagu-home", home, "--config", configPath, "--worker.coordinators=127.0.0.1:1"})
+	err := command.ExecuteContext(t.Context())
+	require.ErrorContains(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user`)
 }

@@ -125,7 +125,7 @@ func renderConfigPaths(ctx *Context) error {
 	if err := w.Flush(); err != nil {
 		return err
 	}
-	return printUntrusted(ctx)
+	return printSandbox(ctx)
 }
 
 func renderSettingsTable(out io.Writer, settings []config.Setting) error {

@@ -27,19 +27,30 @@
 //! a handoff that stops part way is done again by the next start. Without a user manager, the app
 //! starts the host itself, and the host ends with the app. While the package scripts remove
 //! the package, no host of the package starts.
+//!
+//! An update of an app that runs from a copy writes the copy of the new
+//! version and restarts from it, so the copy that the unit runs stays as it
+//! is until the handoff.
+//!
+//! Registration turns on lingering, so that logind starts the user manager
+//! at boot and keeps it after logout, and the unit with it. Removing the
+//! service of the AppImage turns it off again if registration turned it on.
 
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError, mpsc};
 use std::thread;
+use std::time::Duration;
 
+use dbus::blocking::Connection;
+use dbus::blocking::stdintf::org_freedesktop_dbus::Properties;
 use serde_json::Value;
 
-use super::{FLAG, Registration, os, settings, settings_file, write_private};
+use super::{FLAG, Registration, launch, os, settings, settings_file, write_private};
 
 /// The unit that the packages install, and the one that the AppImage writes.
 const PACKAGE_UNIT: &str = "dagu-desktop.service";
@@ -58,13 +69,24 @@ const IMAGE_MODE: u32 = 0o700;
 const VERSIONS: &str = "versions";
 /// The member of the settings file that names the active version.
 const ACTIVE_VERSION: &str = "activeVersion";
+/// The member of the settings file that records that registration turned
+/// on lingering.
+const ENABLED_LINGER: &str = "enabledLinger";
+/// logind on the system bus.
+const LOGIND: &str = "org.freedesktop.login1";
+const LOGIND_PATH: &str = "/org/freedesktop/login1";
+const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
+const LOGIND_USER: &str = "org.freedesktop.login1.User";
+/// The error of logind for a user who neither has a session nor lingers.
+const NO_SUCH_USER: &str = "org.freedesktop.login1.NoSuchUser";
+const LOGIND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The version of this app, which names its copy.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The variable in which the AppImage runtime names the image it runs.
-const APPIMAGE: &str = "APPIMAGE";
 
-/// Orders registering and removing in this process. It turns true once the
-/// service is removed, after which the process registers nothing.
+/// Orders registering, installing updates, and removing in this process,
+/// so that a handoff removes no copy that an update is writing. It turns
+/// true once the service is removed, after which the process registers
+/// nothing and writes no copy.
 static REMOVED: Mutex<bool> = Mutex::new(false);
 
 /// An installation of the app.
@@ -84,10 +106,18 @@ struct Places {
     units: PathBuf,
 }
 
-/// The systemd user manager.
+/// The systemd user manager, and the lingering of logind that keeps it
+/// without a session.
 trait Manager {
     /// Runs `systemctl --user` with args, and returns why it failed.
     fn systemctl(&self, args: &[&str]) -> Result<(), String>;
+
+    /// Reports whether the user lingers: logind starts the user manager at
+    /// boot and keeps it after logout.
+    fn lingers(&self) -> Result<bool, String>;
+
+    /// Turns lingering on or off for the user, never asking for a password.
+    fn set_linger(&self, on: bool) -> Result<(), String>;
 
     /// Reports whether a user manager answers.
     fn answers(&self) -> bool {
@@ -100,7 +130,8 @@ trait Manager {
     }
 }
 
-/// The user manager that `systemctl --user` reaches.
+/// The user manager that `systemctl --user` reaches, and logind on the
+/// system bus.
 struct Systemctl;
 
 impl Manager for Systemctl {
@@ -120,13 +151,46 @@ impl Manager for Systemctl {
             String::from_utf8_lossy(&output.stderr).trim()
         ))
     }
+
+    fn lingers(&self) -> Result<bool, String> {
+        let bus = system_bus()?;
+        let user = bus
+            .with_proxy(LOGIND, LOGIND_PATH, LOGIND_TIMEOUT)
+            .method_call(LOGIND_MANAGER, "GetUser", (uid(),));
+        let (user,): (dbus::Path<'static>,) = match user {
+            Ok(user) => user,
+            Err(err) if err.name() == Some(NO_SUCH_USER) => return Ok(false),
+            Err(err) => return Err(format!("Cannot ask logind about lingering: {err}")),
+        };
+        bus.with_proxy(LOGIND, user, LOGIND_TIMEOUT)
+            .get(LOGIND_USER, "Linger")
+            .map_err(|err| format!("Cannot ask logind about lingering: {err}"))
+    }
+
+    fn set_linger(&self, on: bool) -> Result<(), String> {
+        // Not interactive: polkit lets users change their own lingering
+        // without a password by default, and nothing waits on a prompt.
+        system_bus()?
+            .with_proxy(LOGIND, LOGIND_PATH, LOGIND_TIMEOUT)
+            .method_call(LOGIND_MANAGER, "SetUserLinger", (uid(), on, false))
+            .map_err(|err| format!("logind did not change lingering: {err}"))
+    }
 }
 
-/// Registers the service of the running app with the systemd user manager
-/// and starts it, unless the other installation owns the service. Without a
-/// user manager, it starts the host as a child of the app, which ends with
-/// the app. It returns how the service runs, and registers nothing once
-/// remove succeeded in this process.
+fn system_bus() -> Result<Connection, String> {
+    Connection::new_system().map_err(|err| format!("Cannot reach the system bus: {err}"))
+}
+
+fn uid() -> u32 {
+    // SAFETY: getuid has no preconditions.
+    unsafe { libc::getuid() }
+}
+
+/// Registers the service of the running app with the systemd user manager,
+/// starts it, and turns on lingering, unless the other installation owns
+/// the service. Without a user manager, it starts the host as a child of
+/// the app, which ends with the app. It returns how the service runs, and
+/// registers nothing once remove succeeded in this process.
 pub(crate) fn register() -> Result<Registration, String> {
     register_as(false)
 }
@@ -163,8 +227,9 @@ pub(crate) fn removing() -> bool {
 }
 
 /// Removes the service of the AppImage: it stops and disables the unit, and
-/// deletes it, the link, and every copy. Runs in progress keep running, and
-/// the data stays.
+/// deletes it, the link, and every copy. It turns off lingering that
+/// registration turned on, unless the package owns the service. Runs in
+/// progress keep running, and the data stays.
 pub(crate) fn remove() -> Result<(), String> {
     let mut removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
     remove_with(&places()?, &Systemctl)?;
@@ -172,24 +237,44 @@ pub(crate) fn remove() -> Result<(), String> {
     Ok(())
 }
 
-/// Returns the link to the image of the active version, once there is one,
-/// which launchers run in place of an image that a handoff replaces.
+/// Returns what launchers start for the running AppImage: the link to the
+/// image of the active version, once there is one, in place of an image
+/// that a handoff replaces, else the image. It returns None when the
+/// running app is not an AppImage.
 pub(crate) fn launcher() -> Option<PathBuf> {
-    let link = os::desktop_folder().ok()?.join(IMAGE);
-    link.is_file().then_some(link)
+    let Some(Installation::AppImage(image)) = Installation::current() else {
+        return None;
+    };
+    let link = os::desktop_folder().map(|desktop| desktop.join(IMAGE));
+    Some(link.ok().filter(|link| link.is_file()).unwrap_or(image))
+}
+
+/// Writes payload, the image of version that an update downloaded, as the
+/// copy of version when the running AppImage is one of the copies, and
+/// returns that copy for the app to restart from. Until the new app hands
+/// the service over, the unit runs the copy that the link names, so an
+/// update never replaces a copy. It returns None for an image elsewhere,
+/// which the update replaces.
+pub(crate) fn install_update(payload: &[u8], version: &str) -> Result<Option<PathBuf>, String> {
+    let removed = REMOVED.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(Installation::AppImage(image)) = Installation::current().filter(|_| !*removed) else {
+        return Ok(None);
+    };
+    let versions = os::desktop_folder()
+        .map_err(|err| format!("Cannot find the Dagu Desktop folder: {err}"))?
+        .join(VERSIONS);
+    install_copy(&image, &versions, payload, version)
+        .map_err(|err| format!("Cannot install the update: {err}"))
 }
 
 impl Installation {
     /// Returns the installation of the running app, or None when neither a
     /// package nor an AppImage installed it, as for a development build.
     fn current() -> Option<Self> {
-        if let Some(image) = std::env::var_os(APPIMAGE)
-            .map(PathBuf::from)
-            .filter(|image| image.is_absolute())
-        {
+        let executable = std::env::current_exe().ok()?;
+        if let Some(image) = launch::appimage(&executable) {
             return Some(Self::AppImage(image));
         }
-        let executable = std::env::current_exe().ok()?;
         executable
             .starts_with(PACKAGE_FOLDER)
             .then_some(Self::Package)
@@ -273,7 +358,50 @@ fn register_with(
     if let Some(previous) = previous {
         hand_over(&places.desktop, manager, &previous, version)?;
     }
-    Ok(Registration::Registered)
+    match linger(manager, &settings_file(&places.desktop)) {
+        Ok(true) => Ok(Registration::Registered),
+        Ok(false) => Ok(Registration::UntilLogout),
+        Err(err) => {
+            eprintln!("Dagu Desktop: cannot turn on lingering, so Dagu stops at logout: {err}");
+            Ok(Registration::UntilLogout)
+        }
+    }
+}
+
+/// Turns on lingering unless the user lingers, and records that it did in
+/// the settings file at path, so that removal turns it off again. Lingering
+/// that the user turned off after registration turned it on stays off. It
+/// reports whether the user lingers.
+fn linger(manager: &dyn Manager, path: &Path) -> Result<bool, String> {
+    if manager.lingers()? {
+        return Ok(true);
+    }
+    if enabled_linger(path)? {
+        return Ok(false);
+    }
+    manager.set_linger(true)?;
+    if let Err(err) = set_enabled_linger(path, true) {
+        eprintln!("Dagu Desktop: cannot record that it turned on lingering: {err}");
+    }
+    Ok(true)
+}
+
+/// Turns off lingering if the settings file at path records that
+/// registration turned it on.
+fn unlinger(manager: &dyn Manager, path: &Path) -> Result<(), String> {
+    if !enabled_linger(path)? {
+        return Ok(());
+    }
+    manager.set_linger(false)?;
+    set_enabled_linger(path, false).map_err(|err| format!("Cannot record lingering: {err}"))
+}
+
+/// Reports whether the settings file at path records that registration
+/// turned on lingering.
+fn enabled_linger(path: &Path) -> Result<bool, String> {
+    let enabled = member(path, ENABLED_LINGER)
+        .map_err(|err| format!("Cannot read Dagu Desktop settings: {err}"))?;
+    Ok(enabled == Some(Value::Bool(true)))
 }
 
 /// Restarts the unit of the AppImage, whose link names version now in
@@ -325,7 +453,7 @@ fn install_image(
     let active = if owned { active_version(&path)? } else { None };
     let previous = active
         .filter(|previous| previous != version && versions.join(previous).join(IMAGE).is_file());
-    copy_image(image, &versions, version)?;
+    copy_image(|| File::open(image), &versions, version)?;
     if previous.is_none() {
         set_active_version(&path, Some(version))?;
     }
@@ -333,30 +461,50 @@ fn install_image(
     Ok(previous)
 }
 
-/// Copies image to `<version>/` in versions, whole or not at all, unless
-/// that copy exists.
-fn copy_image(image: &Path, versions: &Path, version: &str) -> io::Result<()> {
+/// Writes payload as the copy of version in versions, as install_update
+/// does, when image is one of the copies there.
+fn install_copy(
+    image: &Path,
+    versions: &Path,
+    payload: &[u8],
+    version: &str,
+) -> io::Result<Option<PathBuf>> {
+    // The AppImage runtime names the image with its links resolved.
+    if !fs::canonicalize(versions).is_ok_and(|copies| image.starts_with(copies)) {
+        return Ok(None);
+    }
+    copy_image(|| Ok(payload), versions, version)?;
+    Ok(Some(versions.join(version).join(IMAGE)))
+}
+
+/// Writes the image that open reads to `<version>/` in versions, whole or
+/// not at all, unless that copy exists.
+fn copy_image<R: Read>(
+    open: impl FnOnce() -> io::Result<R>,
+    versions: &Path,
+    version: &str,
+) -> io::Result<()> {
     let copy = versions.join(version);
     if copy.exists() {
         return Ok(());
     }
     os::create_private_dir(versions)?;
     let temp = versions.join(format!(".{version}.{}.tmp", std::process::id()));
-    let made = fill_copy(image, &temp).and_then(|()| fs::rename(&temp, &copy));
+    let made = fill_copy(open, &temp).and_then(|()| fs::rename(&temp, &copy));
     if made.is_err() {
         let _ = fs::remove_dir_all(&temp);
     }
     made
 }
 
-fn fill_copy(image: &Path, folder: &Path) -> io::Result<()> {
+fn fill_copy<R: Read>(open: impl FnOnce() -> io::Result<R>, folder: &Path) -> io::Result<()> {
     os::create_private_dir(folder)?;
     let mut copy = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(IMAGE_MODE)
         .open(folder.join(IMAGE))?;
-    io::copy(&mut File::open(image)?, &mut copy)?;
+    io::copy(&mut open()?, &mut copy)?;
     copy.sync_all()
 }
 
@@ -439,6 +587,14 @@ fn remove_with(places: &Places, manager: &dyn Manager) -> Result<(), String> {
     if registered {
         manager.systemctl(&["daemon-reload"])?;
     }
+    // The service of the package, when it owns the service, still needs
+    // lingering. Lingering left on keeps only an idle user manager, so a
+    // failure does not fail the removal, whose files are gone already.
+    if !manager.enabled(PACKAGE_UNIT)
+        && let Err(err) = unlinger(manager, &settings_file(&places.desktop))
+    {
+        eprintln!("Dagu Desktop: cannot turn off lingering: {err}");
+    }
     Ok(())
 }
 
@@ -453,17 +609,22 @@ fn gone(removed: io::Result<()>) -> io::Result<()> {
 /// Returns the active version that the settings file at path names, when
 /// it is one folder name.
 fn active_version(path: &Path) -> io::Result<Option<String>> {
+    Ok(member(path, ACTIVE_VERSION)?
+        .as_ref()
+        .and_then(Value::as_str)
+        .filter(|version| is_folder_name(version))
+        .map(str::to_owned))
+}
+
+/// Returns the member name of the settings file at path, if any.
+fn member(path: &Path, name: &str) -> io::Result<Option<Value>> {
     let data = match fs::read(path) {
         Ok(data) => data,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err),
     };
-    let settings: Value = serde_json::from_slice(&data)?;
-    Ok(settings
-        .get(ACTIVE_VERSION)
-        .and_then(Value::as_str)
-        .filter(|version| is_folder_name(version))
-        .map(str::to_owned))
+    let mut settings: Value = serde_json::from_slice(&data)?;
+    Ok(settings.get_mut(name).map(Value::take))
 }
 
 /// Records version as the active version in the settings file at path, or
@@ -475,6 +636,18 @@ fn set_active_version(path: &Path, version: Option<&str>) -> io::Result<()> {
             before.as_ref().and_then(Value::as_str) != Some(version)
         }
         None => settings.remove(ACTIVE_VERSION).is_some(),
+    })
+}
+
+/// Records in the settings file at path whether registration turned on
+/// lingering.
+fn set_enabled_linger(path: &Path, enabled: bool) -> io::Result<()> {
+    settings::update(path, |settings| {
+        if enabled {
+            settings.insert(ENABLED_LINGER.to_owned(), true.into()) != Some(Value::Bool(true))
+        } else {
+            settings.remove(ENABLED_LINGER).is_some()
+        }
     })
 }
 
@@ -525,20 +698,24 @@ fn run_while_open() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
     use crate::service::testing::TestDir;
 
-    /// A user manager that records each command, with the units it enables.
+    /// A user manager that records each command, with the units it enables,
+    /// and whether the user lingers.
     struct Fake {
         answers: bool,
         /// A unit that fails to start.
         refused: Option<&'static str>,
         enabled: RefCell<BTreeSet<String>>,
         commands: RefCell<Vec<String>>,
+        lingering: Cell<bool>,
+        /// Whether logind refuses to change lingering.
+        linger_refused: bool,
     }
 
     impl Fake {
@@ -548,6 +725,8 @@ mod tests {
                 refused: None,
                 enabled: RefCell::new(enabled.iter().map(|unit| (*unit).to_owned()).collect()),
                 commands: RefCell::default(),
+                lingering: Cell::new(false),
+                linger_refused: false,
             }
         }
 
@@ -578,6 +757,18 @@ mod tests {
                 _ => false,
             };
             done.then_some(()).ok_or_else(|| "failed".to_owned())
+        }
+
+        fn lingers(&self) -> Result<bool, String> {
+            Ok(self.lingering.get())
+        }
+
+        fn set_linger(&self, on: bool) -> Result<(), String> {
+            if self.linger_refused {
+                return Err("refused".to_owned());
+            }
+            self.lingering.set(on);
+            Ok(())
         }
     }
 
@@ -626,10 +817,12 @@ mod tests {
             fs::read_link(&link).unwrap(),
             Path::new("versions/1.0.0").join(IMAGE)
         );
-        // The settings file gains the version and nothing else.
+        // The settings file gains the version and that registration turned
+        // on lingering, and nothing else.
+        assert!(manager.lingering.get());
         assert_eq!(
             read_json(&settings_file(&places.desktop)),
-            serde_json::json!({"activeVersion": "1.0.0"})
+            serde_json::json!({"activeVersion": "1.0.0", "enabledLinger": true})
         );
         let unit = fs::read_to_string(places.units.join(APPIMAGE_UNIT)).unwrap();
         assert!(
@@ -654,6 +847,48 @@ mod tests {
         assert_eq!(
             manager.commands().last().map(String::as_str),
             Some("restart dagu-desktop-appimage.service")
+        );
+    }
+
+    // An update of the app that runs from a copy writes the copy of the new
+    // version, so the unit runs the previous image until the new app, started
+    // from its copy, hands the service over.
+    #[test]
+    fn update_keeps_the_running_copy() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[]);
+        register_with(&appimage, &places, &manager, "1.0.0", false).unwrap();
+        let versions = places.desktop.join(VERSIONS);
+        let running = fs::canonicalize(versions.join("1.0.0").join(IMAGE)).unwrap();
+        let link = places.desktop.join(IMAGE);
+
+        let copy = install_copy(&running, &versions, b"image-2", "1.1.0").unwrap();
+
+        assert_eq!(copy, Some(versions.join("1.1.0").join(IMAGE)));
+        assert_eq!(fs::read(&link).unwrap(), b"image-1");
+        assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.0.0"
+        );
+
+        let updated = Installation::AppImage(copy.unwrap());
+        register_with(&updated, &places, &manager, "1.1.0", false).unwrap();
+
+        assert_eq!(fs::read(&link).unwrap(), b"image-2");
+        assert_eq!(
+            read_json(&settings_file(&places.desktop))[ACTIVE_VERSION],
+            "1.1.0"
+        );
+        assert!(!versions.join("1.0.0").exists());
+
+        // The update replaces any other image in place.
+        let Installation::AppImage(downloaded) = &appimage else {
+            unreachable!()
+        };
+        assert_eq!(
+            install_copy(downloaded, &versions, b"image-3", "1.2.0").unwrap(),
+            None
         );
     }
 
@@ -756,15 +991,55 @@ mod tests {
                 "show --property=Version",
                 "disable --now dagu-desktop-appimage.service",
                 "daemon-reload",
+                "is-enabled --quiet dagu-desktop.service",
             ]
         );
         assert!(!places.units.join(APPIMAGE_UNIT).exists());
         assert!(fs::symlink_metadata(places.desktop.join(IMAGE)).is_err());
         assert!(!places.desktop.join(VERSIONS).exists());
+        // Registration turned on lingering, so removal turns it off.
+        assert!(!manager.lingering.get());
         assert_eq!(
             read_json(&settings_file(&places.desktop)),
             serde_json::json!({"port": 8080})
         );
+    }
+
+    // Lingering that was on before registration stays on after removal,
+    // lingering that the user turned off after registration stays off, and
+    // a registration that cannot turn it on still runs the service.
+    #[test]
+    fn registration_leaves_the_users_lingering() {
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let manager = Fake::new(&[]);
+        manager.lingering.set(true);
+
+        register_with(&appimage, &places, &manager, "1.0.0", false).unwrap();
+        remove_with(&places, &manager).unwrap();
+
+        assert!(manager.lingering.get());
+
+        manager.lingering.set(false);
+        register_with(&appimage, &places, &manager, "1.0.0", false).unwrap();
+        manager.lingering.set(false);
+
+        let registered = register_with(&appimage, &places, &manager, "1.0.0", false);
+
+        assert_eq!(registered, Ok(Registration::UntilLogout));
+        assert!(!manager.lingering.get());
+
+        let dir = TestDir::new();
+        let (places, appimage) = fixture(&dir);
+        let refusing = Fake {
+            linger_refused: true,
+            ..Fake::new(&[])
+        };
+
+        let registered = register_with(&appimage, &places, &refusing, "1.0.0", false);
+
+        assert_eq!(registered, Ok(Registration::UntilLogout));
+        assert!(refusing.enabled(APPIMAGE_UNIT));
     }
 
     // The packages install the unit that the AppImage writes, with the

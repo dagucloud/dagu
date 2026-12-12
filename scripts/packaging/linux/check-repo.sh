@@ -50,14 +50,15 @@ outside() {
 }
 
 # Builds the dagu .deb and .rpm with the nfpms block of .goreleaser.yaml, for
-# linux/amd64 alone and around a stub program.
+# linux/amd64 alone and around a stub program and stub notices.
 build_dagu() {
 	local out=$1 stub="$work/stub"
 	mkdir -p "$stub" "$out"
 	printf 'module stub\n\ngo 1.21\n' >"$stub/go.mod"
 	printf 'package main\n\nfunc main() {}\n' >"$stub/main.go"
 	STUB="$stub" DIST="$work/dist" VERSION="$STABLE" yq '
-		.builds = [.builds[] | select(.id == "dagu-linux") | .dir = strenv(STUB) | .goarch = ["amd64"]]
+		.builds = [.builds[] | select(.id == "dagu-linux") | .dir = strenv(STUB) | .goarch = ["amd64"]
+			| .hooks.post = [{"cmd": "touch {{ dir .Path }}/THIRD-PARTY-NOTICES.txt"}]]
 		| .dist = strenv(DIST)
 		| .snapshot.version_template = strenv(VERSION)
 		| del(.before, .brews, .scoops)' .goreleaser.yaml >"$work/goreleaser.yaml"
@@ -66,12 +67,12 @@ build_dagu() {
 }
 
 # Builds the Dagu Desktop .deb and .rpm of version $2 as the release does,
-# around stub executables.
+# around stub executables and notices.
 build_desktop() {
 	local out=$1 version=$2 stub="$work/stub.sh"
 	printf '#!/bin/sh\n' >"$stub"
-	(cd desktop && DAGU_DESKTOP_BINARY="$stub" DAGU_BINARY="$stub" VERSION="$version" \
-		sh packaging/linux/build-packages.sh "$out")
+	(cd desktop && DAGU_DESKTOP_BINARY="$stub" DAGU_BINARY="$stub" DAGU_DESKTOP_NOTICES="$stub" \
+		VERSION="$version" sh packaging/linux/build-packages.sh "$out")
 }
 
 # Lists the releases in $RELEASES, given newest first, as the GitHub API

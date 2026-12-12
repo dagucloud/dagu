@@ -13,6 +13,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -44,6 +45,50 @@ func (a *Agent) statusSecretMasker() *masking.Masker {
 		a.maskedFetched = len(fetched)
 	}
 	return a.secretMasker
+}
+
+// maskSecrets returns text with each secret of the status masked.
+func (a *Agent) maskSecrets(text string) string {
+	if masker := a.statusSecretMasker(); masker != nil {
+		return masker.MaskString(text)
+	}
+	return text
+}
+
+// maskRunError returns err with each secret of the status masked in its
+// text. The result unwraps to err, so errors.Is and errors.As still match.
+func (a *Agent) maskRunError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	masked := a.maskSecrets(text)
+	if masked == text {
+		return err
+	}
+	return &maskedError{err: err, text: masked}
+}
+
+// maskedError is an error whose text holds each secret only masked.
+type maskedError struct {
+	err  error
+	text string
+}
+
+func (e *maskedError) Error() string { return e.text }
+
+func (e *maskedError) Unwrap() error { return e.err }
+
+// inheritedSecrets returns, as NAME=value, the secrets a child run inherits
+// from the scope of its parent run.
+func inheritedSecrets(entries []cmnvalue.EnvEntry) []string {
+	var secrets []string
+	for _, entry := range entries {
+		if entry.Source == cmnvalue.EnvSourceSecret {
+			secrets = append(secrets, entry.Key+"="+entry.Value)
+		}
+	}
+	return secrets
 }
 
 // newStatusSecretMasker returns a masker for run status. Stored outputs are

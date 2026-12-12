@@ -109,8 +109,14 @@ func (r *webhookRuns) DAG(ctx context.Context, wh *auth.Webhook) (*ir.DAG, error
 	return dag, nil
 }
 
+// Queued counts the runs waiting on dag's queue. A DAG whose runs resolve
+// their own queues has no one queue, so its runs waiting on any queue count.
 func (r *webhookRuns) Queued(ctx context.Context, _ *auth.Webhook, dag *ir.DAG) (int, error) {
-	return r.queueStore.Len(ctx, dag.ProcGroup())
+	if !dag.QueuePerRun() {
+		return r.queueStore.Len(ctx, dag.ProcGroup())
+	}
+	items, err := queuedItemsOfDAG(ctx, r.queueStore, dag)
+	return len(items), err
 }
 
 func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG, runID, params string) error {

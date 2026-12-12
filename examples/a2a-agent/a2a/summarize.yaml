@@ -1,0 +1,6 @@
+dag: summarize
+name: Summarize
+description: Counts the words of a text and returns the count as structured outputs.
+tags:
+  - example
+text_param: TEXT

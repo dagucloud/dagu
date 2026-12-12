@@ -389,7 +389,7 @@ func (p *projectSyncs) startLocked(proj project.Project, running *projectSync, s
 		running.err = errDAGDirMissing
 		return
 	}
-	var opts []gitsync.ServiceOption
+	opts := []gitsync.ServiceOption{gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks)}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {

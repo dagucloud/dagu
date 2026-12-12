@@ -313,10 +313,8 @@ func TestWindowsDirectInput(t *testing.T) {
 
 // A reader of one window reads it while another application's window has
 // the foreground, and leaves the foreground where it is: it finds the
-// window's elements, outlines it, and reads a table. Windows performs every
-// pattern of a Windows Forms control by focusing it, so the reader refuses
-// them rather than bring the window forward. A window that is gone reads as
-// no window.
+// window's elements, presses a button, sets a field's value, outlines it,
+// and reads a table. A window that is gone reads as no window.
 func TestWindowsElementsInWindowBehindAnother(t *testing.T) {
 	driver := e2eDesktop(t)
 	els := e2eElements(t)
@@ -358,15 +356,19 @@ func TestWindowsElementsInWindowBehindAnother(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, save, 1)
 	assert.Equal(t, inFront, foreground(), "reads leave the foreground where it was")
-	assert.ErrorIs(t, in.Apply(save[0], PatternInvoke, ""), ErrForeground)
-	assert.Equal(t, "待機中", status(), "the refused button was not pressed")
-	assert.Equal(t, inFront, foreground(), "a refused invoke leaves the foreground where it was")
+	assert.NoError(t, in.Apply(save[0], PatternInvoke, ""))
+	assert.Eventually(t, func() bool { return status() == "保存しました" }, 3*time.Second, 100*time.Millisecond, "the button was not pressed: %s", status())
+	assert.Equal(t, inFront, foreground(), "an invoke leaves the foreground where it was")
 
 	amount, err := in.Find(Selector{Role: RoleTextField, ID: "amountBox"})
 	require.NoError(t, err)
 	require.Len(t, amount, 1)
-	assert.ErrorIs(t, in.Apply(amount[0], PatternSetValue, "3400"), ErrForeground)
-	assert.Equal(t, inFront, foreground(), "a refused value leaves the foreground where it was")
+	assert.NoError(t, in.Apply(amount[0], PatternSetValue, "3400"))
+	assert.Eventually(t, func() bool {
+		amount, err := in.Find(Selector{Role: RoleTextField, ID: "amountBox"})
+		return err == nil && len(amount) == 1 && amount[0].Value == "3400"
+	}, 3*time.Second, 100*time.Millisecond, "the field did not take the value")
+	assert.Equal(t, inFront, foreground(), "a value leaves the foreground where it was")
 
 	outline, err := in.Outline(window, 0)
 	require.NoError(t, err)
@@ -391,8 +393,8 @@ const webPage = `data:text/html,<title>Dagu web test</title><input id="amount" a
 
 // A reader of one window reads a web page in a browser window while another
 // application's window has the foreground, and leaves the foreground where
-// it is. Chromium takes the foreground to set a field's value, so the
-// reader refuses the page's patterns as it does every other.
+// it is, as it does when it sets a field's value and presses a button
+// there.
 func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 	driver := e2eDesktop(t)
 	els := e2eElements(t)
@@ -437,9 +439,22 @@ func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 	inFront := foreground()
 
 	assert.Equal(t, "1200", amount[0].Value)
-	assert.ErrorIs(t, in.Apply(amount[0], PatternSetValue, "3400"), ErrForeground)
-	assert.ErrorIs(t, in.Apply(save[0], PatternInvoke, ""), ErrForeground)
-	assert.Equal(t, inFront, foreground(), "reading the page leaves the foreground where it was")
+	assert.NoError(t, in.Apply(amount[0], PatternSetValue, "3400"))
+	assert.Eventually(t, func() bool {
+		amount, err := in.Find(Selector{Role: RoleTextField, Name: "amount"})
+		return err == nil && len(amount) == 1 && amount[0].Value == "3400"
+	}, 3*time.Second, 100*time.Millisecond, "the page's field did not take the value")
+	assert.Equal(t, inFront, foreground(), "a value leaves the foreground where it was")
+	assert.NoError(t, in.Apply(save[0], PatternInvoke, ""))
+	assert.Eventually(t, func() bool {
+		for _, w := range driver.Windows() {
+			if strings.HasPrefix(w.Title, "Dagu web saved") {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 200*time.Millisecond, "the page's button was not pressed")
+	assert.Equal(t, inFront, foreground(), "an invoke leaves the foreground where it was")
 }
 
 // listedWindow waits until Driver.Windows lists a window that matches.

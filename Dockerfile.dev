@@ -11,25 +11,26 @@ COPY ui/package.json ui/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY ui/ ./
 RUN pnpm build
+# The third-party notices of dagu take their web UI part from the UI's
+# dependencies.
+COPY scripts/notices/ /notices/
+RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 
 # Stage 2: Go Builder
 FROM --platform=$TARGETPLATFORM golang:1.27.4 AS go-builder
 ARG LDFLAGS
 ARG TARGETOS
 ARG TARGETARCH
-RUN if ! command -v g++ >/dev/null; then \
-      apt-get update && \
-      apt-get install -y --no-install-recommends g++ && \
-      rm -rf /var/lib/apt/lists/*; \
-    fi
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui-builder /app/dist/ ./internal/service/frontend/assets/
 COPY schemas/dag.schema.json ./internal/service/frontend/assets/
-RUN CGO_ENABLED=1 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -tags netgo,osusergo -ldflags="${LDFLAGS} -linkmode=external -extldflags=-static" -o ./bin/dagu ./cmd
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="${LDFLAGS}" -o ./bin/dagu ./cmd
+COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
+RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Final Image
 FROM --platform=$TARGETPLATFORM ubuntu:24.04
@@ -91,6 +92,7 @@ ENV CHROME_PATH=/usr/local/bin/chromium
 COPY deploy/docker/browser/seccomp-chromium.json /usr/share/dagu/seccomp-chromium.json
 
 COPY --from=go-builder /app/bin/dagu /usr/local/bin/
+COPY --from=go-builder /app/bin/THIRD-PARTY-NOTICES.txt /usr/share/doc/dagu/
 COPY ./entrypoint.sh /entrypoint.sh
 
 RUN set -eux; \

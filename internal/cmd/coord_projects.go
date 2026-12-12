@@ -14,6 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	projectpkg "github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"golang.org/x/sync/singleflight"
 )
@@ -80,7 +82,9 @@ func (p *coordinatorProjects) Stores(ctx context.Context, scope dispatch.Project
 	// Stores open without the lock, so a slow open delays no other project,
 	// and once per scope however many calls wait for them.
 	stores, _, _ := p.opening.Do(fmt.Sprintf("%s\x00%t", scope.ID, scope.Library), func() (any, error) {
-		stores, complete := openCoordinatorStores(ctx, p.cfg, project, runs)
+		name := p.projectName(ctx, scope.ID)
+		stores, complete := openCoordinatorStores(ctx, p.cfg, name, project, runs)
+		complete = complete && name != ""
 		opened := openedProjectStores{source: runs, stores: stores}
 		if !complete {
 			opened.retryAt = time.Now().Add(projectStoreRetryDelay)
@@ -114,11 +118,32 @@ func (p *coordinatorProjects) Projects() []dispatch.ProjectScope {
 	return scopes
 }
 
+// projectName returns the name of the registered project with id, the
+// default project's for the empty ID, or "" when the registry has none.
+func (p *coordinatorProjects) projectName(ctx context.Context, id string) string {
+	if id == "" {
+		return projectpkg.DefaultName
+	}
+	listed, _ := p.cache.Projects()
+	for _, registered := range listed {
+		if registered.ID == id {
+			return registered.Name
+		}
+	}
+	// The cache serves a project's stores just before it lists the project.
+	registered, err := projectregistry.New(p.cfg.Paths.DataDir).GetByID(ctx, id)
+	if err != nil {
+		return ""
+	}
+	return registered.Name
+}
+
 // openCoordinatorStores returns the coordinator stores of the runs that
-// runs records, with the settings of project, whose runs they are, and
-// whether every store opened.
-func openCoordinatorStores(ctx context.Context, cfg *config.Config, project, runs *file.ProjectStores) (*coordinator.ProjectStores, bool) {
+// runs records, with the settings of project, called name, whose runs they
+// are, and whether every store opened.
+func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string, project, runs *file.ProjectStores) (*coordinator.ProjectStores, bool) {
 	stores := &coordinator.ProjectStores{
+		Name:                     name,
 		DAGRunRepository:         runs.DAGRunRepository,
 		LogDir:                   runs.Paths.LogDir,
 		ArtifactDir:              runs.Paths.ArtifactDir,

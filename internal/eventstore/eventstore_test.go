@@ -116,6 +116,7 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 				StartedAt:  "2026-04-01T09:01:00Z",
 				FinishedAt: "2026-04-01T09:01:30Z",
 				Error:      "node boom",
+				Unsettled:  true,
 				StatusDetails: []ir.NodeStatusDetail{
 					{Label: "customer-a", Status: ir.NodeFailed},
 				},
@@ -171,6 +172,7 @@ func TestNewDAGRunEventEmbedsDAGRunSnapshot(t *testing.T) {
 	assert.Equal(t, "fetch", restored.Nodes[0].Step.Name)
 	assert.Equal(t, ir.NodeFailed, restored.Nodes[0].Status)
 	assert.Equal(t, "node boom", restored.Nodes[0].Error)
+	assert.True(t, restored.Nodes[0].Unsettled)
 	assert.Equal(t, status.Nodes[0].StartedAt, restored.Nodes[0].StartedAt)
 	assert.Equal(t, status.Nodes[0].FinishedAt, restored.Nodes[0].FinishedAt)
 	assert.Equal(t, status.Nodes[0].StatusDetails, restored.Nodes[0].StatusDetails)

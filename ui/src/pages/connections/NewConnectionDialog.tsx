@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useIsAdmin } from '@/contexts/AuthContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -201,6 +202,7 @@ export function NewConnectionDialog({
   onClose: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const projectLabel = useProjectLabel();
   const client = useClient();
   const navigate = useNavigate();
   const [step, setStep] = useState<Step>('gallery');
@@ -395,10 +397,14 @@ export function NewConnectionDialog({
                   : ts('Connect Google Workspace')}
           </DialogTitle>
           <DialogDescription>
-            {ts('The connection belongs to workspace {workspace}.', {
-              workspace:
-                workspace === GLOBAL_WORKSPACE ? ts('Global') : workspace,
-            })}
+            {projectLabel
+              ? ts('The connection belongs to project {project}.', {
+                  project: projectLabel,
+                })
+              : ts('The connection belongs to workspace {workspace}.', {
+                  workspace:
+                    workspace === GLOBAL_WORKSPACE ? ts('Global') : workspace,
+                })}
           </DialogDescription>
         </DialogHeader>
 

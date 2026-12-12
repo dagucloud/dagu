@@ -59,7 +59,7 @@ type ReportProject struct {
 	RunWorkDir  string `json:"runWorkDir"`
 }
 
-// ReportMove is a path of the default project's state and where it moves.
+// ReportMove is a path of v2's state and where it moves in a project.
 type ReportMove struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -255,6 +255,9 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	}
 	report := &Report{Attention: []AttentionGroup{}}
 	if report.Moves, err = stateMoves(cfg); err != nil {
+		return nil, err
+	}
+	if err := addConnectionMoves(cfg, plan, report); err != nil {
 		return nil, err
 	}
 	if report.Projects, err = reportProjects(cfg, plan); err != nil {

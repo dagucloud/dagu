@@ -544,6 +544,7 @@ func applyAgentInteractionResponse(ctx context.Context, node *ir.Node, interacti
 		interaction.RespondedBy, interaction.RespondedByID = manualActionSubject(ctx)
 		node.Status = ir.NodeNotStarted
 		node.Error = ""
+		node.Unsettled = false
 		node.FinishedAt = "-"
 		appendAgentAPIEvent(node.AgentSession, "interaction.response", "answered", "Managed-agent interaction answered")
 		return nil
@@ -625,6 +626,7 @@ func applyAgentSessionRestart(node *ir.Node) error {
 	node.ChatMessages = nil
 	node.Status = ir.NodeNotStarted
 	node.Error = ""
+	node.Unsettled = false
 	node.FinishedAt = "-"
 	appendAgentAPIEvent(session, "lifecycle", "restarting", fmt.Sprintf("Starting a clean %s session", agentProviderLabel(session.Provider)))
 	return nil

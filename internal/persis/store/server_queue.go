@@ -627,6 +627,13 @@ func (v *projectQueues) EnsureRetryAdmission(ctx context.Context, name string, p
 	return v.server.ensureRetryAdmission(ctx, name, priority, dagRun, identity, v.project)
 }
 
+func (v *projectQueues) RetryAdmissionState(ctx context.Context, name string, priority queue.QueuePriority, dagRun ir.DAGRunRef, identity queue.RetryAdmissionIdentity) (queue.RetryAdmissionState, error) {
+	if !v.isShared(name) {
+		return v.local.RetryAdmissionState(ctx, name, priority, dagRun, identity)
+	}
+	return v.server.retryAdmissionState(ctx, name, priority, dagRun, identity, v.project)
+}
+
 func (v *projectQueues) DequeueByDAGRunID(ctx context.Context, name string, dagRun ir.DAGRunRef) ([]queue.QueuedItemData, error) {
 	if !v.isShared(name) {
 		return v.local.DequeueByDAGRunID(ctx, name, dagRun)

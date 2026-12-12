@@ -16,7 +16,8 @@
     "dagu": "./bin/dagu.exe"
   },
   "files": [
-    "bin/dagu.exe"
+    "bin/dagu.exe",
+    "THIRD-PARTY-NOTICES.txt"
   ],
   "publishConfig": {
     "access": "public"

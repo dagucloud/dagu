@@ -227,6 +227,10 @@ type replayOutcome struct {
 	// succeeded, in order, for the model that takes over.
 	actions int
 	carried []recordedAction
+	// unsure is the recorded action the replay stopped on when the
+	// application did not say whether it ran, which nothing repeats
+	// without first seeing that it did not.
+	unsure *recordedAction
 	// complete reports that every turn replayed and the final screen
 	// matched.
 	complete bool

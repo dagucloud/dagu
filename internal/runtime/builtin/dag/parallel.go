@@ -330,9 +330,9 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			}
 		}
 		if e.nodes != nil {
-			return fmt.Errorf("%d of %d node(s) failed; first: %v", len(e.errors), len(e.runParamsList), e.errors[0])
+			return e.unsettledFailure(fmt.Errorf("%d of %d node(s) failed; first: %v", len(e.errors), len(e.runParamsList), e.errors[0]))
 		}
-		return fmt.Errorf("parallel execution failed with %d errors: %v", len(e.errors), e.errors[0])
+		return e.unsettledFailure(fmt.Errorf("parallel execution failed with %d errors: %v", len(e.errors), e.errors[0]))
 	}
 
 	// Check if any sub DAGs failed (even if they completed without execution errors)
@@ -348,12 +348,20 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 
 	if failedCount > 0 {
 		if e.nodes != nil {
-			return fmt.Errorf("%d of %d node(s) failed", failedCount, len(e.runParamsList))
+			return e.unsettledFailure(fmt.Errorf("%d of %d node(s) failed", failedCount, len(e.runParamsList)))
 		}
-		return fmt.Errorf("parallel execution failed: %d sub dag(s) failed", failedCount)
+		return e.unsettledFailure(fmt.Errorf("parallel execution failed: %d sub dag(s) failed", failedCount))
 	}
 
 	return nil
+}
+
+// unsettledFailure marks err as unsettled when a child run of the step has
+// an unsettled failure.
+func (e *parallelExecutor) unsettledFailure(err error) error {
+	e.lock.Lock()
+	defer e.lock.Unlock()
+	return unsettledFailure(err, slices.Collect(maps.Values(e.results))...)
 }
 
 func (e *parallelExecutor) SetParamsList(paramsList []executor.RunParams) {
@@ -547,7 +555,7 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 		case ir.NotStarted, ir.Running, ir.Failed, ir.Aborted, ir.Queued, ir.Rejected:
 			fallthrough
 		default:
-			return ir.NodeFailed, fmt.Errorf("sub DAG run %s is still in progress with status: %s", result.DAGRunID, result.Status)
+			return ir.NodeFailed, e.unsettledFailure(fmt.Errorf("sub DAG run %s is still in progress with status: %s", result.DAGRunID, result.Status))
 		}
 	}
 

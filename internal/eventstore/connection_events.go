@@ -31,6 +31,9 @@ type ConnectionChange struct {
 	// KeyRejected marks a model connection whose provider refused its key,
 	// which a rotation fixes, not a reconnect.
 	KeyRejected bool `json:"key_rejected,omitempty"`
+	// CredentialRejected marks a static mcp connection whose server
+	// refused its credential, which a rotation fixes, not a reconnect.
+	CredentialRejected bool `json:"credential_rejected,omitempty"`
 }
 
 // ConnectionName names a connection.

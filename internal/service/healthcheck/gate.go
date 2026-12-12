@@ -38,11 +38,12 @@ const (
 // holds a rolling update; every other request gets 503.
 type MigrationGate struct {
 	report func() any
-	// instanceID and profileID identify the process in the health body
-	// when set.
+	// instanceID and profileID identify the process in the health body on
+	// a Unix socket when set.
 	instanceID string
 	profileID  string
-	// admission is set when the health body reports admission.
+	// admission is set when the health body on a Unix socket reports
+	// admission.
 	admission bool
 	servers   []*http.Server
 	// listeners are the bound addresses, in the order of the endpoints, nil
@@ -77,9 +78,10 @@ func (e GateEndpoint) listen() (net.Listener, error) {
 // GateOption configures a MigrationGate.
 type GateOption func(*MigrationGate)
 
-// WithInstance makes the health body name the instance ID of the process
-// and the ID of the profile it serves, as the health endpoint of a server
-// does. An empty ID is not reported.
+// WithInstance makes the health body on a Unix socket, such as the local
+// socket of Spec 110, name the instance ID of the process and the ID of the
+// profile it serves, as the health endpoint of a server does. An empty ID is
+// not reported.
 func WithInstance(instanceID, profileID string) GateOption {
 	return func(g *MigrationGate) {
 		g.instanceID = instanceID
@@ -87,9 +89,9 @@ func WithInstance(instanceID, profileID string) GateOption {
 	}
 }
 
-// WithAdmission makes the health body report admission closed, with the
-// message that the gate gives every request it refuses as the reason, as
-// the health endpoint of the desktop service does.
+// WithAdmission makes the health body on a Unix socket report admission
+// closed, with the message that the gate gives every request it refuses as
+// the reason, as the health endpoint of the desktop service does.
 func WithAdmission() GateOption {
 	return func(g *MigrationGate) {
 		g.admission = true
@@ -125,7 +127,7 @@ func StartMigrationGate(ctx context.Context, endpoints []GateEndpoint, report fu
 			continue
 		}
 		server := &http.Server{
-			Handler:           g.handler(endpoint.HealthPath),
+			Handler:           g.handler(endpoint.HealthPath, listener.Addr().Network() == "unix"),
 			ReadHeaderTimeout: gateReadTimeout,
 			// Bounds the read of a body the gate never uses.
 			ReadTimeout: gateReadTimeout,
@@ -163,7 +165,10 @@ func (g *MigrationGate) serve(ctx context.Context, server *http.Server, listener
 	}
 }
 
-func (g *MigrationGate) handler(healthPath string) http.Handler {
+// handler answers the requests of an endpoint at healthPath. On a TCP
+// endpoint, which may face a network, the health body tells only the
+// progress.
+func (g *MigrationGate) handler(healthPath string, unixSocket bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != healthPath || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 			w.Header().Set("Retry-After", gateRetryAfter)
@@ -172,14 +177,12 @@ func (g *MigrationGate) handler(healthPath string) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		body := gateResponse{
-			Status:     statusMigrating,
-			InstanceID: g.instanceID,
-			ProfileID:  g.profileID,
-			Migration:  g.report(),
-		}
-		if g.admission {
-			body.Admission, body.AdmissionReason = admissionClosed, gateRefusal
+		body := gateResponse{Status: statusMigrating, Migration: g.report()}
+		if unixSocket {
+			body.InstanceID, body.ProfileID = g.instanceID, g.profileID
+			if g.admission {
+				body.Admission, body.AdmissionReason = admissionClosed, gateRefusal
+			}
 		}
 		if err := json.NewEncoder(w).Encode(body); err != nil {
 			logger.Error(r.Context(), "Failed to encode migration health response", tag.Error(err))

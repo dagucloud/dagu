@@ -44,6 +44,13 @@ export function useProjects(): ProjectContextValue {
   return useContext(ProjectContext);
 }
 
+/** The display name of the selected project, or '' while projects are off. */
+export function useProjectLabel(): string {
+  const { enabled, projects, project } = useProjects();
+  if (!enabled) return '';
+  return findProject(projects, project)?.displayName || project;
+}
+
 const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());
 
 /**

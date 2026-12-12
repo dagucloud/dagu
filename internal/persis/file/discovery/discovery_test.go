@@ -54,7 +54,9 @@ func TestRunningMissingFolder(t *testing.T) {
 }
 
 // RemoveStale removes the records of the host whose process no longer runs,
-// and keeps those of live processes and of other hosts.
+// and the shared records of other hosts whose process started over a day
+// ago, as hosts that never return would otherwise leave them for good. It
+// keeps those of live processes and recent ones of other hosts.
 func TestRemoveStale(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -65,7 +67,10 @@ func TestRemoveStale(t *testing.T) {
 	otherHost := liveRecord(t, "other-host", testProfile)
 	otherHost.Host = "other-host"
 	otherHost.PID = 0
-	for _, r := range []discovery.Record{live, stale, otherHost} {
+	oldOtherHost := otherHost
+	oldOtherHost.InstanceID = "old-other-host"
+	oldOtherHost.StartedAt = time.Now().Add(-25 * time.Hour)
+	for _, r := range []discovery.Record{live, stale, otherHost, oldOtherHost} {
 		require.NoError(t, folder.Write(r))
 	}
 
@@ -75,6 +80,7 @@ func TestRemoveStale(t *testing.T) {
 	assert.FileExists(t, filepath.Join(dir, "live.json"))
 	assert.NoFileExists(t, filepath.Join(dir, "stale.json"))
 	assert.FileExists(t, filepath.Join(dir, "other-host.json"))
+	assert.NoFileExists(t, filepath.Join(dir, "old-other-host.json"))
 }
 
 // A record is the JSON of Spec 110, only its writer may read it, and the

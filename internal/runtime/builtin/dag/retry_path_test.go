@@ -353,6 +353,8 @@ type retryRecorder struct {
 	retries []executor.SubWorkflowRetryRequest
 	// failed names the runs whose reused results failed.
 	failed map[string]bool
+	// unsettled names the failed runs whose failure is unsettled.
+	unsettled map[string]bool
 }
 
 func (r *retryRecorder) ShouldRun(context.Context, executor.SubWorkflowRequest) bool {
@@ -367,7 +369,10 @@ func (r *retryRecorder) Run(_ context.Context, req executor.SubWorkflowRequest) 
 	if r.failed[req.RunID] {
 		status = ir.Failed
 	}
-	return &ir.RunStatus{Name: req.DAG.Name, DAGRunID: req.RunID, Params: req.Params, Status: status}, nil
+	return &ir.RunStatus{
+		Name: req.DAG.Name, DAGRunID: req.RunID, Params: req.Params, Status: status,
+		Unsettled: r.unsettled[req.RunID],
+	}, nil
 }
 
 func (r *retryRecorder) Retry(_ context.Context, req executor.SubWorkflowRetryRequest) (*ir.RunStatus, error) {

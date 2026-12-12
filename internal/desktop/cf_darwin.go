@@ -87,6 +87,11 @@ var (
 	procPIDPath                            func(pid int32, buffer *byte, size uint32) int32
 )
 
+// axUIElementGetWindow gives the window server's number of an Accessibility
+// window. The system does not declare it, so it is nil where the system
+// lacks it, and windows are then told apart by frame and title.
+var axUIElementGetWindow func(element uintptr, number *uint32) int32
+
 // cfTypeArrayCallBacks is the address of kCFTypeArrayCallBacks, which an
 // array of Core Foundation objects retains its values with.
 var cfTypeArrayCallBacks uintptr
@@ -138,6 +143,9 @@ func loadWindowFuncs(cg, cf, as uintptr) error {
 	purego.RegisterLibFunc(&axUIElementCopyActionNames, as, "AXUIElementCopyActionNames")
 	purego.RegisterLibFunc(&cfArrayCreate, cf, "CFArrayCreate")
 	purego.RegisterLibFunc(&cfEqual, cf, "CFEqual")
+	if symbol, err := purego.Dlsym(as, "_AXUIElementGetWindow"); err == nil {
+		purego.RegisterFunc(&axUIElementGetWindow, symbol)
+	}
 	callBacks, err := purego.Dlsym(cf, "kCFTypeArrayCallBacks")
 	if err != nil {
 		return fmt.Errorf("load kCFTypeArrayCallBacks: %w", err)

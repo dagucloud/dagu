@@ -33,6 +33,35 @@ func testLoadWithError(t *testing.T, opts ...ConfigLoaderOption) error {
 	return err
 }
 
+func TestLoad_DAGRunsRetention(t *testing.T) {
+	t.Run("Default", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "")
+		cfg := testLoad(t)
+		assert.Zero(t, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("YAML", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+dag_runs:
+  retention_days: 30
+`)
+		assert.Equal(t, 30, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		t.Setenv("DAGU_DAG_RUNS_RETENTION_DAYS", "14")
+		cfg := testLoad(t)
+		assert.Equal(t, 14, cfg.DAGRuns.RetentionDays)
+	})
+
+	t.Run("Negative", func(t *testing.T) {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte("dag_runs:\n  retention_days: -1\n"), 0600))
+		err := testLoadWithError(t, WithConfigFile(configFile))
+		require.ErrorContains(t, err, "dag_runs.retention_days must be >= 0")
+	})
+}
+
 func TestLoad_DAGDiscovery(t *testing.T) {
 	t.Run("Default", func(t *testing.T) {
 		t.Setenv("DAGU_DAG_DISCOVERY_RECURSIVE", "")
@@ -324,6 +353,7 @@ func TestLoad_Env(t *testing.T) {
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -348,6 +378,7 @@ func TestLoad_Env(t *testing.T) {
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         filepath.Join(testPaths, "base.yaml"),
 			CalendarsDir:       filepath.Join(testPaths, "calendars"),
+			A2ADir:             filepath.Join(testPaths, "dags", "a2a"),
 			DAGRunsDir:         filepath.Join(testPaths, "runs"),
 			DAGRunWorkDir:      filepath.Join(testPaths, "data", "dag-run-work"),
 			ProcDir:            filepath.Join(testPaths, "proc"),
@@ -1299,6 +1330,7 @@ scheduler:
 				WriteBufferSize:        65536,
 				SlowClientTimeout:      30 * time.Second,
 			},
+			A2A: A2AConfig{MaxWait: 30 * time.Second},
 		},
 		EventStore: EventStoreConfig{
 			Enabled:       true,
@@ -1321,6 +1353,7 @@ scheduler:
 			EventStoreDir:      cfg.Paths.EventStoreDir,
 			BaseConfig:         resolvedTestPath(t, "/var/dagu/base.yaml"),
 			CalendarsDir:       resolvedTestPath(t, "/var/dagu/calendars"),
+			A2ADir:             resolvedTestPath(t, "/var/dagu/dags/a2a"),
 			Executable:         resolvedTestPath(t, "/usr/local/bin/dagu"),
 			DAGRunsDir:         resolvedTestPath(t, "/var/dagu/data/dag-runs"),
 			DAGRunWorkDir:      resolvedTestPath(t, "/var/dagu/data/dag-run-work"),
@@ -2959,6 +2992,50 @@ queues:
 				assert.Equal(t, 2, cfg.QueueLimit("batch"))
 			} else {
 				assert.Nil(t, cfg.FindQueueConfig("batch"))
+			}
+		})
+	}
+}
+
+// A scheduler running on its own delivers notifications, so it sees the
+// public_url their links use and the permissions command channels need,
+// just as the server does for the same config.
+func TestLoad_SchedulerNotificationSettings(t *testing.T) {
+	tests := []struct {
+		name            string
+		yaml            string
+		env             string
+		wantPublicURL   string
+		wantPermissions map[Permission]bool
+	}{
+		{
+			name:            "Defaults",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+		{
+			name:            "YAML",
+			yaml:            "public_url: https://dagu.example.com/\npermissions:\n  run_dags: false\n",
+			wantPublicURL:   "https://dagu.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: false},
+		},
+		{
+			name:            "Env",
+			env:             "https://env.example.com",
+			wantPublicURL:   "https://env.example.com",
+			wantPermissions: map[Permission]bool{PermissionWriteDAGs: true, PermissionRunDAGs: true},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DAGU_PUBLIC_URL", tt.env)
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tt.yaml), 0o600))
+
+			for _, service := range []Service{ServiceScheduler, ServiceServer} {
+				cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+				assert.Equal(t, tt.wantPublicURL, cfg.Server.PublicURL, "service %d", service)
+				assert.Equal(t, tt.wantPermissions, cfg.Server.Permissions, "service %d", service)
 			}
 		})
 	}

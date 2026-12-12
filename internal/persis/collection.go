@@ -38,6 +38,7 @@ const (
 	CollectionRemoteNodes           = "remote_nodes"
 	CollectionSchedulerState        = "scheduler_state"
 	CollectionSecrets               = "secrets"
+	CollectionServiceAccounts       = "service_accounts"
 	CollectionUpgradeCheck          = "upgrade_check"
 	CollectionUsers                 = "users"
 	CollectionViews                 = "views"

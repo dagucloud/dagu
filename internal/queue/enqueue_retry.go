@@ -20,6 +20,13 @@ var ErrRetryStaleLatest = errors.New("retry target is no longer the latest attem
 // ErrRetryDisabled indicates the run is terminal and does not accept retries.
 var ErrRetryDisabled = errors.New("this run cannot be retried; start a new run instead")
 
+// ErrAutoRetryUnsettled indicates an automatic DAG-level retry was refused
+// because a failed step left an unconfirmed action unsettled. Manual retries
+// remain allowed.
+var ErrAutoRetryUnsettled = errors.New("automatic retry skipped: failed step is unsettled")
+
+var errRetryAdmissionExists = errors.New("retry admission item already exists")
+
 // CheckRetryable returns ErrRetryDisabled for a terminal run that disables
 // retries. Active runs, such as one waiting for a human task, pass.
 func CheckRetryable(status *ir.DAGRunStatus) error {
@@ -44,6 +51,9 @@ type RetryAdmission struct {
 	root       ir.DAGRunRef
 	original   ir.DAGRunStatus
 	queued     ir.DAGRunStatus
+	// rollbackGuard, when set, runs inside the rollback CAS lock to refuse
+	// reverting an admission whose queue item already exists.
+	rollbackGuard func(context.Context, *ir.DAGRunStatus) error
 }
 
 // Rollback restores the checkpoint only if this admission still owns the run.
@@ -52,7 +62,7 @@ func (a *RetryAdmission) Rollback(ctx context.Context) error {
 	if root.Zero() {
 		root = a.queued.DAGRun()
 	}
-	return rollbackQueuedRetry(ctx, a.repository, a.queued.DAGRun(), root, &a.queued, &a.original)
+	return rollbackQueuedRetry(ctx, a.repository, a.queued.DAGRun(), root, &a.queued, &a.original, a.rollbackGuard)
 }
 
 // RunProcesses reports whether the execution that recorded an attempt still
@@ -158,6 +168,26 @@ func EnqueueRetry(
 		target := status
 		if admission != nil {
 			target = admission.Status
+			admission.rollbackGuard = func(guardCtx context.Context, latest *ir.DAGRunStatus) error {
+				name := retryProcGroup(dag, latest)
+				if name == "" {
+					return nil
+				}
+				state, err := admissionStore.RetryAdmissionState(guardCtx, name, PriorityOf(latest), latest.DAGRun(), resumeAdmissionIdentity(latest))
+				if err != nil {
+					return fmt.Errorf("check retry admission before rollback: %w", err)
+				}
+				switch state {
+				case RetryAdmissionAbsent:
+					return nil
+				case RetryAdmissionIndexed:
+					return ErrRetryStaleLatest
+				case RetryAdmissionPresent:
+					return errRetryAdmissionExists
+				default:
+					return nil
+				}
+			}
 		}
 		queued, enqueueErr := ensureResumeAdmission(ctx, dagRunRepository, admissionStore, dag, target, opts.RootDAGRun)
 		if enqueueErr == nil {
@@ -218,6 +248,9 @@ func prepareRetry(
 	if err := CheckRetryable(status); err != nil {
 		return nil, err
 	}
+	if opts.AutoRetry && status.HasUnsettledFailure() {
+		return nil, ErrAutoRetryUnsettled
+	}
 	if status.Status == ir.Queued {
 		return nil, nil
 	}
@@ -237,9 +270,12 @@ func prepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
-			// The caller's status may be a summary without the attribute.
+			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
+			}
+			if opts.AutoRetry && latest.HasUnsettledFailure() {
+				return ErrAutoRetryUnsettled
 			}
 			snapshot := *latest
 			originalStatus = &snapshot
@@ -274,6 +310,9 @@ func prepareRetry(
 	if errors.Is(err, ErrRetryDisabled) {
 		return nil, ErrRetryDisabled
 	}
+	if errors.Is(err, ErrAutoRetryUnsettled) {
+		return nil, ErrAutoRetryUnsettled
+	}
 	if err != nil {
 		return nil, fmt.Errorf("persist queued retry status: %w", err)
 	}
@@ -305,6 +344,7 @@ func rollbackQueuedRetry(
 	root ir.DAGRunRef,
 	queued *ir.DAGRunStatus,
 	original *ir.DAGRunStatus,
+	rollbackGuard func(context.Context, *ir.DAGRunStatus) error,
 ) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), retryEnqueueRollbackTimeout)
 	defer cancel()
@@ -320,6 +360,11 @@ func rollbackQueuedRetry(
 			}
 			if latest.QueuedAt != queued.QueuedAt || !ownsAdmission {
 				return ErrRetryStaleLatest
+			}
+			if rollbackGuard != nil {
+				if err := rollbackGuard(ctx, latest); err != nil {
+					return err
+				}
 			}
 			latest.Status = original.Status
 			latest.QueuedAt = original.QueuedAt

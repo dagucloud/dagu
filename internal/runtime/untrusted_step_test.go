@@ -32,13 +32,13 @@ func withUntrusted() stepOption {
 	}
 }
 
-// untrustedPlan plans steps with the untrusted block cfg. The DAG of the run
+// untrustedPlan plans steps with the sandbox block cfg. The DAG of the run
 // context holds the steps, and workDir is both the work directory of the run
 // and the working directory of its steps.
-func untrustedPlan(t *testing.T, cfg config.UntrustedConfig, workDir string, steps ...ir.Step) planHelper {
+func untrustedPlan(t *testing.T, cfg config.SandboxConfig, workDir string, steps ...ir.Step) planHelper {
 	t.Helper()
 	r := setupRunner(t)
-	r.Config.Untrusted = cfg
+	r.Config.Sandbox = cfg
 	ph := r.newPlan(t, steps...)
 	ph.workDir = workDir
 	ph.steps = steps
@@ -48,13 +48,13 @@ func untrustedPlan(t *testing.T, cfg config.UntrustedConfig, workDir string, ste
 
 // untrustedHandlerPlan is untrustedPlan with the handlers of the run: both
 // the runner and the DAG of the run context get them.
-func untrustedHandlerPlan(t *testing.T, cfg config.UntrustedConfig, handlers ir.HandlerOn, steps ...ir.Step) planHelper {
+func untrustedHandlerPlan(t *testing.T, cfg config.SandboxConfig, handlers ir.HandlerOn, steps ...ir.Step) planHelper {
 	t.Helper()
 	r := setupRunner(t, func(c *runtime.Config) {
 		c.OnInit, c.OnSuccess, c.OnFailure = handlers.Init, handlers.Success, handlers.Failure
 		c.OnAbort, c.OnExit, c.OnWait = handlers.Abort, handlers.Exit, handlers.Wait
 	})
-	r.Config.Untrusted = cfg
+	r.Config.Sandbox = cfg
 	ph := r.newPlan(t, steps...)
 	ph.steps = steps
 	ph.handlerOn = handlers
@@ -102,29 +102,29 @@ func registerErrorExecutor(t *testing.T, action *errorExecutor) string {
 	return executorType
 }
 
-// Without a restricted user and with the isolation on, an untrusted step fails
-// before its process starts (Spec 103, "Without isolation").
-func TestUntrustedStepNeedsIsolation(t *testing.T) {
+// Without sandbox.mode, an untrusted step fails before its process starts
+// (Spec 103, "Without isolation").
+func TestUntrustedStepNeedsSandbox(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 
 	marker := filepath.Join(t.TempDir(), "ran")
-	result := untrustedPlan(t, config.UntrustedConfig{}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
 		newStep("verify", withUntrusted(), withCommand("touch "+marker))).assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "verify", ir.NodeFailed)
-	require.ErrorIs(t, result.nodeByName(t, "verify").Error(), untrusted.ErrIsolationRequired)
+	require.ErrorIs(t, result.nodeByName(t, "verify").Error(), untrusted.ErrSandboxRequired)
 	assert.NoFileExists(t, marker)
 }
 
-// With untrusted.isolation off, an untrusted step runs as the process user
-// without the DAGU_ variables but DAGU_OUTPUT_FILE, and its log says that the
-// isolation is off. A trusted step of the run keeps its DAGU_ variables.
-func TestUntrustedStepWithIsolationOff(t *testing.T) {
+// With sandbox.mode: off, an untrusted step runs as the process user without
+// the DAGU_ variables but DAGU_OUTPUT_FILE, and its log says that the sandbox
+// is off. A trusted step of the run keeps its DAGU_ variables.
+func TestUntrustedStepWithSandboxOff(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 
-	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
 		newStep("verify", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
 		newStep("check", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES")),
 	).assertRun(t, ir.Succeeded)
@@ -134,37 +134,36 @@ func TestUntrustedStepWithIsolationOff(t *testing.T) {
 	assert.Contains(t, result.nodeByName(t, "check").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
 	stderr, err := os.ReadFile(verify.NodeData().State.Stderr)
 	require.NoError(t, err)
-	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
+	assert.Contains(t, string(stderr), untrusted.SandboxOffLine)
 }
 
-// An untrusted handler takes the path of an untrusted step: without a
-// restricted user and with the isolation on, it fails before its process
-// starts.
-func TestUntrustedHandlerNeedsIsolation(t *testing.T) {
+// An untrusted handler takes the path of an untrusted step: without
+// sandbox.mode, it fails before its process starts.
+func TestUntrustedHandlerNeedsSandbox(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 
 	marker := filepath.Join(t.TempDir(), "ran")
 	cleanup := newStep("cleanup", withUntrusted(), withCommand("touch "+marker))
-	result := untrustedHandlerPlan(t, config.UntrustedConfig{}, ir.HandlerOn{Exit: &cleanup},
+	result := untrustedHandlerPlan(t, config.SandboxConfig{}, ir.HandlerOn{Exit: &cleanup},
 		successStep("build")).assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "build", ir.NodeSucceeded)
 	result.assertNodeStatus(t, "cleanup", ir.NodeFailed)
-	require.ErrorIs(t, result.nodeByName(t, "cleanup").Error(), untrusted.ErrIsolationRequired)
+	require.ErrorIs(t, result.nodeByName(t, "cleanup").Error(), untrusted.ErrSandboxRequired)
 	assert.NoFileExists(t, marker)
 }
 
-// With untrusted.isolation off, an untrusted failure handler runs without the
-// DAGU_ variables but DAGU_OUTPUT_FILE, and its log says that the isolation
-// is off. The trusted exit handler after it keeps its DAGU_ variables.
-func TestUntrustedHandlerWithIsolationOff(t *testing.T) {
+// With sandbox.mode: off, an untrusted failure handler runs without the DAGU_
+// variables but DAGU_OUTPUT_FILE, and its log says that the sandbox is off.
+// The trusted exit handler after it keeps its DAGU_ variables.
+func TestUntrustedHandlerWithSandboxOff(t *testing.T) {
 	t.Parallel()
 	skipWithoutPosixShell(t)
 
 	collect := newStep("collect", withUntrusted(), withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
 	notify := newStep("notify", withEnvVars("DAGU_TEST_VAR=x"), withScript(printDAGUNames), withOutput("NAMES"))
-	result := untrustedHandlerPlan(t, config.UntrustedConfig{IsolationOff: true},
+	result := untrustedHandlerPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff},
 		ir.HandlerOn{Failure: &collect, Exit: &notify}, failStep("build")).assertRun(t, ir.Failed)
 
 	collected := result.nodeByName(t, "collect")
@@ -173,7 +172,7 @@ func TestUntrustedHandlerWithIsolationOff(t *testing.T) {
 	assert.Contains(t, result.nodeByName(t, "notify").OutputVariablesMap()["NAMES"], "DAGU_TEST_VAR")
 	stderr, err := os.ReadFile(collected.NodeData().State.Stderr)
 	require.NoError(t, err)
-	assert.Contains(t, string(stderr), untrusted.IsolationOffLine)
+	assert.Contains(t, string(stderr), untrusted.SandboxOffLine)
 }
 
 // An untrusted step keeps the PATH of its step environment: the PATH that the
@@ -186,7 +185,7 @@ func TestUntrustedStepKeepsThePATH(t *testing.T) {
 
 	const declared = "/opt/spec103/bin:/usr/bin:/bin"
 	printPath := `printf '%s' "$PATH"`
-	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
 		newStep("trusted", withScript(printPath), withOutput("P")),
 		newStep("verify", withUntrusted(), withScript(printPath), withOutput("P")),
 		newStep("declared", withUntrusted(), withEnvVars("PATH="+declared), withScript(printPath), withOutput("P")),
@@ -204,7 +203,7 @@ func TestUntrustedStepNeedsUntrustedRunner(t *testing.T) {
 	t.Parallel()
 
 	action := &errorExecutor{}
-	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
 		newStep("verify", withUntrusted(), withExecutorType(registerErrorExecutor(t, action)))).assertRun(t, ir.Failed)
 
 	result.assertNodeStatus(t, "verify", ir.NodeFailed)
@@ -222,7 +221,7 @@ func TestTrustedStepOfUntrustedRunGetsGitSafety(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 
-	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, t.TempDir(),
+	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, t.TempDir(),
 		newStep("verify", withUntrusted(), withCommand("true")),
 		newStep("check", withCommand("git config --get safe.bareRepository"), withOutput("SETTING")),
 	).assertRun(t, ir.Succeeded)
@@ -242,7 +241,7 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	cfg := config.UntrustedConfig{Enabled: true, UID: 64011, GID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
 	result := untrustedPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The untrusted step makes the run isolated and does not run.
@@ -284,7 +283,7 @@ func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
 	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
 	// The untrusted handler makes the run isolated and does not run.
 	cleanup := newStep("cleanup", withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true"))
-	cfg := config.UntrustedConfig{Enabled: true, UID: 64011, GID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
 	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
 
@@ -309,7 +308,7 @@ func TestUntrustedRunRedirectRefusesLink(t *testing.T) {
 	link := filepath.Join(work, "report.txt")
 	require.NoError(t, os.Symlink(outside, link))
 
-	result := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, work,
+	result := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
 		newStep("verify", withUntrusted(), withCommand("true")),
 		newStep("report", withDepends("verify"), withCommand("echo report"), withStdout(link)),
 	).assertRun(t, ir.Failed)
@@ -338,7 +337,7 @@ func TestWorkDirNotGivenBackStopsTheRun(t *testing.T) {
 				require.NoError(t, os.WriteFile(marker, nil, 0o600))
 			}
 			ran := t.TempDir()
-			ph := untrustedPlan(t, config.UntrustedConfig{IsolationOff: true}, work,
+			ph := untrustedPlan(t, config.SandboxConfig{Mode: config.SandboxModeOff}, work,
 				newStep("mark", withCommand("touch "+marker)),
 				newStep("check", withDepends("mark"), withCommand("touch "+filepath.Join(ran, "step"))),
 				newStep("verify", withDepends("check"), withUntrusted(), withCommand("true")),
@@ -396,7 +395,7 @@ func TestRunAbortedStopsTheRun(t *testing.T) {
 					Steps:         []ir.Step{newStep("agent", withExecutorType(actionType))},
 				}
 			}
-			ph := untrustedPlan(t, config.UntrustedConfig{}, t.TempDir(),
+			ph := untrustedPlan(t, config.SandboxConfig{}, t.TempDir(),
 				verify,
 				newStep("next", withDepends("verify"), withCommand("true")),
 			)

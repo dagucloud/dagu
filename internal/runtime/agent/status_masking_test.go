@@ -5,7 +5,9 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -328,4 +330,18 @@ func TestMaskNodeSecretsMarksWholeOutput(t *testing.T) {
 			assert.NotContains(t, *node.StepOutputsValue, "very-secret-token")
 		})
 	}
+}
+
+// A caller of Run matches the cause of the error while its text holds the
+// secret only masked.
+func TestMaskRunErrorKeepsCause(t *testing.T) {
+	t.Parallel()
+
+	secrets := []string{"DB_PASSWORD=very-secret-token"}
+	a := &Agent{statusSecrets: secrets, secretMasker: newStatusSecretMasker(secrets)}
+	cause := context.Canceled
+	err := a.maskRunError(fmt.Errorf("connect with very-secret-token: %w", cause))
+
+	assert.Equal(t, "connect with *******: context canceled", err.Error())
+	assert.ErrorIs(t, err, cause)
 }

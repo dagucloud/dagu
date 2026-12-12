@@ -13,9 +13,14 @@ import {
   useCanAccessGitSync,
   useCanExecute,
   useCanExecuteForWorkspace,
+  useCanManageAPIKeys,
   useCanManageWebhooks,
   useCanTestNodes,
+  useCanWrite,
+  useCanWriteForWorkspace,
   useCanWriteGitSync,
+  useCanWriteWorkspaceSettings,
+  useWorkspaceWriteCheck,
 } from '../AuthContext';
 import { type Config, ConfigContext } from '../ConfigContext';
 import { ProjectContext, type ProjectContextValue } from '../ProjectContext';
@@ -80,6 +85,67 @@ describe('execute permission hooks', () => {
 
 // Nodes and webhooks are kept per project, so the server checks the role in
 // the project, which a grant may raise above the server-wide one.
+describe('write permission hooks', () => {
+  afterEach(() => {
+    localStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  // The server refuses DAG and Wiki changes when the write_dags permission
+  // is off, whatever the user's role, so write controls must follow it in
+  // builtin auth too. Workspace settings take the role alone.
+  it.each([
+    { writeDags: true, expected: true },
+    { writeDags: false, expected: false },
+  ])(
+    'returns $expected for a developer when writeDags is $writeDags',
+    async ({ writeDags, expected }) => {
+      localStorage.setItem(TOKEN_KEY, 'token');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({
+              user: { id: 'user-1', username: 'dev', role: UserRole.developer },
+            }),
+            { status: 200 }
+          )
+        )
+      );
+      const config = {
+        apiURL: '/api/v1',
+        authMode: 'builtin',
+        setupRequired: false,
+        permissions: { writeDags, runDags: true },
+      } as unknown as Config;
+      const wrapper = ({ children }: { children: React.ReactNode }) => (
+        <ConfigContext.Provider value={config}>
+          <AuthProvider>{children}</AuthProvider>
+        </ConfigContext.Provider>
+      );
+
+      const { result } = renderHook(
+        () => ({
+          user: useAuth().user,
+          canWrite: useCanWrite(),
+          canWriteForWorkspace: useCanWriteForWorkspace(''),
+          canWriteChecked: useWorkspaceWriteCheck()(''),
+          canWriteGitSync: useCanWriteGitSync(),
+          canWriteWorkspaceSettings: useCanWriteWorkspaceSettings(''),
+        }),
+        { wrapper }
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.canWrite).toBe(expected);
+      expect(result.current.canWriteForWorkspace).toBe(expected);
+      expect(result.current.canWriteChecked).toBe(expected);
+      expect(result.current.canWriteGitSync).toBe(expected);
+      expect(result.current.canWriteWorkspaceSettings).toBe(true);
+    }
+  );
+});
+
 describe('project-scoped permission hooks', () => {
   afterEach(() => {
     localStorage.clear();
@@ -173,6 +239,30 @@ describe('project-scoped permission hooks', () => {
       await waitFor(() => expect(result.current.user).not.toBeNull());
       expect(result.current.read).toBe(true);
       expect(result.current.write).toBe(write);
+    }
+  );
+
+  // A manager of a project manages the API keys limited to the projects
+  // they manage, as the server allows.
+  it.each([
+    { projectRole: UserRole.manager, manage: true },
+    { projectRole: UserRole.developer, manage: false },
+  ])(
+    'let a $projectRole grant manage API keys: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        {
+          id: 'user-1',
+          username: 'grantee',
+          role: UserRole.viewer,
+          workspaceAccess: { all: false, grants: [] },
+        },
+        projectRole,
+        () => ({ manage: useCanManageAPIKeys() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
     }
   );
 });

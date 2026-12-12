@@ -13,7 +13,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-const askInteractionPrefix = "ask-"
+// An interaction's ID names its operation and generation after a prefix
+// for what it asks: an operation's own question or permission, or leave to
+// use the screen, which an operation may ask before its own question.
+const (
+	askInteractionPrefix    = "ask-"
+	screenInteractionPrefix = "screen-"
+)
 
 // ErrAskRejected reports that a person rejected an ask operation.
 var ErrAskRejected = errors.New("the input request was rejected")
@@ -32,6 +38,15 @@ type AskAnswer struct {
 // askInteractionID names the interaction for the ask operation at index.
 func askInteractionID(index, generation int) string {
 	return fmt.Sprintf("%s%d-%d", askInteractionPrefix, index, generation)
+}
+
+// parseInteractionID returns the operation index and generation encoded in
+// the ID of an operation's own interaction or of its ScreenInteraction.
+func parseInteractionID(id string) (index, generation int, ok bool) {
+	if rest, found := strings.CutPrefix(id, screenInteractionPrefix); found {
+		id = askInteractionPrefix + rest
+	}
+	return parseAskInteractionID(id)
 }
 
 // parseAskInteractionID returns the operation index and generation encoded
@@ -89,6 +104,15 @@ func PermissionInteraction(index, generation int, permission string, patterns []
 	}
 }
 
+// ScreenInteraction is the pending permission to use the screen that the
+// operation at index asks before it runs. Its ID differs from the one of
+// the operation's own interaction, which may follow it.
+func ScreenInteraction(index, generation int, permission, header, question string, deadline time.Time) ir.AgentInteraction {
+	interaction := PermissionInteraction(index, generation, permission, nil, header, question, deadline)
+	interaction.ID = fmt.Sprintf("%s%d-%d", screenInteractionPrefix, index, generation)
+	return interaction
+}
+
 // PendingAnswer returns the current generation's answered or rejected ask
 // that has not been applied yet, for a session of provider.
 func PendingAnswer(session *ir.AgentSession, provider string) (AskAnswer, bool) {
@@ -96,7 +120,7 @@ func PendingAnswer(session *ir.AgentSession, provider string) (AskAnswer, bool) 
 		return AskAnswer{}, false
 	}
 	for _, interaction := range session.Interactions {
-		index, generation, ok := parseAskInteractionID(interaction.ID)
+		index, generation, ok := parseInteractionID(interaction.ID)
 		if !ok || generation != session.Generation || interaction.Applied {
 			continue
 		}

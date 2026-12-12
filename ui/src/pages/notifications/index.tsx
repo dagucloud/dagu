@@ -10,6 +10,7 @@ import {
   Send,
   Building2,
   CheckCircle2,
+  Folders,
   Globe2,
   Info,
   Loader2,
@@ -58,9 +59,11 @@ import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import {
@@ -406,6 +409,7 @@ function NotificationHomeSectionLinks({
 export default function NotificationsPage(): ReactElement {
   const { setTitle } = useContext(AppBarContext);
   const canChangeChannels = useCanChangeNotificationChannels();
+  const projectLabel = useProjectLabel();
 
   useEffect(() => {
     setTitle('Notifications');
@@ -418,7 +422,9 @@ export default function NotificationsPage(): ReactElement {
         {
           to: '/notification-rules',
           label: 'Rules',
-          description: 'Set Global defaults and workspace overrides.',
+          description: projectLabel
+            ? 'Set the rules of the selected project.'
+            : 'Set Global defaults and workspace overrides.',
         },
         ...(canChangeChannels
           ? [
@@ -480,6 +486,9 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
+  // Rules belong to the selected project while projects are on; channels
+  // serve every project.
+  const projectLabel = useProjectLabel();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -488,11 +497,18 @@ function NotificationHeader({
             <I18nText text={'Notifications'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={
-                'Choose where this server sends workflow updates, and when.'
-              }
-            />
+            {activeTab === 'rules' && projectLabel ? (
+              <I18nText
+                text="Choose where the {project} project sends workflow updates, and when."
+                values={{ project: projectLabel }}
+              />
+            ) : (
+              <I18nText
+                text={
+                  'Choose where this server sends workflow updates, and when.'
+                }
+              />
+            )}
           </p>
         </div>
         {activeTab === 'rules' && canChangeChannels && (
@@ -543,11 +559,15 @@ function NotificationHeader({
 function ScopeSelector({
   activeScope,
   workspaceName,
+  projectLabel,
   disabled,
   onChange,
 }: {
   activeScope: RouteScopeKey;
   workspaceName: string;
+  // Names the selected project while projects are on, whose rules stand in
+  // for Global ones.
+  projectLabel: string;
   disabled: boolean;
   onChange: (scope: RouteScopeKey) => void;
 }) {
@@ -569,8 +589,17 @@ function ScopeSelector({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="global">
-              <Globe2 className="size-4" />
-              <I18nText text={'Global defaults'} />
+              {projectLabel ? (
+                <>
+                  <Folders className="size-4" />
+                  {ts('{project} project', { project: projectLabel })}
+                </>
+              ) : (
+                <>
+                  <Globe2 className="size-4" />
+                  <I18nText text={'Global defaults'} />
+                </>
+              )}
             </SelectItem>
             {workspaceName && (
               <SelectItem value="workspace">
@@ -583,9 +612,11 @@ function ScopeSelector({
         <p className="text-sm text-muted-foreground">
           <I18nText
             text={
-              activeScope === 'global'
-                ? 'Used unless a workspace or workflow has its own rules.'
-                : 'Workspace rules apply unless a workflow has its own rules.'
+              activeScope === 'workspace'
+                ? 'Workspace rules apply unless a workflow has its own rules.'
+                : projectLabel
+                  ? 'Used unless a workflow has its own rules.'
+                  : 'Used unless a workspace or workflow has its own rules.'
             }
           />
         </p>
@@ -1073,6 +1104,7 @@ function NotificationRulesContent() {
   const appBarContext = useContext(AppBarContext);
   const workspaceSelection = appBarContext.workspaceSelection;
   const selectedWorkspaceName = workspaceNameForSelection(workspaceSelection);
+  const projectLabel = useProjectLabel();
   const canConfigureWorkspaceRoutes =
     workspaceSelection?.kind === WorkspaceKind.workspace &&
     !!selectedWorkspaceName;
@@ -1190,17 +1222,38 @@ function NotificationRulesContent() {
   }, [canConfigureWorkspaceRoutes, workspaceRoutesData]);
 
   // Each scope keeps its draft while the other is shown.
-  useHoldUnsavedEdits(
+  const draftUnsaved =
     !sameRouteSet(globalRoutes, routeSetDraftFromAPI(globalRoutesData)) ||
-      (canConfigureWorkspaceRoutes &&
-        !sameRouteSet(
-          workspaceRoutes,
-          routeSetDraftFromAPI(workspaceRoutesData)
-        ))
+    (canConfigureWorkspaceRoutes &&
+      !sameRouteSet(
+        workspaceRoutes,
+        routeSetDraftFromAPI(workspaceRoutesData)
+      ));
+  useHoldUnsavedEdits(draftUnsaved);
+  const switchGuard = useProjectSwitchGuard(draftUnsaved);
+
+  const isWorkspaceScope =
+    activeScope === 'workspace' && canConfigureWorkspaceRoutes;
+  const activeDraft = isWorkspaceScope ? workspaceRoutes : globalRoutes;
+  const savedDraft = routeSetDraftFromAPI(
+    isWorkspaceScope ? workspaceRoutesData : globalRoutesData
   );
+  const hasUnsavedChanges = !sameRouteSet(activeDraft, savedDraft);
+  // The save bar appears with the first edit and then keeps reporting state.
+  const [hasEdited, setHasEdited] = useState(false);
+  useEffect(() => {
+    if (hasUnsavedChanges) {
+      setHasEdited(true);
+    }
+  }, [hasUnsavedChanges]);
 
   if (loadError && !isLoading) {
-    return <StatusCard error={loadError} notice={null} />;
+    return (
+      <>
+        <StatusCard error={loadError} notice={null} />
+        {switchGuard}
+      </>
+    );
   }
 
   const saveGlobalRoutes = async () => {
@@ -1224,7 +1277,7 @@ function NotificationRulesContent() {
         setGlobalRoutes(routeSetDraftFromAPI(routeSet));
         mutateGlobalRoutes(routeSet, { revalidate: false });
       }
-      setNotice('Global rules saved');
+      setNotice(projectLabel ? 'Project rules saved' : 'Global rules saved');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to save Global rules'
@@ -1275,20 +1328,6 @@ function NotificationRulesContent() {
     }
   };
 
-  const isWorkspaceScope =
-    activeScope === 'workspace' && canConfigureWorkspaceRoutes;
-  const activeDraft = isWorkspaceScope ? workspaceRoutes : globalRoutes;
-  const savedDraft = routeSetDraftFromAPI(
-    isWorkspaceScope ? workspaceRoutesData : globalRoutesData
-  );
-  const hasUnsavedChanges = !sameRouteSet(activeDraft, savedDraft);
-  // The save bar appears with the first edit and then keeps reporting state.
-  const [hasEdited, setHasEdited] = useState(false);
-  useEffect(() => {
-    if (hasUnsavedChanges) {
-      setHasEdited(true);
-    }
-  }, [hasUnsavedChanges]);
   const activeSaving = isSavingGlobalRoutes || isSavingWorkspaceRoutes;
   const inherited = isWorkspaceScope && workspaceRoutes.inheritGlobal;
   const displayedDraft = inherited ? globalRoutes : activeDraft;
@@ -1371,6 +1410,7 @@ function NotificationRulesContent() {
           <ScopeSelector
             activeScope={activeScope}
             workspaceName={selectedWorkspaceName}
+            projectLabel={projectLabel}
             disabled={activeSaving}
             onChange={(scope) => {
               setActiveScope(scope);
@@ -1583,6 +1623,7 @@ function NotificationRulesContent() {
         routes={activeDraft.routes}
         onAdd={addRoute}
       />
+      {switchGuard}
     </div>
   );
 }

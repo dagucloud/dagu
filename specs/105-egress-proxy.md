@@ -21,16 +21,17 @@ This spec defines `dagu egress-proxy serve`:
 
 This spec does not define:
 
-- the network of a deployment and the environment of an agent worker. See
+- the network of a deployment and the environment of a worker that runs agent steps. See
   [Spec 092](092-agent-workers.md#deployment-requirements).
 - the model gateway, which carries the model traffic of a step with a model connection without
   the proxy. See [Spec 094](094-ai-gateway.md).
 
 ## Goal
 
-An agent worker reaches the outside only through this proxy and the coordinator. The proxy limits
-where requests go, keeps the destinations of trusted steps closed to the agent, and can add a model
-API key that the agent never sees.
+In the deployment of [Spec 092](092-agent-workers.md#network), a worker that runs agent steps
+reaches the outside only through this proxy and the coordinator. The proxy limits where requests
+go, keeps the destinations of trusted steps closed to the agent, and can add a model API key that
+the agent never sees.
 
 ```text
   request from a client

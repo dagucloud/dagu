@@ -97,6 +97,16 @@ func TestSummarizeKeepsOnlyAMaskedRead(t *testing.T) {
 	require.Error(t, timedOut.err)
 	assert.NotErrorIs(t, timedOut.err, context.DeadlineExceeded)
 	assert.EqualError(t, timedOut.err, "all 1 item bodies failed; first error: deadline")
+
+	unsettled := errors.Join(context.DeadlineExceeded, runtimeexec.Unsettled(errors.New("unconfirmed press")))
+	unsettledOutcome := summarize([]itemResult{
+		{Status: ir.NodeFailed.String(), Error: "exit status 1"},
+		{Status: ir.NodeFailed.String(), Error: unsettled.Error(), err: unsettled},
+	}, nil)
+	require.Error(t, unsettledOutcome.err)
+	assert.True(t, runtimeexec.IsUnsettled(unsettledOutcome.err))
+	assert.NotErrorIs(t, unsettledOutcome.err, context.DeadlineExceeded)
+	assert.EqualError(t, unsettledOutcome.err, "all 2 item bodies failed; first error: exit status 1")
 }
 
 // A run without a log directory keeps body logs in a scratch directory that
@@ -138,6 +148,40 @@ func (abortingExecutor) Run(context.Context) error {
 type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// unsettledBodyExecutor stands for a body step that failed unsettled.
+type unsettledBodyExecutor struct{}
+
+func (unsettledBodyExecutor) SetStdout(io.Writer)  {}
+func (unsettledBodyExecutor) SetStderr(io.Writer)  {}
+func (unsettledBodyExecutor) Kill(os.Signal) error { return nil }
+func (unsettledBodyExecutor) Run(context.Context) error {
+	return runtimeexec.Unsettled(errors.New("unconfirmed press"))
+}
+
+// A failed write of the aggregate does not hide that a body failed unsettled.
+func TestUnsettledSurvivesFailedAggregate(t *testing.T) {
+	executorType := "test-foreach-unsettled"
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return unsettledBodyExecutor{}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	e := &foreachExecutor{step: ir.Step{
+		Name: "each",
+		Foreach: &ir.ForeachConfig{
+			Items: []any{"a"},
+			Steps: []ir.Step{{Name: "act", ID: "act", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}},
+		},
+	}}
+	e.SetStdout(failingWriter{})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+
+	err := e.Run(ctx)
+	require.Error(t, err)
+	assert.True(t, runtimeexec.IsUnsettled(err))
+	assert.ErrorContains(t, err, "disk full")
+}
 
 // A failed write of the aggregate does not hide that a body stopped its run.
 func TestRunAbortedSurvivesFailedAggregate(t *testing.T) {

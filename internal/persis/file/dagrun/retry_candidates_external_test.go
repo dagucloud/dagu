@@ -360,6 +360,57 @@ func TestStoreListRetryCandidatesIgnoresChildAttemptStatusFiles(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(runDir, filedagrun.LegacySubDAGRunsDir, ".dagrun.retry-candidates"))
 }
 
+func TestStoreListRetryCandidatesSkipsUnsettledFailure(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	dag := retryCandidateDAG()
+
+	attempt, runStatus := writeRetryCandidateStatus(t, ctx, repository, dag, now, "unsettled-run", ir.Failed)
+	defer func() { require.NoError(t, attempt.Close(ctx)) }()
+
+	runStatus.Nodes = []*ir.Node{
+		{
+			Step:      ir.Step{Name: "act"},
+			Status:    ir.NodeFailed,
+			Error:     "unconfirmed action",
+			Unsettled: true,
+		},
+	}
+	require.NoError(t, attempt.Write(ctx, *runStatus))
+
+	normalAttempt, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Minute), "normal-run", ir.Failed)
+	defer func() { require.NoError(t, normalAttempt.Close(ctx)) }()
+
+	candidates, err := repository.ListRetryCandidates(ctx, persis.NewUTC(now.Add(-time.Hour)))
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	assert.Equal(t, "normal-run", candidates[0].DAGRunID)
+
+	// Rebuilding the day's candidate directory from persisted status files
+	// must continue to exclude the unsettled run.
+	candidateDir := filepath.Join(baseDir, dag.Name, "dag-runs", "2026", "06", "08", ".dagrun.retry-candidates")
+	require.NoError(t, os.RemoveAll(candidateDir))
+
+	candidates, err = repository.ListRetryCandidates(ctx, persis.NewUTC(now.Add(-time.Hour)))
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	assert.Equal(t, "normal-run", candidates[0].DAGRunID)
+
+	// Once a manual retry clears the unsettled marker and fails normally,
+	// the run is eligible for automatic retries again.
+	runStatus.Nodes[0].Unsettled = false
+	require.NoError(t, attempt.Write(ctx, *runStatus))
+
+	candidates, err = repository.ListRetryCandidates(ctx, persis.NewUTC(now.Add(-time.Hour)))
+	require.NoError(t, err)
+	require.Len(t, candidates, 2)
+}
+
 func retryCandidateDAG() *ir.DAG {
 	return &ir.DAG{
 		Name:     "retry-dag",

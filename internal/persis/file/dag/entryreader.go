@@ -62,10 +62,13 @@ type entryReaderImpl struct {
 	markerSeen             markerVersions
 	reportedIssues         map[string]struct{}
 
+	// stopInit cancels the context Init works under. While it is set,
+	// Init rather than Stop closes the watcher. Guarded by lock.
+	stopInit context.CancelFunc
 	// stopStart cancels the context Start works under. While it is set,
 	// Start rather than Stop closes the watcher. Guarded by lock.
 	stopStart context.CancelFunc
-	// running counts the Start in progress, which Stop waits for.
+	// running counts the Init or Start in progress, which Stop waits for.
 	running sync.WaitGroup
 	// rewatch makes the next refresh add every watch again, after the
 	// watcher dropped events.
@@ -278,8 +281,9 @@ func NewFileEntryReader(dir string, dagRepository *persis.DAGRepository, recursi
 }
 
 // Init loads the initial DAG registry and starts watching the target directory.
-// Once Stop has run, it loads the registry without watching.
-func (er *entryReaderImpl) Init(ctx context.Context) error {
+// Once Stop has run, it loads the registry without watching. A Stop that runs
+// meanwhile cuts the load short.
+func (er *entryReaderImpl) Init(ctx context.Context) (err error) {
 	for _, path := range []*string{&er.targetDir, &er.baseConfigPath, &er.workspaceBaseConfigDir, &er.calendarsDir} {
 		if *path != "" {
 			absolute, err := filepath.Abs(*path)
@@ -289,6 +293,9 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 			*path = absolute
 		}
 	}
+	ctx, end := er.beginInit(ctx)
+	defer func() { end(err) }()
+
 	er.baseConfigState = er.describeInputState()
 	// Read the marker before loading so a change made while loading is seen by
 	// the next poll.
@@ -298,18 +305,57 @@ func (er *entryReaderImpl) Init(ctx context.Context) error {
 	}
 
 	er.lock.Lock()
-	defer er.lock.Unlock()
 	er.watcher = er.openWatcher()
 	if err := er.addInitialWatches(ctx, []string{er.targetDir}); err != nil {
-		_ = er.watcher.Close()
+		er.lock.Unlock()
 		return err
 	}
 	er.symlinkTargets = er.observeSymlinkTargets()
-	if err := er.initialize(ctx); err != nil {
-		_ = er.watcher.Close()
+	er.lock.Unlock()
+
+	// Stop takes the lock to end the load, so the load runs without it.
+	dags, loads, err := er.loadInitial(ctx)
+	if err != nil {
 		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
+
+	er.lock.Lock()
+	er.registry = dags
+	er.loads = loads
+	er.lock.Unlock()
 	return nil
+}
+
+// beginInit returns the context Init works under, which Stop cancels, and
+// the function Init calls with its result as it returns. Stop waits for that
+// call, which closes the watcher of an Init that failed or that Stop cut
+// short, so a reader then holds no watch and a later Init watches afresh. An
+// Init that begins once Stop has run opens no watcher and Stop does not wait
+// for it.
+func (er *entryReaderImpl) beginInit(ctx context.Context) (context.Context, func(error)) {
+	er.lock.Lock()
+	defer er.lock.Unlock()
+	if er.stopped() {
+		return ctx, func(error) {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	er.stopInit = cancel
+	er.running.Add(1)
+	return ctx, func(err error) {
+		defer er.running.Done()
+		defer cancel()
+		er.lock.Lock()
+		er.stopInit = nil
+		var watcher filenotify.FileWatcher
+		if err != nil || er.stopped() {
+			watcher, er.watcher = er.watcher, nil
+			clear(er.watchedDirs)
+		}
+		er.lock.Unlock()
+		if watcher != nil {
+			_ = watcher.Close()
+		}
+	}
 }
 
 // Start forwards watcher events into registry updates until the reader stops.
@@ -646,17 +692,19 @@ func (er *entryReaderImpl) sendEvent(ctx context.Context, event persis.DAGChange
 	}
 }
 
-// Stop ends Start, cutting short the refresh in progress, and prevents
-// future event sends. It returns once Start has returned and closed the
-// watcher, so a stopped reader holds no watch and no longer reads or
-// writes the DAG directory. When Start is not running, Stop closes the
-// watcher itself.
+// Stop ends Start, or the Init in progress, cutting short the work under
+// way, and prevents future event sends. It returns once that Start or Init
+// has returned and closed the watcher, so a stopped reader holds no watch
+// and no longer reads or writes the DAG directory. When neither is running,
+// Stop closes the watcher itself.
 func (er *entryReaderImpl) Stop() {
 	er.lock.Lock()
 	er.closeOnce.Do(func() {
 		switch {
 		case er.stopStart != nil:
 			er.stopStart()
+		case er.stopInit != nil:
+			er.stopInit()
 		case er.watcher != nil:
 			_ = er.watcher.Close()
 		}
@@ -665,7 +713,8 @@ func (er *entryReaderImpl) Stop() {
 		close(er.quit)
 	})
 	er.lock.Unlock()
-	// Start takes the lock while it refreshes, so Stop waits for it unlocked.
+	// Init and Start take the lock as they work, so Stop waits for them
+	// unlocked.
 	er.running.Wait()
 }
 
@@ -730,12 +779,10 @@ func (er *entryReaderImpl) initListed(ctx context.Context) error {
 	scannedAt := time.Now()
 	scan, err := er.discover()
 	if err != nil {
-		_ = er.watcher.Close()
 		er.lock.Unlock()
 		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
 	if err := er.addInitialWatches(ctx, scan.Dirs); err != nil {
-		_ = er.watcher.Close()
 		er.lock.Unlock()
 		return err
 	}
@@ -744,21 +791,16 @@ func (er *entryReaderImpl) initListed(ctx context.Context) error {
 
 	state, err := er.loadRegistry(ctx, scan, scannedAt)
 	if err != nil {
-		_ = er.watcher.Close()
 		return fmt.Errorf("failed to initialize DAGs: %w", err)
 	}
 	er.reportIssues(ctx, state.issues)
 
 	er.lock.Lock()
+	defer er.lock.Unlock()
 	er.registry = state.dags
 	er.loads = state.loads
 	er.inPlaceDirs = state.inPlaceDirs
-	err = er.addInitialWatches(ctx, state.inPlaceDirs)
-	er.lock.Unlock()
-	if err != nil {
-		_ = er.watcher.Close()
-	}
-	return err
+	return er.addInitialWatches(ctx, state.inPlaceDirs)
 }
 
 // discover lists the DAG files of the DAG directory. A reader of the files
@@ -1191,9 +1233,10 @@ func sortedRegistryKeys(registry map[string]*ir.DAG) []string {
 	return keys
 }
 
-// initialize loads existing YAML files through the same stable snapshot path as watcher events.
-func (er *entryReaderImpl) initialize(ctx context.Context) error {
-	// Note: This method expects the caller to already hold er.lock
+// loadInitial loads the DAG files of the target directory through the same
+// stable snapshot path as watcher events. A load that the end of ctx cuts
+// short returns the error of ctx.
+func (er *entryReaderImpl) loadInitial(ctx context.Context) (map[string]*ir.DAG, map[string]dagFileLoad, error) {
 	logger.Info(ctx, "Loading DAGs", tag.Dir(er.targetDir))
 	fis, err := os.ReadDir(er.targetDir)
 	if err != nil {
@@ -1201,14 +1244,23 @@ func (er *entryReaderImpl) initialize(ctx context.Context) error {
 			tag.Dir(er.targetDir),
 			tag.Error(err),
 		)
-		return err
+		return nil, nil, err
 	}
 
+	registry := make(map[string]*ir.DAG)
+	loads := make(map[string]dagFileLoad)
 	var dags []string
 	for _, fi := range fis {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		if isDAGFile(fi.Name()) && !er.isBaseConfigEvent(fsnotify.Event{Name: filepath.Join(er.targetDir, fi.Name())}) {
 			snapshot, err := er.dagSource.snapshot(ctx, fi.Name())
 			if err != nil {
+				// A load that the end of ctx cut short says nothing of the DAG.
+				if ctx.Err() != nil {
+					return nil, nil, ctx.Err()
+				}
 				logger.Error(ctx, "DAG load failed",
 					tag.Error(err),
 					tag.Name(fi.Name()))
@@ -1217,12 +1269,12 @@ func (er *entryReaderImpl) initialize(ctx context.Context) error {
 			if !snapshot.exists {
 				continue
 			}
-			er.registry[fi.Name()] = snapshot.dag
-			er.loads[fi.Name()] = er.snapshotLoad(snapshot)
+			registry[fi.Name()] = snapshot.dag
+			loads[fi.Name()] = er.snapshotLoad(snapshot)
 			dags = append(dags, fi.Name())
 		}
 	}
 
 	logger.Debug(ctx, "DAGs loaded", slog.String("dags", strings.Join(dags, ",")))
-	return nil
+	return registry, loads, nil
 }

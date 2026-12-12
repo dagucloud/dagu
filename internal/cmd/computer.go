@@ -26,11 +26,9 @@ import (
 
 // Computer returns the command group for computer steps.
 func Computer() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "computer",
 		Short: "Check the desktop, read its elements, and manage state kept by computer steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(computerCheckCommand())
@@ -124,11 +122,9 @@ func runComputerCheck(ctx *Context, _ []string) error {
 }
 
 func computerCacheCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "cache",
 		Short: "Manage the replay cache of computer steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(NewCommand(&cobra.Command{

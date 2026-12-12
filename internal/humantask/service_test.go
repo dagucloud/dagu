@@ -171,13 +171,19 @@ func TestInterruptedAdmission(t *testing.T) {
 				stored, err = attempt.ReadStatusUncached(t.Context())
 				require.NoError(t, err)
 				assert.Equal(t, admissionID, stored.ResumeAdmission.ID)
-				assert.True(t, stored.ResumeAdmission.Admitted)
+				assert.False(t, stored.ResumeAdmission.Admitted)
+				unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, stored)
+				require.NoError(t, err)
+				assert.False(t, unpublished)
 				assert.Equal(t, completedAt, stored.Nodes[0].FinishedAt)
 				assert.Equal(t, "alice", stored.Nodes[0].HumanTaskCompletedBy)
 				assert.Equal(t, "user-1", stored.Nodes[0].HumanTaskCompletedByID)
 				assert.JSONEq(t, `{}`, string(stored.Nodes[0].HumanTaskInput))
-				_, err = fixture.completeReview(t)
+				repeatResult, err := fixture.completeReview(t)
 				require.NoError(t, err)
+				assert.True(t, repeatResult.AlreadyCompleted)
+				assert.False(t, repeatResult.ResumeRequested)
+				assert.False(t, repeatResult.Queued)
 				repeated, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 				require.NoError(t, err)
 				require.Len(t, repeated, 1)
@@ -244,6 +250,21 @@ func TestAdmissionIndexFailure(t *testing.T) {
 	status, err := attempt.ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.True(t, queue.ResumeAdmissionPending(status))
+	assert.True(t, ResumePending(status))
+	unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), queueStore, fixture.dag, status)
+	require.NoError(t, err)
+	assert.True(t, unpublished)
+	// Approval-only runs with a pending resume admission are not human-task resumes.
+	approvalOnly := &ir.DAGRunStatus{
+		Name: "approval-only", DAGRunID: "run-a", AttemptID: "att-1",
+		Status: ir.Queued, Resume: true, QueuedAt: status.QueuedAt,
+		ResumeAdmission: &ir.ResumeAdmission{ID: "approval-admission"},
+		Nodes: []*ir.Node{{
+			Step:   ir.Step{Name: "gate", Approval: &ir.ApprovalConfig{Prompt: "Approve"}},
+			Status: ir.NodeSucceeded, ApprovedAt: "2026-10-22T01:02:03Z",
+		}},
+	}
+	assert.False(t, ResumePending(approvalOnly))
 	page, err := queueStore.ListCursor(t.Context(), fixture.dag.ProcGroup(), "", 10)
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
@@ -266,7 +287,10 @@ func TestAdmissionIndexFailure(t *testing.T) {
 	assert.Equal(t, 1, matches)
 	status, err = attempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
-	assert.True(t, status.ResumeAdmission.Admitted)
+	assert.False(t, status.ResumeAdmission.Admitted)
+	unpublished, err = queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, status)
+	require.NoError(t, err)
+	assert.False(t, unpublished)
 }
 
 type failedQueueIndexCollection struct{ persis.Collection }
@@ -330,7 +354,10 @@ func TestAdmissionProcessExit(t *testing.T) {
 	stored, err := attempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, stored.ResumeAdmission)
-	assert.True(t, stored.ResumeAdmission.Admitted)
+	assert.False(t, stored.ResumeAdmission.Admitted)
+	unpublished, err := queue.ResumeAdmissionUnpublished(t.Context(), fixture.service.QueueStore, fixture.dag, stored)
+	require.NoError(t, err)
+	assert.False(t, unpublished)
 	items, err := fixture.service.QueueStore.List(t.Context(), fixture.dag.ProcGroup())
 	require.NoError(t, err)
 	require.Len(t, items, 1)

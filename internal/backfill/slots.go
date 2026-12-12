@@ -243,7 +243,7 @@ func (r *slotRun) coversNearest() bool {
 	case ir.TriggerTypeScheduler, ir.TriggerTypeCatchUp, ir.TriggerTypeBackfill:
 		return r.schedule != ""
 	case ir.TriggerTypeUnknown, ir.TriggerTypeManual, ir.TriggerTypeWebhook, ir.TriggerTypeSubDAG,
-		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart:
+		ir.TriggerTypeRetry, ir.TriggerTypeFile, ir.TriggerTypeRestart, ir.TriggerTypeA2A:
 		return false
 	}
 	return false

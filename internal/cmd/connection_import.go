@@ -130,7 +130,7 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 	if err != nil {
 		return err
 	}
-	imported, err := c.client.importConnection(ctx, c.workspace, req.name, api.ImportConnectionRequest{
+	imported, err := c.client.importConnection(ctx, c.owner, req.name, api.ImportConnectionRequest{
 		App:          app.Id,
 		Grant:        &req.grant,
 		Scopes:       req.scopes,
@@ -153,7 +153,11 @@ func (c *connectionCLI) importConnection(ctx context.Context, req importRequest)
 		c.term.printf("Imported connection %s. The server names no account; ask for the openid scope to see it.\n", conn.Name)
 	}
 	if len(imported.Duplicates) > 0 {
-		c.term.printf("Warning: %s in this workspace hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "))
+		owner := "workspace"
+		if c.owner.project != "" {
+			owner = "project"
+		}
+		c.term.printf("Warning: %s in this %s hold the same account through the same client.\n", strings.Join(imported.Duplicates, ", "), owner)
 	}
 	c.term.printf(`Replace every oauth block that holds this refresh token with:
   connection: %s

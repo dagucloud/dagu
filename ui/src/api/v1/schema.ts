@@ -3036,7 +3036,7 @@ export interface paths {
         put?: never;
         /**
          * Create incident provider
-         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only.
+         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["createIncidentProvider"];
         delete?: never;
@@ -3059,13 +3059,13 @@ export interface paths {
         get: operations["getIncidentProvider"];
         /**
          * Update incident provider
-         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only.
+         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         put: operations["updateIncidentProvider"];
         post?: never;
         /**
          * Delete incident provider
-         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted.
+         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         delete: operations["deleteIncidentProvider"];
         options?: never;
@@ -3084,7 +3084,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test incident
-         * @description Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only.
+         * @description Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["testIncidentProvider"];
         delete?: never;
@@ -3965,7 +3965,7 @@ export interface paths {
         };
         /**
          * List skills
-         * @description Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
+         * @description Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
          */
         get: operations["listSkills"];
         put?: never;
@@ -5513,7 +5513,7 @@ export interface paths {
     "/connections/{name}": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5554,7 +5554,7 @@ export interface paths {
         };
         /**
          * Count the connections that need attention
-         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
+         * @description Counts the connections in the workspaces where the caller is viewer or above that need reconnecting, and those whose refresh token expires within two days, and names their workspaces. While projects are on, it counts the connections of the project. The navigation badge reads it, and the connectionattention SSE topic streams the same body.
          */
         get: operations["getConnectionAttention"];
         put?: never;
@@ -5608,7 +5608,7 @@ export interface paths {
     "/connections/{name}/authorization": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5643,7 +5643,7 @@ export interface paths {
     "/connections/{name}/authorization/complete": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5670,7 +5670,7 @@ export interface paths {
     "/connections/{name}/authorization/confirm": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5697,7 +5697,7 @@ export interface paths {
     "/connections/{name}/token": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5724,7 +5724,7 @@ export interface paths {
     "/connections/{name}/import": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5751,7 +5751,7 @@ export interface paths {
     "/connections/{name}/test": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5778,7 +5778,7 @@ export interface paths {
     "/connections/{name}/tools": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5805,7 +5805,7 @@ export interface paths {
     "/connections/{name}/tools/{tool}/call": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -5833,7 +5833,7 @@ export interface paths {
     "/connections/{name}/calls/{call}/confirmation": {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
@@ -6082,6 +6082,10 @@ export interface components {
             resourceId?: string;
             /** @description Canonical workspace for filtering */
             workspace?: string;
+            /** @description ID of the project the action was in, for an action in a project */
+            projectId?: string;
+            /** @description Name of that project when the action happened */
+            project?: string;
             /** @description Credential ID used for the request */
             credentialId?: string;
             /** @description Credential type used for the request */
@@ -6816,7 +6820,7 @@ export interface components {
             code: components["schemas"]["ErrorCode"];
             /** @description Short error message */
             message: string;
-            /** @description Additional error details */
+            /** @description Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one. */
             details?: Record<string, never>;
         };
         /** @description Timeout error response with DAG run tracking information */
@@ -7755,7 +7759,7 @@ export interface components {
          * @example 20240101_120000
          */
         DAGRunCreateId: string;
-        /** @description Response object for the health check endpoint */
+        /** @description Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them */
         HealthResponse: {
             /**
              * @description Overall health status of the server
@@ -7921,6 +7925,8 @@ export interface components {
             name: string;
             /** @description Workspace the DAG belongs to, if any */
             workspace?: string;
+            /** @description Project the DAG belongs to, while projects are on */
+            project?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
             via?: string;
         };
@@ -8440,6 +8446,8 @@ export interface components {
         StepOutputValue: {
             name: string;
             value: string;
+            /** @description True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation. */
+            link?: boolean;
             /** @description True when the value was cut. */
             truncated: boolean;
             /** @description Size of the value in bytes before the cut. */
@@ -9278,6 +9286,11 @@ export interface components {
              * @enum {string}
              */
             type?: StepOutputDeclarationType;
+            /**
+             * @description Optional presentation hint for string value outputs only, not JSON or path outputs.
+             * @enum {string}
+             */
+            display?: StepOutputDeclarationDisplay;
             /** @description Regular-file path published atomically by a build step */
             path?: string;
         };
@@ -10189,6 +10202,8 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
+            /** @description The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see. */
+            project?: string;
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
@@ -11189,7 +11204,7 @@ export interface components {
         /** @enum {string} */
         ConnectionProviderName: ConnectionProviderName;
         /**
-         * @description web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key.
+         * @description web for the server callback, desktop for loopback and paste, and public for a client without a secret.
          * @enum {string}
          */
         OAuthClientType: OAuthClientType;
@@ -11208,7 +11223,6 @@ export interface components {
             callbackUri?: string;
             /** @description True when an admin attests that the client is set up for use by an AI-powered agent. */
             agent: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description False only for an oauth2 app whose admin turned PKCE off for a server that rejects it. */
             pkce: boolean;
@@ -11259,7 +11273,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             /** @description oauth2 only. Defaults to true. False turns PKCE off for a server that rejects it. */
             pkce?: boolean;
@@ -11273,7 +11286,6 @@ export interface components {
             clientSecret?: string;
             clientType?: components["schemas"]["OAuthClientType"];
             agent?: boolean;
-            tenant?: string;
             endpoints?: components["schemas"]["OAuthAppEndpoints"];
             pkce?: boolean;
             tokenAuth?: components["schemas"]["OAuthTokenAuth"];
@@ -11293,16 +11305,22 @@ export interface components {
         };
         Connection: {
             name: string;
-            /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. */
+            /** @description global for the connections of DAGs without a workspace label, otherwise the workspace name. While projects are on, global for every connection of the project. */
             workspace: string;
             provider: components["schemas"]["ConnectionProviderName"];
-            /** @description The ID of the OAuth app. Empty for a model connection. */
+            /** @description The ID of the OAuth app. Empty for a model connection and a static mcp connection. */
             app: string;
             /**
-             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model.
+             * @description api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers.
              * @enum {string}
              */
             grant: ConnectionGrant;
+            /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
+            host?: string;
+            /** @description static mcp only: whether the connection holds a token. No response holds the token or a value derived from it. */
+            tokenSet?: boolean;
+            /** @description static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it. */
+            headers?: components["schemas"]["ConnectionHeader"][];
             /** @description model only: the preset ID, or custom. */
             preset?: string;
             /** @description model only: each protocol the connection serves, keyed by its name, with the origin of its base URL. The rest of the URL can hold a secret, so no response shows it. */
@@ -11323,7 +11341,7 @@ export interface components {
             scopes: string[];
             /** @description Hosts that may receive the token beyond those of the services. */
             boundHosts: string[];
-            /** @description mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
+            /** @description mcp only, and absent for a static mcp connection: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it. */
             resource?: string;
             allowTokenExport: boolean;
             /**
@@ -11342,6 +11360,15 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             /** Format: date-time */
+            updatedAt: string;
+        };
+        ConnectionHeader: {
+            /** @description The header's name, in lower case. */
+            name: string;
+            /**
+             * Format: date-time
+             * @description When the connection's values were last set.
+             */
             updatedAt: string;
         };
         /**
@@ -11399,7 +11426,7 @@ export interface components {
             /** @description Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit. */
             name: string;
             /**
-             * @description Only model, which makes a model connection with no app. Other connections take the provider of their app.
+             * @description model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app.
              * @enum {string}
              */
             provider?: CreateConnectionRequestProvider;
@@ -11415,15 +11442,21 @@ export interface components {
             key?: string;
             /** @description The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone. */
             app?: string;
-            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. */
+            /** @description The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host. */
             resource?: string;
+            /** @description static mcp only: a token sent as authorization Bearer, stored encrypted and never returned. Blank is no token. Not taken with a header authorization. At most 8192 bytes of UTF-8 with no control character. */
+            token?: string;
+            /** @description static mcp only: at most 16 headers, each a name and a write-only value, stored encrypted and never returned. A name matches ^[A-Za-z][A-Za-z0-9-]{0,63}$, is kept in lower case, differs from the others by more than case, and is not host, content-length, content-type, accept, accept-encoding, content-encoding, mcp-session-id, mcp-protocol-version, or a hop-by-hop header. A value is not empty, has no control character, and has at most 8192 bytes. */
+            headers?: {
+                [key: string]: string;
+            };
             /**
              * @description With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr.
              * @enum {string}
              */
             client?: CreateConnectionRequestClient;
             /**
-             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key.
+             * @description Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error.
              * @enum {string}
              */
             grant?: CreateConnectionRequestGrant;
@@ -11463,6 +11496,14 @@ export interface components {
             allowedModels?: string[];
             /** @description model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key. */
             key?: string;
+            /** @description static mcp only: a new URL of the MCP server. On a connection that holds a token or headers, a new URL needs token or headers in the same request. */
+            resource?: string;
+            /** @description static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create. */
+            token?: string;
+            /** @description static mcp only: with token, the whole new set of values; an empty object, without token, removes every value. Rules as on create. */
+            headers?: {
+                [key: string]: string;
+            };
             services?: components["schemas"]["ConnectionServiceRequest"][];
             scopes?: string[];
             boundHosts?: string[];
@@ -12140,7 +12181,7 @@ export interface components {
         MigrationReport: {
             /** @description The projects made from v2 workspaces, by name */
             projects: components["schemas"]["MigrationReportProject"][];
-            /** @description The paths of the default project's state that moved */
+            /** @description The paths of v2's state that moved into projects */
             moves: components["schemas"]["MigrationReportMove"][];
             /** @description The groups of items that need an admin's attention, in the order of their kinds */
             attention: components["schemas"]["MigrationAttentionGroup"][];
@@ -12280,7 +12321,7 @@ export interface components {
         InventoryVersion: number;
         /** @description name of the remote node */
         RemoteNode: string;
-        /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+        /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
         ConnectionWorkspace: string;
         ConnectionName: string;
         OAuthAppId: string;
@@ -24105,7 +24146,7 @@ export interface operations {
                 action?: string;
                 /** @description Filter by audit source (e.g., mcp, ui, rest, cli) */
                 source?: string;
-                /** @description Filter by accepted credential surface (e.g., mcp, rest_api) */
+                /** @description Filter by accepted credential surface (e.g., mcp, rest_api, a2a) */
                 surface?: string;
                 /** @description Filter by result (succeeded, failed, denied) */
                 result?: string;
@@ -25029,6 +25070,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25074,6 +25117,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25153,6 +25198,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25224,6 +25271,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The write applies only when the skill still has this hash. Every write needs this header, or If-None-Match: * to create. */
@@ -25334,6 +25383,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
@@ -25426,6 +25477,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25501,6 +25554,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25587,6 +25642,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -25696,6 +25753,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -31531,10 +31590,12 @@ export interface operations {
     listConnections: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description page number of items to fetch (default is 1) */
                 page?: components["parameters"]["Page"];
                 /** @description number of items per page (default is 30, max is 100) */
@@ -31561,10 +31622,12 @@ export interface operations {
     createConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -31591,10 +31654,12 @@ export interface operations {
     getConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31619,10 +31684,12 @@ export interface operations {
     deleteConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31645,10 +31712,12 @@ export interface operations {
     updateConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31679,6 +31748,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -31751,12 +31822,14 @@ export interface operations {
     getConnectionAuthorization: {
         parameters: {
             query: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description The session handle that starting the session returned. */
                 session: components["parameters"]["ConnectionSession"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31781,10 +31854,12 @@ export interface operations {
     startConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31813,12 +31888,14 @@ export interface operations {
     cancelConnectionAuthorization: {
         parameters: {
             query: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
                 /** @description The session handle that starting the session returned. */
                 session: components["parameters"]["ConnectionSession"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31841,10 +31918,12 @@ export interface operations {
     completeConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31871,10 +31950,12 @@ export interface operations {
     confirmConnectionAuthorization: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31903,10 +31984,12 @@ export interface operations {
     fetchConnectionToken: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31931,10 +32014,12 @@ export interface operations {
     importConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31963,10 +32048,12 @@ export interface operations {
     testConnection: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -31991,10 +32078,12 @@ export interface operations {
     listConnectionTools: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description The service whose tools to list. Omitted, every MCP service of the connection. */
                 server?: string;
             };
@@ -32021,10 +32110,12 @@ export interface operations {
     callConnectionTool: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -32054,10 +32145,12 @@ export interface operations {
     answerConnectionToolCall: {
         parameters: {
             query?: {
-                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. */
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While projects are on, the connection belongs to the project the request addresses and takes no workspace: give global or omit it. */
                 workspace?: components["parameters"]["ConnectionWorkspace"];
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -33019,7 +33112,8 @@ export enum TriggerType {
     catchup = "catchup",
     file = "file",
     restart = "restart",
-    backfill = "backfill"
+    backfill = "backfill",
+    a2a = "a2a"
 }
 export enum RestartPolicy {
     always = "always",
@@ -33225,6 +33319,9 @@ export enum StepOutputDeclarationType {
     string = "string",
     json = "json"
 }
+export enum StepOutputDeclarationDisplay {
+    link = "link"
+}
 export enum WikiPageTreeNodeResponseType {
     file = "file",
     directory = "directory"
@@ -33389,7 +33486,8 @@ export enum LicenseRemoteAccessLevel {
 }
 export enum APIKeyAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum APIKeyAttributionClass {
     user_owned = "user_owned",
@@ -33397,7 +33495,8 @@ export enum APIKeyAttributionClass {
 }
 export enum CreateAPIKeyRequestAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum CreateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
@@ -33405,7 +33504,8 @@ export enum CreateAPIKeyRequestAttributionClass {
 }
 export enum UpdateAPIKeyRequestAllowedSurfaces {
     rest_api = "rest_api",
-    mcp = "mcp"
+    mcp = "mcp",
+    a2a = "a2a"
 }
 export enum UpdateAPIKeyRequestAttributionClass {
     user_owned = "user_owned",
@@ -33430,7 +33530,8 @@ export enum SyncItemKind {
     doc = "doc",
     doc_asset = "doc-asset",
     file = "file",
-    calendar = "calendar"
+    calendar = "calendar",
+    a2a_publishing = "a2a-publishing"
 }
 export enum SyncAuthConfigType {
     token = "token",
@@ -33485,7 +33586,6 @@ export enum CreateSecretRequestProviderType {
 }
 export enum ConnectionProviderName {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp",
     model = "model"
@@ -33493,8 +33593,7 @@ export enum ConnectionProviderName {
 export enum OAuthClientType {
     web = "web",
     desktop = "desktop",
-    public = "public",
-    service_account = "service_account"
+    public = "public"
 }
 export enum OAuthAppKind {
     byo = "byo",
@@ -33511,7 +33610,6 @@ export enum OAuthTokenAuth {
 }
 export enum CreateOAuthAppRequestProvider {
     google = "google",
-    microsoft = "microsoft",
     oauth2 = "oauth2",
     mcp = "mcp"
 }
@@ -33523,9 +33621,9 @@ export enum ConnectionGrant {
     authorization_code = "authorization_code",
     device_code = "device_code",
     client_credentials = "client_credentials",
-    service_account = "service_account",
     api_key = "api_key",
-    none = "none"
+    none = "none",
+    static = "static"
 }
 export enum ConnectionStatus {
     pending = "pending",
@@ -33546,7 +33644,8 @@ export enum CreateNotificationConnectionRequestGrant {
     client_credentials = "client_credentials"
 }
 export enum CreateConnectionRequestProvider {
-    model = "model"
+    model = "model",
+    mcp = "mcp"
 }
 export enum CreateConnectionRequestClient {
     cimd = "cimd",
@@ -33557,7 +33656,8 @@ export enum CreateConnectionRequestGrant {
     device_code = "device_code",
     client_credentials = "client_credentials",
     api_key = "api_key",
-    none = "none"
+    none = "none",
+    static = "static"
 }
 export enum ImportConnectionRequestGrant {
     authorization_code = "authorization_code",

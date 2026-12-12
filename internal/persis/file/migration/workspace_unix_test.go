@@ -80,6 +80,27 @@ func TestRunRecordsLinkToListedFileOnce(t *testing.T) {
 	assert.False(t, hideOnly)
 }
 
+// A projects directory that migration cannot write to does not stop the
+// upgrade: each workspace's files still run in place as its project's.
+func TestRunKeepsFilesInPlaceWithReadOnlyProjectsDir(t *testing.T) {
+	t.Parallel()
+	in := newWorkspaceInstall(t)
+	require.NoError(t, os.MkdirAll(in.cfg.Paths.ProjectsDir, 0o550))
+	t.Cleanup(func() { _ = os.Chmod(in.cfg.Paths.ProjectsDir, 0o750) })
+	if f, err := os.CreateTemp(in.cfg.Paths.ProjectsDir, "probe"); err == nil {
+		_ = f.Close()
+		t.Skip("the read-only directory is writable, as for root")
+	}
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
+
+	files, err := projectregistry.New(in.cfg.Paths.DataDir).InPlace(in.cfg.Paths.ProjectsDir).
+		InPlaceFiles(context.Background(), "billing")
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.ProjectsDir, "billing"))
+}
+
 // recordedLabel returns the unsettled-label record of the file at path once
 // its links resolve, as a lookup by path reads it.
 func recordedLabel(t *testing.T, cfg *config.Config, path string) (string, bool) {

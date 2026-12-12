@@ -1,0 +1,313 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec111_a2a_agents_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/require"
+)
+
+const helloDAG = `params:
+  - name: PROMPT
+    type: string
+outputs:
+  answer: ${say.outputs.answer}
+steps:
+  - id: say
+    run: printf 'answer=%s\n' "$PROMPT" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: answer
+`
+
+type instance struct {
+	base  string
+	admin string
+	// publishing is the directory of the publishing files.
+	publishing string
+}
+
+// start runs dagu start-all with built-in authentication under a base path.
+func start(t *testing.T, enabled bool) *instance {
+	t.Helper()
+	home := filepath.Join(t.TempDir(), "dagu")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "dags", "a2a"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "hello.yaml"), []byte(helloDAG), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "dags", "a2a", "hello.yaml"), []byte("dag: hello\ntext_param: PROMPT\n"), 0o600))
+	port := harness.FreePort(t)
+	env := []string{
+		"DAGU_HOME=" + home,
+		"DAGU_BASE_PATH=/dagu",
+		"DAGU_PUBLIC_URL=https://dagu.example.test/dagu",
+		"DAGU_COORDINATOR_ENABLED=false",
+		"DAGU_AUTH_MODE=builtin",
+		"DAGU_AUTH_BUILTIN_TOKEN_SECRET=conformance-secret-conformance-secret",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
+		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD=adminpass123",
+		fmt.Sprintf("DAGU_A2A_ENABLED=%t", enabled),
+	}
+	server := harness.NewRunner(t).StartWithEnv(env, "start-all", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	t.Cleanup(server.Stop)
+	in := &instance{base: fmt.Sprintf("http://127.0.0.1:%d/dagu", port), publishing: filepath.Join(home, "dags", "a2a")}
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		select {
+		case <-server.Done():
+			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
+		default:
+		}
+		if code, _ := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK {
+			return in
+		}
+		require.True(t, time.Now().Before(deadline), "the server did not become healthy")
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (in *instance) do(t *testing.T, method, path, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, in.base+path, strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("A2A-Version", "1.0")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answer, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, string(answer)
+}
+
+func (in *instance) login(t *testing.T) {
+	t.Helper()
+	code, body := in.do(t, http.MethodPost, "/api/v1/auth/login", "", `{"username":"admin","password":"adminpass123"}`)
+	require.Equal(t, http.StatusOK, code, body)
+	var out struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	in.admin = out.Token
+}
+
+func (in *instance) key(t *testing.T, name string, surfaces ...string) string {
+	t.Helper()
+	list, err := json.Marshal(surfaces)
+	require.NoError(t, err)
+	code, body := in.do(t, http.MethodPost, "/api/v1/api-keys", in.admin, fmt.Sprintf(
+		`{"name":%q,"role":"admin","allowedSurfaces":%s,"attributionClass":"service_account","serviceAccountName":%q}`, name, list, name))
+	require.Equal(t, http.StatusCreated, code, body)
+	var out struct {
+		Key string `json:"key"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	return out.Key
+}
+
+type task struct {
+	ID        string `json:"id"`
+	ContextID string `json:"contextId"`
+	Status    struct {
+		State string `json:"state"`
+	} `json:"status"`
+	Artifacts []struct {
+		Parts []struct {
+			Data json.RawMessage `json:"data"`
+		} `json:"parts"`
+	} `json:"artifacts"`
+}
+
+// rpc calls a method of the agent and returns the task of the answer, or the
+// JSON-RPC error code.
+func (in *instance) rpc(t *testing.T, key, method string, params any) (task, int) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	require.NoError(t, err)
+	code, answer := in.do(t, http.MethodPost, "/a2a/agents/hello", key, string(body))
+	require.Equal(t, http.StatusOK, code, answer)
+	var out struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(answer), &out))
+	if out.Error != nil {
+		return task{}, out.Error.Code
+	}
+	var wrapped struct {
+		Task task `json:"task"`
+	}
+	require.NoError(t, json.Unmarshal(out.Result, &wrapped))
+	if wrapped.Task.ID != "" {
+		return wrapped.Task, 0
+	}
+	var direct task
+	require.NoError(t, json.Unmarshal(out.Result, &direct))
+	return direct, 0
+}
+
+func message(id string, data map[string]any) map[string]any {
+	return map[string]any{
+		"message": map[string]any{"messageId": id, "role": "ROLE_USER", "contextId": "ctx-1",
+			"parts": []any{map[string]any{"data": data, "mediaType": "application/json"}}},
+		"configuration": map[string]any{"returnImmediately": true},
+	}
+}
+
+// TestDisabledRoutesAnswer404 proves Spec 111 "Endpoints": while a2a.enabled
+// is false, the A2A paths answer 404, not the UI.
+func TestDisabledRoutesAnswer404(t *testing.T) {
+	t.Parallel()
+	in := start(t, false)
+	code, body := in.do(t, http.MethodGet, "/a2a/agents/hello/.well-known/agent-card.json", "", "")
+	require.Equal(t, http.StatusNotFound, code)
+	require.NotContains(t, body, "<html")
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", "", "{}")
+	require.Equal(t, http.StatusNotFound, code)
+	code, body = in.do(t, http.MethodGet, "/.well-known/ai-catalog.json", "", "")
+	require.Equal(t, http.StatusNotFound, code)
+	require.NotContains(t, body, "<html")
+}
+
+// TestAICatalog proves Spec 111 "AI Catalog": the 401 matrix, the v0.9
+// document with the absolute card URL under the base path, and an empty
+// entries array for a caller who may run nothing.
+func TestAICatalog(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	agentKey := in.key(t, "agent", "a2a")
+	legacyKey := in.key(t, "legacy", "rest_api", "mcp")
+	path := "/.well-known/ai-catalog.json"
+	for name, token := range map[string]string{"none": "", "invalid": "dagu_invalid", "legacy": legacyKey, "session": in.admin} {
+		code, _ := in.do(t, http.MethodGet, path, token, "")
+		require.Equal(t, http.StatusUnauthorized, code, name)
+	}
+	code, body := in.do(t, http.MethodGet, path, agentKey, "")
+	require.Equal(t, http.StatusOK, code, body)
+	card := "https://dagu.example.test/dagu/a2a/agents/hello/.well-known/agent-card.json"
+	require.Contains(t, body, `"specVersion":"0.9"`)
+	require.Contains(t, body, `"identifier":"`+card+`"`)
+	require.Contains(t, body, `"type":"application/a2a-agent-card+json"`)
+}
+
+// TestAgentLifecycle proves Spec 111 "Credentials", "Agent Card",
+// "SendMessage", "Task", and "CancelTask" against the binary: the credential
+// matrix, an absolute card URL under the base path, an ordinary queued run
+// that completes with the declared outputs, replay without a second run, a
+// conflicting replay, and a canceled task that stays readable.
+func TestAgentLifecycle(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	agentKey := in.key(t, "agent", "a2a")
+	legacyKey := in.key(t, "legacy", "rest_api", "mcp")
+	card := "/a2a/agents/hello/.well-known/agent-card.json"
+
+	for name, token := range map[string]string{"none": "", "invalid": "dagu_invalid", "legacy": legacyKey, "session": in.admin} {
+		code, _ := in.do(t, http.MethodGet, card, token, "")
+		require.Equal(t, http.StatusUnauthorized, code, name)
+	}
+	code, body := in.do(t, http.MethodGet, card, agentKey, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"url":"https://dagu.example.test/dagu/a2a/agents/hello"`)
+	require.Contains(t, body, "urn:dagu:a2a:workflow:v1")
+	code, _ = in.do(t, http.MethodGet, "/a2a/agents/missing/.well-known/agent-card.json", agentKey, "")
+	require.Equal(t, http.StatusNotFound, code)
+	code, _ = in.do(t, http.MethodGet, "/api/v1/dags", agentKey, "")
+	require.Equal(t, http.StatusForbidden, code, "the a2a surface does not open REST")
+	code, _ = in.do(t, http.MethodGet, "/api/v1/dags", legacyKey, "")
+	require.Equal(t, http.StatusOK, code, "legacy keys keep working")
+
+	first, errCode := in.rpc(t, agentKey, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+	require.Equal(t, "ctx-1", first.ContextID)
+	replay, errCode := in.rpc(t, agentKey, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+	require.Equal(t, first.ID, replay.ID)
+	_, errCode = in.rpc(t, agentKey, "SendMessage", message("m1", map[string]any{"PROMPT": "other"}))
+	require.Equal(t, -32602, errCode)
+
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs?name=hello", legacyKey, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, 1, strings.Count(body, `"dagRunId"`), "one run for the replayed message")
+	code, body = in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+first.ID, legacyKey, "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"triggerType":"a2a"`)
+	require.Contains(t, body, `"retryDisabled":true`)
+
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		got, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
+		if got.Status.State == "TASK_STATE_COMPLETED" {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the task stayed %s", got.Status.State)
+		time.Sleep(200 * time.Millisecond)
+	}
+	done, _ := in.rpc(t, agentKey, "GetTask", map[string]any{"id": first.ID})
+	require.Len(t, done.Artifacts, 1)
+	require.JSONEq(t, `{"answer":"hi"}`, string(done.Artifacts[0].Parts[0].Data))
+
+	_, errCode = in.rpc(t, agentKey, "CancelTask", map[string]any{"id": first.ID})
+	require.Equal(t, -32002, errCode, "a terminal task is not cancelable")
+	code, body = in.do(t, http.MethodPost, "/api/v1/dag-runs/hello/"+first.ID+"/retry", legacyKey,
+		fmt.Sprintf(`{"dagRunId":%q}`, first.ID))
+	require.Equal(t, http.StatusConflict, code, body)
+
+	_, errCode = in.rpc(t, agentKey, "ListTasks", map[string]any{})
+	require.Equal(t, -32004, errCode)
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", agentKey, string(bytes.Repeat([]byte("a"), 1<<20+1)))
+	require.Equal(t, http.StatusRequestEntityTooLarge, code)
+}
+
+// TestRetirementAndDeletion proves Spec 111 "Endpoints" and "SendMessage":
+// a retired agent has no card and takes no new message, but replays a message
+// and keeps its tasks reachable; deleting the file revokes both paths and
+// leaves the run.
+func TestRetirementAndDeletion(t *testing.T) {
+	t.Parallel()
+	in := start(t, true)
+	in.login(t)
+	key := in.key(t, "agent", "a2a")
+	card := "/a2a/agents/hello/.well-known/agent-card.json"
+
+	first, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+
+	file := filepath.Join(in.publishing, "hello.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("dag: hello\ntext_param: PROMPT\nretired: true\n"), 0o600))
+	code, _ := in.do(t, http.MethodGet, card, key, "")
+	require.Equal(t, http.StatusNotFound, code, "a retired agent has no card")
+	_, errCode = in.rpc(t, key, "SendMessage", message("m2", map[string]any{"PROMPT": "hi"}))
+	require.Equal(t, -32004, errCode, "a retired agent takes no new message")
+	replay, errCode := in.rpc(t, key, "SendMessage", message("m1", map[string]any{"PROMPT": "hi"}))
+	require.Zero(t, errCode)
+	require.Equal(t, first.ID, replay.ID)
+	_, errCode = in.rpc(t, key, "GetTask", map[string]any{"id": first.ID})
+	require.Zero(t, errCode, "existing tasks stay reachable")
+
+	require.NoError(t, os.Remove(file))
+	code, _ = in.do(t, http.MethodGet, card, key, "")
+	require.Equal(t, http.StatusNotFound, code)
+	code, _ = in.do(t, http.MethodPost, "/a2a/agents/hello", key, `{"jsonrpc":"2.0","id":1,"method":"GetTask","params":{"id":"x"}}`)
+	require.Equal(t, http.StatusNotFound, code, "a deleted file revokes the endpoint")
+	code, body := in.do(t, http.MethodGet, "/api/v1/dag-runs/hello/"+first.ID, in.admin, "")
+	require.Equal(t, http.StatusOK, code, body)
+}

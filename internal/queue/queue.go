@@ -158,13 +158,31 @@ type RetryAdmissionIdentity struct {
 	Root       ir.DAGRunRef `json:"root,omitzero"`
 }
 
+// RetryAdmissionState describes whether a deterministic admission item exists
+// in the queue store and whether it is listed in the queue's read index.
+type RetryAdmissionState uint8
+
+const (
+	// RetryAdmissionAbsent means no item record exists for the identity.
+	RetryAdmissionAbsent RetryAdmissionState = iota
+	// RetryAdmissionPresent means the matching item record exists, but is not
+	// currently listed in a valid queue read index.
+	RetryAdmissionPresent
+	// RetryAdmissionIndexed means the matching item record exists and is listed
+	// in the queue's read index.
+	RetryAdmissionIndexed
+)
+
 // RetryAdmissionStore atomically creates at most one item for an identity.
 // EnsureRetryAdmission must not replace an existing item with different data.
 // Success requires the item to be durably discoverable through queue listing.
+// RetryAdmissionState reports whether the matching item exists and is listed
+// in the named queue's read index without mutating stored queue state.
 // The caller serializes publication and acknowledgement with the latest
 // attempt's status transition; this method alone cannot deduplicate a dequeue.
 type RetryAdmissionStore interface {
 	EnsureRetryAdmission(context.Context, string, QueuePriority, ir.DAGRunRef, RetryAdmissionIdentity) (bool, error)
+	RetryAdmissionState(context.Context, string, QueuePriority, ir.DAGRunRef, RetryAdmissionIdentity) (RetryAdmissionState, error)
 }
 
 // RetryAdmissionItem exposes the checkpoint identity on a recoverable item.

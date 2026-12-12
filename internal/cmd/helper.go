@@ -5,10 +5,8 @@ package cmd
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os/user"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -317,30 +315,23 @@ func extractDAGName(ctx *Context, name string) (string, error) {
 	if spec.IsTestFile(name) {
 		return "", fmt.Errorf("%s: %w", name, spec.ErrTestFile)
 	}
-
-	absolutePath, err := filepath.Abs(name)
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve DAG file path %s: %w", name, err)
-	}
-
-	dagRepository, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(absolutePath)},
-	})
-	if err != nil {
-		return "", fmt.Errorf("failed to initialize DAG store: %w", err)
-	}
-
-	dag, err := dagRepository.GetMetadata(ctx, absolutePath)
-	if errors.Is(err, persis.ErrDAGBlocked) {
-		// A file that does not load until its workspace label is settled
-		// still names the runs stored for it. Only its name is read.
-		dag, err = spec.Load(ctx, absolutePath, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
-	}
+	dag, err := ctx.loadDAGArg(name, spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 	if err != nil {
 		return "", fmt.Errorf("failed to read DAG metadata from file %s: %w", name, err)
 	}
-
 	return dag.Name, nil
+}
+
+// loadDAGArg loads the DAG that arg names, by DAG name or by the path of its
+// file, with the addressed project's load options and then opts. Every
+// command given a DAG loads it so, so each finds the file that dagu start
+// runs and gives it the name its runs are stored under.
+func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, error) {
+	target, err := c.dagTarget(arg)
+	if err != nil {
+		return nil, err
+	}
+	return spec.Load(c, target, append(c.projectLoadOptions(), opts...)...)
 }
 
 // localOSSubject returns the local OS account running the command as an actor

@@ -81,9 +81,6 @@ func refuseProvider(provider connection.Provider) error {
 	if provider.HoldsModelKey() {
 		return connection.ErrModelConnection
 	}
-	if provider.TokenPerResource() {
-		return fmt.Errorf("mail cannot use a %s connection yet", provider.Label())
-	}
 	if provider.ResourceBound() {
 		return fmt.Errorf("mail cannot use an %s connection; its token is only for its MCP server, which mcp.call calls", provider)
 	}

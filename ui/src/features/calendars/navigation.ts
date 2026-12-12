@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { PROJECT_PARAM } from '@/lib/project';
 import { useContext, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
@@ -52,26 +53,37 @@ export function calendarsPath(remoteNode: string): string {
   return withQuery('/calendars', { remoteNode });
 }
 
-/** The page of a DAG on remoteNode, opened in the DAG's workspace. */
+/**
+ * The page of a DAG on remoteNode, opened in the DAG's project or
+ * workspace.
+ */
 export function dagPath(
   fileName: string,
   remoteNode: string,
-  workspace?: string
+  { workspace, project }: { workspace?: string; project?: string } = {}
 ): string {
   return withQuery(`/dags/${encodeURIComponent(fileName)}`, {
     remoteNode,
     workspace,
+    project,
   });
 }
 
 function withQuery(
   path: string,
-  { remoteNode, workspace }: { remoteNode: string; workspace?: string }
+  {
+    remoteNode,
+    workspace,
+    project,
+  }: { remoteNode: string; workspace?: string; project?: string }
 ): string {
   // The node is named even when local, as the app bar may pick another.
   const params = new URLSearchParams({ remoteNode });
   if (workspace) {
     params.set('workspace', workspace);
+  }
+  if (project) {
+    params.set(PROJECT_PARAM, project);
   }
   const query = params.toString();
   return query ? `${path}?${query}` : path;

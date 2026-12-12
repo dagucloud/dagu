@@ -1,0 +1,10 @@
+harnesses:
+  acp-agent:
+    protocol: acp
+    binary: codex-acp
+steps:
+  - id: review
+    action: agent.run
+    with:
+      provider: acp-agent
+      prompt: hi

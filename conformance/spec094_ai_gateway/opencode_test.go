@@ -63,7 +63,7 @@ func TestLocalOpenCode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ file, config string }{
 		{file: "opencode.yaml"},
-		{file: "opencode_untrusted.yaml", config: "untrusted_off_config.yaml"},
+		{file: "opencode_untrusted.yaml", config: "sandbox_off_config.yaml"},
 	} {
 		t.Run(tc.file, func(t *testing.T) {
 			t.Parallel()
@@ -72,7 +72,7 @@ func TestLocalOpenCode(t *testing.T) {
 			dagu := harness.NewRunner(t)
 			args := []string{"start", tc.file}
 			if tc.config != "" {
-				// Isolation off lets an untrusted step run without a
+				// sandbox.mode: off lets an untrusted step run without a
 				// restricted user (Spec 103).
 				args = []string{"start", "--config", tc.config, tc.file}
 			}

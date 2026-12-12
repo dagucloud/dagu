@@ -329,8 +329,14 @@ func ParseSeparatedValues(s string) ([]string, error) {
 		// Array or object
 		if strings.HasPrefix(s, "[") {
 			var items []any
-			err := json.Unmarshal([]byte(s), &items)
-			if err != nil {
+			// Retain float64 range validation, including numbers overwritten by
+			// duplicate object keys, before decoding again without integer rounding.
+			if err := json.Unmarshal([]byte(s), &items); err != nil {
+				return nil, fmt.Errorf("failed to parse JSON array: %w", err)
+			}
+			decoder := json.NewDecoder(strings.NewReader(s))
+			decoder.UseNumber()
+			if err := decoder.Decode(&items); err != nil {
 				return nil, fmt.Errorf("failed to parse JSON array: %w", err)
 			}
 
@@ -343,8 +349,12 @@ func ParseSeparatedValues(s string) ([]string, error) {
 				case nil:
 					result = append(result, "null")
 				default:
-					// Convert other types to string representation
-					jsonBytes, err := json.Marshal(v)
+					// Keep large integer digits without changing ordinary number formatting.
+					normalized, err := normalizeSeparatedJSONNumbers(v)
+					if err != nil {
+						return nil, fmt.Errorf("failed to parse JSON array: %w", err)
+					}
+					jsonBytes, err := json.Marshal(normalized)
 					if err != nil {
 						result = append(result, fmt.Sprintf("%v", v))
 					} else {
@@ -392,6 +402,40 @@ func ParseSeparatedValues(s string) ([]string, error) {
 		}
 		return parseSpaceSeparated(s), nil
 	}
+}
+
+// normalizeSeparatedJSONNumbers preserves integer literals beyond the exact
+// float64 range. Other numbers keep their previous float64 formatting, since
+// the resulting strings also determine parallel child run identities.
+func normalizeSeparatedJSONNumbers(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if !strings.ContainsAny(v.String(), ".eE") {
+			const maxExactInt = 1 << 53
+			i, err := v.Int64()
+			if err != nil || i > maxExactInt || i < -maxExactInt {
+				return v, nil
+			}
+		}
+		return v.Float64()
+	case map[string]any:
+		for key, value := range v {
+			normalized, err := normalizeSeparatedJSONNumbers(value)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = normalized
+		}
+	case []any:
+		for i, value := range v {
+			normalized, err := normalizeSeparatedJSONNumbers(value)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = normalized
+		}
+	}
+	return v, nil
 }
 
 // parseNewlineSeparated splits a string by newlines and cleans up each line

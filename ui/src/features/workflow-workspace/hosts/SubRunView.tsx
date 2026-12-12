@@ -158,7 +158,7 @@ export function SubRunView({
           <DetailsCanvas
             dag={dag}
             overlay={overlay}
-            className="h-full"
+            className="h-full min-h-0"
             onSelectStep={setPicked}
             onOpenStep={openStep}
           />

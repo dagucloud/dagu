@@ -6,7 +6,6 @@
 package desktop
 
 import (
-	"cmp"
 	"errors"
 	"image"
 	"math"
@@ -447,36 +446,88 @@ func (b *darwinBackend) axWindow(app uintptr, w WindowID) uintptr {
 }
 
 // axWindowOf finds the Accessibility window of an application that the
-// window server lists as w, on display d: by its frame and its title, since
-// maximized windows of one application share a frame, else by its frame
-// alone, else by its title alone. The caller releases a non-zero window.
+// window server lists as w, on display d; see sameWindow. The caller
+// releases a non-zero window.
 func axWindowOf(app uintptr, w WindowID, d display) uintptr {
 	windows := axCopy(app, "AXWindows")
 	if windows == 0 {
 		return 0
 	}
 	defer cfRelease(windows)
-	var byFrame, byTitle uintptr
-	for _, window := range cfArray(windows) {
+	refs := cfArray(windows)
+	candidates := make([]axCandidate, len(refs))
+	for i, window := range refs {
+		// A number settles a candidate by itself, so its frame and title
+		// are read only for a window that gives none.
+		number := axWindowNumber(window)
+		candidates[i].number = number
+		if number != 0 && uint64(number) == w.Handle {
+			break
+		}
+		if number != 0 {
+			continue
+		}
 		frame, ok := axFrame(window)
-		framed := ok && nearRect(d.pixelRect(frame), w.Bounds, int(math.Ceil(frameTolerance*d.scale)))
-		titled := w.Title != "" && axString(window, "AXTitle") == w.Title
-		if framed && (titled || w.Title == "") {
-			cfRetain(window)
-			return window
-		}
-		if framed && byFrame == 0 {
-			byFrame = window
-		}
-		if titled && byTitle == 0 {
-			byTitle = window
+		candidates[i].framed = ok && nearRect(d.pixelRect(frame), w.Bounds, int(math.Ceil(frameTolerance*d.scale)))
+		candidates[i].titled = w.Title != "" && axString(window, "AXTitle") == w.Title
+	}
+	i := sameWindow(candidates, w)
+	if i < 0 {
+		return 0
+	}
+	cfRetain(refs[i])
+	return refs[i]
+}
+
+// axWindowNumber is the window server's number of an Accessibility window,
+// or 0 where the system does not say.
+func axWindowNumber(window uintptr) uint32 {
+	if axUIElementGetWindow == nil {
+		return 0
+	}
+	var number uint32
+	if axUIElementGetWindow(window, &number) != axErrorSuccess {
+		return 0
+	}
+	return number
+}
+
+// axCandidate is what tells an Accessibility window apart from an
+// application's others: its window server number, 0 when unknown, and
+// whether its frame and its title are those of the window looked for.
+type axCandidate struct {
+	number         uint32
+	framed, titled bool
+}
+
+// sameWindow picks the candidate that is w and returns its index, or -1.
+// The one with w's number is w, and one with another number never is, so
+// two documents with one frame and one title are not taken for each other.
+// Among those with no number, w is the one with its frame and its title,
+// since maximized windows of one application share a frame, else the first
+// with its frame, else the first with its title.
+func sameWindow(candidates []axCandidate, w WindowID) int {
+	byBoth, byFrame, byTitle := -1, -1, -1
+	for i, c := range candidates {
+		switch {
+		case c.number != 0 && uint64(c.number) == w.Handle:
+			return i
+		case c.number != 0:
+			continue
+		case c.framed && (c.titled || w.Title == "") && byBoth < 0:
+			byBoth = i
+		case c.framed && byFrame < 0:
+			byFrame = i
+		case c.titled && byTitle < 0:
+			byTitle = i
 		}
 	}
-	found := cmp.Or(byFrame, byTitle)
-	if found != 0 {
-		cfRetain(found)
+	for _, i := range []int{byBoth, byFrame, byTitle} {
+		if i >= 0 {
+			return i
+		}
 	}
-	return found
+	return -1
 }
 
 // workArea is the main display's frame without the menu bar and the Dock,

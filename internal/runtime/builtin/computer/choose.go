@@ -38,17 +38,19 @@ const (
 //     the end of its list.
 //
 // An option the step refuses is never chosen, nor one with a line break,
-// which typing would send as Enter. It returns why the control does not
-// show the option, or "".
-func (r *run) choose(ctx context.Context, index int, els desktop.Elements, control desktop.Element, option string) (string, error) {
+// which typing would send as Enter. An option whose press the application
+// did not confirm is chosen no second way: it may still act. It returns why
+// the control does not show the option, or "", and unsure when the reason
+// is such a press.
+func (r *run) choose(ctx context.Context, index int, els desktop.Elements, control desktop.Element, option string) (reason string, unsure bool, err error) {
 	want := desktop.NormalizeText(option)
 	rec := r.recordElement(control, nil, "")
 	if want == "" || rec == nil || strings.ContainsAny(option, "\r\n") {
-		return fmt.Sprintf("%s cannot be told which option to show", describeElement(control)), nil
+		return fmt.Sprintf("%s cannot be told which option to show", describeElement(control)), false, nil
 	}
 	for _, word := range r.cfg.Refuse {
 		if namesWord(option, word) {
-			return fmt.Sprintf("option %q is not chosen in this step, which refuses %q; leave it as it is", r.shownText(option), word), nil
+			return fmt.Sprintf("option %q is not chosen in this step, which refuses %q; leave it as it is", r.shownText(option), word), false, nil
 		}
 	}
 	shows := func() (string, bool) {
@@ -76,41 +78,61 @@ func (r *run) choose(ctx context.Context, index int, els desktop.Elements, contr
 	}
 	if _, ok := shows(); ok {
 		chose("(it showed it already)")
-		return "", nil
+		return "", false, nil
 	}
-	if opened, refused, err := r.chooseFromOpen(ctx, els, control, option); err != nil || refused != "" {
-		return refused, err
-	} else if opened {
+	pressed, refused, err := r.chooseFromOpen(ctx, els, control, option)
+	if err != nil || refused != "" {
+		return refused, false, err
+	}
+	if pressed != notPressed {
 		if ok, err := awaitShows(); err != nil || ok {
 			chose("from its list")
-			return "", err
+			return "", false, err
 		}
+	}
+	if pressed == pressUnconfirmed {
+		value, _ := shows()
+		return fmt.Sprintf("%s shows %q, not %q: option %q was pressed, but the application did not confirm it, so it may still take effect. %s",
+			describeElement(control), r.shownText(value), r.shownText(option), r.shownText(option), repeatOnlyIfUndone), true, nil
 	}
 	if r.focusControl(els, control) {
 		if err := r.typeOption(ctx, option); err != nil {
-			return "", err
+			return "", false, err
 		}
 		if ok, err := awaitShows(); err != nil || ok {
 			chose("by typing it")
-			return "", err
+			return "", false, err
 		}
 		if ok, err := r.walkOptions(ctx, shows); err != nil || ok {
 			chose("by stepping through its list")
-			return "", err
+			return "", false, err
 		}
 	}
 	value, _ := shows()
-	return fmt.Sprintf("%s shows %q, not %q, after every way to choose it", describeElement(control), r.shownText(value), r.shownText(option)), nil
+	return fmt.Sprintf("%s shows %q, not %q, after every way to choose it", describeElement(control), r.shownText(value), r.shownText(option)), false, nil
 }
 
+// optionPress says what became of pressing an option in an open control.
+type optionPress int
+
+const (
+	// notPressed: no option was pressed, so another way may choose it.
+	notPressed optionPress = iota
+	// pressConfirmed: the option answered its press.
+	pressConfirmed
+	// pressUnconfirmed: the option was pressed and may have acted without
+	// saying so, so nothing chooses it a second way.
+	pressUnconfirmed
+)
+
 // chooseFromOpen opens the control and presses the option among the
-// elements its window then holds, and reports whether it pressed one, or
+// elements its window then holds, and reports what became of the press, or
 // why the step refuses to. A control that does not open, or whose options
 // the window's elements do not hold, as a Windows combo box's list in a
 // window of its own, is closed again and left to the keyboard.
-func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control desktop.Element, option string) (bool, string, error) {
+func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control desktop.Element, option string) (optionPress, string, error) {
 	if err := r.applyPattern(els, control, desktop.PatternExpand, ""); err != nil {
-		return false, "", nil
+		return notPressed, "", nil
 	}
 	for deadline := time.Now().Add(r.exec.pacing.choose); ; {
 		for _, role := range []string{desktop.RoleMenuItem, desktop.RoleListItem} {
@@ -119,24 +141,27 @@ func (r *run) chooseFromOpen(ctx context.Context, els desktop.Elements, control 
 				continue
 			}
 			if why, refused := r.refusedElement(matches[0]); refused {
-				return false, why, r.pressKeys(ctx, "escape")
+				return notPressed, why, r.pressKeys(ctx, "escape")
 			}
 			pattern := desktop.PatternInvoke
 			if role == desktop.RoleListItem {
 				pattern = desktop.PatternSelect
 			}
-			if err := r.applyPattern(els, matches[0], pattern, ""); err == nil {
-				return true, "", nil
+			switch err := r.applyPattern(els, matches[0], pattern, ""); {
+			case err == nil:
+				return pressConfirmed, "", nil
+			case !desktop.Refused(err):
+				return pressUnconfirmed, "", nil
 			}
 		}
 		if !time.Now().Before(deadline) {
 			break
 		}
 		if err := sleep(ctx, r.exec.pacing.choosePoll); err != nil {
-			return false, "", err
+			return notPressed, "", err
 		}
 	}
-	return false, "", r.pressKeys(ctx, "escape")
+	return notPressed, "", r.pressKeys(ctx, "escape")
 }
 
 // focusControl gives the control the keyboard focus and reports whether it

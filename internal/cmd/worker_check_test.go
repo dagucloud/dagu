@@ -20,8 +20,11 @@ import (
 	"google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/service/worker"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -72,6 +75,33 @@ func TestWorkerCheck(t *testing.T) {
 			}
 		})
 	}
+}
+
+// With sandbox.mode: user, the check also runs the check of a worker at
+// start, whatever the link check gives, and fails with it when the process
+// cannot switch to the restricted user (Spec 092, "Start").
+func TestWorkerCheckSandbox(t *testing.T) {
+	t.Parallel()
+
+	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
+	startErr := untrusted.CheckSandbox(sandbox)
+	if startErr == nil {
+		t.Skip("the process can switch to the restricted user")
+	}
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
+
+	out, err := runWorkerCheckIn(t, home, "--worker.coordinators="+startCheckCoordinator(t))
+	require.ErrorContains(t, err, startErr.Error())
+	assert.Contains(t, out, "Sandbox: user, check failed ("+startErr.Error()+")\n")
+	assert.Contains(t, out, "Every coordinator passed the check\n")
+
+	// A link check that ends early still leaves the sandbox
+	// check, and both errors.
+	out, err = runWorkerCheckIn(t, home)
+	require.ErrorContains(t, err, startErr.Error())
+	require.ErrorIs(t, err, worker.ErrNoCoordinators)
+	assert.Contains(t, out, "Sandbox: user, check failed ("+startErr.Error()+")\n")
 }
 
 // Without worker.coordinators, the check dials the coordinators in the

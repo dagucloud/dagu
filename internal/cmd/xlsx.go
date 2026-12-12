@@ -427,11 +427,9 @@ func displayValue(v any) string {
 const xlsxCacheKind = "xlsx"
 
 func xlsxCacheCommand() *cobra.Command {
-	cmd := NewCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:   "cache",
 		Short: "Manage the replay cache of xlsx.extract steps",
-	}, nil, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
 	})
 
 	cmd.AddCommand(NewCommand(&cobra.Command{

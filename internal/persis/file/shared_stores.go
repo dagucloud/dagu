@@ -118,17 +118,26 @@ func NewConnectionStore(
 	lifecycle persis.Lock,
 	enc *crypto.Encryptor,
 ) (connection.Store, error) {
-	for _, col := range []persis.Collection{apps, conns, tokens, catalogs} {
+	if err := restrictConnectionDirs(apps, conns, tokens, catalogs); err != nil {
+		return nil, err
+	}
+	return store.NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+}
+
+// restrictConnectionDirs creates the directory of each collection, owner
+// only, and makes one that exists owner-only.
+func restrictConnectionDirs(cols ...persis.Collection) error {
+	for _, col := range cols {
 		if err := createCollectionDirs(col, "connection store", connectionDirPerm, ""); err != nil {
-			return nil, err
+			return err
 		}
 		if fileCol, ok := col.(*Collection); ok {
 			if err := os.Chmod(fileCol.dir, connectionDirPerm); err != nil {
-				return nil, fmt.Errorf("connection store: restrict directory %s: %w", fileCol.dir, err)
+				return fmt.Errorf("connection store: restrict directory %s: %w", fileCol.dir, err)
 			}
 		}
 	}
-	return store.NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+	return nil
 }
 
 func NewLicenseStore(ctx context.Context, col persis.Collection) license.ActivationStore {

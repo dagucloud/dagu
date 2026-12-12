@@ -12,16 +12,27 @@ use super::settings;
 
 /// The keychain service of Dagu Desktop's items. The account of an item is
 /// the name of the variable that carries it.
-const KEYCHAIN_SERVICE: &str = "Dagu Desktop";
+pub(super) const KEYCHAIN_SERVICE: &str = "Dagu Desktop";
 /// The account of the browser password: the password of the desktop user,
 /// with which a browser signs in (RFC 033 §Local transport and the desktop
 /// user).
 pub(crate) const BROWSER_PASSWORD: &str = "browser-password";
 
+/// What a watch of the keychain calls, with a keychain to read.
+type Changed = Box<dyn Fn(&dyn Credentials) + Send>;
+
 /// Finds credentials by the name of the variable that carries them.
 pub(crate) trait Credentials: Send {
     /// Returns the value kept for name, or None when none is kept.
     fn get(&self, name: &str) -> Result<Option<String>, String>;
+
+    /// Calls changed, from another thread and with a keychain to read, each
+    /// time a value that get could not read may have become readable, and
+    /// reports whether it will.
+    fn watch(&self, changed: Changed) -> bool {
+        let _ = changed;
+        false
+    }
 }
 
 /// Keeps credentials by the name of the variable that carries them.

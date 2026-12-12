@@ -45,6 +45,11 @@ const (
 // that has no MCP server.
 var ErrNotMCPService = errors.New("not an MCP service of the connection")
 
+// ErrStaticTools reports a static mcp connection, whose tools no catalog
+// holds: nothing its server returns is kept before the MCP gateway can
+// remove the connection's values from it.
+var ErrStaticTools = errors.New("the tools of a static mcp connection are not available until the MCP gateway")
+
 // Lister lists the tools of an MCP server for a connection.
 type Lister interface {
 	// ListTools returns every tool that the MCP server at endpoint lists,
@@ -124,8 +129,9 @@ func New(cfg Config) (*Reader, error) {
 // returns the server's error, keeps the stored catalog, and answers the
 // process's readers for 30 seconds. service names one of conn's preset
 // services that has an MCP server, or is empty for an mcp connection;
-// any other service fails with ErrNotMCPService. Each reader receives a
-// catalog of its own.
+// any other service fails with ErrNotMCPService, and a static mcp
+// connection with ErrStaticTools. Each reader receives a catalog of its
+// own.
 func (r *Reader) Catalog(ctx context.Context, conn *connection.Connection, service string) (*connection.Catalog, error) {
 	if conn == nil {
 		return nil, connection.ErrNotFound
@@ -296,6 +302,9 @@ func (r *Reader) fresh(ctx context.Context, conn *connection.Connection, service
 
 // resolve returns the catalog and MCP server of service for conn.
 func resolve(conn *connection.Connection, service string) (target, error) {
+	if conn.Grant == connection.GrantStatic {
+		return target{}, fmt.Errorf("connection %q: %w", conn.Name, ErrStaticTools)
+	}
 	if conn.Provider == connection.ProviderMCP {
 		if service != "" {
 			return target{}, fmt.Errorf("%w: connection %q is an mcp connection, which has no service %q", ErrNotMCPService, conn.Name, service)

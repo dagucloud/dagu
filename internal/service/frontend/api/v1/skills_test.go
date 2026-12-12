@@ -842,3 +842,43 @@ func TestSkillsListIsBounded(t *testing.T) {
 	require.Len(t, got.Skills, skill.MaxListedSkills)
 	assert.False(t, got.Truncated)
 }
+
+// Each project has its own skills, in skills/ of its DAG directory. A
+// skill route reads and writes the skills of the project it names, the
+// default project when it names none, and a caller with no role in that
+// project gets 404, as for its DAGs.
+func TestSkillsInProject(t *testing.T) {
+	t.Parallel()
+	server := setupProjectsAuthServer(t, "ops")
+	adminToken := getAdminToken(t, server)
+	writeSkillFile(t, server, "refund-policy", validSkill)
+	opsSkills := filepath.Join(server.Config.Paths.ProjectsDir, "ops", "skills")
+	require.NoError(t, os.MkdirAll(filepath.Join(opsSkills, "runbook"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(opsSkills, "runbook", "SKILL.md"),
+		[]byte("---\nname: runbook\ndescription: Steps to recover the ops service.\n---\nRestart it.\n"), 0o600))
+	developer := createAPIKey(t, server, adminToken,
+		newProjectAPIKeyRequest("ops-developer", api.ProjectGrant{Project: "ops", Role: api.UserRoleDeveloper}))
+	names := func(token, path string) []string {
+		t.Helper()
+		var out api.ListSkills200JSONResponse
+		server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &out)
+		var names []string
+		for _, s := range out.Skills {
+			names = append(names, s.Name)
+		}
+		return names
+	}
+
+	assert.Equal(t, []string{"runbook"}, names(developer.Key, "/api/v1/skills?project=ops"))
+	assert.Equal(t, []string{"refund-policy"}, names(adminToken, "/api/v1/skills"))
+	server.Client().Get("/api/v1/skills").WithBearerToken(developer.Key).
+		ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Get("/api/v1/skills/refund-policy").WithBearerToken(developer.Key).
+		ExpectStatus(http.StatusNotFound).Send(t)
+
+	putSkill(server, "/api/v1/skills/refund-policy?project=ops", api.UpdateSkillJSONRequestBody{Content: validSkill},
+		map[string]string{"If-None-Match": "*"}).
+		WithBearerToken(developer.Key).ExpectStatus(http.StatusOK).Send(t)
+	assert.FileExists(t, filepath.Join(opsSkills, "refund-policy", "SKILL.md"))
+	assert.Equal(t, []string{"refund-policy", "runbook"}, names(developer.Key, "/api/v1/skills?project=ops"))
+}

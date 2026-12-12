@@ -129,8 +129,8 @@ func TestRepositoryNormalizesLatestAndRetentionRequests(t *testing.T) {
 
 	_, err = repository.RemoveOldDAGRuns(context.Background(), "daily", 7, persis.DAGRunRetentionOptions{})
 	require.NoError(t, err)
-	assert.Equal(t, "daily", backend.retentionRequest.Name)
-	assert.Equal(t, persis.NewUTC(now.AddDate(0, 0, -7)), backend.retentionRequest.OlderThan)
+	assert.Equal(t, "daily", backend.expiryRequest.Name)
+	assert.Equal(t, persis.NewUTC(now.AddDate(0, 0, -7)), backend.expiryRequest.OlderThan)
 
 	retentionRuns := 3
 	_, err = repository.RemoveOldDAGRuns(context.Background(), "daily", 0, persis.DAGRunRetentionOptions{
@@ -308,9 +308,7 @@ func TestRepositoryRetentionRemovesExactlyQueuedDAGRuns(t *testing.T) {
 	removed, err := repository.RemoveOldDAGRuns(context.Background(), "daily", 7, persis.DAGRunRetentionOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run-1"}, removed)
-	require.Len(t, backend.retentionRequests, 1)
-	assert.True(t, backend.retentionRequests[0].DryRun)
-	assert.Equal(t, []persis.DAGRunRemoveRequest{{DAGRun: ref, RejectActive: true}}, backend.removeRequests)
+	assert.False(t, backend.expiryRequest.DryRun)
 	assert.Equal(t, []string{"enqueue", "remove"}, events)
 }
 
@@ -321,6 +319,7 @@ type recordingDAGRunStore struct {
 	statusQuery           persis.DAGRunStatusQuery
 	retentionRequest      persis.DAGRunRetentionRequest
 	retentionRequests     []persis.DAGRunRetentionRequest
+	expiryRequest         persis.DAGRunExpiryRequest
 	recentStatuses        []ir.DAGRunStatus
 	recentStatusesErr     error
 	compareAndSwapRequest persis.DAGRunCompareAndSwapStatusRequest
@@ -366,6 +365,33 @@ func (s *recordingDAGRunStore) RemoveOldDAGRuns(_ context.Context, req persis.DA
 	s.retentionRequest = req
 	s.retentionRequests = append(s.retentionRequests, req)
 	return s.removedRefs, nil
+}
+
+// RemoveExpiredDAGRuns removes removedRefs as a store does: each run is
+// prepared, removed, then reported.
+func (s *recordingDAGRunStore) RemoveExpiredDAGRuns(ctx context.Context, req persis.DAGRunExpiryRequest) (persis.DAGRunExpiryResult, error) {
+	s.expiryRequest = req
+	var (
+		result persis.DAGRunExpiryResult
+		errs   []error
+	)
+	for _, ref := range s.removedRefs {
+		removal := persis.DAGRunRemoval{DAGRun: ref, Status: &ir.DAGRunStatus{Name: ref.Name, DAGRunID: ref.ID}}
+		if !req.DryRun {
+			if err := req.Hooks.Prepare(ctx, removal); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if s.events != nil {
+				*s.events = append(*s.events, "remove")
+			}
+		}
+		result.Removed++
+		if err := req.Hooks.Removed(ctx, removal); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return result, errors.Join(errs...)
 }
 
 func (s *recordingDAGRunStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {

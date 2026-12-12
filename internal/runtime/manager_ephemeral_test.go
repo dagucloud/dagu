@@ -28,6 +28,9 @@ import (
 type freshProcesses []procctrl.ProcEntry
 
 func (freshProcesses) ListAlive(context.Context, string) ([]ir.DAGRunRef, error) { return nil, nil }
+func (freshProcesses) ListAllAlive(context.Context) (map[string][]ir.DAGRunRef, error) {
+	return nil, nil
+}
 func (p freshProcesses) IsRunAlive(_ context.Context, _ string, run ir.DAGRunRef) (bool, error) {
 	return slices.ContainsFunc(p, func(entry procctrl.ProcEntry) bool {
 		return entry.Meta.DAGRunID == run.ID

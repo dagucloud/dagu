@@ -1199,7 +1199,7 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt = skillPrompt(prompt, skills)
 	}
 
-	return &harnessExecutor{
+	e := &harnessExecutor{
 		stdout:  os.Stdout,
 		stderr:  os.Stderr,
 		step:    step,
@@ -1208,7 +1208,11 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		prompt:  prompt,
 		script:  step.Script,
 		workDir: env.WorkingDir,
-	}, nil
+	}
+	if step.AgentRun != nil {
+		return newAgentHarness(ctx, e)
+	}
+	return e, nil
 }
 
 // dropInheritedRemoteOptions removes DAG-level options that a step inherited

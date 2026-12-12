@@ -66,14 +66,19 @@ func openRuntime(create bool) (*RuntimeFolder, error) {
 		return nil, err
 	}
 	path := filepath.Join(folder, runtimeFolderName)
+	notPrivate := &runtimeFolderError{path: path, problem: "must be private to this account"}
 	if !create {
 		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+			// A Desktop folder that others could change fails here too, as
+			// it would once a runtime folder appears in it.
+			if checkExisting(folder, checkOnlyOwnerWrites) != nil {
+				return nil, notPrivate
+			}
 			return nil, nil
 		} else if err != nil {
 			return nil, err
 		}
 	}
-	notPrivate := &runtimeFolderError{path: path, problem: "must be private to this account"}
 	if create {
 		if err := createPrivate(folder); err != nil {
 			return nil, err

@@ -20,7 +20,9 @@ import (
 	fileartifact "github.com/dagucloud/dagu/v2/internal/persis/file/artifact"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectrecord"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/project"
+	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -153,6 +155,11 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 		record, err := projectrecord.Read(filepath.Join(in.cfg.Paths.DataDir, "projects", p.Name))
 		require.NoError(t, err)
 		assert.Equal(t, projectrecord.Record{ID: p.ID, Name: p.Name}, record)
+		// Each project gets its DAG directory, empty, since its files run
+		// in place.
+		entries, err := os.ReadDir(filepath.Join(in.cfg.Paths.ProjectsDir, p.Name))
+		require.NoError(t, err)
+		assert.Empty(t, entries)
 	}
 	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
 	for _, rel := range dagState {
@@ -174,7 +181,7 @@ func TestRunMakesWorkspacesProjects(t *testing.T) {
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 	in.requireMigrated(t)
-	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.ProjectsDir, "billing"), "migration moves no DAG file")
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DAGsDir, "invoices.yaml"), "migration moves no DAG file")
 }
 
 // A data directory that an earlier release migrated, moving every DAG's
@@ -214,6 +221,63 @@ func TestRunMovesWorkspaceStateAfterEarlierRelease(t *testing.T) {
 	require.NoError(t, resumed.Run(context.Background()))
 
 	assert.Equal(t, before, in.requireMigrated(t))
+}
+
+// v2 keeps the scheduler watermarks, saved catch-up slots, and last tick of
+// every DAG in shared records. A workspace's project gets those of its DAGs
+// and the last tick, so its schedules go on from where v2 left them instead
+// of replaying the whole catch-up window.
+func TestRunMovesSchedulerWatermarks(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	lastTick := time.Date(2026, 1, 2, 9, 16, 0, 0, time.UTC)
+	invoices := schedulerstate.DAGWatermark{
+		LastScheduledTime: lastTick,
+		LastSlot:          &schedulerstate.ScheduleSlot{At: lastTick, Outcome: schedulerstate.SlotDispatched},
+		FirstSeen:         lastTick.Add(-time.Hour),
+	}
+	cleanup := schedulerstate.DAGWatermark{LastScheduledTime: lastTick.Add(-time.Minute)}
+	slots := map[string][]time.Time{
+		"invoices": {lastTick.Add(-2 * time.Minute)},
+		"cleanup":  {lastTick.Add(-3 * time.Minute)},
+	}
+	v2 := schedulerStates(persisfile.NewBackend(in.cfg.Paths))
+	require.NoError(t, v2.Save(ctx, &schedulerstate.State{
+		LastTick: lastTick,
+		DAGs:     map[string]schedulerstate.DAGWatermark{"invoices": invoices, "cleanup": cleanup},
+	}))
+	require.NoError(t, v2.SaveCatchup(ctx, slots))
+
+	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
+
+	projectStates := func(name string) *store.SchedulerStateStore {
+		paths, err := in.cfg.ProjectPaths(name)
+		require.NoError(t, err)
+		return schedulerStates(persisfile.NewProjectBackend(paths))
+	}
+	billing := projectStates("billing")
+	state, err := billing.Load(ctx)
+	require.NoError(t, err)
+	assert.True(t, lastTick.Equal(state.LastTick))
+	assert.Equal(t, map[string]schedulerstate.DAGWatermark{"invoices": invoices}, state.DAGs)
+	saved, err := billing.LoadCatchup(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]time.Time{"invoices": slots["invoices"]}, saved)
+
+	// con-2's DAG has no watermark, so the project gets the last tick alone.
+	state, err = projectStates("con-2").Load(ctx)
+	require.NoError(t, err)
+	assert.True(t, lastTick.Equal(state.LastTick))
+	assert.Empty(t, state.DAGs)
+
+	state, err = projectStates(project.DefaultName).Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, cleanup, state.DAGs["cleanup"])
+}
+
+func schedulerStates(backend *persisfile.Backend) *store.SchedulerStateStore {
+	return store.NewSchedulerStateStore(backend.Collection(persis.CollectionSchedulerState))
 }
 
 // A file that does not build moves no state by a name the loader rejects,

@@ -64,6 +64,7 @@ func DispatchTaskToProto(task *dispatch.DispatchTask) (*coordinatorv1.Task, erro
 		NodeStep:                   task.NodeStep,
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
+		NeedsSandbox:               task.NeedsSandbox,
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
@@ -134,6 +135,7 @@ func ProtoToDispatchTask(task *coordinatorv1.Task) (*dispatch.DispatchTask, erro
 		NodeStep:                   task.NodeStep,
 		NeedsConnectionTokens:      task.NeedsConnectionTokens,
 		ConnectionConsumers:        append([]string(nil), task.ConnectionConsumers...),
+		NeedsSandbox:               task.NeedsSandbox,
 		ExternalStepRetry:          task.ExternalStepRetry,
 		IncludeDownstream:          task.IncludeDownstream,
 		BypassPreconditions:        task.BypassPreconditions,
@@ -320,6 +322,7 @@ func RunningTaskToProto(task *dispatch.RunningTask) *coordinatorv1.RunningTask {
 		ParentDagRunName: task.ParentDAGRunName,
 		ParentDagRunId:   task.ParentDAGRunID,
 		AttemptKey:       task.AttemptKey,
+		Project:          ProjectScopeToProto(task.Project),
 	}
 }
 
@@ -337,6 +340,7 @@ func ProtoToRunningTask(task *coordinatorv1.RunningTask) *dispatch.RunningTask {
 		ParentDAGRunName: task.ParentDagRunName,
 		ParentDAGRunID:   task.ParentDagRunId,
 		AttemptKey:       task.AttemptKey,
+		Project:          ProtoToProjectScope(task.GetProject()),
 	}
 }
 

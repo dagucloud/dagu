@@ -122,7 +122,6 @@ func TestModelConnectionValidate(t *testing.T) {
 			c.Services = []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 		}},
 		{name: "Scopes", modify: func(c *connection.Connection) { c.Scopes = []string{"read"} }},
-		{name: "Subject", modify: func(c *connection.Connection) { c.Subject = "user@example.com" }},
 		{name: "BoundHosts", modify: func(c *connection.Connection) { c.BoundHosts = []string{"api.example.com"} }},
 		{name: "Resource", modify: func(c *connection.Connection) { c.Resource = "https://mcp.example.com/mcp" }},
 		{name: "TokenExport", modify: func(c *connection.Connection) { c.AllowTokenExport = true }},
@@ -260,6 +259,12 @@ func TestAdmitOnWorker(t *testing.T) {
 		{origin: "http://0.0.0.0:11434", local: true},
 		{origin: "http://[::]:11434", local: true},
 		{origin: "http://[::ffff:127.0.0.1]:11434", local: true},
+		// A resolver maps these Unicode spellings to localhost.
+		{origin: "http://localhost\u3002:11434", local: true},
+		{origin: "http://\uff4c\uff4f\uff43\uff41\uff4c\uff48\uff4f\uff53\uff54:11434", local: true},
+		// A zone does not change which host an address names.
+		{origin: "http://[::%25eth0]:11434", local: true},
+		{origin: "http://[::1%25lo]:11434", local: true},
 	}
 	for _, tt := range tests {
 		conn := &connection.Connection{Name: "local", Provider: connection.ProviderModel, Model: &connection.ModelSettings{

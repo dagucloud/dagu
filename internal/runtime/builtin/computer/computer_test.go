@@ -24,6 +24,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/llm/computeruse"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -980,6 +981,118 @@ func TestHealedActKnowsWhatTheReplayDid(t *testing.T) {
 		assert.Contains(t, handoff, "if the task is already done, finish without acting")
 	})
 }
+
+// A replay that stops on an action the application did not confirm tells
+// the model that takes over, even when nothing else was carried out, so the
+// model does not press a button a second time that may already have acted.
+func TestHealedActKnowsAnActionMayHaveRun(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		err    error
+		unsure bool
+	}{
+		{"the application did not answer", errors.New("invoke: no answer within 5s; the application may still be handling it"), true},
+		// An element that refuses before acting leaves nothing in doubt.
+		{"the element refused", desktop.ErrRefused, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				const steps = `{"input": "direct", "do": [{"act": "Save the invoice"}]}`
+				run := elementRun(t)
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(235, 194)), done("Saved")}}}
+				require.NoError(t, run.execute(steps, nil).err)
+
+				var asked []string
+				run.elements.onRefuse = func(e desktop.Element, pattern desktop.Pattern, _ error) {
+					asked = append(asked, string(pattern)+" "+e.ID)
+				}
+				run.elements.failPattern("saveButton", tc.err)
+				run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{done("It is saved")}}}
+				healed := run.execute(steps, nil)
+				require.NoError(t, healed.err)
+				require.Equal(t, []string{"invoke saveButton"}, asked, "the replay asked the button once")
+				require.Len(t, run.sessionOptions, 2)
+				handoff := run.sessionOptions[1].System
+				assert.NotContains(t, handoff, "already carried out")
+				if !tc.unsure {
+					assert.NotContains(t, handoff, "did not confirm")
+					assert.NotContains(t, handoff, "Repeat that action")
+					return
+				}
+				assert.Contains(t, handoff, `It then sent click on button "保存", which the application did not confirm, so it may or may not have taken effect.`)
+				assert.Contains(t, handoff, "Repeat that action only if the screen shows it did not happen.")
+			})
+		})
+	}
+}
+
+// An element a model pressed that did not confirm may have acted, so the
+// model is told not to repeat it blindly and no other model starts the task
+// again.
+func TestUnconfirmedElementActionCountsAsTouched(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run := elementRun(t)
+		run.llm = &ir.LLMConfig{Models: []ir.ModelEntry{
+			{Provider: "anthropic", Name: "first"},
+			{Provider: "openai", Name: "second"},
+		}}
+		var pressed []string
+		run.elements.onRefuse = func(e desktop.Element, _ desktop.Pattern, _ error) { pressed = append(pressed, e.ID) }
+		run.elements.failPattern("saveButton", errors.New("invoke: no answer within 5s; the application may still be handling it"))
+		first := &scriptedSession{turns: []*computeruse.Turn{
+			actions(computeruse.Action{CallID: "s", Kind: computeruse.KindClick, ElementID: "e1"}),
+		}}
+		run.sessions = []*scriptedSession{first, {turns: []*computeruse.Turn{done("should not run")}}}
+		failed := run.execute(`{"cache": false, "do": [{"act": "Save the invoice"}]}`, nil)
+		require.ErrorContains(t, failed.err, "no scripted turn left")
+		require.Equal(t, []string{"saveButton"}, pressed)
+		require.Len(t, first.observations, 2)
+		assert.Contains(t, first.observations[1].Results[0].Error, "The action may have taken effect. Repeat that action only if the screen shows it did not happen.")
+	})
+}
+
+// A step that fails after an element's action the application did not
+// confirm says so and is marked unsettled, so it is not run again on its
+// retry policy; one whose element refused the action is not.
+func TestFailureAfterAnUnconfirmedActionIsUnsettled(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		err       error
+		unsettled bool
+	}{
+		{name: "no answer", err: errors.New("invoke: no answer within 5s; the application may still be handling it"), unsettled: true},
+		{name: "refused", err: desktop.ErrRefused},
+		{name: "the operation ended first", err: context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				run := elementRun(t)
+				run.elements.failPattern("saveButton", tc.err)
+				failed := run.execute(pointerlessSave, nil)
+				require.Error(t, failed.err)
+				assert.Equal(t, tc.unsettled, executor.IsUnsettled(failed.err))
+				if tc.unsettled {
+					assert.ErrorContains(t, failed.err, `The application did not confirm the action on button "保存", which may have taken effect, so the step is not retried`)
+				}
+			})
+		})
+	}
+}
+
+// pointerlessSave is a step that saves the expense form through the 保存
+// button's own pattern, with no model to heal it.
+const pointerlessSave = `{"ai": "never", "input": "direct", "idle": "0", "do": [{"act": {"instruction": "Save the invoice",
+	"recorded": {"windows": [{"click": {"app": "expense", "role": "button", "id": "saveButton"}}]}}}]}`
 
 // Under ai: never an act replays its recording without a model, and fails
 // when there is none or the screen no longer matches, without a model

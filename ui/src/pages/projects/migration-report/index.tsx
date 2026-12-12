@@ -304,13 +304,13 @@ function StateMoves({ moves }: { moves: Report['moves'] }): React.ReactElement {
   return (
     <div className="space-y-2">
       <h3 className="text-sm font-medium">
-        {ts('State of the default project that moved: {count}', {
+        {ts('State that moved into projects: {count}', {
           count: moves.length,
         })}
       </h3>
       {moves.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {ts('Nothing of the default project’s state needed to move.')}
+          {ts('No state needed to move.')}
         </p>
       ) : (
         <ul className="card-obsidian divide-y divide-border text-xs">

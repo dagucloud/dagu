@@ -142,3 +142,26 @@ func TestBuildRequestBody_MaxTokensParameter(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamResponse_PreservesFinishReason(t *testing.T) {
+	t.Parallel()
+
+	stream := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"},\"finish_reason\":\"length\"}]}\n\n" +
+		"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":32,\"total_tokens\":42}}\n\n" +
+		"data: [DONE]\n\n"
+
+	provider := &Provider{}
+	events := make(chan llm.StreamEvent)
+	go provider.streamResponse(context.Background(), io.NopCloser(strings.NewReader(stream)), events)
+
+	var doneEvent *llm.StreamEvent
+	for event := range events {
+		require.NoError(t, event.Error)
+		if event.Done {
+			e := event
+			doneEvent = &e
+		}
+	}
+	require.NotNil(t, doneEvent)
+	assert.Equal(t, "length", doneEvent.FinishReason)
+}

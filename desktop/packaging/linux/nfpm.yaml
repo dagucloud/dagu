@@ -5,6 +5,7 @@
 #   /usr/lib/dagu-desktop/dagu                 the dagu that the host starts
 #   /usr/lib/dagu-desktop/install-owner        apt or dnf, for dagu upgrade
 #   /usr/lib/dagu-desktop/package-service.sh   for the package scripts
+#   /usr/lib/dagu-desktop/THIRD-PARTY-NOTICES.txt
 #   /usr/bin/dagu-desktop -> /usr/lib/dagu-desktop/dagu-desktop
 #   /usr/lib/systemd/user/dagu-desktop.service
 #
@@ -44,6 +45,11 @@ contents:
     dst: /usr/lib/dagu-desktop/package-service.sh
     file_info:
       mode: 0755
+  - src: ${DAGU_DESKTOP_NOTICES}
+    dst: /usr/lib/dagu-desktop/THIRD-PARTY-NOTICES.txt
+    expand: true
+    file_info:
+      mode: 0644
   - src: /usr/lib/dagu-desktop/dagu-desktop
     dst: /usr/bin/dagu-desktop
     type: symlink

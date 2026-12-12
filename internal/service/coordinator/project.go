@@ -30,6 +30,9 @@ import (
 // project, and the settings its runs on workers resolve. A nil store leaves
 // the calls that need it unavailable.
 type ProjectStores struct {
+	// Name is the project's name as the registry spells it. It is empty in
+	// the stores of the default project's own DAGs.
+	Name                     string
 	DAGRunRepository         *persis.DAGRunRepository
 	LogDir                   string
 	ArtifactDir              string

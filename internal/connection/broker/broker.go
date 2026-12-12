@@ -97,7 +97,9 @@ var (
 // refreshes them; a process without the connection store asks one that
 // has it. A model connection has no token: both methods fail for it with
 // connection.ErrModelConnection. Its key is handed out only by the
-// Broker's ModelKey, which is not part of Source.
+// Broker's ModelKey, which is not part of Source. Likewise a static mcp
+// connection fails with connection.ErrStaticConnection; only the connect
+// engine sends its values.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -140,6 +142,13 @@ type StatusChange struct {
 	// KeyRejected marks a model connection whose provider refused its key,
 	// which a rotation fixes, not a reconnect.
 	KeyRejected bool
+	// CredentialRejected marks a static mcp connection whose server
+	// refused its credential, which a rotation fixes, not a reconnect.
+	CredentialRejected bool
+	// Restored marks a connect of a static mcp connection whose rotation
+	// followed a rejection: it ends that rejection, through the pending
+	// status of the rotation.
+	Restored bool
 }
 
 // ModelKey is what the gateway sends a model connection's requests with.
@@ -232,8 +241,16 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	if conn == nil {
 		return "", 0, connection.ErrNotFound
 	}
+	// A stored record may name a provider this build does not have. Its
+	// connection gets no token, and an admin can remove it.
+	if !conn.Provider.Known() {
+		return "", 0, fmt.Errorf("connection %q: provider %q is not supported; remove the connection", conn.Name, conn.Provider)
+	}
 	if conn.Provider.HoldsModelKey() {
 		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
+	}
+	if conn.Grant == connection.GrantStatic {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrStaticConnection)
 	}
 	key, err := resourceKey(conn, resource)
 	if err != nil {
@@ -604,19 +621,14 @@ func (b *Broker) refresh(ctx context.Context, conn *connection.Connection, app *
 		}
 		return token, GrantedScopes(token, grant.Scopes), nil
 	}
-	token, err := refreshGrant(grant, app, conn, state.RefreshToken, state.GrantedScopes).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, state.RefreshToken).Refresh(ctx, nil)
 	return token, nil, err
 }
 
 // refreshGrant returns grant, the requests of app's client, set to refresh
-// refreshToken of conn, whose grant holds scopes.
-func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string, scopes []string) oauthrefresh.Grant {
+// refreshToken of conn.
+func refreshGrant(grant oauthrefresh.Grant, app *connection.App, conn *connection.Connection, refreshToken string) oauthrefresh.Grant {
 	grant.RefreshToken = refreshToken
-	// Without scopes, a provider grants those of the original grant (RFC
-	// 6749, section 6); some require them anyway.
-	if app.Provider.RefreshSendsScopes() {
-		grant.Scopes = oauthrefresh.MicrosoftScopes(scopes)
-	}
 	// The MCP authorization spec asks for the resource in every token
 	// request, so the server keeps issuing tokens for the MCP server alone.
 	if app.Provider.ResourceBound() {
@@ -633,7 +645,7 @@ func Refresh(ctx context.Context, app *connection.App, conn *connection.Connecti
 	if err != nil {
 		return nil, err
 	}
-	token, err := refreshGrant(grant, app, conn, refreshToken, conn.RequestedScopes()).Refresh(ctx, nil)
+	token, err := refreshGrant(grant, app, conn, refreshToken).Refresh(ctx, nil)
 	if err != nil {
 		return nil, errors.New(redact(err.Error(), refreshToken, app.ClientSecret))
 	}
@@ -687,12 +699,8 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantServiceAccount:
-		// A service account's token comes from a signed assertion, which
-		// the broker does not make yet.
-		return false
-	case connection.GrantAPIKey, connection.GrantNone:
-		// A model connection has no token.
+	case connection.GrantAPIKey, connection.GrantNone, connection.GrantStatic:
+		// A model or static mcp connection has no token.
 		return false
 	}
 	return false
@@ -919,10 +927,7 @@ func (r request) usableCached(token *oauth2.Token) bool {
 // resourceKey returns the key under which conn keeps the token of
 // resource.
 func resourceKey(conn *connection.Connection, resource string) (string, error) {
-	switch {
-	case conn.Provider.TokenPerResource():
-		// Such resources come with the provider's service presets.
-	case resource == "", conn.Provider.ResourceBound() && resource == conn.Resource:
+	if resource == "" || conn.Provider.ResourceBound() && resource == conn.Resource {
 		return "", nil
 	}
 	return "", fmt.Errorf("connection %q does not serve resource %q", conn.Name, resource)

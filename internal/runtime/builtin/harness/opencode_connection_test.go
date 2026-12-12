@@ -112,9 +112,10 @@ func TestOpenCodeConnection(t *testing.T) {
 		t.Fatal("the provider got no request")
 	}
 
+	relayed := relayConn(t, baseURL)
 	run.exit(t, "0")
 	require.NoError(t, <-done)
-	assert.True(t, dialFails(baseURL), "the relay ends with the attempt")
+	assert.True(t, closedByRelay(relayed), "the relay ends with the attempt")
 	assert.NoDirExists(t, home)
 	assert.NotContains(t, run.stdout.String()+run.stderr.String(), connectionKey)
 }

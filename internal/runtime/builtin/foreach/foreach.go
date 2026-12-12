@@ -71,7 +71,8 @@ type itemResult struct {
 	Error   string            `json:"error,omitempty"`
 	// err is the body run's error behind Error, so the step's error keeps
 	// what kind of failure it was.
-	err error
+	err       error
+	unsettled bool
 }
 
 type aggregateOutput struct {
@@ -132,8 +133,8 @@ func (e *foreachExecutor) Run(ctx context.Context) error {
 	e.statusDetails = foreachStatusDetails(items, results, e.step.Foreach.Key != "")
 	e.outcome = summarize(results, dispatchErr)
 	if err := e.writeAggregate(results); err != nil {
-		if errors.Is(e.outcome.err, untrusted.ErrRunAborted) {
-			// The run still stops.
+		if errors.Is(e.outcome.err, untrusted.ErrRunAborted) || executor.IsUnsettled(e.outcome.err) {
+			// The run still stops, or an unsettled step is not retried.
 			err = errors.Join(e.outcome.err, err)
 		}
 		e.outcome.err = err
@@ -151,6 +152,7 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 	outcome := runOutcome{total: len(results)}
 	var first string
 	var read, runAborted error
+	var unsettled bool
 	for _, result := range results {
 		// An item a cancellation kept from starting neither succeeded nor
 		// failed; the cancellation itself decides the outcome.
@@ -164,6 +166,9 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 		if runAborted == nil && errors.Is(result.err, untrusted.ErrRunAborted) {
 			runAborted = fmt.Errorf("item %q: %w", result.Key, result.err)
 		}
+		if result.unsettled || executor.IsUnsettled(result.err) {
+			unsettled = true
+		}
 		if first == "" {
 			first = result.Error
 			if first == "" {
@@ -175,30 +180,51 @@ func summarize(results []itemResult, dispatchErr error) runOutcome {
 	case runAborted != nil:
 		// The stop of the other items is not a cancellation of the step.
 		outcome.err = runAborted
+		if unsettled {
+			outcome.err = errors.Join(runAborted, errUnsettledBody)
+		}
 	case dispatchErr != nil:
 		// A cancelled run is aborted; a run that hit its deadline failed.
 		outcome.cancelled = errors.Is(dispatchErr, context.Canceled)
 		outcome.err = dispatchErr
+		if unsettled {
+			outcome.err = errors.Join(dispatchErr, errUnsettledBody)
+		}
 	case outcome.total > 0 && outcome.failed == outcome.total:
 		outcome.err = &bodiesError{
-			msg:  fmt.Sprintf("all %d item bodies failed; first error: %s", outcome.total, first),
-			read: read,
+			msg:       fmt.Sprintf("all %d item bodies failed; first error: %s", outcome.total, first),
+			read:      read,
+			unsettled: unsettled,
 		}
 	}
 	return outcome
 }
 
-// bodiesError reports that every item body failed. It wraps a masked read
-// in any body, which fails the step the same way on every attempt, but no
-// other body error: a body's timeout or cancellation is not the step's.
+// errUnsettledBody marks a foreach failure whose item body failed unsettled,
+// without leaking any body timeout or cancellation into the step's error.
+var errUnsettledBody = executor.Unsettled(errors.New("foreach item body failed unsettled"))
+
+// bodiesError reports that every item body failed. It wraps a masked read or
+// unsettled failure in any body, which must not be retried automatically,
+// but no other body error: a body's timeout or cancellation is not the step's.
 type bodiesError struct {
-	msg  string
-	read error
+	msg       string
+	read      error
+	unsettled bool
 }
 
 func (e *bodiesError) Error() string { return e.msg }
 
-func (e *bodiesError) Unwrap() error { return e.read }
+func (e *bodiesError) Unwrap() []error {
+	var errs []error
+	if e.read != nil {
+		errs = append(errs, e.read)
+	}
+	if e.unsettled {
+		errs = append(errs, errUnsettledBody)
+	}
+	return errs
+}
 
 // DetermineNodeStatus implements NodeStatusDeterminer: a run some item
 // bodies failed is partially succeeded, so the steps after the loop run
@@ -448,7 +474,14 @@ func (e *foreachExecutor) itemResult(ctx context.Context, plan *runtime.Plan, it
 		if runErr != nil {
 			message = runErr.Error()
 		}
-		return itemResult{Index: item.index, Key: item.key, Status: ir.NodeFailed.String(), Error: message, err: runErr}
+		return itemResult{
+			Index:     item.index,
+			Key:       item.key,
+			Status:    ir.NodeFailed.String(),
+			Error:     message,
+			err:       runErr,
+			unsettled: executor.IsUnsettled(runErr) || planHasUnsettledFailure(plan),
+		}
 	}
 
 	outputs, err := e.collectOutputs(ctx, plan)
@@ -461,6 +494,20 @@ func (e *foreachExecutor) itemResult(ctx context.Context, plan *runtime.Plan, it
 		Status:  ir.NodeSucceeded.String(),
 		Outputs: outputs,
 	}
+}
+
+func planHasUnsettledFailure(plan *runtime.Plan) bool {
+	if plan == nil {
+		return false
+	}
+	for _, node := range plan.Nodes() {
+		state := node.State()
+		if (state.Status == ir.NodeFailed || state.Status == ir.NodeAborted) &&
+			(state.Unsettled || executor.IsUnsettled(state.Error)) {
+			return true
+		}
+	}
+	return false
 }
 
 // recordedItemStatus is the status an item's record keeps. The aggregate

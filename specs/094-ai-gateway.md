@@ -23,8 +23,8 @@ Implemented so far:
   gives a reason, write one line to the step's stderr, and the step's
   error names the connection and the reason.
 - [The RPC](#the-rpc) for `chat.completion` and for an attempt of
-  `claude`, `codex`, or `opencode` in a `harness.run` step on a worker. A
-  step on a worker sends each model request over its own
+  `claude`, `codex`, `opencode`, or `pi` in a `harness.run` step on a
+  worker. A step on a worker sends each model request over its own
   `RelayModelRequest` stream to the gateway in the coordinator, which runs the
   [Identity Checks](#identity-checks), the checks 1 to 3 again every 10
   seconds while the stream is open, and the same allowed requests,
@@ -39,22 +39,21 @@ Implemented so far:
   the name, each one must choose that protocol. A run of a project
   other than the default project is refused, as [Open Items](#open-items)
   states.
-- [The Relay](#the-relay) for an attempt of `claude`, `codex`, or
-  `opencode` in a `harness.run` step: the relay of the attempt, its
+- [The Relay](#the-relay) for an attempt of `claude`, `codex`,
+  `opencode`, or `pi` in a `harness.run` step: the relay of the attempt, its
   secret, its checks and refusals, and its end with the attempt, in front
   of the gateway of the local mode in a local run, and of the RPC on a
-  worker.
+  worker. An `agent.run` step of `claude` uses the same relay in a local
+  run.
 - [Version Check](#version-check): a worker reports the consumer `model`,
   so a DAG that uses a model connection goes only to a worker of this
   release. A worker under a coordinator without the RPC fails such a run
   at admission with `relay_unavailable`, before any request. A child DAG that a worker
   runs in its own process sends its requests with the attempt of the task
   it runs in, and passes the check 4 when that DAG names it as written. A
-  worker reports `model.claude`, `model.codex`, and `model.opencode` too,
-  so a DAG with an attempt of `claude`, `codex`, or `opencode` on a model
-  connection goes only to a worker that runs that adapter. A `harness.run`
-  step of another CLI that uses a model connection goes to a worker that
-  reports `model`, and fails at set-up there as in a local run.
+  worker reports `model.claude`, `model.codex`, `model.opencode`, and
+  `model.pi` too, so a DAG with an attempt of one of those CLIs on a model
+  connection goes only to a worker that runs that adapter.
 - For the [Open Items](#open-items) entry of a `harness.run` step whose
   `provider` is a reference: the DAG needs the consumer `model` when the
   step would take `llm.connection`, and the step finds its connection at
@@ -64,9 +63,9 @@ Implemented so far:
   connection, which the DAG does not declare, and the check 7 takes any
   protocol that the connection serves.
 
-Not implemented yet: the relay for `pi`, the `ai.relay` keys of
-[Configuration](#configuration), worker pools in the identity checks, and
-the gateway's use by `agent.run`. The points that are not
+Not implemented yet: the `ai.relay` keys of
+[Configuration](#configuration), and the gateway's use by `agent.run` on
+a worker. The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
@@ -105,7 +104,7 @@ This spec does not define:
   [Spec 095](095-mcp-servers.md) and
   [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
 - the kinds and reasons of an `agent.run` attempt. See Spec 091.
-- agent workers, worker pools, and the network of a deployment. See
+- the workers that run agent steps, and the network of a deployment. See
   Spec 092.
 - the egress proxy and its key injection. See
   [Spec 105](105-egress-proxy.md).
@@ -145,7 +144,7 @@ A local run is a run that one process does without a coordinator.
 | Run | Gateway |
 | --- | --- |
 | A local run | The process of the run |
-| A step on a worker, agent or general | The coordinator. The worker carries each request over [The RPC](#the-rpc) |
+| A step on a worker | The coordinator. The worker carries each request over [The RPC](#the-rpc) |
 
 A CLI reaches the gateway only through the relay. A `chat.completion` step
 runs in the Dagu process and sends its requests to the gateway with no
@@ -160,7 +159,7 @@ worker or in the egress proxy:
   that the MCP gateway of RFC 026 gets on a worker.
 - The coordinator already checks the attempt, the lease, and the claim
   token of a worker for connection tokens (Spec 107). An egress proxy sees
-  no run, step, or lease, and a general worker has no proxy.
+  no run, step, or lease, and not every worker has a proxy.
 
 The cost: the coordinator needs outbound access to each provider, carries
 the streams of every worker step ([Limits](#limits-and-timeouts)), and is a
@@ -447,10 +446,6 @@ failure ends the call.
 8. The connection has a key, or the grant `none`. Otherwise:
    `key_missing`.
 
-With `coordinator.worker_pools`, the call is a worker call of Spec 092
-[Worker pools](092-agent-workers.md#worker-pools), and those rules apply
-too.
-
 While a stream is open, the coordinator runs the checks 1 to 3 again every
 10 seconds. A refusal of the lease or of the attempt cancels each stream
 of the attempt at once; a step with a final status ends its own stream. A
@@ -559,7 +554,7 @@ Code repeats a 401 that lacks this header. See
 
 ### Version Check
 
-- A worker that serves the gateway, agent or general, reports the
+- A worker that serves the gateway reports the
   connection consumer `model` with its polls and heartbeats, beside the
   consumers of Spec 107 [Workers](107-connections.md#workers).
 - A DAG uses the consumer `model` when a step of it, or of a local DAG,

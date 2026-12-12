@@ -2216,3 +2216,235 @@ func removeStatePath(t *testing.T, dataDir, want string) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(statePath, data, 0600))
 }
+
+// Publishing files sync with the a2a directory as their own item kind: a
+// round trip covers publish, edit, pull into a clean install, move, delete.
+func TestA2APublishingLifecycle(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "workflow.yaml", content: "steps: []\n"}})
+	a2aDir := filepath.Join(env.dagsDir, "a2a")
+	require.NoError(t, os.MkdirAll(a2aDir, 0755))
+	localPath := filepath.Join(a2aDir, "ops.yaml")
+	require.NoError(t, os.WriteFile(localPath, []byte("dag: workflow\n"), 0600))
+
+	status, err := env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	require.Contains(t, status.Items, "a2a/ops")
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.Equal(t, gitsync.StatusUntracked, status.Items["a2a/ops"].Status)
+
+	_, err = env.svc.Publish(env.ctx, "a2a/ops", "add agent", false)
+	require.NoError(t, err)
+	assert.Equal(t, "dag: workflow\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops.yaml"))
+
+	require.NoError(t, os.WriteFile(localPath, []byte("dag: workflow\nretired: true\n"), 0600))
+	status, err = env.svc.GetStatus(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.StatusModified, status.Items["a2a/ops"].Status)
+	_, err = env.svc.Publish(env.ctx, "a2a/ops", "retire agent", false)
+	require.NoError(t, err)
+	assert.Equal(t, "dag: workflow\nretired: true\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops.yaml"))
+
+	require.Error(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/nested/ops", "bad move", false))
+	require.NoError(t, env.svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename agent", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yaml")
+	assert.Equal(t, "dag: workflow\nretired: true\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops-v2.yaml")))
+
+	require.NoError(t, env.svc.Delete(env.ctx, "a2a/ops-v2", "delete agent", false))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops-v2.yaml")
+	assert.NoFileExists(t, filepath.Join(a2aDir, "ops-v2.yaml"))
+}
+
+// A publishing file in the repository lands in the configured a2a
+// directory, not in the DAGs directory, and is not a DAG.
+func TestPullSyncsA2APublishing(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "workflow.yaml", "steps: []\n", "workflow")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yaml", "dag: workflow\n", "agent")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/nested/x.yaml", "steps: []\n", "nested")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	a2aDir := filepath.Join(root, "agents")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, gitsync.WithA2ADir(a2aDir))
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Contains(t, result.Synced, "a2a/ops")
+	assert.Equal(t, "dag: workflow\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops.yaml")))
+	assert.NoFileExists(t, filepath.Join(dagsDir, "a2a", "ops.yaml"))
+
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["a2a/nested/x"].Kind)
+	assert.Equal(t, gitsync.SyncItemKindDAG, status.Items["workflow"].Kind)
+}
+
+// A DAG whose local file would be a publishing file's is not synced, so the
+// two items never write the same file.
+func TestPullSkipsDAGInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yaml", "dag: workflow\n", "agent")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "team/agents/ops.yaml", "steps: []\n", "colliding DAG")
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "team/other.yaml", "steps: []\n", "DAG")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	a2aDir := filepath.Join(dagsDir, "team", "agents")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:    true,
+		Repository: remotePath,
+		Branch:     "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, gitsync.WithA2ADir(a2aDir))
+
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	assert.Equal(t, "dag: workflow\n", readPullExternalTestFile(t, filepath.Join(a2aDir, "ops.yaml")))
+
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, gitsync.SyncItemKindA2APublishing, status.Items["a2a/ops"].Kind)
+	assert.NotContains(t, status.Items, "team/agents/ops")
+	assert.Contains(t, status.Items, "team/other")
+}
+
+// A DAG synced before the publishing folder took its folder stops being a
+// sync item, but its local file is kept: the remote never deleted it.
+func TestPullKeepsDAGInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yml", "steps: []\n", "DAG")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	cfg := &gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"}
+	newService := func(opts ...gitsync.ServiceOption) gitsync.Service {
+		return gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, opts...)
+	}
+	// Before the upgrade, a2a/ in the DAGs directory was an ordinary folder.
+	_, err := newService(gitsync.WithA2ADir(filepath.Join(root, "agents"))).Pull(ctx)
+	require.NoError(t, err)
+	local := filepath.Join(dagsDir, "a2a", "ops.yml")
+	require.FileExists(t, local)
+
+	svc := newService()
+	result, err := svc.Pull(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, result.Deleted, "a2a/ops")
+	assert.FileExists(t, local)
+	status, err := svc.GetStatus(ctx)
+	require.NoError(t, err)
+	assert.NotContains(t, status.Items, "a2a/ops")
+}
+
+// A DAG in the publishing directory that Git no longer tracks was deleted
+// upstream, so the pull removes its local copy rather than leaving it among
+// the publishing files.
+func TestPullRemovesDeletedDAGInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "a2a/ops.yml", "steps: []\n", "DAG")
+
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	cfg := &gitsync.Config{Enabled: true, Repository: remotePath, Branch: "main"}
+	newService := func(opts ...gitsync.ServiceOption) gitsync.Service {
+		return gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir, opts...)
+	}
+	// Before the upgrade, a2a/ in the DAGs directory was an ordinary folder.
+	_, err := newService(gitsync.WithA2ADir(filepath.Join(root, "agents"))).Pull(ctx)
+	require.NoError(t, err)
+	local := filepath.Join(dagsDir, "a2a", "ops.yml")
+	require.FileExists(t, local)
+
+	removePullExternalTestFile(t, remoteRepo, "a2a/ops.yml", "remove DAG")
+	result, err := newService().Pull(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, result.Deleted, "a2a/ops")
+	assert.NoFileExists(t, local)
+}
+
+// A move of a DAG into the publishing directory is refused: a later pull
+// would skip that file and remove the local copy.
+func TestMoveRefusesDestinationInPublishingDirectory(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initPullExternalTestRepo(t, remotePath)
+	commitPullExternalTestFile(t, remoteRepo, remotePath, "workflow.yaml", "steps: []\n", "workflow")
+	dataDir := filepath.Join(root, "data")
+	clonePullExternalTestRepo(ctx, t, dataDir, remotePath)
+	dagsDir := filepath.Join(root, "dags")
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:     true,
+		PushEnabled: true,
+		Repository:  remotePath,
+		Branch:      "main",
+	}, dagsDir, filepath.Join(dagsDir, "wiki"), filepath.Join(root, "calendars"), dataDir,
+		gitsync.WithA2ADir(filepath.Join(dagsDir, "team", "agents")))
+	_, err := svc.Pull(ctx)
+	require.NoError(t, err)
+
+	err = svc.Move(ctx, "workflow", "team/agents/workflow", "move", false)
+	var invalid *gitsync.ValidationError
+	require.ErrorAs(t, err, &invalid)
+	assert.Equal(t, "newItemId", invalid.Field)
+	assert.FileExists(t, filepath.Join(dagsDir, "workflow.yaml"))
+}
+
+// A .yml file under a2a/ is a DAG, not a publishing file, so it can be
+// renamed within that folder when the publishing directory is elsewhere.
+func TestMoveYMLDAGWithinA2AFolder(t *testing.T) {
+	t.Parallel()
+
+	env := newPullExternalPushTest(t, []pullExternalTestFile{{path: "a2a/ops.yml", content: "steps: []\n"}})
+	svc := gitsync.NewService(&gitsync.Config{
+		Enabled:     true,
+		Repository:  filepath.Join(filepath.Dir(env.dataDir), "remote.git"),
+		Branch:      "main",
+		PushEnabled: true,
+		Commit:      gitsync.CommitConfig{AuthorName: "Test User", AuthorEmail: "test@example.com"},
+	}, env.dagsDir, filepath.Join(env.dagsDir, "wiki"), env.calendarsDir, env.dataDir,
+		gitsync.WithA2ADir(filepath.Join(filepath.Dir(env.dataDir), "agents")))
+	_, err := svc.Pull(env.ctx)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
+
+	require.NoError(t, svc.Move(env.ctx, "a2a/ops", "a2a/ops-v2", "rename", false))
+	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "a2a/ops-v2.yml"))
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a2a/ops.yml")
+	assert.FileExists(t, filepath.Join(env.dagsDir, "a2a", "ops-v2.yml"))
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "a2a", "ops.yml"))
+}

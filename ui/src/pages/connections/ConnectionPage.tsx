@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useProjectLabel, useProjects } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
@@ -44,6 +45,7 @@ import {
   SignInEnds,
   connectionsPath,
   useConnectionAccess,
+  useConnectionWorkspace,
 } from './shared';
 
 type ConnectionProbe = components['schemas']['ConnectionProbe'];
@@ -71,7 +73,8 @@ export default function ConnectionPage(): React.ReactElement {
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const workspace = searchParams.get('workspace') || GLOBAL_WORKSPACE;
+  const { enabled: projectsEnabled } = useProjects();
+  const workspace = useConnectionWorkspace(searchParams.get('workspace'));
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
     params: {
@@ -86,10 +89,14 @@ function ConnectionDetails(): React.ReactElement {
       return (
         <NotFoundState
           title={ts('Connection not found')}
-          description={ts('No connection {name} in workspace {workspace}.', {
-            name,
-            workspace,
-          })}
+          description={
+            projectsEnabled
+              ? ts('No connection {name} in this project.', { name })
+              : ts('No connection {name} in workspace {workspace}.', {
+                  name,
+                  workspace,
+                })
+          }
           action={{
             to: connectionsPath(workspace),
             label: ts('Back to connections'),
@@ -130,6 +137,8 @@ function ConnectionView({
   const navigate = useNavigate();
   const { ts } = useI18n();
   const { canTest, canManage } = useConnectionAccess(connection.workspace);
+  const { enabled: projectsEnabled } = useProjects();
+  const projectLabel = useProjectLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
   const [connecting, setConnecting] = useState(
@@ -298,11 +307,15 @@ function ConnectionView({
               <span className="text-muted-foreground">{ts('None')}</span>
             )}
           </Detail>
-          <Detail label={ts('Workspace')}>
-            {connection.workspace === GLOBAL_WORKSPACE
-              ? ts('Global')
-              : connection.workspace}
-          </Detail>
+          {projectsEnabled ? (
+            <Detail label={ts('Project')}>{projectLabel}</Detail>
+          ) : (
+            <Detail label={ts('Workspace')}>
+              {connection.workspace === GLOBAL_WORKSPACE
+                ? ts('Global')
+                : connection.workspace}
+            </Detail>
+          )}
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>
               {dayjs(connection.refreshedAt).format('MMM D, YYYY HH:mm')}

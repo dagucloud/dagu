@@ -88,7 +88,7 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 }
 
 // TestConnection probes each of a connection's services with its live
-// token.
+// token, or a static mcp connection's server with its stored credential.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
@@ -110,6 +110,9 @@ func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectio
 	}
 	if a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
+	}
+	if conn.Grant == connection.GrantStatic {
+		return nil, badConnectionRequest(toolcatalog.ErrStaticTools.Error())
 	}
 	servers := mcpServers(conn)
 	if request.Params.Server != nil {

@@ -4,6 +4,7 @@
 package cmd_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -115,4 +117,90 @@ steps:
 			require.Equal(t, "1=hello world", savedStatus(t, endpoint, runID).Params)
 		})
 	}
+}
+
+// TestRemoteStatusJSONIntegration verifies remote `dagu status --format json`
+// against a live HTTP server returning the real dagRunDetails envelope,
+// including failed lifecycle handlers and exact --run-id selection.
+func TestRemoteStatusJSONIntegration(t *testing.T) {
+	t.Parallel()
+
+	const fileName = "remote-status"
+	const dagName = "remote-status-dag"
+	server := test.SetupServer(t)
+	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, fileName, []byte(fmt.Sprintf(`name: %s
+params:
+  - CODE=0
+steps:
+  - name: work
+    run: echo working
+handler_on:
+  exit:
+    run: exit ${CODE}
+`, dagName)))
+
+	baseURL := fmt.Sprintf("http://%s:%d/api/v1", server.Config.Server.Host, server.Config.Server.Port)
+	test.RunBuiltCLI(t, server.Helper, nil, "context", "add", "review",
+		"--server="+baseURL, "--api-key=dagu_reviewtest123456789")
+
+	runRemoteCLI := func(t *testing.T, args ...string) (string, string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(server.Context, 30*time.Second)
+		defer cancel()
+		cli := exec.CommandContext(ctx, server.Config.Paths.Executable, test.WithConfigFlag(args, server.Config)...) //nolint:gosec // Executes the binary built by the test harness.
+		cli.Env = server.ChildEnv
+		var stdout, stderr bytes.Buffer
+		cli.Stdout = &stdout
+		cli.Stderr = &stderr
+		err := cli.Run()
+		return stdout.String(), stderr.String(), err
+	}
+
+	waitStatus := func(t *testing.T, runID string, want ir.Status) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			current, err := server.DAGRunMgr.GetSavedStatus(server.Context, ir.NewDAGRunRef(dagName, runID))
+			return err == nil && current.Status == want
+		}, 10*time.Second, 50*time.Millisecond)
+	}
+
+	_, stderr, err := runRemoteCLI(t, "start", "--context=review", "--run-id=remote-1-ok", fileName, "--", "CODE=0")
+	require.NoError(t, err, "stderr: %s", stderr)
+	waitStatus(t, "remote-1-ok", ir.Succeeded)
+
+	_, stderr, err = runRemoteCLI(t, "start", "--context=review", "--run-id=remote-2-fail", fileName, "--", "CODE=1")
+	require.NoError(t, err, "stderr: %s", stderr)
+	waitStatus(t, "remote-2-fail", ir.Failed)
+
+	okOut, okErr, err := runRemoteCLI(t, "status", "--context=review", "--format", "json", "--run-id=remote-1-ok", fileName)
+	require.NoError(t, err, "stderr: %s", okErr)
+	okObj := decodeSingleJSONObject(t, okOut)
+	assert.Equal(t, dagName, okObj["name"])
+	assert.Equal(t, "remote-1-ok", okObj["dagRunId"])
+	assert.Equal(t, "succeeded", okObj["status"])
+	okSteps, ok := okObj["steps"].([]any)
+	require.True(t, ok)
+	require.Len(t, okSteps, 2)
+	assert.Equal(t, "work", okSteps[0].(map[string]any)["name"])
+	assert.Equal(t, "succeeded", okSteps[0].(map[string]any)["status"])
+	assert.Equal(t, "onExit", okSteps[1].(map[string]any)["name"])
+	assert.Equal(t, "succeeded", okSteps[1].(map[string]any)["status"])
+
+	failOut, failErr, err := runRemoteCLI(t, "status", "--context=review", "--format", "json", "--run-id=remote-2-fail", fileName)
+	require.NoError(t, err, "stderr: %s", failErr)
+	failObj := decodeSingleJSONObject(t, failOut)
+	assert.Equal(t, dagName, failObj["name"])
+	assert.Equal(t, "remote-2-fail", failObj["dagRunId"])
+	assert.Equal(t, "failed", failObj["status"])
+	failSteps, ok := failObj["steps"].([]any)
+	require.True(t, ok)
+	require.Len(t, failSteps, 2)
+	assert.Equal(t, "work", failSteps[0].(map[string]any)["name"])
+	assert.Equal(t, "succeeded", failSteps[0].(map[string]any)["status"])
+	exitStep := failSteps[1].(map[string]any)
+	assert.Equal(t, "onExit", exitStep["name"])
+	assert.Equal(t, "failed", exitStep["status"])
+	assert.NotEmpty(t, exitStep["error"])
+	assert.NotEmpty(t, exitStep["stdout"])
+	assert.NotEmpty(t, exitStep["stderr"])
 }

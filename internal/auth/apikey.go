@@ -19,6 +19,9 @@ const (
 	APIKeySurfaceREST APIKeySurface = "rest_api"
 	// APIKeySurfaceMCP allows use against the MCP endpoint.
 	APIKeySurfaceMCP APIKeySurface = "mcp"
+	// APIKeySurfaceA2A allows use against published A2A agent endpoints.
+	// It is never part of the legacy default allowlist.
+	APIKeySurfaceA2A APIKeySurface = "a2a"
 )
 
 // APIKeyAttributionClass describes the identity quality of an API key.
@@ -227,7 +230,7 @@ func NormalizeAPIKeySurfaces(surfaces []APIKeySurface) []APIKeySurface {
 // ValidAPIKeySurface reports whether surface is a known API-key surface.
 func ValidAPIKeySurface(surface APIKeySurface) bool {
 	switch surface {
-	case APIKeySurfaceREST, APIKeySurfaceMCP:
+	case APIKeySurfaceREST, APIKeySurfaceMCP, APIKeySurfaceA2A:
 		return true
 	default:
 		return false

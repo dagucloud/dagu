@@ -44,6 +44,9 @@ type ConnectionStore struct {
 	// records, across every process that shares the collections.
 	lifecycle persis.Lock
 	codec     connectionCodec
+	// project, when set, is the one project whose connections the store
+	// keeps. See NewProjectConnectionStore.
+	project string
 }
 
 // NewConnectionStore creates a connection store that keeps apps,
@@ -72,6 +75,29 @@ func NewConnectionStore(
 		lifecycle: lifecycle,
 		codec:     connectionCodec{encryptor: enc},
 	}, nil
+}
+
+// NewProjectConnectionStore creates a store of the connections of the
+// project called project alone, as NewConnectionStore does. A connection's
+// records are named by its name, and every connection the store returns
+// belongs to project, whatever owner its record names, so the records of a
+// connection keep their content when they move into the project. A key or
+// connection of another owner is not found, and Create refuses it.
+func NewProjectConnectionStore(
+	project string,
+	apps, conns, tokens, catalogs persis.Collection,
+	lifecycle persis.Lock,
+	enc *crypto.Encryptor,
+) (*ConnectionStore, error) {
+	if project == "" {
+		return nil, errors.New("connection store: project cannot be empty")
+	}
+	s, err := NewConnectionStore(apps, conns, tokens, catalogs, lifecycle, enc)
+	if err != nil {
+		return nil, err
+	}
+	s.project = project
+	return s, nil
 }
 
 func (s *ConnectionStore) CreateApp(ctx context.Context, app *connection.App) (*connection.App, error) {
@@ -179,11 +205,14 @@ func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connectio
 	if err := stored.Validate(); err != nil {
 		return nil, err
 	}
+	if !s.holds(stored.Key()) {
+		return nil, fmt.Errorf("%w: the connection belongs to %q, not to project %q", connection.ErrInvalid, stored.Workspace, s.project)
+	}
 	data, err := persis.Encode(connectionToRecord(&stored))
 	if err != nil {
 		return nil, fmt.Errorf("connection store: encode connection: %w", err)
 	}
-	id := connectionRecordID(stored.Key())
+	id := s.recordID(stored.Key())
 	rec := &persis.Record{ID: id, Data: data, CreatedAt: stored.CreatedAt, UpdatedAt: stored.UpdatedAt}
 	err = s.lifecycle.Do(ctx, func(held func() error) error {
 		if err := held(); err != nil {
@@ -215,7 +244,7 @@ func (s *ConnectionStore) Create(ctx context.Context, conn *connection.Connectio
 // its key, so a new connection never inherits an earlier one's tokens.
 // Catalogs need no reset: Catalog returns only those saved for conn.
 func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.Connection, held func() error) error {
-	id := connectionRecordID(conn.Key())
+	id := s.recordID(conn.Key())
 	data, err := s.encodeTokenState(pendingTokenState(conn))
 	if err != nil {
 		return err
@@ -234,24 +263,31 @@ func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.
 }
 
 func (s *ConnectionStore) Get(ctx context.Context, key connection.Key) (*connection.Connection, error) {
-	if key.Validate() != nil {
+	if !s.holds(key) {
 		return nil, connection.ErrNotFound
 	}
-	rec, err := s.conns.get(ctx, connectionRecordID(key), connection.ErrNotFound)
+	rec, err := s.conns.get(ctx, s.recordID(key), connection.ErrNotFound)
 	if err != nil {
 		return nil, err
 	}
-	return decodeConnectionFor(rec, key)
+	return s.decodeConnectionFor(rec, key)
 }
 
 func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connection.Connection, error) {
-	recs, err := s.conns.listTolerant(ctx, workspaceSegment(workspace)+"/", "connection")
+	prefix := workspaceSegment(workspace) + "/"
+	if s.project != "" {
+		if workspace != s.project {
+			return []*connection.Connection{}, nil
+		}
+		prefix = ""
+	}
+	recs, err := s.conns.listTolerant(ctx, prefix, "connection")
 	if err != nil {
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
 	conns := make([]*connection.Connection, 0, len(recs))
 	for _, rec := range recs {
-		conn, err := decodeConnection(rec)
+		conn, err := s.decodeConnection(rec)
 		if err != nil {
 			logger.Warn(ctx, "connection store: failed to load connection", slog.String("record", rec.ID), tag.Error(err))
 			continue
@@ -272,7 +308,7 @@ func (s *ConnectionStore) ListAll(ctx context.Context) ([]*connection.Connection
 	}
 	conns := make([]*connection.Connection, 0, len(recs))
 	for _, rec := range recs {
-		conn, err := decodeConnection(rec)
+		conn, err := s.decodeConnection(rec)
 		if err != nil {
 			return nil, fmt.Errorf("connection store: record %q: %w", rec.ID, err)
 		}
@@ -282,12 +318,12 @@ func (s *ConnectionStore) ListAll(ctx context.Context) ([]*connection.Connection
 }
 
 func (s *ConnectionStore) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
-	if key.Validate() != nil {
+	if !s.holds(key) {
 		return nil, connection.ErrNotFound
 	}
 	var updated *connection.Connection
-	err := swapRecord(ctx, s.conns.col, connectionRecordID(key), connection.ErrNotFound, func(current *persis.Record) ([]byte, error) {
-		conn, err := decodeConnectionFor(current, key)
+	err := swapRecord(ctx, s.conns.col, s.recordID(key), connection.ErrNotFound, func(current *persis.Record) ([]byte, error) {
+		conn, err := s.decodeConnectionFor(current, key)
 		if err != nil {
 			return nil, err
 		}
@@ -316,10 +352,10 @@ func (s *ConnectionStore) Update(ctx context.Context, key connection.Key, fn fun
 }
 
 func (s *ConnectionStore) Delete(ctx context.Context, key connection.Key) error {
-	if key.Validate() != nil {
+	if !s.holds(key) {
 		return connection.ErrNotFound
 	}
-	id := connectionRecordID(key)
+	id := s.recordID(key)
 	return s.lifecycle.Do(ctx, func(held func() error) error {
 		// The lock keeps Create out until every record of the connection
 		// is gone. Each removal also checks that the record still carries
@@ -410,10 +446,10 @@ func deleteConnectionRecord(
 }
 
 func (s *ConnectionStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
-	if conn == nil || conn.Key().Validate() != nil {
+	if conn == nil || !s.holds(conn.Key()) {
 		return nil, connection.ErrNotFound
 	}
-	rec, err := s.tokens.Get(ctx, connectionRecordID(conn.Key()))
+	rec, err := s.tokens.Get(ctx, s.recordID(conn.Key()))
 	if errors.Is(err, persis.ErrNotFound) {
 		return pendingTokenState(conn), nil
 	}
@@ -435,10 +471,10 @@ func (s *ConnectionStore) UpdateTokenState(
 	conn *connection.Connection,
 	fn func(*connection.TokenState) error,
 ) (*connection.TokenState, error) {
-	if conn == nil || conn.Key().Validate() != nil {
+	if conn == nil || !s.holds(conn.Key()) {
 		return nil, connection.ErrNotFound
 	}
-	id := connectionRecordID(conn.Key())
+	id := s.recordID(conn.Key())
 	var updated *connection.TokenState
 	err := retryConflict(ctx, func(ctx context.Context) error {
 		// Only Create writes a new record, so a write that races Delete
@@ -492,10 +528,10 @@ func (s *ConnectionStore) ensureCurrent(ctx context.Context, conn *connection.Co
 }
 
 func (s *ConnectionStore) Catalog(ctx context.Context, conn *connection.Connection, service string) (*connection.Catalog, error) {
-	if conn == nil || conn.Key().Validate() != nil || connection.ValidateName(service) != nil {
+	if conn == nil || !s.holds(conn.Key()) || connection.ValidateName(service) != nil {
 		return nil, connection.ErrCatalogNotFound
 	}
-	rec, err := s.catalogs.get(ctx, catalogRecordID(conn.Key(), service), connection.ErrCatalogNotFound)
+	rec, err := s.catalogs.get(ctx, s.catalogRecordID(conn.Key(), service), connection.ErrCatalogNotFound)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +558,7 @@ func (s *ConnectionStore) SaveCatalog(ctx context.Context, conn *connection.Conn
 	// A catalog saved for a connection that was replaced meanwhile keeps
 	// the old ID, so Catalog never returns it for the new connection.
 	stored := catalogToRecord(conn.ID, catalog)
-	if err := s.catalogs.put(ctx, catalogRecordID(conn.Key(), catalog.Service), stored); err != nil {
+	if err := s.catalogs.put(ctx, s.catalogRecordID(conn.Key(), catalog.Service), stored); err != nil {
 		return nil, err
 	}
 	return catalogFromRecord(stored), nil
@@ -546,8 +582,8 @@ func (s *ConnectionStore) decodeApp(rec *persis.Record) (*connection.App, error)
 
 // decodeConnectionFor decodes rec and returns ErrNotFound unless it holds
 // the connection with key.
-func decodeConnectionFor(rec *persis.Record, key connection.Key) (*connection.Connection, error) {
-	conn, err := decodeConnection(rec)
+func (s *ConnectionStore) decodeConnectionFor(rec *persis.Record, key connection.Key) (*connection.Connection, error) {
+	conn, err := s.decodeConnection(rec)
 	if err != nil {
 		return nil, err
 	}
@@ -557,12 +593,18 @@ func decodeConnectionFor(rec *persis.Record, key connection.Key) (*connection.Co
 	return conn, nil
 }
 
-func decodeConnection(rec *persis.Record) (*connection.Connection, error) {
+// decodeConnection decodes rec. A project's store owns each connection it
+// holds, whatever owner the record names.
+func (s *ConnectionStore) decodeConnection(rec *persis.Record) (*connection.Connection, error) {
 	var stored connectionRecord
 	if err := persis.Decode(rec, &stored); err != nil {
 		return nil, fmt.Errorf("connection store: decode connection: %w", err)
 	}
-	return connectionFromRecord(&stored), nil
+	conn := connectionFromRecord(&stored)
+	if s.project != "" {
+		conn.Workspace = s.project
+	}
+	return conn, nil
 }
 
 func (s *ConnectionStore) encodeTokenState(state *connection.TokenState) ([]byte, error) {
@@ -626,14 +668,23 @@ func swapRecord(
 	})
 }
 
-// connectionRecordID names the records of the connection with key in the
-// connection and token collections. Its catalogs are below it.
-func connectionRecordID(key connection.Key) string {
+// holds reports whether key names a connection the store may keep.
+func (s *ConnectionStore) holds(key connection.Key) bool {
+	return key.Validate() == nil && (s.project == "" || key.Workspace == s.project)
+}
+
+// recordID names the records of the connection with key in the connection
+// and token collections. Its catalogs are below it. A project's store,
+// which holds one owner's connections, names them by name alone.
+func (s *ConnectionStore) recordID(key connection.Key) string {
+	if s.project != "" {
+		return key.Name
+	}
 	return workspaceSegment(key.Workspace) + "/" + key.Name
 }
 
-func catalogRecordID(key connection.Key, service string) string {
-	return connectionRecordID(key) + "/" + service
+func (s *ConnectionStore) catalogRecordID(key connection.Key, service string) string {
+	return s.recordID(key) + "/" + service
 }
 
 // recordIDs returns the IDs of col's records under prefix, also of records

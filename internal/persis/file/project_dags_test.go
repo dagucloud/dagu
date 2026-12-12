@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,6 +74,40 @@ func TestProjectStoresLibraryDAGs(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(weather.Paths.DAGsDir, "cleanup.yaml"), []byte("steps: [\n"), 0o600))
 	err = weather.CheckStart(context.Background(), cleanup)
 	assert.ErrorContains(t, err, `library DAG `+cleanup+` cannot start in project "weather": read its DAG named cleanup in `+weather.Paths.DAGsDir)
+}
+
+// The stores of every project order their writes of a DAG file with one
+// lock: a save in one project waits while the default project, whose
+// git_sync reaches files of other projects, holds the lock of the file.
+func TestProjectStoresShareDAGFileLocks(t *testing.T) {
+	ctx := context.Background()
+	cfg := projectStoresConfig(t, true)
+	server := persisfile.NewServerStores(cfg)
+	weather := openProject(t, cfg, server, "weather")
+	defaultProject := openProject(t, cfg, server, project.DefaultName)
+	dagPath := writeDAGFile(t, filepath.Join(weather.Paths.DAGsDir, "etl.yaml"))
+
+	held, released := make(chan struct{}), make(chan struct{})
+	holder := make(chan error, 1)
+	go func() {
+		holder <- defaultProject.DAGRepository.WithFileLocks(ctx, []string{dagPath}, func() error {
+			close(held)
+			<-released
+			return nil
+		})
+	}()
+	<-held
+	saved := make(chan error, 1)
+	go func() { saved <- weather.DAGRepository.UpdateSpec(ctx, "etl", []byte(libraryTestDAG)) }()
+	select {
+	case err := <-saved:
+		close(released)
+		t.Fatalf("the save returned while the lock was held: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(released)
+	require.NoError(t, <-holder)
+	require.NoError(t, <-saved)
 }
 
 // An explicit start of a file that migration recorded as not loading until

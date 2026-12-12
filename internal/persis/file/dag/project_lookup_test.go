@@ -208,6 +208,39 @@ func TestProjectLookupRefusesOtherProjects(t *testing.T) {
 	assert.ErrorContains(t, err, `is in neither project "day-ahead" nor the library`)
 }
 
+// A caller whose file lies in a directory that belongs to no project, such
+// as a temporary directory, finds a DAG of that directory by name, as v2
+// does. A project's caller still reaches no such file.
+func TestProjectLookupCallerOutsideProjects(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	child := writeDAG(t, filepath.Join(outside, "child.yaml"))
+
+	store := l.store(project.DefaultName, WithSearchPaths([]string{outside, l.library}))
+	assert.Equal(t, sameAs(t, child), sourcePath(t, store, "child"))
+
+	weather := writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
+	store = l.store("weather", WithSearchPaths([]string{filepath.Dir(weather), l.library}))
+	_, err := store.Get(t.Context(), child)
+	assert.ErrorContains(t, err, `is in neither project "weather" nor the library`)
+}
+
+// A relative search directory, as the "." of a queued run that has no
+// file, is the process's working directory, which no caller chose, so the
+// lookup does not take a DAG file from it. Not parallel: it changes the
+// working directory.
+func TestProjectLookupRelativeSearchPath(t *testing.T) {
+	l := newProjectLayout(t)
+	outside := t.TempDir()
+	writeDAG(t, filepath.Join(outside, "child.yaml"))
+	t.Chdir(outside)
+
+	_, err := l.store(project.DefaultName, WithSearchPaths([]string{".", l.library})).Get(t.Context(), "child")
+	require.ErrorIs(t, err, persis.ErrDAGNotFound)
+}
+
 // The default project's DAG directory may hold the other DAG roots. Files
 // there belong to the innermost root, so the default project does not reach
 // by path a project's DAG, or a file in paths.projects_dir that no project
@@ -358,6 +391,29 @@ func TestProjectCatalogInPlaceFiles(t *testing.T) {
 		"invoices": sameAs(t, moved), "reports": sameAs(t, ownReports), "audit": sameAs(t, checks),
 	}, listed(weather))
 	assert.Empty(t, l.inPlace.files["weather"])
+}
+
+// A missing project, whose DAG directory is gone and which runs no file in
+// place, has no DAGs. Its catalog is empty rather than an error, so pages
+// and searches that read every project the caller can see still answer,
+// and reading it does not make the directory again.
+func TestProjectCatalogMissingDir(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
+	// A project keeps its DAG index in its state directory.
+	weather := l.store("weather", WithIndexDir(t.TempDir()))
+	catalog, err := weather.Catalog(t.Context())
+	require.NoError(t, err)
+	require.Len(t, catalog.Items, 1)
+
+	require.NoError(t, os.RemoveAll(l.dir("weather")))
+	catalog, err = weather.Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Items)
+	assert.Empty(t, catalog.Issues)
+	assert.NoDirExists(t, l.dir("weather"))
 }
 
 // A default-project file that migration recorded for an unsettled

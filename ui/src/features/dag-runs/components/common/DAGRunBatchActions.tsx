@@ -81,6 +81,21 @@ function DAGRunBatchActions({
   const [useCurrentDagFile, setUseCurrentDagFile] = React.useState(false);
   const [rescheduleSourceLoading, setRescheduleSourceLoading] =
     React.useState(false);
+  const clearSelectionRef = React.useRef<HTMLButtonElement>(null);
+  // True after "Select all loaded" is activated while it holds focus. The
+  // button unmounts once every loaded run is selected, which would drop
+  // keyboard focus to the document.
+  const refocusAfterSelectAllRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (!refocusAfterSelectAllRef.current) {
+      return;
+    }
+    refocusAfterSelectAllRef.current = false;
+    if (document.activeElement === document.body) {
+      clearSelectionRef.current?.focus();
+    }
+  });
 
   const summaryText =
     selectedCount === 0
@@ -229,20 +244,27 @@ function DAGRunBatchActions({
         >
           {summaryText}
         </div>
-        {/* Bulk actions appear only once there is something to act on. */}
+        {/* Select all stays until every loaded run is selected; bulk actions
+            appear only once there is something to act on. */}
         <div className="flex flex-wrap items-center gap-2">
-          {selectedCount === 0 ? (
+          {selectedCount < loadedCount && (
             <Button
               variant="ghost"
               size="xs"
-              onClick={onSelectAllLoaded}
-              disabled={loadedCount === 0 || isRunning}
+              onClick={(event) => {
+                refocusAfterSelectAllRef.current =
+                  document.activeElement === event.currentTarget;
+                onSelectAllLoaded();
+              }}
+              disabled={isRunning}
             >
               <I18nText text={'Select all loaded'} />
             </Button>
-          ) : (
+          )}
+          {selectedCount > 0 && (
             <>
               <Button
+                ref={clearSelectionRef}
                 variant="ghost"
                 size="xs"
                 onClick={onClearSelection}

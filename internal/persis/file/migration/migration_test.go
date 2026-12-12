@@ -116,6 +116,8 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	services.set(serviceregistry.ServiceNameScheduler, serviceregistry.HostInfo{ID: "s1", Host: "host-a"})
 	services.set(serviceregistry.ServiceNameCoordinator, serviceregistry.HostInfo{ID: "c1", Host: "host-b"})
 	m, ticks := newTestMigrator(t, dataDir, services, []move{mv})
+	var claimed atomic.Bool
+	m.OnClaim(func() { claimed.Store(true) })
 
 	done := runAsync(m)
 	tickWaiting(t, ticks, done)
@@ -125,6 +127,7 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 		WaitingFor: []string{"coordinator c1 on host-b", "scheduler s1 on host-a"},
 	}
 	assert.Equal(t, waiting, m.Progress())
+	assert.True(t, claimed.Load(), "the process that holds the lock claims it before it waits")
 	assert.DirExists(t, mv.From, "nothing moves while v2 processes live")
 	status, found, err := m.journal.readStatus()
 	require.NoError(t, err)
@@ -137,8 +140,9 @@ func TestRunWaitsForV2Processes(t *testing.T) {
 	assert.DirExists(t, mv.To)
 }
 
-// A second process waits while the first holds the lock, reports the first
-// one's progress, and returns once it finishes, without planning.
+// A second process waits while the first holds the lock, which counts as
+// claimed, reports the first one's progress, and returns once it finishes,
+// without planning.
 func TestRunWaitsForAnotherProcess(t *testing.T) {
 	t.Parallel()
 	dataDir := t.TempDir()
@@ -157,10 +161,13 @@ func TestRunWaitsForAnotherProcess(t *testing.T) {
 
 	second, ticks := newTestMigrator(t, dataDir, &fakeServices{}, nil)
 	second.planMoves = refusePlan(t)
+	var claimed atomic.Bool
+	second.OnClaim(func() { claimed.Store(true) })
 	secondDone := runAsync(second)
 	tickWaiting(t, ticks, secondDone)
 
 	assert.Equal(t, Progress{Phase: phaseMoving, Total: 1}, second.Progress())
+	assert.True(t, claimed.Load())
 
 	close(release)
 	require.NoError(t, <-firstDone)

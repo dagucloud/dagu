@@ -104,7 +104,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	defer leaveGate()
-	if untrustedRun(ctx) && !node.Step().IsUntrusted() {
+	if guardedStepFiles(ctx) && !node.Step().IsUntrusted() {
 		ctx = untrusted.WithGitSafetyContext(ctx)
 		var removeHome func()
 		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
@@ -234,8 +234,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		// its action published before it failed.
 		node.clearOutputsValue()
 		node.clearStepOutputsValue()
-		if errors.Is(err, untrusted.ErrRunAborted) {
-			// The run still stops.
+		if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
+			// The run still stops, or an unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr
@@ -335,6 +335,9 @@ func (e *StepExecutor) setupExecutorSideChannels(cmd executor.Executor, node *No
 	}
 	if aware, ok := cmd.(executor.SecretMaskerAware); ok {
 		aware.SetSecretMasker(node.outputs.addSecrets)
+	}
+	if aware, ok := cmd.(executor.StdoutLogAware); ok {
+		aware.SetStdoutLog(node.GetStdout())
 	}
 
 	aware, readsCheck := cmd.(executor.RepeatCheckAware)

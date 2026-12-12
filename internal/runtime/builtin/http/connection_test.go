@@ -258,19 +258,6 @@ func TestConnectionUnboundTarget(t *testing.T) {
 	assert.Empty(t, srv.authorizations())
 }
 
-// A Microsoft connection, whose token depends on the resource, fails with
-// a message saying so.
-func TestConnectionMicrosoft(t *testing.T) {
-	t.Parallel()
-	srv := newAPIServer(t, func(w nethttp.ResponseWriter, _ *nethttp.Request) { _, _ = w.Write([]byte("ok")) })
-	source := srv.source()
-	source.conn.Provider = connection.ProviderMicrosoft
-
-	_, _, err := runConnected(t, srv, source, get(srv.srv.URL+"/v1/items"))
-	require.ErrorContains(t, err, "cannot use a Microsoft connection yet")
-	assert.Empty(t, srv.authorizations())
-}
-
 // An mcp connection's token is for its MCP server, so the step fails
 // before a request, naming the field and the consumer that takes it.
 func TestConnectionMCP(t *testing.T) {

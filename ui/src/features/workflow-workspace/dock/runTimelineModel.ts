@@ -364,6 +364,7 @@ export const TRIGGER_TYPES: readonly TriggerType[] = [
   TriggerType.backfill,
   TriggerType.restart,
   TriggerType.file,
+  TriggerType.a2a,
   TriggerType.unknown,
 ];
 
