@@ -104,3 +104,26 @@ func TestHandlerWithoutProjectsSkipsProjectWorkers(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, workers.Workers)
 }
+
+// The worker list says whether the coordinator serves projects, as a poll
+// does, whether it keeps worker heartbeats in memory or in a store, so the
+// check of a worker with projects on reads it there.
+func TestGetWorkersSaysWhetherItServesProjects(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range map[string]HandlerConfig{
+		"InMemory": {},
+		"Store":    {WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())},
+	} {
+		h := NewHandler(cfg)
+		resp, err := h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
+		require.NoError(t, err, name)
+		assert.False(t, resp.Projects, name)
+
+		h.projects = stubProjects{}
+		resp, err = h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
+		require.NoError(t, err, name)
+		assert.True(t, resp.Projects, name)
+		h.Close(context.Background())
+	}
+}
