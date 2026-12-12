@@ -2,7 +2,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import { fits, readToolInput } from '../widgets/toolInput';
+import {
+  fits,
+  objectForm,
+  readToolInput,
+  type InputShape,
+} from '../widgets/toolInput';
+
+/** The shape of the input `value` of a schema whose properties are given. */
+function shapeOf(
+  value: unknown,
+  extra: Record<string, unknown> = {}
+): InputShape | undefined {
+  return readToolInput({
+    type: 'object',
+    properties: { value },
+    ...extra,
+  })?.properties.value;
+}
 
 describe('readToolInput', () => {
   // MCP gives `{}` for a tool without an input schema.
@@ -14,6 +31,99 @@ describe('readToolInput', () => {
     ['a list', { type: 'array', items: { type: 'string' } }],
   ])('lists no input for %s', (_, schema) => {
     expect(readToolInput(schema)).toBeNull();
+  });
+
+  // Each case is a schema that real servers send, and how the form takes
+  // its value: as fields, or as text or JSON of the types that it names.
+  it.each<[string, unknown, InputShape]>([
+    ['a nullable string', { type: ['string', 'null'] }, { kind: 'text' }],
+    [
+      'several types',
+      { type: ['string', 'number'] },
+      { kind: 'free', types: ['string', 'number'] },
+    ],
+    [
+      'listed values with null and numbers',
+      { enum: [1, 2, null] },
+      { kind: 'choice', values: [1, 2] },
+    ],
+    [
+      'a map of strings',
+      { type: 'object', additionalProperties: { type: 'string' } },
+      { kind: 'map' },
+    ],
+    [
+      'an object without properties',
+      { type: 'object' },
+      { kind: 'free', types: ['object'] },
+    ],
+    [
+      'an array without items',
+      { type: 'array' },
+      { kind: 'free', types: ['array'] },
+    ],
+    [
+      'a union of typed branches',
+      { oneOf: [{ type: 'string' }, { type: 'object' }] },
+      { kind: 'free', types: ['string', 'object'] },
+    ],
+    [
+      'allOf',
+      { allOf: [{ type: 'string' }, { minLength: 1 }] },
+      { kind: 'free' },
+    ],
+    [
+      'a remote reference',
+      { $ref: 'https://example.com/s.json' },
+      { kind: 'free' },
+    ],
+    // The pointer does not decode.
+    ['a malformed pointer', { $ref: '#/$defs/%' }, { kind: 'free' }],
+    [
+      'a description beside a reference',
+      { $ref: '#/$defs/Id', description: 'The id.' },
+      { kind: 'text', description: 'The id.' },
+    ],
+  ])('reads %s', (_, schema, shape) => {
+    expect(
+      shapeOf(schema, {
+        $defs: { Id: { type: 'string', description: 'An id.' } },
+      })
+    ).toEqual(shape);
+  });
+
+  it('reads the escapes of a pointer', () => {
+    expect(
+      shapeOf(
+        { $ref: '#/$defs/a~1b%20c~0' },
+        { $defs: { 'a/b c~': { type: 'integer' } } }
+      )
+    ).toEqual({ kind: 'scalar', type: 'integer' });
+  });
+
+  it('requires only the inputs that it lists', () => {
+    expect(
+      readToolInput({
+        type: 'object',
+        properties: { a: { type: 'string' } },
+        required: ['a', 'b'],
+      })?.required
+    ).toEqual(['a']);
+  });
+
+  // A schema without additionalProperties takes any other key.
+  it.each<[string, unknown, InputShape | null]>([
+    ['no rule', undefined, { kind: 'free' }],
+    ['false', false, null],
+    ['a schema', { type: 'integer' }, { kind: 'scalar', type: 'integer' }],
+  ])('reads the other keys of an object with %s', (_, rule, extra) => {
+    expect(
+      readToolInput({
+        type: 'object',
+        properties: { a: { type: 'string' } },
+        ...(rule === undefined ? {} : { additionalProperties: rule }),
+      })?.extra
+    ).toEqual(extra);
   });
 
   it('reads a schema that refers to itself without end', () => {
@@ -32,19 +142,90 @@ describe('readToolInput', () => {
       kind: 'object',
       properties: { child: { kind: 'free' } },
       required: [],
+      extra: { kind: 'free' },
     });
+  });
+
+  // Each level refers to the next definition twice: read in full, the
+  // schema of about 2.5 KB would make 2^25 shapes.
+  it('reads a schema that shares its definitions within bounds', () => {
+    const defs: Record<string, unknown> = { D0: { type: 'string' } };
+    for (let level = 1; level <= 25; level++) {
+      const ref = { $ref: `#/$defs/D${level - 1}` };
+      defs[`D${level}`] = {
+        type: 'object',
+        properties: { left: ref, right: ref },
+      };
+    }
+    const input = readToolInput({
+      type: 'object',
+      properties: { root: { $ref: '#/$defs/D25' } },
+      $defs: defs,
+    })!;
+
+    let shapes = 0;
+    const count = (shape: InputShape) => {
+      shapes++;
+      if (shape.kind === 'object') {
+        Object.values(shape.properties).forEach(count);
+      }
+    };
+    count(input);
+    expect(shapes).toBeLessThan(1000);
+    expect(objectForm(input, {}).schema.properties).toHaveProperty('root');
+  });
+
+  // A key such as __proto__ is a key of the input, not of the prototype.
+  it('builds a form with no key of the prototype', () => {
+    const input = readToolInput(
+      JSON.parse(
+        '{"type":"object","properties":{"__proto__":{"type":"string"},"title":{"type":"string"}}}'
+      )
+    )!;
+    const form = objectForm(input, {});
+
+    expect(Object.keys(input.properties)).toEqual(['__proto__', 'title']);
+    // The form cannot set __proto__: it leaves the input out.
+    expect(Object.keys(form.schema.properties!)).toEqual(['title']);
+    expect(Object.getPrototypeOf(form.schema.properties)).toBe(
+      Object.prototype
+    );
   });
 });
 
 describe('fits', () => {
   const input = readToolInput({
     type: 'object',
-    properties: { title: { type: 'string' } },
+    properties: {
+      title: { type: 'string' },
+      size: { type: 'integer' },
+      level: { enum: ['low', 'high'] },
+      tags: { type: 'array', items: { type: 'string' } },
+      owner: {
+        type: 'object',
+        properties: { team: { type: 'string' } },
+      },
+    },
   })!;
 
   // A key that every object inherits is not an input.
   it('takes no key that the input does not list', () => {
     expect(fits(input, { title: 'a' })).toBe(true);
     expect(fits(input, { toString: 'a' })).toBe(false);
+  });
+
+  it.each<[string, unknown, boolean]>([
+    ['a number as text', { title: 3 }, true],
+    ['a reference for a number', { size: '${params.size}' }, true],
+    ['a list for a number', { size: [1] }, false],
+    ['an unlisted text', { level: 'mid' }, true],
+    ['an unlisted number', { level: 2 }, false],
+    ['a list of text', { tags: ['a'] }, true],
+    ['a list with an object', { tags: [{}] }, false],
+    // The fields of an object cannot show a key that it does not list.
+    ['an object with another key', { owner: { id: 3 } }, false],
+    ['no value', { title: null }, true],
+  ])('tells whether the fields show %s', (_, value, expected) => {
+    expect(fits(input, value)).toBe(expected);
   });
 });

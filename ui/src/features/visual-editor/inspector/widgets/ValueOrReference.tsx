@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FieldProps, RJSFSchema } from '@rjsf/utils';
+import { getUiOptions, type FieldProps, type RJSFSchema } from '@rjsf/utils';
 import { useState, type ReactElement } from 'react';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
 import { Input } from '@/components/ui/input';
@@ -91,14 +91,20 @@ function valueKind(schema: RJSFSchema): ScalarKind | 'choice' {
   return scalarUnionKind(schema) ?? 'integer';
 }
 
-function listedValues(schema: RJSFSchema): Choice[] {
-  return (schema.enum ?? []).filter(
-    (value): value is Choice =>
-      typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean'
+function isChoice(value: unknown): value is Choice {
+  return (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
   );
 }
+
+function listedValues(schema: RJSFSchema): Choice[] {
+  return (schema.enum ?? []).filter(isChoice);
+}
+
+// The option of a value that the list lacks; the others are indexes.
+const KEPT_CHOICE = 'kept';
 
 /**
  * The buttons that switch a field between the ways it takes its value, each
@@ -182,12 +188,28 @@ const VALUE_MODES = [
 ] as const;
 
 /**
+ * The `ui:options` key of a field whose reference reaches its reader as
+ * text, as an argument of an MCP tool does: the field says so.
+ */
+export const REFERENCE_AS_TEXT_OPTION = 'referenceAsText';
+
+/** Says that a reference is sent as text, under a field that takes one. */
+export function ReferenceAsTextNote(): ReactElement {
+  return (
+    <p className="text-xs text-muted-foreground">
+      <I18nText text="A reference is sent as text." />
+    </p>
+  );
+}
+
+/**
  * rjsf field for a scalar that also takes a `${...}` reference: a toggle
  * between "Value" (a number input, a switch, or a list of the values that
  * the schema lists) and "Reference" (a `ReferenceInput`). The scalar is the
  * schema's type, or the scalar branch of its union with a string. The start
  * mode follows the current value: a string is a reference, unless it is a
- * listed value. A mode change sends nothing until the user enters a value.
+ * listed value. A value that the list lacks shows as its own choice. A mode
+ * change sends nothing until the user enters a value.
  */
 export function ValueOrReferenceField(props: FieldProps): ReactElement {
   const {
@@ -197,6 +219,7 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
     disabled,
     readonly,
     schema,
+    uiSchema,
     name,
     required,
     registry,
@@ -232,22 +255,26 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
     );
   } else if (kind === 'choice') {
     const index = choices.indexOf(formData as Choice);
+    const kept = index < 0 && isChoice(formData) ? String(formData) : undefined;
     input = (
       <select
         id={fieldPathId.$id}
         aria-label={label}
         className={SELECT_CLASS}
-        value={index < 0 ? '' : String(index)}
-        disabled={locked}
-        onChange={(event) =>
-          send(
-            event.target.value === ''
-              ? undefined
-              : choices[Number(event.target.value)]
-          )
+        value={
+          index < 0 ? (kept === undefined ? '' : KEPT_CHOICE) : String(index)
         }
+        disabled={locked}
+        onChange={(event) => {
+          const picked = event.target.value;
+          if (picked === KEPT_CHOICE) return;
+          send(picked === '' ? undefined : choices[Number(picked)]);
+        }}
       >
         <option value="">{ts('Not set')}</option>
+        {kept === undefined ? null : (
+          <option value={KEPT_CHOICE}>{kept}</option>
+        )}
         {choices.map((choice, position) => (
           <option key={position} value={String(position)}>
             {String(choice)}
@@ -302,6 +329,10 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
         />
         <div className="min-w-0 flex-1">{input}</div>
       </div>
+      {mode === 'reference' &&
+      getUiOptions(uiSchema)[REFERENCE_AS_TEXT_OPTION] === true ? (
+        <ReferenceAsTextNote />
+      ) : null}
     </div>
   );
 }

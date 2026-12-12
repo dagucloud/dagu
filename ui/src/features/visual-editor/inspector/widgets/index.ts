@@ -9,6 +9,7 @@ import type {
 import { schemaFormWidgets } from '@/features/dags/components/dag-execution/schemaFormWidgets';
 import type { EditorConnections, ReferenceCandidate } from '../../contracts';
 import { ConnectionField } from './ConnectionField';
+import { JsonValueField } from './JsonValueField';
 import { KeyValueField } from './KeyValueWidget';
 import { McpArgumentsField } from './McpArgumentsField';
 import { McpServerField, McpToolField } from './McpToolFields';
@@ -61,6 +62,7 @@ export const inspectorFields: RegistryFieldsType = {
   McpServer: McpServerField,
   McpTool: McpToolField,
   McpArguments: McpArgumentsField,
+  JsonValue: JsonValueField,
 };
 
 /** Templates merged over `schemaFormTemplates`: nested objects collapse. */

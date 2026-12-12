@@ -1512,6 +1512,14 @@ export const baseEnglish = {
   "Couldn't list the tools of {server}: {error}":
     "Couldn't list the tools of {server}: {error}",
   "Couldn't list the tools: {error}": "Couldn't list the tools: {error}",
+  JSON: 'JSON',
+  'Not valid JSON': 'Not valid JSON',
+  'A reference is sent as text.': 'A reference is sent as text.',
+  'Add an argument': 'Add an argument',
+  'Argument name': 'Argument name',
+  'This connection needs a server.': 'This connection needs a server.',
+  'Several servers list {tool}. Choose a server.':
+    'Several servers list {tool}. Choose a server.',
   'Step YAML': 'Step YAML',
   'Line {line}, column {column}: {message}':
     'Line {line}, column {column}: {message}',

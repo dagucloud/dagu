@@ -1543,7 +1543,7 @@ export const baseFrench = {
   Fields: 'Champs',
   'Not in the inputs of {tool}': 'Absents des entrées de {tool}',
   'Remove {key}': 'Supprimer {key}',
-  '{tool} lists no inputs.': "{tool} n'a aucune entrée.",
+  '{tool} lists no inputs.': '{tool} n’a aucune entrée.',
   'Choose a server': 'Choisir un serveur',
   'Search servers': 'Rechercher des serveurs',
   Servers: 'Serveurs',
@@ -1560,9 +1560,18 @@ export const baseFrench = {
   "Couldn't list the tools of this connection.":
     'Impossible de lister les outils de cette connexion.',
   "Couldn't list the tools of {server}: {error}":
-    'Impossible de lister les outils de {server} : {error}',
+    'Impossible de lister les outils de {server}\u00a0: {error}',
   "Couldn't list the tools: {error}":
-    'Impossible de lister les outils : {error}',
+    'Impossible de lister les outils\u00a0: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON non valide',
+  'A reference is sent as text.':
+    'Une référence est envoyée sous forme de texte.',
+  'Add an argument': 'Ajouter un argument',
+  'Argument name': 'Nom de l’argument',
+  'This connection needs a server.': 'Cette connexion nécessite un serveur.',
+  'Several servers list {tool}. Choose a server.':
+    'Plusieurs serveurs proposent {tool}. Choisissez un serveur.',
   'Step YAML': 'YAML de l’étape',
   'Line {line}, column {column}: {message}':
     'Ligne {line}, colonne {column}\u00a0: {message}',

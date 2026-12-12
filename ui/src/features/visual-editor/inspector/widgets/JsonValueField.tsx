@@ -1,0 +1,222 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { getUiOptions, type FieldProps } from '@rjsf/utils';
+import { useId, useState, type ReactElement } from 'react';
+import { Textarea } from '@/components/ui/textarea';
+import { ReferenceInput } from '@/features/visual-editor/references';
+import { I18nText } from '@/i18n/I18nText';
+import type { ReferenceCandidate } from '../../contracts';
+import { contextCandidates } from './ReferenceTextWidget';
+import {
+  FieldLabel,
+  ModeToggle,
+  ReferenceAsTextNote,
+} from './ValueOrReference';
+
+/** A type that a JSON Schema `type` names. */
+export type JsonType =
+  | 'string'
+  | 'number'
+  | 'integer'
+  | 'boolean'
+  | 'object'
+  | 'array'
+  | 'null';
+
+/** The `ui:options` key of the types that a JsonValue field takes; none for any. */
+export const JSON_TYPES_OPTION = 'jsonTypes';
+
+type JsonMode = 'text' | 'json';
+
+const TEXT_MODE = ['text', 'Text'] as const;
+const JSON_MODE = ['json', 'JSON'] as const;
+
+function jsonText(value: unknown): string {
+  return value === undefined ? '' : JSON.stringify(value, null, 2);
+}
+
+/**
+ * JSON of a value, kept as typed. A text that parses is sent as its value
+ * at once; one that does not stays on screen, marked, and is not sent.
+ */
+function JsonInput({
+  id,
+  label,
+  value,
+  locked,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: unknown;
+  locked: boolean;
+  onChange(value: unknown): void;
+}): ReactElement {
+  const errorId = useId();
+  const text = jsonText(value);
+  const [draft, setDraft] = useState(text);
+  const [invalid, setInvalid] = useState(false);
+  // The value that draft stands for: another one comes from outside.
+  const [shown, setShown] = useState(text);
+  if (text !== shown) {
+    setShown(text);
+    setDraft(text);
+    setInvalid(false);
+  }
+
+  return (
+    <>
+      <Textarea
+        id={id}
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid ? errorId : undefined}
+        className="min-h-16 resize-y overflow-auto px-2 py-1 font-mono text-xs"
+        spellCheck={false}
+        value={draft}
+        disabled={locked}
+        onChange={(event) => {
+          const next = event.target.value;
+          setDraft(next);
+          if (next.trim() === '') {
+            setInvalid(false);
+            setShown('');
+            onChange(undefined);
+            return;
+          }
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(next);
+          } catch {
+            setInvalid(true);
+            return;
+          }
+          setInvalid(false);
+          setShown(jsonText(parsed));
+          onChange(parsed);
+        }}
+      />
+      {invalid ? (
+        <p id={errorId} className="text-xs text-error">
+          <I18nText text="Not valid JSON" />
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * A value of any JSON type: text, which takes a `${...}` reference, or
+ * JSON, which is sent as the value that it parses to. types limits the
+ * modes to the ones that hold its types, beside the one that holds the
+ * current value. The start mode follows the value. A mode change sends
+ * nothing until the user enters a value.
+ */
+export function JsonValueEditor({
+  id,
+  label,
+  value,
+  types,
+  locked,
+  candidates,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: unknown;
+  types?: readonly JsonType[];
+  locked: boolean;
+  candidates: ReferenceCandidate[];
+  onChange(value: unknown): void;
+}): ReactElement {
+  const takesText = !types || types.includes('string');
+  const takesJson = !types || types.some((type) => type !== 'string');
+  const isText = typeof value === 'string';
+  const modes = [
+    ...(takesText || isText ? [TEXT_MODE] : []),
+    ...(takesJson || (value !== undefined && !isText) ? [JSON_MODE] : []),
+  ];
+  const [chosen, setMode] = useState<JsonMode>(() =>
+    isText || (value === undefined && takesText) ? 'text' : 'json'
+  );
+  const mode = modes.some(([target]) => target === chosen)
+    ? chosen
+    : (modes[0]?.[0] ?? 'json');
+
+  return (
+    <div className="space-y-1">
+      {modes.length > 1 ? (
+        <ModeToggle
+          modes={modes}
+          mode={mode}
+          disabled={locked}
+          className="w-max"
+          onChange={setMode}
+        />
+      ) : null}
+      {mode === 'text' ? (
+        <>
+          <ReferenceInput
+            id={id}
+            aria-label={label}
+            value={typeof value === 'string' ? value : ''}
+            candidates={candidates}
+            disabled={locked}
+            onChange={(text) => onChange(text === '' ? undefined : text)}
+          />
+          {takesText ? null : <ReferenceAsTextNote />}
+        </>
+      ) : (
+        <JsonInput
+          id={id}
+          label={label}
+          value={value}
+          locked={locked}
+          onChange={onChange}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * rjsf field for a value that the form cannot show as fields, such as an
+ * input of an MCP tool without properties or of a union: text or JSON
+ * (`JsonValueEditor`), for the types in `JSON_TYPES_OPTION`.
+ */
+export function JsonValueField(props: FieldProps): ReactElement {
+  const {
+    formData,
+    onChange,
+    fieldPathId,
+    disabled,
+    readonly,
+    schema,
+    uiSchema,
+    name,
+    required,
+    registry,
+  } = props;
+  const label = schema.title ?? name;
+  return (
+    <div className="space-y-1">
+      <FieldLabel
+        label={label}
+        required={required}
+        description={schema.description}
+      />
+      <JsonValueEditor
+        id={fieldPathId.$id}
+        label={label}
+        value={formData}
+        types={
+          getUiOptions(uiSchema)[JSON_TYPES_OPTION] as JsonType[] | undefined
+        }
+        locked={Boolean(disabled || readonly)}
+        candidates={contextCandidates(registry.formContext)}
+        onChange={(value) => onChange(value, fieldPathId.path)}
+      />
+    </div>
+  );
+}

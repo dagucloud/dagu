@@ -1474,6 +1474,14 @@ export const baseChinese = {
   "Couldn't list the tools of {server}: {error}":
     '无法列出 {server} 的工具：{error}',
   "Couldn't list the tools: {error}": '无法列出工具：{error}',
+  JSON: 'JSON',
+  'Not valid JSON': '不是有效的 JSON',
+  'A reference is sent as text.': '引用以文本形式发送。',
+  'Add an argument': '添加参数',
+  'Argument name': '参数名',
+  'This connection needs a server.': '此连接需要指定服务器。',
+  'Several servers list {tool}. Choose a server.':
+    '多个服务器都列出了 {tool}。请选择一个服务器。',
   'Step YAML': '步骤 YAML',
   'Line {line}, column {column}: {message}':
     '第 {line} 行，第 {column} 列：{message}',

@@ -1530,6 +1530,14 @@ export const baseJapanese = {
   "Couldn't list the tools of {server}: {error}":
     '{server} のツールを一覧できませんでした: {error}',
   "Couldn't list the tools: {error}": 'ツールを一覧できませんでした: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'JSON として正しくありません',
+  'A reference is sent as text.': '参照はテキストとして送られます。',
+  'Add an argument': '引数を追加',
+  'Argument name': '引数名',
+  'This connection needs a server.': 'この接続にはサーバーの指定が必要です。',
+  'Several servers list {tool}. Choose a server.':
+    '複数のサーバーに {tool} があります。サーバーを選択してください。',
   'Step YAML': 'ステップの YAML',
   'Line {line}, column {column}: {message}': '{line} 行 {column} 列: {message}',
   'Schema warnings': 'スキーマの警告',

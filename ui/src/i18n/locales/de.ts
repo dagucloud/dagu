@@ -1542,6 +1542,14 @@ export const baseGerman = {
     'Die Tools von {server} konnten nicht aufgelistet werden: {error}',
   "Couldn't list the tools: {error}":
     'Die Tools konnten nicht aufgelistet werden: {error}',
+  JSON: 'JSON',
+  'Not valid JSON': 'Kein gültiges JSON',
+  'A reference is sent as text.': 'Ein Verweis wird als Text gesendet.',
+  'Add an argument': 'Argument hinzufügen',
+  'Argument name': 'Name des Arguments',
+  'This connection needs a server.': 'Diese Verbindung braucht einen Server.',
+  'Several servers list {tool}. Choose a server.':
+    'Mehrere Server führen {tool}. Wählen Sie einen Server.',
   'Step YAML': 'Schritt-YAML',
   'Line {line}, column {column}: {message}':
     'Zeile {line}, Spalte {column}: {message}',

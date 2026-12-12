@@ -137,6 +137,28 @@ describe('ValueOrReferenceField', () => {
     expect(screen.getByLabelText('level')).toHaveValue('${LEVEL}');
   });
 
+  // The value stays in the step, so the list shows it rather than "Not set".
+  it('shows a value that the schema lacks as a choice of its own', () => {
+    const { onChange } = renderInspectorForm(
+      {
+        type: 'object',
+        properties: { level: { title: 'level', enum: ['low', 'high'] } },
+      },
+      { level: 'medium' },
+      { uiSchema: { level: { 'ui:field': 'ValueOrReference' } } }
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Value' }));
+    const select = screen.getByRole('combobox', { name: 'level' });
+
+    expect(select).toHaveDisplayValue('medium');
+    expect(
+      within(select)
+        .getAllByRole('option')
+        .map((option) => option.textContent)
+    ).toEqual(['Not set', 'medium', 'low', 'high']);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('disables the toggle and the input of a disabled form', () => {
     renderInspectorForm(schema, { limit: 2 }, { disabled: true, uiSchema });
     expect(screen.getByLabelText('limit')).toBeDisabled();
