@@ -788,21 +788,23 @@ function WorkflowOverlayHost(): React.ReactElement | null {
             <LayoutChromeContext.Provider value={null}>
               <LazyRouteErrorBoundary>
                 <React.Suspense fallback={<RouteFallback />}>
-                  <Routes
-                    key={project}
-                    location={isOpen ? location : shown.panel}
-                  >
-                    <Route
-                      path="/dags/:fileName/:tab"
-                      element={<DAGDetails />}
-                    />
-                    <Route path="/dags/:fileName/" element={<DAGDetails />} />
-                    {/* From the click until the URL names the workflow. */}
-                    <Route
-                      path="*"
-                      element={<OverlayLoading target={overlay.target} />}
-                    />
-                  </Routes>
+                  <ProjectLinkGate location={isOpen ? location : shown.panel}>
+                    <Routes
+                      key={project}
+                      location={isOpen ? location : shown.panel}
+                    >
+                      <Route
+                        path="/dags/:fileName/:tab"
+                        element={<DAGDetails />}
+                      />
+                      <Route path="/dags/:fileName/" element={<DAGDetails />} />
+                      {/* From the click until the URL names the workflow. */}
+                      <Route
+                        path="*"
+                        element={<OverlayLoading target={overlay.target} />}
+                      />
+                    </Routes>
+                  </ProjectLinkGate>
                 </React.Suspense>
               </LazyRouteErrorBoundary>
             </LayoutChromeContext.Provider>

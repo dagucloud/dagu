@@ -77,8 +77,9 @@ export function persistProject(name: string): void {
 
 // A page of one resource of a project: a workflow and its runs, a run, a
 // backfill, a queue, a wiki page, or a connection.
+// The router matches paths without regard to case.
 const PROJECT_RESOURCE_PAGE =
-  /^\/(dags|dag-runs|backfills|queues|wiki|connections)\/[^/]/;
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections)\/[^/]/i;
 
 // The list page of each kind of resource page.
 const RESOURCE_LISTS: Record<string, string> = {
@@ -103,7 +104,7 @@ export function showsProjectResource(pathname: string): boolean {
  * '' when it shows no resource of a project.
  */
 export function projectResourceList(pathname: string): string {
-  const kind = PROJECT_RESOURCE_PAGE.exec(pathname)?.[1];
+  const kind = PROJECT_RESOURCE_PAGE.exec(pathname)?.[1]?.toLowerCase();
   return kind ? (RESOURCE_LISTS[kind] ?? '') : '';
 }
 

@@ -4,7 +4,8 @@
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
-import { WithProjectsOn } from '@/test/projects';
+import { ProjectContext } from '@/contexts/ProjectContext';
+import { projectsOn, WithProjectsOn } from '@/test/projects';
 import { ProjectLinkGate } from '../ProjectLinkGate';
 
 function renderGate(path: string) {
@@ -29,6 +30,8 @@ describe('ProjectLinkGate', () => {
     ['a wiki page', '/wiki/runbook?project=weather', '/wiki'],
     ['a queue', '/queues/nightly?project=weather', '/queues'],
     ['a connection', '/connections/tracker?project=weather', '/connections'],
+    // The router matches paths without regard to case.
+    ['a workflow in another case', '/DAGS/forecast?project=weather', '/dags'],
   ])('stands in for %s of a project the user cannot see', (_, path, list) => {
     renderGate(path);
 
@@ -45,6 +48,20 @@ describe('ProjectLinkGate', () => {
       'href',
       `${list}?project=payments`
     );
+  });
+
+  // Until the list answers, the page waits rather than read the resource.
+  it('shows nothing of a resource until the projects are known', () => {
+    render(
+      <MemoryRouter initialEntries={['/dags/forecast?project=weather']}>
+        <ProjectContext.Provider value={{ ...projectsOn, projects: [] }}>
+          <ProjectLinkGate>
+            <p>resource of the selected project</p>
+          </ProjectLinkGate>
+        </ProjectContext.Provider>
+      </MemoryRouter>
+    );
+    expect(screen.queryByText('resource of the selected project')).toBeNull();
   });
 
   it('shows a resource of a project the user can see', () => {
