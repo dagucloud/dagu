@@ -1,14 +1,20 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { useSSE } from '@/hooks/useSSE';
 import { useEditorConnections } from '../useEditorConnections';
 
 vi.mock('@/hooks/api', () => ({ useClient: vi.fn(), useQuery: vi.fn() }));
+vi.mock('@/hooks/useSSE', () => ({ useSSE: vi.fn() }));
 
 // useQuery's swr-openapi type is too deep for tsc to instantiate against
 // the mock helpers, so the mocks are given minimal shapes here.
@@ -17,6 +23,9 @@ const useQueryMock = vi.mocked(useQuery) as unknown as {
   mockReturnValue: (value: unknown) => void;
 };
 const getTools = vi.fn();
+const mutate = vi.fn();
+// The last connection attention of the live stream.
+const stream = { data: null as unknown };
 
 function lastQuery(): unknown[] {
   const calls = useQueryMock.mock.calls;
@@ -27,22 +36,41 @@ const tracker = {
   name: 'tracker',
   provider: 'mcp',
   services: [],
+  status: 'needs_reconnect',
+  account: 'ops@example.com',
 };
 
-function renderConnections(remoteNode: string, spec: string) {
+function renderConnections(
+  remoteNode: string,
+  spec: string,
+  options: { workspace?: string; projects?: boolean } = {}
+) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-      {children}
+      <ProjectContext.Provider
+        value={{ enabled: options.projects ?? false } as ProjectContextValue}
+      >
+        {children}
+      </ProjectContext.Provider>
     </ConfigContext.Provider>
   );
-  return renderHook(() => useEditorConnections('', remoteNode, spec), {
-    wrapper,
-  });
+  return renderHook(
+    () => useEditorConnections(options.workspace ?? '', remoteNode, spec),
+    { wrapper }
+  );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useQueryMock.mockReturnValue({ data: { connections: [tracker] } });
+  stream.data = null;
+  useQueryMock.mockReturnValue({ data: { connections: [tracker] }, mutate });
+  vi.mocked(useSSE).mockImplementation(() => ({
+    data: stream.data,
+    error: null,
+    isConnected: true,
+    isConnecting: false,
+    shouldUseFallback: false,
+  }));
   getTools.mockResolvedValue({ data: { servers: [] } });
   vi.mocked(useClient).mockReturnValue({
     GET: getTools,
@@ -57,7 +85,7 @@ describe('useEditorConnections', () => {
 
     expect(lastQuery()[1]).toBeNull();
     expect(getTools).not.toHaveBeenCalled();
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual({ state: 'unavailable' });
   });
 
   it('reads the list once, without retrying a failure', () => {
@@ -71,6 +99,52 @@ describe('useEditorConnections', () => {
     expect(options).toMatchObject({ shouldRetryOnError: false });
   });
 
+  it('gives the status and account of each connection', () => {
+    const { result } = renderConnections('local', '', { workspace: 'ops' });
+
+    expect(result.current).toEqual({
+      state: 'ready',
+      workspace: 'ops',
+      list: [
+        {
+          name: 'tracker',
+          provider: 'mcp',
+          status: 'needs_reconnect',
+          account: 'ops@example.com',
+          tools: { state: 'unread' },
+        },
+      ],
+      refresh: expect.any(Function),
+    });
+  });
+
+  it('tells a list that loads from one that failed', () => {
+    useQueryMock.mockReturnValue({ data: undefined });
+    expect(renderConnections('local', '').result.current).toEqual({
+      state: 'loading',
+    });
+
+    useQueryMock.mockReturnValue({ data: undefined, error: new Error('x') });
+    expect(renderConnections('local', '').result.current).toEqual({
+      state: 'failed',
+      refresh: expect.any(Function),
+    });
+  });
+
+  // A project owns the connections of its DAGs: the API refuses a
+  // workspace for them, so a DAG's workspace label must not reach it.
+  it('reads the project connections for a DAG with a workspace label', () => {
+    const { result } = renderConnections('local', '', {
+      workspace: 'ops',
+      projects: true,
+    });
+
+    expect(lastQuery()[1]).toEqual({
+      params: { query: { workspace: 'global', remoteNode: 'local' } },
+    });
+    expect(result.current).toMatchObject({ workspace: 'global' });
+  });
+
   it.each([
     ['a comment', 'steps:\n  - with:\n      connection: tracker # issues\n'],
     ['a flow mapping', 'steps:\n  - with: {connection: tracker, tool: x}\n'],
@@ -81,5 +155,42 @@ describe('useEditorConnections', () => {
     expect(getTools.mock.calls[0]?.[1]).toMatchObject({
       params: { path: { name: 'tracker' } },
     });
+  });
+
+  it('tells the tools of a named connection as they load', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    getTools.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { result } = renderConnections('local', 'connection: tracker\n');
+
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() => expect(tools()).toEqual({ state: 'loading' }));
+    await act(async () => answer({ data: { servers: [] } }));
+    expect(tools()).toEqual({ state: 'ready', servers: [] });
+  });
+
+  // A reconnect in another tab changes the attention that the live stream
+  // sends: the list, and the tools that failed, are read again.
+  it('reads again when the connection attention changes', async () => {
+    getTools.mockRejectedValueOnce(new Error('needs reconnect'));
+    stream.data = { needsReconnect: 1 };
+    const { result, rerender } = renderConnections(
+      'local',
+      'connection: tracker\n'
+    );
+    const tools = () =>
+      result.current.state === 'ready' ? result.current.list[0]?.tools : null;
+    await waitFor(() => expect(tools()).toEqual({ state: 'failed' }));
+    // The attention that the stream holds at the start changes nothing.
+    expect(mutate).not.toHaveBeenCalled();
+
+    stream.data = { needsReconnect: 0 };
+    rerender();
+
+    expect(mutate).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(tools()).toEqual({ state: 'ready', servers: [] })
+    );
+    expect(getTools).toHaveBeenCalledTimes(2);
   });
 });
