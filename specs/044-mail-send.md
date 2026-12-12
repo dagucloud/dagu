@@ -29,7 +29,7 @@ With `with.mailbox`, `mail.send` sends through that mail account instead, as
 connection (`mail_accounts.<address>.connection`, [Spec 107](107-connections.md)),
 whose token goes only to an SMTP server on the connection's bound hosts.
 
-`smtp.connection` (experimental, behind `experimental_connections`) names a
+`smtp.connection` names a
 connection in the run's project ([Spec 107](107-connections.md)) in place of
 `password` or `oauth`. It needs `host` and `username`, and `port` defaults to
 587. The connection's token signs in with SASL `XOAUTH2`, over TLS on port 465

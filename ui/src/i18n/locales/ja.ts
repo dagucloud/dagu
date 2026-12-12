@@ -1516,6 +1516,16 @@ export const baseJapanese = {
   'Other keys': 'その他のキー',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'このアクションのパラメーターにはフォームがありません。YAML セクションで編集してください。',
+  'Choose a connection': '接続を選択',
+  'Search connections': '接続を検索',
+  'No matching connections': '一致する接続がありません',
+  'No connection that this field can use yet.':
+    'このフィールドで使える接続はまだありません。',
+  'Unknown connection': '不明な接続',
+  'Not for this field': 'このフィールドでは使えません',
+  'Use the name {name}': '名前 {name} を使う',
+  'Clear the connection': '接続をクリア',
+  'Open the connection to fix it': '接続を開いて修正する',
   'Edit the other fields in YAML':
     'その他のフィールドは YAML で編集してください',
   Routes: 'ルート',

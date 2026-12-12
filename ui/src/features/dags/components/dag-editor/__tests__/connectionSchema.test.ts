@@ -1,49 +1,73 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName } from '@/api/v1/schema';
-import { realSchema } from '@/features/visual-editor/inspector/__tests__/realSchema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import {
+  rawSchema,
+  realSchema,
+} from '@/features/visual-editor/inspector/__tests__/realSchema';
 import { getSchemaAtPath, type JSONSchema } from '@/lib/schema-utils';
 import { describe, expect, it } from 'vitest';
-import type { EditorConnectionHint } from '../connectionSchema';
+import {
+  connectionFieldUse,
+  connectionNamePattern,
+  type ConnectionUse,
+  type EditorConnectionHint,
+} from '../connectionSchema';
 import { buildAugmentedDAGSchema } from '../customActionSchema';
 
 const tracker: EditorConnectionHint = {
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
-  servers: [
-    {
-      server: '',
-      tools: [
-        {
-          name: 'create_issue',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string', description: 'Issue title' },
-              labels: { type: 'array' },
+  status: ConnectionStatus.connected,
+  tools: {
+    state: 'ready',
+    servers: [
+      {
+        server: '',
+        tools: [
+          {
+            name: 'create_issue',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Issue title' },
+                labels: { type: 'array' },
+              },
             },
           },
-        },
-        { name: 'list_issues', inputSchema: { type: 'object' } },
-      ],
-    },
-  ],
+          { name: 'list_issues', inputSchema: { type: 'object' } },
+        ],
+      },
+    ],
+  },
 };
 const github: EditorConnectionHint = {
   name: 'github',
   provider: ConnectionProviderName.oauth2,
+  status: ConnectionStatus.connected,
+  tools: { state: 'none' },
 };
 // A connection whose services are presets with MCP servers.
 const notes: EditorConnectionHint = {
   name: 'notes',
   provider: ConnectionProviderName.google,
-  servers: [
-    {
-      server: 'drive',
-      tools: [{ name: 'add_note', inputSchema: { type: 'object' } }],
-    },
-  ],
+  status: ConnectionStatus.needs_reconnect,
+  tools: {
+    state: 'ready',
+    servers: [
+      {
+        server: 'drive',
+        tools: [{ name: 'add_note', inputSchema: { type: 'object' } }],
+      },
+    ],
+  },
+};
+const claude: EditorConnectionHint = {
+  name: 'claude',
+  provider: ConnectionProviderName.model,
+  status: ConnectionStatus.connected,
+  tools: { state: 'none' },
 };
 
 // The with block of an mcp.call step that names tracker.
@@ -56,7 +80,7 @@ describe.skipIf(!realSchema)('connection completion', () => {
     [],
     [],
     [],
-    [tracker, github, notes]
+    [tracker, github, notes, claude]
   );
   const definitions = schema.definitions!;
   // The schema of a field of the config named definition, for its YAML.
@@ -64,7 +88,8 @@ describe.skipIf(!realSchema)('connection completion', () => {
     getSchemaAtPath(definitions[definition] as JSONSchema, [field], yaml);
 
   // An mcp connection's token is only for its MCP server, so a field that
-  // sends the token to bound hosts does not offer it.
+  // sends the token to bound hosts does not offer it. A model connection
+  // holds a model key, which only model steps take.
   it('offers each field the connections it can use', () => {
     expect(at('mcpCallActionConfig', 'connection')?.examples).toEqual([
       'tracker',
@@ -85,6 +110,20 @@ describe.skipIf(!realSchema)('connection completion', () => {
     ]);
   });
 
+  it('offers a model field only the model connections', () => {
+    for (const definition of [
+      'chatCompletionActionConfig',
+      'agentRunActionConfig',
+      'llmConfig',
+    ]) {
+      expect(at(definition, 'connection')?.examples).toEqual(['claude']);
+    }
+    // A model of the fallback list names its own connection.
+    const models = definitions.llmConfig!.properties!.model!.oneOf![1]!;
+    const items = models.items as JSONSchema;
+    expect(items.properties!.connection!.examples).toEqual(['claude']);
+  });
+
   it('offers the tools and argument keys of the named connection', () => {
     const tool = at('mcpCallActionConfig', 'tool', trackerCall);
     expect(tool?.examples).toEqual(['create_issue', 'list_issues']);
@@ -102,5 +141,55 @@ describe.skipIf(!realSchema)('connection completion', () => {
     expect(at('mcpCallActionConfig', 'tool', notesCall)?.examples).toEqual([
       'add_note',
     ]);
+  });
+});
+
+// Each object of the DAG schema with a connection property, by the
+// definition that holds it and its path there ('#' for the root), with the
+// use of its field: null for a connection that is not a connection name. A
+// new one fails here until its use is decided, since the use comes from the
+// names of its sibling properties.
+const CONNECTION_FIELDS: Record<string, ConnectionUse | null> = {
+  '#.properties.smtp': 'token',
+  httpExecutorConfig: 'token',
+  mailAccount: 'token',
+  mcpCallActionConfig: 'mcp',
+  llmConfig: 'model',
+  'llmConfig.properties.model.oneOf.1.items': 'model',
+  chatCompletionActionConfig: 'model',
+  agentRunActionConfig: 'model',
+  harnessProviderConfig: null,
+  harnessExecutorConfig: null,
+};
+
+describe.skipIf(!rawSchema || !realSchema)('connection fields', () => {
+  it('gives every connection field of the DAG schema its use', () => {
+    const pattern = connectionNamePattern(realSchema!)!;
+    const found: Record<string, ConnectionUse | null> = {};
+    // The schema as written holds each field once; the dereferenced one,
+    // walked beside it, holds the field as the editor reads it.
+    const walk = (raw: unknown, resolved: unknown, path: string[]) => {
+      if (typeof raw !== 'object' || raw === null) {
+        return;
+      }
+      const node = raw as JSONSchema;
+      if (node.properties?.connection) {
+        found[path.join('.')] = connectionFieldUse(
+          resolved as JSONSchema,
+          pattern
+        );
+      }
+      for (const [key, child] of Object.entries(raw)) {
+        const next = (resolved as Record<string, unknown> | undefined)?.[key];
+        walk(child, next, [...path, key]);
+      }
+    };
+    const { definitions, ...root } = rawSchema!;
+    walk(root, realSchema, ['#']);
+    for (const [name, definition] of Object.entries(definitions ?? {})) {
+      walk(definition, realSchema!.definitions![name], [name]);
+    }
+
+    expect(found).toEqual(CONNECTION_FIELDS);
   });
 });

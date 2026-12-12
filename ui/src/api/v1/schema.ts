@@ -5367,7 +5367,7 @@ export interface paths {
         };
         /**
          * Get the notification connection
-         * @description Experimental: needs experimental_connections. Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
+         * @description Returns the connection that the notification SMTP settings sign in with, which belongs to no workspace and that no DAG can name. Needs the role that changes the notification settings.
          */
         get: operations["getNotificationConnection"];
         put?: never;
@@ -7158,7 +7158,7 @@ export interface components {
             /** @description Clear the stored SMTP password. */
             clearPassword?: boolean;
             oauth?: components["schemas"]["NotificationSMTPOAuthSettingsInput"] | null;
-            /** @description Experimental: needs experimental_connections. Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
+            /** @description Sign in with XOAUTH2 through the notification connection, in place of password or oauth. Needs host, port, and username; the host must be one of the connection's bound hosts. */
             connection?: boolean;
             /** @description Default sender address for notification email channels */
             from?: string;
@@ -12206,12 +12206,22 @@ export interface components {
             artifactDir: string;
             /** @description The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart */
             runWorkDir: string;
+            /** @description The number of the workspace's own secrets that moved into the project */
+            secrets: number;
+            /** @description The number of the workspace's own profile defaults that moved into the project */
+            profileDefaults: number;
+            /** @description The number of the workspace's own notification routes that moved into the project */
+            notificationRoutes: number;
+            /** @description The number of the workspace's own incident policies that moved into the project */
+            incidentPolicies: number;
         };
         MigrationReportMove: {
             from: string;
             to: string;
             /** @description The directories in from that stayed where they were, such as the admin logs in the log directory */
             stays?: string[];
+            /** @description What happened to the entries after the move, as when those of each workspace moved on to its project */
+            note?: string;
         };
         MigrationAttentionGroup: {
             /**
