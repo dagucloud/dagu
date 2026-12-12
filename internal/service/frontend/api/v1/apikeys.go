@@ -322,17 +322,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 			return nil, errAPIKeyNeedsAdmin
 		}
 	}
-	// A service-account key's account, as it was, decides whether the
-	// request changed the account.
-	var accountBefore *auth.ServiceAccount
-	if input.Role != nil || input.WorkspaceAccess != nil || input.ProjectGrants != nil || input.ServiceAccountName != nil {
-		if currentKey == nil {
-			if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
-				return nil, err
-			}
-		}
-		accountBefore = keyServiceAccount(currentKey)
-	}
+	var accountChange accountChange
+	input.Check = manager.checkAccountChange(&accountChange, apiKeyNotFoundError(), errAPIKeyNeedsAdmin)
 
 	key, err := a.authService.UpdateAPIKey(ctx, request.KeyId, input)
 	if err != nil {
@@ -401,8 +392,8 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		updateDetails["project_grants"] = *input.ProjectGrants
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
-	if accountBefore != nil && key.AttributionClass == auth.APIKeyAttributionServiceAccount {
-		a.logServiceAccountUpdate(ctx, accountBefore, keyServiceAccount(key))
+	if accountChange.seen {
+		a.logServiceAccountUpdate(ctx, &accountChange.before, &accountChange.after)
 	}
 
 	return api.UpdateAPIKey200JSONResponse{

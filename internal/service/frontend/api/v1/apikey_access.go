@@ -100,6 +100,34 @@ func (m *apiKeyManager) managesAccount(account *auth.ServiceAccount) bool {
 	})
 }
 
+// accountChange is an account as stored before a change and as the change
+// stores it, as the last run of a check saw them.
+type accountChange struct {
+	before, after auth.ServiceAccount
+	seen          bool
+}
+
+// checkAccountChange returns the check of a change to a service account,
+// which applies the manage rule to the account as stored when the change is
+// written, since another process may have changed it after the caller read
+// it. The stored account must be one the caller manages, else notFound, and
+// so must the result, else needsAdmin. Each run records what it saw in
+// change.
+func (m *apiKeyManager) checkAccountChange(
+	change *accountChange, notFound, needsAdmin error,
+) func(before, after *auth.ServiceAccount) error {
+	return func(before, after *auth.ServiceAccount) error {
+		change.before, change.after, change.seen = *before, *after, true
+		if !m.managesAccount(before) {
+			return notFound
+		}
+		if !m.managesAccount(after) {
+			return needsAdmin
+		}
+		return nil
+	}
+}
+
 // projectGrants resolves the project names of grants. A project the caller
 // cannot see is reported as one that does not exist.
 func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.ProjectGrant, error) {

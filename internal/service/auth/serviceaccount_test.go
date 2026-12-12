@@ -393,6 +393,85 @@ func TestUpdateAPIKeyKeepsConcurrentDisable(t *testing.T) {
 	}
 }
 
+// A key's access change through /api-keys checks the account as stored: a
+// promotion another process wrote before the change refuses it, and a
+// refused key write does not undo a demotion written after the change.
+func TestUpdateAPIKeyAccountRaces(t *testing.T) {
+	ctx := context.Background()
+	refused := errors.New("refused")
+	setRole := func(data *keyData, id string, role auth.Role) func() {
+		return func() {
+			account, err := data.accounts().GetByID(ctx, id)
+			require.NoError(t, err)
+			account.Role = role
+			require.NoError(t, data.accounts().Update(ctx, account))
+		}
+	}
+	start := func(t *testing.T) (*keyData, *Service, *CreateAPIKeyResult) {
+		data := newKeyData()
+		svc := data.start(t)
+		created, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "ci", Role: auth.RoleViewer}, "admin-id")
+		require.NoError(t, err)
+		_, err = svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "taken", Role: auth.RoleViewer}, "admin-id")
+		require.NoError(t, err)
+		return data, svc, created
+	}
+
+	t.Run("PromotedBeforeTheWrite", func(t *testing.T) {
+		data, svc, created := start(t)
+		accountID := created.APIKey.ServiceAccountID
+		svc.serviceAccountStore = &beforeAccountWrite{
+			ServiceAccountStore: svc.serviceAccountStore, hook: setRole(data, accountID, auth.RoleAdmin),
+		}
+		_, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{
+			Role: new(auth.RoleOperator),
+			Check: func(before, _ *auth.ServiceAccount) error {
+				if before.Role == auth.RoleAdmin {
+					return refused
+				}
+				return nil
+			},
+		})
+		require.ErrorIs(t, err, refused)
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		assert.Equal(t, auth.RoleAdmin, account.Role)
+		assert.Equal(t, auth.RoleViewer, data.storedKey(t, created.APIKey.ID).Role, "the key is not written")
+	})
+
+	t.Run("DemotedAfterTheWrite", func(t *testing.T) {
+		data, svc, created := start(t)
+		accountID := created.APIKey.ServiceAccountID
+		svc.serviceAccountStore = &afterAccountWrite{
+			ServiceAccountStore: svc.serviceAccountStore, hook: setRole(data, accountID, auth.RoleOperator),
+		}
+		_, err := svc.UpdateAPIKey(ctx, created.APIKey.ID, UpdateAPIKeyInput{
+			Role: new(auth.RoleAdmin), Name: new("taken"),
+		})
+		require.ErrorIs(t, err, auth.ErrAPIKeyAlreadyExists)
+		account, err := data.accounts().GetByID(ctx, accountID)
+		require.NoError(t, err)
+		assert.Equal(t, auth.RoleOperator, account.Role, "the later demotion stays")
+	})
+}
+
+// afterAccountWrite runs hook once, after the first account write.
+type afterAccountWrite struct {
+	auth.ServiceAccountStore
+	hook func()
+}
+
+func (s *afterAccountWrite) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	account, err := s.ServiceAccountStore.Modify(ctx, id, mutate)
+	if s.hook != nil {
+		s.hook()
+		s.hook = nil
+	}
+	return account, err
+}
+
 // beforeAccountWrite runs hook once, before the first account write.
 type beforeAccountWrite struct {
 	auth.ServiceAccountStore

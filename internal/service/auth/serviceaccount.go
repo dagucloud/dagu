@@ -213,9 +213,7 @@ func (s *Service) UpdateServiceAccount(
 	// The account is written first: it decides what its keys may do, and
 	// each key keeps a copy of its access and name for older releases.
 	account, err := s.serviceAccountStore.Modify(ctx, id, func(account *auth.ServiceAccount) error {
-		before := *account
-		before.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
-		before.ProjectGrants = slices.Clone(account.ProjectGrants)
+		before := cloneServiceAccount(account)
 		if input.Name != nil {
 			account.Name = *input.Name
 		}
@@ -382,20 +380,28 @@ func (s *Service) serviceAccountsByID(ctx context.Context) (map[string]*auth.Ser
 // gets a number, since /api-keys never refuses a request for a name.
 // Only the access and name are written, over the account as stored, so a
 // change another process made to its other fields, such as a disable, stays.
-// account is set to the stored result.
-func (s *Service) updateServiceAccount(ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, name *string) error {
+// check, when set, is given the account as stored and as it would be
+// stored. account is set to the stored result.
+func (s *Service) updateServiceAccount(
+	ctx context.Context, account *auth.ServiceAccount, key *auth.APIKey, name *string,
+	check func(before, after *auth.ServiceAccount) error,
+) error {
 	base := ""
 	if name != nil && *name != account.Name {
 		base = serviceAccountName(*name, key.Name, key.ID)
 	}
 	for n := 1; ; n++ {
 		stored, err := s.serviceAccountStore.Modify(ctx, account.ID, func(stored *auth.ServiceAccount) error {
+			before := cloneServiceAccount(stored)
 			stored.Role = key.Role
 			stored.WorkspaceAccess = auth.CloneWorkspaceAccess(key.WorkspaceAccess)
 			stored.ProjectGrants = slices.Clone(key.ProjectGrants)
 			stored.UpdatedAt = key.UpdatedAt
 			if base != "" {
 				stored.Name = auth.NumberedServiceAccountName(base, n)
+			}
+			if check != nil {
+				return check(&before, stored)
 			}
 			return nil
 		})
@@ -411,9 +417,13 @@ func (s *Service) updateServiceAccount(ctx context.Context, account *auth.Servic
 }
 
 // restoreServiceAccount gives the stored account the access and name of
-// previous, keeping its other fields as stored.
-func (s *Service) restoreServiceAccount(ctx context.Context, previous *auth.ServiceAccount) error {
+// previous, keeping its other fields as stored, if it is still written, the
+// account this request stored. A later write is left as it is, and logged.
+func (s *Service) restoreServiceAccount(ctx context.Context, previous, written *auth.ServiceAccount) error {
 	_, err := s.serviceAccountStore.Modify(ctx, previous.ID, func(stored *auth.ServiceAccount) error {
+		if !sameServiceAccount(stored, written) {
+			return errServiceAccountChanged
+		}
 		stored.Name = previous.Name
 		stored.Role = previous.Role
 		stored.WorkspaceAccess = auth.CloneWorkspaceAccess(previous.WorkspaceAccess)
@@ -421,7 +431,33 @@ func (s *Service) restoreServiceAccount(ctx context.Context, previous *auth.Serv
 		stored.UpdatedAt = previous.UpdatedAt
 		return nil
 	})
+	if errors.Is(err, errServiceAccountChanged) {
+		slog.Warn("a refused API key change left its service account, which another write changed since",
+			"serviceAccountID", previous.ID)
+		return nil
+	}
 	return err
+}
+
+// errServiceAccountChanged stops a restore of an account that another write
+// changed.
+var errServiceAccountChanged = errors.New("service account changed")
+
+// sameServiceAccount reports whether a and b hold the same fields.
+func sameServiceAccount(a, b *auth.ServiceAccount) bool {
+	return a.Name == b.Name && a.Description == b.Description && a.Role == b.Role &&
+		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
+		slices.Equal(a.ProjectGrants, b.ProjectGrants) &&
+		a.Disabled == b.Disabled && a.UpdatedAt.Equal(b.UpdatedAt)
+}
+
+// cloneServiceAccount returns a copy of account that shares no slice or
+// pointer with it.
+func cloneServiceAccount(account *auth.ServiceAccount) auth.ServiceAccount {
+	clone := *account
+	clone.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
+	clone.ProjectGrants = slices.Clone(account.ProjectGrants)
+	return clone
 }
 
 // serviceAccountForKey returns the account with ID id that key is given:

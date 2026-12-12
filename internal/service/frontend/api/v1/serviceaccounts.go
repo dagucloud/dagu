@@ -200,27 +200,16 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 			return nil, err
 		}
 	}
-	// The rule applies to the account as stored when the change is written,
-	// which another process may have changed since the read above.
-	var before auth.ServiceAccount
-	input.Check = func(stored, after *auth.ServiceAccount) error {
-		before = *stored
-		if !manager.managesAccount(stored) {
-			return serviceAccountNotFoundError()
-		}
-		if !manager.managesAccount(after) {
-			return errServiceAccountNeedsAdmin
-		}
-		return nil
-	}
+	var change accountChange
+	input.Check = manager.checkAccountChange(&change, serviceAccountNotFoundError(), errServiceAccountNeedsAdmin)
 
 	account, err := a.authService.UpdateServiceAccount(ctx, request.ServiceAccountId, input)
 	if err != nil {
 		return nil, serviceAccountError(err)
 	}
 
-	a.logServiceAccountUpdate(ctx, &before, account)
-	if before.Disabled != account.Disabled {
+	a.logServiceAccountUpdate(ctx, &change.before, account)
+	if change.before.Disabled != account.Disabled {
 		action := "service_account_enable"
 		if account.Disabled {
 			action = "service_account_disable"

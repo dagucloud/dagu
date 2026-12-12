@@ -715,6 +715,11 @@ type UpdateAPIKeyInput struct {
 	ServiceAccountName *string
 	// ProjectGrants, when non-nil, replaces the key's project grants.
 	ProjectGrants *[]auth.ProjectGrant
+	// Check, when set and the change writes a service-account key's account,
+	// is given the account as stored and as it would be stored, and an error
+	// from it refuses the change. It may run more than once; the last run
+	// decides.
+	Check func(before, after *auth.ServiceAccount) error
 }
 
 // UpdateAPIKey updates an existing API key.
@@ -793,14 +798,15 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
 		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
 		previous := *account
-		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName); err != nil {
+		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName, input.Check); err != nil {
 			return nil, err
 		}
 		// The key write and a restore finish even when the request goes away,
 		// so the account and the key's copy do not stay apart.
 		ctx = context.WithoutCancel(ctx)
 		applyServiceAccount(apiKey, account)
-		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous) }
+		written := *account
+		restoreAccount = func() error { return s.restoreServiceAccount(ctx, &previous, &written) }
 	}
 
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {
