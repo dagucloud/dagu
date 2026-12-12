@@ -2,18 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
-import {
-  ChevronDown,
-  ExternalLink,
-  Loader2,
-  Plus,
-  PlugZap,
-} from 'lucide-react';
+import { ChevronDown, ExternalLink, Plus, PlugZap } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { Spinner } from '@/components/ui/spinner';
 import { useProjects, useRequestProject } from '@/contexts/ProjectContext';
 import {
   connectionFits,
@@ -258,7 +253,7 @@ function ConnectLine({
           className={ACTION_CLASS}
         >
           {fetching ? (
-            <Loader2 className="size-3 animate-spin" aria-hidden />
+            <Spinner className="size-3" />
           ) : (
             <PlugZap className="size-3" aria-hidden />
           )}
@@ -639,7 +634,7 @@ function ReadAgain({ refresh }: { refresh(): Promise<void> }): ReactElement {
         }}
         className={ACTION_CLASS}
       >
-        {reading && <Loader2 className="size-3 animate-spin" aria-hidden />}
+        {reading && <Spinner className="size-3" />}
         <I18nText text="Try again" />
       </button>
     </p>
