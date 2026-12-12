@@ -3,5 +3,5 @@
 
 package config
 
-// connectionsSwitchKey is the undocumented key that turns connections on.
+// connectionsSwitchKey is the key that turns connections off when false.
 const connectionsSwitchKey = "experimental_connections"

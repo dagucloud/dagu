@@ -1567,17 +1567,17 @@ func TestLoad_ProjectsSwitch(t *testing.T) {
 }
 
 func TestLoad_ConnectionsSwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
+	t.Run("OnByDefault", func(t *testing.T) {
+		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_connections: true\n").ConnectionsEnabled)
+		assert.False(t, loadFromYAML(t, "experimental_connections: false\n").ConnectionsEnabled)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "true"})
-		assert.True(t, cfg.ConnectionsEnabled)
+		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_CONNECTIONS": "false"})
+		assert.False(t, cfg.ConnectionsEnabled)
 	})
 }
 
