@@ -191,8 +191,7 @@ func TestUsers_RefuseWorkspaceAccess(t *testing.T) {
 		resp := request.WithBearerToken(adminToken).ExpectStatus(http.StatusBadRequest).Send(t)
 		var refused api.Error
 		resp.Unmarshal(t, &refused)
-		assert.Contains(t, refused.Message, "role", name)
-		assert.Contains(t, refused.Message, "projectGrants", name)
+		assert.Equal(t, "workspaceAccess was removed in v3.0; send role and projectGrants", refused.Message, name)
 	}
 
 	resp := server.Client().Get("/api/v1/users/" + user.Id).
