@@ -2253,8 +2253,10 @@ func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1
 	if aborting, err := attempt.IsAborting(ctx); err != nil || !aborting {
 		return false
 	}
-	h.cancelAttempt(ctx, attempt)
-	return true
+	// A cancel that fails leaves the claim, so the worker starts the run
+	// and its first heartbeat stops it, rather than the run staying queued
+	// with no task.
+	return h.cancelAttempt(ctx, attempt).Accepted
 }
 
 // isRootTask reports whether task starts or retries a root run.

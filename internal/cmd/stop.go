@@ -78,8 +78,8 @@ func runStop(ctx *Context, args []string) error {
 			return fmt.Errorf("failed to read DAG from history record: %w", err)
 		}
 		dag = d
-		if stopped, err := stopHeldRun(ctx, dag, rec, dagRunID); stopped || err != nil {
-			return err
+		if stopHeldRun(ctx, dag, rec, dagRunID) {
+			return nil
 		}
 	} else {
 		if err := ctx.refuseBlocked(args[0]); err != nil {
@@ -106,23 +106,27 @@ func runStop(ctx *Context, args []string) error {
 
 // stopHeldRun ends at the coordinator a queued run of a distributed DAG that
 // no worker has taken, as one held for a worker, which also drops the hold.
-// It reports false for any other run.
-func stopHeldRun(ctx *Context, dag *ir.DAG, attempt dagrun.Attempt, dagRunID string) (bool, error) {
+// It reports false for any other run, and when the coordinator cannot be
+// reached, so the stop records its request as for any run; the coordinator
+// then ends the run when a worker claims it.
+func stopHeldRun(ctx *Context, dag *ir.DAG, attempt dagrun.Attempt, dagRunID string) bool {
 	if !dispatch.ShouldDispatchToCoordinator(dag, ctx.coordinatorEnabled(), ctx.Config.DefaultExecMode) {
-		return false, nil
+		return false
 	}
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil || status.Status != ir.Queued || status.WorkerID != "" {
-		return false, nil
+		return false
 	}
 	client, err := ctx.coordinatorClient()
-	if err != nil {
-		return false, err
+	if err == nil {
+		err = client.RequestCancel(ctx, dag.Name, dagRunID, nil)
+		_ = client.Cleanup(ctx)
 	}
-	defer func() { _ = client.Cleanup(ctx) }()
-	if err := client.RequestCancel(ctx, dag.Name, dagRunID, nil); err != nil {
-		return false, fmt.Errorf("failed to cancel the queued dag-run %s: %w", dagRunID, err)
+	if err != nil {
+		logger.Warn(ctx, "Failed to cancel the queued dag-run at the coordinator; recording the stop request",
+			tag.DAG(dag.Name), tag.RunID(dagRunID), tag.Error(err))
+		return false
 	}
 	logger.Info(ctx, "Cancelled the queued dag-run before a worker took it", tag.DAG(dag.Name), tag.RunID(dagRunID))
-	return true, nil
+	return true
 }
