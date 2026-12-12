@@ -204,7 +204,13 @@ func (srv *Server) followProjects(t *testing.T, server *file.ServerStores) (*fil
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the default project's stores: %w", err)
 	}
-	cache := file.NewProjectStoreCache(projectregistry.New(srv.Config.Paths.DataDir), defaults, open, server.ProjectReleases)
+	registry := projectregistry.New(srv.Config.Paths.DataDir)
+	// The cache registers the default project only once it runs, which
+	// can be after the first request; register it before the server starts.
+	if _, err := registry.EnsureDefault(srv.Context); err != nil {
+		return nil, fmt.Errorf("failed to register the default project: %w", err)
+	}
+	cache := file.NewProjectStoreCache(registry, defaults, open, server.ProjectReleases)
 	ctx, cancel := context.WithCancel(srv.Context)
 	done := make(chan struct{})
 	go func() {
