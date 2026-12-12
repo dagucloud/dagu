@@ -6,6 +6,8 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Projects pages. */
 export const projectMessages = defineMessages({
   en: {
+    'Project not found': 'Project not found',
+    'Open {project}': 'Open {project}',
     '{project} has no workflow named {name}.':
       '{project} has no workflow named {name}.',
     'Open it in {project}': 'Open it in {project}',
@@ -118,6 +120,8 @@ export const projectMessages = defineMessages({
       'Ask an admin to restore its directory.',
   },
   'zh-CN': {
+    'Project not found': '找不到项目',
+    'Open {project}': '打开 {project}',
     '{project} has no workflow named {name}.':
       '{project} 中没有名为 {name} 的工作流。',
     'Open it in {project}': '在 {project} 中打开',
@@ -222,6 +226,8 @@ export const projectMessages = defineMessages({
     'Ask an admin to restore its directory.': '请让管理员恢复其目录。',
   },
   ja: {
+    'Project not found': 'プロジェクトが見つかりません',
+    'Open {project}': '{project} を開く',
     '{project} has no workflow named {name}.':
       '{project} には {name} という名前のワークフローはありません。',
     'Open it in {project}': '{project} で開く',
@@ -334,6 +340,8 @@ export const projectMessages = defineMessages({
       '管理者にディレクトリの復元を依頼してください。',
   },
   de: {
+    'Project not found': 'Projekt nicht gefunden',
+    'Open {project}': '{project} öffnen',
     '{project} has no workflow named {name}.':
       '{project} hat keinen Workflow namens {name}.',
     'Open it in {project}': 'In {project} öffnen',
@@ -450,6 +458,8 @@ export const projectMessages = defineMessages({
       'Bitten Sie einen Administrator, sein Verzeichnis wiederherzustellen.',
   },
   fr: {
+    'Project not found': 'Projet introuvable',
+    'Open {project}': 'Ouvrir {project}',
     '{project} has no workflow named {name}.':
       '{project} n’a pas de workflow nommé {name}.',
     'Open it in {project}': 'Ouvrir dans {project}',
