@@ -153,6 +153,53 @@ export function namedServers(
   return servers.filter((server) => server.server !== '');
 }
 
+/** A listed tool and its server: empty for an mcp connection's one server. */
+export interface ScopedTool {
+  server: string;
+  tool: ConnectionTool;
+}
+
+/**
+ * The listed servers whose tools an mcp.call that names server can call:
+ * the one that it names, an mcp connection's one server, or every server
+ * while it names none, since a tool picked from them names its server.
+ */
+export function serversInScope(
+  servers: ConnectionToolServer[],
+  server: string
+): ConnectionToolServer[] {
+  return servers.filter(
+    (listed) =>
+      listed.server === '' || server === '' || listed.server === server
+  );
+}
+
+/** The tools of the servers in scope of server, each with its server. */
+export function toolsInScope(
+  servers: ConnectionToolServer[],
+  server: string
+): ScopedTool[] {
+  return serversInScope(servers, server).flatMap((listed) =>
+    listed.tools.map((tool) => ({ server: listed.server, tool }))
+  );
+}
+
+/**
+ * The tool in scope of server that name names, when one server alone lists
+ * it. A name that several servers list names no tool until the call names
+ * its server.
+ */
+export function resolveTool(
+  servers: ConnectionToolServer[],
+  server: string,
+  name: string
+): ScopedTool | undefined {
+  const found = toolsInScope(servers, server).filter(
+    (listed) => listed.tool.name === name
+  );
+  return found.length === 1 ? found[0] : undefined;
+}
+
 /**
  * Completes the connection fields of schema, recognized by the pattern of
  * its connectionName definition: each field offers the names of the
@@ -206,10 +253,11 @@ export function applyConnectionCompletion(
 
 /**
  * The rules that complete an mcp.call through connection: its MCP services
- * in `server`, their tools in `tool`, and each tool's input properties as
- * the keys of `arguments`. Each rule's property extends the one in base, so
- * a reader of the matched rule alone still sees its description. An mcp
- * connection's one server has an empty name and takes no `server`.
+ * in `server`, the tools in scope of each server, and of no server
+ * (`toolsInScope`), in `tool`, and the input properties of each tool that
+ * the scope resolves (`resolveTool`) as the keys of `arguments`. Each rule's
+ * property extends the one in base, so a reader of the matched rule alone
+ * still sees its description.
  */
 function toolCompletionRules(
   connection: EditorConnectionHint,
@@ -227,25 +275,32 @@ function toolCompletionRules(
       )
     );
   }
-  for (const server of servers) {
-    if (server.tools.length === 0) {
+  // The rules of a call without a server come last: a reader that skips
+  // their `not`, as getSchemaAtPath does, takes the first rule that fits.
+  for (const scope of [...services, '']) {
+    const names = [
+      ...new Set(toolsInScope(servers, scope).map((t) => t.tool.name)),
+    ];
+    if (names.length === 0) {
       continue;
     }
-    const when: Record<string, string> = server.server
-      ? { connection: connection.name, server: server.server }
+    const when: Record<string, string> = scope
+      ? { connection: connection.name, server: scope }
       : { connection: connection.name };
+    const without = scope ? undefined : 'server';
     rules.push(
-      rule(when, {
-        tool: { ...base.tool, examples: server.tools.map((t) => t.name) },
-      })
+      rule(when, { tool: { ...base.tool, examples: names } }, without)
     );
-    for (const tool of server.tools) {
-      const keys = argumentKeys(tool.inputSchema);
+    for (const name of names) {
+      const keys = argumentKeys(
+        resolveTool(servers, scope, name)?.tool.inputSchema
+      );
       if (Object.keys(keys).length > 0) {
         rules.push(
           rule(
-            { ...when, tool: tool.name },
-            { arguments: { ...base.arguments, properties: keys } }
+            { ...when, tool: name },
+            { arguments: { ...base.arguments, properties: keys } },
+            without
           )
         );
       }
@@ -254,10 +309,14 @@ function toolCompletionRules(
   return rules;
 }
 
-/** A rule that adds then to an object whose fields equal when. */
+/**
+ * A rule that adds then to an object whose fields equal when, and that
+ * lacks the field without when one is given.
+ */
 function rule(
   when: Record<string, string>,
-  then: Record<string, JSONSchema>
+  then: Record<string, JSONSchema>,
+  without?: string
 ): JSONSchema {
   return {
     if: {
@@ -265,6 +324,7 @@ function rule(
         Object.entries(when).map(([key, value]) => [key, { const: value }])
       ),
       required: Object.keys(when),
+      ...(without ? { not: { required: [without] } } : {}),
     },
     then: { properties: then },
   };
