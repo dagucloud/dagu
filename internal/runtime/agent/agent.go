@@ -2258,12 +2258,15 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 	}
 
 	var err error
-	a.workDir, err = attempt.MaterializeWorkDir(ctx)
+	if private, ok := attempt.(runstate.PrivateWorkDirAttempt); ok {
+		a.workDir, a.privateDir, err = private.MaterializePrivateWorkDir(ctx)
+	} else {
+		a.workDir, err = attempt.MaterializeWorkDir(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
-		a.privateDir = runTreeFolder(ctx, a.workDir)
 		return nil, a.prepareWorkspace(ctx)
 	}
 
@@ -2289,24 +2292,6 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, err
 	}
 	return cleanup, nil
-}
-
-// runTreeFolder returns the private folder of a work directory that the run
-// state materialized below paths.dag_run_work_dir, or "" for any other path.
-// The file store keeps the work directories of one root run, and nothing else,
-// in <dag_run_work_dir>/<dag>/<root run>/, so that folder is private to the
-// run and to its child runs in the same process. A work directory of an
-// earlier layout, below paths.dag_runs_dir, has no private folder.
-func runTreeFolder(ctx context.Context, workDir string) string {
-	root := config.GetConfig(ctx).Paths.DAGRunWorkDir
-	if root == "" {
-		return ""
-	}
-	rel, err := filepath.Rel(root, workDir)
-	if err != nil || !filepath.IsLocal(rel) || len(strings.Split(rel, string(filepath.Separator))) != 3 {
-		return ""
-	}
-	return filepath.Dir(workDir)
 }
 
 func (a *Agent) prepareWorkspace(ctx context.Context) error {
