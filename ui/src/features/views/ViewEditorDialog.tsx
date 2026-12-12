@@ -181,8 +181,6 @@ export function ViewEditorDialog({
     const spec: ViewSpec = {
       name: trimmedName,
       type: ViewSpecType.kanban,
-      // An edit keeps the workspace of the view; a new view covers all.
-      workspace: view?.workspace ?? '',
       labels,
       dagName: dagName.trim(),
       intervalDays: Math.max(

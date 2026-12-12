@@ -3,7 +3,6 @@
 
 import { RunDateMode, RunDatePreset, ViewSpecType } from '@/api/v1/schema';
 import type { View, ViewSpec } from '@/hooks/useViews';
-import type { ViewScope } from '@/features/views/viewScope';
 
 /** ARTIFACT_PRESET_ALL selects every run regardless of date. */
 export const ARTIFACT_PRESET_ALL = RunDatePreset.all;
@@ -49,14 +48,11 @@ export function buildArtifactViewSpec(
   name: string,
   filters: ArtifactsFilterSet,
   isDefault: boolean,
-  pinned: boolean,
-  scope: ViewScope
+  pinned: boolean
 ): ViewSpec {
   return {
     name,
     type: ViewSpecType.artifact,
-    workspace: scope.workspace,
-    workspaceScope: scope.workspaceScope,
     dagName: filters.searchText,
     fileName: filters.fileName,
     dateMode: filters.dateRangeMode as RunDateMode,

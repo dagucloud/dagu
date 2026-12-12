@@ -20,7 +20,6 @@ import {
   RunDatePreset,
   RunSpecificPeriod,
   ViewSpecType,
-  ViewWorkspaceScope,
 } from '@/api/v1/schema';
 import type { View } from '@/hooks/useViews';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -230,8 +229,6 @@ function makeRunView(overrides: Partial<View> = {}): View {
     specificPeriod: RunSpecificPeriod.date,
     specificValue: '',
     pinned: false,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     createdAt: '2026-09-15T00:00:00Z',
     updatedAt: '2026-09-15T00:00:00Z',
     ...overrides,

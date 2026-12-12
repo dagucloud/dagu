@@ -6,6 +6,7 @@ package api_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -15,6 +16,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/view"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,10 +30,31 @@ type stubAuthService struct{ apiv1.AuthService }
 
 func newViewsTestAPI(t *testing.T, opts ...apiv1.APIOption) *apiv1.API {
 	t.Helper()
+	api, _ := newViewsTestAPIWithStore(t, opts...)
+	return api
+}
+
+func newViewsTestAPIWithStore(t *testing.T, opts ...apiv1.APIOption) (*apiv1.API, *persiststore.ViewStore) {
+	t.Helper()
 	vs := persiststore.NewViewStore(testutil.NewMemoryBackend().Collection(persis.CollectionViews))
 	cfg := &config.Config{}
 	allOpts := append([]apiv1.APIOption{apiv1.WithViewStore(vs)}, opts...)
-	return apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, allOpts...)
+	return apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, allOpts...), vs
+}
+
+// seedV2View stores a view as v2 saved it for a workspace scope, which the
+// API no longer takes.
+func seedV2View(t *testing.T, vs *persiststore.ViewStore, v view.View) *view.View {
+	t.Helper()
+	v.ID = uuid.NewString()
+	if v.CreatedAt.IsZero() {
+		v.CreatedAt = time.Now().UTC()
+	}
+	v.UpdatedAt = v.CreatedAt
+	v.Normalize()
+	require.NoError(t, v.Validate())
+	require.NoError(t, vs.Create(context.Background(), &v))
+	return &v
 }
 
 func mustCreateView(t *testing.T, api *apiv1.API, ctx context.Context, spec apigen.ViewSpec) apigen.View {
@@ -86,27 +110,23 @@ func TestViewsAPI_CreatePreservesColumnVisibilityAndOrder(t *testing.T) {
 func TestViewsAPI_CreateWorkflowView(t *testing.T) {
 	t.Parallel()
 	viewType := apigen.ViewSpecTypeWorkflow
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	sortField := apigen.ViewSortFieldNextRun
 	sortOrder := apigen.ViewSortOrderDesc
 	isDefault := true
 	pinned := true
 	activeOnly := true
 	created := mustCreateView(t, newViewsTestAPI(t), context.Background(), apigen.ViewSpec{
-		Name:           "Production workflows",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		SortField:      &sortField,
-		SortOrder:      &sortOrder,
-		ActiveOnly:     &activeOnly,
-		IsDefault:      &isDefault,
-		Pinned:         &pinned,
+		Name:         "Production workflows",
+		Type:         &viewType,
+		IntervalDays: 1,
+		SortField:    &sortField,
+		SortOrder:    &sortOrder,
+		ActiveOnly:   &activeOnly,
+		IsDefault:    &isDefault,
+		Pinned:       &pinned,
 	})
 
 	assert.Equal(t, "workflow", created.Type)
-	require.NotNil(t, created.WorkspaceScope)
-	assert.Equal(t, workspaceScope, *created.WorkspaceScope)
 	require.NotNil(t, created.SortField)
 	assert.Equal(t, sortField, *created.SortField)
 	require.NotNil(t, created.SortOrder)
@@ -122,13 +142,11 @@ func TestViewsAPI_CreateWorkflowView(t *testing.T) {
 func TestViewsAPI_CreateRunView(t *testing.T) {
 	t.Parallel()
 	viewType := apigen.ViewSpecTypeRun
-	workspaceScope := apigen.ViewWorkspaceScopeWorkspace
 	dateMode := apigen.RunDateModePreset
 	datePreset := apigen.RunDatePresetLast7days
 	specificPeriod := apigen.RunSpecificPeriodDate
 	isDefault := true
 	pinned := true
-	workspace := "production"
 	dagRunId := "019df6cf-0127-7340-bd96-d51bc1453045"
 	runStatus := "5"
 	backfill := apigen.RunBackfillFilterExclude
@@ -139,8 +157,6 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 		Name:           "Failed runs",
 		Type:           &viewType,
 		IntervalDays:   1,
-		Workspace:      &workspace,
-		WorkspaceScope: &workspaceScope,
 		DagRunId:       &dagRunId,
 		RunStatus:      &runStatus,
 		Backfill:       &backfill,
@@ -155,8 +171,6 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 	})
 
 	assert.Equal(t, "run", created.Type)
-	require.NotNil(t, created.WorkspaceScope)
-	assert.Equal(t, workspaceScope, *created.WorkspaceScope)
 	require.NotNil(t, created.DagRunId)
 	assert.Equal(t, dagRunId, *created.DagRunId)
 	require.NotNil(t, created.RunStatus)
@@ -184,35 +198,29 @@ func TestViewsAPI_CreateRunView(t *testing.T) {
 func TestViewsAPI_CreateArtifactView(t *testing.T) {
 	t.Parallel()
 	viewType := apigen.ViewSpecTypeArtifact
-	workspaceScope := apigen.ViewWorkspaceScopeWorkspace
 	dateMode := apigen.RunDateModeCustom
 	datePreset := apigen.RunDatePresetAll
 	isDefault := true
 	pinned := true
-	workspace := "production"
 	dagName := "nightly-etl"
 	fileName := "*.csv"
 	fromDate := "2026-09-01T00:00"
 	toDate := "2026-09-30T23:59"
 	created := mustCreateView(t, newViewsTestAPI(t), context.Background(), apigen.ViewSpec{
-		Name:           "Nightly reports",
-		Type:           &viewType,
-		IntervalDays:   1,
-		Workspace:      &workspace,
-		WorkspaceScope: &workspaceScope,
-		DagName:        &dagName,
-		FileName:       &fileName,
-		DateMode:       &dateMode,
-		DatePreset:     &datePreset,
-		FromDate:       &fromDate,
-		ToDate:         &toDate,
-		IsDefault:      &isDefault,
-		Pinned:         &pinned,
+		Name:         "Nightly reports",
+		Type:         &viewType,
+		IntervalDays: 1,
+		DagName:      &dagName,
+		FileName:     &fileName,
+		DateMode:     &dateMode,
+		DatePreset:   &datePreset,
+		FromDate:     &fromDate,
+		ToDate:       &toDate,
+		IsDefault:    &isDefault,
+		Pinned:       &pinned,
 	})
 
 	assert.Equal(t, "artifact", created.Type)
-	require.NotNil(t, created.WorkspaceScope)
-	assert.Equal(t, workspaceScope, *created.WorkspaceScope)
 	require.NotNil(t, created.DagName)
 	assert.Equal(t, dagName, *created.DagName)
 	require.NotNil(t, created.FileName)
@@ -240,7 +248,6 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactSettings(t *testing.T) {
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	dateMode := apigen.RunDateModeCustom
 	datePreset := apigen.RunDatePresetAll
 	dagName := "nightly-etl"
@@ -249,17 +256,16 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactSettings(t *testing.T) {
 	toDate := "2026-09-30T23:59"
 	isDefault := true
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Before",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		DagName:        &dagName,
-		FileName:       &fileName,
-		DateMode:       &dateMode,
-		DatePreset:     &datePreset,
-		FromDate:       &fromDate,
-		ToDate:         &toDate,
-		IsDefault:      &isDefault,
+		Name:         "Before",
+		Type:         &viewType,
+		IntervalDays: 1,
+		DagName:      &dagName,
+		FileName:     &fileName,
+		DateMode:     &dateMode,
+		DatePreset:   &datePreset,
+		FromDate:     &fromDate,
+		ToDate:       &toDate,
+		IsDefault:    &isDefault,
 	})
 
 	resp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
@@ -294,34 +300,31 @@ func TestViewsAPI_UpdateClearsArtifactDateBound(t *testing.T) {
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	dateMode := apigen.RunDateModeCustom
 	datePreset := apigen.RunDatePresetAll
 	fromDate := "2026-09-01T00:00"
 	toDate := "2026-09-30T23:59"
 	cleared := ""
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Nightly reports",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		DateMode:       &dateMode,
-		DatePreset:     &datePreset,
-		FromDate:       &fromDate,
-		ToDate:         &toDate,
+		Name:         "Nightly reports",
+		Type:         &viewType,
+		IntervalDays: 1,
+		DateMode:     &dateMode,
+		DatePreset:   &datePreset,
+		FromDate:     &fromDate,
+		ToDate:       &toDate,
 	})
 
 	resp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
 		ViewId: created.Id,
 		Body: &apigen.ViewSpec{
-			Name:           "Nightly reports",
-			Type:           &viewType,
-			IntervalDays:   1,
-			WorkspaceScope: &workspaceScope,
-			DateMode:       &dateMode,
-			DatePreset:     &datePreset,
-			FromDate:       &fromDate,
-			ToDate:         &cleared,
+			Name:         "Nightly reports",
+			Type:         &viewType,
+			IntervalDays: 1,
+			DateMode:     &dateMode,
+			DatePreset:   &datePreset,
+			FromDate:     &fromDate,
+			ToDate:       &cleared,
 		},
 	})
 	require.NoError(t, err)
@@ -346,27 +349,24 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactFilters(t *testing.T) {
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeArtifact
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	dagName := "reporter"
 	fileName := "**/*.csv"
 	pinned := true
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Nightly reports",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		DagName:        &dagName,
-		FileName:       &fileName,
-		Pinned:         &pinned,
+		Name:         "Nightly reports",
+		Type:         &viewType,
+		IntervalDays: 1,
+		DagName:      &dagName,
+		FileName:     &fileName,
+		Pinned:       &pinned,
 	})
 
 	resp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
 		ViewId: created.Id,
 		Body: &apigen.ViewSpec{
-			Name:           "Renamed",
-			Type:           &viewType,
-			IntervalDays:   1,
-			WorkspaceScope: &workspaceScope,
+			Name:         "Renamed",
+			Type:         &viewType,
+			IntervalDays: 1,
 		},
 	})
 	require.NoError(t, err)
@@ -381,26 +381,23 @@ func TestViewsAPI_UpdatePreservesOmittedArtifactFilters(t *testing.T) {
 	assert.True(t, *updated.Pinned)
 }
 
-func TestViewsAPI_WorkflowDefaultIsSharedPerScope(t *testing.T) {
+func TestViewsAPI_OneWorkflowDefault(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeWorkflow
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	isDefault := true
 	first := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "First",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		IsDefault:      &isDefault,
+		Name:         "First",
+		Type:         &viewType,
+		IntervalDays: 1,
+		IsDefault:    &isDefault,
 	})
 	second := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Second",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		IsDefault:      &isDefault,
+		Name:         "Second",
+		Type:         &viewType,
+		IntervalDays: 1,
+		IsDefault:    &isDefault,
 	})
 
 	listResp, err := api.ListViews(ctx, apigen.ListViewsRequestObject{})
@@ -537,20 +534,18 @@ func TestViewsAPI_UpdatePreservesOmittedWorkflowSettings(t *testing.T) {
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeWorkflow
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	sortField := apigen.ViewSortFieldNextRun
 	sortOrder := apigen.ViewSortOrderDesc
 	isDefault := true
 	activeOnly := true
 	created := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Before",
-		Type:           &viewType,
-		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
-		SortField:      &sortField,
-		SortOrder:      &sortOrder,
-		ActiveOnly:     &activeOnly,
-		IsDefault:      &isDefault,
+		Name:         "Before",
+		Type:         &viewType,
+		IntervalDays: 1,
+		SortField:    &sortField,
+		SortOrder:    &sortOrder,
+		ActiveOnly:   &activeOnly,
+		IsDefault:    &isDefault,
 	})
 
 	resp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
@@ -564,8 +559,6 @@ func TestViewsAPI_UpdatePreservesOmittedWorkflowSettings(t *testing.T) {
 	require.NoError(t, err)
 	updated, ok := resp.(apigen.UpdateView200JSONResponse)
 	require.True(t, ok, "expected 200, got %T", resp)
-	require.NotNil(t, updated.WorkspaceScope)
-	assert.Equal(t, workspaceScope, *updated.WorkspaceScope)
 	require.NotNil(t, updated.SortField)
 	assert.Equal(t, sortField, *updated.SortField)
 	require.NotNil(t, updated.SortOrder)
@@ -581,7 +574,6 @@ func TestViewsAPI_UpdatePreservesOmittedRunSettings(t *testing.T) {
 	ctx := context.Background()
 	api := newViewsTestAPI(t)
 	viewType := apigen.ViewSpecTypeRun
-	workspaceScope := apigen.ViewWorkspaceScopeAll
 	dateMode := apigen.RunDateModeSpecific
 	datePreset := apigen.RunDatePresetToday
 	specificPeriod := apigen.RunSpecificPeriodMonth
@@ -595,7 +587,6 @@ func TestViewsAPI_UpdatePreservesOmittedRunSettings(t *testing.T) {
 		Name:           "Before",
 		Type:           &viewType,
 		IntervalDays:   1,
-		WorkspaceScope: &workspaceScope,
 		DagRunId:       &dagRunId,
 		RunStatus:      &runStatus,
 		DateMode:       &dateMode,
@@ -638,36 +629,72 @@ func TestViewsAPI_UpdatePreservesOmittedRunSettings(t *testing.T) {
 	assert.True(t, *updated.IsDefault)
 }
 
-func TestViewsAPI_UpdatePreservesOmittedWorkspace(t *testing.T) {
+// An edit keeps the workspace scope that v2 saved a view with, so the view
+// stays hidden from users without access to that workspace.
+func TestViewsAPI_UpdateKeepsV2Scope(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	api := newViewsTestAPI(t)
-	viewType := apigen.ViewSpecTypeWorkflow
-	workspaceScope := apigen.ViewWorkspaceScopeWorkspace
-	workspace := "prod"
-	created := mustCreateView(t, api, ctx, apigen.ViewSpec{
-		Name:           "Before",
-		Type:           &viewType,
-		IntervalDays:   1,
-		Workspace:      &workspace,
-		WorkspaceScope: &workspaceScope,
-	})
+	api, vs := newViewsTestAPIWithStore(t)
+	seeded := seedV2View(t, vs, view.View{Name: "Before", Type: view.TypeWorkflow, Workspace: "prod"})
 
+	viewType := apigen.ViewSpecTypeWorkflow
 	resp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
-		ViewId: created.Id,
-		Body: &apigen.ViewSpec{
-			Name:         "After",
-			Type:         &viewType,
-			IntervalDays: 1,
-		},
+		ViewId: seeded.ID,
+		Body:   &apigen.ViewSpec{Name: "After", Type: &viewType, IntervalDays: 1},
 	})
 	require.NoError(t, err)
-	updated, ok := resp.(apigen.UpdateView200JSONResponse)
+	_, ok := resp.(apigen.UpdateView200JSONResponse)
 	require.True(t, ok, "expected 200, got %T", resp)
-	require.NotNil(t, updated.Workspace)
-	assert.Equal(t, workspace, *updated.Workspace, "omitted workspace keeps the existing scope")
-	require.NotNil(t, updated.WorkspaceScope)
-	assert.Equal(t, workspaceScope, *updated.WorkspaceScope)
+
+	stored, err := vs.GetByID(ctx, seeded.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "After", stored.Name)
+	assert.Equal(t, "prod", stored.Workspace)
+	assert.Equal(t, view.WorkspaceScopeWorkspace, stored.WorkspaceScope)
+}
+
+// Pages open one default view per type: the default saved since v3.0, else
+// the first default that v2 kept for a workspace scope.
+func TestViewsAPI_DefaultPrefersAllScope(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	api, vs := newViewsTestAPIWithStore(t)
+	created := time.Now().UTC().Add(-time.Hour)
+	older := seedV2View(t, vs, view.View{
+		Name: "Ops", Type: view.TypeWorkflow, Workspace: "ops", Default: true, CreatedAt: created,
+	})
+	seedV2View(t, vs, view.View{
+		Name: "Unlabelled", Type: view.TypeWorkflow, WorkspaceScope: view.WorkspaceScopeDefault, Default: true,
+		CreatedAt: created.Add(time.Minute),
+	})
+
+	defaults := func() []string {
+		t.Helper()
+		resp, err := api.ListViews(ctx, apigen.ListViewsRequestObject{})
+		require.NoError(t, err)
+		listed, ok := resp.(apigen.ListViews200JSONResponse)
+		require.True(t, ok, "expected 200, got %T", resp)
+		var ids []string
+		for _, item := range listed.Views {
+			if item.IsDefault != nil && *item.IsDefault {
+				ids = append(ids, item.Id)
+			}
+		}
+		return ids
+	}
+	assert.Equal(t, []string{older.ID}, defaults())
+
+	viewType := apigen.ViewSpecTypeWorkflow
+	everything := mustCreateView(t, api, ctx, apigen.ViewSpec{
+		Name: "Everything", Type: &viewType, IntervalDays: 1, IsDefault: new(true),
+	})
+	assert.Equal(t, []string{everything.Id}, defaults())
+
+	resp, err := api.GetView(ctx, apigen.GetViewRequestObject{ViewId: older.ID})
+	require.NoError(t, err)
+	got, ok := resp.(apigen.GetView200JSONResponse)
+	require.True(t, ok, "expected 200, got %T", resp)
+	assert.Nil(t, got.IsDefault)
 }
 
 func TestViewsAPI_UpdateNotFound(t *testing.T) {
@@ -724,19 +751,18 @@ func TestViewsAPI_RBAC_WriteRequiresDeveloper(t *testing.T) {
 
 func TestViewsAPI_WorkspaceScopedVisibility(t *testing.T) {
 	t.Parallel()
-	api := newViewsTestAPI(t, apiv1.WithAuthService(stubAuthService{}))
+	api, vs := newViewsTestAPIWithStore(t, apiv1.WithAuthService(stubAuthService{}))
 
-	// Seed three views as a full-access admin.
+	// Seed two views that v2 saved for workspaces, and one that every user
+	// sees, as a full-access admin.
 	adminCtx := auth.WithUser(context.Background(), &auth.User{
 		Username:        "admin",
 		Role:            auth.RoleAdmin,
 		WorkspaceAccess: &auth.WorkspaceAccess{All: true},
 	})
-	wsA := "a"
-	wsB := "b"
-	viewA := mustCreateView(t, api, adminCtx, apigen.ViewSpec{Name: "A", IntervalDays: 1, Workspace: &wsA})
-	viewB := mustCreateView(t, api, adminCtx, apigen.ViewSpec{Name: "B", IntervalDays: 1, Workspace: &wsB})
-	mustCreateView(t, api, adminCtx, apigen.ViewSpec{Name: "All", IntervalDays: 1}) // empty workspace
+	viewA := seedV2View(t, vs, view.View{Name: "A", IntervalDays: 1, Workspace: "a"})
+	viewB := seedV2View(t, vs, view.View{Name: "B", IntervalDays: 1, Workspace: "b"})
+	mustCreateView(t, api, adminCtx, apigen.ViewSpec{Name: "All", IntervalDays: 1})
 
 	// Restricted developer with access to workspace "a" only.
 	devCtx := auth.WithUser(context.Background(), &auth.User{
@@ -761,24 +787,18 @@ func TestViewsAPI_WorkspaceScopedVisibility(t *testing.T) {
 	assert.False(t, names["B"], "inaccessible workspace view must be hidden")
 
 	// GetView on the inaccessible-workspace view returns 404 (existence hidden).
-	getB, err := api.GetView(devCtx, apigen.GetViewRequestObject{ViewId: viewB.Id})
+	getB, err := api.GetView(devCtx, apigen.GetViewRequestObject{ViewId: viewB.ID})
 	require.NoError(t, err)
 	_, ok = getB.(apigen.GetView404JSONResponse)
 	assert.True(t, ok, "get of inaccessible-workspace view must be 404")
 
-	getA, err := api.GetView(devCtx, apigen.GetViewRequestObject{ViewId: viewA.Id})
+	getA, err := api.GetView(devCtx, apigen.GetViewRequestObject{ViewId: viewA.ID})
 	require.NoError(t, err)
 	_, ok = getA.(apigen.GetView200JSONResponse)
 	assert.True(t, ok, "get of accessible-workspace view must succeed")
 
-	// Creating a view in an inaccessible workspace is denied.
-	_, err = api.CreateView(devCtx, apigen.CreateViewRequestObject{
-		Body: &apigen.ViewSpec{Name: "X", IntervalDays: 1, Workspace: &wsB},
-	})
-	require.Error(t, err, "create in inaccessible workspace must be denied")
-
 	// Deleting the inaccessible-workspace view returns 404.
-	delB, err := api.DeleteView(devCtx, apigen.DeleteViewRequestObject{ViewId: viewB.Id})
+	delB, err := api.DeleteView(devCtx, apigen.DeleteViewRequestObject{ViewId: viewB.ID})
 	require.NoError(t, err)
 	_, ok = delB.(apigen.DeleteView404JSONResponse)
 	assert.True(t, ok, "delete of inaccessible-workspace view must be 404")
@@ -786,7 +806,7 @@ func TestViewsAPI_WorkspaceScopedVisibility(t *testing.T) {
 
 func TestViewsAPI_ScopedDeveloperCanWriteOwnWorkspace(t *testing.T) {
 	t.Parallel()
-	api := newViewsTestAPI(t, apiv1.WithAuthService(stubAuthService{}))
+	api, vs := newViewsTestAPIWithStore(t, apiv1.WithAuthService(stubAuthService{}))
 
 	// A workspace-scoped developer: global VIEWER with a developer grant on "a".
 	ctx := auth.WithUser(context.Background(), &auth.User{
@@ -796,37 +816,33 @@ func TestViewsAPI_ScopedDeveloperCanWriteOwnWorkspace(t *testing.T) {
 			Grants: []auth.WorkspaceGrant{{Workspace: "a", Role: auth.RoleDeveloper}},
 		},
 	})
-	wsA := "a"
-	wsB := "b"
+	viewA := seedV2View(t, vs, view.View{Name: "A view", IntervalDays: 1, Workspace: "a"})
+	viewB := seedV2View(t, vs, view.View{Name: "B view", IntervalDays: 1, Workspace: "b"})
 
-	// Allowed to create in workspace "a" (the grant gives write) - previously
-	// rejected by the global-role check.
-	resp, err := api.CreateView(ctx, apigen.CreateViewRequestObject{
-		Body: &apigen.ViewSpec{Name: "A view", IntervalDays: 1, Workspace: &wsA},
-	})
-	require.NoError(t, err)
-	created, ok := resp.(apigen.CreateView201JSONResponse)
-	require.True(t, ok, "scoped developer must be allowed to write their workspace")
-
-	// Denied in workspace "b" (no grant) and for all-workspace views (governed
-	// by the global viewer role).
-	_, err = api.CreateView(ctx, apigen.CreateViewRequestObject{
-		Body: &apigen.ViewSpec{Name: "B view", IntervalDays: 1, Workspace: &wsB},
-	})
-	require.Error(t, err, "no write access to workspace b")
-	_, err = api.CreateView(ctx, apigen.CreateViewRequestObject{
+	// Denied for a new view, which every user sees and the global viewer
+	// role governs.
+	_, err := api.CreateView(ctx, apigen.CreateViewRequestObject{
 		Body: &apigen.ViewSpec{Name: "All view", IntervalDays: 1},
 	})
 	require.Error(t, err, "global viewer cannot write all-workspace views")
 
-	// Allowed to update their own workspace view.
+	// Allowed to update the view of workspace "a", where the grant gives
+	// write, and not the view of workspace "b".
 	updResp, err := api.UpdateView(ctx, apigen.UpdateViewRequestObject{
-		ViewId: apigen.View(created).Id,
-		Body:   &apigen.ViewSpec{Name: "A view 2", IntervalDays: 2, Workspace: &wsA},
+		ViewId: viewA.ID,
+		Body:   &apigen.ViewSpec{Name: "A view 2", IntervalDays: 2},
 	})
 	require.NoError(t, err)
-	_, ok = updResp.(apigen.UpdateView200JSONResponse)
+	_, ok := updResp.(apigen.UpdateView200JSONResponse)
 	require.True(t, ok, "scoped developer must be allowed to update their workspace view")
+
+	updResp, err = api.UpdateView(ctx, apigen.UpdateViewRequestObject{
+		ViewId: viewB.ID,
+		Body:   &apigen.ViewSpec{Name: "B view 2", IntervalDays: 2},
+	})
+	require.NoError(t, err)
+	_, ok = updResp.(apigen.UpdateView404JSONResponse)
+	require.True(t, ok, "a view of an inaccessible workspace answers 404")
 }
 
 func TestViewsAPI_StoreUnavailable(t *testing.T) {

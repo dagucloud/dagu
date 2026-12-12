@@ -39,7 +39,7 @@ describe('ViewEditorDialog', () => {
     expect(screen.getByRole('button', { name: /create/i })).toBeDisabled();
   });
 
-  it('creates a view with an empty workspace meaning all workspaces', async () => {
+  it('creates a kanban view', async () => {
     const user = userEvent.setup();
     const onSaved = vi.fn();
     render(<ViewEditorDialog open onOpenChange={vi.fn()} onSaved={onSaved} />);
@@ -52,7 +52,6 @@ describe('ViewEditorDialog', () => {
       expect.objectContaining({
         name: 'Prod',
         type: 'kanban',
-        workspace: '',
         intervalDays: 1,
         columns: [
           ViewColumn.queued,
@@ -140,7 +139,6 @@ describe('ViewEditorDialog', () => {
           id: 'v1',
           name: 'Original',
           type: 'kanban',
-          workspace: 'prod',
           intervalDays: 5,
           createdAt: '',
           updatedAt: '',
@@ -156,7 +154,7 @@ describe('ViewEditorDialog', () => {
     await waitFor(() => expect(updateView).toHaveBeenCalledTimes(1));
     expect(updateView).toHaveBeenCalledWith(
       'v1',
-      expect.objectContaining({ name: 'Renamed', workspace: 'prod' })
+      expect.objectContaining({ name: 'Renamed' })
     );
   });
 });

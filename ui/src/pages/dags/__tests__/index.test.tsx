@@ -28,7 +28,6 @@ import {
   ViewSortField,
   ViewSortOrder,
   ViewSpecType,
-  ViewWorkspaceScope,
 } from '@/api/v1/schema';
 import { ACTIVITY_WINDOW_SECONDS } from '@/features/dags/components/dag-list/activityBarsModel';
 import { useQuery } from '@/hooks/api';
@@ -466,8 +465,6 @@ function makeWorkflowView(overrides: Partial<View> = {}): View {
     id: 'production',
     name: 'Production operations',
     type: ViewSpecType.workflow,
-    workspace: '',
-    workspaceScope: ViewWorkspaceScope.all,
     labels: ['env=prod'],
     dagName: 'deploy',
     activeOnly: false,
@@ -519,8 +516,6 @@ describe('DagsPage', () => {
       const created = makeWorkflowView({
         id: 'created-view',
         name: spec.name,
-        workspace: spec.workspace,
-        workspaceScope: spec.workspaceScope,
         labels: spec.labels,
         dagName: spec.dagName,
         activeOnly: spec.activeOnly,
@@ -543,8 +538,6 @@ describe('DagsPage', () => {
         ...(index >= 0 ? sharedWorkflowViewState.views[index] : {}),
         id,
         name: spec.name,
-        workspace: spec.workspace,
-        workspaceScope: spec.workspaceScope,
         labels: spec.labels,
         dagName: spec.dagName,
         activeOnly: spec.activeOnly,
@@ -692,14 +685,6 @@ describe('DagsPage', () => {
 
   it('opens the default workflow view when the URL has no filters', () => {
     sharedWorkflowViewState.views.push(makeWorkflowView({ isDefault: true }));
-    sharedWorkflowViewState.views.push(
-      makeWorkflowView({
-        id: 'default-workspace',
-        dagName: 'wrong-scope',
-        workspaceScope: ViewWorkspaceScope.default,
-        isDefault: true,
-      })
-    );
 
     renderPage();
 
@@ -852,8 +837,6 @@ describe('DagsPage', () => {
     expect(createViewMock).toHaveBeenCalledWith({
       name: 'Production operations',
       type: ViewSpecType.workflow,
-      workspace: '',
-      workspaceScope: ViewWorkspaceScope.all,
       labels: [],
       dagName: ' deploy ',
       activeOnly: true,

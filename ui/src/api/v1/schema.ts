@@ -4782,7 +4782,7 @@ export interface paths {
         put?: never;
         /**
          * Create a view
-         * @description Creates a saved view configuration. Views are shared across users with access to their workspace scope.
+         * @description Creates a saved view configuration, which every user can see.
          */
         post: operations["createView"];
         delete?: never;
@@ -11405,11 +11405,6 @@ export interface components {
          */
         ViewColumn: ViewColumn;
         /**
-         * @description Workflows page workspace selection represented by the view.
-         * @enum {string}
-         */
-        ViewWorkspaceScope: ViewWorkspaceScope;
-        /**
          * @description Field used to sort workflows.
          * @enum {string}
          */
@@ -11448,8 +11443,6 @@ export interface components {
              * @enum {string}
              */
             type: ViewSpecType;
-            /** @description Workspace filter. Empty string means all workspaces; otherwise use a workspace name. */
-            workspace?: string;
             /** @description Label filter (AND logic), each item key or key=value. */
             labels?: string[];
             /** @description DAG name substring filter. Empty matches any. */
@@ -11479,19 +11472,17 @@ export interface components {
              * @default false
              */
             pinned: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
             activeOnly?: boolean;
-            /** @description Whether this is the default workflow view for its workspace scope. */
+            /** @description Whether the page of the view's type opens it by default. Each type has at most one default view. */
             isDefault?: boolean;
         };
         View: {
             id: string;
             name: string;
             type: string;
-            workspace?: string;
             labels?: string[];
             dagName?: string;
             /** @description Artifact file name filter. Empty matches any. */
@@ -11500,7 +11491,6 @@ export interface components {
             /** @description Visible status columns in left-to-right display order. */
             columns?: components["schemas"]["ViewColumn"][];
             pinned?: boolean;
-            workspaceScope?: components["schemas"]["ViewWorkspaceScope"];
             sortField?: components["schemas"]["ViewSortField"];
             sortOrder?: components["schemas"]["ViewSortOrder"];
             /** @description Whether the view only includes workflows that are scheduled or kept running by a restart policy of always or unless-stopped, and not suspended. */
@@ -32240,11 +32230,6 @@ export enum ViewColumn {
     review = "review",
     done = "done",
     failed = "failed"
-}
-export enum ViewWorkspaceScope {
-    all = "all",
-    default = "default",
-    workspace = "workspace"
 }
 export enum ViewSortField {
     name = "name",
