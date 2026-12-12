@@ -268,7 +268,7 @@ func TestNewStoresReportConnectionChanges(t *testing.T) {
 
 	ctx := t.Context()
 	conn, err := stores.Connections.Create(ctx, &connection.Connection{
-		Workspace: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
+		Project: project.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: "app", Grant: connection.GrantClientCredentials,
 	})
 	require.NoError(t, err)
 	update := func(fn func(*connection.TokenState)) {
