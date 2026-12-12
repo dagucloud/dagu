@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -22,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
@@ -31,13 +31,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
-// The executor of an agent.run step of the provider claude (Spec 091). The
-// step runs as harness.run on its model connection: the adapter of claude
-// points the CLI at the relay of the attempt (Spec 093). The executor
-// passes the flags of Spec 091, keeps the raw stream of the CLI, and takes
-// the result and the failure kind of the attempt from that stream. A step
-// with output_schema writes its typed result to stdout, from which the step
-// publishes each property.
+// The executor of an agent.run step (Spec 091). The step runs as harness.run
+// on its model connection: the adapter of its provider points the CLI at the
+// relay of the attempt (Spec 093). The dialect of the provider gives the
+// flags of Spec 091, and the executor keeps the raw stream of the CLI and
+// takes the result and the failure kind of the attempt from that stream. A
+// step with output_schema writes its typed result to stdout, from which the
+// step publishes each property.
 
 var _ executor.OutputsProvider = (*agentHarness)(nil)
 var _ executor.DeclaredOutputsProvider = (*agentHarness)(nil)
@@ -67,6 +67,8 @@ var errAgentRunOnWorker = errors.New("agent.run is not supported on a worker by 
 // agentHarness runs an agent.run step.
 type agentHarness struct {
 	*harnessExecutor
+	// dialect is the dialect of the step's provider.
+	dialect agentDialect
 	// schema checks the typed result. It is nil when the step has no
 	// output_schema.
 	schema *agentrun.ResultSchema
@@ -83,6 +85,111 @@ type agentHarness struct {
 	subRuns []ir.SubDAGRun
 }
 
+// agentDialect is the part of an agent.run attempt that differs from one
+// agent provider to another: the command of its CLI, how the CLI reaches the
+// tool bridge and the skills, and how its stdout reads.
+type agentDialect struct {
+	// launch returns the arguments of the CLI for one attempt, and the
+	// variables that its environment gets after those of the adapter.
+	launch func(in agentInvocation) (args, env []string)
+	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
+	// when it is nil, either in configDir, the config directory of the
+	// attempt that the adapter made, or in a new folder of step that the CLI
+	// can read and cannot change. It returns what launch passes to the CLI,
+	// or "" for nothing, with the func that removes what it wrote. That func
+	// is never nil: it removes nothing when bridgeConfig wrote nothing of its
+	// own.
+	bridgeConfig func(step *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
+	// bridgeToolPrefix starts the name that the CLI gives a tool of the
+	// bridge, and maxToolNameLen is the longest such name that it accepts.
+	bridgeToolPrefix string
+	maxToolNameLen   int
+	// mountSkills mounts skills from skillsDir in a new folder of the attempt
+	// that the CLI of step can read and cannot change. It returns the agent
+	// directory, or "" when there is no skill, and the func that removes the
+	// folder, which the caller calls after a failed mount too.
+	mountSkills func(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error)
+	// parse reads stdout, all that the CLI wrote there.
+	parse func(stdout io.Reader) (agentStream, error)
+	// bridgeUnreached, when set, follows the file at path, the stdout of the
+	// running CLI, and reports whether the CLI tells that it did not reach
+	// the tool bridge. It returns false once exited is closed. It is nil for
+	// a CLI that tells nothing about the bridge while it runs.
+	bridgeUnreached func(path string, exited <-chan struct{}) bool
+}
+
+// agentDialects are the dialects of this version, by agent provider.
+var agentDialects = map[string]agentDialect{
+	connection.ConsumerClaude: {
+		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
+		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
+		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
+	},
+}
+
+// agentInvocation is what the command of one attempt of an agent.run step
+// needs, in the terms of every provider.
+type agentInvocation struct {
+	// attempt is the config of the attempt: its provider, and its flags with
+	// the defaults of the provider and the options of the relay.
+	attempt providerConfig
+	prompt  string
+	model   string
+	// effort is empty when the step has no key effort.
+	effort string
+	// system is empty when the step has no key system, or one that adds no
+	// text.
+	system string
+	// tools holds the tool keys of the step. It is nil when the step has
+	// none.
+	tools *ir.AgentCLIConfig
+	// bridge is the tool bridge of the attempt, or nil when it has none, and
+	// bridgeConfig what the dialect's bridgeConfig returned.
+	bridge       *agenttools.Bridge
+	bridgeConfig string
+	// agentDir is the agent directory of the mounted skills. It is empty
+	// when the step has no skill.
+	agentDir string
+	// maxTurns is nil when the step has no key max_tool_iterations.
+	maxTurns *int
+	// jsonSchema is the output_schema of the step as one line of JSON. It
+	// is empty when the step has none.
+	jsonSchema string
+}
+
+// agentStream is the parsed stdout of the CLI of an attempt.
+type agentStream interface {
+	// transcript returns what the attempt takes from the stream of a CLI
+	// that exited with exitCode.
+	transcript(exitCode int) agentTranscript
+}
+
+// agentTranscript is what an attempt takes from the stdout of its CLI.
+type agentTranscript struct {
+	// toolCalls are the normalized names of the tool calls of the agent, in
+	// order.
+	toolCalls []string
+	// text is the text of the final answer, or "" for none.
+	text string
+	// structuredOutput is the typed result of a step with output_schema, as
+	// the CLI wrote it.
+	structuredOutput json.RawMessage
+	// outcome is the class of the attempt.
+	outcome agentOutcome
+	// bridgeUnreached reports that the CLI told that it did not reach the
+	// tool bridge.
+	bridgeUnreached bool
+}
+
+// agentOutcome is the class of one attempt.
+type agentOutcome struct {
+	kind executor.AgentFailureKind
+	// reason is a short key such as max_tool_iterations or no_result.
+	reason string
+	// detail is a short text for the error, without the answer of the agent.
+	detail string
+}
+
 // newAgentHarness returns the executor of the agent.run step of base. The
 // step fails before its CLI starts on a worker, and when it has no model
 // connection, since an untrusted step never uses the CLI's own sign-in
@@ -95,7 +202,11 @@ func newAgentHarness(ctx context.Context, base *harnessExecutor) (executor.Execu
 	if base.step.AgentRun.Connection == "" {
 		return nil, fmt.Errorf("step %q: connection_required: an agent.run step runs its CLI on a model connection; set with.connection, or llm.connection of the DAG", base.step.Name)
 	}
-	agent := &agentHarness{harnessExecutor: base}
+	dialect, ok := agentDialects[base.step.AgentRun.Provider]
+	if !ok {
+		return nil, fmt.Errorf("step %q: agent.run does not run the provider %q", base.step.Name, base.step.AgentRun.Provider)
+	}
+	agent := &agentHarness{harnessExecutor: base, dialect: dialect}
 	if base.step.HasOutputSchema() {
 		schema, err := agentrun.NewResultSchema(base.step.OutputSchema)
 		if err != nil {
@@ -219,11 +330,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	masker := masking.NewValueMasker(secrets)
 
-	mcpConfig, removeMCPConfig, err := writeMCPConfig(untrusted.FromContext(ctx), bridge)
+	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(untrusted.FromContext(ctx), conn.configDir, bridge)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
-	defer func() { _ = removeMCPConfig() }()
+	defer func() { _ = removeBridgeConfig() }()
 
 	var skills []ir.SkillEntry
 	if run.CLI != nil {
@@ -249,16 +360,20 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The adapter gave the attempt the model of its connection, with its
 	// references resolved.
 	model, _ := cfg.flags["model"].(string)
-	args := claudeInvocation{
-		prompt: prompt, model: model, effort: run.Effort, system: system,
-		tools: run.CLI, bridgeRules: bridgeAllowRules(bridge),
-		mcpConfig: mcpConfig, agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
-	}.args()
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, bridge != nil, conn)
+	// The dialect gets the options that point the CLI at the relay, as
+	// harness.run passes them.
+	cfg.flags = conn.flags(cfg.flags)
+	args, env := a.dialect.launch(agentInvocation{
+		attempt: cfg, prompt: prompt, model: model, effort: run.Effort, system: system,
+		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
+		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
+	})
+	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, spool, watchBridge, conn)
 	if err != nil {
 		return err
 	}
-	stream, err := parseStream(spool)
+	stream, err := a.parseStream(spool)
 	if err != nil {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
@@ -268,20 +383,21 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
-	outcome := classifyClaude(exitCode, stream)
+	transcript := stream.transcript(exitCode)
+	outcome := transcript.outcome
 	// The stream decides the check at start, so the result does not depend
 	// on whether the early stop of runCLI came first.
-	bridgeFailed := bridge != nil && stream.initSeen && !stream.bridgeConnected
+	bridgeFailed := bridge != nil && transcript.bridgeUnreached
 	if outcome.kind == executor.AgentKindOK && !bridgeFailed {
 		if saveErr != nil {
 			return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, saveErr))
 		}
 		// A tool name comes from the agent, so it can hold the relay secret.
-		toolCalls := make([]string, 0, len(stream.toolCalls))
-		for _, name := range stream.toolCalls {
+		toolCalls := make([]string, 0, len(transcript.toolCalls))
+		for _, name := range transcript.toolCalls {
 			toolCalls = append(toolCalls, masker.MaskString(name))
 		}
-		stdout, resultErr := a.resultText(stream.result, masker, toolCalls, outputLimit(ctx))
+		stdout, resultErr := a.resultText(transcript, masker, toolCalls, outputLimit(ctx))
 		if resultErr != nil {
 			return a.endAttempt(conn, resultErr)
 		}
@@ -316,27 +432,27 @@ func (a *agentHarness) run(ctx context.Context) error {
 
 // resultText returns the exact text that a successful attempt writes to
 // stdout, with its line end, or "" for none: the typed result as one line of
-// JSON when the step has output_schema, and else the text of the result
-// message. The typed result comes only from structured_output, never from
+// JSON when the step has output_schema, and else the text of the final
+// answer. The typed result comes only from the structured output, never from
 // the text. A typed result above limit bytes, the most that the step can
 // publish, fails before Dagu decodes it, and the checked text fails when it,
 // or its properties with toolCalls, are above limit.
-func (a *agentHarness) resultText(result *claudeEvent, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
+func (a *agentHarness) resultText(result agentTranscript, masker *masking.Masker, toolCalls []string, limit int) (string, *executor.AgentError) {
 	if a.schema == nil {
-		if result.Result == nil || *result.Result == "" {
+		if result.text == "" {
 			return "", nil
 		}
-		return *result.Result + "\n", nil
+		return result.text + "\n", nil
 	}
 	tooLarge := func(size int) *executor.AgentError {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonStdout,
 			fmt.Errorf("the typed result needs %d bytes, above max_output_size of %d bytes", size, limit))
 	}
-	if len(result.StructuredOutput) > limit {
-		return "", tooLarge(len(result.StructuredOutput))
+	if len(result.structuredOutput) > limit {
+		return "", tooLarge(len(result.structuredOutput))
 	}
 	// The value comes from the agent, so it can hold the relay secret.
-	line, err := a.schema.Check(result.StructuredOutput, masker.MaskString)
+	line, err := a.schema.Check(result.structuredOutput, masker.MaskString)
 	if err != nil {
 		return "", executor.NewAgentError(executor.AgentKindError, 1, string(err.Reason), err.Err)
 	}
@@ -413,13 +529,13 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 	return failure
 }
 
-// runCLI runs claude with args on the relay of conn, with its stdout in
-// spool, and keeps the tail of its stderr in stderrTail. It returns the
+// runCLI runs the CLI of cfg with args and the variables env on the relay
+// of conn, with its stdout in spool, and keeps the tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
-// With watchBridge, it also stops the CLI once its event system/init does
-// not report the tool bridge as connected (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+// With watchBridge, it also stops the CLI once it tells that it did not
+// reach the tool bridge (Spec 091, "Check at start").
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -434,7 +550,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = conn.environ(cmd.Env)
+	cmd.Env = append(conn.environ(cmd.Env), env...)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
 			a.mu.Unlock()
@@ -468,7 +584,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		}()
 		go func() {
 			defer close(watched)
-			if bridgeUnreached(spool.Name(), exited) {
+			if a.dialect.bridgeUnreached(spool.Name(), exited) {
 				close(unreached)
 			}
 		}()
@@ -490,16 +606,11 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 }
 
 // parseStream reads the stream of the CLI from spool.
-func parseStream(spool *os.File) (*claudeStream, error) {
+func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	stream := &claudeStream{}
-	if _, err := io.Copy(stream, spool); err != nil {
-		return nil, err
-	}
-	stream.Flush()
-	return stream, nil
+	return a.dialect.parse(spool)
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream
@@ -567,29 +678,4 @@ func endsWithLineEnd(file *os.File) (bool, error) {
 		return false, err
 	}
 	return last[0] == '\n', nil
-}
-
-// writeMCPConfig writes the MCP config of an attempt, with the server of
-// bridge when it is not nil, in a new folder of step that the CLI can read
-// and cannot change. It returns the path of the file with the func that
-// removes the folder.
-func writeMCPConfig(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error) {
-	config, err := claudeMCPConfig(bridge)
-	if err != nil {
-		return "", nil, err
-	}
-	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
-	if err != nil {
-		return "", nil, err
-	}
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, config, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return path, remove, nil
 }

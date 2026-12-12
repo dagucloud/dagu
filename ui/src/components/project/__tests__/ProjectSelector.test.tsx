@@ -291,6 +291,14 @@ describe('ProjectSelector', () => {
     });
   });
 
+  it('shows the overview instead of a saved view of the project shown before', async () => {
+    renderSelector('/views/v1');
+    await choose('Infrastructure Team');
+
+    await waitFor(() => expect(location()).toBe('/'));
+    expect(clientGET).not.toHaveBeenCalled();
+  });
+
   it('shows the run list instead of a run of the project shown before', async () => {
     renderSelector('/dag-runs/etl/r1');
     await choose('Infrastructure Team');

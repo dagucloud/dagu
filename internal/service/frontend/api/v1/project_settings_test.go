@@ -130,6 +130,47 @@ func TestProjectParam_SettingsNeedProjectRole(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 }
 
+// A project's saved views are its own, and a developer in the project
+// saves, changes, and deletes them there (Spec 102 "Server-Wide and Project
+// State").
+func TestProjectParam_ViewsInProject(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	developer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-developer",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleDeveloper})).Key
+	operator := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("infra-operator",
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleOperator})).Key
+
+	var created api.View
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Nightly", IntervalDays: 1}).
+		WithBearerToken(developer).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	assert.Equal(t, []string{"Nightly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	assert.Empty(t, viewNames(t, server, adminToken, "/api/v1/views"))
+
+	server.Client().Put("/api/v1/views/"+created.Id+"?project=infra", api.ViewSpec{Name: "Hourly", IntervalDays: 1}).
+		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
+	assert.Equal(t, []string{"Hourly"}, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1}).
+		WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Get("/api/v1/views?project=payments").
+		WithBearerToken(developer).ExpectStatus(http.StatusNotFound).Send(t)
+
+	server.Client().Delete("/api/v1/views/" + created.Id + "?project=infra").
+		WithBearerToken(developer).ExpectStatus(http.StatusNoContent).Send(t)
+	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?project=infra"))
+}
+
+func viewNames(t *testing.T, server test.Server, token, path string) []string {
+	t.Helper()
+	var body api.ListViews200JSONResponse
+	server.Client().Get(path).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	var names []string
+	for _, v := range body.Views {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
 // A project's wiki is its own, and a caller with no role in a project gets
 // 404 for its pages (Spec 102 "Wiki").
 func TestProjectParam_WikiInProject(t *testing.T) {

@@ -291,18 +291,23 @@ describe('project-scoped permission hooks', () => {
     }
   );
 
-  // Saved views belong to the whole server, which refuses to save one for
-  // an account whose developer role is only in a project.
-  it('keeps saved views from a developer of a project only', async () => {
-    const { result } = renderInProject(
-      { id: 'user-1', username: 'grantee' },
-      UserRole.developer,
-      () => ({ manage: useCanManageViews() })
-    );
+  // Saved views belong to the project, so its developers change them.
+  it.each([
+    { projectRole: UserRole.developer, manage: true },
+    { projectRole: UserRole.operator, manage: false },
+  ])(
+    'let a $projectRole grant manage saved views: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        { id: 'user-1', username: 'grantee' },
+        projectRole,
+        () => ({ manage: useCanManageViews() })
+      );
 
-    await waitFor(() => expect(result.current.user).not.toBeNull());
-    expect(result.current.manage).toBe(false);
-  });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
+    }
+  );
 });
 
 describe('AuthProvider in a desktop session', () => {

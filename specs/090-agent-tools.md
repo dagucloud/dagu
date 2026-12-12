@@ -52,7 +52,7 @@ Implemented:
   ([Spec 091](091-agent-node.md#status)).
 - The runtime of the key `skills` of an `agent.run` step of the provider
   `claude` in a local run: the mount of
-  [Spec 091](091-agent-node.md#skills). For now the mount reads each skill
+  [Spec 091](091-agent-node.md#skills-of-claude). For now the mount reads each skill
   from the skills directory when the attempt starts, and fails when the
   skill no longer has the version that the run names.
 - The runtime of [The builtin category](#the-builtin-category) on a step of
@@ -149,7 +149,7 @@ when it needs them. This keeps the system message short.
 
 [Spec 096: Skills](096-skills.md) defines the skill folders, the format of
 `SKILL.md`, the rules that refuse a skill, the hash and the API.
-[Spec 091](091-agent-node.md) defines the mount of a skill for a CLI agent.
+[Spec 091](091-agent-node.md) defines how the skills reach a CLI agent.
 This section defines the `skills` key of a step and the use of a skill by a
 `chat.completion` step.
 
@@ -193,9 +193,10 @@ directory.
 ### Use at run time
 
 Each skill of the list is loadable. Dagu adds the tool `load_skill` to
-the catalog when the list is not empty. This applies to `chat.completion`.
-[Spec 091](091-agent-node.md) defines the skills of a CLI agent: Dagu mounts
-them as folders, and the step has no tool `load_skill`.
+the catalog when the list is not empty. This applies to `chat.completion`,
+and to an `agent.run` step whose provider serves skills through tools.
+[Spec 091](091-agent-node.md#skills) defines the skills of an `agent.run`
+step, and states for each agent provider whether the step has these tools.
 
 The tool `load_skill` has one input, `name`. The schema of `name` lists the
 names of the skills. The tool returns the body of the skill. Dagu limits the
@@ -224,7 +225,7 @@ A step with no skill gets no section, and no tool `load_skill` or
 `read_skill_file`.
 
 The tools `load_skill` and `read_skill_file` take places in the catalog. They
-count against `max_tools`. On a `chat.completion` step with a skill, a DAG tool
+count against `max_tools`. On a step that has the tool `load_skill`, a DAG tool
 or a tool step with the name `load_skill` or `read_skill_file` is a validation
 error.
 
@@ -410,7 +411,7 @@ The tool names of `mcp_servers` are known when the step starts. A name that
 another tool of the catalog has fails the step. The error names the two
 sources.
 
-On a `chat.completion` step with a skill, the names `load_skill` and
+On a step that has the tool `load_skill`, the names `load_skill` and
 `read_skill_file` are a validation error.
 
 The name `respond` is a validation error when the step has `output_schema`.
@@ -530,7 +531,8 @@ source. The source is one of `dag:<name>`, `step:<tool name>`, `mcp:<name>` or
 entry.
 
 The record of an `agent.run` step holds the tools of its tool bridge: the
-entries of `dags`. The CLI lists the tools of `mcp_servers` through the
+entries of `dags`, and `load_skill` and `read_skill_file` when the bridge
+serves them. The CLI lists the tools of `mcp_servers` through the
 gateway, so the record does not hold them.
 
 The record has no header values and no fixed input values.
@@ -544,9 +546,12 @@ bridge. The servers of `mcp_servers` reach it through the gateway of
 [Spec 095](095-mcp-servers.md#one-key).
 
 The keys of `builtin` are `read`, `write`, `edit`, `search` and `shell`. Any
-other key is a validation error. The value of the first four is `true`. The
-value of `shell` is an object with `allow` (a non-empty list of command
-patterns) and `deny` (a list of command patterns).
+other key is a validation error. Each agent provider of
+[Spec 091](091-agent-node.md#built-in-tools) states which of these keys it has.
+A key that the provider of the step does not have is a validation error. The
+value of the first four is `true`. The value of `shell` is an object with
+`allow` (a non-empty list of command patterns) and `deny` (a list of command
+patterns).
 
 A command pattern is a command prefix. A final ` *` means any arguments. The
 pattern `git diff *` matches `git diff --stat`. A pattern that is `*` or empty
@@ -569,8 +574,9 @@ Dagu evaluates its tools in the same way as for a direct step.
 The editor shows three kinds of tool: a DAG tool, an MCP server and a built-in
 tool. Each kind has one label: `DAG`, `MCP` or `Built-in`. Each place of the
 editor that shows a tool uses the same label for its kind. A chat step takes
-DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and
-built-in tools. The run view shows the tools of a step read-only.
+DAG tools and MCP servers. An agent step takes DAG tools, MCP servers and the
+built-in tools of its provider. The run view shows the tools of a step
+read-only.
 
 The editor shows a note on a step with the list form of `tools`. It writes the
 key `dags` when the author edits the step for the first time.

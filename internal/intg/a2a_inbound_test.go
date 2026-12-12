@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -64,6 +65,8 @@ type a2aEnv struct {
 type a2aKey struct {
 	secret string
 	id     string
+	// account is the ID of a service-account key's account.
+	account string
 }
 
 func newA2AEnv(t *testing.T, enabled bool, mutators ...func(*config.Config)) *a2aEnv {
@@ -140,7 +143,7 @@ func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID strin
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.CreateAPIKeyResponse
 	resp.Unmarshal(t, &body)
-	return a2aKey{secret: body.Key, id: body.ApiKey.Id}
+	return a2aKey{secret: body.Key, id: body.ApiKey.Id, account: deref(body.ApiKey.ServiceAccountId)}
 }
 
 func (e *a2aEnv) get(t *testing.T, path, token string, status int) *test.Response {
@@ -474,6 +477,34 @@ func TestA2AOwnershipDoesNotBypassPermissions(t *testing.T) {
 	taskFrom(t, env.rpc(t, "hello", rotated.secret, "CancelTask", map[string]any{"id": task.ID}))
 }
 
+// Every key of a service account runs as the account: a task created with
+// one key is read and canceled with another, with the account's access, and
+// its run records the account.
+func TestA2AKeysOfOneAccountShareTasks(t *testing.T) {
+	env := newA2AEnv(t, true)
+	first := env.key(t, "ci-1", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	second := env.key(t, "ci-2", api.UserRoleViewer, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	// The second key becomes a key of the first key's account. Its own copy
+	// of the access, viewer, does not count.
+	keys, err := persisfile.NewServerStores(env.server.Config).APIKeyStore()
+	require.NoError(t, err)
+	key, err := keys.GetByID(env.server.Context, second.id)
+	require.NoError(t, err)
+	key.ServiceAccountID = first.account
+	require.NoError(t, keys.Update(env.server.Context, key))
+
+	task := taskFrom(t, env.rpc(t, "hello", first.secret, "SendMessage", a2aMessage("s1", map[string]any{"PROMPT": "x"}, nil)))
+	status, err := env.server.DAGRunMgr.GetSavedStatus(env.server.Context, ir.NewDAGRunRef("hello", task.ID))
+	require.NoError(t, err)
+	require.NotNil(t, status.TriggerSubject)
+	assert.Equal(t, first.account, status.TriggerSubject.ID)
+
+	got := taskFrom(t, env.rpc(t, "hello", second.secret, "GetTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, task.ID, got.ID)
+	canceled := taskFrom(t, env.rpc(t, "hello", second.secret, "CancelTask", map[string]any{"id": task.ID}))
+	assert.Equal(t, "TASK_STATE_CANCELED", canceled.Status.State)
+}
+
 func TestA2AFailedTaskExposesNothing(t *testing.T) {
 	env := newA2AEnv(t, true)
 	env.publish(t, "boom", "dag: boom\n")
@@ -618,7 +649,7 @@ func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	dag, err := env.server.DAGRepository.GetDetails(env.server.Context, "hello", persis.DAGLoadOptions{})
 	require.NoError(t, err)
-	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: "api_key:" + alice.id}, "stuck")
+	runID := a2ainbound.RunID(a2ainbound.Subject{Type: "service_account", ID: alice.account}, "stuck")
 	_, err = env.server.DAGRunRepository.CreateAttempt(env.server.Context, dag, time.Now(), runID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 

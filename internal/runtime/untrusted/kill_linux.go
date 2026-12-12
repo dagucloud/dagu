@@ -52,9 +52,8 @@ func init() {
 // supplementary group, and sends SIGKILL to each process of that user, but
 // itself. It refuses to send it as the user ID 0.
 func runKillHelper(uidArg, gidArg string) int {
-	uid, uidErr := strconv.Atoi(uidArg)
-	gid, gidErr := strconv.Atoi(gidArg)
-	if uidErr != nil || gidErr != nil || uid <= 0 || gid <= 0 {
+	uid, gid, err := parseHelperIDs(uidArg, gidArg)
+	if err != nil {
 		return 2
 	}
 	if changeToUser(uid, gid) != nil {
@@ -71,7 +70,7 @@ func runKillHelper(uidArg, gidArg string) int {
 
 // runKillHelperAs runs the helper for the restricted user and waits for it.
 func runKillHelperAs(uid, gid uint32) error {
-	cmd := exec.Command(selfExe, killHelperArg, strconv.FormatUint(uint64(uid), 10), strconv.FormatUint(uint64(gid), 10)) //nolint:gosec
+	cmd := exec.Command(selfExe, append([]string{killHelperArg}, helperIDArgs(uid, gid)...)...) //nolint:gosec
 	cmd.Dir = "/"
 	cmd.Env = []string{}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
