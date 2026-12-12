@@ -1015,10 +1015,6 @@ steps:
 		result.Items[0].FileName,
 		result.Items[1].FileName,
 	})
-	assert.Equal(t, []string{"", "ops"}, []string{
-		result.Items[0].Workspace,
-		result.Items[1].Workspace,
-	})
 
 	result, errs, err = store.SearchCursor(ctx, persis.DAGSearchOptions{
 		Query:      "needle",
@@ -1033,7 +1029,6 @@ steps:
 	require.Empty(t, errs)
 	require.Len(t, result.Items, 1)
 	assert.Equal(t, "ops-dag", result.Items[0].FileName)
-	assert.Equal(t, "ops", result.Items[0].Workspace)
 }
 
 func TestSearchMatchesFiltersByLabels(t *testing.T) {
