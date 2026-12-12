@@ -971,3 +971,12 @@ params:
 	assert.NoFileExists(t, backtickMarker)
 	assert.NoFileExists(t, subshellMarker)
 }
+
+// Params resolved against an external schema that the load did not read
+// give an error, not a panic.
+func TestResolveExternalSchemaEntriesWithoutSchema(t *testing.T) {
+	t.Parallel()
+
+	_, err := resolveExternalSchemaEntries(&dagParamPlan{kind: dagParamKindExternalSchema}, "lane=fast", nil)
+	require.ErrorIs(t, err, errParamSchemaUnread)
+}

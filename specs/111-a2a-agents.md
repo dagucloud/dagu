@@ -66,6 +66,7 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 - Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
 - It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once per change of the file.
 - An unreadable publishing directory answers HTTP 500.
+- A request that ends while the publishing files and their DAGs are read, as on server shutdown, answers HTTP 503 and logs no invalid file.
 
 ### SendMessage
 
@@ -112,7 +113,7 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 ### Audit
 
-`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries hold no credential and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
+`SendMessage` and `CancelTask` record the audit entries `a2a_send_message` and `a2a_cancel_task` (category `dag`, source `a2a`) with the agent ID, DAG name, run ID, and subject. Audit entries are best-effort: none is written while the audit service is absent or not licensed, or when a write fails. The entries name the key's ID and name as the credential, and hold no key secret and no message content. A cancellation also records the REST dequeue or stop entry, so it leaves two entries.
 
 A request refused with HTTP 401 records the entry REST records for its own refusals: `api_key_request_denied` (category `api_key`) when it presented an API key, else `auth_request_denied` (category `system`), with source `a2a`, resource type `a2a_request`, the request path, and the denial reason. A key that validated is named in the entry.
 

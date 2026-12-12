@@ -132,6 +132,7 @@ func serverCollectionSpecs(paths config.PathsConfig) map[string]collectionSpec {
 		persis.CollectionQueue:            {dir: SharedQueueDir(paths)},
 		persis.CollectionRemoteNodes:      {dir: paths.RemoteNodesDir, indented: true},
 		persis.CollectionSchedulerProcess: {dir: SchedulerProcessDir(paths), idPrefixes: schedulerProcessIDPrefixes, indented: true},
+		persis.CollectionServiceAccounts:  {dir: filepath.Join(paths.DataDir, "service-accounts"), indented: true},
 		persis.CollectionUpgradeCheck:     {dir: filepath.Join(paths.DataDir, "upgrade"), indented: true},
 		persis.CollectionUsers:            {dir: paths.UsersDir, indented: true},
 		persis.CollectionWorkerHeartbeats: {dir: filepath.Join(distributedDir, "workers")},

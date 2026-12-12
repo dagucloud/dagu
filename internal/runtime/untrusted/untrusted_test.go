@@ -106,3 +106,18 @@ func TestFilterEnv(t *testing.T) {
 	assert.Equal(t, []string{"PATH=/bin", "DAGU_OUTPUT_FILE=/out", "DAG_RUN_ID=1", "DAGUX=kept"}, got)
 	assert.NotNil(t, filterEnv(nil))
 }
+
+// The start check needs nothing without a mode or with off. With user, a
+// process outside Linux fails it with the error each of its isolated steps
+// would get.
+func TestCheckSandbox(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, CheckSandbox(config.SandboxConfig{}))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}))
+	if goruntime.GOOS == "linux" {
+		return
+	}
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 10001, GID: 10001})
+	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
+}

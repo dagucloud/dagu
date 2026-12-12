@@ -77,12 +77,6 @@ type RemoteTaskHandlerConfig struct {
 	SecretStore secret.Store
 	// ProfileStore resolves profile values during execution.
 	ProfileStore profile.Store
-	// AgentProvider is the provider of an agent worker (Spec 092). It is empty
-	// for a general worker. The handler refuses a DAG that the worker must not run.
-	AgentProvider string
-	// AgentBinary is the absolute path of the binary of AgentProvider. The steps
-	// of the provider run it.
-	AgentBinary string
 }
 
 type runtimeStores struct {
@@ -111,8 +105,6 @@ func NewRemoteTaskHandler(cfg RemoteTaskHandlerConfig) TaskHandler {
 		serviceRegistry:   cfg.ServiceRegistry,
 		peerConfig:        cfg.PeerConfig,
 		config:            cfg.Config,
-		agentProvider:     cfg.AgentProvider,
-		agentBinary:       cfg.AgentBinary,
 		runtimeStores: runtimeStores{
 			SecretStore:  cfg.SecretStore,
 			ProfileStore: cfg.ProfileStore,
@@ -136,8 +128,6 @@ type remoteTaskHandler struct {
 	peerConfig      config.Peer
 	config          *config.Config
 	runtimeStores   runtimeStores
-	agentProvider   string
-	agentBinary     string
 }
 
 // Handle executes a task in-process with remote status/log streaming
@@ -149,9 +139,6 @@ func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task
 		tag.RunID(task.DagRunId),
 		slog.String("root-dag-run-id", task.RootDagRunId),
 		slog.String("parent-dag-run-id", task.ParentDagRunId))
-	if h.agentProvider != "" && h.agentBinary != "" {
-		ctx = runtime.WithAgentProviderBinary(ctx, h.agentProvider, h.agentBinary)
-	}
 
 	switch task.Operation {
 	case coordinatorv1.Operation_OPERATION_START:
@@ -247,13 +234,8 @@ func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1
 	}
 	dag := loaded.dag
 	run.workspaceSeed = loaded.workspaceSeed
-	if err := checkAgentRouting(dag, h.agentProvider); err != nil {
-		h.reportTaskLoadFailure(ctx, run, err)
-		return refusedByRouting(err)
-	}
 
 	run.handlers = h.createRemoteHandlers(run, dag.Name)
-	run.handlers.status = wrapFinalReport(ctx, run.handlers.status)
 	err = h.executeDAGRun(ctx, dag, run)
 	var initErr *taskInitError
 	if errors.As(err, &initErr) && !initErr.reported {
@@ -312,13 +294,8 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	}
 	dag := loaded.dag
 	run.workspaceSeed = loaded.workspaceSeed
-	if err := checkAgentRouting(dag, h.agentProvider); err != nil {
-		h.reportTaskLoadFailure(ctx, run, err)
-		return refusedByRouting(err)
-	}
 
 	run.handlers = h.createRemoteHandlers(run, dag.Name)
-	run.handlers.status = wrapFinalReport(ctx, run.handlers.status)
 	err = h.executeDAGRun(ctx, dag, run)
 	var initErr *taskInitError
 	if errors.As(err, &initErr) && !initErr.reported {
@@ -690,12 +667,6 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 				slog.String("path", workDir),
 				tag.Error(err))
 		}
-	}
-	// The workspace is the work directory of the run. The restricted user of an
-	// untrusted step must pass the folder above it, and cannot list it (Spec 092).
-	if err := os.Chmod(workDir, 0o711); err != nil { //nolint:gosec // the restricted user must pass this folder
-		cleanupFunc()
-		return nil, fmt.Errorf("open the run folder %s: %w", workDir, err)
 	}
 
 	loadOpts := []spec.LoadOption{

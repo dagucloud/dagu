@@ -305,9 +305,6 @@ func (h *Handler) heldLease(ctx context.Context, workerID, attemptKey, attemptID
 	if lease.WorkerID != workerID || lease.AttemptID != attemptID || !h.heldByCaller(ctx, lease) {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
-	if err := h.checkLeasePool(ctx, lease.WorkerPool); err != nil {
-		return nil, err
-	}
 	if !lease.IsFresh(time.Now().UTC(), h.staleLeaseThreshold) {
 		return nil, status.Error(codes.PermissionDenied, deniedMessage)
 	}
@@ -448,12 +445,6 @@ func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
 			if step.Foreach != nil {
 				visit(step.Foreach.Steps)
 			}
-			// A DAG tool runs as a child of the run (Spec 090).
-			for _, entry := range stepToolEntries(step) {
-				if entry.Kind == ir.ToolEntryDAG && entry.DAG != "" {
-					fn(&ir.SubDAG{Name: entry.DAG})
-				}
-			}
 		}
 	}
 	visit(dag.Steps)
@@ -462,18 +453,6 @@ func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
 			visit([]ir.Step{*handler})
 		}
 	}
-}
-
-// stepToolEntries returns the tool entries of an agent.run or chat.completion step.
-func stepToolEntries(step ir.Step) []ir.ToolEntry {
-	var entries []ir.ToolEntry
-	if step.AgentRun != nil && step.AgentRun.CLI != nil {
-		entries = append(entries, step.AgentRun.CLI.Tools...)
-	}
-	if step.LLM != nil {
-		entries = append(entries, step.LLM.ToolEntries...)
-	}
-	return entries
 }
 
 func dagWorkspace(dag *ir.DAG) string {

@@ -6065,7 +6065,7 @@ func (a *API) dagRunSourceInfo(ctx context.Context, attempt dagrun.Attempt) (spe
 }
 
 func fileExists(path string) bool {
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- callers pass paths stored with a run, not request input.
 	return err == nil
 }
 

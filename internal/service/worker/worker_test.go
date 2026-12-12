@@ -21,6 +21,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -461,6 +462,59 @@ func TestWorkerRejectsInvalidLabels(t *testing.T) {
 	}
 }
 
+// A worker reports its sandbox mode with its polls and heartbeats.
+func TestWorkerReportsSandboxMode(t *testing.T) {
+	t.Parallel()
+
+	polled := make(chan string, 1)
+	beat := make(chan string, 1)
+	cli := newMockCoordinatorCli()
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		select {
+		case polled <- req.SandboxMode:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	cli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+		select {
+		case beat <- req.SandboxMode:
+		default:
+		}
+		return &coordinatorv1.HeartbeatResponse{}, nil
+	})
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeOff}}
+	w := worker.NewWorker("sandbox-off", 1, cli, nil, cfg, nil)
+	w.SetHandler(&mockHandler{})
+	go func() { _ = w.Start(context.Background()) }()
+
+	for _, reported := range []chan string{polled, beat} {
+		select {
+		case mode := <-reported:
+			assert.Equal(t, string(config.SandboxModeOff), mode)
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not report its sandbox mode")
+		}
+	}
+	require.NoError(t, w.Stop(context.Background()))
+}
+
+// A worker with sandbox.mode: user that cannot change to the restricted user
+// does not start, so it never reports the mode.
+func TestWorkerRefusesUnusableSandbox(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}}
+	if untrusted.CheckSandbox(cfg.Sandbox) == nil {
+		t.Skip("the process can change to the restricted user")
+	}
+	w := worker.NewWorker("sandbox-user", 1, newMockCoordinatorCli(), nil, cfg, nil)
+	w.SetHandler(&mockHandler{})
+
+	require.ErrorContains(t, w.Start(context.Background()), `sandbox.mode is "user", but an untrusted step cannot run as the restricted user`)
+}
+
 func TestWorkerHeartbeat(t *testing.T) {
 	t.Run("SendsHeartbeats", func(t *testing.T) {
 		// Setup test environment
@@ -516,45 +570,6 @@ func TestWorkerHeartbeat(t *testing.T) {
 
 		// Cleanup
 		th.Cleanup()
-	})
-
-	// A worker that stops tells the coordinator in its last heartbeat, so the
-	// coordinator does not count on it until its heartbeat is stale.
-	t.Run("StopSendsOfflineHeartbeat", func(t *testing.T) {
-		mockCoordinatorCli := newMockCoordinatorCli()
-		var mu sync.Mutex
-		var sent []*coordinatorv1.HeartbeatRequest
-		mockCoordinatorCli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
-			mu.Lock()
-			defer mu.Unlock()
-			sent = append(sent, req)
-			return &coordinatorv1.HeartbeatResponse{}, nil
-		})
-		heartbeats := func() []*coordinatorv1.HeartbeatRequest {
-			mu.Lock()
-			defer mu.Unlock()
-			return append([]*coordinatorv1.HeartbeatRequest(nil), sent...)
-		}
-
-		w := worker.NewWorker("offline-worker", 2, mockCoordinatorCli, map[string]string{"zone": "a"}, &config.Config{}, nil)
-		w.SetHandler(&mockHandler{})
-		go func() {
-			_ = w.Start(context.Background())
-		}()
-		require.Eventually(t, func() bool { return len(heartbeats()) > 0 }, 5*time.Second, 10*time.Millisecond)
-
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		require.NoError(t, w.Stop(stopCtx))
-
-		all := heartbeats()
-		last := all[len(all)-1]
-		assert.True(t, last.Offline, "the last heartbeat marks the worker offline")
-		assert.Equal(t, "offline-worker", last.WorkerId)
-		assert.Equal(t, "a", last.Labels["zone"])
-		for _, req := range all[:len(all)-1] {
-			assert.False(t, req.Offline)
-		}
 	})
 }
 

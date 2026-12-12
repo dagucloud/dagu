@@ -169,11 +169,10 @@ func (x WorkerConnection) Number() protoreflect.EnumNumber {
 type LogStreamType int32
 
 const (
-	LogStreamType_LOG_STREAM_TYPE_UNSPECIFIED  LogStreamType = 0
-	LogStreamType_LOG_STREAM_TYPE_STDOUT       LogStreamType = 1
-	LogStreamType_LOG_STREAM_TYPE_STDERR       LogStreamType = 2
-	LogStreamType_LOG_STREAM_TYPE_SCHEDULER    LogStreamType = 3 // Scheduler/DAG run log
-	LogStreamType_LOG_STREAM_TYPE_AGENT_STREAM LogStreamType = 4 // Raw stream of a CLI agent, stored next to the stdout log
+	LogStreamType_LOG_STREAM_TYPE_UNSPECIFIED LogStreamType = 0
+	LogStreamType_LOG_STREAM_TYPE_STDOUT      LogStreamType = 1
+	LogStreamType_LOG_STREAM_TYPE_STDERR      LogStreamType = 2
+	LogStreamType_LOG_STREAM_TYPE_SCHEDULER   LogStreamType = 3 // Scheduler/DAG run log
 )
 
 // Enum value maps for LogStreamType.
@@ -183,14 +182,12 @@ var (
 		1: "LOG_STREAM_TYPE_STDOUT",
 		2: "LOG_STREAM_TYPE_STDERR",
 		3: "LOG_STREAM_TYPE_SCHEDULER",
-		4: "LOG_STREAM_TYPE_AGENT_STREAM",
 	}
 	LogStreamType_value = map[string]int32{
-		"LOG_STREAM_TYPE_UNSPECIFIED":  0,
-		"LOG_STREAM_TYPE_STDOUT":       1,
-		"LOG_STREAM_TYPE_STDERR":       2,
-		"LOG_STREAM_TYPE_SCHEDULER":    3,
-		"LOG_STREAM_TYPE_AGENT_STREAM": 4,
+		"LOG_STREAM_TYPE_UNSPECIFIED": 0,
+		"LOG_STREAM_TYPE_STDOUT":      1,
+		"LOG_STREAM_TYPE_STDERR":      2,
+		"LOG_STREAM_TYPE_SCHEDULER":   3,
 	}
 )
 
@@ -559,9 +556,9 @@ type PollRequest struct {
 	// worker that sends none claims only tasks of the default project's own
 	// DAGs.
 	Projects bool `protobuf:"varint,6,opt,name=projects,proto3" json:"projects,omitempty"`
-	// Capabilities of the worker, such as "ai_relay.v1" (Spec 094). A task that
-	// lists a required capability goes only to a worker that announces it.
-	Capabilities  []string `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
+	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	SandboxMode   string `protobuf:"bytes,7,opt,name=sandbox_mode,json=sandboxMode,proto3" json:"sandbox_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -633,11 +630,11 @@ func (x *PollRequest) GetProjects() bool {
 	return false
 }
 
-func (x *PollRequest) GetCapabilities() []string {
+func (x *PollRequest) GetSandboxMode() string {
 	if x != nil {
-		return x.Capabilities
+		return x.SandboxMode
 	}
-	return nil
+	return ""
 }
 
 func (x *PollRequest) SetWorkerId(v string) {
@@ -664,8 +661,8 @@ func (x *PollRequest) SetProjects(v bool) {
 	x.Projects = v
 }
 
-func (x *PollRequest) SetCapabilities(v []string) {
-	x.Capabilities = v
+func (x *PollRequest) SetSandboxMode(v string) {
+	x.SandboxMode = v
 }
 
 type PollRequest_builder struct {
@@ -686,9 +683,9 @@ type PollRequest_builder struct {
 	// worker that sends none claims only tasks of the default project's own
 	// DAGs.
 	Projects bool
-	// Capabilities of the worker, such as "ai_relay.v1" (Spec 094). A task that
-	// lists a required capability goes only to a worker that announces it.
-	Capabilities []string
+	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
+	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	SandboxMode string
 }
 
 func (b0 PollRequest_builder) Build() *PollRequest {
@@ -701,7 +698,7 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 	x.ConnectionTokens = b.ConnectionTokens
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Projects = b.Projects
-	x.Capabilities = b.Capabilities
+	x.SandboxMode = b.SandboxMode
 	return m0
 }
 
@@ -1017,11 +1014,11 @@ type Task struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3" json:"skills_json,omitempty"`
-	// Capabilities that the worker must announce, such as "ai_relay.v1" (Spec 094).
-	// A worker before this field ignores it.
-	RequiredCapabilities []string `protobuf:"bytes,54,rep,name=required_capabilities,json=requiredCapabilities,proto3" json:"required_capabilities,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Set by the coordinator when the definition or a local DAG has an
+	// untrusted step, so only a worker with a sandbox mode claims the task.
+	NeedsSandbox  bool `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3" json:"needs_sandbox,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Task) Reset() {
@@ -1413,11 +1410,11 @@ func (x *Task) GetSkillsJson() string {
 	return ""
 }
 
-func (x *Task) GetRequiredCapabilities() []string {
+func (x *Task) GetNeedsSandbox() bool {
 	if x != nil {
-		return x.RequiredCapabilities
+		return x.NeedsSandbox
 	}
-	return nil
+	return false
 }
 
 func (x *Task) SetOperation(v Operation) {
@@ -1628,8 +1625,8 @@ func (x *Task) SetSkillsJson(v string) {
 	x.SkillsJson = v
 }
 
-func (x *Task) SetRequiredCapabilities(v []string) {
-	x.RequiredCapabilities = v
+func (x *Task) SetNeedsSandbox(v bool) {
+	x.NeedsSandbox = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1761,9 +1758,9 @@ type Task_builder struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
-	// Capabilities that the worker must announce, such as "ai_relay.v1" (Spec 094).
-	// A worker before this field ignores it.
-	RequiredCapabilities []string
+	// Set by the coordinator when the definition or a local DAG has an
+	// untrusted step, so only a worker with a sandbox mode claims the task.
+	NeedsSandbox bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1822,7 +1819,7 @@ func (b0 Task_builder) Build() *Task {
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Project = b.Project
 	x.SkillsJson = b.SkillsJson
-	x.RequiredCapabilities = b.RequiredCapabilities
+	x.NeedsSandbox = b.NeedsSandbox
 	return m0
 }
 
@@ -2593,14 +2590,9 @@ type HeartbeatRequest struct {
 	Environment         HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment" json:"environment,omitempty"`       // Where the worker runs; unset by an older worker
 	ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3" json:"connection_consumers,omitempty"` // As PollRequest.connection_consumers
 	Projects            bool                   `protobuf:"varint,10,opt,name=projects,proto3" json:"projects,omitempty"`                                                // As PollRequest.projects
-	// Capabilities of the worker, as in PollRequest.
-	Capabilities []string `protobuf:"bytes,12,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	// offline is the last heartbeat of a worker that stops. The coordinator
-	// removes the worker at once, so no dispatch counts on it. The checks of a
-	// heartbeat apply: only the pool of the worker ID can remove the worker.
-	Offline       bool `protobuf:"varint,11,opt,name=offline,proto3" json:"offline,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SandboxMode         string                 `protobuf:"bytes,11,opt,name=sandbox_mode,json=sandboxMode,proto3" json:"sandbox_mode,omitempty"`                        // As PollRequest.sandbox_mode
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *HeartbeatRequest) Reset() {
@@ -2698,18 +2690,11 @@ func (x *HeartbeatRequest) GetProjects() bool {
 	return false
 }
 
-func (x *HeartbeatRequest) GetCapabilities() []string {
+func (x *HeartbeatRequest) GetSandboxMode() string {
 	if x != nil {
-		return x.Capabilities
+		return x.SandboxMode
 	}
-	return nil
-}
-
-func (x *HeartbeatRequest) GetOffline() bool {
-	if x != nil {
-		return x.Offline
-	}
-	return false
+	return ""
 }
 
 func (x *HeartbeatRequest) SetWorkerId(v string) {
@@ -2752,12 +2737,8 @@ func (x *HeartbeatRequest) SetProjects(v bool) {
 	x.Projects = v
 }
 
-func (x *HeartbeatRequest) SetCapabilities(v []string) {
-	x.Capabilities = v
-}
-
-func (x *HeartbeatRequest) SetOffline(v bool) {
-	x.Offline = v
+func (x *HeartbeatRequest) SetSandboxMode(v string) {
+	x.SandboxMode = v
 }
 
 func (x *HeartbeatRequest) HasStats() bool {
@@ -2795,12 +2776,7 @@ type HeartbeatRequest_builder struct {
 	Environment         HostEnvironment
 	ConnectionConsumers []string
 	Projects            bool
-	// Capabilities of the worker, as in PollRequest.
-	Capabilities []string
-	// offline is the last heartbeat of a worker that stops. The coordinator
-	// removes the worker at once, so no dispatch counts on it. The checks of a
-	// heartbeat apply: only the pool of the worker ID can remove the worker.
-	Offline bool
+	SandboxMode         string
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -2817,8 +2793,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.Environment = b.Environment
 	x.ConnectionConsumers = b.ConnectionConsumers
 	x.Projects = b.Projects
-	x.Capabilities = b.Capabilities
-	x.Offline = b.Offline
+	x.SandboxMode = b.SandboxMode
 	return m0
 }
 
@@ -12099,15 +12074,15 @@ var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
-	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xe3\x02\n" +
+	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xe2\x02\n" +
 	"\vPollRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tpoller_id\x18\x02 \x01(\tR\bpollerId\x12?\n" +
 	"\x06labels\x18\x03 \x03(\v2'.coordinator.v1.PollRequest.LabelsEntryR\x06labels\x12+\n" +
 	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x121\n" +
 	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\x1a\n" +
-	"\bprojects\x18\x06 \x01(\bR\bprojects\x12\"\n" +
-	"\fcapabilities\x18\a \x03(\tR\fcapabilities\x1a9\n" +
+	"\bprojects\x18\x06 \x01(\bR\bprojects\x12!\n" +
+	"\fsandbox_mode\x18\a \x01(\tR\vsandboxMode\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"T\n" +
@@ -12117,7 +12092,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xb1\x12\n" +
+	"\x10DispatchResponse\"\xa1\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12185,8 +12160,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
 	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
-	"skillsJson\x123\n" +
-	"\x15required_capabilities\x186 \x03(\tR\x14requiredCapabilities\x1aA\n" +
+	"skillsJson\x12#\n" +
+	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -12236,7 +12211,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\xc7\x04\n" +
+	"lastCallAt\"\xac\x04\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -12248,9 +12223,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x121\n" +
 	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\x1a\n" +
 	"\bprojects\x18\n" +
-	" \x01(\bR\bprojects\x12\"\n" +
-	"\fcapabilities\x18\f \x03(\tR\fcapabilities\x12\x18\n" +
-	"\aoffline\x18\v \x01(\bR\aoffline\x1a9\n" +
+	" \x01(\bR\bprojects\x12!\n" +
+	"\fsandbox_mode\x18\v \x01(\tR\vsandboxMode\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8c\x03\n" +
@@ -12756,13 +12730,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1dWORKER_CONNECTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dWORKER_CONNECTION_CERTIFICATE\x10\x01\x12\x19\n" +
 	"\x15WORKER_CONNECTION_TLS\x10\x02\x12\x1f\n" +
-	"\x1bWORKER_CONNECTION_PLAINTEXT\x10\x03*\xa9\x01\n" +
+	"\x1bWORKER_CONNECTION_PLAINTEXT\x10\x03*\x87\x01\n" +
 	"\rLogStreamType\x12\x1f\n" +
 	"\x1bLOG_STREAM_TYPE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16LOG_STREAM_TYPE_STDOUT\x10\x01\x12\x1a\n" +
 	"\x16LOG_STREAM_TYPE_STDERR\x10\x02\x12\x1d\n" +
-	"\x19LOG_STREAM_TYPE_SCHEDULER\x10\x03\x12 \n" +
-	"\x1cLOG_STREAM_TYPE_AGENT_STREAM\x10\x04*N\n" +
+	"\x19LOG_STREAM_TYPE_SCHEDULER\x10\x03*N\n" +
 	"\bNodeKind\x12\x19\n" +
 	"\x15NODE_KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNODE_KIND_SSH\x10\x01\x12\x14\n" +

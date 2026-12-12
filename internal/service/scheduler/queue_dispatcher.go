@@ -281,6 +281,20 @@ var (
 			message:       ir.NoConnectionWorkerReadyMessage,
 		},
 	}
+	noSandboxWorkerConditionDefs = []queuedConditionDef{
+		{
+			conditionType: dagRunConditionRunnable,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoSandboxWorkerRunnableMessage,
+		},
+		{
+			conditionType: dagRunConditionWorkerReady,
+			status:        dagRunConditionStatusFalse,
+			reason:        queuedConditionReasonNoMatchingWorker,
+			message:       ir.NoSandboxWorkerReadyMessage,
+		},
+	}
 	noProjectWorkerConditionDefs = []queuedConditionDef{
 		{
 			conditionType: dagRunConditionRunnable,
@@ -1709,8 +1723,9 @@ func workerAvailableInSnapshot(
 	if dag.DeclaresConnections() {
 		consumers = spec.ConnectionConsumers(dag)
 	}
+	needsSandbox := dag.NeedsSandbox()
 	healthyWorkers := 0
-	tooOld, withoutProjects := false, false
+	tooOld, withoutSandbox, withoutProjects := false, false, false
 	for _, record := range records {
 		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
 			continue
@@ -1720,7 +1735,9 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with projects runs another project's run.
+		// it, only one with projects runs another project's run, and only one
+		// with a sandbox mode runs an untrusted step. The sandbox comes last,
+		// so it is what is missing only for a worker that passes the rest.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			tooOld = true
 			continue
@@ -1729,9 +1746,15 @@ func workerAvailableInSnapshot(
 			withoutProjects = true
 			continue
 		}
+		if !record.RunsSandboxNeed(needsSandbox) {
+			withoutSandbox = true
+			continue
+		}
 		return true, nil
 	}
 	switch {
+	case withoutSandbox:
+		return false, noSandboxWorkerConditionDefs
 	case withoutProjects:
 		return false, noProjectWorkerConditionDefs
 	case tooOld:
@@ -1783,6 +1806,9 @@ func queuedDispatchCondition(err error) []queuedConditionDef {
 	if isNoConnectionWorker(err) {
 		return noConnectionWorkerConditionDefs
 	}
+	if isNoSandboxWorker(err) {
+		return noSandboxWorkerConditionDefs
+	}
 	if isNoMatchingWorker(err) {
 		return noMatchingWorkerConditionDefs
 	}
@@ -1810,6 +1836,12 @@ func isNoProjectWorker(err error) bool {
 // declares connections when no matching worker supports them.
 func isNoConnectionWorker(err error) bool {
 	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
+}
+
+// isNoSandboxWorker reports the coordinator's refusal of a DAG with an
+// untrusted step when no matching worker has a sandbox mode.
+func isNoSandboxWorker(err error) bool {
+	return strings.Contains(errorMessage(err), "no worker has a sandbox")
 }
 
 func isNoAvailableWorker(err error) bool {
@@ -1871,7 +1903,8 @@ func handoffOutcomeUnknown(err error) bool {
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
 // that the coordinator refused because the worker is offline, being
-// removed, or without projects for another project's run.
+// removed, without projects for another project's run, or without a
+// sandbox mode for a run that needs one.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
@@ -1879,7 +1912,7 @@ func isWorkerNodeUnreachable(err error) bool {
 	message := errorMessage(err)
 	return strings.Contains(message, `worker node "`) &&
 		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoProjectWorker(err))
+			isNoProjectWorker(err) || isNoSandboxWorker(err))
 }
 
 func errorMessage(err error) string {

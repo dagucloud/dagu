@@ -630,7 +630,7 @@ func hasArtifactEntries(archiveDir string) bool {
 		return false
 	}
 
-	info, err := os.Stat(archiveDir)
+	info, err := os.Stat(archiveDir) // #nosec G703 -- callers pass the archive directory stored with a run.
 	if err != nil || !info.IsDir() {
 		return false
 	}

@@ -42,6 +42,12 @@ type catalog struct {
 // and never reported to the client.
 func (s *Server) Catalog(w http.ResponseWriter, r *http.Request) {
 	res, err := s.Registry.Load(r.Context())
+	if r.Context().Err() != nil {
+		// What an ended context found may be only the end itself, such as a
+		// disconnect or a shutdown: nothing is reported or served.
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		logger.Error(r.Context(), "Failed to read A2A publishing files", tag.Error(err))
 		http.Error(w, "internal error", http.StatusInternalServerError)

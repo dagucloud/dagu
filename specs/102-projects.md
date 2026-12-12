@@ -743,10 +743,11 @@ Rules:
   DAGs, runs, logs, and wiki pages. The project appears in no list and no
   search result for it.
 - Only admins grant users and groups roles in a project.
-- API keys are server-wide. A user with the `manager` role in a project
-  creates, edits, and deletes API keys whose grants all name projects in
-  which that user is `manager`. A key with a server-wide role, or with a
-  grant on a project in which the user is not `manager`, needs an admin.
+- API keys are server-wide. [Spec 112](112-api-keys-and-service-accounts.md)
+  defines API keys and service accounts: the access a key carries, who
+  manages keys and service accounts, and what a project delete removes
+  from them. Where this spec gives an API key a role or grant, a
+  service-account key has its service account's.
 - OIDC and proxy authentication read `project_mappings` and
   `default_project_access`, which have the shape of `workspace_mappings` and
   `default_workspace_access`. Until v3.1, they also read

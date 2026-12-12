@@ -110,6 +110,7 @@ It must not be treated as product behavior until implementation catches up.
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
 | [111: A2A Agents (Inbound)](111-a2a-agents.md) | Partially implemented |
+| [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Not implemented |
 
 **Writing guidelines:**
 

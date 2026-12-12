@@ -336,8 +336,8 @@ func (n *Node) runCommand(ctx context.Context, cmd executor.Executor, stepTimeou
 		// Check if this is a timeout error
 		if stepTimeout > 0 && (errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded || elapsed >= stepTimeout) {
 			exitCode, timeoutErr := n.handleTimeout(ctx, step, stepTimeout, elapsed)
-			if errors.Is(err, untrusted.ErrRunAborted) {
-				// The run still stops.
+			if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
+				// Keep run-abort and unsettled markers when the step also timed out.
 				timeoutErr = errors.Join(timeoutErr, err)
 				n.SetError(timeoutErr)
 			}

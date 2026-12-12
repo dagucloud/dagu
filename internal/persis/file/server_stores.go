@@ -159,6 +159,14 @@ func (s *ServerStores) APIKeyStore() (*store.APIKeyStore, error) {
 	return store.NewAPIKeyStore(s.backend.Collection(persis.CollectionAPIKeys))
 }
 
+// ServiceAccountStore opens the service accounts.
+func (s *ServerStores) ServiceAccountStore() *store.ServiceAccountStore {
+	return store.NewServiceAccountStore(
+		s.backend.Collection(persis.CollectionServiceAccounts),
+		s.backend.Lock(persis.CollectionServiceAccounts),
+	)
+}
+
 // PublicWebhookStore opens the relay's status and each public webhook URL's
 // deliveries.
 func (s *ServerStores) PublicWebhookStore() *store.PublicWebhookStore {

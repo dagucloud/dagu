@@ -5,16 +5,15 @@ package coordinator
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"github.com/dagucloud/dagu/v2/internal/aigatewayold"
 	"log/slog"
 	"maps"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -52,24 +51,22 @@ import (
 )
 
 type workerInfo struct {
-	workerID string
-	pollerID string
-	taskChan chan *coordinatorv1.Task
-	labels   map[string]string
-	// capabilities are the capabilities that the poller announces (Spec 094).
-	capabilities []string
-	connectedAt  time.Time
+	workerID    string
+	pollerID    string
+	taskChan    chan *coordinatorv1.Task
+	labels      map[string]string
+	connectedAt time.Time
 
 	connectionConsumers []string
 	// projects is set for a poller that runs every project's tasks.
 	projects bool
+	// sandboxMode is the worker's sandbox.mode, or empty.
+	sandboxMode string
 }
 
 type heartbeatInfo struct {
 	workerID        string
-	workerPool      string
 	labels          map[string]string
-	capabilities    []string
 	stats           *coordinatorv1.WorkerStats
 	lastHeartbeatAt time.Time
 	version         string
@@ -79,6 +76,8 @@ type heartbeatInfo struct {
 	environment         coordinatorv1.HostEnvironment
 	// projects is the heartbeat's projects flag.
 	projects bool
+	// sandboxMode is the heartbeat's sandbox mode.
+	sandboxMode string
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -138,9 +137,18 @@ var (
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoProjectWorkers             = fmt.Errorf("%w: the run belongs to another project than the default one, and no matching worker has projects on", errNoMatchingWorkers)
+	errNoSandboxWorkers             = noMatchError("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
+
+// noMatchError is a refusal for want of a matching worker whose message, as
+// Spec 092 states it, leaves out the text of errNoMatchingWorkers.
+type noMatchError string
+
+func (e noMatchError) Error() string { return string(e) }
+
+func (noMatchError) Unwrap() error { return errNoMatchingWorkers }
 
 type preparedDispatchAttempt struct {
 	attempt      dagrun.Attempt
@@ -237,8 +245,6 @@ type Handler struct {
 	relayStreams              relayStreams                       // Open relay streams of each attempt
 	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	projectsEnabled           bool                               // Resolve secrets and profiles without workspace layers
-	workerPools               *WorkerPools                       // Labels bound to certificate identities (Spec 092)
-	aiGateway                 *aigatewayold.Gateway              // Model gateway for the relay of the workers (Spec 094)
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
 	joinReadiness             JoinReadinessConfig                // Settings reported by GetJoinReadiness
@@ -383,20 +389,6 @@ type HandlerConfig struct {
 	// AgentSessionCleanupQueue stores provider cleanup claimed by owning workers.
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 
-	// WorkerPools binds the labels of a worker to the identity of its client
-	// certificate (Spec 092). Nil means no pools: a label that starts with
-	// agent. is then refused.
-	WorkerPools *WorkerPools
-
-	// AIGateway serves the calls CheckAIEndpoint and RelayAIRequest (Spec 094).
-	// Nil means that the coordinator has no gateway: a call gets the reason
-	// endpoint_unavailable.
-	AIGateway *aigatewayold.Gateway
-
-	// RelayRecheckInterval is how often an open relay stream checks its lease
-	// again. Zero selects 10 seconds.
-	RelayRecheckInterval time.Duration
-
 	// WorkerNodeStore records the workers that are nodes (RFC 012).
 	// Optional - when nil, no worker node is recorded.
 	WorkerNodeStore inventory.WorkerNodeStore
@@ -427,10 +419,9 @@ type HandlerConfig struct {
 	// lease is considered stale (worker stopped pushing status). Defaults to 90 seconds.
 	StaleLeaseThreshold time.Duration
 
-	// WorkerWaitTimeout is how long a dispatch waits for a matching worker to
-	// take it. A dispatch with no healthy matching worker waits as a queued
-	// run; 0 refuses it at once, which is also the default. With 0, a dispatch
-	// that a healthy worker matched waits for StaleLeaseThreshold.
+	// WorkerWaitTimeout is how long a dispatch with no healthy matching worker
+	// is held, as a queued run, for such a worker to register. 0 refuses the
+	// dispatch at once, which is also the default.
 	WorkerWaitTimeout time.Duration
 
 	// EventService persists coordinator-originated event envelopes.
@@ -484,9 +475,6 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionsEnabled:        cfg.ConnectionsEnabled,
 		modelGateway:              cfg.ModelGateway,
 		projectsEnabled:           cfg.ProjectsEnabled,
-		workerPools:               cfg.WorkerPools,
-		aiGateway:                 cfg.AIGateway,
-		relayRecheckInterval:      cfg.RelayRecheckInterval,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
 		joinReadiness:             cfg.JoinReadiness,
@@ -516,9 +504,6 @@ func NewHandler(cfg HandlerConfig) *Handler {
 			EventService:             cfg.EventService,
 		},
 	}
-	// A worker of a pool makes the calls for its own runs: the pools read the
-	// leases of this handler (Spec 092, "Behavior").
-	cfg.WorkerPools.setLeaseHolder(h.poolHoldsFreshLease)
 	h.removals.now = func() time.Time { return h.clock() }
 	return h
 }
@@ -626,10 +611,6 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 	if req.PollerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "poller_id is required")
 	}
-	workerPool, err := h.authorizeWorkerLabels(ctx, req.Labels)
-	if err != nil {
-		return nil, err
-	}
 	if req.Projects && !h.servesProjects() {
 		// The worker takes no task from a coordinator without projects.
 		return &coordinatorv1.PollResponse{}, nil
@@ -640,15 +621,15 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 		h.mu.Lock()
 		taskChan := make(chan *coordinatorv1.Task, 1)
 		h.waitingPollers[req.PollerId] = &workerInfo{
-			workerID:     req.WorkerId,
-			pollerID:     req.PollerId,
-			taskChan:     taskChan,
-			labels:       req.Labels,
-			capabilities: req.Capabilities,
-			connectedAt:  time.Now(),
+			workerID:    req.WorkerId,
+			pollerID:    req.PollerId,
+			taskChan:    taskChan,
+			labels:      req.Labels,
+			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
 			projects:            req.Projects && h.servesProjects(),
+			sandboxMode:         reportedSandboxMode(req.SandboxMode),
 		}
 		h.mu.Unlock()
 
@@ -702,13 +683,12 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			WorkerID:     req.WorkerId,
 			PollerID:     req.PollerId,
 			Labels:       req.Labels,
-			Capabilities: req.Capabilities,
-			WorkerPool:   workerPool,
 			Owner:        h.owner,
 			ClaimTimeout: h.staleLeaseThreshold,
 
 			ConnectionConsumers: consumers,
 			Projects:            req.Projects && h.servesProjects(),
+			SandboxMode:         reportedSandboxMode(req.SandboxMode),
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -781,9 +761,6 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if err := h.ensureWorkspaceBundle(ctx, req.Task); err != nil {
 		return nil, err
 	}
-	// Spec 092, "Routing": the coordinator sets the labels that start with
-	// agent. before any check of the available workers, for each task shape.
-	h.routeDispatchTask(ctx, req.Task)
 
 	logger.Info(ctx, "Handler Dispatch called",
 		tag.RunID(req.Task.DagRunId),
@@ -798,9 +775,9 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		// Without the shared queue a handoff leaves no record to recognize a
 		// repeat by, so each call prepares an attempt of its own.
 		req.Task.AttemptId = ""
-		req.Task.ConnectionConsumers = taskConnectionConsumers(ctx, req.Task)
-		req.Task.NeedsConnectionTokens = len(req.Task.ConnectionConsumers) > 0
-		if err := h.ensureWaitingWorkerAvailability(ctx, req.Task.WorkerSelector, req.Task.RequiredCapabilities, req.Task.TargetWorkerId, req.Task.ConnectionConsumers); err != nil {
+		needs := loadTaskNeeds(ctx, req.Task)
+		needs.apply(req.Task)
+		if err := h.ensureWaitingWorkerAvailability(ctx, req.Task.WorkerSelector, req.Task.TargetWorkerId, needs); err != nil {
 			return nil, status.Error(dispatchErrorCode(err), err.Error())
 		}
 		if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
@@ -838,8 +815,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to list workers: "+err.Error())
 	}
-	consumers := sync.OnceValue(func() []string { return taskConnectionConsumers(ctx, req.Task) })
-	shortfall := workerShortfall(healthyWorkers, req.Task, consumers)
+	needs := sync.OnceValue(func() taskNeeds { return loadTaskNeeds(ctx, req.Task) })
+	shortfall := workerShortfall(healthyWorkers, req.Task, needs)
 	// A repeat of an admitted dispatch needs no worker now, so a shortfall
 	// does not refuse it.
 	if shortfall != nil && (req.Task.BoundNode != "" || !h.holdsDispatch(req.Task)) {
@@ -876,7 +853,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		}
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
-		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
+		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -884,8 +861,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if shortfall != nil && !h.holdsDispatch(req.Task) {
 		return nil, status.Error(dispatchErrorCode(shortfall), shortfall.Error())
 	}
-	req.Task.ConnectionConsumers = consumers()
-	req.Task.NeedsConnectionTokens = len(req.Task.ConnectionConsumers) > 0
+	needs().apply(req.Task)
 	if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, err
@@ -909,17 +885,10 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, status.Error(codes.Internal, "failed to encode task: "+err.Error())
 	}
-	if shortfall != nil || (admissionToken == "" && isDirectDispatch(req.Task)) {
-		// A healthy worker can be a worker that is gone, and the store drops a
-		// task with no deadline after its reservation, with no word to the run.
-		// So each direct dispatch waits until a deadline; the coordinator then
-		// fails the run if no worker took it. A dispatch with an admission
-		// reservation belongs to the scheduler's queue, which keeps its runs.
-		dispatchTask.HoldUntil = time.Now().Add(h.directDispatchWait()).UTC()
-	}
 	if shortfall != nil {
 		// The run is queued before the task is stored, so a worker that
 		// registers in between cannot have its first status overwritten.
+		dispatchTask.HoldUntil = time.Now().Add(h.workerWaitTimeout).UTC()
 		if err := h.markPreparedAttemptHeld(ctx, req.Task, prepared, shortfall); err != nil {
 			h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
 			h.releaseAdmissionToken(ctx, admissionToken)
@@ -933,24 +902,6 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	h.notifyDispatchAvailable()
 	return &coordinatorv1.DispatchResponse{}, nil
-}
-
-// routeDispatchTask replaces the labels that start with agent. in the selector
-// of the task with the implied selector of its DAG. A caller cannot set these
-// labels. When the definition does not load, the task keeps no such label; the
-// creation of the attempt then fails, and no agent worker takes the task.
-func (h *Handler) routeDispatchTask(ctx context.Context, task *coordinatorv1.Task) {
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), taskDefinitionLoadOptions(task)...)
-	if err != nil {
-		logger.Warn(ctx, "Failed to load the DAG of a dispatched task for routing",
-			tag.RunID(task.DagRunId), tag.Target(task.Target), tag.Error(err))
-		task.WorkerSelector = ir.WithoutAgentLabels(task.WorkerSelector)
-		task.RequiredCapabilities = nil
-		return
-	}
-	task.WorkerSelector = ir.RoutedWorkerSelector(task.WorkerSelector, dag)
-	// The capabilities come from the DAG only (Spec 094, "Version check").
-	task.RequiredCapabilities = dag.RequiredCapabilities()
 }
 
 func (h *Handler) ensureWorkspaceBundle(ctx context.Context, task *coordinatorv1.Task) error {
@@ -1203,9 +1154,6 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
 	dag.SourceFile = task.SourceFile
-	// The labels that start with agent. come from the DAG only (Spec 092).
-	task.WorkerSelector = ir.RoutedWorkerSelector(task.WorkerSelector, dag)
-	task.RequiredCapabilities = dag.RequiredCapabilities()
 	applyTaskWorkerSelector(dag, task)
 	// An unlabeled legacy child still needs its parent's provenance; named workspaces are already known.
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
@@ -1428,9 +1376,6 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
 	dag.SourceFile = task.SourceFile
-	// The labels that start with agent. come from the DAG only (Spec 092).
-	task.WorkerSelector = ir.RoutedWorkerSelector(task.WorkerSelector, dag)
-	task.RequiredCapabilities = dag.RequiredCapabilities()
 	applyTaskWorkerSelector(dag, task)
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
 		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
@@ -1684,7 +1629,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval())...)
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval(), spec.WithQueue(task.QueueName))...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -1773,13 +1718,10 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		return err
 	}
 	initialStatus := ir.DAGRunStatus{
-		Name:       dagName,
-		DAGRunID:   task.DagRunId,
-		AttemptID:  attempt.ID(),
-		AttemptKey: task.AttemptKey,
-		// A dispatched attempt has a claim of its own. The record says so, so a
-		// call that names the claim of an ancestor is refused (Spec 092).
-		ClaimKey:         task.AttemptKey,
+		Name:             dagName,
+		DAGRunID:         task.DagRunId,
+		AttemptID:        attempt.ID(),
+		AttemptKey:       task.AttemptKey,
 		Status:           ir.NotStarted,
 		StartedAt:        stringutil.FormatTime(time.Now().UTC()),
 		Root:             root,
@@ -1879,43 +1821,46 @@ func (h *Handler) prepareAttemptForDispatch(ctx context.Context, task *coordinat
 	return nil, nil
 }
 
-func (h *Handler) ensureWaitingWorkerAvailability(ctx context.Context, selector map[string]string, required []string, targetWorkerID string, connectionConsumers []string) error {
+func (h *Handler) ensureWaitingWorkerAvailability(ctx context.Context, selector map[string]string, targetWorkerID string, needs taskNeeds) error {
 	h.mu.Lock()
 	for _, worker := range h.waitingPollers {
 		if targetWorkerID != "" && worker.workerID != targetWorkerID {
 			continue
 		}
-		if !matchesSelector(worker.labels, selector) || !ir.WorkerHasCapabilities(worker.capabilities, required) {
+		if !ir.MatchWorkerSelector(worker.labels, selector) {
 			continue
 		}
-		if !dispatch.RunsConnectionConsumers(worker.connectionConsumers, connectionConsumers) {
+		if !needs.metByPoller(worker) {
 			continue
 		}
 		h.mu.Unlock()
 		return nil
 	}
 	h.mu.Unlock()
-	return h.waitingWorkerUnavailable(ctx, selector, required, targetWorkerID, connectionConsumers)
+	return h.waitingWorkerUnavailable(ctx, selector, targetWorkerID, needs)
 }
 
 // Waiting pollers describe immediate capacity, not worker presence. Consult
 // fresh heartbeats before diagnosing a selector or target mismatch.
-func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[string]string, required []string, targetWorkerID string, connectionConsumers []string) error {
-	if len(selector) == 0 && len(required) == 0 && targetWorkerID == "" && len(connectionConsumers) == 0 {
+func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[string]string, targetWorkerID string, needs taskNeeds) error {
+	if len(selector) == 0 && targetWorkerID == "" && len(needs.connectionConsumers) == 0 && !needs.sandbox {
 		return errNoAvailableWorkers
 	}
 	healthyWorkers, err := h.listHealthyWorkers(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to list workers: %w", err)
 	}
-	if !anyWorkerMatches(healthyWorkers, selector, required, targetWorkerID, nil) {
-		if len(selector) == 0 && len(required) == 0 && targetWorkerID == "" {
+	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, taskNeeds{}) {
+		if len(selector) == 0 && targetWorkerID == "" {
 			return errNoAvailableWorkers
 		}
 		return errNoMatchingWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, selector, required, targetWorkerID, connectionConsumers) {
+	if !anyWorkerMatches(healthyWorkers, selector, targetWorkerID, taskNeeds{connectionConsumers: needs.connectionConsumers}) {
 		return errNoConnectionWorkers
+	}
+	if err := sandboxShortfall(healthyWorkers, &coordinatorv1.Task{WorkerSelector: selector, TargetWorkerId: targetWorkerID}, needs); err != nil {
+		return err
 	}
 	return errNoAvailableWorkers
 }
@@ -1923,15 +1868,16 @@ func (h *Handler) waitingWorkerUnavailable(ctx context.Context, selector map[str
 func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinatorv1.Task) error {
 	h.mu.Lock()
 
+	needs := taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
 	matched := false
 	for pollerID, worker := range h.waitingPollers {
 		if task.TargetWorkerId != "" && worker.workerID != task.TargetWorkerId {
 			continue
 		}
-		if !matchesSelector(worker.labels, task.WorkerSelector) || !ir.WorkerHasCapabilities(worker.capabilities, task.RequiredCapabilities) {
+		if !ir.MatchWorkerSelector(worker.labels, task.WorkerSelector) {
 			continue
 		}
-		if !dispatch.RunsConnectionConsumers(worker.connectionConsumers, task.ConnectionConsumers) {
+		if !needs.metByPoller(worker) {
 			continue
 		}
 		if !worker.projects && convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
@@ -1951,7 +1897,7 @@ func (h *Handler) dispatchToWaitingPoller(ctx context.Context, task *coordinator
 	if matched {
 		return errNoAvailableWorkers
 	}
-	return h.waitingWorkerUnavailable(ctx, task.WorkerSelector, task.RequiredCapabilities, task.TargetWorkerId, task.ConnectionConsumers)
+	return h.waitingWorkerUnavailable(ctx, task.WorkerSelector, task.TargetWorkerId, needs)
 }
 
 func dispatchErrorCode(err error) codes.Code {
@@ -2040,25 +1986,50 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // workerShortfall reports why no healthy worker can take the task now:
 // errNoAvailableWorkers when there is none at all, errNoMatchingWorkers when
 // none carries the task's selector or target, errNoConnectionWorkers when
-// none of those runs every connection consumer that consumers reports the
-// task uses, errNoProjectWorkers when none of those runs another project's
-// task and the task is one, nil when one can take it. consumers is called
-// only once the first two pass, so a dispatch they refuse loads no
+// none of those runs every connection consumer that needs reports the task
+// uses, errNoProjectWorkers when none of those runs another project's task
+// and the task is one, errNoSandboxWorkers when the task needs a sandbox and
+// none of those has a sandbox mode, nil when one can take it. needs is
+// called only once the first two pass, so a dispatch they refuse loads no
 // definition.
-func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, consumers func() []string) error {
+func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs func() taskNeeds) error {
 	if len(healthyWorkers) == 0 {
 		return errNoAvailableWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.RequiredCapabilities, task.TargetWorkerId, nil) {
+	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, taskNeeds{}) {
 		return errNoMatchingWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.RequiredCapabilities, task.TargetWorkerId, consumers()) {
+	connections := taskNeeds{connectionConsumers: needs().connectionConsumers}
+	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections) {
 		return errNoConnectionWorkers
 	}
 	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
-		return projectWorkerShortfall(healthyWorkers, task, consumers())
+		if err := projectWorkerShortfall(healthyWorkers, task, connections); err != nil {
+			return err
+		}
 	}
-	return nil
+	return sandboxShortfall(healthyWorkers, task, needs())
+}
+
+// sandboxShortfall returns errNoSandboxWorkers when no worker of workers can
+// take task by every criterion of the match, the sandbox need included. It
+// is the last step of each diagnosis, so the workers that reach it pass every
+// other criterion and the sandbox is what is missing.
+func sandboxShortfall(workers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) error {
+	if slices.ContainsFunc(workers, func(worker dispatch.WorkerHeartbeatRecord) bool {
+		return workerTakes(worker, task, needs)
+	}) {
+		return nil
+	}
+	return errNoSandboxWorkers
+}
+
+// workerTakes reports whether the worker of record can take task by every
+// criterion of the match: its selector and target, needs, and the project.
+func workerTakes(record dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) bool {
+	return dispatch.WorkerHeartbeatMatches(record, task.WorkerSelector, task.TargetWorkerId) &&
+		needs.metByRecord(record) &&
+		(record.Projects || convert.ProtoToProjectScope(task.GetProject()) == (dispatch.ProjectScope{}))
 }
 
 // holdsDispatch reports whether a task with no healthy matching worker is
@@ -2066,25 +2037,11 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 // of a queued run is always refused: the queue already holds that run and
 // reads the refusal to keep it queued.
 func (h *Handler) holdsDispatch(task *coordinatorv1.Task) bool {
-	return h.workerWaitTimeout > 0 && isDirectDispatch(task)
-}
-
-// isDirectDispatch reports whether the task comes without the scheduler's
-// queue: a start, a retry or a sub-DAG run. The queue keeps its own runs.
-func isDirectDispatch(task *coordinatorv1.Task) bool {
+	if h.workerWaitTimeout <= 0 {
+		return false
+	}
 	queued, err := queueDispatchStatusForTask(task)
 	return err == nil && queued == nil
-}
-
-// directDispatchWait is how long the task of a direct dispatch waits for a
-// worker to take it: coordinator.worker_wait_timeout, or one lease period when
-// that wait is 0. With the wait 0, only a dispatch that a healthy worker
-// matched gets a task.
-func (h *Handler) directDispatchWait() time.Duration {
-	if h.workerWaitTimeout > 0 {
-		return h.workerWaitTimeout
-	}
-	return h.staleLeaseThreshold
 }
 
 // markPreparedAttemptHeld records that the run is waiting for a worker: the
@@ -2120,10 +2077,12 @@ func (h *Handler) markPreparedAttemptHeld(ctx context.Context, task *coordinator
 		conditions = ir.NoProjectWorkerConditions(now)
 	case errors.Is(shortfall, errNoConnectionWorkers):
 		conditions = ir.NoConnectionWorkerConditions(now)
+	case errors.Is(shortfall, errNoSandboxWorkers):
+		conditions = ir.NoSandboxWorkerConditions(now)
 	case errors.Is(shortfall, errNoAvailableWorkers):
 		conditions = ir.NoAvailableWorkerConditions(now)
 	default:
-		conditions = ir.NoMatchingWorkerConditionsFor(task.WorkerSelector, now)
+		conditions = ir.NoMatchingWorkerConditions(now)
 	}
 	runStatus.Conditions = ir.MergeDAGRunConditions(runStatus.Conditions, conditions...)
 	if err := prepared.attempt.Write(ctx, *runStatus); err != nil {
@@ -2155,12 +2114,11 @@ func (h *Handler) expireHeldDispatches(ctx context.Context, now time.Time) {
 	}
 }
 
-// failHeldDispatch fails the run of one task that no worker claimed before its
-// deadline, then drops the task. The run is queued when no healthy worker
-// matched at the dispatch, and not started when one matched. A run in another
-// state, claimed after all, or no longer there only loses the stale task. A
-// run that cannot be read keeps its task, so the next pass tries again instead
-// of leaving the run waiting with nothing behind it.
+// failHeldDispatch fails the run of one held task that no worker claimed in
+// time, then drops the task. A run that is no longer waiting, was claimed after
+// all, or no longer exists only loses the stale task. A run that cannot be read
+// keeps its task, so the next pass tries again instead of leaving the run
+// queued with nothing behind it.
 func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchTask, now time.Time) {
 	if task == nil {
 		return
@@ -2184,22 +2142,16 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		logger.Warn(ctx, "Failed to read the run of a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.Error(err))
 		return
-	case runStatus != nil && (runStatus.Status == ir.Queued || runStatus.Status == ir.NotStarted) &&
-		runStatus.WorkerID == "" && (task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
-		wait := h.directDispatchWait()
+	case runStatus != nil && (runStatus.Status == ir.Queued || runStatus.Status == ir.NotStarted) && runStatus.WorkerID == "" &&
+		(task.AttemptID == "" || runStatus.AttemptID == task.AttemptID):
 		// runStatus may be the cached status other readers share.
 		failed := *runStatus
-		failed.Error = heldDispatchFailure(task, wait)
-		if failed.Status == ir.NotStarted {
-			failed.Error = unclaimedDispatchFailure(task, wait)
-		}
-		if text := h.missingCapabilityFailure(storeCtx, task, attempt); text != "" {
-			// Spec 094, "Version check": the error names the reason and the step.
-			failed.Error = fmt.Sprintf("%s; no worker took the run within %s", text, wait)
-		}
 		failed.Status = ir.Failed
 		failed.FinishedAt = stringutil.FormatTime(now)
-		failed.Error = cmp.Or(task.ExpiredReason, failed.Error)
+		failed.Error = task.ExpiredReason
+		if failed.Error == "" {
+			failed.Error = h.heldDispatchError(ctx, task)
+		}
 		if writeErr := h.writeHeldAttemptStatus(storeCtx, task.DAGRunID, attempt, failed); writeErr != nil {
 			logger.Warn(ctx, "Failed to fail the run of a held dispatch past its wait",
 				tag.RunID(task.DAGRunID), tag.Error(writeErr))
@@ -2217,29 +2169,6 @@ func (h *Handler) failHeldDispatch(ctx context.Context, task *dispatch.DispatchT
 		logger.Warn(ctx, "Failed to drop a held dispatch past its wait",
 			tag.RunID(task.DAGRunID), tag.AttemptKey(task.AttemptKey), tag.Error(err))
 	}
-}
-
-// missingCapabilityFailure returns the run error of a task that needs a
-// capability that no worker announced. It returns an empty string when the task
-// needs none, or when the DAG does not name the step.
-func (h *Handler) missingCapabilityFailure(ctx context.Context, task *dispatch.DispatchTask, attempt dagrun.Attempt) string {
-	if len(task.RequiredCapabilities) == 0 || attempt == nil {
-		return ""
-	}
-	dag, err := attempt.ReadDAG(ctx)
-	if err != nil || dag == nil {
-		return ""
-	}
-	workers, err := h.listHealthyWorkers(ctx)
-	if err == nil {
-		for _, worker := range workers {
-			if ir.WorkerHasCapabilities(worker.Capabilities, task.RequiredCapabilities) {
-				return ""
-			}
-		}
-	}
-	text, _ := dag.DescribeMissingAIRelay()
-	return text
 }
 
 // dropOrphanedDispatches removes the pending tasks that have waited a lease
@@ -2338,17 +2267,27 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 	return attempt.Write(ctx, runStatus)
 }
 
+// heldDispatchError is the run error for a held dispatch no worker took. A
+// run that needs a sandbox, and that only a worker with a sandbox mode could
+// take now, gets the error of Spec 092.
+func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
+	if task.NeedsSandbox {
+		workers, err := h.listHealthyWorkers(ctx)
+		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
+		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
+		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
+			return errNoSandboxWorkers.Error()
+		}
+	}
+	return heldDispatchFailure(task, h.workerWaitTimeout)
+}
+
 // heldDispatchFailure is the run error for a held dispatch no worker took.
 func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string {
 	var reason string
 	switch {
 	case len(task.WorkerSelector) > 0:
-		// Spec 092, "No match": the error names the provider.
-		if text, ok := ir.DescribeAgentSelector(task.WorkerSelector); ok {
-			reason = fmt.Sprintf("%s; no worker matched it within %s", text, wait)
-		} else {
-			reason = fmt.Sprintf("no worker matched the selector %s within %s", ir.FormatWorkerSelector(task.WorkerSelector), wait)
-		}
+		reason = fmt.Sprintf("no worker matched the selector %s within %s", ir.FormatWorkerSelector(task.WorkerSelector), wait)
 	case task.TargetWorkerID != "":
 		reason = fmt.Sprintf("worker %s did not register within %s", task.TargetWorkerID, wait)
 	default:
@@ -2358,22 +2297,6 @@ func heldDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string
 		reason += "; the DAG declares connections, so the matching workers must support them: upgrade older ones"
 	}
 	return reason
-}
-
-// unclaimedDispatchFailure is the run error for a dispatch that a healthy
-// worker matched, but that no worker took before the deadline. The worker
-// that matched can have stopped after its last heartbeat.
-func unclaimedDispatchFailure(task *dispatch.DispatchTask, wait time.Duration) string {
-	if text, ok := ir.DescribeAgentSelector(task.WorkerSelector); ok {
-		return fmt.Sprintf("%s; no worker took the run within %s", text, wait)
-	}
-	if len(task.WorkerSelector) > 0 {
-		return fmt.Sprintf("no worker took the run within %s: the selector is %s", wait, ir.FormatWorkerSelector(task.WorkerSelector))
-	}
-	if task.TargetWorkerID != "" {
-		return fmt.Sprintf("worker %s did not take the run within %s", task.TargetWorkerID, wait)
-	}
-	return fmt.Sprintf("no worker took the run within %s", wait)
 }
 
 func (h *Handler) releasePreparedDispatchAttempt(ctx context.Context, dagRunID string, attempt dagrun.Attempt) {
@@ -2528,21 +2451,6 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
 	}
-	// A refused heartbeat keeps no label.
-	workerPool, err := h.authorizeWorkerLabels(ctx, req.Labels)
-	if err != nil {
-		return nil, err
-	}
-	// A worker ID belongs to the pool of its last fresh heartbeat (Spec 092).
-	if err := h.checkWorkerIDPool(ctx, req.WorkerId, workerPool, false); err != nil {
-		return nil, err
-	}
-	if req.Offline {
-		if err := h.removeWorker(ctx, req.WorkerId); err != nil {
-			return nil, err
-		}
-		return &coordinatorv1.HeartbeatResponse{}, nil
-	}
 	if req.Projects && !h.servesProjects() {
 		// The worker takes nothing from a coordinator without projects, so
 		// it is not recorded as available here.
@@ -2553,9 +2461,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	connection := callerConnection(ctx, cert)
 	info := &heartbeatInfo{
 		workerID:        req.WorkerId,
-		workerPool:      workerPool,
 		labels:          req.Labels,
-		capabilities:    req.Capabilities,
 		stats:           req.Stats,
 		lastHeartbeatAt: receivedAt,
 		version:         req.Version,
@@ -2564,6 +2470,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		connection:          connection,
 		environment:         req.Environment,
 		projects:            req.Projects,
+		sandboxMode:         reportedSandboxMode(req.SandboxMode),
 
 		host: req.Host,
 	}
@@ -2590,9 +2497,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	if h.workerHeartbeatStore != nil {
 		if err := h.workerHeartbeatStore.Upsert(ctx, dispatch.WorkerHeartbeatRecord{
 			WorkerID:        req.WorkerId,
-			WorkerPool:      workerPool,
 			Labels:          req.Labels,
-			Capabilities:    req.Capabilities,
 			Stats:           convert.ProtoToWorkerStats(req.Stats),
 			LastHeartbeatAt: receivedAt.UnixMilli(),
 			Host:            req.Host,
@@ -2607,6 +2512,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			CertificateID:       info.certificateID,
 			InviteID:            info.inviteID,
 			Projects:            req.Projects,
+			SandboxMode:         &info.sandboxMode,
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2637,22 +2543,6 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 	}, nil
 }
 
-// removeWorker forgets a worker that stopped, so the check of the available
-// workers does not count on it until its last heartbeat is stale. A worker
-// stops only after its runs end, so no run of it is lost here.
-func (h *Handler) removeWorker(ctx context.Context, workerID string) error {
-	h.mu.Lock()
-	delete(h.heartbeats, workerID)
-	h.mu.Unlock()
-	if h.workerHeartbeatStore != nil {
-		if err := h.workerHeartbeatStore.Delete(ctx, workerID); err != nil {
-			return status.Error(codes.Internal, "failed to remove worker heartbeat: "+err.Error())
-		}
-	}
-	logger.Info(ctx, "Worker went offline", tag.WorkerID(workerID))
-	return nil
-}
-
 // AckTaskClaim confirms that a worker accepted a claimed task and creates the
 // initial active lease for that distributed attempt.
 func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskClaimRequest) (*coordinatorv1.AckTaskClaimResponse, error) {
@@ -2669,11 +2559,6 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 		return resp, err
 	}
 
-	callerPool, err := h.callerPoolName(ctx)
-	if err != nil {
-		return nil, err
-	}
-
 	claimed, err := h.dispatchTaskStore.GetClaim(ctx, req.ClaimToken)
 	if err != nil {
 		if errors.Is(err, dispatch.ErrDispatchTaskNotFound) {
@@ -2683,10 +2568,6 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	if claimed.WorkerID != "" && req.WorkerId != "" && claimed.WorkerID != req.WorkerId {
 		return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "claim belongs to a different worker"}, nil
-	}
-	if claimed.WorkerPool != callerPool {
-		return nil, status.Errorf(codes.PermissionDenied, "the claim belongs to the worker pool %q, and the call comes from the worker pool %q",
-			claimed.WorkerPool, callerPool)
 	}
 	if claimed.Task == nil {
 		return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "claim has no task payload"}, nil
@@ -2735,7 +2616,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 		}
 		return nil, status.Error(codes.Internal, "failed to mark task claim: "+err.Error())
 	}
-	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, claimed.WorkerPool, certificateID); err != nil {
+	if err := h.attemptOwnership().recordTaskClaim(ctx, task, workerID, certificateID); err != nil {
 		if errors.Is(err, dispatch.ErrDAGRunLeaseConflict) {
 			return &coordinatorv1.AckTaskClaimResponse{Accepted: false, Error: "attempt claim conflicts with the active lease"}, nil
 		}
@@ -2767,9 +2648,6 @@ func (h *Handler) ackMissingClaim(ctx context.Context, attemptKey, workerID, cla
 	if attemptKey != "" && workerID != "" {
 		lease, err := h.dagRunLeaseStore.Get(ctx, attemptKey)
 		if err == nil && lease.MatchesClaim(attemptKey, workerID) && lease.ClaimToken == claimToken {
-			if err := h.checkLeasePool(ctx, lease.WorkerPool); err != nil {
-				return nil, err
-			}
 			if cert := h.callerCertificate(ctx); cert != nil {
 				record, err := h.workerCertificates.Get(ctx, cert.Subject.CommonName)
 				switch {
@@ -2797,9 +2675,6 @@ func (h *Handler) ClaimAgentSessionCleanup(
 ) (*coordinatorv1.ClaimAgentSessionCleanupResponse, error) {
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
-	}
-	if err := h.checkCallerWorkerID(ctx, req.WorkerId); err != nil {
-		return nil, err
 	}
 	resp, err := h.claimAgentSessionCleanup(ctx, req.WorkerId)
 	if h.projects == nil || (err == nil && resp.GetFound()) {
@@ -2877,9 +2752,6 @@ func (h *Handler) CompleteAgentSessionCleanup(
 ) (*coordinatorv1.CompleteAgentSessionCleanupResponse, error) {
 	if req.WorkerId == "" || req.JobId == "" || req.ClaimToken == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id, job_id, and claim_token are required")
-	}
-	if err := h.checkCallerWorkerID(ctx, req.WorkerId); err != nil {
-		return nil, err
 	}
 	ctx, err := h.inProjectOf(ctx, req.GetProject())
 	if err != nil {
@@ -3155,6 +3027,7 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 			node.FinishedAt = "-"
 		}
 		node.Error = ""
+		node.Unsettled = false
 	}
 }
 
@@ -3166,11 +3039,11 @@ func (h *Handler) listHealthyWorkers(ctx context.Context) ([]dispatch.WorkerHear
 			records = append(records, dispatch.WorkerHeartbeatRecord{
 				WorkerID:        hb.workerID,
 				Labels:          hb.labels,
-				Capabilities:    hb.capabilities,
 				LastHeartbeatAt: hb.lastHeartbeatAt.UnixMilli(),
 
 				ConnectionConsumers: hb.connectionConsumers,
 				Projects:            hb.projects,
+				SandboxMode:         &hb.sandboxMode,
 			})
 		}
 		h.mu.Unlock()
@@ -3311,24 +3184,18 @@ func (h *Handler) leaseRefreshWriteInterval() time.Duration {
 	return interval
 }
 
-// anyWorkerMatches reports whether a worker matches selector, the required
-// capabilities and targetWorkerID, and runs each of connectionConsumers.
-func anyWorkerMatches(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, required []string, targetWorkerID string, connectionConsumers []string) bool {
+// anyWorkerMatches reports whether a worker matches selector and
+// targetWorkerID, and meets needs.
+func anyWorkerMatches(workers []dispatch.WorkerHeartbeatRecord, selector map[string]string, targetWorkerID string, needs taskNeeds) bool {
 	for _, worker := range workers {
-		if !dispatch.RunsConnectionConsumers(worker.ConnectionConsumers, connectionConsumers) {
+		if !needs.metByRecord(worker) {
 			continue
 		}
-		if dispatch.WorkerHeartbeatMatchesTask(worker, selector, required, targetWorkerID) {
+		if dispatch.WorkerHeartbeatMatches(worker, selector, targetWorkerID) {
 			return true
 		}
 	}
 	return false
-}
-
-// matchesSelector applies the match rule of Spec 092, which the dispatch store
-// and the scheduler share.
-func matchesSelector(workerLabels, selector map[string]string) bool {
-	return ir.WorkerLabelsMatchSelector(workerLabels, selector)
 }
 
 func (h *Handler) collectAndRemoveStaleHeartbeats() []*heartbeatInfo {
@@ -3540,13 +3407,6 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 
 	ownership := h.attemptOwnership()
 	if leaseMissing && latestStatus.Status != ir.NotStarted && !latestStatus.Status.IsTerminal() {
-		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedLeaseInactive)
-		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedLeaseInactive}, nil
-	}
-	if leaseMissing && h.workerPools.Enabled() {
-		// With pools, an attempt has a lease from its acknowledged claim, and the
-		// lease names the pool. A status without a lease has no pool to check:
-		// it would make a lease that no pool owns, or rewrite a final status.
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, remoteAttemptRejectedLeaseInactive)
 		return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: remoteAttemptRejectedLeaseInactive}, nil
 	}

@@ -142,6 +142,24 @@ func NoProjectWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoSandboxWorkerConditions are the conditions a run of a DAG with an
+// untrusted step waits under when no healthy matching worker has a sandbox
+// mode. The scheduler's queue and the coordinator write the same pair.
+func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoSandboxWorkerConditions.
+const (
+	NoSandboxWorkerRunnableMessage = "The DAG-run cannot start because it has an untrusted step, and no healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+	NoSandboxWorkerReadyMessage    = "No healthy matching worker reports sandbox.mode user or off. Set sandbox.mode in the configuration of a worker that runs in a container."
+)
+
 // Messages of NoProjectWorkerConditions.
 const (
 	NoProjectWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another project than the default one, and every healthy matching worker runs a Dagu version without projects, or has projects off. Upgrade the matching workers and turn projects on."
@@ -738,6 +756,36 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 		{canonicalAbortHandlerName, st.OnAbort},
 		{"onWait", st.OnWait},
 	}
+}
+
+// HasUnsettledFailure reports whether any failed or aborted node in the run
+// recorded an unsettled failure. Automatic DAG-level retries skip such runs so
+// an unconfirmed action is not repeated without a person checking first.
+func (st *DAGRunStatus) HasUnsettledFailure() bool {
+	if st == nil {
+		return false
+	}
+	if slices.ContainsFunc(st.Nodes, isUnsettledFailureNode) {
+		return true
+	}
+	for _, h := range st.handlerNodes() {
+		if isUnsettledFailureNode(h.node) {
+			return true
+		}
+	}
+	return false
+}
+
+// AwaitsAutoRetry reports whether the failed run has DAG-level automatic
+// retries left that will still run: a run with an unsettled failure has
+// none, whatever its retry count.
+func (st *DAGRunStatus) AwaitsAutoRetry() bool {
+	return st != nil && st.Status == Failed &&
+		st.AutoRetryCount < st.AutoRetryLimit && !st.HasUnsettledFailure()
+}
+
+func isUnsettledFailureNode(node *Node) bool {
+	return node != nil && node.Unsettled && (node.Status == NodeFailed || node.Status == NodeAborted)
 }
 
 func normalizeAbortHandlerLookup(name string) string {

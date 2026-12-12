@@ -5,6 +5,7 @@ package a2ainbound
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -89,4 +90,33 @@ func TestCatalogOmitsInvalidAndLogsOncePerChange(t *testing.T) {
 	var doc struct{ Entries []json.RawMessage }
 	require.NoError(t, json.Unmarshal([]byte(get()), &doc))
 	assert.Len(t, doc.Entries, 1)
+}
+
+// A request that ends while DAGs resolve makes every resolution fail. That
+// says nothing of the files: no valid agent is warned of, and an invalid
+// file already warned of is not warned of again on the next request.
+func TestCatalogIgnoresEndedRequest(t *testing.T) {
+	g := newRig(t, time.Second)
+	var logs bytes.Buffer
+	ctx := logger.WithFixedLogger(t.Context(), logger.NewLogger(logger.WithWriter(&logs), logger.WithFormat("json")))
+	get := func(ctx context.Context) int {
+		rec := httptest.NewRecorder()
+		g.agents.Catalog(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx))
+		return rec.Code
+	}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+
+	// given a file invalid only once its DAG resolves
+	require.NoError(t, os.WriteFile(filepath.Join(g.dir, "bad.yaml"), []byte("dag: other\ntext_param: NOPE\n"), 0o600))
+
+	// when a live request, an ended one, and a live one follow
+	get(ctx)
+	code := get(ended)
+	get(ctx)
+
+	// then the ended request is answered as unavailable, and only the
+	// invalid file is warned of, once
+	assert.Equal(t, http.StatusServiceUnavailable, code)
+	assert.Equal(t, 1, strings.Count(logs.String(), "Invalid A2A publishing file"), logs.String())
 }

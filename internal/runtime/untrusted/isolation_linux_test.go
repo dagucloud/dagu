@@ -53,6 +53,27 @@ func requireIsolation(t *testing.T) {
 	}
 }
 
+// A process that can isolate a step passes the start check with a separate
+// restricted user, and fails it with its own IDs.
+func TestCheckSandboxPasses(t *testing.T) {
+	requireIsolation(t)
+
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID}))
+	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	require.ErrorContains(t, CheckSandbox(own), "must not be 0 or the IDs of the worker user")
+}
+
+// A process that cannot change to the restricted user fails the start check
+// with the reason the first isolated step would give.
+func TestCheckSandboxRefuses(t *testing.T) {
+	reason := checkIsolationSupport()
+	if reason == nil {
+		t.Skip("the process can change to the restricted user")
+	}
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, GID: testGID})
+	require.ErrorContains(t, err, reason.Error())
+}
+
 // testWorkDir makes a work directory of the mode 0755 below the system temp
 // folder, which any user can pass, with a repository: repo/.git/hooks,
 // repo/.git/config and repo/src/main.txt.

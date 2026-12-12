@@ -66,6 +66,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/metrics"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -617,6 +618,20 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
 	}
 
+	var externalAuthz *extauthz.Authorizer
+	if cfg.Server.Auth.External.Enabled {
+		authz, err := extauthz.New(cfg.Server.Auth.External)
+		if err != nil {
+			return nil, fmt.Errorf("external authorization: %w", err)
+		}
+		externalAuthz = authz
+		apiOpts = append(apiOpts, apiv1.WithExternalAuthorizer(externalAuthz))
+		logger.Info(ctx, "External authorization hook enabled",
+			slog.String("tokenHeader", cfg.Server.Auth.External.Token.Header),
+			slog.String("pdp", cfg.Server.Auth.External.AuthZEN.BaseURL),
+			slog.Duration("cacheTTL", cfg.Server.Auth.External.AuthZEN.CacheTTL))
+	}
+
 	var authSvc *authservice.Service
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
 		if stores.AuthService == nil || stores.UserStore == nil {
@@ -971,6 +986,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	if srv.licenseManager != nil && srv.trustedProxyCfg != nil && srv.trustedProxyCfg.Enabled && !srv.licenseManager.Checker().IsFeatureEnabled(license.FeatureSSO) {
 		logger.Warn(ctx, "Proxy authentication is configured but currently unavailable because the active license does not enable it")
+	}
+	if externalAuthz != nil {
+		manager := srv.licenseManager
+		externalAuthz.RequireLicense(func() bool { return externalAuthzLicensed(manager) })
+		if !externalAuthzLicensed(manager) {
+			logger.Warn(ctx, "External authorization is configured but denies every request because the active license does not enable SSO and RBAC")
+		}
 	}
 
 	if srv.auditService != nil {
@@ -1917,9 +1939,9 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {
 		streamConfig.WatchScope = srv.projectStreams.watch
-		streamConfig.RecheckStream = srv.recheckStream
 		resolveProject = srv.resolveStreamProject
 	}
+	streamConfig.RecheckStream = srv.streamRecheck()
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
 	srv.startAppStreamInvalidationBridge(ctx)
@@ -1951,6 +1973,10 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 			r.Use(streamCallerMiddleware(admission...))
 		}
 		r.Use(admission...)
+		// The external check stays out of admission: a stream outlives its
+		// short identity token, so its heartbeats ask the PDP again with
+		// the subject the token named instead of verifying it again.
+		r.Use(srv.apiV1.ExternalStreamAuthorization)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)
@@ -2118,6 +2144,7 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 		r.Use(auth.QueryTokenMiddleware())
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
+		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())
 		r.Use(srv.mcpAuditSubjectMiddleware())
 		r.Use(clearWriteDeadlineMiddleware)
@@ -2240,6 +2267,43 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		if srv.config != nil && srv.config.ProjectsEnabled {
 			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 		}
+	}
+}
+
+// externalAuthzLicensed reports whether the license of manager enables the
+// external authorization hook, which stands in for SSO and RBAC.
+func externalAuthzLicensed(manager *license.Manager) bool {
+	if manager == nil {
+		return false
+	}
+	checker := manager.Checker()
+	return checker.IsFeatureEnabled(license.FeatureSSO) && checker.IsFeatureEnabled(license.FeatureRBAC)
+}
+
+// streamRecheck returns the check that an event stream runs at each
+// heartbeat, or nil when none applies: the project check while projects are
+// on, and the external check while the external authorization hook is on.
+// A stream that the external policy no longer allows is closed rather than
+// emptied: its session then takes no new topics, and reopening it asks the
+// PDP again.
+func (srv *Server) streamRecheck() func(context.Context) error {
+	projects := srv.projectStreams != nil
+	external := srv.config.Server.Auth.External.Enabled
+	if !projects && !external {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		if projects {
+			if err := srv.recheckStream(ctx); err != nil {
+				return err
+			}
+		}
+		if external {
+			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
+			}
+		}
+		return nil
 	}
 }
 
