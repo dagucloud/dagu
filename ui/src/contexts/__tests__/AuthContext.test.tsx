@@ -14,6 +14,7 @@ import {
   useCanExecute,
   useCanExecuteForWorkspace,
   useCanManageAPIKeys,
+  useCanManageViews,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
@@ -152,11 +153,12 @@ describe('project-scoped permission hooks', () => {
     vi.unstubAllGlobals();
   });
 
-  /** Renders hooks for a user whose role in the selected project, ops, is projectRole. */
+  /** Renders hooks for a user whose role in the selected project, projectName, is projectRole. */
   function renderInProject<T>(
     user: Record<string, unknown>,
     projectRole: UserRole,
-    hooks: () => T
+    hooks: () => T,
+    projectName = 'ops'
   ) {
     localStorage.setItem(TOKEN_KEY, 'token');
     vi.stubGlobal(
@@ -177,8 +179,8 @@ describe('project-scoped permission hooks', () => {
       enabled: true,
       projects: [
         {
-          name: 'ops',
-          displayName: 'ops',
+          name: projectName,
+          displayName: projectName,
           createdAt: '2026-01-01T00:00:00Z',
           state: ProjectState.active,
           role: projectRole,
@@ -186,7 +188,7 @@ describe('project-scoped permission hooks', () => {
       ],
       loaded: true,
       error: null,
-      project: 'ops',
+      project: projectName,
       selectProject: vi.fn(),
       refresh: vi.fn(),
     };
@@ -265,6 +267,55 @@ describe('project-scoped permission hooks', () => {
       expect(result.current.manage).toBe(manage);
     }
   );
+
+  // Saved views belong to the project, so its developers change them.
+  it.each([
+    { projectRole: UserRole.developer, manage: true },
+    { projectRole: UserRole.operator, manage: false },
+  ])(
+    'let a $projectRole grant manage saved views: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        {
+          id: 'user-1',
+          username: 'grantee',
+          role: UserRole.viewer,
+          workspaceAccess: { all: false, grants: [] },
+        },
+        projectRole,
+        () => ({ manage: useCanManageViews() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
+    }
+  );
+
+  // Migration keeps a view saved for a workspace in the default project,
+  // where the workspace's developer has only the viewer grant it adds.
+  it("let a workspace's developer manage its view in the default project", async () => {
+    const { result } = renderInProject(
+      {
+        id: 'user-1',
+        username: 'grantee',
+        role: UserRole.viewer,
+        workspaceAccess: {
+          all: false,
+          grants: [{ workspace: 'ops', role: UserRole.developer }],
+        },
+      },
+      UserRole.viewer,
+      () => ({
+        scoped: useCanManageViews('ops'),
+        unscoped: useCanManageViews(),
+      }),
+      'default'
+    );
+
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    expect(result.current.scoped).toBe(true);
+    expect(result.current.unscoped).toBe(false);
+  });
 });
 
 describe('AuthProvider in a desktop session', () => {
