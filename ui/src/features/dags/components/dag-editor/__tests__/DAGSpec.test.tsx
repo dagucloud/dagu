@@ -53,6 +53,12 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 
+// The editor's connections follow the live connection attention, a stream
+// that these tests leave out.
+vi.mock('@/hooks/useConnectionAttention', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAttentionChange: () => undefined,
+}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
 }));

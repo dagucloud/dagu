@@ -43,6 +43,12 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/lib/clipboard', () => ({ copyText: mocks.copyText }));
 const auth = vi.hoisted(() => ({ canWrite: true }));
+// The editor's connections follow the live connection attention, a stream
+// that these tests leave out.
+vi.mock('@/hooks/useConnectionAttention', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAttentionChange: () => undefined,
+}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => auth.canWrite,
 }));
