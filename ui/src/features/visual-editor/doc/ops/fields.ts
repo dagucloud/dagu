@@ -137,9 +137,6 @@ function putChild(
   node: Node
 ): void {
   if (isMap(container)) {
-    // An empty flow map, such as a list item that a removal left as `{}`,
-    // takes the key in block style.
-    if (container.flow && container.items.length === 0) container.flow = false;
     container.set(key as string, node);
     return;
   }

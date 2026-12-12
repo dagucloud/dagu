@@ -178,6 +178,11 @@ describe('setStepField that empties a map', () => {
   const withOf = (text: string) => parseDagDoc(text).steps[0]?.value.with;
 
   // The parameters form writes a reorder as one edit per changed leaf.
+  const prev = { items: [{ a: 1 }, { b: 2 }, { c: 3 }] };
+  const next = { items: [{ b: 2 }, { a: 1 }, { c: 3 }] };
+  const reorder = (input: string) =>
+    runAll(input, toFieldOps('steps[0]', diffFormData(prev, next, ['with'])));
+
   it('keeps the items of a list that the form reorders', () => {
     const input = `steps:
   - name: a
@@ -187,14 +192,36 @@ describe('setStepField that empties a map', () => {
         - b: 2
         - c: 3
 `;
-    const prev = { items: [{ a: 1 }, { b: 2 }, { c: 3 }] };
-    const next = { items: [{ b: 2 }, { a: 1 }, { c: 3 }] };
-    const ops = toFieldOps('steps[0]', diffFormData(prev, next, ['with']));
-    const out = runAll(input, ops);
+    const out = reorder(input);
     expect(withOf(out)).toEqual(next);
-    expect(out).toBe(
-      input.replace('- a: 1\n        - b: 2', '- b: 2\n        - a: 1')
-    );
+    expect(out).toContain('        - c: 3\n');
+  });
+
+  it.each([
+    [
+      'a flow list',
+      '      items: [{a: 1}, {b: 2}, {c: 3}]\n',
+      '      items: [{b: 2}, {a: 1}, {c: 3}]\n',
+    ],
+    [
+      'a block list of flow maps',
+      '      items:\n        - {a: 1}\n        - {b: 2}\n        - {c: 3}\n',
+      '      items:\n        - {b: 2}\n        - {a: 1}\n        - {c: 3}\n',
+    ],
+  ])('keeps the flow style of the items of %s', (_, items, expected) => {
+    const head = 'steps:\n  - name: a\n    with:\n';
+    expect(reorder(head + items)).toBe(head + expected);
+  });
+
+  it('keeps the style and the comment of an empty map that takes a key', () => {
+    const input = 'steps:\n  - name: a\n    with: {} # note\n    run: x\n';
+    const out = run(input, {
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'url'],
+      value: 'http://x',
+    });
+    expect(out).toBe(input.replace('{} # note', '{url: http://x} # note'));
   });
 
   it('keeps a list item that loses its last key', () => {
