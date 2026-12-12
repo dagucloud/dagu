@@ -645,7 +645,7 @@ func TestLocalServerClient(t *testing.T) {
 	cfg.Server.Auth.Mode = config.AuthModeBasic
 	cfg.Server.Auth.Basic = config.AuthBasic{Username: "admin", Password: "pw"}
 
-	client, base, err := localServerClient(context.Background(), cfg)
+	client, _, err := localServerClient(context.Background(), cfg)
 	require.NoError(t, err)
 	_, err = client.oauthApps(context.Background())
 	require.NoError(t, err)
@@ -656,7 +656,7 @@ func TestLocalServerClient(t *testing.T) {
 	require.NoError(t, err)
 	cfg.Server.Port, err = strconv.Atoi(port)
 	require.NoError(t, err)
-	client, base, err = localServerClient(context.Background(), cfg)
+	client, base, err := localServerClient(context.Background(), cfg)
 	require.NoError(t, err)
 	c := &connectionCLI{client: client, localServer: base}
 	_, err = client.oauthApps(context.Background())
