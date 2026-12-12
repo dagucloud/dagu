@@ -864,21 +864,29 @@ steps:
 	const codex = `the provider "codex" ` + agentRunNotYet
 	const mcp = `key "mcp_servers" ` + agentRunNotYet
 	const schema = "\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"
-	for _, tc := range []struct{ step, failure, refusal string }{
-		{"with: { provider: codex }", "agent.run needs a prompt", codex},
-		{"with: { provider: codex, prompt: hello, tools: { builtin: { read: true } } }", `the provider "codex" has no built-in tool "read"`, codex},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", "timeout_sec must be >= 0", codex},
-		{"stdout:\n      outputs: verdict" + schema + "\n    with: { provider: codex, prompt: hello }", "an agent.run step with output_schema publishes each property", codex},
-		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello }", `the output "tool_calls" of an agent.run step`, codex},
-		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", "output_schema must declare type: object", mcp},
-		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", mcp, codex},
+	for _, tc := range []struct {
+		step string
+		want []string
+	}{
+		{"with: { provider: codex }", []string{"agent.run needs a prompt", codex}},
+		{"with: { provider: codex, prompt: hello, tools: { builtin: { read: true } } }", []string{`the provider "codex" has no built-in tool "read"`, codex}},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", []string{"timeout_sec must be >= 0", codex}},
+		{"stdout:\n      outputs: verdict" + schema + "\n    with: { provider: codex, prompt: hello }", []string{"an agent.run step with output_schema publishes each property", codex}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello }", []string{`the output "tool_calls" of an agent.run step`, codex}},
+		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp}},
+		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"output_schema must declare type: object", mcp, codex}},
+		// A refusal does not hide an error of a later check of the step.
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{"timeout_sec must be >= 0", mcp, codex}},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", []string{`the output "tool_calls" of an agent.run step`, mcp, codex}},
 	} {
 		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
-		failure, refusal := strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), tc.refusal)
-		require.NotEqual(t, -1, failure, "%s: %s", tc.step, err)
-		require.NotEqual(t, -1, refusal, "%s: %s", tc.step, err)
-		assert.Less(t, failure, refusal, tc.step)
+		last := -1
+		for _, part := range tc.want {
+			at := strings.Index(err.Error(), part)
+			require.Greater(t, at, last, "%q in order in %s: %s", part, tc.step, err)
+			last = at
+		}
 	}
 }
 

@@ -160,7 +160,7 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 	src := agentRunSource{label: "with", raw: draft.with}
 	run, errs := readAgentRun(ctx, src, s)
 	if len(errs) > 0 {
-		return nil, nil, append(errs, agentRunRefusals("", run)...)
+		return nil, nil, append(errs, agentRunRefusals("", run, true)...)
 	}
 
 	compiled := *s
@@ -178,15 +178,20 @@ func compileAgentRun(ctx stepBuildContext, s *step) (*step, *ir.AgentRun, error)
 }
 
 // agentRunRefusals returns the errors that refuse the parts of an agent.run
-// step that this version checks and does not run yet: an agent provider other
-// than claude. The field of each error starts with at.
-func agentRunRefusals(at string, run *ir.AgentRun) ir.ErrorList {
-	if run.Provider == "" || run.Provider == claudeProvider {
-		return nil
+// step that this version checks and does not run yet: each pending key, then
+// an agent provider other than claude when providerValid. The field of each
+// error starts with at. A caller appends them after every error of the step.
+func agentRunRefusals(at string, run *ir.AgentRun, providerValid bool) ir.ErrorList {
+	var errs ir.ErrorList
+	for _, key := range run.PendingKeys {
+		errs = append(errs, agentRunNotYet(at+"with."+key, key))
 	}
-	return ir.ErrorList{ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
+	if !providerValid || run.Provider == "" || run.Provider == claudeProvider {
+		return errs
+	}
+	return append(errs, ir.NewValidationError(at+"with.provider", nil, fmt.Errorf(
 		"the provider %q of agent.run is not supported by this version of Dagu yet; it runs only the built-in provider %q",
-		run.Provider, claudeProvider))}
+		run.Provider, claudeProvider)))
 }
 
 // refuseFailedAgentRun appends the refusals of a compiled agent.run step that
@@ -196,7 +201,7 @@ func refuseFailedAgentRun(errs ir.ErrorList, run *ir.AgentRun) ir.ErrorList {
 	if run == nil {
 		return errs
 	}
-	return append(errs, agentRunRefusals("", run)...)
+	return append(errs, agentRunRefusals("", run, true)...)
 }
 
 // validateAgentRunSteps checks each agent.run step of the DAG, at any depth,
@@ -220,9 +225,7 @@ func validateAgentRunSteps(dag *ir.DAG) ir.ErrorList {
 				errs = append(errs, ir.NewValidationError(path+".outputs", nil, fmt.Errorf(
 					"an agent.run step with output_schema publishes each property of its result; it cannot also have stdout.outputs, the object form of output, or an output named as a property")))
 			}
-			if providerErr == nil {
-				errs = append(errs, agentRunRefusals(path+".", step.AgentRun)...)
-			}
+			errs = append(errs, agentRunRefusals(path+".", step.AgentRun, providerErr == nil)...)
 		}
 	})
 	return errs
@@ -318,10 +321,9 @@ func readAgentRun(ctx stepBuildContext, src agentRunSource, s *step) (*ir.AgentR
 	if s.Container != nil {
 		add(ir.NewValidationError("container", nil, fmt.Errorf("an agent.run step does not run in a container")))
 	}
-	// A key that this version does not read yet is refused after the errors.
 	for _, key := range agentRunPendingKeys {
 		if src.has(key) {
-			add(agentRunNotYet(src.field(key), key))
+			run.PendingKeys = append(run.PendingKeys, key)
 		}
 	}
 	return run, errs
