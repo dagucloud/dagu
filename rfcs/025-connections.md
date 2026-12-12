@@ -252,7 +252,7 @@ admins:
 | `bound_hosts` | Hosts added beyond the services' presets that may receive the token. Required for `oauth2` |
 | `resource` | MCP connections: the canonical server URL (RFC 8707) |
 | `allow_token_export` | Admin opt-in for the `connection` secret provider. Off by default |
-| `holder` | Who keeps the tokens: `local`, this server. `cloud` is reserved for a connection Dagu Cloud keeps, which this server reads but does not change. The app's `kind` says who owns the client; `holder` says who keeps the tokens |
+| `holder` | Who keeps the tokens: `local`, this server. `cloud`, a connection Dagu Cloud keeps, which this server reads but does not change ([RFC 034](034-cloud-held-connections.md)). The app's `kind` says who owns the client; `holder` says who keeps the tokens |
 
 The token state record (`<data_dir>/connection-tokens/`) is written only by
 the `connection` package: the connect flow and the token broker.
@@ -980,7 +980,7 @@ Dagu Cloud's part has two layers. This RFC reserves room for both.
 | Layer | Client owned by | Tokens kept by | In this RFC |
 | --- | --- | --- | --- |
 | Hosted app | Dagu | Each server | Reserved: app `kind: hosted` |
-| Cloud-held connection | The user or Dagu | Dagu Cloud | Reserved: connection `holder: cloud` |
+| Cloud-held connection | The user or Dagu | Dagu Cloud | Specified by [RFC 034](034-cloud-held-connections.md): connection `holder: cloud` |
 
 **Cloud-held connections** suit a team that runs several servers. Today each
 server connects on its own, so a team with five servers consents five times,
@@ -1642,9 +1642,9 @@ All:
 
 ## Future enhancements
 
-- **Cloud-held connections and a Dagu-hosted OAuth app,** as [Dagu
-  Cloud](#dagu-cloud) describes. Both need their own RFC, and cloud-held
-  connections amend RFC 002.
+- **A Dagu-hosted OAuth app,** as [Dagu Cloud](#dagu-cloud) describes. It
+  needs its own RFC. Cloud-held connections are specified by [RFC
+  034](034-cloud-held-connections.md).
 - **Personal connections,** with a run-as-user model.
 - **Sharing a connection across projects,** by reference, with a project
   list that admins keep, if separate consents prove costly. It adds to
