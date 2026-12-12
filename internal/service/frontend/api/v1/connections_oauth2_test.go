@@ -281,6 +281,58 @@ func TestOAuth2ClientCredentials(t *testing.T) {
 	}
 }
 
+// A client_credentials token fetch, at create or on request, signs the
+// connection in without a connection event, so it wakes the attention
+// topic, whose next read counts the connection at once. A refused fetch
+// leaves the connection pending and wakes nothing.
+func TestOAuth2ClientCredentialsWakeAttention(t *testing.T) {
+	server := oauth2test.New(t, oauth2test.Options{ClientID: "client-id", ClientSecret: testClientSecret})
+	for _, tc := range []struct {
+		name string
+		// secret is the app's client secret when the connection is created.
+		secret string
+	}{
+		{name: "Create", secret: testClientSecret},
+		{name: "Fetch", secret: "wrong-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newConnectionsFixture(t)
+			admin := f.admin()
+			app := f.createOAuth2App(t, &apigen.OAuthAppEndpoints{TokenUrl: new(server.TokenURL())}, tc.secret)
+			// signedIn reads the attention as a refresh of the topic does.
+			signedIn := func() []apigen.ConnectionWorkspaceCount {
+				data, err := f.api.GetConnectionAttentionData(admin, "all")
+				require.NoError(t, err)
+				return valueOf(data.(apigen.ConnectionAttention).SignedIn)
+			}
+			require.Empty(t, signedIn())
+
+			created, err := f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
+				Params: apigen.CreateConnectionParams{Workspace: new("ops")},
+				Body: &apigen.CreateConnectionRequest{
+					Name: "work", App: &app.Id, Grant: new(apigen.CreateConnectionRequestGrantClientCredentials),
+					Services: []apigen.ConnectionServiceRequest{}, Scopes: &[]string{"read"}, BoundHosts: &[]string{"api.example.com"},
+				},
+			})
+			require.NoError(t, expectResponse[apigen.CreateConnection201JSONResponse](created, err))
+			if tc.secret != testClientSecret {
+				assert.Zero(t, f.changes.Load(), "a refused fetch leaves the connection pending")
+				updated, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{
+					AppId: app.Id, Body: &apigen.UpdateOAuthAppRequest{ClientSecret: new(testClientSecret)},
+				})
+				require.NoError(t, expectResponse[apigen.UpdateOAuthApp200JSONResponse](updated, err))
+				fetched, err := f.api.FetchConnectionToken(admin, apigen.FetchConnectionTokenRequestObject{
+					Name: "work", Params: apigen.FetchConnectionTokenParams{Workspace: new("ops")},
+				})
+				require.NoError(t, expectResponse[apigen.FetchConnectionToken200JSONResponse](fetched, err))
+			}
+
+			assert.Equal(t, int32(1), f.changes.Load())
+			assert.Equal(t, []apigen.ConnectionWorkspaceCount{{Workspace: "ops", Count: 1}}, signedIn())
+		})
+	}
+}
+
 // A device_code connection needs an oauth2 app with a public client and a
 // device URL, and a manager adds it. Its sign-in starts only in
 // device_code mode, and returns the user code and where to enter it, never
