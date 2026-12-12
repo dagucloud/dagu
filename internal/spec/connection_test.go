@@ -964,6 +964,12 @@ steps:
   - action: harness.run
     with: {provider: codex, connection: openai-team, model: m, remote_auth_token_env: TOKEN, prompt: Review.}
 `, wantErr: conflict + ` "remote_auth_token_env"`},
+		// The adapter's route is in the config.toml of CODEX_HOME.
+		{name: "CodexIgnoreUserConfig", yaml: `
+steps:
+  - action: harness.run
+    with: {provider: codex, connection: openai-team, model: m, ignore_user_config: true, prompt: Review.}
+`, wantErr: conflict + ` "ignore_user_config"`},
 		{name: "OpenCodeManaged", yaml: `
 steps:
   - action: harness.run
