@@ -14,10 +14,18 @@ import {
   type ComponentType,
   type ReactElement,
 } from 'react';
+import {
+  connectionNamePattern,
+  NO_CONNECTIONS,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import { schemaFormTemplates } from '@/features/dags/components/dag-execution/schemaFormTemplates';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
-import type { EditorCustomActionHint, JSONSchema } from '../../contracts';
+import type {
+  EditorConnections,
+  EditorCustomActionHint,
+  JSONSchema,
+} from '../../contracts';
 import { FieldIssues } from '../FieldIssues';
 import { diffFormData, sameValue, toFieldOps } from '../formDiff';
 import { issuesUnder } from '../issues';
@@ -45,6 +53,8 @@ import {
 export interface ParametersSectionProps extends SectionProps {
   schema: JSONSchema;
   customActions: EditorCustomActionHint[];
+  /** The connections that the connection fields offer. Absent: they take text. */
+  connections?: EditorConnections;
 }
 
 /** Time between the last form change and the field edits that it sends. */
@@ -146,6 +156,7 @@ export function ParametersSection({
   fieldIssues,
   schema,
   customActions,
+  connections = NO_CONNECTIONS,
   candidates,
 }: ParametersSectionProps): ReactElement {
   const action =
@@ -234,18 +245,20 @@ export function ParametersSection({
 
   const uiSchema = useMemo(
     () => ({
-      ...(formSchema ? buildUiSchema(formSchema) : {}),
+      ...(formSchema
+        ? buildUiSchema(formSchema, connectionNamePattern(schema))
+        : {}),
       'ui:submitButtonOptions': { norender: true },
     }),
-    [formSchema]
+    [formSchema, schema]
   );
   const extraErrors = useMemo(
     () => issuesToErrorSchema(fieldIssues),
     [fieldIssues]
   );
   const formContext: InspectorFormContext = useMemo(
-    () => ({ candidates }),
-    [candidates]
+    () => ({ candidates, connections }),
+    [candidates, connections]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

@@ -1498,6 +1498,16 @@ export const baseEnglish = {
   'Other keys': 'Other keys',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'No form for the parameters of this action. Edit them in the YAML section.',
+  'Choose a connection': 'Choose a connection',
+  'Search connections': 'Search connections',
+  'No matching connections': 'No matching connections',
+  'No connection that this field can use yet.':
+    'No connection that this field can use yet.',
+  'Unknown connection': 'Unknown connection',
+  'Not for this field': 'Not for this field',
+  'Use the name {name}': 'Use the name {name}',
+  'Clear the connection': 'Clear the connection',
+  'Open the connection to fix it': 'Open the connection to fix it',
   'Edit the other fields in YAML': 'Edit the other fields in YAML',
   Routes: 'Routes',
   'Add entry': 'Add entry',

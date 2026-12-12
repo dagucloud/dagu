@@ -2417,6 +2417,7 @@ function DAGSpec({
                           }
                           customActions={visualCustomActions}
                           harnesses={effectiveLocalHarnesses}
+                          connections={editorConnections}
                           yamlEditorRef={yamlEditorRef}
                           yamlVisible={sectionOpen}
                           onYamlVisibleChange={setSectionOpen}

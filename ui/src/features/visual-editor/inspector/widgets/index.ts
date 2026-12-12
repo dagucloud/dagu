@@ -7,7 +7,8 @@ import type {
   TemplatesType,
 } from '@rjsf/utils';
 import { schemaFormWidgets } from '@/features/dags/components/dag-execution/schemaFormWidgets';
-import type { ReferenceCandidate } from '../../contracts';
+import type { EditorConnections, ReferenceCandidate } from '../../contracts';
+import { ConnectionField } from './ConnectionField';
 import { KeyValueField } from './KeyValueWidget';
 import { CollapsibleObjectFieldTemplate } from './ObjectTemplate';
 import {
@@ -31,6 +32,8 @@ export { scalarUnionKind, suggestedValues } from './ValueOrReference';
 /** rjsf `formContext` of the parameters form. */
 export interface InspectorFormContext {
   candidates: ReferenceCandidate[];
+  /** The connections that the connection fields offer. */
+  connections: EditorConnections;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */
@@ -47,6 +50,7 @@ export const inspectorFields: RegistryFieldsType = {
   FreeValue: FreeValueField,
   StringOrMap: StringOrMapField,
   SuggestedText: SuggestedTextField,
+  Connection: ConnectionField,
 };
 
 /** Templates merged over `schemaFormTemplates`: nested objects collapse. */
