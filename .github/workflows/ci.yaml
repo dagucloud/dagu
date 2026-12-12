@@ -679,18 +679,23 @@ jobs:
   # Each commit on main saves its Go caches under keys of its own, and a
   # restore takes the newest, so the older ones only fill the 10 GB the
   # repository may keep, and GitHub then evicts caches still in use, such as
-  # the Windows one. This job keeps the newest Go cache of each kind and
-  # deletes the rest. It checks out no code, since its token may delete caches.
-  prune-go-caches:
-    name: Prune Go caches
-    needs: [golint, test-ubuntu, test-windows]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+  # the Windows one. One commit's Go caches take most of that quota, so a
+  # prune job follows each job that saves one, rather than the last of them,
+  # and keeps the newest Go cache of each kind. A cache is deleted only once
+  # a newer one of its kind exists, after the jobs of the run restored
+  # theirs. The prune jobs check out no code, since their token may delete
+  # caches.
+  prune-go-caches-lint:
+    name: Prune Go caches after lint
+    needs: golint
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.golint.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Delete all but the newest Go cache of each kind
+      - &prune-go-caches
+        name: Delete all but the newest Go cache of each kind
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -703,9 +708,36 @@ jobs:
             while read -r id key; do
               kind="${key%-*-*}"
               if [[ "${seen}" == *" ${kind} "* ]]; then
-                gh cache delete "${id}"
-                echo "Deleted ${key}"
+                # Another prune job of the run may have deleted it first.
+                if gh cache delete "${id}"; then
+                  echo "Deleted ${key}"
+                elif gh cache list --ref refs/heads/main --key "${key}" --json id \
+                  --jq '.[].id' | grep -qx "${id}"; then
+                  exit 1
+                fi
               else
                 seen+="${kind} "
               fi
             done
+
+  prune-go-caches-ubuntu:
+    name: Prune Go caches after the Linux tests
+    needs: test-ubuntu
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.test-ubuntu.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - *prune-go-caches
+
+  prune-go-caches-windows:
+    name: Prune Go caches after the Windows tests
+    needs: test-windows
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.test-windows.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - *prune-go-caches
