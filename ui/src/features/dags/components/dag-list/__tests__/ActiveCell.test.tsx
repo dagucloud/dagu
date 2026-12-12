@@ -20,6 +20,8 @@ type ServiceDAG = components['schemas']['ServiceDAG'];
 const mocks = vi.hoisted(() => ({
   canManageWebhooks: true,
   runDags: true,
+  // The workspaces that the user may run DAGs in; null for every workspace.
+  executeWorkspaces: null as string[] | null,
   webhooks: [] as Array<{ dagName: string; enabled: boolean }>,
   post: vi.fn(),
   mutate: vi.fn(),
@@ -38,6 +40,10 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => mocks.canManageWebhooks,
   // It checks runDags as the app's hook does.
   useCanExecuteForWorkspace: () => mocks.runDags,
+  useWorkspaceExecuteCheck: () => (workspace?: string | null) =>
+    mocks.runDags &&
+    (mocks.executeWorkspaces === null ||
+      mocks.executeWorkspaces.includes(workspace ?? '')),
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ tz: 'UTC', permissions: { runDags: mocks.runDags } }),
@@ -76,6 +82,7 @@ const cron = [{ kind: ScheduleKind.cron, expression: '0 * * * *' }];
 beforeEach(() => {
   mocks.canManageWebhooks = true;
   mocks.runDags = true;
+  mocks.executeWorkspaces = null;
   mocks.webhooks = [];
   mocks.post.mockReset().mockResolvedValue({ error: undefined });
   mocks.mutate.mockReset();
@@ -219,6 +226,38 @@ describe('GroupScheduleCell', () => {
     );
     expect(mocks.post).toHaveBeenCalledTimes(2);
     expect(refresh).toHaveBeenCalledOnce();
+  });
+
+  // Suspending takes the operator role where each workflow belongs, so the
+  // switch is read-only unless the user may run every workflow of the group.
+  it('is read-only unless the user may run every workflow of the group', () => {
+    mocks.executeWorkspaces = ['ops'];
+    const member = (fileName: string, workspace: string) =>
+      ({
+        ...dagFile(cron),
+        fileName,
+        dag: { name: fileName, schedule: cron, workspace },
+      }) as unknown as DAGFile;
+    const { rerender } = render(
+      <GroupScheduleCell
+        name="nightly"
+        members={[member('a', 'ops'), member('b', 'billing')]}
+      />,
+      { wrapper: Providers }
+    );
+    expect(
+      screen.getByRole('switch', { name: 'Schedules of group nightly' })
+    ).toBeDisabled();
+
+    rerender(
+      <GroupScheduleCell
+        name="nightly"
+        members={[member('a', 'ops'), member('c', 'ops')]}
+      />
+    );
+    expect(
+      screen.getByRole('switch', { name: 'Schedules of group nightly' })
+    ).toBeEnabled();
   });
 
   // A service DAG has a schedule switch on its row without a schedule.

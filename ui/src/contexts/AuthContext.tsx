@@ -414,13 +414,30 @@ export function useCanExecute(): boolean {
 }
 
 export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
+  return useWorkspaceExecuteCheck()(workspace);
+}
+
+/**
+ * Returns a check for whether the current user can run DAGs in a workspace,
+ * for lists whose items belong to different workspaces.
+ */
+export function useWorkspaceExecuteCheck(): (
+  workspace?: string | null
+) => boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
-  if (!config.permissions.runDags) return false;
-  if (config.authMode !== 'builtin') return true;
-  if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+  const { authMode } = config;
+  const { runDags } = config.permissions;
+  return useCallback(
+    (workspace?: string | null) => {
+      if (!runDags) return false;
+      if (authMode !== 'builtin') return true;
+      if (!user) return false;
+      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+    },
+    [authMode, roleIn, runDags, user]
+  );
 }
 
 export function useCanAccessSystemStatus(): boolean {
