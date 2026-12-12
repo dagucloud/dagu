@@ -12,17 +12,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The probe reads each ID of the configuration, up to 4294967294 as the
-// configuration allows, also where int has 32 bits, and refuses 0.
-func TestParseProbeIDs(t *testing.T) {
+// The probe, the start helper and the kill helper read each ID that
+// helperIDArgs writes, up to 4294967294 as the configuration allows, also
+// where int has 32 bits, and refuse 0.
+func TestParseHelperIDs(t *testing.T) {
 	t.Parallel()
 
-	uid, gid, err := parseProbeIDs("2147483648", "4294967294")
+	args := helperIDArgs(2147483648, 4294967294)
+	uid, gid, err := parseHelperIDs(args[0], args[1])
 	require.NoError(t, err)
-	assert.Equal(t, []uint32{2147483648, 4294967294}, []uint32{uid, gid})
+	assert.Equal(t, []uint32{2147483648, 4294967294}, []uint32{idBits(uid), idBits(gid)})
 
 	for _, ids := range [][2]string{{"0", "10001"}, {"10001", "0"}, {"4294967296", "10001"}, {"-1", "10001"}} {
-		_, _, err := parseProbeIDs(ids[0], ids[1])
+		_, _, err := parseHelperIDs(ids[0], ids[1])
 		assert.Error(t, err, ids)
 	}
 }
