@@ -467,7 +467,7 @@ The rules, in order:
    The work directory of a run is directly in the private folder of the run: a folder of the worker
    user that holds files of that run and its child runs only. The private files of a step (rules 4
    and 6) are in a separate folder of the step, in the temp folder of the worker, which Dagu removes
-   when the step ends. During an untrusted step, only the worker user and the restricted user of
+   when the step ends normally; after a failed kill of rule 7 it stays. During an untrusted step, only the worker user and the restricted user of
    the run can pass either folder, whatever the modes of the folders and files inside. Dagu gives
    the private folder the group of the restricted user for the step and takes it back when the step
    ends. Between steps, only the worker user can pass the private folder, and the members of its
@@ -478,10 +478,21 @@ The rules, in order:
 
    No user but root and the worker user may be able to rename or replace either folder: each
    folder above it is a folder of root or of the worker user that no other user can write, or a
-   sticky folder, as `/tmp` is. The step fails before Dagu changes anything when the work directory
-   is not directly in a private folder of the run, such as one of a run that an earlier release
-   started, when the private folder belongs to another user or has a POSIX ACL, or when another
-   user could rename or replace either folder.
+   sticky folder, as `/tmp` is. Dagu checks the folders from the root down. Before an untrusted
+   step, it acts in this order:
+
+   1. that the ID of the restricted user is free ([The restricted user](#the-restricted-user));
+   2. the private folder and each folder above it, and that the private folder belongs to the
+      worker user and has no POSIX ACL. A work directory that is not directly in a private folder
+      of the run, such as one of a run that an earlier release started, fails here;
+   3. Dagu makes the marker of this rule, gives the private folder its group and the folders above
+      it the grant of rule 2;
+   4. the temp folder of the worker and each folder above it, before Dagu makes the folder of the
+      step there. With `sandbox.mode: user`, a worker also checks the temp folder before it makes
+      the private folder of a run in it.
+
+   A failed check fails the step. A failure in step 1 or 2 changes nothing; a failure in step 4
+   comes after step 3, which Dagu undoes.
 
    ```text
    untrusted step "verify": the work directory /data/run is not in a private folder of the run
@@ -625,11 +636,15 @@ names the range, `sandbox.uid` and, for a worker, `worker.max_active_runs`.
 On main, only a worker and `dagu worker --check` check at start that the process can use each ID
 of the range. Until each run gets its own restricted user, the process uses the first ID of the
 range as its one restricted user, whose group ID is its user ID. Before each isolated step, Dagu
-checks that this ID is neither a user account nor a group of the host, and the step fails
-otherwise, with an error that names the ID and `sandbox.uid`. Processes that use the same
+checks that no account of `/etc/passwd` has this ID as its user ID or its primary group ID and
+that no group of `/etc/group` has it, and the step fails otherwise, with an error that names the
+ID and `sandbox.uid`. Processes that use the same
 restricted user take turns when they use the same lock directory of the host.
 
-A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs.
+A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs. The
+operator reserves the range: no account and no group of the host, from any source of accounts,
+has an ID of the range as its user ID, primary group ID or group ID. Dagu checks the account files
+of the host and cannot check other sources, such as a directory service.
 
 Two Dagu processes that use the same user ID of the host at the same time, and do not take turns
 as this section states, could kill each other's untrusted step at its end, and an untrusted step of
