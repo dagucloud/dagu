@@ -136,7 +136,7 @@ func (f *holdFixture) ackFirstClaim(t *testing.T, workerID string, labels map[st
 
 // A held run that was dequeued before a worker took it, which removes the
 // run, or that has a stop request, is not started by a worker that registers
-// later: the coordinator refuses the claim.
+// later: the coordinator refuses the claim, and ends a stopped run.
 func TestHeldRunThatNoLongerWaitsIsNotStarted(t *testing.T) {
 	t.Parallel()
 
@@ -157,6 +157,10 @@ func TestHeldRunThatNoLongerWaitsIsNotStarted(t *testing.T) {
 	require.NoError(t, stopped.runs.attempts["run-stopped"].Abort(t.Context()))
 	ack = stopped.ackFirstClaim(t, "worker-cpu", cpu)
 	assert.False(t, ack.Accepted)
+	// The stop ends the run, which no longer waits for a worker.
+	runStatus := stopped.status(t, "run-stopped")
+	assert.Equal(t, ir.Aborted, runStatus.Status)
+	assert.Equal(t, notStartedCancellationReason, runStatus.Error)
 }
 
 func conditionOf(conditions []ir.DAGRunCondition, conditionType string) (ir.DAGRunCondition, bool) {

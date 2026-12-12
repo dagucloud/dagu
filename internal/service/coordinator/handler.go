@@ -2226,7 +2226,9 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 // claimedAttemptMovedOn reports whether the run of a claimed task no longer
 // waits for it: the run has a newer attempt, finished the claimed one, has a
 // stop request, or is gone, as a dequeue removes a run that no worker took.
-// A run that cannot be read for another reason does not count as moved on.
+// A run with a stop request that no worker started is cancelled here, as a
+// cancel through the coordinator ends it, since no claim of it remains. A
+// run that cannot be read for another reason does not count as moved on.
 func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
 	ctx, err := h.inProjectOf(ctx, task.GetProject())
 	if err != nil {
@@ -2248,8 +2250,11 @@ func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1
 	if runStatus.Status.IsTerminal() {
 		return true
 	}
-	aborting, err := attempt.IsAborting(ctx)
-	return err == nil && aborting
+	if aborting, err := attempt.IsAborting(ctx); err != nil || !aborting {
+		return false
+	}
+	h.cancelAttempt(ctx, attempt)
+	return true
 }
 
 // isRootTask reports whether task starts or retries a root run.
