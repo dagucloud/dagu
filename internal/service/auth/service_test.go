@@ -1168,7 +1168,7 @@ func (s *observedAPIKeyStore) counts() (promote, updateLastUsed int) {
 }
 
 // createLegacyAPIKey stores a key without a digest, as releases before
-// digests did, and starts svc on it.
+// digests did, and gives it an account, as a start of svc does.
 func createLegacyAPIKey(tb testing.TB, svc *Service, name string) (*auth.APIKey, *apiKeyParts) {
 	tb.Helper()
 	parts, err := generateAPIKey(4)
