@@ -1,10 +1,11 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The step inspector relies on these three behaviors of applyEdit.
+// The step inspector relies on these behaviors of applyEdit.
 
 import { describe, expect, it } from 'vitest';
 import type { DagEditOp, EditResult } from '../../contracts';
+import { diffFormData, toFieldOps } from '../../inspector/formDiff';
 import { yamlRouter } from '../../testing/fixtures';
 import { applyEdit, parseDagDoc } from '../index';
 import { applyTextEdits } from '../patch';
@@ -15,6 +16,15 @@ function run(input: string, op: DagEditOp): string {
   if (!result.ok) throw new Error(`${result.code}: ${result.message}`);
   expect(applyTextEdits(input, result.edits)).toBe(result.text);
   return result.text;
+}
+
+/** Applies the ops one by one, as the edit session does: a noop keeps the text. */
+function runAll(input: string, ops: DagEditOp[]): string {
+  return ops.reduce((text, op) => {
+    const result = applyEdit(text, op);
+    if (!result.ok && result.code === 'noop') return text;
+    return run(text, op);
+  }, input);
 }
 
 describe('replaceStepYaml with dedented text', () => {
@@ -150,6 +160,85 @@ describe('setStepField with a list index and no value', () => {
 `;
     expect(remove(input, 'steps[0]', ['env', 0])).toBe(
       input.replace('      - A=1\n', '')
+    );
+  });
+});
+
+describe('setStepField that empties a map', () => {
+  const remove = (input: string, path: (string | number)[]) =>
+    run(input, {
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path,
+      value: undefined,
+    });
+  const withOf = (text: string) => parseDagDoc(text).steps[0]?.value.with;
+
+  // The parameters form writes a reorder as one edit per changed leaf.
+  it('keeps the items of a list that the form reorders', () => {
+    const input = `steps:
+  - name: a
+    with:
+      items:
+        - a: 1
+        - b: 2
+        - c: 3
+`;
+    const prev = { items: [{ a: 1 }, { b: 2 }, { c: 3 }] };
+    const next = { items: [{ b: 2 }, { a: 1 }, { c: 3 }] };
+    const ops = toFieldOps('steps[0]', diffFormData(prev, next, ['with']));
+    const out = runAll(input, ops);
+    expect(withOf(out)).toEqual(next);
+    expect(out).toBe(
+      input.replace('- a: 1\n        - b: 2', '- b: 2\n        - a: 1')
+    );
+  });
+
+  it('keeps a list item that loses its last key', () => {
+    const input = `steps:
+  - name: a
+    with:
+      items:
+        - a: 1
+        - b: 2
+`;
+    const out = remove(input, ['with', 'items', 0, 'a']);
+    expect(withOf(out)).toEqual({ items: [{}, { b: 2 }] });
+    expect(out).toBe(input.replace('- a: 1', '- {}'));
+  });
+
+  it('keeps a list item of a nested list', () => {
+    const input = `steps:
+  - name: a
+    with:
+      groups:
+        - rows:
+            - a: 1
+            - b: 2
+        - meta:
+            x: 1
+`;
+    const out = remove(input, ['with', 'groups', 0, 'rows', 0, 'a']);
+    expect(withOf(out)).toEqual({
+      groups: [{ rows: [{}, { b: 2 }] }, { meta: { x: 1 } }],
+    });
+    // The empty map goes; the list item that held it stays.
+    expect(withOf(remove(out, ['with', 'groups', 1, 'meta', 'x']))).toEqual({
+      groups: [{ rows: [{}, { b: 2 }] }, {}],
+    });
+  });
+
+  // An empty map outside a list says nothing that its absence does not.
+  it('removes the maps that the removal leaves empty outside a list', () => {
+    const input = `steps:
+  - name: a
+    run: x
+    with:
+      headers:
+        X: "1"
+`;
+    expect(remove(input, ['with', 'headers', 'X'])).toBe(
+      'steps:\n  - name: a\n    run: x\n'
     );
   });
 });
