@@ -168,11 +168,15 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
     let payload = std::fs::read(&ready.payload)
         .map_err(|err| format!("Cannot read the downloaded update: {err}"))?;
     // The file may have changed since the download: install only the
-    // payload the manifest names. install checks its signature again.
+    // payload that the signed manifest names.
     if !ready.release.holds(&payload) {
         return Err(
             "The downloaded update changed. Check for Updates downloads it again.".to_owned(),
         );
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(copy) = service::systemd::install_update(&payload, &ready.update.version)? {
+        return restart_from(app, copy);
     }
     // On Windows the installer takes over and the app exits here.
     ready
@@ -180,6 +184,26 @@ pub(crate) fn restart(app: &AppHandle) -> Result<(), String> {
         .install(payload)
         .map_err(|err| format!("Cannot install the update: {err}"))?;
     app.restart()
+}
+
+/// Restarts the app from the AppImage image, as AppHandle::restart does from
+/// the running one.
+#[cfg(target_os = "linux")]
+fn restart_from(app: &AppHandle, image: PathBuf) -> Result<(), String> {
+    let mut env = app.env();
+    env.appimage = Some(image.into());
+    let restarting = app.clone();
+    // The cleanup frees the single-instance lock for the new app, and ends
+    // the tray, which only the main thread may do.
+    app.run_on_main_thread(move || {
+        restarting.cleanup_before_exit();
+        tauri::process::restart(&env)
+    })
+    .map_err(|err| format!("Cannot restart Dagu Desktop: {err}"))?;
+    // As with AppHandle::restart, the caller's guard holds until the exit.
+    loop {
+        thread::park();
+    }
 }
 
 /// What the app offers by how it was installed, before any download.

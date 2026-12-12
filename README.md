@@ -639,7 +639,7 @@ Dagu includes built-in actions that run within the Dagu process or on the select
 | `sftp.upload` / `sftp.download` | File transfer over SFTP |
 | `http.request` | HTTP requests with headers, auth, and request bodies |
 | `mcp.call` | Call a tool on a remote MCP server over Streamable HTTP |
-| `a2a.send` / `a2a.get_task` | Delegate a task to a remote A2A agent and read its state and artifacts |
+| `a2a.send` / `a2a.get_task` | Delegate a task to a remote A2A agent and read its state and artifacts ([Dagu-to-Dagu example](./examples/a2a-agent/README.md)) |
 | `chat.completion` | Run an LLM chat completion step |
 | `harness.run` | Run external coding-agent CLIs such as Claude Code, Codex, Gemini CLI, Cursor, and DeepSeek Harness, or [managed OpenCode sessions](./skills/dagu/references/harnesses.md#managed-opencode-sessions) |
 | `browser.extract` / `browser.run` | Automate websites in a local Chrome with natural-language actions, structured extraction, and human input |
@@ -1213,4 +1213,4 @@ Dagu is maintained by Yota Hamada ([@yohamta0](https://github.com/yohamta0)) and
 
 ## License
 
-GNU GPLv3: See [LICENSE](./LICENSE). See [LICENSING.md](./LICENSING.md) for embedded API and commercial embedding notes.
+GNU GPLv3 or later: See [LICENSE](./LICENSE). [LICENSING.md](./LICENSING.md) covers the embedded Go API and dependency licenses.

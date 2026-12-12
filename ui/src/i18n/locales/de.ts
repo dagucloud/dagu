@@ -243,7 +243,7 @@ export const baseGerman = {
   '(more available)': '(weitere vorhanden)',
   '(optional) can be used as an idempotency key.':
     '(optional) kann als Idempotenzschlüssel dienen.',
-  '(Parent)': '(Übergeordnet)',
+  main: 'Haupt-DAG',
   '(Running)': '(Läuft)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ohne Gruppe)',
@@ -963,6 +963,7 @@ export const baseGerman = {
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
   'Jump to line:': 'Zu Zeile springen:',
+  'DAG list': 'DAG-Liste',
   'Keep Token and Add HMAC': 'Token behalten und HMAC hinzufügen',
   'Keep your changes (you may overwrite external changes when saving)':
     'Deine Änderungen behalten (beim Speichern werden externe Änderungen evtl. überschrieben)',
@@ -1689,7 +1690,6 @@ export const baseGerman = {
     'Der Agent wählt den auszuführenden Schritt, daher haben die Schritte keine Reihenfolge.',
   'Hide YAML': 'YAML ausblenden',
   Handlers: 'Handler',
-  Document: 'Dokument',
   'Export graph': 'Graph exportieren',
   'Convert steps': 'Schritte umwandeln',
   'Run only the step {name} now? Its command runs for real.':

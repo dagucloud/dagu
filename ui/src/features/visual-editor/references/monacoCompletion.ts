@@ -78,7 +78,7 @@ const LITERAL_STEP_FIELDS = new Set([
   'signal_on_stop',
 ]);
 const LITERAL_FOREACH_FIELDS = new Set(['as', 'max_concurrent']);
-const LITERAL_OUTPUT_FIELDS = new Set(['name', 'type']);
+const LITERAL_OUTPUT_FIELDS = new Set(['name', 'type', 'display']);
 
 const STEP_ROOTS = new Set(['steps', 'handler_on']);
 

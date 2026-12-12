@@ -15,10 +15,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/project"
 )
 
-// grantWorkspaceRoles gives each v2 user and API key limited to some
-// workspaces a grant on the project of each workspace it had a role in,
-// with that role, and viewer on the default project, which holds the DAGs
-// without a workspace that v2 showed it. Project access reads such a user
+// grantWorkspaceRoles gives each v2 user, API key, and service account
+// limited to some workspaces a grant on the project of each workspace it
+// had a role in, with that role, and viewer on the default project, which
+// holds the DAGs without a workspace that v2 showed it. Project access reads such a user
 // or key as having no server-wide role. An account limited to no workspace,
 // as v2's OIDC mapping left a user that no group matched, gets viewer on the
 // default project alone. An account that has a project grant already keeps
@@ -93,6 +93,26 @@ func grantWorkspaceRoles(
 			if err := keys.Update(ctx, key); err != nil {
 				return fmt.Errorf("grant the workspace roles of API key %s: %w", key.Name, err)
 			}
+		}
+	}
+	// A service-account key's account holds the access its keys apply, and
+	// gets the same grants as the key's own copy above.
+	accounts := server.ServiceAccountStore()
+	list, err := accounts.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the service accounts: %w", err)
+	}
+	for _, account := range list {
+		grants, ok, err := grantsOf(account.WorkspaceAccess, account.ProjectGrants)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		account.ProjectGrants = grants
+		if err := accounts.Update(ctx, account); err != nil {
+			return fmt.Errorf("grant the workspace roles of service account %s: %w", account.Name, err)
 		}
 	}
 	return nil

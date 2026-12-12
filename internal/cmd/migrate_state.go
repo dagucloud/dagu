@@ -44,11 +44,12 @@ var checkRuntimeFolder = desktop.CheckRuntimeFolder
 
 // migrationServer is what a server brings to the migration of state: the
 // instance that its health names, its hold on the profile, whose local
-// socket it serves, and the report pipe of the desktop service. The zero
-// value is that of another command.
+// socket it serves, its discovery records, and the report pipe of the
+// desktop service. The zero value is that of another command.
 type migrationServer struct {
 	instance serverInstance
 	hold     *profileHold
+	records  *serverRecords
 	report   *reportPipe
 }
 
@@ -57,10 +58,10 @@ type migrationServer struct {
 // nothing for a worker, which keeps no state of its own, and for a command
 // that reads no state. In desktop mode only the desktop service migrates,
 // and it cancels no run (Spec 110). Meanwhile a server, scheduler, or
-// coordinator answers its health endpoint with the progress and the
-// identity of the server's instance, and every other request with 503; a
-// socket server answers on its local socket too, and the desktop service's
-// health reports admission closed.
+// coordinator answers its health endpoint with the progress, and every
+// other request with 503. A socket server answers on its local socket too,
+// where health also names the server's instance and, in the desktop
+// service, reports admission closed.
 func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *config.Config, server migrationServer) error {
 	if scope == commandScopeStatic || cmdName == "worker" {
 		return nil
@@ -88,29 +89,52 @@ func migrateState(ctx context.Context, cmdName string, scope commandScope, cfg *
 		return err
 	}
 	if len(endpoints) > 0 {
-		opts := []healthcheck.GateOption{healthcheck.WithInstance(server.instance.id, string(server.instance.profileID))}
-		if isDesktopService(cfg) {
-			opts = append(opts, healthcheck.WithAdmission())
-		}
-		gate, err := healthcheck.StartMigrationGate(ctx, endpoints, func() any { return migrator.Progress() }, opts...)
-		if err != nil {
-			return err
-		}
-		defer func() {
-			if err := gate.Stop(ctx); err != nil {
-				logger.Warn(ctx, "Failed to stop the migration health gate", tag.Error(err))
-			}
-		}()
-		if isDesktopService(cfg) {
-			if err := reportGate(ctx, cfg, server, gate); err != nil {
-				return err
-			}
-		}
+		err = migrateBehindGate(ctx, cfg, server, endpoints, migrator)
+	} else {
+		err = migrator.Run(ctx)
 	}
-	if err := migrator.Run(ctx); err != nil {
+	if err != nil {
 		return err
 	}
 	return keepV2ProxyDefault(cfg)
+}
+
+// migrateBehindGate runs migrator while a migration gate answers on
+// endpoints. A server holds the start lock while the gate opens and its
+// discovery records are written, as for its own listeners (Spec 110), and
+// until a process holds the migration lock, so that a server that starts
+// meanwhile cannot begin the migration with its own rule for runs. It takes
+// the lock again while the gate closes and the records are removed, and
+// after a migration keeps it for the listeners it opens next.
+func migrateBehindGate(ctx context.Context, cfg *config.Config, server migrationServer, endpoints []healthcheck.GateEndpoint, migrator *migration.Migrator) error {
+	opts := []healthcheck.GateOption{healthcheck.WithInstance(server.instance.id, string(server.instance.profileID))}
+	if isDesktopService(cfg) {
+		opts = append(opts, healthcheck.WithAdmission())
+	}
+	gate, err := healthcheck.StartMigrationGate(ctx, endpoints, func() any { return migrator.Progress() }, opts...)
+	if err != nil {
+		return err
+	}
+	err = gateListening(ctx, cfg, server, gate)
+	if err == nil {
+		migrator.OnClaim(server.hold.started)
+		err = migrator.Run(ctx)
+	}
+	if err == nil {
+		err = server.hold.relock(ctx)
+	}
+	if err != nil {
+		// Closing the gate on a failure or a stop waits for the start lock
+		// no longer than a server that stops serving.
+		lockCtx, cancelLock := context.WithTimeout(context.WithoutCancel(ctx), serviceStopTimeout)
+		server.hold.stop(lockCtx)
+		cancelLock()
+	}
+	if stopErr := gate.Stop(ctx); stopErr != nil {
+		logger.Warn(ctx, "Failed to stop the migration health gate", tag.Error(stopErr))
+	}
+	server.records.unpublish(ctx)
+	return err
 }
 
 // desktopCanRun reports whether the desktop service could run the profile
@@ -146,11 +170,15 @@ func keepV2ProxyDefault(cfg *config.Config) error {
 	return nil
 }
 
-// reportGate writes the report line of the desktop service once its gate
-// listens, as the web server does once it listens (Spec 110). On port 0 the
-// service keeps the port that the gate got, so the URL it reported stays
-// valid after the migration.
-func reportGate(ctx context.Context, cfg *config.Config, server migrationServer, gate *healthcheck.MigrationGate) error {
+// gateListening writes the discovery records of a server once its gate
+// listens, and the desktop service writes its report line, as they do once
+// the web server listens (Spec 110). On port 0 the server keeps the port
+// that the gate got, so the URL it published stays valid after the
+// migration. Another command has no records.
+func gateListening(ctx context.Context, cfg *config.Config, server migrationServer, gate *healthcheck.MigrationGate) error {
+	if server.records == nil {
+		return nil
+	}
 	tcp, tcpErr := gate.Listening(gateTCPEndpoint)
 	var socketErr error
 	if server.hold.servesSocket() {
@@ -162,16 +190,15 @@ func reportGate(ctx context.Context, cfg *config.Config, server migrationServer,
 		if err != nil {
 			return err
 		}
-		scheme := "http"
-		if cfg.Server.TLS != nil {
-			scheme = "https"
-		}
-		url = scheme + "://" + addr.String() + basePath
+		url = frontend.LocalURL(addr, cfg.Server.TLS != nil, basePath)
 		cfg.Server.Port = addr.Port
 	} else {
 		logger.Warn(ctx, "Serving without TCP while migrating state", tag.Error(tcpErr))
 	}
-	server.report.send(ctx, newLaunchReport(ctx, server.instance.id, url, tcpErr, socketErr, cfg.Paths.DataDir))
+	server.records.publish(ctx, url, server.hold.servesSocket() && socketErr == nil, "")
+	if isDesktopService(cfg) {
+		server.report.send(ctx, newLaunchReport(ctx, server.instance.id, url, tcpErr, socketErr, cfg.Paths.DataDir))
+	}
 	return nil
 }
 

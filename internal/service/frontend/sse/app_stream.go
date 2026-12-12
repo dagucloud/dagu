@@ -305,20 +305,11 @@ func (w *directoryWatcher) Start(ctx context.Context) error {
 // addRootWatches watches the root and the directories below it that the scope
 // covers.
 func (w *directoryWatcher) addRootWatches() error {
-	paths := []string{w.root}
+	hold := func(path string) error { return w.mux.hold(w, path) }
 	if w.scope == watchScopeOneLevel || w.scope == watchScopeRecursive {
-		scoped, err := watchPathsForScope(w.root, w.scope, w.skipDirName)
-		if err != nil {
-			return err
-		}
-		paths = scoped
+		return watchPathsForScope(w.root, w.scope, w.skipDirName, hold)
 	}
-	for _, path := range paths {
-		if err := w.mux.hold(w, path); err != nil {
-			return err
-		}
-	}
-	return nil
+	return hold(w.root)
 }
 
 // awaitRoot watches the nearest existing ancestor of the missing root, and
@@ -741,32 +732,45 @@ func snapshotMarkdownFiles(root string) (map[string]markdownFileState, error) {
 	return files, err
 }
 
-func watchPathsForScope(root string, scope watchScope, skipDirName string) ([]string, error) {
+// watchPathsForScope calls watch with root and each directory below it that
+// scope covers. It watches each directory before listing it, so a directory
+// made in it meanwhile is listed or raises an event; listing first would miss
+// one made between the listing and the watch. A directory below root that is
+// removed after it is listed, as a queue's directory is when the queue
+// drains, is skipped; a missing root still fails.
+func watchPathsForScope(root string, scope watchScope, skipDirName string, watch func(string) error) error {
 	if scope == watchScopeRecursive {
-		return recursiveWatchPaths(root, skipDirName)
+		return recursiveWatchPaths(root, skipDirName, watch)
 	}
-	return oneLevelWatchPaths(root)
+	return oneLevelWatchPaths(root, watch)
 }
 
-func oneLevelWatchPaths(root string) ([]string, error) {
-	paths := []string{root}
+func oneLevelWatchPaths(root string, watch func(string) error) error {
+	if err := watch(root); err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
-			paths = append(paths, filepath.Join(root, entry.Name()))
+		if !entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(root, entry.Name())
+		if err := unlessVanished(root, path, watch(path)); err != nil {
+			return err
 		}
 	}
-	return paths, nil
+	return nil
 }
 
-func recursiveWatchPaths(root string, skipDirName string) ([]string, error) {
-	paths := []string{}
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+// recursiveWatchPaths relies on WalkDir visiting each directory before
+// reading its entries.
+func recursiveWatchPaths(root string, skipDirName string, watch func(string) error) error {
+	return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return unlessVanished(root, path, err)
 		}
 		if !entry.IsDir() {
 			return nil
@@ -776,15 +780,22 @@ func recursiveWatchPaths(root string, skipDirName string) ([]string, error) {
 		}
 		info, err := entry.Info()
 		if err != nil {
-			return err
+			return unlessVanished(root, path, err)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
-		paths = append(paths, path)
-		return nil
+		return unlessVanished(root, path, watch(path))
 	})
-	return paths, err
+}
+
+// unlessVanished returns err, or nil when err tells that path, a directory
+// below root, no longer exists.
+func unlessVanished(root, path string, err error) error {
+	if path != root && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func prepareWatchRoot(root string, createRoot bool) (bool, error) {

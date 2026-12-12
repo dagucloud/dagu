@@ -351,6 +351,31 @@ func (f *testFixture) setupWorkerMode(
 		cfgCopy.Paths = pathsCopy
 		workerConfig = &cfgCopy
 	}
+	return f.runWorker(f.coord.Context, workerID, labels, workerConfig, isolated, afterAckHook)
+}
+
+// setupSandboxWorker starts a worker whose configuration sets sandbox.mode.
+// Its runs read that configuration from their context, as in a worker
+// process.
+func (f *testFixture) setupSandboxWorker(workerID string, labels map[string]string, mode config.SandboxMode) *worker.Worker {
+	f.t.Helper()
+
+	cfgCopy := *f.coord.Config
+	cfgCopy.Sandbox = config.SandboxConfig{Mode: mode}
+	return f.runWorker(config.WithConfig(f.coord.Context, &cfgCopy), workerID, labels, &cfgCopy, false, nil)
+}
+
+// runWorker starts a worker with workerConfig on ctx. An isolated worker
+// shares no store with the coordinator.
+func (f *testFixture) runWorker(
+	ctx context.Context,
+	workerID string,
+	labels map[string]string,
+	workerConfig *config.Config,
+	isolated bool,
+	afterAckHook func(context.Context, *coordinatorv1.Task) bool,
+) *worker.Worker {
+	f.t.Helper()
 
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
@@ -370,14 +395,14 @@ func (f *testFixture) setupWorkerMode(
 		w.SetAfterTaskAckHook(afterAckHook)
 	}
 
-	return f.startWorker(w, workerID)
+	return f.startWorker(ctx, w, workerID)
 }
 
-func (f *testFixture) startWorker(w *worker.Worker, workerID string) *worker.Worker {
+func (f *testFixture) startWorker(ctx context.Context, w *worker.Worker, workerID string) *worker.Worker {
 	f.t.Helper()
 
 	go func() {
-		if err := w.Start(f.coord.Context); err != nil {
+		if err := w.Start(ctx); err != nil {
 			f.t.Logf("Worker stopped: %v", err)
 		}
 	}()

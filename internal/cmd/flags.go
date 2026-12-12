@@ -189,6 +189,13 @@ var (
 		usage:     "Sub dag-run ID for checking the status of a nested dag-run (requires --run-id)",
 	}
 
+	statusFormatFlag = commandLineFlag{
+		name:         "format",
+		shorthand:    "f",
+		defaultValue: "text",
+		usage:        "Output format: text (default) or json",
+	}
+
 	dagRunFlagDequeue = commandLineFlag{
 		name:      "dag-run",
 		shorthand: "d",

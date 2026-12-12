@@ -212,6 +212,7 @@ All methods keep the data folder.
 | Another server serves the profile | Opens it when it opted in, else offers Open in Browser. |
 | Profile not eligible | Says why (for example "This profile is served at a fixed address") and keeps it on its existing service. |
 | Local transport unavailable | The window offers Open in Browser and says why, and shows Dagu once it answers again. |
+| Window cannot sign in | Dagu shows as running and the tray says why. With a tray, the window closes. Open Dagu asks an administrator to sign in once, or opens the browser when the profile uses basic authentication. |
 | Background items not allowed (macOS) | "Allow Dagu Desktop in Login Items", which opens System Settings. |
 | Run isolation unavailable (Windows) | Dagu does not start; the tray explains why. |
 | Update fails or has a bad signature | The tray says so; a bad update is discarded. |
@@ -441,7 +442,9 @@ token to a server it has not identified through the OS.
   deleting or demoting the user applies at once; open streams and
   terminals re-check every 30 seconds and close on any change.
 - Setup also generates a browser password kept in the OS keychain; Settings
-  offers "Set a browser sign-in password".
+  offers "Set a browser sign-in password" for that user only. An admin
+  bound with existing users keeps their own password, which the app never
+  changes; Settings names that user instead.
 - **Eligible profiles:** builtin auth with a password admin or an empty
   user store gets the window. Basic auth is managed but browser-only.
   These are left with their existing service, with the reason shown
@@ -592,8 +595,9 @@ token to a server it has not identified through the OS.
   the other Dagu first or to give Dagu Desktop a separate profile. Only a
   profile with no sign of another Dagu starts the managed service without
   asking.
-- **Readiness:** the web is ready when the expected instance answers and
-  its socket accepts the desktop user. The scheduler reports `standby`
+- **Readiness:** Dagu is ready when the expected instance answers. The
+  window loads the UI only once the socket also accepts the desktop user,
+  and shows the splash page until then. The scheduler reports `standby`
   while waiting for its lock, `starting` while initializing, and `active`.
 
 ### Coordinator
@@ -747,8 +751,9 @@ instruction.
   service installer do not change.
 - `start-all` gains `--lifeline=stdin`, the profile lock and an optional
   socket listener; without them it behaves as today.
-- The health endpoint gains the instance ID, the profile ID and the
-  scheduler state. User records do not change.
+- On the local socket, the health endpoint gains the instance ID, the
+  profile ID and the scheduler state; over TCP it does not change. User
+  records do not change.
 - New-version servers write discovery records under `<data>/web-servers/`;
   older versions ignore them.
 - The UI and API see new install methods: `desktop`, `apt`, `dnf`,

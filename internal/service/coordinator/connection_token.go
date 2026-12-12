@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -29,9 +28,6 @@ import (
 
 const (
 	connectionAccessDenied = "connection access denied"
-	// connectionField is the YAML key of every field that declares a
-	// connection.
-	connectionField = "connection"
 	// connectionErrorDomain is the domain of the error details that a
 	// connection token answer carries.
 	connectionErrorDomain = "dagu.connection"
@@ -150,6 +146,16 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: &coordinatorv1.ConnectionBinding{
 			Provider: string(conn.Provider), ModelProtocols: modelProtocols(conn),
 		}}, nil
+	}
+	// A static mcp connection's values stay with the coordinator too, and
+	// its binding shows only the origin of its MCP server.
+	if conn.Grant == connection.GrantStatic {
+		if !req.GetCheckOnly() {
+			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrStaticConnection)
+		}
+		if err := conn.AdmitOnWorker(); err != nil {
+			return nil, connectionRPCError(err, codes.InvalidArgument)
+		}
 	}
 	resp := &coordinatorv1.ResolveConnectionTokenResponse{Binding: connectionBinding(conn)}
 	if req.GetCheckOnly() {
@@ -282,34 +288,6 @@ func (h *Handler) workerConnectionConsumers(ctx context.Context, reported []stri
 		return legacyConnectionConsumers
 	}
 	return nil
-}
-
-// taskConnectionConsumers returns the connection consumers that the
-// definition of task and its local DAGs use. The load runs no eval, so it
-// has no side effect. A definition that fails to load uses none here;
-// preparing its attempt reports the failure.
-func taskConnectionConsumers(ctx context.Context, task *coordinatorv1.Task) []string {
-	// Every field that declares a connection is named connection, so a
-	// definition without the word declares none and is not loaded. A
-	// double-quoted YAML key can spell the word with escapes, which need a
-	// backslash.
-	if !mayDeclareConnections(task.Definition) && !mayDeclareConnections(task.BaseConfig) {
-		return nil
-	}
-	// Only the connections are read, so the load reads no skill.
-	loadOpts := []spec.LoadOption{spec.WithName(task.Target), spec.WithoutEval(), spec.SkipSkillRead()}
-	if task.BaseConfig != "" {
-		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
-	}
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
-	if err != nil {
-		return nil
-	}
-	return spec.ConnectionConsumers(dag)
-}
-
-func mayDeclareConnections(yaml string) bool {
-	return strings.Contains(yaml, connectionField) || strings.Contains(yaml, `\`)
 }
 
 // declaredConnection returns the connection named name that dag declares.

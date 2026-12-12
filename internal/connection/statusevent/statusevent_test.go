@@ -195,3 +195,24 @@ func TestRecordKeyRejected(t *testing.T) {
 		Status:      "needs_reconnect", Reason: "the provider rejected the key (401)", KeyRejected: true,
 	}, change)
 }
+
+// A connect that ends a rejection through a rotation's pending status
+// records one connection.restored event.
+func TestRecordRestored(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	events, err := fileeventstore.New(filepath.Join(t.TempDir(), "events"))
+	require.NoError(t, err)
+	eventService := eventstore.New(events)
+	recorder := statusevent.New(statusevent.Config{Events: func(string) *eventstore.Service { return eventService }})
+
+	recorder.Record(ctx, broker.StatusChange{
+		Connection: connection.Key{Workspace: "ops", Name: "docs"}, ConnectionID: "conn-1",
+		ConnectionFrom: connection.TokenStatusPending, ConnectionTo: connection.TokenStatusConnected, Restored: true,
+	})
+
+	recorded, _, err := eventService.ReadNotificationEvents(ctx, eventstore.DAGRunCursor{})
+	require.NoError(t, err)
+	require.Len(t, recorded, 1)
+	assert.Equal(t, eventstore.TypeConnectionRestored, recorded[0].Type)
+}

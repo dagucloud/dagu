@@ -103,8 +103,9 @@ type Scheduler struct {
 	queueStore          queuedomain.QueueStore
 	procRepository      processRepository
 	config              *config.Config
-	lease               *lockLease // Renews dirLock while this instance is active
+	lease               atomic.Pointer[lockLease] // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
+	lockOwnerLost       func() error // Loss of the lock a unit runs under, which the scheduler it runs in holds
 	fenceExit           func(error)
 	fenceExitAfter      time.Duration
 	drainTimeout        time.Duration // Wait for started runs before stopping them
@@ -557,7 +558,7 @@ func newScheduler(
 		IsQueued:        isQueued,
 		GetLatestStatus: allHistory.ReadLatestStatus,
 		RecentRuns: func(ctx context.Context, dag *ir.DAG) ([]ir.DAGRunStatus, error) {
-			return dagRunRepository.RecentStatuses(ctx, dag.Name, restartRecentRuns)
+			return dagRunRepository.RecentStatuses(ctx, dag.Name, ir.RestartRecentRuns)
 		},
 		IsStopRequested: func(ctx context.Context, dag *ir.DAG, runID string) (bool, error) {
 			return IsStopRequested(ctx, dagRunRepository, dag, runID)
@@ -633,6 +634,7 @@ func newScheduler(
 		Enqueue:     s.enqueueFileRun,
 		Clock:       func() time.Time { return s.clock() },
 	})
+	s.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return s, nil
 }
 
@@ -944,7 +946,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 		return nil
 	}
 
-	s.lease = lease
+	s.lease.Store(lease)
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -1034,6 +1036,12 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	if err := s.planner.Init(ctx, entries); err != nil {
 		logger.Error(ctx, "Failed to initialize tick planner", tag.Error(err))
 	}
+	// Init saves no state once the lock is lost, and the planner must not
+	// start then: its periodic saves would overwrite the state of the
+	// instance that holds the lock.
+	if lost := s.lockOwnerLostError(); lost != nil {
+		return lost
+	}
 
 	s.planner.Start(ctx)
 	state.plannerStarted = true
@@ -1050,6 +1058,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 
 	wg.Go(func() {
 		s.startRestartScanner(ctx)
+	})
+
+	wg.Go(func() {
+		s.startRetentionSweeper(ctx)
 	})
 
 	wg.Go(func() {
@@ -1213,9 +1225,36 @@ func (s *Scheduler) endRelayConnection() {
 }
 
 func (s *Scheduler) startHeartbeat(ctx context.Context) {
-	if err := s.lease.run(ctx, s.quit); err != nil {
+	if err := s.lease.Load().run(ctx, s.quit); err != nil {
 		s.selfFence(ctx, err)
 	}
+}
+
+// startRetentionSweeper removes the DAG runs past the server's retention
+// until the scheduler stops. It does nothing while the retention is unset.
+func (s *Scheduler) startRetentionSweeper(ctx context.Context) {
+	retentionDays := s.config.DAGRuns.RetentionDays
+	if retentionDays <= 0 {
+		return
+	}
+
+	logger.Info(ctx, "Started DAG run retention sweeper",
+		tag.Interval(retentionSweepInterval),
+		slog.Duration("delay", retentionSweepDelay),
+		slog.Int("retention_days", retentionDays),
+	)
+	sweepCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	go func() {
+		select {
+		case <-s.quit:
+			cancel()
+		case <-sweepCtx.Done():
+		}
+	}()
+
+	newRetentionSweeper(s.dagRunRepository, s.entryReader.Entries).run(sweepCtx)
 }
 
 func (s *Scheduler) startRetryScanner(ctx context.Context) {
@@ -1458,9 +1497,13 @@ func (s *Scheduler) heldTicksUnit(ctx context.Context, since time.Time) (process
 
 // leaseExpired reports whether the scheduler must not dispatch, because another
 // instance may already be active. It catches a process that was paused long
-// enough to lose its lease and has not yet noticed.
+// enough to lose its lease and has not yet noticed, and one that abandoned
+// its lock and has not yet stopped.
 func (s *Scheduler) leaseExpired(ctx context.Context) bool {
-	if s.lease == nil || !s.lease.expired() {
+	if s.lockLostError() != nil {
+		return true
+	}
+	if lease := s.lease.Load(); lease == nil || !lease.expired() {
 		return false
 	}
 	logger.Warn(ctx, "Skipping scheduler tick: scheduler lock lease expired")

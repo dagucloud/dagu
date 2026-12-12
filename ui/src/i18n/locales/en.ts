@@ -233,7 +233,7 @@ export const baseEnglish = {
   '(more available)': '(more available)',
   '(optional) can be used as an idempotency key.':
     '(optional) can be used as an idempotency key.',
-  '(Parent)': '(Parent)',
+  main: 'main',
   '(Running)': '(Running)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ungrouped)',
@@ -940,6 +940,7 @@ export const baseEnglish = {
   'items? This cannot be undone.': 'items? This cannot be undone.',
   Iteration: 'Iteration',
   'Jump to line:': 'Jump to line:',
+  'DAG list': 'DAG list',
   'Keep Token and Add HMAC': 'Keep Token and Add HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     'Keep your changes (you may overwrite external changes when saving)',
@@ -1666,7 +1667,6 @@ export const baseEnglish = {
     'The agent chooses which step to run, so the steps have no order.',
   'Hide YAML': 'Hide YAML',
   Handlers: 'Handlers',
-  Document: 'Document',
   'Export graph': 'Export graph',
   'Convert steps': 'Convert steps',
   'Run only the step {name} now? Its command runs for real.':

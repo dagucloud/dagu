@@ -26,7 +26,9 @@ const a2aRealm = "Dagu A2A"
 // A2A is off, every path under it answers 404, not the UI.
 func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	base := pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, "a2a")
+	catalog := pathutil.BuildPublicEndpointPath(srv.funcsConfig.BasePath, ".well-known/ai-catalog.json")
 	if !srv.config.Server.A2A.Enabled {
+		r.Handle(catalog, http.NotFoundHandler())
 		r.Handle(base, http.NotFoundHandler())
 		r.Handle(base+"/*", http.NotFoundHandler())
 		return
@@ -46,6 +48,7 @@ func (srv *Server) setupA2ARoute(r *chi.Mux) {
 	r.Group(func(r chi.Router) {
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(srv.a2aAuthMiddleware)
+		r.Get(catalog, agents.Catalog)
 		r.Get(base+"/agents/{id}/.well-known/agent-card.json", agents.Card)
 		r.Post(base+"/agents/{id}", agents.Message)
 	})

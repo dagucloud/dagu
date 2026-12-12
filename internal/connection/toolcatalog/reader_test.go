@@ -183,6 +183,28 @@ func TestCatalogServices(t *testing.T) {
 	assert.Len(t, lister.endpoints(), 2)
 }
 
+// A static mcp connection has no catalog: no read lists its server, and
+// none reads or saves a stored one.
+func TestCatalogStaticConnection(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	conn, err := f.store.Create(testCtx(t), &connection.Connection{
+		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+	lister := &fakeLister{}
+	r := f.reader(t, lister)
+
+	_, err = r.Catalog(testCtx(t), conn, "")
+	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
+	_, err = r.Stored(testCtx(t), conn, "")
+	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
+	_, err = r.Probe(testCtx(t), conn, "", lister)
+	require.ErrorIs(t, err, toolcatalog.ErrStaticTools)
+	assert.Empty(t, lister.endpoints())
+}
+
 // A connection removed during a listing keeps no catalog.
 func TestCatalogRemovedConnection(t *testing.T) {
 	t.Parallel()

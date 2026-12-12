@@ -426,3 +426,49 @@ func TestDismissDAGMissedSlotsWithoutPeriodStore(t *testing.T) {
 	require.NoError(t, err)
 	assert.IsType(t, api.DismissDAGMissedSlots204Response{}, resp)
 }
+
+// A backfill that omits its profile uses the DAG's saved default. The start
+// dialog sends no profile for "The DAG's default profile", and a schedule
+// that exists only for that profile must still plan. An explicit profile is
+// left as given.
+func TestBackfillAPIUsesDAGDefaultProfile(t *testing.T) {
+	t.Parallel()
+
+	server := test.SetupServer(t)
+	dag := server.DAG(t, `schedule:
+  - expression: "0 2 * * *"
+    profile: prod
+steps:
+  - run: "true"
+`)
+	fileName := strings.TrimSuffix(filepath.Base(dag.Location), filepath.Ext(dag.Location))
+	server.Client().Post("/api/v1/profiles", api.CreateRuntimeProfileJSONRequestBody{
+		Name: "prod",
+	}).ExpectStatus(http.StatusCreated).Send(t)
+	prod := api.RuntimeProfileName("prod")
+	server.Client().Put("/api/v1/dags/"+fileName+"/settings", api.UpdateDAGSettingsJSONRequestBody{
+		Profile: &prod,
+	}).ExpectStatus(http.StatusOK).Send(t)
+
+	var slots struct{ Slots []api.DAGSlot }
+	server.Client().Get("/api/v1/dags/"+fileName+"/slots?from=2026-10-02&to=2026-10-02").
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &slots)
+	require.Len(t, slots.Slots, 1)
+	assert.Equal(t, api.DAGSlotStatusMissing, slots.Slots[0].Status)
+
+	from, to := "2026-10-02T00:00:00Z", "2026-10-02T23:00:00Z"
+	var submitted api.BackfillSubmitResponse
+	server.Client().Post("/api/v1/dags/"+fileName+"/backfills", api.BackfillRequest{
+		From: &from, To: &to,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &submitted)
+	require.NotNil(t, submitted.Backfill)
+	require.Len(t, submitted.Plan.Slots, 1)
+	record, err := filebackfill.New(filebackfill.Dir(server.Config.Paths.DataDir)).Get(context.Background(), submitted.Backfill.Id)
+	require.NoError(t, err)
+	assert.Equal(t, "prod", record.Options.Profile)
+
+	staging := "staging"
+	server.Client().Post("/api/v1/dags/"+fileName+"/backfills", api.BackfillRequest{
+		From: &from, To: &to, Profile: &staging,
+	}).ExpectStatus(http.StatusNotFound).Send(t)
+}

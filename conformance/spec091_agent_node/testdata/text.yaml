@@ -1,0 +1,24 @@
+working_dir: .
+labels: [workspace=ops]
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    with:
+      provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: text
+      tools:
+        builtin:
+          read: true
+          search: true
+          shell: { allow: ["git diff *"], deny: ["git push *"] }
+  - id: check
+    depends: [review]
+    untrusted: false
+    env:
+      - TOOL_CALLS: ${steps.review.outputs.tool_calls}
+    with: { shell: bash }
+    run: printf '%s\n' "$TOOL_CALLS"
+    stdout: check.out

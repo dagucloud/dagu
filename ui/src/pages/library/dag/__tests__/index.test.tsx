@@ -153,7 +153,9 @@ describe('LibraryDAGPage', () => {
       'Validation errors',
       ['steps: required']
     );
-    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    );
   });
 
   it('offers the unsaved edits back on the next visit', async () => {

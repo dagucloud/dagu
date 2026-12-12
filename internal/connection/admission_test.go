@@ -19,7 +19,8 @@ import (
 )
 
 // The fixture follows Spec 107's examples: projects ops and sales, a
-// Google app with the agent flag and one without, and a service account.
+// Google app with the agent flag and one without, and a connection that
+// signs in no user.
 func TestAdmit(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -39,7 +40,7 @@ func TestAdmit(t *testing.T) {
 		{name: "AgentApp", workspace: "ops", conn: "work-google", servers: []string{"gmail"}},
 		{name: "SameNameOtherProject", workspace: "sales", conn: "work-google", servers: []string{"gmail"}},
 		{name: "NoServer", workspace: "ops", conn: "ops-mail"},
-		{name: "ServiceAccountNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
+		{name: "ClientCredentialsNeedsNoAgent", workspace: "ops", conn: "ops-robot", servers: []string{"gmail"}},
 		{name: "DefaultProject", workspace: project.DefaultName, conn: "shared"},
 		// Admission reads no token state, so a broken connection runs its
 		// other steps and fails only where a step asks for a token.
@@ -127,7 +128,6 @@ func admissionStore(t *testing.T) connection.Store {
 	}
 	agentApp := newApp(connection.App{Name: "google-agent", ClientType: connection.ClientTypeWeb, Agent: true})
 	stdApp := newApp(connection.App{Name: "google-std", ClientType: connection.ClientTypeWeb})
-	robotApp := newApp(connection.App{Name: "google-robot", ClientType: connection.ClientTypeServiceAccount, ClientSecret: "key"})
 	invalidApp := newApp(connection.App{Name: "google-invalid", ClientType: connection.ClientTypeWeb, Agent: true})
 	_, err = store.UpdateApp(ctx, invalidApp.ID, func(app *connection.App) error {
 		app.Status = connection.AppStatusInvalid
@@ -144,8 +144,8 @@ func admissionStore(t *testing.T) connection.Store {
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
 		{
-			Workspace: "ops", Name: "ops-robot", App: robotApp.ID, Services: gmailRead,
-			Grant: connection.GrantServiceAccount, Subject: "ops@example.com",
+			Workspace: "ops", Name: "ops-robot", App: stdApp.ID, Services: gmailRead,
+			Grant: connection.GrantClientCredentials,
 		},
 		{Workspace: "ops", Name: "broken", App: invalidApp.ID, Services: gmailRead},
 		{Workspace: project.DefaultName, Name: "shared", App: stdApp.ID, Services: gmailRead},

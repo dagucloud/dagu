@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +50,8 @@ func TestLaunchRecordAndReport(t *testing.T) {
 	assert.NotEmpty(t, report.StoreKeyFingerprint)
 	// On a new data folder the service reports while it migrates, with
 	// admission closed, and opens admission once healthy.
-	health := pollHealth(t, service, http.DefaultClient, *report.URL+"/api/v1",
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	health := pollHealth(t, service, socket, socketOrigin+"/api/v1",
 		func(h migrationHealth) bool { return h.Status == "healthy" })
 	assert.Equal(t, health.InstanceID, report.InstanceID)
 	assert.Equal(t, "open", health.Admission)

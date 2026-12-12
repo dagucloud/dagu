@@ -66,6 +66,7 @@ type DAGRunNodeSnapshot struct {
 	FinishedAt        string                `json:"finished_at,omitempty"`
 	Status            ir.NodeStatus         `json:"status,omitempty"`
 	Error             string                `json:"error,omitempty"`
+	Unsettled         bool                  `json:"unsettled,omitempty"`
 	StatusDetails     []ir.NodeStatusDetail `json:"status_details,omitempty"`
 	RetryCount        int                   `json:"retry_count,omitempty"`
 	DoneCount         int                   `json:"done_count,omitempty"`
@@ -90,6 +91,7 @@ func newDAGRunNodeSnapshot(node *ir.Node) *DAGRunNodeSnapshot {
 		FinishedAt:        node.FinishedAt,
 		Status:            node.Status,
 		Error:             node.Error,
+		Unsettled:         node.Unsettled,
 		StatusDetails:     append([]ir.NodeStatusDetail(nil), node.StatusDetails...),
 		RetryCount:        node.RetryCount,
 		DoneCount:         node.DoneCount,
@@ -121,6 +123,7 @@ func (s *DAGRunNodeSnapshot) Node() *ir.Node {
 		FinishedAt:        s.FinishedAt,
 		Status:            s.Status,
 		Error:             s.Error,
+		Unsettled:         s.Unsettled,
 		StatusDetails:     append([]ir.NodeStatusDetail(nil), s.StatusDetails...),
 		RetryCount:        s.RetryCount,
 		DoneCount:         s.DoneCount,

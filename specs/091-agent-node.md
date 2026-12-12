@@ -7,8 +7,8 @@ Partially implemented.
 `dagu validate` and the loader check an `agent.run` step. Dagu runs a step of the built-in provider
 `claude` on a model connection in a local run. The loader refuses a step that uses a part of the
 action that has no runtime yet, with an error that names the part: a provider other than the
-built-in `claude`, and the keys `dags`, `skills`, `max_tool_calls` and `mcp_servers`. A DAG with
-such a step does not load, so Dagu never saves, queues or runs it.
+built-in `claude`, and the key `mcp_servers`. A DAG with such a step does not load, so Dagu never
+saves, queues or runs it.
 
 The checks are:
 
@@ -36,20 +36,43 @@ The checks are:
 A step with `container` is refused. An agent node in the body of a `foreach` step or in a DAG of
 `type: agent` gets an error that names the place. `dagu validate` prints every error of a step, and
 then the refusals of the step, such as
-`key "dags" of agent.run is not supported by this version of Dagu yet`.
+`key "mcp_servers" of agent.run is not supported by this version of Dagu yet`.
 
 The runtime of a `claude` step: the [flags](#flags-of-the-claude-provider) with the built-in tools
-of `tools.builtin` and an MCP config that has no server, the adapter of `claude` of
+of `tools.builtin` and the tools of the bridge, an MCP config with the server `dagu` of the bridge or
+no server, the adapter of `claude` of
 [Spec 093](093-model-connections.md#adapters) on the relay of the attempt, the text result, the
 [typed result](#typed-result) of `output_schema` with `--json-schema`, `tool_calls`, the stream
 file, and the [failure kinds](#failure-kinds) with the exit codes 75 and 77 and no retry of
 `auth_required`. A step with no model connection fails before its CLI starts with
-`connection_required`. A step on a worker fails before its CLI starts, since an agent worker of
-[Spec 092](092-agent-workers.md) runs it.
+`connection_required`. A step on a worker fails before its CLI starts: Dagu does not run
+`agent.run` on a worker yet ([Spec 092](092-agent-workers.md#status)).
 
-Not implemented: the tool bridge, the mount of the skills and the MCP gateway of the step; the other
-admission errors of Spec 093; the UI contract; and the conformance tests in
-`conformance/spec091_agent_node/`.
+The [Skills](#skills) of a `claude` step in a local run: the mount with `--add-dir`, the tool `Skill`,
+the modes with and without isolation, the reason `skills_mount`, and `skillDefinitions` in the record
+of the step. Until the store of the versions of [Spec 090](090-agent-tools.md#skill-list) exists,
+the mount reads each skill from the skills directory when the attempt starts. A skill whose hash is
+no longer the version that the run names fails the attempt with `skills_mount`, and the error names
+the skill. The embedded engine API gives its runs no skills directory yet, so a step with skills fails
+there with `skills_mount` before its CLI starts.
+
+The [tool bridge](#tool-bridge) serves the entries of `dags`: its lifetime, address,
+authentication, list and call, names and limits, with `max_tool_calls` and its default of 100 calls
+in an attempt, the check at start with `bridge_unavailable`, and the record of the effective catalog
+and of the child run of each call, as `chat.completion` records them. The check reads the first
+event `system/init` and stops the CLI when that event does not give the server `dagu` the status
+`connected`; a stream with no such event gets no check. Each
+DAG of `dags` gets the check of a tool DAG of [Spec 059](059-chat-completion.md#tool-calling) when
+the step starts, not yet the check of [Spec 104](104-agent-output.md#when-dagu-checks). Until D03
+(#4189) decides how a tool DAG reads an input that the agent sets, a tool of the bridge takes none:
+the step fails when it starts if an entry of `dags` leaves an input of its DAG to the agent, and a
+call with arguments gets an error result. The step also fails when it starts if a step of a tool DAG
+is not a command step that runs on this host or has `approval`, if the DAG has `type: agent` or
+shares its file with another DAG, or if the child run would go to a worker. A child run of a call runs the definition and the base config
+that the step checked, in a work directory of its own.
+
+Not implemented: the MCP gateway of the step; the other admission errors of Spec 093; and the UI
+contract.
 
 [Spec 090](090-agent-tools.md) and [Spec 092](092-agent-workers.md) are its companions. Each open
 item has a default. See [Open items](#open-items).
@@ -69,7 +92,8 @@ This spec does not define:
 
 - the key `dags`, the tool map with its category `builtin`, and the inline entry of
   `mcp_servers`. See [Spec 090](090-agent-tools.md).
-- the place where a CLI agent runs and the routing of a run to an agent worker. See Spec 092.
+- the routing of a run with an agent node to a worker, and what such a run needs there. See Spec
+  092.
 - the step keys `secrets` and `untrusted`, and the isolation of an untrusted step. See
   [Spec 103](103-untrusted-steps.md).
 - the references that a step may make to agent output. See [Spec 104](104-agent-output.md).
@@ -187,9 +211,9 @@ adds no controller.
 | --- | --- |
 | Stages and order | `depends` |
 | A check of a typed field | A `run` step that reads the field in a form of [Spec 104](104-agent-output.md#the-two-allowed-forms) |
-| Parallel judges | `parallel` with an `agent.run` child. A process runs one untrusted step at a time, so the judges run at once only on separate workers ([Spec 103](103-untrusted-steps.md#isolation)). |
+| Parallel judges | `parallel` with an `agent.run` child. Untrusted steps that share a restricted user run one at a time, so judges that run in the process of their parent take turns ([Spec 103](103-untrusted-steps.md#isolation)). |
 | An attempt loop | `retry_policy`, or `repeat_policy` on the agent step |
-| A new round after a failed verify | A chain of `code_<n>` and `verify_<n>` steps. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works). |
+| A new round after a failed verify | More pairs of an agent step and a verify step in the same DAG |
 | A decision of a person | `human.task` |
 | A wait | `wait.until`, `wait.file`, `wait.http` |
 
@@ -198,7 +222,7 @@ A gate is a step that Dagu runs. An agent never decides whether its own result p
 `repeat_policy` repeats one step. A group of steps does not repeat. An agent step can run the tests
 itself, with a `builtin` shell pattern. A verify step that Dagu runs gives the verdict. When the
 verdict is a failure, the author chains more rounds of an agent step and a verify step in the same
-DAG. See [Spec 092](092-agent-workers.md#how-the-verify-loop-works).
+DAG.
 
 ## Prompt template
 
@@ -313,7 +337,7 @@ directory at the end of the attempt.
 The worker user owns the agent directory and every file in it. With isolation ([Spec
 103](103-untrusted-steps.md#isolation)), the CLI runs as the restricted user. Each directory and
 file has the group of the restricted user, each directory the mode 0750 and each file the mode
-0440, so the CLI can read a skill and cannot change it. With `untrusted.isolation: off`, each
+0440, so the CLI can read a skill and cannot change it. With `sandbox.mode: off`, each
 directory has the mode 0700 and each file the mode 0400. The CLI then runs as the owner and can
 change the directory, as it can change any file of the worker user ([Spec
 103](103-untrusted-steps.md#without-isolation)). Dagu never runs a script of a skill and gives no
@@ -324,8 +348,8 @@ The real CLI finds the mounted skills. Claude Code 2.1.311 lists each one in the
 event `system/init`, and lists the agent directory in `additional_directories`. The tool `Skill` gives
 the text of `SKILL.md` to the model.
 
-On an agent worker, the skills of the DAG reach the worker in the workspace bundle of the run. The
-worker reads them from the bundle and does not read the skills directory of the coordinator.
+On a worker, the mount needs every file of the version of each skill that the run names, which a
+worker task does not carry yet. See [Spec 092](092-agent-workers.md#agentrun-on-a-worker).
 
 An `agent.run` step has no tool `load_skill`, because the CLI reads the files. The record of the
 step lists the skills in `skillDefinitions`: the name, the description and the hash of each skill.
@@ -340,18 +364,21 @@ server of Dagu. It is not the endpoint of [Spec 020](020-mcp-server.md). A serve
 **Lifetime.** Dagu builds the effective catalog of the Dagu tools as in Spec 090 when the step
 starts. Then it starts the bridge. The bridge exists for one attempt. Dagu stops it when the attempt
 ends, also when the attempt fails or Dagu stops the step. After this, no listener remains. A request
-that is open at that time gets the status 401.
+that is open at that time gets the status 401, unless its response has already started: that
+response ends with its connection.
 
 A step with no entry of `dags` starts no bridge. The bridge runs in the process that
-executes the step. A tool call starts a child run in the normal way. The child run is trusted: it
-does not run as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). A stop request
-of the step also stops the child runs.
+executes the step. A tool call starts a child run in the normal way. Its trusted steps run as the
+worker user, not as the restricted user of [Spec 103](103-untrusted-steps.md#isolation). With
+`sandbox.mode: user`, an untrusted step of the child run fails before it waits for the restricted
+user (Spec 103, rule 1); with `sandbox.mode: off`, it runs without isolation. A stop request of the
+step also stops the child runs.
 
 **Address.** The bridge uses the MCP streamable HTTP transport at the path `/mcp`, on the address
 `127.0.0.1` and a random free port. The MCP config has one server named `dagu` with the URL and the
 header `Authorization: Bearer <secret>`.
 A proxy of the environment must not get the requests of the CLI to the bridge or to the MCP
-gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-an-agent-worker)): put
+gateway, which also serves on `127.0.0.1` ([Spec 095](095-mcp-servers.md#on-a-worker)): put
 `127.0.0.1` and `localhost` in `NO_PROXY` ([Spec
 092](092-agent-workers.md#environment-of-the-worker)).
 
@@ -705,12 +732,11 @@ The outputs are `verdict` equal to `accept` and `tool_calls` equal to `["search"
 
 ## Conformance
 
-Black-box tests go in `conformance/spec091_agent_node/`. No test is there yet. The tests run a fake
+Black-box tests are in `conformance/spec091_agent_node/`. The tests run a fake
 `claude` executable that prints canned `stream-json` lines and records its arguments. For the tool
-bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. A local
-OpenAI-compatible model API serves the test of `chat.completion`. Each project has a model
-connection that the fixtures name. Its model API is a stub that the fake `claude` never calls. No
-test needs an external service or the user ID 0.
+bridge, the fake runs a small MCP client that reads the MCP config and calls the bridge. Each
+project has a model connection that the fixtures name. Its model API is a stub that the fake
+`claude` never calls. No test needs an external service or the user ID 0.
 
 ## Not covered by this spec
 

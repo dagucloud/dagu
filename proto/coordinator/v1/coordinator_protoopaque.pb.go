@@ -547,6 +547,7 @@ type PollRequest struct {
 	xxx_hidden_ConnectionTokens    bool                   `protobuf:"varint,4,opt,name=connection_tokens,json=connectionTokens,proto3"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,5,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	xxx_hidden_Projects            bool                   `protobuf:"varint,6,opt,name=projects,proto3"`
+	xxx_hidden_SandboxMode         string                 `protobuf:"bytes,7,opt,name=sandbox_mode,json=sandboxMode,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -618,6 +619,13 @@ func (x *PollRequest) GetProjects() bool {
 	return false
 }
 
+func (x *PollRequest) GetSandboxMode() string {
+	if x != nil {
+		return x.xxx_hidden_SandboxMode
+	}
+	return ""
+}
+
 func (x *PollRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -642,6 +650,10 @@ func (x *PollRequest) SetProjects(v bool) {
 	x.xxx_hidden_Projects = v
 }
 
+func (x *PollRequest) SetSandboxMode(v string) {
+	x.xxx_hidden_SandboxMode = v
+}
+
 type PollRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -659,6 +671,9 @@ type PollRequest_builder struct {
 	// The worker runs the tasks of every project. A worker that sends none
 	// claims only tasks of the default project's own DAGs.
 	Projects bool
+	// The worker's sandbox.mode: "user", "off", or empty when it sets none.
+	// Only a worker with "user" or "off" claims a task that needs_sandbox.
+	SandboxMode string
 }
 
 func (b0 PollRequest_builder) Build() *PollRequest {
@@ -671,6 +686,7 @@ func (b0 PollRequest_builder) Build() *PollRequest {
 	x.xxx_hidden_ConnectionTokens = b.ConnectionTokens
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_SandboxMode = b.SandboxMode
 	return m0
 }
 
@@ -942,6 +958,7 @@ type Task struct {
 	xxx_hidden_ConnectionConsumers        []string               `protobuf:"bytes,51,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	xxx_hidden_Project                    *ProjectScope          `protobuf:"bytes,52,opt,name=project,proto3"`
 	xxx_hidden_SkillsJson                 string                 `protobuf:"bytes,53,opt,name=skills_json,json=skillsJson,proto3"`
+	xxx_hidden_NeedsSandbox               bool                   `protobuf:"varint,54,opt,name=needs_sandbox,json=needsSandbox,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1340,6 +1357,13 @@ func (x *Task) GetSkillsJson() string {
 	return ""
 }
 
+func (x *Task) GetNeedsSandbox() bool {
+	if x != nil {
+		return x.xxx_hidden_NeedsSandbox
+	}
+	return false
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1490,7 +1514,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 52)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 53)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1547,6 +1571,10 @@ func (x *Task) SetProject(v *ProjectScope) {
 
 func (x *Task) SetSkillsJson(v string) {
 	x.xxx_hidden_SkillsJson = v
+}
+
+func (x *Task) SetNeedsSandbox(v bool) {
+	x.xxx_hidden_NeedsSandbox = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1679,6 +1707,9 @@ type Task_builder struct {
 	// Skills that the steps of the definition list, as JSON: the snapshot the
 	// run received when it was admitted. Empty when no step lists a skill.
 	SkillsJson string
+	// Set by the coordinator when the definition or a local DAG has an
+	// untrusted step, so only a worker with a sandbox mode claims the task.
+	NeedsSandbox bool
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1723,7 +1754,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 52)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 53)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1740,6 +1771,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	x.xxx_hidden_Project = b.Project
 	x.xxx_hidden_SkillsJson = b.SkillsJson
+	x.xxx_hidden_NeedsSandbox = b.NeedsSandbox
 	return m0
 }
 
@@ -2505,6 +2537,7 @@ type HeartbeatRequest struct {
 	xxx_hidden_Environment         HostEnvironment        `protobuf:"varint,8,opt,name=environment,proto3,enum=coordinator.v1.HostEnvironment"`
 	xxx_hidden_ConnectionConsumers []string               `protobuf:"bytes,9,rep,name=connection_consumers,json=connectionConsumers,proto3"`
 	xxx_hidden_Projects            bool                   `protobuf:"varint,10,opt,name=projects,proto3"`
+	xxx_hidden_SandboxMode         string                 `protobuf:"bytes,11,opt,name=sandbox_mode,json=sandboxMode,proto3"`
 	unknownFields                  protoimpl.UnknownFields
 	sizeCache                      protoimpl.SizeCache
 }
@@ -2604,6 +2637,13 @@ func (x *HeartbeatRequest) GetProjects() bool {
 	return false
 }
 
+func (x *HeartbeatRequest) GetSandboxMode() string {
+	if x != nil {
+		return x.xxx_hidden_SandboxMode
+	}
+	return ""
+}
+
 func (x *HeartbeatRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -2644,6 +2684,10 @@ func (x *HeartbeatRequest) SetProjects(v bool) {
 	x.xxx_hidden_Projects = v
 }
 
+func (x *HeartbeatRequest) SetSandboxMode(v string) {
+	x.xxx_hidden_SandboxMode = v
+}
+
 func (x *HeartbeatRequest) HasStats() bool {
 	if x == nil {
 		return false
@@ -2679,6 +2723,7 @@ type HeartbeatRequest_builder struct {
 	Environment         HostEnvironment
 	ConnectionConsumers []string
 	Projects            bool
+	SandboxMode         string
 }
 
 func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
@@ -2695,6 +2740,7 @@ func (b0 HeartbeatRequest_builder) Build() *HeartbeatRequest {
 	x.xxx_hidden_Environment = b.Environment
 	x.xxx_hidden_ConnectionConsumers = b.ConnectionConsumers
 	x.xxx_hidden_Projects = b.Projects
+	x.xxx_hidden_SandboxMode = b.SandboxMode
 	return m0
 }
 
@@ -11946,14 +11992,15 @@ var File_proto_coordinator_v1_coordinator_proto protoreflect.FileDescriptor
 
 const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
-	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xbf\x02\n" +
+	"&proto/coordinator/v1/coordinator.proto\x12\x0ecoordinator.v1\"\xe2\x02\n" +
 	"\vPollRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1b\n" +
 	"\tpoller_id\x18\x02 \x01(\tR\bpollerId\x12?\n" +
 	"\x06labels\x18\x03 \x03(\v2'.coordinator.v1.PollRequest.LabelsEntryR\x06labels\x12+\n" +
 	"\x11connection_tokens\x18\x04 \x01(\bR\x10connectionTokens\x121\n" +
 	"\x14connection_consumers\x18\x05 \x03(\tR\x13connectionConsumers\x12\x1a\n" +
-	"\bprojects\x18\x06 \x01(\bR\bprojects\x1a9\n" +
+	"\bprojects\x18\x06 \x01(\bR\bprojects\x12!\n" +
+	"\fsandbox_mode\x18\a \x01(\tR\vsandboxMode\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"T\n" +
@@ -11963,7 +12010,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xfc\x11\n" +
+	"\x10DispatchResponse\"\xa1\x12\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -12031,7 +12078,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x14connection_consumers\x183 \x03(\tR\x13connectionConsumers\x126\n" +
 	"\aproject\x184 \x01(\v2\x1c.coordinator.v1.ProjectScopeR\aproject\x12\x1f\n" +
 	"\vskills_json\x185 \x01(\tR\n" +
-	"skillsJson\x1aA\n" +
+	"skillsJson\x12#\n" +
+	"\rneeds_sandbox\x186 \x01(\bR\fneedsSandbox\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +
@@ -12081,7 +12129,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12 \n" +
 	"\flast_call_at\x18\x03 \x01(\x03R\n" +
-	"lastCallAt\"\x89\x04\n" +
+	"lastCallAt\"\xac\x04\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12D\n" +
 	"\x06labels\x18\x02 \x03(\v2,.coordinator.v1.HeartbeatRequest.LabelsEntryR\x06labels\x121\n" +
@@ -12093,7 +12141,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\venvironment\x18\b \x01(\x0e2\x1f.coordinator.v1.HostEnvironmentR\venvironment\x121\n" +
 	"\x14connection_consumers\x18\t \x03(\tR\x13connectionConsumers\x12\x1a\n" +
 	"\bprojects\x18\n" +
-	" \x01(\bR\bprojects\x1a9\n" +
+	" \x01(\bR\bprojects\x12!\n" +
+	"\fsandbox_mode\x18\v \x01(\tR\vsandboxMode\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x8c\x03\n" +

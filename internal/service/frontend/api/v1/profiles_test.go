@@ -431,8 +431,9 @@ steps:
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
 }
 
-// A backfill runs every slot with its profile, so a protected profile needs
-// an administrator, as it does for a single run.
+// A backfill runs every slot with its profile, so naming a protected profile
+// needs an administrator, as it does for a single run. The DAG's saved
+// default needs none, protected or not: an administrator already chose it.
 func TestRuntimeProfilesAPI_ProtectedProfileBackfillRequiresAdmin(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t)
@@ -477,6 +478,15 @@ steps:
 	backfill(operatorToken, "prod", http.StatusForbidden)
 	backfill(adminToken, "prod", http.StatusOK)
 	backfill(operatorToken, "missing", http.StatusNotFound)
+
+	prod := apigen.RuntimeProfileName("prod")
+	server.Client().Put(fmt.Sprintf("/api/v1/dags/%s/settings", dagName), apigen.UpdateDAGSettingsJSONRequestBody{
+		Profile: &prod,
+	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
+	backfill(operatorToken, "", http.StatusOK)
+	backfill(operatorToken, "prod", http.StatusForbidden)
+	server.Client().Get(fmt.Sprintf("/api/v1/dags/%s/slots?from=2025-10-01&to=2025-10-02", dagName)).
+		WithBearerToken(operatorToken).ExpectStatus(http.StatusOK).Send(t)
 }
 
 func TestRuntimeProfilesAPI_DAGDefaultProfile(t *testing.T) {

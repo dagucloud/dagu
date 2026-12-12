@@ -453,8 +453,9 @@ func (c *connectionCLI) defaultClientType(ctx context.Context, grant api.CreateC
 	case api.CreateConnectionRequestGrantClientCredentials:
 		return api.OAuthClientTypeWeb
 	case api.CreateConnectionRequestGrantAuthorizationCode:
-	case api.CreateConnectionRequestGrantApiKey, api.CreateConnectionRequestGrantNone:
-		// The grants of a model connection, which add oauth2 never sends.
+	case api.CreateConnectionRequestGrantApiKey, api.CreateConnectionRequestGrantNone, api.CreateConnectionRequestGrantStatic:
+		// The grants of a model or static mcp connection, which add oauth2
+		// never sends.
 	}
 	if resp, err := c.client.connectionProviders(ctx); err == nil {
 		for _, r := range resp.Redirects {

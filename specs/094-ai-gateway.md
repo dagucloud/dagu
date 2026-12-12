@@ -64,8 +64,8 @@ Implemented so far:
   protocol that the connection serves.
 
 Not implemented yet: the `ai.relay` keys of
-[Configuration](#configuration), worker pools in the identity checks, and
-the gateway's use by `agent.run` on a worker. The points that are not
+[Configuration](#configuration), and the gateway's use by `agent.run` on
+a worker. The points that are not
 decided are in [Open Items](#open-items).
 
 This spec is the companion of [Spec 093: Model
@@ -104,7 +104,7 @@ This spec does not define:
   [Spec 095](095-mcp-servers.md) and
   [RFC 026](../rfcs/026-mcp-tools-for-ai-steps.md).
 - the kinds and reasons of an `agent.run` attempt. See Spec 091.
-- agent workers, worker pools, and the network of a deployment. See
+- the workers that run agent steps, and the network of a deployment. See
   Spec 092.
 - the egress proxy and its key injection. See
   [Spec 105](105-egress-proxy.md).
@@ -144,7 +144,7 @@ A local run is a run that one process does without a coordinator.
 | Run | Gateway |
 | --- | --- |
 | A local run | The process of the run |
-| A step on a worker, agent or general | The coordinator. The worker carries each request over [The RPC](#the-rpc) |
+| A step on a worker | The coordinator. The worker carries each request over [The RPC](#the-rpc) |
 
 A CLI reaches the gateway only through the relay. A `chat.completion` step
 runs in the Dagu process and sends its requests to the gateway with no
@@ -159,7 +159,7 @@ worker or in the egress proxy:
   that the MCP gateway of RFC 026 gets on a worker.
 - The coordinator already checks the attempt, the lease, and the claim
   token of a worker for connection tokens (Spec 107). An egress proxy sees
-  no run, step, or lease, and a general worker has no proxy.
+  no run, step, or lease, and not every worker has a proxy.
 
 The cost: the coordinator needs outbound access to each provider, carries
 the streams of every worker step ([Limits](#limits-and-timeouts)), and is a
@@ -446,10 +446,6 @@ failure ends the call.
 8. The connection has a key, or the grant `none`. Otherwise:
    `key_missing`.
 
-With `coordinator.worker_pools`, the call is a worker call of Spec 092
-[Worker pools](092-agent-workers.md#worker-pools), and those rules apply
-too.
-
 While a stream is open, the coordinator runs the checks 1 to 3 again every
 10 seconds. A refusal of the lease or of the attempt cancels each stream
 of the attempt at once; a step with a final status ends its own stream. A
@@ -558,7 +554,7 @@ Code repeats a 401 that lacks this header. See
 
 ### Version Check
 
-- A worker that serves the gateway, agent or general, reports the
+- A worker that serves the gateway reports the
   connection consumer `model` with its polls and heartbeats, beside the
   consumers of Spec 107 [Workers](107-connections.md#workers).
 - A DAG uses the consumer `model` when a step of it, or of a local DAG,

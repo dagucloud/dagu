@@ -187,7 +187,6 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	serviceCtx := ctx.WithContext(ctx.withRunRegistry(signalCtx))
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
 	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, openCodeHost)
-	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, ctx.Persistence.DAGRunRepository)
 	var tunnelService *tunnel.Service
 	var resourceService *resource.Service
 	var cloudReporter *cloudreport.Reporter
@@ -283,6 +282,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
 	projects := serviceCtx.newProjectStoreCache()
+	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, projects))
 	serverOpts = append(serverOpts, serviceCtx.servedProjects(projects)...)
 	unregister, err := serviceCtx.registerServer(serviceCtx, projects)
 	if err != nil {
@@ -696,7 +696,7 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		Lease:         cloudReportLease(ctx.Config),
 		Statuses:      ctx.Persistence.DAGRunRepository,
 		Runs:          ctx.Persistence.DAGRunRepository,
-		Services: cloudReportServices{
+		Services: &cloudReportServices{
 			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
 			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
 		},

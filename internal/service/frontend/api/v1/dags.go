@@ -634,7 +634,9 @@ func (a *API) buildDAGRunHistoryResponse(
 		recentHistory = append(recentHistory, *status)
 		// History rows leave out the counts of node runs, which cost a file
 		// read per step with nodes in each row. Run details carry them.
-		dagRuns = append(dagRuns, toDAGRunDetails(*status, toNode))
+		details := toDAGRunDetails(*status, toNode)
+		a.resolveHumanTaskResumePending(ctx, dag, nil, status, &details)
+		dagRuns = append(dagRuns, details)
 	}
 
 	response := api.GetDAGDAGRunHistory200JSONResponse{
@@ -723,9 +725,12 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 		return api.GetDAGDetails200JSONResponse{}, fmt.Errorf("failed to read suspension state for DAG %s: %w", fileName, err)
 	}
 
+	latestRun := ToDAGRunDetails(dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, &dagStatus, &latestRun)
+
 	return api.GetDAGDetails200JSONResponse{
 		Dag:          details,
-		LatestDAGRun: ToDAGRunDetails(dagStatus),
+		LatestDAGRun: latestRun,
 		Suspended:    suspended,
 		Pinned:       a.isDAGPinned(ctx, fileName),
 		LocalDags:    localDAGs,
@@ -1494,8 +1499,10 @@ func (a *API) ExecuteDAGSync(ctx context.Context, request api.ExecuteDAGSyncRequ
 		return nil, err
 	}
 
+	dagRunDetails := ToDAGRunDetails(*dagStatus)
+	a.resolveHumanTaskResumePending(ctx, dag, nil, dagStatus, &dagRunDetails)
 	return api.ExecuteDAGSync200JSONResponse{
-		DagRun: ToDAGRunDetails(*dagStatus),
+		DagRun: dagRunDetails,
 	}, nil
 }
 
@@ -2085,7 +2092,7 @@ func fileMissing(path string) bool {
 	if path == "" {
 		return true
 	}
-	_, err := os.Stat(path)
+	_, err := os.Stat(path) // #nosec G703 -- callers pass the location of a loaded DAG, not request input.
 	return errors.Is(err, os.ErrNotExist)
 }
 

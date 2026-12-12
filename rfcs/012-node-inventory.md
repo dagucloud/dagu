@@ -365,8 +365,7 @@ its key with `host_key`.
 
 ### Coming from Rundeck or Ansible
 
-A separate import tool, as [RFC 010](010-digdag-import.md) builds for
-Digdag, converts a Rundeck resource document or the output of
+A separate import tool converts a Rundeck resource document or the output of
 `ansible-inventory --list` into the JSON that `dagu nodes import` reads, once,
 with a report. Every SSH node of either fits: its name, host, port, and user
 become fields, its groups become labels with no value, its other attributes

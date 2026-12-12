@@ -289,7 +289,8 @@ export function useCanWrite(): boolean {
   const appBarContext = useContext(AppBarContext);
   const roleIn = useWorkspaceRole();
   const workspace = workspaceRoleTarget(appBarContext.workspaceSelection);
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   return roleAtLeast(roleIn(user, workspace), UserRole.developer);
 }
@@ -324,12 +325,29 @@ export function useWorkspaceWriteCheck(): (
   const { writeDags } = config.permissions;
   return useCallback(
     (workspace?: string | null) => {
-      if (authMode !== 'builtin') return writeDags;
+      if (!writeDags) return false;
+      if (authMode !== 'builtin') return true;
       if (!user) return false;
       return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
     },
     [authMode, roleIn, user, writeDags]
   );
+}
+
+/**
+ * Whether the user can change the settings of a workspace that are not DAG
+ * definitions, such as its profile defaults. The role in the workspace
+ * decides; the write_dags permission does not apply.
+ */
+export function useCanWriteWorkspaceSettings(
+  workspace?: string | null
+): boolean {
+  const { user } = useAuth();
+  const config = useConfig();
+  const roleIn = useWorkspaceRole();
+  if (config.authMode !== 'builtin') return true;
+  if (!user) return false;
+  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
 }
 
 /**
@@ -371,7 +389,8 @@ export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const projectRole = useProjectRole();
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   if (projectRole !== undefined) {
     return roleAtLeast(projectRole, UserRole.developer);

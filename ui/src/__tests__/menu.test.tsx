@@ -12,9 +12,18 @@ import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UserRole, ViewSpecType, ViewWorkspaceScope } from '@/api/v1/schema';
+import {
+  ProjectState,
+  UserRole,
+  ViewSpecType,
+  ViewWorkspaceScope,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
 import { mainListItems as MainListItems } from '../menu';
@@ -137,7 +146,8 @@ function renderMenu(
   configOverride: Partial<Config> = {},
   appBarOverride: Partial<React.ContextType<typeof AppBarContext>> = {},
   isOpen = true,
-  hideHeader = false
+  hideHeader = false,
+  projectState?: ProjectContextValue
 ): void {
   render(
     <UserPreferencesProvider>
@@ -161,7 +171,13 @@ function renderMenu(
                 ...appBarOverride,
               }}
             >
-              <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              {projectState ? (
+                <ProjectContext.Provider value={projectState}>
+                  <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+                </ProjectContext.Provider>
+              ) : (
+                <MainListItems isOpen={isOpen} hideHeader={hideHeader} />
+              )}
             </AppBarContext.Provider>
           </ConfigContext.Provider>
         </MemoryRouter>
@@ -261,6 +277,41 @@ describe('sidebar menu', () => {
       'System'
     );
   });
+
+  it.each([['default', 'ops'], ['default']].map((names) => ({ names })))(
+    'renders the project picker independently of remote nodes for $names',
+    async ({ names }) => {
+      const selectProject = vi.fn();
+      renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
+        enabled: true,
+        project: 'default',
+        projects: names.map((name) => ({
+          name,
+          displayName: name,
+          createdAt: '2026-01-01T00:00:00Z',
+          state: ProjectState.active,
+          role: UserRole.admin,
+        })),
+        loaded: true,
+        error: null,
+        selectProject,
+        refresh: vi.fn(),
+      });
+      expect(
+        screen.queryByRole('combobox', { name: /remote node/i })
+      ).not.toBeInTheDocument();
+      if (names.length === 1) {
+        expect(
+          screen.queryByRole('combobox', { name: 'Project' })
+        ).not.toBeInTheDocument();
+        return;
+      }
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('combobox', { name: 'Project' }));
+      await user.click(screen.getByRole('option', { name: 'ops' }));
+      expect(selectProject).toHaveBeenCalledWith('ops');
+    }
+  );
 
   it('hides the remote node selector when local is the only option', () => {
     renderMenu('/cockpit', {}, { remoteNodes: ['local'] });
