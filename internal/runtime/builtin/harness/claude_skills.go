@@ -176,10 +176,10 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	return c.r.Read(p)
 }
 
-// mountSkills mounts the skills of an attempt as the func mountSkills does.
-// A stop of the step ends the mount as the end of ctx does, with the reason
-// interrupted. The error of a failed mount holds no value of masker. The
-// caller calls the returned func after a failed mount too.
+// mountSkills mounts the skills of an attempt as the dialect of the step's
+// provider does. A stop of the step ends the mount as the end of ctx does,
+// with the reason interrupted. The error of a failed mount holds no value of
+// masker. The caller calls the returned func after a failed mount too.
 func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, masker *masking.Masker) (string, func() error, error) {
 	a.mu.Lock()
 	if a.stopRequested {
@@ -195,7 +195,7 @@ func (a *agentHarness) mountSkills(ctx context.Context, skills []ir.SkillEntry, 
 		a.skillCancel = nil
 		a.mu.Unlock()
 	}()
-	dir, remove, err := mountSkills(ctx, untrusted.FromContext(ctx), skillsDir(ctx), skills)
+	dir, remove, err := a.dialect.mountSkills(ctx, untrusted.FromContext(ctx), skillsDir(ctx), skills)
 	if err != nil {
 		reason := reasonSkillsMount
 		if ctx.Err() != nil {
