@@ -120,6 +120,17 @@ describe('useConnectionAttention', () => {
     expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
   });
 
+  // The count of another node names this server's default project, so it
+  // does not wait for that node's project list.
+  it('reads the default project while another node lists its projects', () => {
+    node.selected = 'remote-1';
+    renderAttention(true, { loaded: false });
+
+    expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
+      params: { query: { remoteNode: 'local', project: 'default' } },
+    });
+  });
+
   // The project selected for another node may not exist on this server, so
   // the polled count names this server's default project.
   it('reads the default project while another node is selected', () => {
