@@ -552,6 +552,39 @@ func TestHeldSandboxDispatchFailsWithSpecError(t *testing.T) {
 	assert.Equal(t, "no worker matched the selector {type: tpu} within 1m0s", f.status(t, "run-unmatched").Error)
 }
 
+// The sandbox is diagnosed over the workers that pass every other criterion
+// of the match: a worker with a mode outside the run's project does not hide
+// that the only worker of the project has none, at dispatch or at expiry.
+func TestSandboxShortfallAmongProjectWorkers(t *testing.T) {
+	t.Parallel()
+
+	weather := dispatch.ProjectScope{ID: "weather-id"}
+	cpu := map[string]string{"type": "cpu"}
+	for _, wait := range []time.Duration{0, holdWait} {
+		f := newHoldFixture(t, wait)
+		f.h.projects = stubProjects{scope: weather, stores: &ProjectStores{DAGRunRepository: f.runs.repository}}
+		for _, record := range []dispatch.WorkerHeartbeatRecord{
+			{WorkerID: "worker-off", Labels: cpu, SandboxMode: new("off")},
+			{WorkerID: "worker-project", Labels: cpu, SandboxMode: new(""), Projects: true},
+		} {
+			record.LastHeartbeatAt = time.Now().UnixMilli()
+			require.NoError(t, f.heartbeats.Upsert(t.Context(), record))
+		}
+		task := cpuTask("run-project")
+		task.Project = convert.ProjectScopeToProto(weather)
+		task.Definition = "steps:\n  - name: verify\n    untrusted: true\n    run: make test\n"
+
+		_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+		if wait == 0 {
+			assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", status.Convert(err).Message())
+			continue
+		}
+		require.NoError(t, err)
+		ExpireHeldDispatchesForTest(f.h, time.Now().Add(2*holdWait))
+		assert.Equal(t, "no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container", f.status(t, "run-project").Error)
+	}
+}
+
 // A retry admitted to a queue that overrides a queue field naming an
 // undeclared param is refused for want of a sandbox, as its first
 // admission is, not with an internal error.

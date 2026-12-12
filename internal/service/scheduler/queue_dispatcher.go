@@ -1731,27 +1731,28 @@ func workerAvailableInSnapshot(
 			continue
 		}
 		// Only a worker that runs each connection consumer of the DAG runs
-		// it, only one with a sandbox mode runs an untrusted step, and only
-		// one with projects runs another project's run.
+		// it, only one with projects runs another project's run, and only one
+		// with a sandbox mode runs an untrusted step. The sandbox comes last,
+		// so it is what is missing only for a worker that passes the rest.
 		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
 			tooOld = true
-			continue
-		}
-		if !record.RunsSandboxNeed(needsSandbox) {
-			withoutSandbox = true
 			continue
 		}
 		if otherProject && !record.Projects {
 			withoutProjects = true
 			continue
 		}
+		if !record.RunsSandboxNeed(needsSandbox) {
+			withoutSandbox = true
+			continue
+		}
 		return true, nil
 	}
 	switch {
-	case withoutProjects:
-		return false, noProjectWorkerConditionDefs
 	case withoutSandbox:
 		return false, noSandboxWorkerConditionDefs
+	case withoutProjects:
+		return false, noProjectWorkerConditionDefs
 	case tooOld:
 		return false, noConnectionWorkerConditionDefs
 	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":

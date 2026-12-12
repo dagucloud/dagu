@@ -42,6 +42,14 @@ func TestQueuedUntrustedRunWaitsForSandboxWorker(t *testing.T) {
 		assert.True(t, available, mode)
 	}
 
+	// A worker with a mode outside the run's project does not hide that the
+	// only worker of the project has none.
+	outside := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-2", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new("off")}
+	inside := dispatch.WorkerHeartbeatRecord{WorkerID: "gpu-3", Labels: labels, LastHeartbeatAt: now.UnixMilli(), SandboxMode: new(""), Projects: true}
+	available, defs = workerAvailableInSnapshot([]dispatch.WorkerHeartbeatRecord{outside, inside}, now, time.Minute, untrusted, nil, true)
+	assert.False(t, available)
+	assert.Equal(t, noSandboxWorkerConditionDefs, defs)
+
 	refusal := errors.New("no worker has a sandbox: set sandbox.mode in the configuration of a worker that runs in a container")
 	assert.Equal(t, noSandboxWorkerConditionDefs, queuedDispatchCondition(refusal))
 	// A run bound to a worker node fails rather than waits (Spec 089).

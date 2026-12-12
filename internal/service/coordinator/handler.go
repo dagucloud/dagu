@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -1986,9 +1987,9 @@ func (h *Handler) markPreparedAttemptDispatchFailed(ctx context.Context, task *c
 // errNoAvailableWorkers when there is none at all, errNoMatchingWorkers when
 // none carries the task's selector or target, errNoConnectionWorkers when
 // none of those runs every connection consumer that needs reports the task
-// uses, errNoSandboxWorkers when none of those has a sandbox mode and the
-// task needs one, errNoProjectWorkers when none of those runs another
-// project's task and the task is one, nil when one can take it. needs is
+// uses, errNoProjectWorkers when none of those runs another project's task
+// and the task is one, errNoSandboxWorkers when the task needs a sandbox and
+// none of those has a sandbox mode, nil when one can take it. needs is
 // called only once the first two pass, so a dispatch they refuse loads no
 // definition.
 func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs func() taskNeeds) error {
@@ -1998,16 +1999,31 @@ func workerShortfall(healthyWorkers []dispatch.WorkerHeartbeatRecord, task *coor
 	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, taskNeeds{}) {
 		return errNoMatchingWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, taskNeeds{connectionConsumers: needs().connectionConsumers}) {
+	connections := taskNeeds{connectionConsumers: needs().connectionConsumers}
+	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, connections) {
 		return errNoConnectionWorkers
 	}
-	if !anyWorkerMatches(healthyWorkers, task.WorkerSelector, task.TargetWorkerId, needs()) {
+	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
+		if err := projectWorkerShortfall(healthyWorkers, task, connections); err != nil {
+			return err
+		}
+	}
+	// The sandbox is what is missing only when no worker that passes every
+	// other criterion has a mode.
+	if !slices.ContainsFunc(healthyWorkers, func(worker dispatch.WorkerHeartbeatRecord) bool {
+		return workerTakes(worker, task, needs())
+	}) {
 		return errNoSandboxWorkers
 	}
-	if convert.ProtoToProjectScope(task.GetProject()) != (dispatch.ProjectScope{}) {
-		return projectWorkerShortfall(healthyWorkers, task, needs())
-	}
 	return nil
+}
+
+// workerTakes reports whether the worker of record can take task by every
+// criterion of the match: its selector and target, needs, and the project.
+func workerTakes(record dispatch.WorkerHeartbeatRecord, task *coordinatorv1.Task, needs taskNeeds) bool {
+	return dispatch.WorkerHeartbeatMatches(record, task.WorkerSelector, task.TargetWorkerId) &&
+		needs.metByRecord(record) &&
+		(record.Projects || convert.ProtoToProjectScope(task.GetProject()) == (dispatch.ProjectScope{}))
 }
 
 // holdsDispatch reports whether a task with no healthy matching worker is
