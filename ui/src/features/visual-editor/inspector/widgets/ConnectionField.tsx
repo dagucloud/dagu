@@ -26,6 +26,7 @@ import {
   ConnectionStatusBadge,
   connectionPath,
   connectRoute,
+  GLOBAL_WORKSPACE,
   PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
@@ -203,6 +204,21 @@ function ManagersOnly(): ReactElement {
       }
     />
   );
+}
+
+/**
+ * The command that adds a model connection where the DAG reads its
+ * connections: in its project while projects are on, else in its
+ * workspace, which the CLI takes as global when the flag is left out.
+ */
+function addModelCommand(workspace: string, project: string): string {
+  const command = 'dagu connection add model';
+  if (project) {
+    return `${command} --project ${project}`;
+  }
+  return workspace === GLOBAL_WORKSPACE
+    ? command
+    : `${command} --workspace ${workspace}`;
 }
 
 /**
@@ -429,35 +445,37 @@ function ConnectionPicker({
                     <ManagersOnly />
                   </>
                 )}
-                {canManage && !actions.canAdd && (
-                  // The wizard adds no model connection; the CLI does.
-                  <>
-                    {' '}
-                    <I18nTemplate
-                      text="Add a model connection with {command}."
-                      values={{
-                        command: <code>dagu connection add model</code>,
-                      }}
-                    />
-                  </>
-                )}
               </p>
             )}
-            {canManage && actions.canAdd && (
+            {canManage && (
               <div
                 className={cn(
                   'mt-1',
                   usable.length > 0 && 'border-t border-border pt-1'
                 )}
               >
-                <button
-                  type="button"
-                  onClick={actions.add}
-                  className="flex h-7 w-full items-center gap-2 rounded px-2 text-xs text-primary hover:bg-muted"
-                >
-                  <Plus className="size-3" aria-hidden />
-                  <I18nText text="New connection" />
-                </button>
+                {actions.canAdd ? (
+                  <button
+                    type="button"
+                    onClick={actions.add}
+                    className="flex h-7 w-full items-center gap-2 rounded px-2 text-xs text-primary hover:bg-muted"
+                  >
+                    <Plus className="size-3" aria-hidden />
+                    <I18nText text="New connection" />
+                  </button>
+                ) : (
+                  // The wizard adds no model connection; the CLI does.
+                  <p className="break-words px-2 py-1 text-xs text-muted-foreground">
+                    <I18nTemplate
+                      text="Add a model connection with {command}."
+                      values={{
+                        command: (
+                          <code>{addModelCommand(workspace, project)}</code>
+                        ),
+                      }}
+                    />
+                  </p>
+                )}
               </div>
             )}
           </>

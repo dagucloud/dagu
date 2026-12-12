@@ -150,10 +150,13 @@ const claude = connectionHint({
   grant: ConnectionGrant.api_key,
 });
 
-function ready(list: EditorConnectionHint[]): EditorConnections {
+function ready(
+  list: EditorConnectionHint[],
+  workspace = 'ops'
+): EditorConnections {
   return {
     state: 'ready',
-    workspace: 'ops',
+    workspace,
     list,
     refresh: vi.fn(async () => undefined),
   };
@@ -540,20 +543,50 @@ describe('ConnectionField', () => {
     ).toBeEnabled();
   });
 
-  // No wizard adds a model connection: the CLI does.
-  it('tells how to add a model connection', () => {
-    renderField(
-      {},
-      { schema: modelSchema, connections: ready([github, tracker]) }
-    );
-    openList();
+  // No wizard adds a model connection: the CLI does, where the DAG reads
+  // its connections. A command without its owner would add the connection
+  // to the global workspace, or to the project that the shell addresses.
+  it.each([
+    ['its workspace', 'ops', undefined, ' --workspace ops'],
+    ['the global workspace', 'global', undefined, ''],
+    ['its project', 'global', 'alpha', ' --project alpha'],
+  ])(
+    'tells how to add a model connection in %s',
+    (_, workspace, project, flag) => {
+      renderField(
+        {},
+        {
+          schema: modelSchema,
+          connections: ready([github, tracker], workspace),
+          project,
+        }
+      );
+      openList();
 
+      expect(
+        screen.getByText('No connection that this field can use yet.')
+      ).toBeVisible();
+      expect(
+        screen.getByText(/Add a model connection with/).closest('p')
+      ).toHaveTextContent(
+        `Add a model connection with dagu connection add model${flag}.`
+      );
+      expect(
+        screen.queryByRole('button', { name: 'New connection' })
+      ).toBeNull();
+    }
+  );
+
+  it('tells how to add another model connection', () => {
+    renderField({}, { schema: modelSchema });
+    const listbox = openList();
+
+    expect(optionNames(listbox)).toEqual(['claudeModel APIConnected']);
     expect(
-      screen.getByText(/No connection that this field can use yet\./)
+      screen.getByText(/Add a model connection with/).closest('p')
     ).toHaveTextContent(
-      'Add a model connection with dagu connection add model.'
+      'Add a model connection with dagu connection add model --workspace ops.'
     );
-    expect(screen.queryByRole('button', { name: 'New connection' })).toBeNull();
   });
 
   // The wizard offers only the providers whose connections the field can
