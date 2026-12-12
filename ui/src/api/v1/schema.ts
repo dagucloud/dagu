@@ -12206,12 +12206,22 @@ export interface components {
             artifactDir: string;
             /** @description The directory of the working directories of the project's runs, outside stateDir when a path in config.yaml sets it apart */
             runWorkDir: string;
+            /** @description The number of the workspace's own secrets that moved into the project */
+            secrets: number;
+            /** @description The number of the workspace's own profile defaults that moved into the project */
+            profileDefaults: number;
+            /** @description The number of the workspace's own notification routes that moved into the project */
+            notificationRoutes: number;
+            /** @description The number of the workspace's own incident policies that moved into the project */
+            incidentPolicies: number;
         };
         MigrationReportMove: {
             from: string;
             to: string;
             /** @description The directories in from that stayed where they were, such as the admin logs in the log directory */
             stays?: string[];
+            /** @description What happened to the entries after the move, as when those of each workspace moved on to its project */
+            note?: string;
         };
         MigrationAttentionGroup: {
             /**
