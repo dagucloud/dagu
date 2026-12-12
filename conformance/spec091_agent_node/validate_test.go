@@ -12,6 +12,10 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
+// notAgentProvider is the error of a provider that is not an agent provider
+// (Spec 091 §Provider).
+const notAgentProvider = `field 'with.provider': agent.run runs the agent providers "claude" and "codex"`
+
 // dagu validate rejects an agent.run step with an error that names the key,
 // and prints no value of the with (Spec 091 §Errors).
 func TestValidateRejects(t *testing.T) {
@@ -21,13 +25,15 @@ func TestValidateRejects(t *testing.T) {
 		message []string
 	}{
 		{"invalid_no_provider.yaml", []string{"field 'with.provider': agent.run needs a provider; it names the CLI provider"}},
-		{"invalid_chat_provider.yaml", []string{`field 'with.provider': the provider "anthropic" is a chat provider, and agent.run runs a CLI provider; use chat.completion to call a model API`}},
-		{"invalid_unknown_provider.yaml", []string{"field 'with.provider': the provider is not a CLI provider or a harnesses entry"}},
-		{"invalid_acp_provider.yaml", []string{`field 'with.provider': the provider "acp-agent" is an ACP harness, which agent.run does not run`}},
+		{"invalid_chat_provider.yaml", []string{notAgentProvider}},
+		{"invalid_unknown_provider.yaml", []string{notAgentProvider}},
+		{"invalid_acp_provider.yaml", []string{notAgentProvider}},
+		{"invalid_harness_provider.yaml", []string{notAgentProvider}},
+		{"invalid_harness_named_claude.yaml", []string{notAgentProvider}},
 		{"invalid_provider_reference.yaml", []string{"field 'with.provider': provider must be a literal name, not a reference"}},
 		// The error of the key comes before the refusal of the provider.
-		{"invalid_other_provider.yaml", []string{
-			`field 'with.system': key "system" is not supported by the provider "codex": `,
+		{"invalid_codex_builtin.yaml", []string{
+			`field 'with.tools.builtin.read': the provider "codex" has no built-in tool "read"`,
 			`field 'with.provider': the provider "codex" of agent.run is not supported by this version of Dagu yet`,
 		}},
 		{"invalid_mcp_servers.yaml", []string{`field 'with.mcp_servers': key "mcp_servers" of agent.run is not supported by this version of Dagu yet`}},
