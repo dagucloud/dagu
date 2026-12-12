@@ -9,7 +9,7 @@ import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useSSE } from '@/hooks/useSSE';
 import { sseFallbackOptions, useSSECacheSync } from '@/hooks/useSSECacheSync';
-import { DEFAULT_PROJECT_NAME } from '@/lib/project';
+import { DEFAULT_PROJECT_NAME, findProject } from '@/lib/project';
 
 type ConnectionAttention = components['schemas']['ConnectionAttention'];
 
@@ -37,15 +37,15 @@ const NO_ATTENTION: ConnectionAttention = {
 export function useConnectionAttention(): ConnectionAttention {
   const projects = useProjects();
   const streamLocal = useRemoteNode() === LOCAL_NODE;
-  // Until the project list answers with a project, the selected project
-  // may be one the user cannot read, such as the default project. The
-  // count of another node names this server's default project, so it does
-  // not wait.
+  // Until the project list holds the selected project, it may be one the
+  // user cannot read, such as the default project before the list answers.
+  // The count of another node names this server's default project, so it
+  // does not wait.
   const enabled =
     useConfig().connectionsEnabled === true &&
     (!streamLocal ||
       !projects.enabled ||
-      (projects.loaded && projects.projects.length > 0));
+      findProject(projects.projects, projects.project) !== undefined);
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',
     enabled && streamLocal,

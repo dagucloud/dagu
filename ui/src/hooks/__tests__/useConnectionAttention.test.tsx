@@ -111,7 +111,7 @@ describe('useConnectionAttention', () => {
   // as the default project, which a user with roles in other projects only
   // cannot read.
   it('waits for the project list before it streams or reads', () => {
-    renderAttention(true, { loaded: false });
+    renderAttention(true, { loaded: false, projects: [], project: 'default' });
 
     expect(useSSEMock).toHaveBeenCalledWith(
       '/events/connection-attention',
@@ -126,6 +126,16 @@ describe('useConnectionAttention', () => {
     renderAttention(true, { projects: [] });
 
     expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
+  });
+
+  // A failed reload of the project list keeps the projects read before, so
+  // the selected project is still one the user can read.
+  it('keeps reading when a reload of the project list fails', () => {
+    renderAttention(true, { loaded: false, error: new Error('timeout') });
+
+    expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
+      params: { query: { remoteNode: 'local' } },
+    });
   });
 
   // The count of another node names this server's default project, so it
