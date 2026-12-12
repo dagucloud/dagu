@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import {
+  ConnectionGrant,
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
@@ -16,9 +17,14 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useProjectRole, useProjects } from '@/contexts/ProjectContext';
+import {
+  useProjectRole,
+  useProjects,
+  useRequestProject,
+} from '@/contexts/ProjectContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { projectLink } from '@/lib/project';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, sanitizeWorkspaceSelection } from '@/lib/workspace';
 import type { WorkspaceSelection } from '@/lib/workspace';
@@ -133,6 +139,28 @@ export function clientToRegister(providers: {
 /** The page of one connection, as connection events link to it. */
 export function connectionPath(name: string, workspace: string): string {
   return `/connections/${encodeURIComponent(name)}?workspace=${encodeURIComponent(workspace)}`;
+}
+
+/**
+ * How a manager connects a connection that is not connected: `sign-in` in
+ * the connect dialog, or `token`, which fetches the token of a client
+ * credentials connection again. Null for a broken connection, which is
+ * removed and added again, and for one whose settings hold its credential,
+ * such as a model key or a static mcp token.
+ */
+export function connectRoute(
+  connection: Connection
+): 'sign-in' | 'token' | null {
+  if (connection.status === ConnectionStatus.broken) return null;
+  switch (connection.grant) {
+    case ConnectionGrant.authorization_code:
+    case ConnectionGrant.device_code:
+      return 'sign-in';
+    case ConnectionGrant.client_credentials:
+      return 'token';
+    default:
+      return null;
+  }
 }
 
 /**
@@ -279,7 +307,11 @@ export function SignInEnds({
   );
 }
 
-/** The name of a new connection, with why the workspace cannot take it. */
+/**
+ * The name of a new connection, with why the workspace cannot take it. The
+ * link to a connection that has the name opens in a new tab, so that the
+ * wizard and the page that hosts it, such as a DAG's editor, stay.
+ */
 export function NameField({
   workspace,
   name,
@@ -296,6 +328,7 @@ export function NameField({
   placeholder: string;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const project = useRequestProject();
   const invalid = name !== '' && !nameValid;
   return (
     <div className="space-y-1.5">
@@ -327,7 +360,9 @@ export function NameField({
             name,
           })}{' '}
           <Link
-            to={connectionPath(name, workspace)}
+            to={projectLink(connectionPath(name, workspace), project)}
+            target="_blank"
+            rel="noreferrer"
             className="font-medium underline"
           >
             {ts('Open it')}
