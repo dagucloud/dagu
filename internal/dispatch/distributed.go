@@ -156,6 +156,10 @@ type DispatchTaskStore interface {
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
+	// NotifyLeaseRelease tells the store that a run's lease was removed, so
+	// its next read sees the tasks other coordinators claimed or finished
+	// since the store last reconciled its cache.
+	NotifyLeaseRelease()
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.

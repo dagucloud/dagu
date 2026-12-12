@@ -1614,6 +1614,8 @@ func (*mockDispatchTaskStore) HasProjectTask(context.Context, string) (bool, err
 	return false, nil
 }
 
+func (*mockDispatchTaskStore) NotifyLeaseRelease() {}
+
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }

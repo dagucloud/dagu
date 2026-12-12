@@ -1008,7 +1008,7 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 func (s *Scheduler) leaseReleased() {
 	// All projects share the dispatch store. Invalidate cached reservations
 	// before waking any processor, including the shared queues.
-	if tasks, ok := s.queueProcessor.dispatchTaskStore.(interface{ NotifyLeaseRelease() }); ok {
+	if tasks := s.queueProcessor.dispatchTaskStore; tasks != nil {
 		tasks.NotifyLeaseRelease()
 	}
 	wake := func(p *QueueProcessor) {

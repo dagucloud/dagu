@@ -1964,6 +1964,8 @@ func (*failingDispatchTaskStore) HasProjectTask(context.Context, string) (bool, 
 	return false, nil
 }
 
+func (*failingDispatchTaskStore) NotifyLeaseRelease() {}
+
 func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
