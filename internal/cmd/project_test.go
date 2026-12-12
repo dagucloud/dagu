@@ -128,11 +128,16 @@ func TestAddressedProject(t *testing.T) {
 		})
 	}
 
+	// The error names where the name came from and how to see the projects.
 	t.Run("Unknown", func(t *testing.T) {
-		for _, tt := range []struct{ flag, env string }{{flag: "nowhere"}, {env: "nowhere"}} {
+		for _, tt := range []struct{ flag, env, source string }{
+			{flag: "nowhere", source: "--project"},
+			{env: "nowhere", source: "DAGU_PROJECT"},
+		} {
 			t.Setenv(runenv.EnvKeyProject, tt.env)
 			_, err := NewContext(h.command(t, "status", tt.flag), nil)
-			require.ErrorContains(t, err, `project "nowhere" does not exist`)
+			require.ErrorContains(t, err,
+				`project "nowhere" does not exist; `+tt.source+` names it. Run "dagu project list" to see the projects`)
 		}
 	})
 }
@@ -592,12 +597,22 @@ func TestProjectCommands(t *testing.T) {
 	assert.Equal(t, []string{"ops", "ops", "active"}, row(lines[3], filepath.Join(h.dags, "projects", "ops")))
 	assert.Equal(t, []string{"weather", "weather", "active"}, row(lines[4], filepath.Join(h.dags, "projects", "weather")))
 
-	stdout, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	// A test's stdin is no terminal, so a delete without --yes removes
+	// nothing and says how to go on.
+	_, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	require.EqualError(t, err, "no terminal to confirm the delete of project weather on; pass --yes to delete it")
+	assert.DirExists(t, filepath.Join(h.dags, "projects", "weather"))
+
+	stdout, _, err = h.runDagu(t, commands, "project", "delete", "--yes", "Weather")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Deleted project weather")
 	assert.NoDirExists(t, filepath.Join(h.dags, "projects", "weather"))
-	_, _, err = h.runDagu(t, commands, "project", "delete", "default")
+	// Fresh commands, so --yes above does not carry over: the default
+	// project and an unknown one fail at once, with no question.
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "default")
 	require.ErrorIs(t, err, project.ErrDefaultProject)
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "nowhere")
+	require.EqualError(t, err, `delete project nowhere: project not found: "nowhere"`)
 }
 
 // A migrated project with no DAG directory is active while a file that runs
