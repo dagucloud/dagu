@@ -116,6 +116,8 @@ type workerHeartbeatSnapshot struct {
 	observedAt time.Time
 	err        error
 	loaded     bool
+	// A scan sets its queue's flag when a run needs a worker to register.
+	needsWorker *atomic.Bool
 }
 
 func (s *workerHeartbeatSnapshot) load(
@@ -1082,7 +1084,6 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 	conditionStage *queuedConditionStage,
 ) (bool, error) {
 	launchedAt := time.Now()
-	defer d.wakeUp()
 
 	err := d.executeDistributedHandoff(ctx, dag, runID, dagStatus, admissionReservationToken)
 	if err != nil {
@@ -1594,6 +1595,9 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 				ctx, queueName, item, *runRef, workerSnapshot, recordCondition,
 			)
 			if !eligible {
+				if workerSnapshot.needsWorker != nil {
+					workerSnapshot.needsWorker.Store(true)
+				}
 				if conditionStage != nil {
 					conditionStages = append(conditionStages, conditionStage)
 				}

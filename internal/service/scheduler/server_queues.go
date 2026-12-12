@@ -495,7 +495,6 @@ func (p *QueueProcessor) processServerQueue(
 	}
 	cursor, parked := q.scanPosition(generation, time.Now())
 	if parked {
-		p.wakeUp()
 		return
 	}
 	page, err := p.listQueueScanPage(ctx, queueName, cursor)
@@ -540,7 +539,6 @@ func (p *QueueProcessor) processServerQueue(
 	}
 	wg.Wait()
 	q.deferScan(generation, time.Now().Add(p.fallbackInterval))
-	p.wakeUp()
 }
 
 // pickServerQueueItems picks, in line, up to free items that can run now.

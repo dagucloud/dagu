@@ -410,11 +410,7 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 	require.Zero(t, dispatcher.callCount.Load())
-	select {
-	case <-f.processor.wakeUpCh:
-	default:
-		t.Fatal("parked distributed queue did not schedule a capacity recheck")
-	}
+	assert.Empty(t, f.processor.wakeUpCh, "a full queue should wait for a capacity change")
 
 	require.NoError(t, f.leaseStore.Delete(f.ctx, activeAttemptKey))
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
@@ -438,6 +434,7 @@ func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) 
 			f.enqueueRuns(1)
 
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+			assert.Empty(t, f.processor.wakeUpCh, "a deferred dispatch should wait for a change or the fallback")
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
 			assert.Equal(t, int32(1), dispatcher.callCount.Load())
@@ -473,6 +470,7 @@ func TestQueueProcessor_RedispatchesAfterAdmissionExpires(t *testing.T) {
 	f.enqueueRuns(1)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.NotEmpty(t, f.processor.wakeUpCh, "a lost admission must schedule another pass")
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
 	assert.Equal(t, int32(2), dispatcher.callCount.Load())
@@ -825,19 +823,11 @@ func TestQueueProcessorParksCompletedBlockedScanUntilGenerationChanges(t *testin
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(4), queueStore.scanCalls.Load())
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("completed blocked scan did not schedule a state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh, "the last page should park the scan")
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(4), queueStore.scanCalls.Load(), "unchanged parked queue should not be scanned again")
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("unchanged parked queue did not schedule another state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh)
 
 	procRepository.setAlive(2)
 	processor.ProcessQueueItems(t.Context(), "main")
@@ -856,23 +846,74 @@ func TestQueueProcessorParksQueueStateErrorsUntilGenerationChanges(t *testing.T)
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(1), queueStore.scanCalls.Load())
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("queue state error did not schedule a state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh, "a queue state error should park the scan")
 
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(1), queueStore.scanCalls.Load(), "unchanged queue state error should stay parked")
-	select {
-	case <-processor.wakeUpCh:
-	default:
-		t.Fatal("unchanged queue state error did not schedule another state recheck")
-	}
+	assert.Empty(t, processor.wakeUpCh)
 
 	procRepository.setState(1, nil)
 	processor.ProcessQueueItems(t.Context(), "main")
 	assert.Equal(t, int32(2), queueStore.scanCalls.Load(), "queue state recovery should restart the scan")
+}
+
+func TestQueueProcessorWaitsWhileParked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		items := &pagedQueueScanStore{itemCount: 1}
+		queues := &countingQueueListStore{QueueStore: items, names: []string{"main"}}
+		procs := &queueScanProcRepository{alive: 1}
+		processor := NewQueueProcessor(queues, nil, procs, nil, config.Queues{})
+		notify := make(chan struct{})
+		processor.Start(t.Context(), notify)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), items.scanCalls.Load())
+
+		time.Sleep(queueProcessFallbackInterval - time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), queues.lists.Load(), "a full queue should not poll between events")
+
+		// The watcher missed a change. The fallback must still find it.
+		items.revision.Add(1)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), items.scanCalls.Load())
+
+		items.revision.Add(1)
+		notify <- struct{}{}
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), items.scanCalls.Load(), "an enqueue wakes the parked queue")
+	})
+}
+
+func TestQueueProcessorWaitsForWorkerChange(t *testing.T) {
+	f := newQueueFixture(t).withDAG("waiting", 1).enqueueRuns(1)
+	workers := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(f.distributedDir, "workers")))
+	dispatcher := &mockDispatcher{}
+	synctest.Test(t, func(t *testing.T) {
+		f.withProcessor(config.Queues{}, WithWorkerHeartbeatStore(workers))
+		f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+		queues := &countingQueueListStore{QueueStore: f.queueStore, names: []string{f.dag.Name}}
+		f.processor.queueStore = queues
+		f.processor.Start(t.Context(), nil)
+		defer f.processor.Stop()
+		synctest.Wait()
+
+		time.Sleep(queueProcessFallbackInterval - time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), queues.lists.Load(), "waiting for a worker should not rescan queues")
+		require.Zero(t, dispatcher.callCount.Load())
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(2), queues.lists.Load(), "worker checks should not postpone the fallback")
+
+		require.NoError(t, workers.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{WorkerID: "late"}))
+		time.Sleep(queueProcessMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(1), dispatcher.callCount.Load(), "a new worker should unblock the run")
+	})
 }
 
 // A run's end wakes a pass at once, whether the loop is idle or holding a
@@ -922,15 +963,16 @@ func TestQueueProcessorWakesAtOnceOnLaunchedRunEnd(t *testing.T) {
 	}
 }
 
-// countingQueueListStore has no queues and counts the passes that list them.
+// countingQueueListStore counts the passes that list queues.
 type countingQueueListStore struct {
 	queuedomain.QueueStore
+	names []string
 	lists atomic.Int32
 }
 
 func (s *countingQueueListStore) QueueList(context.Context) ([]string, error) {
 	s.lists.Add(1)
-	return nil, nil
+	return s.names, nil
 }
 
 func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {
