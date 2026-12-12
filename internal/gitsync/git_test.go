@@ -73,6 +73,16 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 			expected: "https://s3cret@git.example.com:8443/dagucloud/dagu.git",
 		},
 		{
+			name:     "short format with a token and an empty port",
+			repo:     "s3cret@git.example.com:/dagucloud/dagu",
+			expected: "https://s3cret@git.example.com:/dagucloud/dagu.git",
+		},
+		{
+			name:     "ssh url whose path starts with digits",
+			repo:     "git@git.example.com:1234/dagu.git",
+			expected: "git@git.example.com:1234/dagu.git",
+		},
+		{
 			name:     "empty",
 			repo:     "",
 			expected: "",
@@ -109,6 +119,17 @@ func TestGitClient_CloneLocalRepository(t *testing.T) {
 			require.NoError(t, client.Clone(ctx))
 			require.FileExists(t, filepath.Join(clonePath, "dag.yaml"))
 		})
+	}
+}
+
+// A repository on this machine has one key however it is spelled, so the
+// checks that keep two projects off one path read it as one repository.
+func TestRepositoryKeyLocalSpellings(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "teams.git")
+	fileURL := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(dir), "/")}).String()
+	for _, repo := range []string{fileURL, strings.Replace(fileURL, "/teams.git", "/./teams.git", 1)} {
+		require.Equal(t, repositoryKey(dir), repositoryKey(repo), repo)
+		require.Equal(t, repositoryHostKey(dir), repositoryHostKey(repo), repo)
 	}
 }
 

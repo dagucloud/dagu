@@ -152,22 +152,30 @@ func (c *GitClient) isFullURL(s string) bool {
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
 // IsSCPLike reports whether repo is an scp-like SSH address,
-// user@host:path, such as git@github.com:org/repo.git, which names an SSH
-// user and no password. A user with a password, as in
-// oauth2:token@host:path, and a host followed by a port, as in
-// token@host:8443/org/repo, make a host and path reached over HTTPS.
+// user@host:path, such as git@github.com:org/repo.git or
+// deploy@git.example.com:org/repo.git, which names an SSH user and no
+// password. Any address of the user git is one. For another user, a user
+// with a password, as in oauth2:token@host:path, and a host followed by a
+// port or a slash, as in token@host:8443/org/repo, make a host and path
+// reached over HTTPS instead.
 func IsSCPLike(repo string) bool {
 	if urlScheme.MatchString(repo) {
 		return false
 	}
 	ep, err := transport.NewEndpoint(repo)
-	return err == nil && ep.Protocol == "ssh" && ep.User != "" && !strings.Contains(ep.User, ":") &&
-		!portPath.MatchString(ep.Path)
+	if err != nil || ep.Protocol != "ssh" || ep.User == "" {
+		return false
+	}
+	if strings.HasPrefix(repo, defaultSSHUser+"@") {
+		return true
+	}
+	return !strings.Contains(ep.User, ":") && !httpsPath.MatchString(ep.Path)
 }
 
-// portPath matches the path of an scp-like address that begins with a
-// port, as host:8443/org/repo spells a host and port.
-var portPath = regexp.MustCompile(`^[0-9]+/`)
+// httpsPath matches what follows the host of a host and path reached over
+// HTTPS: a port, possibly empty, and the path, as in host:8443/org/repo or
+// host:/org/repo.
+var httpsPath = regexp.MustCompile(`^[0-9]*/`)
 
 // sshUser returns the user an SSH key authenticates as: the one the
 // repository names, else defaultSSHUser.

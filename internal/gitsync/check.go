@@ -155,6 +155,9 @@ func repositoryHostKey(repo string) string {
 	if err != nil {
 		return strings.ToLower(repo)
 	}
+	if ep.Protocol == "file" {
+		return localRepositoryKey(ep.Path)
+	}
 	host := ep.Host
 	if ep.Protocol == "ssh" && sshConfig != nil {
 		if hostName := sshConfig.Get(ep.Host, "Hostname"); hostName != "" {
