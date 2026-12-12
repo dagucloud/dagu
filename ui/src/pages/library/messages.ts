@@ -3,6 +3,13 @@
 
 import { defineMessages } from '@/features/workflow-workspace/messages/define';
 
+/**
+ * The warning for a library DAG that sets a schedule, which no project runs,
+ * as dagu validate gives it.
+ */
+export const UNSCHEDULED_WARNING =
+  'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.';
+
 /** The static messages of the Library pages. */
 export const libraryMessages = defineMessages({
   en: {
@@ -16,6 +23,8 @@ export const libraryMessages = defineMessages({
     'Add DAG files to the directory of the library. Every project can then call them.':
       'Add DAG files to the directory of the library. Every project can then call them.',
     'No library DAG matches {name}.': 'No library DAG matches {name}.',
+    'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.':
+      'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.',
     'The library is not served through remote nodes':
       'The library is not served through remote nodes',
     'Select the local node to see the library DAGs.':
@@ -45,6 +54,8 @@ export const libraryMessages = defineMessages({
     'Add DAG files to the directory of the library. Every project can then call them.':
       '将 DAG 文件添加到工作流库的目录后，每个项目都可以调用它们。',
     'No library DAG matches {name}.': '没有与 {name} 匹配的库 DAG。',
+    'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.':
+      '库 DAG 不会被调度，因此此 DAG 的调度永远不会启动运行。',
     'The library is not served through remote nodes':
       '工作流库不通过远程节点提供',
     'Select the local node to see the library DAGs.':
@@ -75,6 +86,8 @@ export const libraryMessages = defineMessages({
       'ライブラリのディレクトリに DAG ファイルを追加すると、すべてのプロジェクトから呼び出せます。',
     'No library DAG matches {name}.':
       '{name} に一致するライブラリ DAG はありません。',
+    'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.':
+      'ライブラリの DAG はスケジュールされないため、この DAG のスケジュールで実行が始まることはありません。',
     'The library is not served through remote nodes':
       'ライブラリはリモートノード経由では提供されません',
     'Select the local node to see the library DAGs.':
@@ -104,6 +117,8 @@ export const libraryMessages = defineMessages({
     'Add DAG files to the directory of the library. Every project can then call them.':
       'Legen Sie DAG-Dateien in das Verzeichnis der Bibliothek. Jedes Projekt kann sie dann aufrufen.',
     'No library DAG matches {name}.': 'Kein Bibliotheks-DAG passt zu {name}.',
+    'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.':
+      'Bibliotheks-DAGs werden nicht geplant, daher startet der Zeitplan dieses DAGs nie einen Lauf.',
     'The library is not served through remote nodes':
       'Die Bibliothek wird nicht über entfernte Knoten bereitgestellt',
     'Select the local node to see the library DAGs.':
@@ -135,6 +150,8 @@ export const libraryMessages = defineMessages({
       'Ajoutez des fichiers DAG au répertoire de la bibliothèque. Chaque projet pourra alors les appeler.',
     'No library DAG matches {name}.':
       'Aucun DAG de la bibliothèque ne correspond à {name}.',
+    'Library DAGs are not scheduled, so the schedule of this DAG never starts a run.':
+      'Les DAG de la bibliothèque ne sont pas planifiés\u00a0: la planification de ce DAG ne lance donc jamais d’exécution.',
     'The library is not served through remote nodes':
       'La bibliothèque n’est pas servie par les nœuds distants',
     'Select the local node to see the library DAGs.':

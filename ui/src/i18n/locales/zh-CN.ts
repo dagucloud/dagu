@@ -822,6 +822,12 @@ export const baseChinese = {
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '选择 {project} 项目将工作流通知发送到哪里，以及何时发送。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '管理 {project} 项目中的运行使用的环境配置文件和密钥引用。',
+  'The secret ref belongs to project {project}.':
+    '该密钥引用属于项目 {project}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',

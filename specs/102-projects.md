@@ -1292,6 +1292,8 @@ Rules:
   shows the server's error and stays open.
 - The access editor, the base config page, and the pages for secrets,
   profiles, notification routes, and incident policies work on one project.
+  The base config page, the pages for secrets, profiles, and notification
+  routes, and the secret dialog name it.
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete
@@ -1304,7 +1306,10 @@ Rules:
   - for a migrated project that has a `base.yaml` of its own, the global
     base config settings to add to it
 - The Library page lists the library DAGs. Every user can read them; only
-  admins change them.
+  admins change them. A library DAG that sets a schedule carries the
+  warning `dagu validate` gives: the schedule never starts a run.
+- The git sync page of the default project names `git_sync` in
+  `config.yaml`, which sets that project's git sync.
 
 ### Migration
 

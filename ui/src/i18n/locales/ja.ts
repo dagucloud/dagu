@@ -849,6 +849,12 @@ export const baseJapanese = {
   Global: 'グローバル',
   '{project} project defaults inherited by its workflows':
     '{project} プロジェクトのワークフローに継承されるデフォルト',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '{project} プロジェクトがワークフローの通知を送る先とタイミングを設定します。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '{project} プロジェクトの実行で使用される環境プロファイルとシークレット参照を管理します。',
+  'The secret ref belongs to project {project}.':
+    'このシークレット参照はプロジェクト {project} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
