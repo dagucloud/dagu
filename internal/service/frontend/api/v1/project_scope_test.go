@@ -132,11 +132,6 @@ func TestProjectParam_MissingDAGNamesProjects(t *testing.T) {
 		errorMessage(t, resp))
 	assert.Equal(t, []any{"infra", "payments"}, errorProjects(t, resp))
 
-	// A run path names its DAG too.
-	resp = projectGet(t, server, adminToken, "/api/v1/dag-runs/etl/run-1")
-	require.Equal(t, http.StatusNotFound, resp.Response.StatusCode())
-	assert.Equal(t, []any{"infra", "payments"}, errorProjects(t, resp))
-
 	// A project the caller cannot see is not named.
 	paymentsViewer := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("payments-viewer",
 		api.ProjectGrant{Project: "payments", Role: api.UserRoleViewer}))
