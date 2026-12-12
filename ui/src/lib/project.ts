@@ -80,12 +80,31 @@ export function persistProject(name: string): void {
 const PROJECT_RESOURCE_PAGE =
   /^\/(dags|dag-runs|backfills|queues|wiki|connections)\/[^/]/;
 
+// The list page of each kind of resource page.
+const RESOURCE_LISTS: Record<string, string> = {
+  dags: '/dags',
+  'dag-runs': '/dag-runs',
+  backfills: '/dag-runs',
+  queues: '/queues',
+  wiki: '/wiki',
+  connections: '/connections',
+};
+
 /**
  * Whether the page at pathname shows one resource of a project, so that its
  * address names the project.
  */
 export function showsProjectResource(pathname: string): boolean {
   return PROJECT_RESOURCE_PAGE.test(pathname);
+}
+
+/**
+ * The list page of the kind of resource that the page at pathname shows, or
+ * '' when it shows no resource of a project.
+ */
+export function projectResourceList(pathname: string): string {
+  const kind = PROJECT_RESOURCE_PAGE.exec(pathname)?.[1];
+  return kind ? (RESOURCE_LISTS[kind] ?? '') : '';
 }
 
 /**

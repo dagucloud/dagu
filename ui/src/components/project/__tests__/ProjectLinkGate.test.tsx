@@ -1,0 +1,60 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { WithProjectsOn } from '@/test/projects';
+import { ProjectLinkGate } from '../ProjectLinkGate';
+
+function renderGate(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <WithProjectsOn>
+        <ProjectLinkGate>
+          <p>resource of the selected project</p>
+        </ProjectLinkGate>
+      </WithProjectsOn>
+    </MemoryRouter>
+  );
+}
+
+describe('ProjectLinkGate', () => {
+  // A link to a resource of a project the user cannot see shows no resource
+  // of the same name in the selected project, which the user could run.
+  it.each([
+    ['a workflow', '/dags/forecast?project=weather', '/dags'],
+    ['a run', '/dags/forecast?run=r1&project=weather', '/dags'],
+    ['a run page', '/dag-runs/forecast/r1?project=weather', '/dag-runs'],
+    ['a wiki page', '/wiki/runbook?project=weather', '/wiki'],
+    ['a queue', '/queues/nightly?project=weather', '/queues'],
+    ['a connection', '/connections/tracker?project=weather', '/connections'],
+  ])('stands in for %s of a project the user cannot see', (_, path, list) => {
+    renderGate(path);
+
+    expect(screen.queryByText('resource of the selected project')).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'Project not found' })
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        'Project "weather" does not exist, or you have no role in it.'
+      )
+    ).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open Payments' })).toHaveAttribute(
+      'href',
+      `${list}?project=payments`
+    );
+  });
+
+  it('shows a resource of a project the user can see', () => {
+    renderGate('/dags/forecast?project=Payments');
+    expect(screen.getByText('resource of the selected project')).toBeVisible();
+  });
+
+  // A list shows the selected project's list, with the toast of the link.
+  it('shows a list page whatever its link names', () => {
+    renderGate('/dags?project=weather');
+    expect(screen.getByText('resource of the selected project')).toBeVisible();
+  });
+});

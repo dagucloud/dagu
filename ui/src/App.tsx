@@ -35,6 +35,7 @@ import {
   useProjects,
   useRequestProject,
 } from './contexts/ProjectContext';
+import { ProjectLinkGate } from './components/project/ProjectLinkGate';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
 import {
   AuthProvider,
@@ -580,7 +581,7 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          {routes}
+          <ProjectLinkGate location={shown}>{routes}</ProjectLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
