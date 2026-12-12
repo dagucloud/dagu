@@ -560,7 +560,8 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
     test.setTimeout(150_000);
     const base = `/dags/${encodeURIComponent(linkDAG.fileName)}`;
 
-    await gotoWorkspace(page, withCarry(`${base}?step=hello&dock=log`));
+    // A link to the workflow route names no v2 workspace.
+    await gotoWorkspace(page, `${base}?step=hello&dock=log&remoteNode=local`);
     const dock = page.getByTestId('ww-dock');
     await expect(
       dock.getByRole('tab', { name: 'Log', exact: true })
@@ -575,7 +576,6 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       dock: 'log',
       remoteNode: 'local',
-      workspace: null,
     });
   });
 
@@ -623,7 +623,7 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
 
     await gotoWorkspace(
       page,
-      withCarry(`${base}?step=hello&ndv=expanded&dock=log`)
+      `${base}?step=hello&ndv=expanded&dock=log&remoteNode=local`
     );
     const ndv = page.getByTestId('ww-pane').getByTestId('ndv');
     await expect(ndv).toBeVisible({ timeout: 30_000 });
@@ -637,7 +637,6 @@ test.describe('workspace deep links to runs', { tag: '@desktop' }, () => {
       step: 'hello',
       ndv: 'expanded',
       remoteNode: 'local',
-      workspace: null,
     });
   });
 
