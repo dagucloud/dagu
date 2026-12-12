@@ -56,7 +56,7 @@ export function ProjectLinkSync(): null {
     loaded &&
     !!project &&
     !linked &&
-    showsProjectResource(location.pathname);
+    showsProjectResource(location.pathname, location.search);
   React.useEffect(() => {
     if (!unnamed) return;
     const query = new URLSearchParams(location.search);
