@@ -23,7 +23,11 @@ import {
   WikiPageTabProvider,
   useWikiPageTabContext,
 } from '@/contexts/WikiPageTabContext';
-import { UnsavedChangesProvider } from '@/contexts/UnsavedChangesContext';
+import {
+  UnsavedChangesProvider,
+  useUnsavedChanges,
+} from '@/contexts/UnsavedChangesContext';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { useUserPreferences } from '@/contexts/UserPreference';
 import { CockpitToolbar } from '@/features/cockpit/components/CockpitToolbar';
 import { useClient, useQuery } from '@/hooks/api';
@@ -108,6 +112,10 @@ function WikiContent() {
   const canWrite = useCanWrite();
 
   const { tabs, activeTabId, openWikiPage } = useWikiPageTabContext();
+  // The tabs of each project are its own, so a switch drops their drafts.
+  const switchGuard = useProjectSwitchGuard(
+    useUnsavedChanges().hasUnsavedChanges
+  );
 
   // Mobile view state
   const [mobileView, setMobileView] = useState<'tree' | 'editor'>('tree');
@@ -687,6 +695,7 @@ function WikiContent() {
       />
 
       {modals}
+      {switchGuard}
     </div>
   );
 }
