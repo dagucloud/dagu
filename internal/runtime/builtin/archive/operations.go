@@ -4,6 +4,7 @@
 package archive
 
 import (
+	"archive/tar"
 	"context"
 	"errors"
 	"fmt"
@@ -198,6 +199,14 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 			return nil
 		}
 
+		if header, ok := file.Header.(*tar.Header); ok && header.Typeflag == tar.TypeLink {
+			if err := e.extractHardlink(root, rel, file.LinkTarget); err != nil {
+				return err
+			}
+			res.FilesExtracted++
+			return nil
+		}
+
 		destFile, err := root.OpenFile(rel, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileModeFor(file))
 		if err != nil {
 			if errors.Is(err, fs.ErrPermission) {
@@ -244,6 +253,46 @@ func (e *executorImpl) runExtract(ctx context.Context) error {
 
 	res.Duration = time.Since(start).String()
 	return e.resultWriter(res)
+}
+
+// TAR hard-link targets are archive-root-relative, not relative to the link's
+// directory. Apply the same path options to the target as to entry names.
+func (e *executorImpl) extractHardlink(root *os.Root, name, target string) error {
+	if !filepath.IsLocal(target) {
+		return fmt.Errorf("%w: invalid hard link target %q", ErrCorrupted, target)
+	}
+	target = sanitizeArchivePath(target, e.cfg.StripComponents, e.cfg.PreservePaths)
+	if target == "" || !filepath.IsLocal(target) {
+		return fmt.Errorf("%w: invalid hard link target %q after path options", ErrCorrupted, target)
+	}
+	info, err := root.Lstat(target)
+	if err != nil {
+		return fmt.Errorf("%w: hard link target %q: %w", ErrExtract, target, err)
+	}
+	// Do not turn a hard link to a symlink or a directory into a file entry.
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%w: hard link target %q is not a regular file", ErrCorrupted, target)
+	}
+	if existing, err := root.Lstat(name); err == nil {
+		if !e.cfg.Overwrite {
+			return fmt.Errorf("%w: destination %q exists (overwrite disabled)", ErrDestination, name)
+		}
+		// A repeated entry can already name the target inode. Keep its contents.
+		if os.SameFile(info, existing) {
+			return nil
+		}
+		if err := root.Remove(name); err != nil {
+			return wrapError(ErrDestination, err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return wrapError(ErrDestination, err)
+	}
+	// Both operands remain beneath the opened extraction root, including when
+	// a parent directory is a symbolic link.
+	if err := root.Link(target, name); err != nil {
+		return wrapError(ErrDestination, err)
+	}
+	return nil
 }
 
 func (e *executorImpl) runCreate(ctx context.Context) error {
