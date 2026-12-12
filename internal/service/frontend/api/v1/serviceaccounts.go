@@ -189,15 +189,18 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 			return nil, err
 		}
 	}
-	updated := *current.Account
-	if input.WorkspaceAccess != nil {
-		updated.WorkspaceAccess = input.WorkspaceAccess
-	}
-	if input.ProjectGrants != nil {
-		updated.ProjectGrants = *input.ProjectGrants
-	}
-	if !manager.managesAccount(&updated) {
-		return nil, errServiceAccountNeedsAdmin
+	// The rule applies to the account as stored when the change is written,
+	// which another process may have changed since the read above.
+	var wasDisabled bool
+	input.Check = func(before, after *auth.ServiceAccount) error {
+		wasDisabled = before.Disabled
+		if !manager.managesAccount(before) {
+			return serviceAccountNotFoundError()
+		}
+		if !manager.managesAccount(after) {
+			return errServiceAccountNeedsAdmin
+		}
+		return nil
 	}
 
 	account, err := a.authService.UpdateServiceAccount(ctx, request.ServiceAccountId, input)
@@ -206,7 +209,7 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	}
 
 	a.logServiceAccountUpdate(ctx, account, input)
-	if input.Disabled != nil && *input.Disabled != current.Account.Disabled {
+	if input.Disabled != nil && *input.Disabled != wasDisabled {
 		action := "service_account_enable"
 		if account.Disabled {
 			action = "service_account_disable"
@@ -358,6 +361,12 @@ func serviceAccountError(err error) error {
 		return &Error{
 			Code:       api.ErrorCodeBadRequest,
 			Message:    "Service account name must have 1 to 64 characters",
+			HTTPStatus: http.StatusBadRequest,
+		}
+	case errors.Is(err, auth.ErrInvalidServiceAccountDescription):
+		return &Error{
+			Code:       api.ErrorCodeBadRequest,
+			Message:    "Service account description must have at most 500 characters",
 			HTTPStatus: http.StatusBadRequest,
 		}
 	case errors.Is(err, auth.ErrInvalidWorkspaceAccess):

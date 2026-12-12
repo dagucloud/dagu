@@ -236,6 +236,57 @@ func (s *ServiceAccountStore) updateOnce(ctx context.Context, id, name string, d
 	})
 }
 
+// Modify applies mutate to the stored account with the given ID and stores
+// the result if no write changed the account since it was read; otherwise
+// it reads the account again and repeats. An error from mutate stores
+// nothing and is returned unchanged.
+// Returns [auth.ErrServiceAccountNotFound] if the account does not exist, and
+// [auth.ErrServiceAccountNameTaken] if another account has the new name,
+// ignoring case.
+func (s *ServiceAccountStore) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	var out *auth.ServiceAccount
+	err := retryConflict(ctx, func(ctx context.Context) error {
+		rec, err := s.get(ctx, id)
+		if err != nil {
+			return err
+		}
+		account, err := serviceAccountFromRecord(rec)
+		if err != nil {
+			return err
+		}
+		name := account.Name
+		if err := mutate(account); err != nil {
+			return err
+		}
+		account.ID = id
+		if err := validateServiceAccount(account); err != nil {
+			return err
+		}
+		data, err := persis.Encode(account)
+		if err != nil {
+			return err
+		}
+		if err := s.lock.Do(ctx, func(held func() error) error {
+			if account.Name != name {
+				if err := s.checkNameFree(ctx, id, account.Name); err != nil {
+					return err
+				}
+			}
+			if err := held(); err != nil {
+				return err
+			}
+			return s.swap(ctx, rec, data)
+		}); err != nil {
+			return err
+		}
+		out = account
+		return nil
+	})
+	return out, err
+}
+
 // Delete removes a service account by its ID.
 // Returns [auth.ErrServiceAccountNotFound] if the account does not exist.
 func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
@@ -381,12 +432,15 @@ func (s *ServiceAccountStore) swap(ctx context.Context, rec *persis.Record, data
 	return err
 }
 
-// validateServiceAccount trims the account's name, then checks the name and
-// the account's access as an API key's access is checked.
+// validateServiceAccount trims the account's name, then checks the name, the
+// description, and the account's access as an API key's access is checked.
 func validateServiceAccount(account *auth.ServiceAccount) error {
 	account.Name = strings.TrimSpace(account.Name)
 	if account.Name == "" || utf8.RuneCountInString(account.Name) > auth.MaxServiceAccountNameLength {
 		return auth.ErrInvalidServiceAccountName
+	}
+	if utf8.RuneCountInString(account.Description) > auth.MaxServiceAccountDescriptionLength {
+		return auth.ErrInvalidServiceAccountDescription
 	}
 	return auth.ValidateAccess(account.Role, account.WorkspaceAccess, account.ProjectGrants)
 }

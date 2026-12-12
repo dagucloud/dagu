@@ -188,11 +188,16 @@ type UpdateServiceAccountInput struct {
 	// ProjectGrants, when non-nil, replaces the account's project grants.
 	ProjectGrants *[]auth.ProjectGrant
 	Disabled      *bool
+	// Check, when set, is given the account as stored and as it would be
+	// stored, and an error from it refuses the change. It may run more than
+	// once; the last run decides.
+	Check func(before, after *auth.ServiceAccount) error
 }
 
-// UpdateServiceAccount changes the service account with the given ID. A new
-// name or access applies to the next request with any of its keys. Returns
-// auth.ErrServiceAccountNotFound if the account does not exist, and
+// UpdateServiceAccount changes the service account with the given ID,
+// applying input to the account as stored when the change is written. A
+// new name or access applies to the next request with any of its keys.
+// Returns auth.ErrServiceAccountNotFound if the account does not exist, and
 // auth.ErrServiceAccountNameTaken if another account has the new name.
 func (s *Service) UpdateServiceAccount(
 	ctx context.Context, id string, input UpdateServiceAccountInput,
@@ -200,32 +205,37 @@ func (s *Service) UpdateServiceAccount(
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	account, err := s.serviceAccountStore.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if input.Name != nil {
-		account.Name = *input.Name
-	}
-	if input.Description != nil {
-		account.Description = *input.Description
-	}
-	if input.Role != nil {
-		account.Role = *input.Role
-	}
-	if input.WorkspaceAccess != nil {
-		account.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
-	}
-	if input.ProjectGrants != nil {
-		account.ProjectGrants = slices.Clone(*input.ProjectGrants)
-	}
-	if input.Disabled != nil {
-		account.Disabled = *input.Disabled
-	}
-	account.UpdatedAt = time.Now().UTC()
 	// The account is written first: it decides what its keys may do, and
 	// each key keeps a copy of its access and name for older releases.
-	if err := s.serviceAccountStore.Update(ctx, account); err != nil {
+	account, err := s.serviceAccountStore.Modify(ctx, id, func(account *auth.ServiceAccount) error {
+		before := *account
+		before.WorkspaceAccess = auth.CloneWorkspaceAccess(account.WorkspaceAccess)
+		before.ProjectGrants = slices.Clone(account.ProjectGrants)
+		if input.Name != nil {
+			account.Name = *input.Name
+		}
+		if input.Description != nil {
+			account.Description = *input.Description
+		}
+		if input.Role != nil {
+			account.Role = *input.Role
+		}
+		if input.WorkspaceAccess != nil {
+			account.WorkspaceAccess = auth.CloneWorkspaceAccess(input.WorkspaceAccess)
+		}
+		if input.ProjectGrants != nil {
+			account.ProjectGrants = slices.Clone(*input.ProjectGrants)
+		}
+		if input.Disabled != nil {
+			account.Disabled = *input.Disabled
+		}
+		account.UpdatedAt = time.Now().UTC()
+		if input.Check != nil {
+			return input.Check(&before, account)
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	if input.Name == nil && input.Role == nil && input.WorkspaceAccess == nil && input.ProjectGrants == nil {

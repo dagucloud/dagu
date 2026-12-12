@@ -360,6 +360,14 @@ func (s *cancelAfterUpdate) Update(ctx context.Context, account *auth.ServiceAcc
 	return err
 }
 
+func (s *cancelAfterUpdate) Modify(
+	ctx context.Context, id string, mutate func(*auth.ServiceAccount) error,
+) (*auth.ServiceAccount, error) {
+	account, err := s.ServiceAccountStore.Modify(ctx, id, mutate)
+	s.cancel()
+	return account, err
+}
+
 // A create refused after its account was stored, by the key store for a
 // taken key name or by the caller's Admit, leaves neither the key nor the
 // account, also when the request went away in between.
@@ -427,6 +435,45 @@ func TestUpdateServiceAccountCopiesToKeys(t *testing.T) {
 		assert.Equal(t, "deploy-bot", stored.ServiceAccountName, id)
 	}
 	assert.Equal(t, auth.RoleOperator, data.storedKey(t, other.APIKey.ID).Role)
+}
+
+// Check sees the account as stored when the change is written, not as the
+// caller read it: a change another process made meanwhile is kept, and a
+// refusal stores nothing.
+func TestUpdateServiceAccountChecksStoredAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	account, err := svc.CreateServiceAccount(ctx, CreateServiceAccountInput{Name: "ci-bot", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+
+	// Another process promotes and disables the account.
+	promoted := *account
+	promoted.Role = auth.RoleAdmin
+	promoted.Disabled = true
+	require.NoError(t, data.accounts().Update(ctx, &promoted))
+
+	refused := errors.New("refused")
+	var seen auth.ServiceAccount
+	_, err = svc.UpdateServiceAccount(ctx, account.ID, UpdateServiceAccountInput{
+		Name: new("renamed"),
+		Check: func(before, _ *auth.ServiceAccount) error {
+			seen = *before
+			if before.Role == auth.RoleAdmin {
+				return refused
+			}
+			return nil
+		},
+	})
+	require.ErrorIs(t, err, refused)
+	assert.True(t, seen.Disabled)
+	stored, err := data.accounts().GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ci-bot", stored.Name)
+
+	updated, err := svc.UpdateServiceAccount(ctx, account.ID, UpdateServiceAccountInput{Name: new("renamed")})
+	require.NoError(t, err)
+	assert.True(t, updated.Disabled, "a rename keeps the disable another process wrote")
 }
 
 // The list carries each account's keys, oldest first, with the account's
