@@ -46,6 +46,10 @@ const REPORT = {
       logDir: '/var/log/dagu/.projects/billing-ops',
       artifactDir: '/data/projects/billing-ops/artifacts',
       runWorkDir: '/data/projects/billing-ops/work',
+      secrets: 2,
+      profileDefaults: 0,
+      notificationRoutes: 0,
+      incidentPolicies: 1,
     },
   ],
   moves: [
@@ -53,6 +57,11 @@ const REPORT = {
       from: '/data/dag-runs',
       to: '/data/projects/default/runs',
       stays: ['/data/dag-runs/admin'],
+    },
+    {
+      from: '/data/secrets',
+      to: '/data/projects/default/settings/secrets',
+      note: 'The entries of each workspace then move on to its project.',
     },
   ],
   attention: [
@@ -94,10 +103,19 @@ describe('MigrationReportPage', () => {
       cells.getByText('/var/log/dagu/.projects/billing-ops')
     ).toBeVisible();
     expect(cells.queryByText('/data/projects/billing-ops/runs')).toBeNull();
+    // Only the kinds of settings that moved are listed.
+    expect(cells.getByText('Secrets: 2')).toBeVisible();
+    expect(cells.getByText('Incident policies: 1')).toBeVisible();
+    expect(cells.queryByText('Profile defaults: 0')).toBeNull();
 
     expect(screen.getByText('/data/dag-runs')).toBeVisible();
     expect(screen.getByText('/data/projects/default/runs')).toBeVisible();
     expect(screen.getByText('/data/dag-runs/admin')).toBeVisible();
+    expect(
+      screen.getByText(
+        'The entries of each workspace then move on to its project.'
+      )
+    ).toBeVisible();
   });
 
   it('shows each group with its title, action, and items', () => {
