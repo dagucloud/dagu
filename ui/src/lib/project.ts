@@ -75,6 +75,19 @@ export function persistProject(name: string): void {
   }
 }
 
+// A page of one resource of a project: a workflow and its runs, a run, a
+// backfill, a queue, a wiki page, or a connection.
+const PROJECT_RESOURCE_PAGE =
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections)\/[^/]/;
+
+/**
+ * Whether the page at pathname shows one resource of a project, so that its
+ * address names the project.
+ */
+export function showsProjectResource(pathname: string): boolean {
+  return PROJECT_RESOURCE_PAGE.test(pathname);
+}
+
 /**
  * Returns the URL of a page with ?project= naming project, so that the link
  * opens the page in that project. An empty project leaves it as it is.
