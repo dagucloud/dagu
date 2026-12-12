@@ -606,7 +606,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	if stores.ProjectLifecycle != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
+		lifecycle := stores.ProjectLifecycle
+		if setup.ProjectStores != nil {
+			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
+		}
+		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
 	}
 
 	var externalAuthz *extauthz.Authorizer

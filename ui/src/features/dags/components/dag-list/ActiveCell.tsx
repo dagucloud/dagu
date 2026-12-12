@@ -7,7 +7,7 @@ import type { components } from '@/api/v1/schema';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { Switch } from '@/components/ui/switch';
-import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import { useCanExecute, useCanManageWebhooks } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient, useQuery } from '@/hooks/api';
@@ -193,7 +193,7 @@ export function GroupScheduleCell({
 }) {
   const { ts } = useI18n();
   const client = useClient();
-  const config = useConfig();
+  const canExecute = useCanExecute();
   const remoteNode = useRemoteNode();
   const { showError } = useErrorModal();
   // The same workflows as the rows that show a switch in ScheduleCell.
@@ -239,7 +239,9 @@ export function GroupScheduleCell({
   if (switchable.length === 0) {
     return <span className="text-xs text-muted-foreground">-</span>;
   }
-  const canToggle = config.permissions.runDags;
+  // Suspending takes the operator role in the project, where every workflow
+  // of the group belongs.
+  const canToggle = canExecute;
   return (
     <span
       data-testid="group-schedule-cell"

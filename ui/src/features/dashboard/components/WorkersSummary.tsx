@@ -4,7 +4,10 @@ import type { components } from '../../../api/v1/schema';
 import RelativeTime from '@/components/ui/relative-time';
 import { cn } from '../../../lib/utils';
 import WorkerHealth from '../../workers/components/WorkerHealth';
-import { countWorkersBehind } from '../../workers/components/WorkerVersion';
+import {
+  countWorkersBehind,
+  WorkerVersion,
+} from '../../workers/components/WorkerVersion';
 import { WorkerConnection } from '../../workers/components/WorkerConnection';
 import {
   WorkerActionsNote,
@@ -19,6 +22,10 @@ import {
 import { useRemoteNode } from '../../../contexts/RemoteNodeContext';
 import { buildRunningTaskURL } from '../../dag-runs/lib/dagRunUrls';
 import { useOpenPage } from '../../dag-runs/lib/useOpenPage';
+import { otherProject } from '../../queues/lib/otherProject';
+import RunProjectLabel from '../../queues/components/RunProjectLabel';
+import { useRequestProject } from '@/contexts/ProjectContext';
+import { projectLink } from '@/lib/project';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
 
@@ -203,6 +210,7 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
                         <div className="font-mono text-sm break-all">
                           {worker.id}
                         </div>
+                        <WorkerVersion worker={worker} />
                         <div className="@5xl:hidden">
                           <WorkerConnection
                             worker={worker}
@@ -287,6 +295,9 @@ function WorkersSummary({ workers, isLoading, errors }: WorkersSummaryProps) {
 function TaskRow({ task }: { task: RunningTask }) {
   const remoteNode = useRemoteNode();
   const openPage = useOpenPage();
+  // Workers run the tasks of every project; one of another project than the
+  // page's opens its run in that project.
+  const project = otherProject(task, useRequestProject()) ?? '';
   const duration = React.useMemo(() => {
     if (!task.startedAt) return '';
     const start = new Date(task.startedAt).getTime();
@@ -301,7 +312,7 @@ function TaskRow({ task }: { task: RunningTask }) {
   // A task opens its run on the workflow page; Cmd or Ctrl opens a new tab.
   const handleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    openPage(buildRunningTaskURL(task, remoteNode), e);
+    openPage(projectLink(buildRunningTaskURL(task, remoteNode), project), e);
   };
 
   return (
@@ -311,6 +322,8 @@ function TaskRow({ task }: { task: RunningTask }) {
     >
       <Clock className="h-3 w-3 text-muted-foreground flex-shrink-0" />
       <span className="font-medium truncate">{task.dagName}</span>
+      {/* Outside the name, so a long name does not cut it off. */}
+      <RunProjectLabel dagRun={task} />
       <span className="text-muted-foreground font-mono truncate">
         {task.dagRunId}
       </span>

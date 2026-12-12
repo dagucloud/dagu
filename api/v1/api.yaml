@@ -10181,12 +10181,13 @@ paths:
   /skills:
     get:
       summary: "List skills"
-      description: "Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
+      description: "Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it."
       operationId: "listSkills"
       tags:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "Skills"
@@ -10227,6 +10228,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -10302,6 +10304,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10349,6 +10352,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10439,6 +10443,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - name: If-Match
           in: header
@@ -10507,6 +10512,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
       responses:
         "200":
@@ -10565,6 +10571,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
       responses:
@@ -10629,6 +10636,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -10716,6 +10724,7 @@ paths:
         - "skills"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
         - $ref: "#/components/parameters/SkillName"
         - $ref: "#/components/parameters/SkillFilePath"
         - name: If-Match
@@ -23836,6 +23845,9 @@ components:
           $ref: "#/components/schemas/DAGName"
         parentDagRunId:
           $ref: "#/components/schemas/DAGRunId"
+        project:
+          type: string
+          description: "The name of the project whose run the task runs. The list leaves out the tasks of the projects the caller cannot see."
       required:
         - dagRunId
         - dagName

@@ -6,6 +6,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWithDocs';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { useProjectLabel } from '@/contexts/ProjectContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useConfig } from '../../contexts/ConfigContext';
@@ -24,6 +25,8 @@ function BaseConfigPage(): React.ReactNode {
   const [globalValue, setGlobalValue] = React.useState<string | null>(null);
   const [globalDirty, setGlobalDirty] = React.useState(false);
   useHoldUnsavedEdits(globalDirty);
+  const switchGuard = useProjectSwitchGuard(globalDirty);
+
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -206,6 +209,7 @@ function BaseConfigPage(): React.ReactNode {
           }
         />
       )}
+      {switchGuard}
     </div>
   );
 }

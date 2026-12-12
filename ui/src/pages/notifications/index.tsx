@@ -58,6 +58,7 @@ import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { cn } from '@/lib/utils';
 import {
   NotificationChannelsSection,
@@ -1067,6 +1068,7 @@ function NotificationRulesContent() {
   const savedDraft = routeSetDraftFromAPI(routesData);
   const hasUnsavedChanges = !sameRouteSet(draft, savedDraft);
   useHoldUnsavedEdits(hasUnsavedChanges);
+  const switchGuard = useProjectSwitchGuard(hasUnsavedChanges);
   // The save bar appears with the first edit and then keeps reporting state.
   const [hasEdited, setHasEdited] = useState(false);
   useEffect(() => {
@@ -1076,7 +1078,12 @@ function NotificationRulesContent() {
   }, [hasUnsavedChanges]);
 
   if (loadError && !isLoading) {
-    return <StatusCard error={loadError} notice={null} />;
+    return (
+      <>
+        <StatusCard error={loadError} notice={null} />
+        {switchGuard}
+      </>
+    );
   }
 
   const saveRoutes = async () => {
@@ -1319,6 +1326,7 @@ function NotificationRulesContent() {
         routes={draft.routes}
         onAdd={addRoute}
       />
+      {switchGuard}
     </div>
   );
 }

@@ -96,6 +96,11 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 		return nil, err
 	}
 	unit.dirless = dirless
+	// A project's DAGs missed no slot before it was created. A migrated
+	// project's DAGs ran on v2 before, so they keep the whole window.
+	if p.MigratedFrom == "" {
+		unit.planner.cfg.scheduledSince = p.CreatedAt
+	}
 	unit.disableHealthServer = true
 	unit.serviceRegistry = nil
 	unit.SetClock(s.clock)

@@ -528,6 +528,11 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every project and refuse `--project`.
+- `dagu ps` lists the runs in progress on the host: those of every project
+  and of the library DAGs that run in each, with each run's project, and a
+  library DAG's run marked as one. `--project` or `DAGU_PROJECT` narrows it
+  to that project and the library DAGs that run in it. The current
+  directory does not narrow it.
 - The control socket of a run is addressed by `<data_dir>`, its project,
   its DAG name, and its run ID, so runs of DAGs of the same name in two
   projects, or in two installs on one host, never share one. A lookup for a
@@ -538,6 +543,9 @@ Rules:
   <name>` deletes one, and `dagu project list` lists the registered
   projects with each one's display name, DAG directory, and state:
   `active`, `missing`, or `deleting`. See [Lifecycle](#lifecycle).
+- `dagu project delete` names what it removes and asks before it removes
+  anything. `--yes` deletes without asking. Without a terminal and without
+  `--yes`, it fails, says to pass `--yes`, and changes nothing.
 - `dagu test` with no argument selects the addressed project's DAG files,
   in its DAG directory and running in place as its, and the test files that
   test them, under its DAG directory and beside its files that run in
@@ -1016,6 +1024,10 @@ Rules:
 - A project created through any process starts scheduling without a
   restart. A project deleted, marked deleting, or missing is not
   scheduled.
+- A project's DAGs miss no slot before the project was created, so
+  `catchup_window` replays none of them, also for DAG files that were in
+  its DAG directory before the create. A project that migration made
+  keeps the window its DAGs had on v2.
 - Pausing the scheduler pauses every project.
 - Spec 085 applies to the scheduler process as a whole: one lock covers
   every project.
@@ -1118,6 +1130,9 @@ Rules:
 - A v3.0 coordinator gives a worker older than v3.0 only default-project
   tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
   Each says why in its log, and the workers page shows it.
+- The workers page names the project of each run a worker runs, and opens
+  the run in that project. It leaves out the runs of the projects the
+  caller cannot see.
 - A project's runs wait in their queues until a worker that can take them
   connects. Default-project runs keep running on older workers.
 - Every coordinator that shares a data directory has the same projects
@@ -1359,7 +1374,13 @@ the default project's state moves too.
 Rules:
 
 - Migration moves no DAG file, base config file, wiki page, or skill, and
-  edits none. It writes the registry and moves state.
+  edits none. It writes the registry and moves state, and makes each
+  project's DAG directory, `<projects_dir>/<name>/`, as
+  [Create](#create) does. The directory starts empty, so a workspace with
+  no DAG files becomes an active project, not a missing one. When the
+  directory cannot be made, as in a read-only `<projects_dir>`, the
+  upgrade goes on: the server logs a warning that names the directory, and
+  the project's files still run in place.
 - A DAG outside the library that ran on v2 runs on v3.0 from the same file,
   in the same working directory, under the same name, with the same base
   config, secrets, profile, notification routes, and incident policies.
@@ -1430,6 +1451,10 @@ Rules:
   queued item whose run is gone.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
+- A DAG's scheduler watermark and its saved catch-up slots move with its
+  state, and each project that migration makes gets v2's last scheduler
+  tick. Its schedules, `catchup_window` included, go on from where v2 left
+  them, as the default project's do, instead of replaying the whole window.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its
   project. See [Webhooks](#webhooks).
 
@@ -1819,7 +1844,8 @@ delete of a project runs for more than 10 seconds.
 ### Choosing a Project
 
 - A CLI command whose `--project` or `DAGU_PROJECT` names no registered
-  project fails and changes nothing.
+  project fails and changes nothing. The error says which of the two named
+  it and that `dagu project list` lists the projects.
 - A CLI command given by path a DAG file of a project other than the
   addressed one refuses it, and the error names the file's project.
 - A command that serves every project fails when given `--project`.

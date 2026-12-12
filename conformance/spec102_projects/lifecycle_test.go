@@ -66,7 +66,13 @@ func TestProjectLifecycle(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(in.home, "data", "projects", "ops"))
 	})
 
+	// The binary runs with no terminal, where delete asks nothing and
+	// needs --yes.
 	result := in.run(nil, "project", "delete", "weather")
+	require.NotEqual(t, 0, result.ExitCode())
+	requireOutput(t, result, "pass --yes to delete it")
+	assert.DirExists(t, filepath.Join(in.home, "projects", "weather"))
+	result = in.run(nil, "project", "delete", "--yes", "weather")
 	require.Equal(t, 0, result.ExitCode(), result.Stdout()+result.Stderr())
 	requireOutput(t, result, "Deleted project weather.")
 	assert.NoDirExists(t, filepath.Join(in.home, "projects", "weather"))
