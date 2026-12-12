@@ -538,8 +538,10 @@ flowchart TD
   the CLI starts.
 - A step that uses a model connection, by any rule above, cannot have a
   CLI option that changes the CLI's provider, base URL, credential, or
-  server, such as `attach` or `managed: true` for `opencode`. Such a step
-  fails with `option_conflict`. Each adapter lists such options.
+  server, such as `attach` or `managed: true` for `opencode`, or
+  `cloud: true` for `codex`, since Codex Cloud uses its own sign-in.
+  Such a step fails with `option_conflict`. Each adapter lists such
+  options.
 
 ### Choosing the Protocol
 
