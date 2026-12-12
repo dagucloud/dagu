@@ -246,7 +246,7 @@ export function RuntimeProfileSection({ fileName }: { fileName: string }) {
       )}
       {(!canReadDefaults || !!globalError) && (
         <p className="text-xs text-muted-foreground">
-          {ts('Global variables are visible to administrators only.')}
+          {ts('Project defaults are hidden from your role.')}
         </p>
       )}
 

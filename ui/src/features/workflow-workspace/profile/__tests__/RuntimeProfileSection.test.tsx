@@ -252,7 +252,7 @@ describe('RuntimeProfileSection', () => {
     expect(screen.queryByTestId('ww-rp-list')).toBeNull();
     expect(screen.queryByRole('link', { name: 'Manage profiles' })).toBeNull();
     expect(
-      screen.getByText('Global variables are visible to administrators only.')
+      screen.getByText('Project defaults are hidden from your role.')
     ).toBeVisible();
     expect(screen.getByTestId('settings-tab')).toBeInTheDocument();
   });
@@ -287,7 +287,7 @@ describe('RuntimeProfileSection', () => {
     );
     expect(row('LANG')).toHaveTextContent('LANG=C');
     expect(
-      screen.queryByText('Global variables are visible to administrators only.')
+      screen.queryByText('Project defaults are hidden from your role.')
     ).toBeNull();
   });
 
@@ -298,7 +298,7 @@ describe('RuntimeProfileSection', () => {
     expect(row('TZ')).toHaveTextContent('TZ=JST');
     expect(screen.queryByTestId('ww-rp-row-LANG')).toBeNull();
     expect(
-      screen.getByText('Global variables are visible to administrators only.')
+      screen.getByText('Project defaults are hidden from your role.')
     ).toBeVisible();
   });
 

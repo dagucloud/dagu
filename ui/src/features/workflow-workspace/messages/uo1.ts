@@ -19,8 +19,8 @@ export default defineMessages({
       '{variables} variables, {secrets} secrets',
     'Secret value hidden': 'Secret value hidden',
     'overrides {layers}': 'overrides {layers}',
-    'Global variables are visible to administrators only.':
-      'Global variables are visible to administrators only.',
+    'Project defaults are hidden from your role.':
+      'Project defaults are hidden from your role.',
     'Yes: the default profile of this workflow':
       'Yes: the default profile of this workflow',
     'Yes: the default profile of the project':
@@ -42,8 +42,8 @@ export default defineMessages({
       '{variables} 个变量，{secrets} 个密钥',
     'Secret value hidden': '密钥值已隐藏',
     'overrides {layers}': '覆盖 {layers}',
-    'Global variables are visible to administrators only.':
-      '全局变量仅管理员可见。',
+    'Project defaults are hidden from your role.':
+      '项目默认值对您的角色不可见。',
     'Yes: the default profile of this workflow': '是：此工作流的默认配置档案',
     'Yes: the default profile of the project': '是：项目的默认配置档案',
     'No profile applies to this workflow': '此工作流没有生效的配置档案',
@@ -62,8 +62,8 @@ export default defineMessages({
       '変数 {variables} 件、シークレット {secrets} 件',
     'Secret value hidden': 'シークレットの値は非表示です',
     'overrides {layers}': '{layers} を上書き',
-    'Global variables are visible to administrators only.':
-      'グローバル変数は管理者のみ表示されます。',
+    'Project defaults are hidden from your role.':
+      'プロジェクトの既定値はあなたのロールでは表示されません。',
     'Yes: the default profile of this workflow':
       'はい：このワークフローの既定プロファイル',
     'Yes: the default profile of the project':
@@ -85,8 +85,8 @@ export default defineMessages({
       '{variables} Variablen, {secrets} Geheimnisse',
     'Secret value hidden': 'Geheimer Wert verborgen',
     'overrides {layers}': 'überschreibt {layers}',
-    'Global variables are visible to administrators only.':
-      'Globale Variablen sind nur für Administratoren sichtbar.',
+    'Project defaults are hidden from your role.':
+      'Die Projektvorgaben sind für Ihre Rolle nicht sichtbar.',
     'Yes: the default profile of this workflow':
       'Ja: das Standardprofil dieses Ablaufs',
     'Yes: the default profile of the project':
@@ -107,8 +107,8 @@ export default defineMessages({
       'Variables\u00a0: {variables}, secrets\u00a0: {secrets}',
     'Secret value hidden': 'Valeur secrète masquée',
     'overrides {layers}': 'remplace {layers}',
-    'Global variables are visible to administrators only.':
-      'Les variables globales ne sont visibles que par les administrateurs.',
+    'Project defaults are hidden from your role.':
+      'Les valeurs par défaut du projet ne sont pas visibles pour votre rôle.',
     'Yes: the default profile of this workflow':
       'Oui\u00a0: le profil par défaut de ce workflow',
     'Yes: the default profile of the project':
