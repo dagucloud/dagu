@@ -573,13 +573,30 @@ jobs:
 
       # The tests close browsers and other processes on deadlines, which they
       # miss while the compiler holds every CPU, so the packages compile,
-      # without linking, before any test runs. On main this also fills the
-      # cache that the job saves.
+      # without linking, before any test runs. On main they and the test
+      # tools fill the cache that the job saves.
       - name: Compile the test packages
         shell: bash
         run: |
           mapfile -t packages < "${RUNNER_TEMP}/test-packages.txt"
           go list -export -test "${packages[@]}" > /dev/null
+          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
+
+      # Main saves the cache before the tests run, so a commit whose tests
+      # fail or run out of time still leaves its build to the next one.
+      # GitHub evicts caches when the repository holds too much, and the job
+      # takes several minutes longer without this one.
+      - name: Trim Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        shell: bash
+        run: scripts/ci/trim-go-cache.sh
+
+      - name: Save Go caches
+        if: ${{ github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go.outputs.cache-paths }}
+          key: ${{ steps.go.outputs.cache-key }}
 
       # A runner process (provjobd.exe) opens each program that starts and
       # can keep a test binary open for several seconds after it exits,
@@ -603,7 +620,6 @@ jobs:
         # package take about as long as four, and the processes the tests
         # start wait less for a CPU.
         run: |
-          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet --raw-command -- \
@@ -639,7 +655,6 @@ jobs:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
-          go install gotest.tools/gotestsum ./internal/tools/gotestkeepwork
           # As in the test step, go keeps its build directories.
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
@@ -647,18 +662,6 @@ jobs:
             gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
-
-      - name: Trim Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        shell: bash
-        run: scripts/ci/trim-go-cache.sh
-
-      - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.go.outputs.cache-paths }}
-          key: ${{ steps.go.outputs.cache-key }}
 
   # Each commit on main saves its Go caches under keys of its own, and a
   # restore takes the newest, so the older ones only fill the 10 GB the
