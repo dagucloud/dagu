@@ -6,11 +6,13 @@ package harness
 import (
 	"io"
 	"net/http"
-	"regexp"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,8 +25,26 @@ func newCodexRun(t *testing.T, config map[string]any, allowedModels ...string) *
 	return run
 }
 
-// codexBaseURL is the base_url of the provider dagu in the args of codex.
-var codexBaseURL = regexp.MustCompile(`base_url="([^"]*)"`)
+// codexHomeConfig returns the config.toml of the CODEX_HOME of env, the
+// environment of codex.
+func codexHomeConfig(t *testing.T, env map[string]string) map[string]any {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(env["CODEX_HOME"], "config.toml"))
+	require.NoError(t, err)
+	var config map[string]any
+	require.NoError(t, toml.Unmarshal(content, &config), string(content))
+	return config
+}
+
+// codexRelayURL returns the base_url of the provider dagu of config.
+func codexRelayURL(t *testing.T, config map[string]any) string {
+	t.Helper()
+	providers, _ := config["model_providers"].(map[string]any)
+	dagu, _ := providers["dagu"].(map[string]any)
+	baseURL, _ := dagu["base_url"].(string)
+	require.NotEmpty(t, baseURL, config)
+	return baseURL
+}
 
 // respond sends a Responses request to the relay at baseURL as codex
 // would, with the relay secret as its bearer key.
@@ -39,30 +59,39 @@ func respond(t *testing.T, baseURL, secret, model string) *http.Response {
 	return resp
 }
 
-// An attempt of codex on a model connection uses the provider dagu, which
+// An attempt of codex on a model connection uses the provider dagu of the
+// config.toml of a CODEX_HOME of its own, which holds nothing else. dagu
 // points at the relay of its attempt and reads the relay secret from a
-// variable, in a CODEX_HOME of its own that holds nothing. It gets the
-// model of the DAG's llm block, its effort as model_reasoning_effort, and
-// no connection or effort flag. A Responses request with the relay secret
-// reaches the provider with the connection's key, and the relay and the
-// home end with the attempt (Spec 093 "Adapters").
+// variable. The attempt gets the model of the DAG's llm block, its effort
+// as model_reasoning_effort, and no connection, effort, or config flag. A
+// Responses request with the relay secret reaches the provider with the
+// connection's key, and the relay and the home end with the attempt
+// (Spec 093 "Adapters").
 func TestCodexConnection(t *testing.T) {
 	t.Parallel()
 	run := newCodexRun(t, map[string]any{"provider": "codex", "connection": "anthropic-main", "effort": "high"})
 	env, done := run.start(t, run.ctx)
 
-	args := run.file(t, "args")
-	match := codexBaseURL.FindStringSubmatch(args)
-	require.NotNil(t, match, args)
-	baseURL, secret := match[1], env["MODEL_RELAY_API_KEY"]
+	home, secret := env["CODEX_HOME"], env["MODEL_RELAY_API_KEY"]
+	assert.NotEqual(t, "/home/user/.codex", home)
+	assert.Equal(t, "config.toml\n", run.file(t, "config"), "CODEX_HOME holds no login and no other config")
+	config := codexHomeConfig(t, env)
+	baseURL := codexRelayURL(t, config)
 	assert.True(t, strings.HasPrefix(baseURL, "http://127.0.0.1:"), baseURL)
-	assert.Equal(t, "exec\nReview.\n"+
-		"--config\nmodel_reasoning_effort=\"high\"\n"+
-		"--config\nmodel_provider=\"dagu\"\n"+
-		"--config\nmodel_providers.dagu={name=\"dagu\",base_url=\""+baseURL+"\",env_key=\"MODEL_RELAY_API_KEY\",wire_api=\"responses\"}\n"+
-		"--model\nclaude-sonnet-4-6\n--skip-git-repo-check\n", args)
+	assert.Equal(t, map[string]any{
+		"model_reasoning_effort": "high",
+		"model_provider":         "dagu",
+		"model_providers": map[string]any{"dagu": map[string]any{
+			"name": "dagu", "base_url": baseURL, "env_key": "MODEL_RELAY_API_KEY", "wire_api": "responses",
+		}},
+	}, config)
+	args := run.file(t, "args")
+	assert.Equal(t, "exec\nReview.\n--model\nclaude-sonnet-4-6\n--skip-git-repo-check\n", args)
 	assert.Len(t, secret, 43, "32 random bytes")
 	assert.NotContains(t, args, secret)
+	content, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(content), secret)
 	run.maskMu.Lock()
 	assert.Equal(t, []string{secret}, run.masked, "the step's logs mask the relay secret")
 	run.maskMu.Unlock()
@@ -70,9 +99,6 @@ func TestCodexConnection(t *testing.T) {
 		assert.NotContains(t, env, name)
 	}
 	assert.Equal(t, "example.org,127.0.0.1,localhost", env["NO_PROXY"])
-	home := env["CODEX_HOME"]
-	assert.NotEqual(t, "/home/user/.codex", home)
-	assert.Empty(t, run.file(t, "config"), "CODEX_HOME holds no login and no config")
 
 	resp := respond(t, baseURL, secret, "claude-sonnet-4-6")
 	body, _ := io.ReadAll(resp.Body)
@@ -96,11 +122,14 @@ func TestCodexConnection(t *testing.T) {
 
 // A failed attempt of codex names the connection and the reason of its
 // latest request: a background response is refused before the provider.
+// Without effort, the config sets no model_reasoning_effort.
 func TestCodexConnectionFailure(t *testing.T) {
 	t.Parallel()
 	run := newCodexRun(t, map[string]any{"provider": "codex", "connection": "anthropic-main", "model": "gpt-5"})
 	env, done := run.start(t, run.ctx)
-	baseURL := codexBaseURL.FindStringSubmatch(run.file(t, "args"))[1]
+	config := codexHomeConfig(t, env)
+	assert.NotContains(t, config, "model_reasoning_effort")
+	baseURL := codexRelayURL(t, config)
 
 	req, err := http.NewRequest(http.MethodPost, baseURL+"/responses", strings.NewReader(`{"model":"gpt-5","background":true}`))
 	require.NoError(t, err)
@@ -114,6 +143,19 @@ func TestCodexConnectionFailure(t *testing.T) {
 	require.ErrorContains(t, <-done, `connection "anthropic-main": request_not_allowed: a background response`)
 	assert.Contains(t, run.stderr.String(), "model request POST /responses: request_not_allowed")
 	assert.Empty(t, run.keys, "the provider got no request")
+}
+
+// The values of config.toml reach codex as written, whatever TOML quotes
+// they hold.
+func TestCodexConfigTOML(t *testing.T) {
+	t.Parallel()
+	baseURL, effort := `http://127.0.0.1:4242/a"b'c\d`, "high\"\n"
+	name, content := codexConfigTOML("", baseURL, map[string]any{"effort": effort})
+	assert.Equal(t, "config.toml", name)
+	var config map[string]any
+	require.NoError(t, toml.Unmarshal(content, &config), string(content))
+	assert.Equal(t, effort, config["model_reasoning_effort"])
+	assert.Equal(t, baseURL, codexRelayURL(t, config))
 }
 
 // The environment of the deployment can hold a route and a credential of

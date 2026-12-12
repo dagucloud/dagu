@@ -57,8 +57,8 @@ type cliAdapter struct {
 	configDirPrefix string
 	// options sets the options of an attempt on the model connection of use.
 	options func(cfg *providerConfig, use ir.HarnessModelConnection)
-	// relayFlags, when set, adds to flags, the attempt's own copy, the
-	// options that point the CLI at the relay at baseURL.
+	// relayFlags, when set, changes flags, the attempt's own copy, into the
+	// options that the CLI gets with the relay at baseURL.
 	relayFlags func(flags map[string]any, baseURL string)
 	// environ returns env with the relay at baseURL as the CLI's only route
 	// and secret as its only credential, and configDir as its config
@@ -70,10 +70,13 @@ type cliAdapter struct {
 	config func(protocol connection.Protocol, baseURL string, flags map[string]any) []string
 	// configFile, when set, returns the name and the content of a file of
 	// the CLI's config for the relay at baseURL, which serves protocol, and
-	// flags, the attempt's options. The file is the only one of a new folder
-	// that the CLI can read and cannot write, rename, or replace, and that
-	// configFileEnv names to the CLI. The CLI writes its data in the config
-	// directory.
+	// flags, the attempt's options. The CLI can read the file and cannot
+	// write it. With configFileEnv, the file is the only one of a new folder
+	// that the CLI cannot write, rename, or replace either, and that
+	// configFileEnv names to the CLI, which writes its data in the config
+	// directory. Without it, the file is in the config directory, for a CLI
+	// that reads its config only from the folder where it writes its data;
+	// the user of the CLI, which owns that folder, can rename the file.
 	configFile    func(protocol connection.Protocol, baseURL string, flags map[string]any) (name string, content []byte)
 	configFileEnv string
 }
@@ -83,6 +86,7 @@ var cliAdapters = map[string]cliAdapter{
 	connection.ConsumerClaude: {configDirPrefix: "dagu-claude-", options: useClaudeConnection, environ: claudeEnvironment},
 	connection.ConsumerCodex: {
 		configDirPrefix: "dagu-codex-", options: useCodexConnection, relayFlags: codexRelayFlags, environ: codexEnvironment,
+		configFile: codexConfigTOML,
 	},
 	connection.ConsumerOpenCode: {
 		configDirPrefix: "dagu-opencode-", options: useOpenCodeConnection, environ: openCodeEnvironment, config: openCodeConfig,
@@ -197,7 +201,7 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 	}
 	var config []string
 	if adapter.configFile != nil {
-		fileDir, removeFileDir, err := writeConfigFile(untrustedStep, adapter, protocol, relay.URL(), cfg.flags)
+		fileDir, removeFileDir, err := writeConfigFile(untrustedStep, configDir, adapter, protocol, relay.URL(), cfg.flags)
 		if err != nil {
 			_ = relay.Close()
 			_ = removeDir()
@@ -205,7 +209,9 @@ func (e *harnessExecutor) startModelConnection(ctx context.Context, cfg provider
 		}
 		removeConfigDir := removeDir
 		removeDir = func() error { return errors.Join(removeConfigDir(), removeFileDir()) }
-		config = append(config, adapter.configFileEnv+"="+fileDir)
+		if adapter.configFileEnv != "" {
+			config = append(config, adapter.configFileEnv+"="+fileDir)
+		}
 	}
 	if adapter.config != nil {
 		config = append(config, adapter.config(protocol, relay.URL(), cfg.flags)...)
@@ -232,19 +238,23 @@ func (c *modelConnection) environ(env []string) []string {
 	return append(c.adapter.environ(env, c.relay.URL(), c.relay.Secret(), c.configDir), c.config...)
 }
 
-// writeConfigFile writes the config file of adapter in a new folder of step
-// that the CLI can read and cannot write, and returns the folder with the
-// func that removes it. The restricted user of an isolated step owns the
-// config directory, and a process that an earlier attempt left can still
-// replace it, so the file never goes there.
-func writeConfigFile(step *untrusted.Step, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
-	dir, remove, err := step.ReadOnlyDir(adapter.configDirPrefix)
-	if err != nil {
-		return "", nil, err
+// writeConfigFile writes the config file of adapter, which the CLI can read
+// and cannot write, and returns its folder with the func that removes what
+// it made. With configFileEnv, the folder is a new folder of step that the
+// CLI cannot write: the restricted user of an isolated step owns configDir,
+// and a process that an earlier attempt left can still replace a file
+// there. Without it, the file goes in configDir.
+func writeConfigFile(step *untrusted.Step, configDir string, adapter cliAdapter, protocol connection.Protocol, baseURL string, flags map[string]any) (string, func() error, error) {
+	dir, remove := configDir, func() error { return nil }
+	if adapter.configFileEnv != "" {
+		var err error
+		if dir, remove, err = step.ReadOnlyDir(adapter.configDirPrefix); err != nil {
+			return "", nil, err
+		}
 	}
 	name, content := adapter.configFile(protocol, baseURL, flags)
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, content, 0o600); err != nil {
+	if err := writeNewFile(path, content); err != nil {
 		_ = remove()
 		return "", nil, err
 	}
@@ -253,6 +263,18 @@ func writeConfigFile(step *untrusted.Step, adapter cliAdapter, protocol connecti
 		return "", nil, err
 	}
 	return dir, remove, nil
+}
+
+// writeNewFile writes content to a new file at path with the mode 0600. An
+// entry that is already at path, such as a link that the restricted user
+// made in its own folder, fails the write rather than take it.
+func writeNewFile(path string, content []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // a path of the attempt's own folders
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(content)
+	return errors.Join(err, file.Close())
 }
 
 // claudeEnvironment returns env with the relay as the only route and
