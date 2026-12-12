@@ -302,6 +302,9 @@ type Agent struct {
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
+	// privateDir is the private folder of the run, which holds workDir, or
+	// empty when the run has none (Spec 103).
+	privateDir string
 	// workspaceSeed carries the immutable workspace into inline child workflows.
 	workspaceSeed *runtimeexec.WorkspaceSeed
 	// extraEnvs are additional execution-scoped env vars injected into the DAG run context.
@@ -428,6 +431,11 @@ type Options struct {
 	InheritedEnvs []cmnvalue.EnvEntry
 	// WorkDir sets the existing per-run work directory.
 	WorkDir string
+	// PrivateDir is the private folder of the run with WorkDir: the folder
+	// directly above WorkDir, of the user of the process, which holds files
+	// of the run only. An isolated untrusted step fails without it (Spec
+	// 103).
+	PrivateDir string
 	// WorkspaceSeed carries the workspace into inline child workflows.
 	WorkspaceSeed *runtimeexec.WorkspaceSeed
 	// StepRetry is the name of the step to retry, if specified.
@@ -627,6 +635,7 @@ func New(
 		inheritedEnvs:            append([]cmnvalue.EnvEntry{}, opts.InheritedEnvs...),
 		expandSubRuns:            opts.ExpandSubRuns,
 		workDir:                  opts.WorkDir,
+		privateDir:               opts.PrivateDir,
 		workspaceSeed:            opts.WorkspaceSeed,
 		profileName:              opts.ProfileName,
 		definitionID:             opts.DAGDefinitionID,
@@ -1029,6 +1038,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	if a.workDir != "" {
 		contextOpts = append(contextOpts, runtime.WithWorkDir(a.workDir))
+	}
+	if a.privateDir != "" {
+		contextOpts = append(contextOpts, runtime.WithPrivateDir(a.privateDir))
 	}
 	if a.artifactDir != "" {
 		contextOpts = append(contextOpts, runtime.WithArtifactDir(a.artifactDir))
@@ -2251,29 +2263,50 @@ func (a *Agent) prepareWorkDir(ctx context.Context, attempt runstate.Attempt) (f
 		return nil, fmt.Errorf("materialize DAG-run work directory: %w", err)
 	}
 	if a.workDir != "" {
+		a.privateDir = runTreeFolder(ctx, a.workDir)
 		return nil, a.prepareWorkspace(ctx)
 	}
 
-	a.workDir = filepath.Join(
-		os.TempDir(),
-		fmt.Sprintf("dagu_%s_%s", fileutil.SafeKey(a.dag.Name), a.dagRunID),
-	)
-	if err := os.MkdirAll(a.workDir, 0o750); err != nil {
+	// The private folder gets a random name, so that no other user can make
+	// it first in the shared temp folder.
+	private, err := os.MkdirTemp("", fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(a.dag.Name), a.dagRunID))
+	if err != nil {
 		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
+	a.privateDir = private
+	a.workDir = filepath.Join(private, "work")
 	cleanup := func() {
-		if a.workDir == "" {
-			return
-		}
-		if err := fileutil.RemoveAll(a.workDir); err != nil {
+		if err := fileutil.RemoveAll(private); err != nil {
 			logger.Warn(ctx, "Failed to remove temp work dir", tag.Error(err))
 		}
+	}
+	if err := os.Mkdir(a.workDir, 0o750); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("failed to create work directory: %w", err)
 	}
 	if err := a.prepareWorkspace(ctx); err != nil {
 		cleanup()
 		return nil, err
 	}
 	return cleanup, nil
+}
+
+// runTreeFolder returns the private folder of a work directory that the run
+// state materialized below paths.dag_run_work_dir, or "" for any other path.
+// The file store keeps the work directories of one root run, and nothing else,
+// in <dag_run_work_dir>/<dag>/<root run>/, so that folder is private to the
+// run and to its child runs in the same process. A work directory of an
+// earlier layout, below paths.dag_runs_dir, has no private folder.
+func runTreeFolder(ctx context.Context, workDir string) string {
+	root := config.GetConfig(ctx).Paths.DAGRunWorkDir
+	if root == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(root, workDir)
+	if err != nil || !filepath.IsLocal(rel) || len(strings.Split(rel, string(filepath.Separator))) != 3 {
+		return ""
+	}
+	return filepath.Dir(workDir)
 }
 
 func (a *Agent) prepareWorkspace(ctx context.Context) error {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -34,6 +35,28 @@ func TestMailerConfigFromSMTP(t *testing.T) {
 	assert.Equal(t, "587", config.Port)
 	assert.Equal(t, "sender@example.com", config.Username)
 	assert.NotNil(t, config.Token)
+}
+
+// A work directory of the file store lies in the folder of its root run, which
+// is the private folder of the run. A work directory of an earlier layout, or
+// one outside paths.dag_run_work_dir, has none, and an isolated step fails on
+// it (Spec 103, "Isolation", rule 3).
+func TestRunTreeFolder(t *testing.T) {
+	t.Parallel()
+
+	root := filepath.Join(t.TempDir(), "dag-run-work")
+	ctx := config.WithConfig(context.Background(), &config.Config{Paths: config.PathsConfig{DAGRunWorkDir: root}})
+	tree := filepath.Join(root, "etl", "abc")
+	assert.Equal(t, tree, runTreeFolder(ctx, filepath.Join(tree, "root")))
+	assert.Equal(t, tree, runTreeFolder(ctx, filepath.Join(tree, "child")))
+	for _, workDir := range []string{
+		filepath.Join(root, "etl", "abc"),
+		filepath.Join(root, "etl", "abc", "root", "nested"),
+		filepath.Join(filepath.Dir(root), "dag-runs", "etl", "dag-runs", "2026", "work"),
+	} {
+		assert.Empty(t, runTreeFolder(ctx, workDir), workDir)
+	}
+	assert.Empty(t, runTreeFolder(context.Background(), filepath.Join(tree, "root")), "no paths.dag_run_work_dir")
 }
 
 func TestErrorString(t *testing.T) {

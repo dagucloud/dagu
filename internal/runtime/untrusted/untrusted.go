@@ -77,6 +77,11 @@ type Request struct {
 	Config config.SandboxConfig
 	// WorkDir is the work directory of the run (DAG_RUN_WORK_DIR).
 	WorkDir string
+	// PrivateDir is the private folder of the run: the folder directly above
+	// WorkDir, of the user of the worker, which holds files of the run only.
+	// Only the restricted user of the step can pass it during an isolated
+	// step. An isolated step fails without it.
+	PrivateDir string
 	// ManagedRoot is the root of the work directories that Dagu makes for
 	// its runs (paths.dag_run_work_dir). A folder of a run below it can get
 	// an ACL entry during the step that lets only the restricted user pass

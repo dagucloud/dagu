@@ -85,9 +85,13 @@ func materializeTaskWorkspace(
 	}, nil
 }
 
-func remoteWorkspaceWorkDir(task *coordinatorv1.Task) string {
-	return filepath.Join(
-		os.TempDir(),
-		fmt.Sprintf("dagu_%s_%s", fileutil.SafeKey(task.Target), task.DagRunId),
-	)
+// remoteWorkspacePrivateDir makes the private folder of a task's run, which
+// holds its workspace and files of the run only (Spec 103). Its random name
+// keeps another user from making it first in the shared temp folder.
+func remoteWorkspacePrivateDir(task *coordinatorv1.Task) (string, error) {
+	return os.MkdirTemp("", remoteWorkspacePrefix(task))
+}
+
+func remoteWorkspacePrefix(task *coordinatorv1.Task) string {
+	return fmt.Sprintf("dagu_%s_%s-", fileutil.SafeKey(task.Target), task.DagRunId)
 }

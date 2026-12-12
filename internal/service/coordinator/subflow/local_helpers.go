@@ -20,7 +20,8 @@ import (
 // localWorkspace is a workspace bundle extracted for a local child run. The
 // zero value is a child run without a workspace.
 type localWorkspace struct {
-	// tempDir holds the extracted files; cleanup removes it.
+	// tempDir holds the extracted files, and is the private folder of the
+	// child run; cleanup removes it.
 	tempDir string
 	// dir is the workspace root inside tempDir.
 	dir string
