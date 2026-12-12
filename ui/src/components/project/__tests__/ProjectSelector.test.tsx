@@ -60,7 +60,8 @@ function DraftPage({ guard }: { guard: LeaveGuard }): null {
 function renderSelector(
   path: string,
   overrides: Partial<ProjectContextValue> = {},
-  guard?: LeaveGuard
+  guard?: LeaveGuard,
+  collapsed = false
 ) {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
@@ -76,7 +77,7 @@ function renderSelector(
   render(
     <MemoryRouter initialEntries={[path]}>
       <ProjectProvider value={value}>
-        <ProjectSelector />
+        <ProjectSelector collapsed={collapsed} />
         <Location />
         {guard && <DraftPage guard={guard} />}
       </ProjectProvider>
@@ -116,6 +117,30 @@ describe('ProjectSelector', () => {
     expect(
       screen.getAllByRole('option').map((option) => option.textContent)
     ).toEqual(['Operations', 'Infrastructure Team']);
+  });
+
+  // The icon rail has no room for the name: it shows the initials of the
+  // project, names it in the tooltip, and opens the list.
+  it('shows the initials of the project in the icon rail', async () => {
+    const { selectProject } = renderSelector(
+      '/dags',
+      { project: 'infra' },
+      undefined,
+      true
+    );
+    const selector = screen.getByRole('combobox', { name: 'Project' });
+    expect(selector).toHaveTextContent(/^IT$/);
+    expect(selector).toHaveAttribute('title', 'Infrastructure Team');
+
+    await choose('Operations');
+    await waitFor(() => expect(selectProject).toHaveBeenCalledWith('ops'));
+  });
+
+  it('takes two letters of a one-word name for the icon rail', () => {
+    renderSelector('/dags', {}, undefined, true);
+    expect(screen.getByRole('combobox', { name: 'Project' })).toHaveTextContent(
+      /^OP$/
+    );
   });
 
   it('keeps a workflow page that the other project has', async () => {
