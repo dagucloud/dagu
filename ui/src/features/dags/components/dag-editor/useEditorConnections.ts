@@ -5,17 +5,12 @@ import { ConnectionProviderName, type components } from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
+import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
 import React from 'react';
 import type { EditorConnectionHint } from './connectionSchema';
 
 type Connection = components['schemas']['Connection'];
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
-
-/** How the API names the workspace of DAGs without a workspace label. */
-const GLOBAL_WORKSPACE = 'global';
-
-/** Each server keeps its own connections, so the editor reads this one's. */
-const LOCAL_NODE = 'local';
 
 /**
  * A literal connection name after a `connection:` key, in a block or a flow
@@ -52,7 +47,8 @@ export function useEditorConnections(
     workspace !== null &&
     remoteNode === LOCAL_NODE;
   const client = useClient();
-  const scope = workspace || GLOBAL_WORKSPACE;
+  // A project owns the connections of its DAGs, whatever their labels.
+  const scope = useConnectionWorkspace(workspace);
   const { data } = useQuery(
     '/connections',
     whenEnabled(enabled, {

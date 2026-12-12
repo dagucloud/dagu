@@ -5,6 +5,10 @@ import { renderHook, waitFor } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useEditorConnections } from '../useEditorConnections';
 
@@ -29,15 +33,24 @@ const tracker = {
   services: [],
 };
 
-function renderConnections(remoteNode: string, spec: string) {
+function renderConnections(
+  remoteNode: string,
+  spec: string,
+  options: { workspace?: string; projects?: boolean } = {}
+) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled: true } as Config}>
-      {children}
+      <ProjectContext.Provider
+        value={{ enabled: options.projects ?? false } as ProjectContextValue}
+      >
+        {children}
+      </ProjectContext.Provider>
     </ConfigContext.Provider>
   );
-  return renderHook(() => useEditorConnections('', remoteNode, spec), {
-    wrapper,
-  });
+  return renderHook(
+    () => useEditorConnections(options.workspace ?? '', remoteNode, spec),
+    { wrapper }
+  );
 }
 
 beforeEach(() => {
@@ -69,6 +82,16 @@ describe('useEditorConnections', () => {
       params: { query: { workspace: 'global', remoteNode: 'local' } },
     });
     expect(options).toMatchObject({ shouldRetryOnError: false });
+  });
+
+  // A project owns the connections of its DAGs: the API refuses a
+  // workspace for them, so a DAG's workspace label must not reach it.
+  it('reads the project connections for a DAG with a workspace label', () => {
+    renderConnections('local', '', { workspace: 'ops', projects: true });
+
+    expect(lastQuery()[1]).toEqual({
+      params: { query: { workspace: 'global', remoteNode: 'local' } },
+    });
   });
 
   it.each([
