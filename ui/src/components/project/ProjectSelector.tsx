@@ -17,24 +17,28 @@ import { useSwitchProject } from './useSwitchProject';
 
 type Props = {
   collapsed?: boolean;
+  /** The sidebar, or the top bar of a window too narrow for the sidebar. */
+  variant?: 'sidebar' | 'header';
 };
 
 /**
- * The selector of the project the pages show, in the sidebar. It lists the
- * projects the user can see by display name, and shows only when there is
- * more than one. It says why when the list fails or holds none.
+ * The selector of the project the pages show. It lists the projects the user
+ * can see by display name, and shows only when there is more than one. The
+ * expanded sidebar says why when the list fails or holds none.
  */
 export function ProjectSelector({
   collapsed = false,
+  variant = 'sidebar',
 }: Props): React.ReactElement | null {
   const { t } = useI18n();
   const { projects, project, loaded, error, refresh } = useProjects();
   const switchProject = useSwitchProject();
+  const compact = collapsed || variant === 'header';
 
   // A node that lists no projects for the user serves its default project.
   if (!project) return null;
   if (error) {
-    if (collapsed) return null;
+    if (compact) return null;
     return (
       <div role="alert" className="px-2 text-xs text-destructive">
         {t('common.projectsFailed', { message: error.message })}{' '}
@@ -45,7 +49,7 @@ export function ProjectSelector({
     );
   }
   if (loaded && projects.length === 0) {
-    if (collapsed) return null;
+    if (compact) return null;
     return (
       <p role="alert" className="px-2 text-xs text-muted-foreground">
         {t('common.noProjects')}
@@ -56,6 +60,32 @@ export function ProjectSelector({
 
   const selected = projects.find((item) => item.name === project);
   const label = selected?.displayName ?? project;
+  const options = (
+    <SelectContent>
+      {projects.map((item) => (
+        <SelectItem key={item.name} value={item.name}>
+          {item.displayName}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  );
+  if (variant === 'header') {
+    return (
+      <Select value={project} onValueChange={switchProject}>
+        <SelectTrigger
+          aria-label={t('common.project')}
+          title={label}
+          className="h-7 max-w-full gap-1 border-transparent bg-transparent px-1.5 text-xs text-inherit shadow-none hover:border-transparent hover:bg-muted"
+        >
+          <Folders size={14} className="text-current" />
+          <span className="min-w-0 truncate">
+            <SelectValue>{label}</SelectValue>
+          </span>
+        </SelectTrigger>
+        {options}
+      </Select>
+    );
+  }
   return (
     <div className="px-1">
       <Select value={project} onValueChange={switchProject}>
@@ -78,13 +108,7 @@ export function ProjectSelector({
             )}
           </div>
         </SelectTrigger>
-        <SelectContent>
-          {projects.map((item) => (
-            <SelectItem key={item.name} value={item.name}>
-              {item.displayName}
-            </SelectItem>
-          ))}
-        </SelectContent>
+        {options}
       </Select>
     </div>
   );

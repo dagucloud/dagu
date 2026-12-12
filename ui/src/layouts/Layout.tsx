@@ -7,6 +7,7 @@ import { DesktopSessionNotice } from '@/components/DesktopSessionNotice';
 import { LicenseBanner } from '@/components/LicenseBanner';
 import { MonitoringNotice } from '@/components/MonitoringNotice';
 import { MissingProjectBanner } from '@/components/project/MissingProjectBanner';
+import { ProjectSelector } from '@/components/project/ProjectSelector';
 import { SchedulerPauseBanner } from '@/components/SchedulerPauseBanner';
 import { TranslationLoadBanner } from '@/components/TranslationLoadBanner';
 import { UpdateBanner } from '@/components/UpdateBanner';
@@ -296,14 +297,19 @@ function Content({ navbarColor, children }: LayoutProps) {
           >
             <Menu className="h-5 w-5" />
           </button>
-          <span
-            className={cn(
-              'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
-              getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
-            )}
-          >
-            {config.title || 'Dagu'}
-          </span>
+          {/* The menu, and the project selector in it, is closed here, so the
+              bar names the project of the page under the title. */}
+          <div className="flex min-w-0 flex-col items-center">
+            <span
+              className={cn(
+                'font-semibold tracking-tight whitespace-normal leading-tight text-center px-2',
+                getResponsiveTitleClass(config.title || 'Dagu', 'header-mobile')
+              )}
+            >
+              {config.title || 'Dagu'}
+            </span>
+            <ProjectSelector variant="header" />
+          </div>
           <div className="max-w-[45%] shrink-0">
             <LicenseBadge />
           </div>
