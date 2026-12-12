@@ -308,6 +308,18 @@ func moveKeyWindow(serial *processSerial, from, to uint32) bool {
 	return true
 }
 
+// awaitKeyWindow waits until an application sends keys to a window.
+func awaitKeyWindow(app uintptr, window uint32) bool {
+	for deadline := time.Now().Add(keyWindowWait); ; time.Sleep(keyWindowPoll) {
+		if now, _ := keyWindowNumber(app); now == window {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+	}
+}
+
 // takeKeys makes a window the one its application sends keys to, where the
 // window is, and returns what gives the keys back to the window that had
 // them. Keys posted to a process go to its key window, so one that cannot
@@ -334,16 +346,13 @@ func (b *darwinBackend) takeKeys(w WindowID) (giveBack func(), err error) {
 		if !moveKeyWindow(&serial, before, target) {
 			break
 		}
-		for deadline := time.Now().Add(keyWindowWait); time.Now().Before(deadline); time.Sleep(keyWindowPoll) {
-			if now, _ := keyWindowNumber(app); now == target {
-				break
-			}
-		}
-		if now, _ := keyWindowNumber(app); now == target {
+		if awaitKeyWindow(app, target) {
 			return func() {
 				defer cfRelease(app)
-				if before != 0 && before != target {
-					moveKeyWindow(&serial, target, before)
+				// The application moves the keyboard a moment after it is
+				// told to, and keys sent before then would follow it.
+				if before != 0 && before != target && moveKeyWindow(&serial, target, before) {
+					awaitKeyWindow(app, before)
 				}
 			}, nil
 		}
