@@ -40,6 +40,16 @@ type claudeInvocation struct {
 	jsonSchema string
 }
 
+// claudeLaunch returns the arguments of an attempt of claude for in. claude
+// needs no variable beyond those of its adapter.
+func claudeLaunch(in agentInvocation) (args, env []string) {
+	return claudeInvocation{
+		prompt: in.prompt, model: in.model, effort: in.effort, system: in.system,
+		tools: in.tools, bridgeRules: bridgeAllowRules(in.bridge),
+		mcpConfig: in.bridgeConfig, agentDir: in.agentDir, maxTurns: in.maxTurns, jsonSchema: in.jsonSchema,
+	}.args(), nil
+}
+
 // args returns the arguments in the order of Spec 091, "Flags of the claude
 // provider". A flag is absent when its key is absent. The CLI gets only the
 // built-in tools of the step, and loads only the settings of the empty config
