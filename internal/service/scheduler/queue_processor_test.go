@@ -481,13 +481,13 @@ func testLeaseRelease(t *testing.T, pending bool) {
 	require.NoError(t, coordinator.DAGRunLeaseStore.Delete(f.ctx, lease.AttemptKey))
 	require.Eventually(t, func() bool {
 		return dispatcher.callCount.Load() == 1
-	}, queueProcessMinInterval/2, 10*time.Millisecond, "the next run waited for the periodic pass")
+	}, leaseReleaseMinInterval+time.Second, 10*time.Millisecond, "the next run waited for the periodic pass")
 }
 
 func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
 	t.Parallel()
 	processor := func(busy bool) *QueueProcessor {
-		p := &QueueProcessor{runEndCh: make(chan struct{}, 1)}
+		p := &QueueProcessor{leaseReleaseCh: make(chan struct{}, 1)}
 		p.hasQueuedWork.Store(busy)
 		return p
 	}
@@ -503,10 +503,10 @@ func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
 	})
 	s.leaseReleased()
 	s.leaseReleased()
-	assert.Len(t, s.queueProcessor.runEndCh, 1)
-	assert.Len(t, s.serverQueues.processor.runEndCh, 1)
-	assert.Len(t, busy.runEndCh, 1)
-	assert.Empty(t, idle.runEndCh)
+	assert.Len(t, s.queueProcessor.leaseReleaseCh, 1)
+	assert.Len(t, s.serverQueues.processor.leaseReleaseCh, 1)
+	assert.Len(t, busy.leaseReleaseCh, 1)
+	assert.Empty(t, idle.leaseReleaseCh)
 }
 
 // A dispatch failure that changes no queue state parks the queue until the
@@ -985,6 +985,34 @@ func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
 		processor.runEnded()
 		synctest.Wait()
 		require.Equal(t, int32(3), queueStore.lists.Load(), "a held wake passes at once")
+	})
+}
+
+// A lease release wakes a pass sooner than another wake does, yet a burst
+// of releases shares one pass a fixed interval after the last.
+func TestQueueProcessorSpacesLeaseReleasePasses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.leaseReleased()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "a release just after a pass waits")
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "the release passes after its interval")
+
+		processor.wakeUp()
+		synctest.Wait()
+		processor.leaseReleased()
+		processor.leaseReleased()
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "releases shorten a held wake and share its pass")
 	})
 }
 

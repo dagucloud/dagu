@@ -1018,7 +1018,7 @@ func (s *Scheduler) leaseReleased() {
 	}
 	wake := func(p *QueueProcessor) {
 		if p.hasQueuedWork.Load() {
-			p.runEnded()
+			p.leaseReleased()
 		}
 	}
 	wake(s.queueProcessor)

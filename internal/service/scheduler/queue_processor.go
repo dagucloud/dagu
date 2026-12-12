@@ -30,6 +30,12 @@ import (
 
 const queueAgeWarningThreshold = 2 * time.Minute
 const queueProcessMinInterval = 3 * time.Second
+
+// leaseReleaseMinInterval is the least time between queue passes that the
+// release of a distributed run's lease wakes. Each pass reads the leases of
+// every active queue, so a burst of releases shares one pass.
+const leaseReleaseMinInterval = time.Second
+
 const queueProcessFallbackInterval = 30 * time.Second
 const queueScanItemLimit = 100
 const queueHeadItemLimit = 1
@@ -117,6 +123,7 @@ type QueueProcessor struct {
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
 	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
+	leaseReleaseCh         chan struct{} // wakes a pass held back by leaseReleaseMinInterval only
 	hasQueuedWork          atomic.Bool
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
@@ -345,6 +352,7 @@ func NewQueueProcessor(
 		dagExecutor:      dagExecutor,
 		wakeUpCh:         make(chan struct{}, 1),
 		runEndCh:         make(chan struct{}, 1),
+		leaseReleaseCh:   make(chan struct{}, 1),
 		dispatchHandoffs: make(chan struct{}, maxConcurrentDispatchHandoffs),
 		quit:             make(chan struct{}),
 		// Seed prevTime in the past so Start()'s initial wake-up is not
@@ -412,7 +420,7 @@ func (p *QueueProcessor) Stop() {
 
 func (p *QueueProcessor) loop(ctx context.Context) {
 	for {
-		runEnded := false
+		minInterval := queueProcessMinInterval
 		select {
 		case <-ctx.Done():
 			return
@@ -420,22 +428,15 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 			return
 		case <-p.wakeUpCh:
 		case <-p.runEndCh:
-			runEnded = true
+			minInterval = 0
+		case <-p.leaseReleaseCh:
+			minInterval = leaseReleaseMinInterval
 		case <-time.After(p.fallbackInterval):
 			// wake up the queue processor on interval in case event is missed
 		}
 
-		// Prevent too frequent execution. A run's end frees a slot of its
-		// queue, so the pass it wakes is not held back.
-		if !runEnded {
-			select {
-			case <-ctx.Done():
-				return
-			case <-p.quit:
-				return
-			case <-p.runEndCh:
-			case <-time.After(time.Until(p.prevTime.Add(queueProcessMinInterval))):
-			}
+		if !p.awaitMinInterval(ctx, minInterval) {
+			return
 		}
 		p.prevTime = time.Now()
 
@@ -795,11 +796,41 @@ func (p *QueueProcessor) wakeUp() {
 	}
 }
 
-// runEnded wakes a pass at once when a run frees a slot.
+// runEnded wakes a pass at once after a run this processor started ends.
 func (p *QueueProcessor) runEnded() {
 	select {
 	case p.runEndCh <- struct{}{}:
 	default:
+	}
+}
+
+// leaseReleased wakes a pass after a distributed run's lease is removed,
+// no sooner than leaseReleaseMinInterval after the last pass.
+func (p *QueueProcessor) leaseReleased() {
+	select {
+	case p.leaseReleaseCh <- struct{}{}:
+	default:
+	}
+}
+
+// awaitMinInterval prevents too frequent execution: it returns once
+// minInterval has passed since the last pass, and false when the processor
+// stops first. A run's end frees a slot of its queue, so it ends the wait
+// at once; a lease release shortens the wait to leaseReleaseMinInterval.
+func (p *QueueProcessor) awaitMinInterval(ctx context.Context, minInterval time.Duration) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-p.quit:
+			return false
+		case <-p.runEndCh:
+			return true
+		case <-p.leaseReleaseCh:
+			minInterval = min(minInterval, leaseReleaseMinInterval)
+		case <-time.After(time.Until(p.prevTime.Add(minInterval))):
+			return true
+		}
 	}
 }
 
