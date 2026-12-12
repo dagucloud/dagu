@@ -102,22 +102,18 @@ func ClientIPMiddleware() func(next http.Handler) http.Handler {
 	}
 }
 
-// Middleware creates an HTTP middleware for authentication.
-// It supports multiple authentication methods simultaneously:
-// - JWT Bearer tokens (if JWTValidator is set)
-// - API keys with "dagu_" prefix (if APIKeyValidator is set)
-// - HTTP Basic Auth (if BasicAuthEnabled)
-// All configured methods work at the same time.
-func Middleware(opts Options) func(next http.Handler) http.Handler {
-	publicPaths := make(map[string]struct{}, len(opts.PublicPaths))
+// PublicPathMatcher returns a function that reports whether a request path
+// bypasses authentication under opts: it equals one of opts.PublicPaths or
+// starts with one of opts.PublicPathPrefixes.
+func PublicPathMatcher(opts Options) func(path string) bool {
+	paths := make(map[string]struct{}, len(opts.PublicPaths))
 	for _, p := range opts.PublicPaths {
-		publicPaths[pathutil.NormalizePath(p)] = struct{}{}
+		paths[pathutil.NormalizePath(p)] = struct{}{}
 	}
 
-	// Process public path prefixes - ensure they have leading slash but preserve trailing slash
-	// The trailing slash is important for prefixes: "/api/v1/webhooks/" should only match
-	// paths like "/api/v1/webhooks/foo", not "/api/v1/webhooks" itself
-	publicPrefixes := make([]string, 0, len(opts.PublicPathPrefixes))
+	// A prefix keeps its trailing slash: "/api/v1/webhooks/" matches
+	// "/api/v1/webhooks/foo" but not "/api/v1/webhooks" itself.
+	prefixes := make([]string, 0, len(opts.PublicPathPrefixes))
 	for _, p := range opts.PublicPathPrefixes {
 		if p == "" {
 			continue
@@ -125,29 +121,40 @@ func Middleware(opts Options) func(next http.Handler) http.Handler {
 		if !strings.HasPrefix(p, "/") {
 			p = "/" + p
 		}
-		publicPrefixes = append(publicPrefixes, p)
+		prefixes = append(prefixes, p)
 	}
 
+	return func(path string) bool {
+		normalized := pathutil.NormalizePath(path)
+		if _, ok := paths[normalized]; ok {
+			return true
+		}
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(normalized, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// Middleware creates an HTTP middleware for authentication.
+// It supports multiple authentication methods simultaneously:
+// - JWT Bearer tokens (if JWTValidator is set)
+// - API keys with "dagu_" prefix (if APIKeyValidator is set)
+// - HTTP Basic Auth (if BasicAuthEnabled)
+// All configured methods work at the same time.
+func Middleware(opts Options) func(next http.Handler) http.Handler {
+	isPublic := PublicPathMatcher(opts)
 	jwtEnabled := opts.JWTValidator != nil
 	apiKeyEnabled := opts.APIKeyValidator != nil
 	anyAuthEnabled := opts.BasicAuthEnabled || jwtEnabled || apiKeyEnabled
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			normalizedPath := pathutil.NormalizePath(r.URL.Path)
-
-			// Allow unauthenticated access to explicitly configured public paths.
-			if _, ok := publicPaths[normalizedPath]; ok {
+			if isPublic(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
-			}
-
-			// Allow unauthenticated access to paths matching public prefixes.
-			for _, prefix := range publicPrefixes {
-				if strings.HasPrefix(normalizedPath, prefix) {
-					next.ServeHTTP(w, r)
-					return
-				}
 			}
 
 			// If no auth is enabled, skip authentication
