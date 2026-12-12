@@ -74,7 +74,10 @@ func TestSchedulerServesMigratedProject(t *testing.T) {
 		list := in.run(true, nil, "project", "list")
 		return list.ExitCode() == 0 && regexp.MustCompile(`(?m)^billing\s+billing\s+active\s`).MatchString(list.Stdout())
 	}, harness.WaitTimeout(t), 200*time.Millisecond, "billing is not listed as active")
-	require.NoDirExists(t, filepath.Join(in.home, "projects", "billing"))
+	entries, err := os.ReadDir(filepath.Join(in.home, "projects", "billing"))
+	require.NoError(t, err)
+	require.Empty(t, entries)
+	require.FileExists(t, invoices)
 
 	in.run(true, nil, "enqueue", "--project", "billing", invoices).ExpectExitCode(0)
 	require.Eventually(t, func() bool {
