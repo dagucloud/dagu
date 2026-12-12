@@ -560,6 +560,18 @@ Write a peer CA certificate, its key, and a peer token into `<dir>` and print th
 dagu peer init --out <dir>
 ```
 
+## Dagu Desktop
+
+Dagu Desktop runs `dagu start-all` as a per-user service, with a tray icon and a window that shows the web UI. It listens only on `127.0.0.1`, at port 8080 or the port its Settings show. The `dagu` it installs uses the app's profile and ignores `DAGU_HOME` and the `DAGU_*` path variables; pass `--dagu-home` or `--config` for another profile.
+
+### dagu mcp
+
+Relay MCP between stdin and stdout and the server of the resolved profile, over its local socket: Dagu Desktop's service, or a `start-all` or `server` with `server.local_socket: true`. MCP clients run it as a local command; Dagu Desktop writes that entry when it sets up an MCP client. Calls act as the API key, which goes only over the socket.
+
+```sh
+DAGU_MCP_API_KEY=<key> dagu mcp [--dagu-home <dir>] [--config <file>]
+```
+
 ## Git Sync
 
 `dagu sync <subcommand>` — Git sync for workflows, Wiki content, calendars, and supporting files.
@@ -579,6 +591,6 @@ dagu peer init --out <dir>
 
 - `dagu example [<number>|<name>] [--connection <name>]` — Show built-in example DAGs. Without an argument it lists each example's number and name; either one shows the example. Names such as `parallel-steps` stay the same as examples are added, while numbers shift. Experimental: only with `experimental_connections: true`, the `connection-*` examples follow the built-in ones; they are starter DAGs that name the connection `--connection` gives (default `work`), such as `dagu example connection-mcp-call --connection tracker`. `--connection` with another example, or without an example, fails, and while the switch is off the flag is unknown
 - `dagu version` — Show version
-- `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary
+- `dagu upgrade [--check] [--version/-v <ver>] [--dry-run] [--yes/-y]` — Self-update binary; refused for a `dagu` installed by Dagu Desktop, apt, or dnf: update it there
 - `dagu license <activate [key]|deactivate|check>` — Manage license; `activate` without a key prints a Dagu Console approval URL and waits for an owner to approve this server
 - `dagu secret resolve <ref> [--workspace <name>]` — Print a registry secret's plaintext value to stdout, without a trailing newline; a workspace falls back to global like a DAG's `secrets:` entry, and an unknown workspace fails. Each read is recorded in the audit log. Local context only
