@@ -8,6 +8,7 @@ import {
   screen,
   within,
 } from '@testing-library/react';
+import userEvent from '@/test/userEvent';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -271,7 +272,6 @@ describe('sidebar menu', () => {
     async ({ names }) => {
       const selectProject = vi.fn();
       renderMenu('/cockpit', {}, { remoteNodes: [] }, true, false, {
-        enabled: true,
         project: 'default',
         projects: names.map((name) => ({
           name,
