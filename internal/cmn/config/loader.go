@@ -97,6 +97,9 @@ type ConfigLoader struct {
 	withoutDesktop bool
 	// desktopService is set for the desktop service.
 	desktopService bool
+	// workerSandboxCheck is set for a worker that checks its whole range
+	// of restricted users when it starts.
+	workerSandboxCheck bool
 	// stderr receives the lines about variables the desktop profile
 	// ignores; nil means os.Stderr.
 	stderr io.Writer
@@ -134,6 +137,15 @@ func WithFlags(flags map[string]string) ConfigLoaderOption {
 func WithDesktopService() ConfigLoaderOption {
 	return func(l *ConfigLoader) {
 		l.desktopService = true
+	}
+}
+
+// WithWorkerSandboxCheck loads the configuration of a worker that checks its
+// whole range of restricted users when it starts (SandboxConfig.WorkerRange),
+// so the load does not check the IDs of the range.
+func WithWorkerSandboxCheck() ConfigLoaderOption {
+	return func(l *ConfigLoader) {
+		l.workerSandboxCheck = true
 	}
 }
 

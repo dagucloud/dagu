@@ -35,7 +35,7 @@ func isWorkerCheck(cmd *cobra.Command) bool {
 // registry, and fails since the worker does not start without them.
 func runWorkerCheck(ctx *Context) error {
 	out := ctx.Command.OutOrStdout()
-	return errors.Join(checkWorkerSandbox(out, ctx.Config.Sandbox), checkWorkerLink(ctx, out))
+	return errors.Join(checkWorkerSandbox(out, ctx.Config.Sandbox, ctx.Config.Worker.MaxActiveRuns), checkWorkerLink(ctx, out))
 }
 
 // checkWorkerLink prints the worker's transport, then what each coordinator
@@ -71,15 +71,20 @@ func checkWorkerLink(ctx *Context, out io.Writer) error {
 
 // checkWorkerSandbox runs, for sandbox.mode: user, the check of a worker at
 // start (Spec 092) and prints its result. Another mode needs no check.
-func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig) error {
+func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig, maxActiveRuns int) error {
 	if sandbox.Mode != config.SandboxModeUser {
 		return nil
 	}
-	if err := untrusted.CheckSandbox(sandbox); err != nil {
+	err := untrusted.CheckSandbox(sandbox, maxActiveRuns)
+	var ids config.SandboxRange
+	if err == nil {
+		ids, err = sandbox.WorkerRange(maxActiveRuns)
+	}
+	if err != nil {
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "Sandbox: user, can switch to user ID %d and group ID %d\n", sandbox.UID, sandbox.GID)
+	_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", ids)
 	return nil
 }
 

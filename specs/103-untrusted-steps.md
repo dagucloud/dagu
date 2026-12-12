@@ -14,7 +14,8 @@ not the status of the step.
 Dagu has the step key `untrusted`, the configuration block `sandbox`, and the runtime path of an
 untrusted step: its isolation as the restricted user on Linux and the handoff of the work directory
 to that user. On another system, an untrusted step runs only with `sandbox.mode: off`. On main,
-`sandbox.mode: user` requires `sandbox.uid` and `sandbox.gid`. The process uses that one restricted
+the block `sandbox` has the keys and the range of [The restricted user](#the-restricted-user), and a
+worker checks its range at start. The process uses the first ID of the range as its one restricted
 user for its isolated steps and runs those steps one at a time. With `sandbox.mode: off`, untrusted
 steps run without this gate. One restricted user for each run is planned: see [The restricted
 user](#the-restricted-user).
@@ -552,7 +553,8 @@ sandbox:
   mode: user
 ```
 
-This section is planned, except where it says main.
+The keys of the block, the range of user IDs and the errors at start are on main. The rest of this
+section is planned, except where it says main.
 
 With `user`, each outermost run in a process, a run that no other run of the process started, gets
 its own restricted user, for itself and for the child runs in its process. It gets the user at the
@@ -592,11 +594,14 @@ with an error that names it.
 | `sandbox.mode` | `user` or `off` | No default. With `user`, an untrusted step runs as a restricted user. With `off`, it runs without isolation. Without a mode, an untrusted step fails. |
 | `sandbox.uid` | integer | Optional, and set only with `mode: user`. The first user ID of the range, 61000 by default. The range lies from 1 to 4294967294 and holds no user ID or group ID of the process. |
 
-On main, one restricted user serves the process. `sandbox.uid` and `sandbox.gid` set its user ID and
-group ID. Both are required with `mode: user` and set only with it, from 1 to 4294967294, and
-neither is an ID of the process. A value out of range, a value of the wrong type, `mode: user`
-without both IDs, or an ID with `mode: off` or without a mode stops Dagu at start. An error about
-the range or the type of an ID names the key and the expected range. Processes that use the same
+A value of `sandbox.uid` out of range or of the wrong type, `sandbox.uid` with `mode: off` or
+without a mode, or a range that leaves 1 to 4294967294 or holds an ID of the process stops Dagu at
+start. An error about the value names the key and the expected range. An error about the range
+names the range, `sandbox.uid` and, for a worker, `worker.max_active_runs`.
+
+On main, only a worker and `dagu worker --check` check at start that the process can use each ID
+of the range. Until each run gets its own restricted user, the process uses the first ID of the
+range as its one restricted user, whose group ID is its user ID. Processes that use the same
 restricted user take turns when they use the same lock directory of the host.
 
 A restricted user needs no entry in `/etc/passwd`. Only untrusted steps use these user IDs.
@@ -694,10 +699,10 @@ An untrusted step can leave files behind that a later trusted step reads. Dagu c
 
 These cases stop a process at start with exit code 1:
 
-- an invalid `sandbox.mode` or `sandbox.uid`, or `sandbox.uid` with `sandbox.mode: off` or
-  without a mode. On main also an invalid `sandbox.gid`, `sandbox.mode: user` without both IDs,
-  and `sandbox.gid` with `sandbox.mode: off` or without a mode
-- a range of restricted users that the process cannot use (planned)
+- an invalid `sandbox.mode` or `sandbox.uid`, an unknown key such as `sandbox.gid`, or
+  `sandbox.uid` with `sandbox.mode: off` or without a mode
+- a range of restricted users that leaves 1 to 4294967294 or holds an ID of the process
+- a range of restricted users that the process cannot use. On main, only a worker checks it
 - the variable `DAGU_SANDBOX` in the environment
 
 These cases fail a step or a run:

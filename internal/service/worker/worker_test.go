@@ -505,8 +505,8 @@ func TestWorkerReportsSandboxMode(t *testing.T) {
 func TestWorkerRefusesUnusableSandbox(t *testing.T) {
 	t.Parallel()
 
-	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}}
-	if untrusted.CheckSandbox(cfg.Sandbox) == nil {
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011}}
+	if untrusted.CheckSandbox(cfg.Sandbox, 1) == nil {
 		t.Skip("the process can change to the restricted user")
 	}
 	w := worker.NewWorker("sandbox-user", 1, newMockCoordinatorCli(), nil, cfg, nil)

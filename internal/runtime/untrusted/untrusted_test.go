@@ -48,24 +48,23 @@ func TestBeginWithoutRestrictedUser(t *testing.T) {
 	assert.Equal(t, SandboxOffLine+"\n", log.String())
 }
 
-// A restricted user with the ID 0, or with the IDs of the worker user, fails
-// the step before Dagu stops any process of that user (Spec 103, "The
-// restricted user").
+// A restricted user with the ID 0, or with the user ID or the group ID of the
+// worker user, fails the step before Dagu stops any process of that user
+// (Spec 103, "The restricted user").
 func TestBeginWithRestrictedUserFails(t *testing.T) {
 	t.Parallel()
 
-	configs := []config.SandboxConfig{
-		{Mode: config.SandboxModeUser},
-		{Mode: config.SandboxModeUser, UID: 64011},
-	}
-	// Windows has no user ID: Geteuid returns -1 there.
-	if euid := os.Geteuid(); euid >= 0 {
-		configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(euid), GID: 64011}) //nolint:gosec // A user ID fits in uint32.
+	configs := []config.SandboxConfig{{Mode: config.SandboxModeUser}}
+	// Windows has no user ID: Geteuid and Getegid return -1 there.
+	for _, id := range []int{os.Geteuid(), os.Getegid()} {
+		if id > 0 {
+			configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(id)}) //nolint:gosec // An ID fits in uint32.
+		}
 	}
 	for _, cfg := range configs {
 		step, err := Begin(context.Background(), Request{StepName: "verify", Config: cfg, Log: io.Discard})
 		assert.Nil(t, step)
-		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user`)
+		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
 	}
 }
 
@@ -107,17 +106,42 @@ func TestFilterEnv(t *testing.T) {
 	assert.NotNil(t, filterEnv(nil))
 }
 
+// freeRange returns the first ID of a range of size IDs from from on that
+// holds no real, effective or supplementary ID of the test process, so that
+// the start check does not refuse it for the IDs of the machine.
+func freeRange(t *testing.T, from uint32, size uint32) uint32 {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil && goruntime.GOOS != "windows" {
+		require.NoError(t, err)
+	}
+	var taken []uint32
+	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
+		taken = append(taken, idBits(id))
+	}
+	first := from
+	for moved := true; moved; {
+		moved = false
+		for _, id := range taken {
+			if id >= first && id-first < size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first
+}
+
 // The start check needs nothing without a mode or with off. With user, a
 // process outside Linux fails it with the error each of its isolated steps
 // would get.
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{}))
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{}, 1))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}, 1))
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 10001, GID: 10001})
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, 10001, 1)}, 1)
 	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
 }
