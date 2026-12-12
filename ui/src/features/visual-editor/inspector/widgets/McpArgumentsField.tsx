@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FieldProps } from '@rjsf/utils';
+import type { FieldProps, UiSchema } from '@rjsf/utils';
 import { Plus, X } from 'lucide-react';
 import {
   useEffect,
@@ -24,6 +24,7 @@ import { PlainObjectFieldTemplate } from './ObjectTemplate';
 import { contextCandidates } from './ReferenceTextWidget';
 import { StringOrMapField } from './StringOrMap';
 import {
+  editsAsJson,
   hasOwn,
   objectForm,
   readToolInput,
@@ -31,7 +32,12 @@ import {
   shapeTypes,
   type ObjectShape,
 } from './toolInput';
-import { FieldLabel, ModeToggle } from './ValueOrReference';
+import {
+  FieldLabel,
+  ModeToggle,
+  useValueMode,
+  valueKey,
+} from './ValueOrReference';
 
 const ARGUMENT_MODES = [
   ['fields', 'Fields'],
@@ -45,6 +51,34 @@ const FOCUSABLE = 'input, select, textarea, button:not([disabled])';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const NOTHING_WRITTEN: ReadonlyMap<string, string> = new Map();
+
+// The key of the arguments as a whole, among the values written.
+const WHOLE = '';
+
+/**
+ * The values that the user wrote in text or JSON editors, by key, while the
+ * focus stays in the arguments. An editor that stands for an input of
+ * another shape keeps its place while its key holds the value it wrote, so
+ * that a value that starts to fit its input does not swap the control
+ * under the cursor. A value from outside, and the focus leaving, give each
+ * key the control that its value and input call for.
+ */
+function useWritten(focused: boolean): {
+  holds(key: string, value: unknown): boolean;
+  wrote(key: string, value: unknown): void;
+} {
+  const [written, setWritten] = useState(NOTHING_WRITTEN);
+  if (!focused && written !== NOTHING_WRITTEN) {
+    setWritten(NOTHING_WRITTEN);
+  }
+  return {
+    holds: (key, value) => written.get(key) === valueKey(value),
+    wrote: (key, value) =>
+      setWritten((prev) => new Map(prev).set(key, valueKey(value))),
+  };
 }
 
 /** An argument that the fields of the tool's inputs do not hold. */
@@ -285,11 +319,11 @@ function OtherArguments({
 
 /**
  * The arguments of a tool with a listed input: a field for each input, or
- * a reference that resolves to the whole object. The start mode follows
- * the value: a string is a reference. A mode change sends nothing until the
- * user enters a value. The kind of each field follows its value while the
- * arguments do not have the focus, so a value that starts or stops fitting
- * its input keeps its control under the cursor.
+ * a reference that resolves to the whole object. The mode follows the
+ * value (`useValueMode`): a string is a reference. A mode change sends
+ * nothing until the user enters a value. Each field's control follows its
+ * value and input, but for a text or JSON editor that the user writes in
+ * (`useWritten`).
  */
 function ToolArguments({
   props,
@@ -313,28 +347,26 @@ function ToolArguments({
     required,
     registry,
   } = props;
-  const [mode, setMode] = useState<'fields' | 'reference'>(
-    typeof formData === 'string' ? 'reference' : 'fields'
+  const { mode, pick, sent } = useValueMode<'fields' | 'reference'>(
+    formData,
+    (value) => (typeof value === 'string' ? 'reference' : 'fields')
   );
   const fields = useRef<HTMLDivElement>(null);
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
   const values = isRecord(formData) ? formData : NO_VALUES;
-  const [formValues, setFormValues] = useState(values);
-  if (formValues !== values && !focused) {
-    setFormValues(values);
-  }
-  const form = useMemo(
-    () => objectForm(shape, formValues),
-    [shape, formValues]
+  const written = useWritten(focused);
+  // The keys whose editors keep the values that the user wrote in them.
+  const kept = new Set(
+    Object.keys(shape.properties).filter((key) =>
+      written.holds(key, hasOwn(values, key) ? values[key] : undefined)
+    )
   );
-  const uiSchema = useMemo(
-    () => ({
-      ...form.uiSchema,
-      'ui:ObjectFieldTemplate': PlainObjectFieldTemplate,
-    }),
-    [form]
-  );
+  const form = objectForm(shape, values, kept);
+  const uiSchema = {
+    ...form.uiSchema,
+    'ui:ObjectFieldTemplate': PlainObjectFieldTemplate,
+  };
   // The registry always holds rjsf's own ObjectField.
   const ObjectField = registry.fields.ObjectField!;
   const candidates = contextCandidates(registry.formContext);
@@ -351,7 +383,7 @@ function ToolArguments({
         mode={mode}
         disabled={locked}
         className="w-max"
-        onChange={setMode}
+        onChange={pick}
       />
       {mode === 'reference' ? (
         <ReferenceInput
@@ -360,9 +392,11 @@ function ToolArguments({
           value={typeof formData === 'string' ? formData : ''}
           candidates={candidates}
           disabled={locked}
-          onChange={(text) =>
-            onChange(text === '' ? undefined : text, fieldPathId.path)
-          }
+          onChange={(text) => {
+            const next = text === '' ? undefined : text;
+            sent(next);
+            onChange(next, fieldPathId.path);
+          }}
         />
       ) : (
         <>
@@ -372,6 +406,17 @@ function ToolArguments({
               schema={form.schema}
               uiSchema={uiSchema}
               formData={values}
+              onChange={(value, path, ...rest) => {
+                const key = path[fieldPathId.path.length];
+                if (
+                  path.length === fieldPathId.path.length + 1 &&
+                  typeof key === 'string' &&
+                  editsAsJson(form.uiSchema[key] as UiSchema | undefined)
+                ) {
+                  written.wrote(key, value);
+                }
+                onChange(value, path, ...rest);
+              }}
             />
           </div>
           <OtherArguments
@@ -399,10 +444,12 @@ function ToolArguments({
  * input, from its schema; the arguments that the input does not list stay,
  * shown apart, so a tool change loses none. Otherwise, as for a tool without
  * inputs or without a list, the arguments are text or keys and values, as
- * `StringOrMapField` takes them. A tool change shows the new tool's inputs
- * at once; a new listing of the same tool that arrives while the field has
- * the focus waits until the focus leaves, so the controls do not change
- * under the cursor.
+ * `StringOrMapField` takes them. Arguments that are neither, such as a
+ * list, take JSON, which keeps its editor while the user writes in it
+ * (`useWritten`). A tool change shows the new tool's inputs at once; a new
+ * listing of the same tool that arrives while the field has the focus
+ * waits until the focus leaves, so the controls do not change under the
+ * cursor.
  */
 export function McpArgumentsField(props: FieldProps): ReactElement {
   const { formData } = props;
@@ -417,25 +464,33 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
   if (shown.name !== call.tool || (shown.input !== input && !focus.focused)) {
     setShown({ name: call.tool, tool, input });
   }
-
-  let content: ReactElement;
-  if (shown.input && shown.tool) {
-    content =
+  const written = useWritten(focus.focused);
+  const asJson =
+    written.holds(WHOLE, formData) ||
+    !(
       formData === undefined ||
       formData === null ||
       typeof formData === 'string' ||
-      isRecord(formData) ? (
-        // Each tool's inputs start anew, as do the modes of their fields.
-        <ToolArguments
-          key={shown.name}
-          props={props}
-          shape={shown.input}
-          tool={shown.tool.name}
-          focused={focus.focused}
-        />
-      ) : (
-        <ArgumentsAsJson props={props} />
-      );
+      isRecord(formData)
+    );
+
+  let content: ReactElement;
+  if (shown.input && shown.tool) {
+    content = asJson ? (
+      <ArgumentsAsJson
+        props={props}
+        wrote={(value) => written.wrote(WHOLE, value)}
+      />
+    ) : (
+      // Each tool's inputs start anew, as do the modes of their fields.
+      <ToolArguments
+        key={shown.name}
+        props={props}
+        shape={shown.input}
+        tool={shown.tool.name}
+        focused={focus.focused}
+      />
+    );
   } else {
     content = (
       <>
@@ -458,8 +513,17 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
   );
 }
 
-/** Arguments that are not an object, such as a list, edited as JSON. */
-function ArgumentsAsJson({ props }: { props: FieldProps }): ReactElement {
+/**
+ * Arguments that are not an object, such as a list, edited as JSON. wrote
+ * receives each value that the user writes.
+ */
+function ArgumentsAsJson({
+  props,
+  wrote,
+}: {
+  props: FieldProps;
+  wrote(value: unknown): void;
+}): ReactElement {
   const {
     formData,
     onChange,
@@ -486,7 +550,10 @@ function ArgumentsAsJson({ props }: { props: FieldProps }): ReactElement {
         types={['object', 'string']}
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}
-        onChange={(value) => onChange(value, fieldPathId.path)}
+        onChange={(value) => {
+          wrote(value);
+          onChange(value, fieldPathId.path);
+        }}
       />
     </div>
   );

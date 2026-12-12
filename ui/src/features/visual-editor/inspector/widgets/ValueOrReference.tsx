@@ -107,6 +107,40 @@ function listedValues(schema: RJSFSchema): Choice[] {
 const KEPT_CHOICE = 'kept';
 
 /**
+ * value as a key of its own: equal values give equal keys, whatever copies
+ * of them rjsf makes, and no value gives an empty key.
+ */
+export function valueKey(value: unknown): string {
+  return value === undefined ? '' : JSON.stringify(value);
+}
+
+/**
+ * The mode of a field that takes its value in several ways (`ModeToggle`).
+ * It starts as derive gives it for the value, and `pick` sets the user's
+ * choice. A value that the field did not send, as by undo, an edit of the
+ * YAML or a refresh, gives the derived mode again, whether the field has
+ * the focus or not. `sent` records each value that the field sends, so that
+ * its own edits keep the mode under the cursor.
+ */
+export function useValueMode<M extends string>(
+  value: unknown,
+  derive: (value: unknown) => M
+): { mode: M; pick: (mode: M) => void; sent: (value: unknown) => void } {
+  const key = valueKey(value);
+  const [state, setState] = useState(() => ({ key, mode: derive(value) }));
+  let { mode } = state;
+  if (state.key !== key) {
+    mode = derive(value);
+    setState({ key, mode });
+  }
+  return {
+    mode,
+    pick: (next) => setState((prev) => ({ ...prev, mode: next })),
+    sent: (next) => setState((prev) => ({ ...prev, key: valueKey(next) })),
+  };
+}
+
+/**
  * The buttons that switch a field between the ways it takes its value, each
  * a mode and its text.
  */
@@ -206,10 +240,10 @@ export function ReferenceAsTextNote(): ReactElement {
  * rjsf field for a scalar that also takes a `${...}` reference: a toggle
  * between "Value" (a number input, a switch, or a list of the values that
  * the schema lists) and "Reference" (a `ReferenceInput`). The scalar is the
- * schema's type, or the scalar branch of its union with a string. The start
- * mode follows the current value: a string is a reference, unless it is a
- * listed value. A value that the list lacks shows as its own choice. A mode
- * change sends nothing until the user enters a value.
+ * schema's type, or the scalar branch of its union with a string. The mode
+ * follows the value (`useValueMode`): a string is a reference, unless it is
+ * a listed value. A value that the list lacks shows as its own choice. A
+ * mode change sends nothing until the user enters a value.
  */
 export function ValueOrReferenceField(props: FieldProps): ReactElement {
   const {
@@ -227,19 +261,25 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
   const { ts } = useI18n();
   const kind = valueKind(schema);
   const choices = kind === 'choice' ? listedValues(schema) : [];
-  const [mode, setMode] = useState<'value' | 'reference'>(() => {
-    if (kind === 'choice') {
-      return formData === undefined ||
-        formData === null ||
-        choices.includes(formData)
-        ? 'value'
-        : 'reference';
+  const { mode, pick, sent } = useValueMode<'value' | 'reference'>(
+    formData,
+    (value) => {
+      if (kind === 'choice') {
+        return value === undefined ||
+          value === null ||
+          choices.includes(value as Choice)
+          ? 'value'
+          : 'reference';
+      }
+      return typeof value === 'string' ? 'reference' : 'value';
     }
-    return typeof formData === 'string' ? 'reference' : 'value';
-  });
+  );
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
-  const send = (value: unknown) => onChange(value, fieldPathId.path);
+  const send = (value: unknown) => {
+    sent(value);
+    onChange(value, fieldPathId.path);
+  };
 
   let input: ReactElement;
   if (mode === 'reference') {
@@ -325,7 +365,7 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
           modes={VALUE_MODES}
           mode={mode}
           disabled={locked}
-          onChange={setMode}
+          onChange={pick}
         />
         <div className="min-w-0 flex-1">{input}</div>
       </div>

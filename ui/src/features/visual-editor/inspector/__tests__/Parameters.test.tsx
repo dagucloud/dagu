@@ -46,9 +46,9 @@ function setup(
   } = {}
 ) {
   const onEdit = vi.fn();
-  const view = render(
+  const section = (shown: StepView) => (
     <ParametersSection
-      step={step}
+      step={shown}
       readOnly={options.readOnly ?? false}
       onEdit={onEdit}
       fieldIssues={options.fieldIssues ?? {}}
@@ -56,10 +56,12 @@ function setup(
       customActions={[]}
       connections={options.connections}
       candidates={[]}
-    />,
-    { wrapper: MemoryRouter }
+    />
   );
-  return { ...view, onEdit };
+  const view = render(section(step), { wrapper: MemoryRouter });
+  // Another step value, as undo or an edit of the YAML gives it.
+  const setStep = (next: StepView) => view.rerender(section(next));
+  return { ...view, onEdit, setStep };
 }
 
 const wait = () =>
@@ -362,5 +364,27 @@ describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
         value: { title: 'Crash' },
       },
     ]);
+  });
+
+  // Undo on a control that is not a text box changes the step while the
+  // focus stays in the arguments: the fields follow the step at once.
+  it('shows a reference that undo restores while a switch has the focus', () => {
+    const call = (labels: unknown) =>
+      step({
+        connection: 'tracker',
+        tool: 'create_issue',
+        arguments: { labels },
+      });
+    const { setStep } = setup(call(['x']), {
+      schema: realSchema!,
+      connections: ready([tracker()]),
+    });
+    act(() => screen.getByRole('switch', { name: 'urgent' }).focus());
+
+    setStep(call('${steps.tags.outputs.list}'));
+    expect(screen.getByRole('textbox', { name: 'labels' })).toHaveValue(
+      '${steps.tags.outputs.list}'
+    );
+    expect(screen.getByRole('switch', { name: 'urgent' })).toHaveFocus();
   });
 });

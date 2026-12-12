@@ -71,6 +71,8 @@ const MAX_LEVELS = 8;
 
 const COMBINATORS = ['allOf', 'anyOf', 'oneOf'] as const;
 
+const NO_KEYS: ReadonlySet<string> = new Set();
+
 const JSON_TYPES: readonly string[] = [
   'string',
   'number',
@@ -433,6 +435,14 @@ export function fits(shape: InputShape, value: unknown): boolean {
   }
 }
 
+// The field that edits a value as text or JSON.
+const JSON_VALUE_FIELD = 'JsonValue';
+
+/** Whether the field of uiSchema edits its value as text or JSON. */
+export function editsAsJson(uiSchema: UiSchema | undefined): boolean {
+  return uiSchema?.['ui:field'] === JSON_VALUE_FIELD;
+}
+
 function freeForm(
   types: JsonType[] | undefined,
   description: string | undefined,
@@ -441,7 +451,7 @@ function freeForm(
   return {
     schema: { description },
     uiSchema: {
-      'ui:field': 'JsonValue',
+      'ui:field': JSON_VALUE_FIELD,
       'ui:options': {
         [JSON_TYPES_OPTION]: types,
         [TOO_LARGE_OPTION]: tooLarge,
@@ -457,9 +467,18 @@ const VALUE_OR_REFERENCE: UiSchema = {
   'ui:options': { [REFERENCE_AS_TEXT_OPTION]: true },
 };
 
-function shapeForm(name: string, shape: InputShape, value: unknown): ValueForm {
+/**
+ * The form of a value of shape. One that does not fit the shape, or that
+ * asJson keeps as the user wrote it, takes text or JSON.
+ */
+function shapeForm(
+  name: string,
+  shape: InputShape,
+  value: unknown,
+  asJson = false
+): ValueForm {
   const { description } = shape;
-  if (!fits(shape, value)) {
+  if (shape.kind !== 'free' && (asJson || !fits(shape, value))) {
     return freeForm(shapeTypes(shape), description);
   }
   switch (shape.kind) {
@@ -510,13 +529,14 @@ function shapeForm(name: string, shape: InputShape, value: unknown): ValueForm {
  * The rjsf form of an object of a tool's input that holds value: a field
  * for each property that the form can set, labelled with its key. A
  * property whose value does not fit its shape takes a free value, as does
- * a schema that the form cannot show as fields. Defaults and formats are
- * left out: the form writes only what the user enters, and every field
- * takes a reference.
+ * a schema that the form cannot show as fields, and so do the properties
+ * that asJson names. Defaults and formats are left out: the form writes
+ * only what the user enters, and every field takes a reference.
  */
 export function objectForm(
   shape: ObjectShape,
-  value: Record<string, unknown>
+  value: Record<string, unknown>,
+  asJson: ReadonlySet<string> = NO_KEYS
 ): ValueForm {
   // Keys that the form cannot set are left out, __proto__ among them, so
   // each key below is an own key of the objects that it is set in.
@@ -529,7 +549,8 @@ export function objectForm(
     const form = shapeForm(
       key,
       property,
-      hasOwn(value, key) ? value[key] : undefined
+      hasOwn(value, key) ? value[key] : undefined,
+      asJson.has(key)
     );
     schemas[key] = form.schema;
     uiSchema[key] = form.uiSchema;

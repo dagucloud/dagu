@@ -12,6 +12,7 @@ import {
   FieldLabel,
   ModeToggle,
   ReferenceAsTextNote,
+  useValueMode,
 } from './ValueOrReference';
 
 /** A type that a JSON Schema `type` names. */
@@ -151,9 +152,9 @@ function JsonInput({
  * JSON, which is sent as the value that it parses to. types limits the
  * modes to the ones that hold its types, beside the one that holds the
  * current value and the one in use, so that clearing a value keeps its
- * control. The start mode follows the value. A mode change sends nothing
- * until the user enters a value. tooLarge says that the schema of the
- * value is too large to show as fields.
+ * control. The mode follows the value (`useValueMode`): a string is text.
+ * A mode change sends nothing until the user enters a value. tooLarge says
+ * that the schema of the value is too large to show as fields.
  */
 export function JsonValueEditor({
   id,
@@ -177,13 +178,15 @@ export function JsonValueEditor({
   const takesText = !types || types.includes('string');
   const takesJson = !types || types.some((type) => type !== 'string');
   const isText = typeof value === 'string';
-  const [mode, setMode] = useState<JsonMode>(() =>
-    isText || (value === undefined && takesText) ? 'text' : 'json'
+  const { mode, pick, sent } = useValueMode<JsonMode>(value, (next) =>
+    typeof next === 'string' || (next === undefined && takesText)
+      ? 'text'
+      : 'json'
   );
-  // Text shows no other value: one that comes from outside shows as JSON.
-  if (mode === 'text' && value !== undefined && !isText) {
-    setMode('json');
-  }
+  const send = (next: unknown) => {
+    sent(next);
+    onChange(next);
+  };
   const modes = [
     ...(takesText || isText || mode === 'text' ? [TEXT_MODE] : []),
     ...(takesJson || (value !== undefined && !isText) || mode === 'json'
@@ -199,7 +202,7 @@ export function JsonValueEditor({
           mode={mode}
           disabled={locked}
           className="w-max"
-          onChange={setMode}
+          onChange={pick}
         />
       ) : null}
       {mode === 'text' ? (
@@ -210,7 +213,7 @@ export function JsonValueEditor({
             value={typeof value === 'string' ? value : ''}
             candidates={candidates}
             disabled={locked}
-            onChange={(text) => onChange(text === '' ? undefined : text)}
+            onChange={(text) => send(text === '' ? undefined : text)}
           />
           {takesText ? null : <ReferenceAsTextNote />}
         </>
@@ -221,7 +224,7 @@ export function JsonValueEditor({
           value={value}
           types={types}
           locked={locked}
-          onChange={onChange}
+          onChange={send}
         />
       )}
       {tooLarge ? (

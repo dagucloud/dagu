@@ -377,6 +377,108 @@ describe('McpArgumentsField', () => {
     expect(screen.getByLabelText('team')).toBeInTheDocument();
   });
 
+  // Text in place of JSON is the user's choice: it shows an empty text box
+  // and sends the text that the user enters.
+  it('takes text in place of a JSON value on request', () => {
+    const { onChange } = renderMcpCall(
+      issue({ board: 7, filter: { state: 'open' } })
+    );
+    for (const name of ['board', 'filter']) {
+      const editor = screen
+        .getByRole('textbox', { name })
+        .closest<HTMLElement>('.space-y-1')!;
+      fireEvent.click(within(editor).getByRole('button', { name: 'Text' }));
+      expect(
+        within(editor).getByRole('button', { name: 'Text' })
+      ).toHaveAttribute('aria-pressed', 'true');
+      const text = screen.getByRole('textbox', { name });
+      expect(text).toHaveValue('');
+      fireEvent.change(text, { target: { value: '${steps.a.outputs.b}' } });
+      expect(lastArguments(onChange)).toMatchObject({
+        [name]: '${steps.a.outputs.b}',
+      });
+    }
+  });
+
+  // A value from outside, as by undo, gives each field the control that it
+  // calls for though the focus is in the arguments: no control shows one
+  // value while the step holds another.
+  it('follows a value from outside while the focus is in the arguments', () => {
+    const view = renderMcpCall(issue({ labels: ['x'], estimate: 3, board: 7 }));
+    act(() => screen.getByRole('switch', { name: 'urgent' }).focus());
+
+    view.setFormData(
+      issue({
+        labels: '${steps.tags.outputs.list}',
+        estimate: '${steps.a.outputs.n}',
+        board: 8,
+      })
+    );
+    expect(screen.getByRole('textbox', { name: 'labels' })).toHaveValue(
+      '${steps.tags.outputs.list}'
+    );
+    expect(screen.getByRole('textbox', { name: 'estimate' })).toHaveValue(
+      '${steps.a.outputs.n}'
+    );
+    expect(screen.getByRole('textbox', { name: 'board' })).toHaveValue('8');
+  });
+
+  // The editor that keeps a value that the user wrote gives way to another
+  // value from outside, focus or not.
+  it('follows a value from outside after the user wrote one', () => {
+    const view = renderMcpCall(issue({ labels: '${steps.tags.outputs.list}' }));
+    const labels = screen.getByRole('textbox', { name: 'labels' });
+    act(() => labels.focus());
+    fireEvent.change(labels, { target: { value: '' } });
+    expect(screen.getByRole('textbox', { name: 'labels' })).toBe(labels);
+
+    view.setFormData(issue({ labels: ['x'] }));
+    expect(screen.queryByRole('textbox', { name: 'labels' })).toBeNull();
+    expect(screen.getByDisplayValue('x')).toBeVisible();
+  });
+
+  // A value from outside also ends the user's choice of a mode.
+  it('drops a picked mode for a value from outside', () => {
+    const view = renderMcpCall(issue({ board: 7 }));
+    const editor = screen
+      .getByRole('textbox', { name: 'board' })
+      .closest<HTMLElement>('.space-y-1')!;
+    fireEvent.click(within(editor).getByRole('button', { name: 'Text' }));
+    expect(screen.getByRole('textbox', { name: 'board' })).toHaveValue('');
+
+    view.setFormData(issue({ board: 8 }));
+    expect(
+      within(editor).getByRole('button', { name: 'JSON' })
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: 'board' })).toHaveValue('8');
+  });
+
+  it('follows arguments that become a reference from outside', () => {
+    const view = renderMcpCall(issue({ title: 'Crash' }));
+    view.setFormData(issue('${steps.a.outputs.args}'));
+
+    expect(screen.getByRole('button', { name: 'Reference' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByRole('textbox', { name: 'arguments' })).toHaveValue(
+      '${steps.a.outputs.args}'
+    );
+  });
+
+  // Arguments that are not an object take JSON, which keeps its editor
+  // while the user writes an object in it.
+  it('keeps the JSON of the arguments while the user writes an object', () => {
+    renderMcpCall(issue([1]));
+    const json = screen.getByRole('textbox', { name: 'arguments' });
+    act(() => json.focus());
+    fireEvent.change(json, { target: { value: '{}' } });
+    expect(screen.getByRole('textbox', { name: 'arguments' })).toBe(json);
+
+    act(() => json.blur());
+    expect(screen.getByRole('button', { name: 'Fields' })).toBeVisible();
+  });
+
   // JSON of another type than the input's is sent as typed, and marked.
   it('marks JSON of another type than its input', () => {
     const { onChange } = renderMcpCall(

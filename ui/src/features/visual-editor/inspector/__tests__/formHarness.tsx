@@ -32,7 +32,9 @@ import {
  * a router for the links of the fields, an empty request cache for their
  * dialogs, and in project while one is given. `onChange` receives the form
  * data of each change; `setConnections` renders the form again with other
- * connections. `useConnections` reads the connections on each render, as
+ * connections, and `setFormData` with other data, as a change from outside
+ * the form, such as undo, does. `useConnections` reads the connections on
+ * each render, as
  * the editor does, in place of `connections`; the form's data is then kept
  * as the editor keeps it, since rjsf sets it from its props again on any
  * change of them.
@@ -104,16 +106,22 @@ export function renderInspectorForm(
     />
   );
   const { useConnections } = options;
-  const Live = ({ connections }: { connections?: EditorConnections }) => {
-    const [data, setData] = useState(formData);
+  type Shown = { connections?: EditorConnections; data: unknown };
+  const Live = ({ connections, data }: Shown) => {
+    const [kept, setKept] = useState(data);
     const live = useConnections?.();
-    return live ? form(live, data, setData) : form(connections);
+    return live ? form(live, kept, setKept) : form(connections, data);
   };
-  const view = render(<Live />, { wrapper });
+  let shown: Shown = { data: formData };
+  const view = render(<Live {...shown} />, { wrapper });
+  const show = (next: Partial<Shown>) => {
+    shown = { ...shown, ...next };
+    view.rerender(<Live {...shown} />);
+  };
   return {
     ...view,
     onChange,
-    setConnections: (connections: EditorConnections) =>
-      view.rerender(<Live connections={connections} />),
+    setConnections: (connections: EditorConnections) => show({ connections }),
+    setFormData: (data: unknown) => show({ data }),
   };
 }
