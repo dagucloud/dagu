@@ -78,6 +78,28 @@ function itemOf(
   return -1;
 }
 
+/**
+ * The keys of `prev` that `next` renames, with their new names: a key that
+ * `next` lacks where `next` has, at the same place, a key that `prev`
+ * lacks. The key editor keeps the place of a row whose key changes.
+ */
+function renamedKeys(
+  prev: Record<string, string>,
+  next: Record<string, string>
+): Map<string, string> {
+  const has = (object: object, key: string) =>
+    Object.prototype.hasOwnProperty.call(object, key);
+  const after = Object.keys(next);
+  const renames = new Map<string, string>();
+  Object.keys(prev).forEach((key, i) => {
+    const name = after[i];
+    if (name !== undefined && !has(next, key) && !has(prev, name)) {
+      renames.set(key, name);
+    }
+  });
+  return renames;
+}
+
 function sameKeys(
   a: Record<string, string>,
   b: Record<string, string>
@@ -92,7 +114,8 @@ function sameKeys(
 /**
  * Edits that turn the `env` of a step into `next`, in the form that the
  * step uses. Value changes of a list of maps give one edit per item key;
- * a map gives one edit per key; other changes replace the list.
+ * a map gives one edit per key, and renames a key in its place, since the
+ * server reads the entries in order; other changes replace the list.
  */
 export function envOps(
   step: StepKey,
@@ -104,8 +127,26 @@ export function envOps(
     { kind: 'setStepField', step, path: ['env'], value: v },
   ];
   switch (current.form) {
-    case 'map':
-      return toFieldOps(step, diffFormData(current.entries, next, ['env']));
+    case 'map': {
+      const renames = renamedKeys(current.entries, next);
+      const renamed = Object.fromEntries(
+        Object.entries(current.entries).map(([key, v]) => [
+          renames.get(key) ?? key,
+          v,
+        ])
+      );
+      return [
+        ...[...renames].map(
+          ([key, name]): DagEditOp => ({
+            kind: 'renameStepField',
+            step,
+            path: ['env', key],
+            name,
+          })
+        ),
+        ...toFieldOps(step, diffFormData(renamed, next, ['env'])),
+      ];
+    }
     case 'maps':
       if (sameKeys(current.entries, next)) {
         const items = value as Record<string, unknown>[];

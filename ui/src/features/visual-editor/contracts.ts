@@ -141,6 +141,13 @@ export type DagEditOp =
       path: (string | number)[];
       value: unknown;
     } // value undefined removes the key
+  /** Renames the map key at the end of `path`; its value, place and comments stay. */
+  | {
+      kind: 'renameStepField';
+      step: StepKey;
+      path: (string | number)[];
+      name: string;
+    }
   | { kind: 'replaceStepYaml'; step: StepKey; yaml: string }
   | {
       kind: 'setRouteTargets';

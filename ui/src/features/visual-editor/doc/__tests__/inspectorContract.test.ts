@@ -322,6 +322,27 @@ describe('form edits that replace the keys of a map', () => {
     expect(out).toBe(input.replace('X-Old', 'X-New'));
   });
 
+  // The server reads env in file order: a later entry can use an earlier one.
+  it('keeps the place of an env key that the env editor renames', () => {
+    const input = `steps:
+  - name: a
+    env:
+      # base
+      HOST: example.com
+      URL: https://\${HOST}/x
+    run: echo $URL
+`;
+    const out = runAll(
+      input,
+      env(input, { API_HOST: 'example.com', URL: 'https://${HOST}/x' })
+    );
+    expect(out).toBe(input.replace('HOST: example', 'API_HOST: example'));
+    expect(Object.keys(stepOf(out).value.env as object)).toEqual([
+      'API_HOST',
+      'URL',
+    ]);
+  });
+
   it('keeps the place and the comment of a one-key env that is renamed', () => {
     const input = `steps:
   - name: a
