@@ -440,6 +440,10 @@ func TestWindowsElementsInWindowReadsAPageBehindAnother(t *testing.T) {
 
 	assert.Equal(t, "1200", amount[0].Value)
 	assert.NoError(t, in.Apply(amount[0], PatternSetValue, "3400"))
+	assert.Eventually(t, func() bool {
+		amount, err := in.Find(Selector{Role: RoleTextField, Name: "amount"})
+		return err == nil && len(amount) == 1 && amount[0].Value == "3400"
+	}, 3*time.Second, 100*time.Millisecond, "the page's field did not take the value")
 	assert.Equal(t, inFront, foreground(), "a value leaves the foreground where it was")
 	assert.NoError(t, in.Apply(save[0], PatternInvoke, ""))
 	assert.Eventually(t, func() bool {

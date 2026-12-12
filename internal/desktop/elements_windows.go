@@ -314,11 +314,12 @@ func (e *uiaElements) Apply(target Element, pattern Pattern, value string) error
 	// pattern: Windows' own proxies, which serve Win32 and Windows Forms
 	// controls, focus the control first, and Chromium takes the foreground
 	// to set a field's value. A reader of one window keeps the window
-	// where it is for the call.
-	if e.scope != nil {
-		defer keepBehind(windows.HWND(e.scope.Handle))()
-	}
+	// where it is for as long as the call's thread works, which may be
+	// longer than this waits for it.
 	return actAlone(string(pattern), func(w *uiaWorker) error {
+		if e.scope != nil {
+			defer keepBehind(*e.scope)()
+		}
 		el, err := w.locate(target, e.scope)
 		if err != nil {
 			return err

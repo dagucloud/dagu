@@ -42,10 +42,20 @@ func takesForeground(root windows.HWND) bool {
 // element: it travels to the application apart from the input a disabled
 // window refuses. Other controls report themselves disabled in a disabled
 // window, so theirs stays enabled. The window already in front is left as
-// it is, since disabling it would cost it the foreground.
-func keepBehind(root windows.HWND) (release func()) {
+// it is, since disabling it would cost it the foreground. It runs on the
+// thread that performs the pattern, so a window that stops answering holds
+// that thread and not the caller.
+func keepBehind(w WindowID) (release func()) {
+	root := windows.HWND(w.Handle)
 	hwnd := uintptr(root)
-	if root == 0 || windows.GetForegroundWindow() == root {
+	// A handle Windows gave to another process's window since is not the
+	// window to change, nor to put back.
+	owned := func() bool {
+		var pid uint32
+		_, err := windows.GetWindowThreadProcessId(root, &pid)
+		return err == nil && pid == w.PID
+	}
+	if root == 0 || !owned() || windows.GetForegroundWindow() == root {
 		return func() {}
 	}
 	var undo []func()
@@ -64,6 +74,9 @@ func keepBehind(root windows.HWND) (release func()) {
 		undo = append(undo, func() { _, _, _ = procEnableWindow.Call(hwnd, 1) })
 	}
 	return func() {
+		if !owned() {
+			return
+		}
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
 		}
