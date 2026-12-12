@@ -486,6 +486,9 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
+  // Rules belong to the selected project while projects are on; channels
+  // serve every project.
+  const projectLabel = useProjectLabel();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -494,11 +497,18 @@ function NotificationHeader({
             <I18nText text={'Notifications'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={
-                'Choose where this server sends workflow updates, and when.'
-              }
-            />
+            {activeTab === 'rules' && projectLabel ? (
+              <I18nText
+                text="Choose where the {project} project sends workflow updates, and when."
+                values={{ project: projectLabel }}
+              />
+            ) : (
+              <I18nText
+                text={
+                  'Choose where this server sends workflow updates, and when.'
+                }
+              />
+            )}
           </p>
         </div>
         {activeTab === 'rules' && canChangeChannels && (
