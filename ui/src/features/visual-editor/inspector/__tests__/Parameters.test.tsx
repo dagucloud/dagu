@@ -223,13 +223,16 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
         name: 'github',
         provider: ConnectionProviderName.oauth2,
         status: ConnectionStatus.connected,
+        tools: { state: 'none' },
       },
       {
         name: 'gitlab',
         provider: ConnectionProviderName.oauth2,
         status: ConnectionStatus.connected,
+        tools: { state: 'none' },
       },
     ],
+    refresh: vi.fn(),
   };
   const step = (connection: string): StepView => ({
     ...httpStep,

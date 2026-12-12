@@ -20,46 +20,54 @@ const tracker: EditorConnectionHint = {
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
   status: ConnectionStatus.connected,
-  servers: [
-    {
-      server: '',
-      tools: [
-        {
-          name: 'create_issue',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              title: { type: 'string', description: 'Issue title' },
-              labels: { type: 'array' },
+  tools: {
+    state: 'ready',
+    servers: [
+      {
+        server: '',
+        tools: [
+          {
+            name: 'create_issue',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Issue title' },
+                labels: { type: 'array' },
+              },
             },
           },
-        },
-        { name: 'list_issues', inputSchema: { type: 'object' } },
-      ],
-    },
-  ],
+          { name: 'list_issues', inputSchema: { type: 'object' } },
+        ],
+      },
+    ],
+  },
 };
 const github: EditorConnectionHint = {
   name: 'github',
   provider: ConnectionProviderName.oauth2,
   status: ConnectionStatus.connected,
+  tools: { state: 'none' },
 };
 // A connection whose services are presets with MCP servers.
 const notes: EditorConnectionHint = {
   name: 'notes',
   provider: ConnectionProviderName.google,
   status: ConnectionStatus.needs_reconnect,
-  servers: [
-    {
-      server: 'drive',
-      tools: [{ name: 'add_note', inputSchema: { type: 'object' } }],
-    },
-  ],
+  tools: {
+    state: 'ready',
+    servers: [
+      {
+        server: 'drive',
+        tools: [{ name: 'add_note', inputSchema: { type: 'object' } }],
+      },
+    ],
+  },
 };
 const claude: EditorConnectionHint = {
   name: 'claude',
   provider: ConnectionProviderName.model,
   status: ConnectionStatus.connected,
+  tools: { state: 'none' },
 };
 
 // The with block of an mcp.call step that names tracker.

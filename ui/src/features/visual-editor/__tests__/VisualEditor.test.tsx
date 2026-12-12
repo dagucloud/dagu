@@ -587,13 +587,16 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
               name: 'github',
               provider: ConnectionProviderName.oauth2,
               status: ConnectionStatus.connected,
+              tools: { state: 'none' },
             },
             {
               name: 'tracker',
               provider: ConnectionProviderName.mcp,
               status: ConnectionStatus.connected,
+              tools: { state: 'unread' },
             },
           ],
+          refresh: vi.fn(),
         },
       });
       openForm('ve-canvas-node-steps[0]');

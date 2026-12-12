@@ -10,6 +10,19 @@ import {
 
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
+/**
+ * The MCP servers of a connection and their tools, as the editor read them.
+ * `none` for a connection without MCP servers, and `unread` while no step
+ * names the connection: the editor lists the tools of a named connection
+ * alone.
+ */
+export type EditorConnectionTools =
+  | { state: 'none' }
+  | { state: 'unread' }
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'ready'; servers: ConnectionToolServer[] };
+
 /** A connection of the DAG's workspace, as the editor offers it. */
 export interface EditorConnectionHint {
   name: string;
@@ -17,22 +30,27 @@ export interface EditorConnectionHint {
   status: ConnectionStatus;
   /** The account that the connection signed in as, when it names one. */
   account?: string;
-  /** The connection's MCP servers and their tools, once listed. */
-  servers?: ConnectionToolServer[];
+  tools: EditorConnectionTools;
 }
 
 /**
  * The connections of the DAG's workspace, or of its project while projects
- * are on, as an editor session reads them once. `unavailable` while
- * connections are off, before the DAG is read, and for a DAG of a remote
- * node, whose connections this server does not serve. `workspace` is the
- * workspace that the list was read for, as the connection pages name it.
+ * are on, as the editor reads them. `unavailable` while connections are
+ * off, before the DAG is read, and for a DAG of a remote node, whose
+ * connections this server does not serve. `workspace` is the workspace
+ * that the list was read for, as the connection pages name it. `refresh`
+ * reads the list again, and the tools that failed to list.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
   | { state: 'loading' }
-  | { state: 'failed' }
-  | { state: 'ready'; workspace: string; list: EditorConnectionHint[] };
+  | { state: 'failed'; refresh(): void }
+  | {
+      state: 'ready';
+      workspace: string;
+      list: EditorConnectionHint[];
+      refresh(): void;
+    };
 
 /** The connections of an editor without a list. */
 export const NO_CONNECTIONS: EditorConnections = { state: 'unavailable' };
@@ -174,7 +192,8 @@ function toolCompletionRules(
   connection: EditorConnectionHint,
   base: Record<string, JSONSchema>
 ): JSONSchema[] {
-  const servers = connection.servers ?? [];
+  const servers =
+    connection.tools.state === 'ready' ? connection.tools.servers : [];
   const rules: JSONSchema[] = [];
   const services = servers.map((s) => s.server).filter(Boolean);
   if (services.length > 0) {

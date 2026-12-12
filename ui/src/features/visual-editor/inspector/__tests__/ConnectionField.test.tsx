@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import type {
   EditorConnectionHint,
@@ -36,26 +36,30 @@ const github: EditorConnectionHint = {
   provider: ConnectionProviderName.oauth2,
   status: ConnectionStatus.connected,
   account: 'octocat',
+  tools: { state: 'none' },
 };
 const drive: EditorConnectionHint = {
   name: 'drive',
   provider: ConnectionProviderName.google,
   status: ConnectionStatus.needs_reconnect,
   account: 'ops@example.com',
+  tools: { state: 'unread' },
 };
 const tracker: EditorConnectionHint = {
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
   status: ConnectionStatus.connected,
+  tools: { state: 'unread' },
 };
 const claude: EditorConnectionHint = {
   name: 'claude',
   provider: ConnectionProviderName.model,
   status: ConnectionStatus.connected,
+  tools: { state: 'none' },
 };
 
 function ready(list: EditorConnectionHint[]): EditorConnections {
-  return { state: 'ready', workspace: 'ops', list };
+  return { state: 'ready', workspace: 'ops', list, refresh: vi.fn() };
 }
 
 function renderField(
@@ -240,7 +244,7 @@ describe('ConnectionField', () => {
   it.each<EditorConnections>([
     { state: 'unavailable' },
     { state: 'loading' },
-    { state: 'failed' },
+    { state: 'failed', refresh: vi.fn() },
   ])('takes text while the list is $state', (connections) => {
     const { onChange } = renderField({ connection: 'github' }, { connections });
     const input = screen.getByRole('textbox', { name: 'connection' });
