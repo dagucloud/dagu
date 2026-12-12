@@ -63,6 +63,7 @@ import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { cn } from '@/lib/utils';
 import { WorkspaceKind, workspaceNameForSelection } from '@/lib/workspace';
 import {
@@ -1211,14 +1212,15 @@ function NotificationRulesContent() {
   }, [canConfigureWorkspaceRoutes, workspaceRoutesData]);
 
   // Each scope keeps its draft while the other is shown.
-  useHoldUnsavedEdits(
+  const draftUnsaved =
     !sameRouteSet(globalRoutes, routeSetDraftFromAPI(globalRoutesData)) ||
-      (canConfigureWorkspaceRoutes &&
-        !sameRouteSet(
-          workspaceRoutes,
-          routeSetDraftFromAPI(workspaceRoutesData)
-        ))
-  );
+    (canConfigureWorkspaceRoutes &&
+      !sameRouteSet(
+        workspaceRoutes,
+        routeSetDraftFromAPI(workspaceRoutesData)
+      ));
+  useHoldUnsavedEdits(draftUnsaved);
+  const switchGuard = useProjectSwitchGuard(draftUnsaved);
 
   const isWorkspaceScope =
     activeScope === 'workspace' && canConfigureWorkspaceRoutes;
@@ -1606,6 +1608,7 @@ function NotificationRulesContent() {
         routes={activeDraft.routes}
         onAdd={addRoute}
       />
+      {switchGuard}
     </div>
   );
 }

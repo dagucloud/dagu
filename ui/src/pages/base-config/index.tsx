@@ -9,6 +9,7 @@ import DAGEditorWithDocs from '@/features/dags/components/dag-editor/DAGEditorWi
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
+import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
 import { workspaceNameForSelection } from '@/lib/workspace';
 import { useProjectLabel } from '@/contexts/ProjectContext';
 import { AppBarContext } from '../../contexts/AppBarContext';
@@ -39,6 +40,7 @@ function BaseConfigPage(): React.ReactNode {
   const [globalDirty, setGlobalDirty] = React.useState(false);
   const [workspaceDirty, setWorkspaceDirty] = React.useState(false);
   useHoldUnsavedEdits(globalDirty || workspaceDirty);
+  const switchGuard = useProjectSwitchGuard(globalDirty || workspaceDirty);
   const saveHandlerRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
@@ -355,6 +357,7 @@ function BaseConfigPage(): React.ReactNode {
           }
         />
       )}
+      {switchGuard}
     </div>
   );
 }
