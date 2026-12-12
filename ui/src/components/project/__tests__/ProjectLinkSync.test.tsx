@@ -43,14 +43,14 @@ function location(): string {
   return screen.getByTestId('location').textContent ?? '';
 }
 
-function renderLink(path: string, state?: unknown) {
+function renderLink(path: string, state?: unknown, selected = 'default') {
   const selectProject = vi.fn();
   const value: ProjectContextValue = {
     enabled: true,
     projects: [DEFAULT, INFRA],
     loaded: true,
     error: null,
-    project: 'default',
+    project: selected,
     selectProject,
     refresh: vi.fn(),
   };
@@ -82,6 +82,17 @@ describe('ProjectLinkSync', () => {
     expect(showToast).not.toHaveBeenCalled();
   });
 
+  // A link opens the page in its project from the first render; selecting
+  // it keeps it for the next visit.
+  it('keeps the project of a link that the page opened in', () => {
+    const { selectProject } = renderLink(
+      '/dags/etl?project=infra',
+      undefined,
+      'infra'
+    );
+    expect(selectProject).toHaveBeenCalledWith('infra');
+  });
+
   it('says so when the user cannot see the project a link names', () => {
     const { selectProject } = renderLink('/dags/etl?project=secret');
     expect(selectProject).not.toHaveBeenCalled();
@@ -98,14 +109,13 @@ describe('ProjectLinkSync', () => {
     );
   });
 
-  it('names the shown project in place of one the user cannot see', async () => {
+  // Naming another project in its place would point the address at a page
+  // of the same name there.
+  it('keeps a link to a project the user cannot see', () => {
     renderLink('/wiki/runbook?project=secret');
-    await waitFor(() =>
-      expect(location()).toBe('/wiki/runbook?project=default')
-    );
+    expect(location()).toBe('/wiki/runbook?project=secret');
     expect(showToast).toHaveBeenCalledTimes(1);
   });
-
   // A run opened over a list keeps the list behind it.
   it('keeps the state of the page it names the project in', async () => {
     renderLink('/dags/etl', { background: 'runs' });

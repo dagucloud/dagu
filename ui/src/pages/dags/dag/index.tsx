@@ -93,14 +93,14 @@ function projectsWithDAG(error: unknown): string[] {
 
 /**
  * Says that the project shown has no workflow called fileName, and links the
- * page in each project that the API names as having one.
+ * page in each project that the 404s of errors name as having one.
  */
 function NotInProject({
   fileName,
-  error,
+  errors,
 }: {
   fileName: string;
-  error: unknown;
+  errors: unknown[];
 }): ReactNode {
   const { ts } = useI18n();
   const location = useLocation();
@@ -115,7 +115,7 @@ function NotInProject({
           values={{ project: shown, name: <code>{fileName}</code> }}
         />
       </span>
-      {projectsWithDAG(error).map((name) => (
+      {[...new Set(errors.flatMap(projectsWithDAG))].map((name) => (
         <Link
           key={name}
           to={projectLink(page, name)}
@@ -474,7 +474,12 @@ function DAGDetails() {
                     title={ts('Run not found')}
                     description={
                       projectsOn ? (
-                        <NotInProject fileName={fileName} error={dagError} />
+                        // A run names its workflow by the DAG name, which
+                        // may differ from the name of its file.
+                        <NotInProject
+                          fileName={fileName}
+                          errors={[dagError, linkedRunError]}
+                        />
                       ) : (
                         ts('This run may have been deleted.')
                       )
@@ -499,7 +504,7 @@ function DAGDetails() {
                     title={ts('Workflow not found')}
                     description={
                       projectsOn ? (
-                        <NotInProject fileName={fileName} error={dagError} />
+                        <NotInProject fileName={fileName} errors={[dagError]} />
                       ) : (
                         <I18nTemplate
                           text="No workflow named {name} exists. It may have been renamed or deleted."

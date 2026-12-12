@@ -39,25 +39,24 @@ export function ProjectLinkSync(): null {
     handled.current = linked;
     const match = findProject(projects, linked);
     if (match) {
-      // Selecting keeps the project for the next visit too. The address of
-      // the project shown names it already.
-      if (match.name !== project) selectProject(match.name);
+      // Selecting keeps the project for the next visit too.
+      selectProject(match.name);
       return;
     }
     showToast(t('common.projectNotFound', { project: linked }), {
       variant: 'error',
     });
-  }, [enabled, linked, loaded, project, projects, selectProject, showToast, t]);
+  }, [enabled, linked, loaded, projects, selectProject, showToast, t]);
 
-  // A link's project, when the user can see it, decides; the effect above
-  // selects it.
+  // A link's project decides, also one the user cannot see: naming another
+  // project in its place would point the address at a resource of the same
+  // name there.
   const unnamed =
     enabled &&
     loaded &&
     !!project &&
-    showsProjectResource(location.pathname) &&
-    linked.toLowerCase() !== project.toLowerCase() &&
-    !findProject(projects, linked);
+    !linked &&
+    showsProjectResource(location.pathname);
   React.useEffect(() => {
     if (!unnamed) return;
     const query = new URLSearchParams(location.search);
