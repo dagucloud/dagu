@@ -5,17 +5,22 @@ import { ConnectionProviderName, type components } from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
+import { useConnectionAttentionChange } from '@/hooks/useConnectionAttention';
+import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
 import React from 'react';
-import type { EditorConnectionHint } from './connectionSchema';
+import {
+  NO_CONNECTIONS,
+  type EditorConnections,
+  type EditorConnectionTools,
+} from './connectionSchema';
 
 type Connection = components['schemas']['Connection'];
-type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
-/** How the API names the workspace of DAGs without a workspace label. */
-const GLOBAL_WORKSPACE = 'global';
-
-/** Each server keeps its own connections, so the editor reads this one's. */
-const LOCAL_NODE = 'local';
+const LOADING: EditorConnections = { state: 'loading' };
+const NO_TOOLS: EditorConnectionTools = { state: 'none' };
+const UNREAD_TOOLS: EditorConnectionTools = { state: 'unread' };
+const LOADING_TOOLS: EditorConnectionTools = { state: 'loading' };
+const FAILED_TOOLS: EditorConnectionTools = { state: 'failed' };
 
 /**
  * A literal connection name after a `connection:` key, in a block or a flow
@@ -34,31 +39,35 @@ function hasTools(connection: Connection): boolean {
 }
 
 /**
- * Returns the connections of the DAG's workspace for the editor's
- * completion, with the tools of each one that spec names. The list is read
- * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. It reads nothing and returns no connection
- * while connections are off, while workspace is null because the DAG is not
- * read yet, or for a DAG of a remote node, whose connections this server
- * does not serve.
+ * Returns the connections of the DAG's workspace, or of the page's project
+ * while projects are on, for the editor, with the tools of each one that
+ * spec names. The list is read once, and the tools of each connection once,
+ * for the editor's session: a keystroke reads nothing. Both are read again
+ * on refresh, and when the live connection attention changes, as when a
+ * connection is reconnected in another tab. It reads nothing and is
+ * unavailable while connections are off, while workspace is null because
+ * the DAG is not read yet, or for a DAG of a remote node, whose connections
+ * this server does not serve.
  */
 export function useEditorConnections(
   workspace: string | null,
   remoteNode: string,
   spec: string | null
-): EditorConnectionHint[] {
+): EditorConnections {
   const enabled =
-    useConfig()?.connectionsEnabled === true &&
+    useConfig().connectionsEnabled === true &&
     workspace !== null &&
     remoteNode === LOCAL_NODE;
   const client = useClient();
-  const scope = workspace || GLOBAL_WORKSPACE;
-  const { data } = useQuery(
+  // A project owns the connections of its DAGs, whatever their labels.
+  const scope = useConnectionWorkspace(workspace);
+  const { data, error, mutate } = useQuery(
     '/connections',
     whenEnabled(enabled, {
       params: { query: { workspace: scope, remoteNode: LOCAL_NODE } },
     }),
-    // A failed list completes nothing, as a failed tools listing does.
+    // A failed list completes nothing, as a failed tools listing does, and
+    // the forms take a connection name as text.
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
@@ -82,11 +91,10 @@ export function useEditorConnections(
   }, [connections, spec]);
 
   // Tools by workspace and name: another DAG's workspace has its own
-  // connections.
+  // connections. A key without an entry is not asked yet.
   const [tools, setTools] = React.useState<
-    Record<string, ConnectionToolServer[]>
+    Record<string, EditorConnectionTools>
   >({});
-  const requested = React.useRef(new Set<string>());
   const toolsKey = React.useCallback(
     (name: string) => JSON.stringify([scope, name]),
     [scope]
@@ -96,13 +104,24 @@ export function useEditorConnections(
     if (!namedKey) {
       return;
     }
-    for (const name of namedKey.split('\n')) {
-      const key = toolsKey(name);
-      if (requested.current.has(key)) {
-        continue;
+    const unasked = namedKey
+      .split('\n')
+      .filter((name) => tools[toolsKey(name)] === undefined);
+    if (unasked.length === 0) {
+      return;
+    }
+    const settle = (key: string, state: EditorConnectionTools) =>
+      setTools((prev) => ({ ...prev, [key]: state }));
+    setTools((prev) => {
+      const next = { ...prev };
+      for (const name of unasked) {
+        next[toolsKey(name)] = LOADING_TOOLS;
       }
-      requested.current.add(key);
-      // A failed listing completes no tool, and is not asked again.
+      return next;
+    });
+    for (const name of unasked) {
+      const key = toolsKey(name);
+      // A failed listing completes no tool, and is asked again on refresh.
       void client
         .GET('/connections/{name}/tools', {
           params: {
@@ -110,22 +129,46 @@ export function useEditorConnections(
             query: { workspace: scope, remoteNode: LOCAL_NODE },
           },
         })
-        .then(({ data: listed }) => {
-          if (listed) {
-            setTools((prev) => ({ ...prev, [key]: listed.servers }));
-          }
-        })
-        .catch(() => undefined);
+        .then(({ data: listed }) =>
+          settle(
+            key,
+            listed ? { state: 'ready', servers: listed.servers } : FAILED_TOOLS
+          )
+        )
+        .catch(() => settle(key, FAILED_TOOLS));
     }
-  }, [client, namedKey, scope, toolsKey]);
+  }, [client, namedKey, scope, tools, toolsKey]);
 
-  return React.useMemo(
-    () =>
-      (connections ?? []).map((connection) => ({
+  const refresh = React.useCallback(() => {
+    void mutate();
+    setTools((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([, entry]) => entry.state !== 'failed')
+      )
+    );
+  }, [mutate]);
+  useConnectionAttentionChange(enabled, refresh);
+
+  return React.useMemo((): EditorConnections => {
+    if (!enabled) {
+      return NO_CONNECTIONS;
+    }
+    if (!connections) {
+      return error ? { state: 'failed', refresh } : LOADING;
+    }
+    return {
+      state: 'ready',
+      workspace: scope,
+      list: connections.map((connection) => ({
         name: connection.name,
         provider: connection.provider,
-        servers: tools[toolsKey(connection.name)],
+        status: connection.status,
+        account: connection.account || undefined,
+        tools: hasTools(connection)
+          ? (tools[toolsKey(connection.name)] ?? UNREAD_TOOLS)
+          : NO_TOOLS,
       })),
-    [connections, tools, toolsKey]
-  );
+      refresh,
+    };
+  }, [connections, enabled, error, refresh, scope, tools, toolsKey]);
 }
