@@ -8,6 +8,7 @@
 //! shows the splash page.
 
 use std::io::{self, BufReader, Read};
+use std::sync::atomic::Ordering;
 
 use tauri::http::header::{ACCEPT, CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use tauri::http::{HeaderValue, Method, Request, Response, StatusCode};
@@ -60,9 +61,8 @@ const REFUSED: &str = "The Dagu Desktop window does not take passwords or issue 
 /// How many seconds the page that says why Dagu is not available waits
 /// before it loads its address again.
 const RETRY_SECONDS: u32 = 3;
-/// The page that the window shows while Dagu starts. It does not load its
-/// address again, as each load would be a refused request; the app loads
-/// the window again once the socket accepts the desktop user.
+/// Only an unavailable server gets a retry. While sign-in is pending the
+/// app reloads the page once the socket accepts the desktop user.
 const SPLASH: &str = include_str!("../../../splash/index.html");
 
 /// Answers request, a request of a page of the window.
@@ -157,19 +157,22 @@ fn unavailable(request: &Request<Vec<u8>>, reason: &Unavailable) -> Response<Vec
     if !wants_page(request) {
         return json_error(StatusCode::BAD_GATEWAY, "bad_gateway", &reason.0);
     }
-    let page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"refresh\" content=\"{}\"><title>{}</title>\
-         <style>:root{{color-scheme:light dark}}body{{font-family:-apple-system,BlinkMacSystemFont,\
-         'Segoe UI',Roboto,sans-serif;margin:0;min-height:100vh;display:flex;flex-direction:column;\
-         align-items:center;justify-content:center;gap:12px}}h1{{font-size:20px;margin:0}}\
-         p{{margin:0;font-size:14px}}</style></head><body><h1>Dagu is not available</h1>\
-         <p>{}</p><p><a href=\"/\">Try again</a></p></body></html>",
-        RETRY_SECONDS,
-        super::TITLE,
-        escape(&reason.0)
+    html(
+        StatusCode::BAD_GATEWAY,
+        retry_page(reason, super::STARTING.load(Ordering::Relaxed)),
+    )
+}
+
+fn retry_page(reason: &Unavailable, starting: bool) -> String {
+    let page = SPLASH.replace(
+        "<!-- refresh -->",
+        &format!("<meta http-equiv=\"refresh\" content=\"{RETRY_SECONDS}\">"),
     );
-    html(StatusCode::BAD_GATEWAY, page)
+    if starting {
+        page
+    } else {
+        page.replace("<!-- reason -->", &escape(&reason.0))
+    }
 }
 
 /// Answers the root of the origin, where the window opens, with a page that
@@ -355,6 +358,15 @@ mod tests {
                 .all(|request| !request.head.starts_with("GET /dags ")),
             "the page reached Dagu"
         );
+    }
+
+    #[test]
+    fn retry_during_startup() {
+        let reason = Unavailable("Dagu is not running.".to_owned());
+        let page = retry_page(&reason, true);
+        assert!(page.contains("Starting Dagu"));
+        assert!(!page.contains(&reason.0));
+        assert!(page.contains("http-equiv=\"refresh\""));
     }
 
     #[test]

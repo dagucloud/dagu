@@ -32,7 +32,7 @@ mod streams;
 mod webview2;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
@@ -71,6 +71,9 @@ const LABEL_PREFIX: &str = "dagu-";
 /// Numbers the windows of Dagu.
 static NEXT_WINDOW: AtomicU32 = AtomicU32::new(0);
 
+/// The first window can open before the background service starts.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
 /// Runs the app until the user quits it from the tray, or closes its last
 /// window when it has no tray. With hidden, it starts in the tray without a
 /// window.
@@ -93,12 +96,17 @@ pub(crate) fn run(hidden: bool) {
             .plugin(crate::update::plugin())
             .setup(move |app| {
                 crate::update::setup(app.handle());
+                STARTING.store(true, Ordering::Relaxed);
                 // Without a tray, nothing but the window shows the app.
                 if !tray::setup(app.handle()) || !hidden {
                     show(app.handle());
                 }
                 crate::update::start(app.handle());
-                startup::begin(app.handle());
+                let handle = app.handle().clone();
+                thread::spawn(move || {
+                    startup::begin(&handle);
+                    STARTING.store(false, Ordering::Relaxed);
+                });
                 #[cfg(unix)]
                 thread::spawn(crate::tools::refresh);
                 Ok(())

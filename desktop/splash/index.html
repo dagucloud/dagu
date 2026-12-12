@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- refresh -->
     <title>Dagu</title>
     <!-- Colors follow the web UI's theme tokens (ui/src/styles/global.css). -->
     <style>
@@ -14,7 +15,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         color-scheme: light dark;
         --background: #f9f9fa;
         --foreground: #111114;
-        --muted-foreground: #6b6b76;
+        --muted-foreground: #60606b;
+        --primary: #5d4fe0;
       }
 
       @media (prefers-color-scheme: dark) {
@@ -22,12 +24,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
           --background: #0e0e11;
           --foreground: #ededf0;
           --muted-foreground: #9a9aa5;
+          --primary: #6a5ce8;
         }
       }
 
       html,
       body {
-        height: 100%;
+        min-height: 100vh;
         margin: 0;
       }
 
@@ -36,7 +39,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 16px;
+        gap: 12px;
+        text-align: center;
         background: var(--background);
         color: var(--foreground);
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
@@ -50,6 +54,16 @@ SPDX-License-Identifier: GPL-3.0-or-later
         height: 40px;
       }
 
+      @media (prefers-reduced-motion: no-preference) {
+        circle {
+          animation: pulse 1.5s ease-in-out infinite;
+        }
+
+        @keyframes pulse {
+          50% { opacity: 0.35; }
+        }
+      }
+
       h1 {
         margin: 0;
         font-size: 20px;
@@ -59,9 +73,37 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
       p {
         margin: 0;
-        font-size: 14px;
+        font-size: 13px;
+        line-height: 1.5;
         color: var(--muted-foreground);
       }
+
+      #reason {
+        max-width: min(80vw, 480px);
+        overflow-wrap: anywhere;
+        user-select: text;
+      }
+
+      #reason:empty,
+      #reason:empty ~ .retry,
+      #reason:not(:empty) ~ .starting {
+        display: none;
+      }
+
+      button {
+        margin-top: 14px;
+        padding: 7px 16px;
+        border: 0;
+        border-radius: 6px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        color: white;
+        background: var(--primary);
+      }
+
+      button:hover { filter: brightness(0.94); }
+      button:focus-visible { outline-offset: 3px; }
     </style>
   </head>
   <body>
@@ -76,6 +118,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
       <circle cx="11.5" cy="24" r="5.4" fill="currentColor" />
     </svg>
     <h1>Dagu</h1>
-    <p>Starting Dagu…</p>
+    <p id="reason"><!-- reason --></p>
+    <p role="status" class="starting">Starting Dagu…</p>
+    <div class="retry">
+      <p>Retrying automatically. If Dagu is stopped, choose Start Dagu in the Dagu menu.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </div>
   </body>
 </html>
