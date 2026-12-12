@@ -512,3 +512,106 @@ func stub[T any](t *testing.T, bound *T, fake T) {
 	*bound = fake
 	t.Cleanup(func() { *bound = saved })
 }
+
+// A click sent to a window behind another application's reaches it, and the
+// pointer and the front application stay where a person has them.
+func TestDarwinClickInBackgroundWindow(t *testing.T) {
+	if os.Getenv("DAGU_DESKTOP_E2E") != "1" {
+		t.Skip("set DAGU_DESKTOP_E2E=1 to run on an interactive desktop")
+	}
+	require.NoError(t, Check().Err())
+	backend, err := newDarwinBackend()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = backend.Close() })
+	require.True(t, loadWindowInput(), "the system offers window input")
+
+	var presses pressLog
+	probe := startFixture(t, "testdata/click.js", &presses)
+	target := findWindow(t, backend, probe, "dagu-click-e2e")
+	front := startFixture(t, "testdata/windows.js", nil)
+	require.NoError(t, backend.Raise(findWindow(t, backend, front, "dagu-fixed-e2e")))
+	require.Eventually(t, func() bool { return frontProcess() == int32(front.Process.Pid) }, 15*time.Second, 100*time.Millisecond,
+		"the other application never took the front")
+	px, py, err := backend.Position()
+	require.NoError(t, err)
+
+	centre := image.Pt((target.Bounds.Min.X+target.Bounds.Max.X)/2, (target.Bounds.Min.Y+target.Bounds.Max.Y)/2)
+	require.NoError(t, backend.ClickIn(target, centre.X, centre.Y, 1))
+
+	assert.Eventually(t, func() bool { return presses.count() == 1 }, 3*time.Second, 50*time.Millisecond,
+		"the click never reached the window in the background")
+	// A person at the desktop may have moved the pointer or brought another
+	// application forward meanwhile; the click itself did neither.
+	assert.NotEqual(t, int32(probe.Process.Pid), frontProcess(), "the window's application did not come forward")
+	x, y, err := backend.Position()
+	require.NoError(t, err)
+	assert.False(t, image.Pt(x, y).In(target.Bounds) && !image.Pt(px, py).In(target.Bounds), "the pointer did not go to the window")
+	if image.Pt(px, py) != centre {
+		assert.NotEqual(t, centre, image.Pt(x, y), "the pointer did not go to the clicked position")
+	}
+}
+
+// lineLog collects the lines a fixture prints.
+type lineLog struct {
+	mu  sync.Mutex
+	out strings.Builder
+}
+
+func (l *lineLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.out.Write(p)
+}
+
+func (l *lineLog) has(line string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Contains(l.out.String(), line+"\n")
+}
+
+// Text and keys sent to a window behind another application's reach it,
+// though another window of its application had the keyboard, which gets it
+// back; the front application stays in front.
+func TestDarwinTypeInBackgroundWindow(t *testing.T) {
+	if os.Getenv("DAGU_DESKTOP_E2E") != "1" {
+		t.Skip("set DAGU_DESKTOP_E2E=1 to run on an interactive desktop")
+	}
+	require.NoError(t, Check().Err())
+	backend, err := newDarwinBackend()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = backend.Close() })
+	require.True(t, loadWindowInput(), "the system offers window input")
+
+	var lines lineLog
+	probe := startFixture(t, "testdata/typing.js", &lines)
+	target := findWindow(t, backend, probe, "dagu-typing-e2e")
+	other := findWindow(t, backend, probe, "dagu-typing-other-e2e")
+	front := startFixture(t, "testdata/windows.js", nil)
+	require.NoError(t, backend.Raise(findWindow(t, backend, front, "dagu-fixed-e2e")))
+	require.Eventually(t, func() bool { return frontProcess() == int32(front.Process.Pid) }, 15*time.Second, 100*time.Millisecond,
+		"the other application never took the front")
+
+	app := axUIElementCreateApplication(int32(probe.Process.Pid))
+	defer cfRelease(app)
+	// keyboardIsBack checks, the moment an input returns, that the window
+	// that had the keyboard has it again.
+	keyboardIsBack := func() {
+		key, _, _ := keyWindowNumber(app)
+		assert.Equal(t, uint32(other.Handle), key, "the window that had the keyboard has it again")
+	}
+	require.Eventually(t, func() bool {
+		key, _, _ := keyWindowNumber(app)
+		return key == uint32(other.Handle)
+	}, 5*time.Second, 50*time.Millisecond, "the other window never had the keyboard")
+
+	// Fifteen units and then a character of two, which no event splits.
+	const text = "héllo 世界 abcdefg😀"
+	require.NoError(t, backend.TypeIn(target, text))
+	keyboardIsBack()
+	assert.Eventually(t, func() bool { return lines.has("value:" + text) }, 3*time.Second, 50*time.Millisecond, "the text never reached the field")
+	require.NoError(t, backend.KeyIn(target, KeyEnter))
+	keyboardIsBack()
+	assert.Eventually(t, func() bool { return lines.has("enter") }, 3*time.Second, 50*time.Millisecond, "Return never reached the field")
+
+	assert.NotEqual(t, int32(probe.Process.Pid), frontProcess(), "the window's application did not come forward")
+}

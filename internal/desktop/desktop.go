@@ -57,6 +57,27 @@ type ASCIITyper interface {
 	ASCIITyping(ctx context.Context) (restore func() error, err error)
 }
 
+// ErrWindowInput reports that input cannot be sent to a window where it
+// is, before any of it was sent, so it has to go to the desktop.
+var ErrWindowInput = errors.New("input cannot be sent to the window in the background")
+
+// WindowInput is a Backend that sends input to one window where it is,
+// behind another application's or covered by one, and leaves the pointer,
+// the keyboard focus and the application in front to the person. Each
+// method returns ErrWindowInput, having sent nothing, when the window
+// cannot take the input there.
+type WindowInput interface {
+	// SendsToWindows reports whether the system offers the route at all.
+	SendsToWindows() bool
+	// ClickIn clicks the left button at a position, in screenshot pixels.
+	ClickIn(w WindowID, x, y, clicks int) error
+	// TypeIn types text into the element of the window that has its
+	// keyboard focus.
+	TypeIn(w WindowID, text string) error
+	// KeyIn presses a key with modifiers held.
+	KeyIn(w WindowID, key Key, modifiers ...Key) error
+}
+
 // Backend is the operating system's side of a Driver.
 type Backend interface {
 	// Capture returns the primary display in physical pixels.
@@ -213,6 +234,8 @@ type Driver struct {
 	backend Backend
 	// typer is the backend where it switches input sources for typing.
 	typer ASCIITyper
+	// window is the backend where it sends input to one window.
+	window WindowInput
 	// lastInput is when the driver last sent input.
 	lastInput time.Time
 	// owned are the processes whose windows the driver never operates: its
@@ -243,8 +266,63 @@ func New(backend Backend) *Driver {
 	d := &Driver{}
 	d.backend = inputClock{Backend: backend, last: &d.lastInput}
 	d.typer, _ = backend.(ASCIITyper)
+	if window, ok := backend.(WindowInput); ok && window.SendsToWindows() {
+		d.window = window
+	}
 	return d
 }
+
+// SendsToWindows reports a desktop where input can go to one window where
+// it is; see WindowInput.
+func (d *Driver) SendsToWindows() bool { return d.window != nil }
+
+// ClickIn clicks the left button count times at a position in a window
+// where the window is.
+func (d *Driver) ClickIn(w WindowID, at image.Point, count int) error {
+	if d.window == nil {
+		return ErrWindowInput
+	}
+	defer d.sent()
+	return d.window.ClickIn(w, at.X, at.Y, max(count, 1))
+}
+
+// TypeIn types text into a window where the window is.
+func (d *Driver) TypeIn(w WindowID, text string) error {
+	if d.window == nil {
+		return ErrWindowInput
+	}
+	defer d.sent()
+	return d.window.TypeIn(w, text)
+}
+
+// PressKeysIn presses a chord, its last key with the others held, repeat
+// times in a window where the window is.
+func (d *Driver) PressKeysIn(ctx context.Context, w WindowID, keys []Key, repeat int) error {
+	if d.window == nil {
+		return ErrWindowInput
+	}
+	if len(keys) == 0 {
+		return errors.New("no keys to press")
+	}
+	defer d.sent()
+	for sent := range max(repeat, 1) {
+		if err := d.window.KeyIn(w, keys[len(keys)-1], keys[:len(keys)-1]...); err != nil {
+			if sent > 0 {
+				// Earlier presses went, so this is no refusal to send.
+				return fmt.Errorf("after %d of %d presses: %v", sent, max(repeat, 1), err) //nolint:errorlint // ErrWindowInput must not match.
+			}
+			return err
+		}
+		if err := pause(ctx, inputDelay); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sent notes input the driver sent apart from its backend's desktop-wide
+// methods.
+func (d *Driver) sent() { d.lastInput = time.Now() }
 
 func (d *Driver) family() map[uint32]bool {
 	d.ownedOnce.Do(func() {

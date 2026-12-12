@@ -12,6 +12,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -464,4 +465,59 @@ func TestDriverMarksTheFocusedElement(t *testing.T) {
 		"mark post · type (0,0)-(640,480)",
 		"mark post · drag (6,6)-(224,124)",
 	}, marked)
+}
+
+// windowBackend is a recording backend that also sends input to one window.
+type windowBackend struct {
+	recordingBackend
+	// off makes the backend one whose system lacks the route.
+	off bool
+}
+
+func (b *windowBackend) SendsToWindows() bool { return !b.off }
+
+func (b *windowBackend) ClickIn(w desktop.WindowID, x, y, clicks int) error {
+	b.events = append(b.events, fmt.Sprintf("click in %d at %d,%d #%d", w.Handle, x, y, clicks))
+	return nil
+}
+
+func (b *windowBackend) TypeIn(w desktop.WindowID, text string) error {
+	b.events = append(b.events, fmt.Sprintf("type in %d %q", w.Handle, text))
+	return nil
+}
+
+func (b *windowBackend) KeyIn(w desktop.WindowID, key desktop.Key, modifiers ...desktop.Key) error {
+	b.events = append(b.events, fmt.Sprintf("key in %d %v+%s", w.Handle, modifiers, key))
+	return nil
+}
+
+// Input sent to one window goes through the backend's window route and
+// counts as the driver's own, so it is not taken for a person's. A backend
+// without the route, or whose system lacks it, sends nothing.
+func TestInputToOneWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		backend := &windowBackend{}
+		driver := desktop.New(backend)
+		require.True(t, driver.SendsToWindows())
+		w := desktop.WindowID{Handle: 7}
+		before := time.Now()
+		time.Sleep(time.Second)
+		require.NoError(t, driver.ClickIn(w, image.Pt(10, 20), 2))
+		require.NoError(t, driver.TypeIn(w, "hello"))
+		require.NoError(t, driver.PressKeysIn(t.Context(), w, []desktop.Key{desktop.KeyShift, desktop.KeyTab}, 2))
+		assert.Equal(t, []string{
+			"click in 7 at 10,20 #2", `type in 7 "hello"`, "key in 7 [shift]+tab", "key in 7 [shift]+tab",
+		}, backend.events)
+		assert.True(t, driver.InputSentAt().After(before))
+
+		for _, without := range []desktop.Backend{&recordingBackend{}, &windowBackend{off: true}} {
+			driver := desktop.New(without)
+			assert.False(t, driver.SendsToWindows())
+			assert.ErrorIs(t, driver.ClickIn(w, image.Pt(1, 1), 1), desktop.ErrWindowInput)
+			assert.ErrorIs(t, driver.TypeIn(w, "x"), desktop.ErrWindowInput)
+			assert.ErrorIs(t, driver.PressKeysIn(t.Context(), w, []desktop.Key{desktop.KeyEnter}, 1), desktop.ErrWindowInput)
+		}
+	})
 }
