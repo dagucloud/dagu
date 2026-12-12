@@ -988,6 +988,9 @@ Rules:
 - A missing project is listed as missing and is not scheduled. It keeps its
   registry entry, grants, binding, and state until its DAG directory returns
   or an admin deletes it.
+- A missing project has no DAGs and no wiki pages. Its DAG and wiki lists
+  and searches answer empty, and a search of every project still covers
+  the others. Creating a wiki page in it fails and makes no directory.
 - A project whose DAG directory is gone but which has a file running in
   place that exists is not missing, and keeps running that file.
 - A DAG directory renamed outside Dagu is not a project until an admin
@@ -1282,6 +1285,9 @@ Rules:
   asks before the switch.
 - Every page and live update reads the selected project. A run started
   from the run progress stack opens in the project it started in.
+- While the selected project is missing, every page but the projects page
+  says that its DAG directory is missing. For an admin, the notice links
+  to the projects page.
 - The name of a project appears only where people type it: CLI hints,
   `project_mappings`, and links.
 - Creating a project asks for a display name and suggests a name from it,
