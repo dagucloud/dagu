@@ -30,7 +30,7 @@ export function ProjectLinkGate({
 }): ReactNode {
   const routerLocation = useLocation();
   const { pathname, search } = location ?? routerLocation;
-  const { enabled, error, projects, project } = useProjects();
+  const { enabled, loaded, error, projects, project } = useProjects();
   const shown = useProjectLabel();
   const { t, ts } = useI18n();
   const linked = new URLSearchParams(search).get(PROJECT_PARAM)?.trim() ?? '';
@@ -39,16 +39,21 @@ export function ProjectLinkGate({
   // A failed reload keeps the list read before. Without any list, the page
   // waits for it; when it failed, the requests name the linked project, and
   // the server answers for one the user cannot see as for a missing one.
-  if (projects.length === 0) return error ? children : null;
+  if (projects.length === 0 && !loaded) return error ? children : null;
   if (findProject(projects, linked)) return children;
   return (
     <NotFoundState
       title={ts('Project not found')}
       description={t('common.projectNotFound', { project: linked })}
-      action={{
-        to: projectLink(list, project),
-        label: ts('Open {project}', { project: shown }),
-      }}
+      // A user with no role in any project has no list to open.
+      action={
+        projects.length > 0
+          ? {
+              to: projectLink(list, project),
+              label: ts('Open {project}', { project: shown }),
+            }
+          : undefined
+      }
     />
   );
 }

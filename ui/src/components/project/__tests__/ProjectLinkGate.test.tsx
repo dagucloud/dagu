@@ -54,7 +54,9 @@ describe('ProjectLinkGate', () => {
   it('shows nothing of a resource until the projects are known', () => {
     render(
       <MemoryRouter initialEntries={['/dags/forecast?project=weather']}>
-        <ProjectContext.Provider value={{ ...projectsOn, projects: [] }}>
+        <ProjectContext.Provider
+          value={{ ...projectsOn, projects: [], loaded: false }}
+        >
           <ProjectLinkGate>
             <p>resource of the selected project</p>
           </ProjectLinkGate>
@@ -62,6 +64,24 @@ describe('ProjectLinkGate', () => {
       </MemoryRouter>
     );
     expect(screen.queryByText('resource of the selected project')).toBeNull();
+  });
+
+  it('says the project was not found to a user with no project', () => {
+    render(
+      <MemoryRouter initialEntries={['/dags/forecast?project=weather']}>
+        <ProjectContext.Provider
+          value={{ ...projectsOn, projects: [], project: '' }}
+        >
+          <ProjectLinkGate>
+            <p>resource of the selected project</p>
+          </ProjectLinkGate>
+        </ProjectContext.Provider>
+      </MemoryRouter>
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Project not found' })
+    ).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
   });
 
   it('shows a resource of a project the user can see', () => {
