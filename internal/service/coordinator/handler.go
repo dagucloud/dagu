@@ -2269,14 +2269,20 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092.
+// take now, gets the error of Spec 092. A run of another project whose
+// matching workers all lack projects gets the error that names them.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
-		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
-			return errNoSandboxWorkers.Error()
+		needs := func() taskNeeds {
+			return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+		}
+		if err == nil {
+			shortfall := workerShortfall(workers, current, needs)
+			if errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoProjectWorkers) {
+				return shortfall.Error()
+			}
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
