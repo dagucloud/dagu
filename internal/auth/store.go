@@ -266,7 +266,8 @@ type ServiceAccountStore interface {
 	// account only after deleteKeys has deleted the account's keys, and
 	// keeps the account and its grant when deleteKeys fails. deleteKeys is
 	// required, and may be called again for the same account, so it must
-	// succeed when some or all of the keys are already gone. Each account
+	// succeed when some or all of the keys are already gone. No other write
+	// of the account runs between deleteKeys and its deletion. Each account
 	// changes only as read last, so a change made meanwhile is kept.
 	RemoveProjectGrants(
 		ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,

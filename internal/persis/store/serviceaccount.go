@@ -23,8 +23,9 @@ const maxServiceAccountNameLength = 64
 // unique across every process that opens the same collection and lock.
 type ServiceAccountStore struct {
 	col persis.Collection
-	// lock serializes the writes that set a name, each of which checks the
-	// name against every stored account.
+	// lock serializes every write of an account: one that sets a name checks
+	// it against every stored account, and RemoveProjectGrants deletes an
+	// account's keys only while no write can give the account a role.
 	lock persis.Lock
 }
 
@@ -133,12 +134,11 @@ func (s *ServiceAccountStore) updateOnce(ctx context.Context, id, name string, d
 	if err := persis.Decode(rec, &stored); err != nil {
 		return fmt.Errorf("service account store: decode existing: %w", err)
 	}
-	if stored.Name == name {
-		return s.swap(ctx, rec, data)
-	}
 	return s.lock.Do(ctx, func(held func() error) error {
-		if err := s.checkNameFree(ctx, id, name); err != nil {
-			return err
+		if stored.Name != name {
+			if err := s.checkNameFree(ctx, id, name); err != nil {
+				return err
+			}
 		}
 		if err := held(); err != nil {
 			return err
@@ -188,6 +188,16 @@ func (s *ServiceAccountStore) RemoveProjectGrants(
 func (s *ServiceAccountStore) removeProjectGrant(
 	ctx context.Context, id, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
 ) error {
+	return s.lock.Do(ctx, func(held func() error) error {
+		return s.removeProjectGrantHeld(ctx, id, projectID, deleteKeys, held)
+	})
+}
+
+// removeProjectGrantHeld is removeProjectGrant while the caller holds lock.
+func (s *ServiceAccountStore) removeProjectGrantHeld(
+	ctx context.Context, id, projectID string,
+	deleteKeys func(ctx context.Context, accountID string) error, held func() error,
+) error {
 	rec, err := s.col.Get(ctx, id)
 	if errors.Is(err, persis.ErrNotFound) {
 		return nil
@@ -207,7 +217,13 @@ func (s *ServiceAccountStore) removeProjectGrant(
 		// The account keeps its grant until its keys are gone, so a removal
 		// stopped in between finds it again, and no key names a deleted
 		// account.
+		if err := held(); err != nil {
+			return err
+		}
 		if err := deleteKeys(ctx, id); err != nil {
+			return err
+		}
+		if err := held(); err != nil {
 			return err
 		}
 		err := s.col.CompareAndDelete(ctx, rec)
@@ -219,6 +235,9 @@ func (s *ServiceAccountStore) removeProjectGrant(
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {
+		return err
+	}
+	if err := held(); err != nil {
 		return err
 	}
 	err = s.col.CompareAndSwap(ctx, id, rec.Data, data)

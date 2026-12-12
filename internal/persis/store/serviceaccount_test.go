@@ -264,3 +264,31 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 	assert.Equal(t, []string{only.ID}, keysOf)
 }
+
+// Another process's write that would give an account a role while its keys
+// are deleted waits until the account is gone, so an account never
+// survives the deletion of its keys.
+func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	s, other := stores[0], stores[1]
+	account := newServiceAccount("only")
+	account.Role = auth.RoleViewer
+	account.WorkspaceAccess = &auth.WorkspaceAccess{}
+	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+	require.NoError(t, s.Create(ctx, account))
+
+	var updateErr error
+	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
+		granted := *account
+		granted.ProjectGrants = append(granted.ProjectGrants, auth.ProjectGrant{ProjectID: "p2", Role: auth.RoleViewer})
+		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		updateErr = other.Update(waitCtx, &granted)
+		return nil
+	}))
+
+	require.ErrorIs(t, updateErr, context.DeadlineExceeded, "the write waits for the deletion")
+	_, err := s.GetByID(ctx, account.ID)
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
