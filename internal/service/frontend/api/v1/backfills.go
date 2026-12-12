@@ -47,13 +47,10 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	if err != nil {
 		return nil, err
 	}
-	dag, sched, err := a.backfillDAG(ctx, request.FileName, "")
+	dag, sched, err := a.backfillDAG(ctx, request.FileName)
 	if err != nil {
 		return nil, err
 	}
-	// An omitted profile is the DAG's saved default, the profile the
-	// scheduler runs that schedule under. An explicit profile still
-	// overrides it.
 	profile, err := a.backfillProfile(ctx, request.FileName, dag, valueOf(request.Body.Profile))
 	if err != nil {
 		return nil, err
@@ -110,17 +107,16 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 }
 
 func (a *API) ListDAGSlots(ctx context.Context, request api.ListDAGSlotsRequestObject) (api.ListDAGSlotsResponseObject, error) {
-	dag, sched, err := a.backfillDAG(ctx, request.FileName, "")
+	dag, sched, err := a.backfillDAG(ctx, request.FileName)
 	if err != nil {
 		return nil, err
 	}
 	// The slot list names no profile. It shows the slots the scheduler
 	// would run, under the DAG's default profile.
-	profile, err := a.backfillProfile(ctx, request.FileName, dag, "")
+	sched.Profile, err = a.defaultRunProfileName(ctx, request.FileName, dagWorkspaceName(dag))
 	if err != nil {
 		return nil, err
 	}
-	sched.Profile = profile
 	planReq, _, err := backfill.Request{From: request.Params.From, To: valueOf(request.Params.To)}.Resolve(dag, sched, a.config.Scheduler.BackfillMaxSlots, time.Now())
 	if err != nil {
 		return nil, backfillError(err)
@@ -427,10 +423,11 @@ func (a *API) ResumeBackfill(ctx context.Context, request api.ResumeBackfillRequ
 	if err != nil {
 		return nil, err
 	}
-	dag, sched, err := a.backfillDAG(ctx, backfillFileName(record), record.Options.Profile)
+	dag, sched, err := a.backfillDAG(ctx, backfillFileName(record))
 	if err != nil {
 		return nil, err
 	}
+	sched.Profile = record.Options.Profile
 	req := backfill.ResumeRequest{ID: record.ID, DAG: dag, Schedule: sched, MaxSlots: a.config.Scheduler.BackfillMaxSlots}
 	if body := request.Body; body != nil {
 		req.MaxConcurrency = valueOf(body.MaxConcurrency)
@@ -466,24 +463,20 @@ func (a *API) ResumeBackfill(ctx context.Context, request api.ResumeBackfillRequ
 	return api.ResumeBackfill200JSONResponse(response), nil
 }
 
-// backfillProfile is the profile a backfill runs under. An empty request is
-// the DAG's saved default, the profile the scheduler uses. A protected
-// profile needs an administrator, as for a single run.
+// backfillProfile is the profile a backfill runs under, chosen as for a
+// single run. A requested profile needs an administrator when it is
+// protected. An empty request is the DAG's saved default, the profile the
+// scheduler uses, which needs none.
 func (a *API) backfillProfile(ctx context.Context, fileName string, dag *ir.DAG, requested string) (string, error) {
-	name := strings.TrimSpace(requested)
-	if name == "" {
-		resolved, err := a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
-		if err != nil {
-			return "", err
-		}
-		name = resolved
+	if strings.TrimSpace(requested) == "" {
+		return a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
 	}
-	return a.ensureRunnableRuntimeProfile(ctx, name)
+	return a.ensureRunnableRuntimeProfile(ctx, requested)
 }
 
 // backfillDAG loads the DAG of a backfill, checks the caller may run it, and
-// returns how its slots fire.
-func (a *API) backfillDAG(ctx context.Context, fileName, profile string) (*ir.DAG, backfill.SlotSchedule, error) {
+// returns how its slots fire. The caller sets the profile of the schedule.
+func (a *API) backfillDAG(ctx context.Context, fileName string) (*ir.DAG, backfill.SlotSchedule, error) {
 	dag, err := a.dagRepository.GetDetails(ctx, fileName, persis.DAGLoadOptions{AllowBuildErrors: true})
 	if err != nil {
 		return nil, backfill.SlotSchedule{}, &Error{
@@ -510,7 +503,7 @@ func (a *API) backfillDAG(ctx context.Context, fileName, profile string) (*ir.DA
 	}
 	schedules := slices.Clone(dag.Schedule)
 	spec.BindScheduleCalendars(schedules, a.calendarSource())
-	return dag, backfill.SlotSchedule{Schedules: schedules, Profile: profile, Location: a.serverLocation()}, nil
+	return dag, backfill.SlotSchedule{Schedules: schedules, Location: a.serverLocation()}, nil
 }
 
 // requireBackfillExecute allows changes to a backfill to a user who may run
