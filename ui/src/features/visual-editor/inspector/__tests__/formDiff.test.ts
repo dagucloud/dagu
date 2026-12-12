@@ -105,6 +105,16 @@ describe('diffFormData', () => {
       {},
       [{ path: ['with', 'toString'], value: undefined }],
     ],
+    // An object that keeps a key is never empty between two edits.
+    [
+      'a replaced key, before the removal',
+      { headers: { X: '1' } },
+      { headers: { Y: '1' } },
+      [
+        { path: ['with', 'headers', 'Y'], value: '1' },
+        { path: ['with', 'headers', 'X'], value: undefined },
+      ],
+    ],
   ])('%s', (_, prev, next, expected) => {
     expect(diffFormData(prev, next, ['with'])).toEqual(expected);
   });

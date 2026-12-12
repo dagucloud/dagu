@@ -87,4 +87,11 @@ describe('envOps', () => {
   it('does not change another shape', () => {
     expect(envOps('steps[2]', 'A=1', { A: '2' })).toEqual([]);
   });
+
+  it('adds a key before it removes another', () => {
+    expect(envOps('steps[2]', { A: '1', B: '2' }, { B: '2', C: '3' })).toEqual([
+      op(['env', 'C'], '3'),
+      op(['env', 'A'], undefined),
+    ]);
+  });
 });

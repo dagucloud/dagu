@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DagEditOp, EditResult } from '../../contracts';
 import { diffFormData, toFieldOps } from '../../inspector/formDiff';
+import { envOps } from '../../inspector/sections/flow/envForm';
 import { yamlRouter } from '../../testing/fixtures';
 import { applyEdit, parseDagDoc } from '../index';
 import { applyTextEdits } from '../patch';
@@ -194,7 +195,9 @@ describe('setStepField that empties a map', () => {
 `;
     const out = reorder(input);
     expect(withOf(out)).toEqual(next);
-    expect(out).toContain('        - c: 3\n');
+    expect(out).toBe(
+      input.replace('- a: 1\n        - b: 2', '- b: 2\n        - a: 1')
+    );
   });
 
   it.each([
@@ -270,5 +273,64 @@ describe('setStepField that empties a map', () => {
     expect(remove(input, ['with', 'headers', 'X'])).toBe(
       'steps:\n  - name: a\n    run: x\n'
     );
+  });
+});
+
+describe('form edits that replace the keys of a map', () => {
+  const stepOf = (text: string) => parseDagDoc(text).steps[0]!;
+  const diff = (prev: unknown, next: unknown) =>
+    toFieldOps('steps[0]', diffFormData(prev, next, ['with']));
+  const env = (text: string, next: Record<string, string>) =>
+    envOps('steps[0]', stepOf(text).value.env, next);
+
+  it('keeps the place and the comment of a map whose keys all change', () => {
+    const input = `steps:
+  - name: a
+    action: http.request
+    with:
+      # auth
+      headers:
+        X-Old: "1" # legacy
+      url: http://x
+`;
+    const out = runAll(
+      input,
+      diff(
+        { headers: { 'X-Old': '1' }, url: 'http://x' },
+        { headers: { 'X-New': '1' }, url: 'http://x' }
+      )
+    );
+    expect(out).toBe(
+      input.replace('        X-Old: "1" # legacy\n', '        X-New: "1"\n')
+    );
+  });
+
+  it('keeps the place and the comment of a one-key with', () => {
+    const input = `steps:
+  - name: a
+    action: http.request
+    # request
+    with:
+      headers:
+        X-Old: "1"
+    timeout_sec: 5
+`;
+    const out = runAll(
+      input,
+      diff({ headers: { 'X-Old': '1' } }, { headers: { 'X-New': '1' } })
+    );
+    expect(out).toBe(input.replace('X-Old', 'X-New'));
+  });
+
+  it('keeps the place and the comment of a one-key env that is renamed', () => {
+    const input = `steps:
+  - name: a
+    # vars
+    env:
+      A: "1"
+    run: echo $B
+`;
+    const out = runAll(input, env(input, { B: '1' }));
+    expect(out).toBe(input.replace('A: "1"', 'B: "1"'));
   });
 });

@@ -41,7 +41,9 @@ export function sameValue(a: unknown, b: unknown): boolean {
  * Compares two form values and gives one change for each changed leaf.
  *
  * - Plain objects compare key by key: a new or changed key gives its new
- *   value, a removed key gives `value: undefined`.
+ *   value, a removed key gives `value: undefined`. The removals of an
+ *   object come after its other changes, so an object that is not empty
+ *   in `next` is never empty between two of them.
  * - Arrays of the same length compare item by item.
  * - Arrays of different lengths, and a change of kind (object, array,
  *   scalar), give one change for the whole value.
@@ -57,6 +59,7 @@ export function diffFormData(
   }
   if (isPlainObject(prev) && isPlainObject(next)) {
     const changes: FieldChange[] = [];
+    const removals: FieldChange[] = [];
     const keys = [
       ...Object.keys(prev),
       ...Object.keys(next).filter(
@@ -64,14 +67,12 @@ export function diffFormData(
       ),
     ];
     for (const key of keys) {
-      changes.push(
-        ...diffFormData(ownValue(prev, key), ownValue(next, key), [
-          ...base,
-          key,
-        ])
+      const value = ownValue(next, key);
+      (value === undefined ? removals : changes).push(
+        ...diffFormData(ownValue(prev, key), value, [...base, key])
       );
     }
-    return changes;
+    return [...changes, ...removals];
   }
   if (
     Array.isArray(prev) &&
