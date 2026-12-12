@@ -109,16 +109,6 @@ describe('diffFormData', () => {
     expect(diffFormData(prev, next, ['with'])).toEqual(expected);
   });
 
-  // A copy of an object drops its own __proto__ key, as rjsf's copy of the
-  // form data does: the form never holds one, so it removes none.
-  it('leaves a __proto__ key of the step alone', () => {
-    const step = JSON.parse('{"headers": {"__proto__": "x", "X": "1"}}');
-    expect(diffFormData(step, { headers: { X: '2' } }, ['with'])).toEqual([
-      { path: ['with', 'headers', 'X'], value: '2' },
-    ]);
-    expect(sameValue(step, { headers: { X: '1' } })).toBe(true);
-  });
-
   it('uses an empty base path by default', () => {
     expect(diffFormData({ a: 1 }, { a: 2 })).toEqual([
       { path: ['a'], value: 2 },

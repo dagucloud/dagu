@@ -118,6 +118,25 @@ const formTemplates = {
   FieldTemplate: PathFieldTemplate,
 };
 
+/**
+ * value as rjsf holds it in its form data. rjsf copies objects key by key,
+ * and the copy drops an own `__proto__` key: the form neither shows such a
+ * key nor removes it from the step.
+ */
+function asFormData(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(asFormData);
+  }
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => key !== '__proto__')
+        .map(([key, item]) => [key, asFormData(item)])
+    );
+  }
+  return value;
+}
+
 function OtherKeys({ entries }: { entries: [string, unknown][] }) {
   if (entries.length === 0) {
     return null;
@@ -186,9 +205,13 @@ export function ParametersSection({
     () => Object.keys(formSchema?.properties ?? {}),
     [formSchema]
   );
-  const { formData: base, other } = useMemo(
+  const { formData: withValue, other } = useMemo(
     () => splitWithValue(step.value.with, known, shown),
     [step.value.with, known, shown]
+  );
+  const base = useMemo(
+    () => asFormData(withValue) as Record<string, unknown>,
+    [withValue]
   );
 
   const [draft, setDraft] = useState(base);

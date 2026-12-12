@@ -17,19 +17,7 @@ function ownValue(object: Plain, key: string): unknown {
     : undefined;
 }
 
-/**
- * The keys of an object that form data holds. A copy of an object, as rjsf
- * makes of the form data, drops an own `__proto__` key: the form neither
- * holds one nor removes one.
- */
-function formKeys(object: Plain): string[] {
-  return Object.keys(object).filter((key) => key !== '__proto__');
-}
-
-/**
- * Deep equality of JSON-like values; `undefined` keys count as absent, and
- * a `__proto__` key is not compared.
- */
+/** Deep equality of JSON-like values; `undefined` keys count as absent. */
 export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) {
     return true;
@@ -38,7 +26,7 @@ export function sameValue(a: unknown, b: unknown): boolean {
     return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
   }
   if (isPlainObject(a) && isPlainObject(b)) {
-    const keys = new Set([...formKeys(a), ...formKeys(b)]);
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
     for (const key of keys) {
       if (!sameValue(ownValue(a, key), ownValue(b, key))) {
         return false;
@@ -58,7 +46,6 @@ export function sameValue(a: unknown, b: unknown): boolean {
  * - Arrays of different lengths, and a change of kind (object, array,
  *   scalar), give one change for the whole value.
  * - `undefined` and an absent key are equal.
- * - A `__proto__` key is not compared: form data cannot hold one.
  */
 export function diffFormData(
   prev: unknown,
@@ -71,8 +58,8 @@ export function diffFormData(
   if (isPlainObject(prev) && isPlainObject(next)) {
     const changes: FieldChange[] = [];
     const keys = [
-      ...formKeys(prev),
-      ...formKeys(next).filter(
+      ...Object.keys(prev),
+      ...Object.keys(next).filter(
         (k) => !Object.prototype.hasOwnProperty.call(prev, k)
       ),
     ];
