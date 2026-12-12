@@ -160,6 +160,10 @@ type DispatchTaskStore interface {
 	// DeletePending removes the pending task of an attempt, if any. A task
 	// already claimed is left alone.
 	DeletePending(ctx context.Context, attemptKey string) error
+	// NotifyLeaseRelease tells the store that a run's lease was removed, so
+	// its next read sees the tasks other coordinators claimed or finished
+	// since the store last reconciled its cache.
+	NotifyLeaseRelease()
 }
 
 // WorkerHeartbeatRecord is the shared presence record for a worker.
@@ -397,6 +401,16 @@ type DAGRunLeaseStore interface {
 	// and reports whether it did. A lease that names another certificate
 	// or none, or that is gone, stays as it is.
 	RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error)
+}
+
+// LeaseReleaseWatcher reports the removal of run leases, including those
+// another process removes.
+type LeaseReleaseWatcher interface {
+	// WatchReleases calls onRelease after a lease is removed, until ctx ends
+	// or the returned stop function is called. Several removals may share
+	// one call, and a removal may go unreported, so a caller must not rely
+	// on the calls alone.
+	WatchReleases(ctx context.Context, onRelease func()) (stop func(), err error)
 }
 
 // ActiveDistributedRun is the durable active-set record for a remote attempt.

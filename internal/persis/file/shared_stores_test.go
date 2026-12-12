@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,11 +21,32 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/notification"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 )
+
+func TestLeaseWatchIgnoresHeartbeats(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+	stores := persisfile.NewServerStores(cfg)
+	var wakes atomic.Int32
+	stop, err := stores.LeaseReleases.WatchReleases(ctx, func() { wakes.Add(1) })
+	require.NoError(t, err)
+	defer stop()
+
+	leases := stores.DAGRunLeaseStore
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: "active", WorkerID: "worker-1"}))
+	require.NoError(t, leases.Touch(ctx, "active", time.Now()))
+	woken := func() bool { return wakes.Load() > 0 }
+	require.Never(t, woken, 100*time.Millisecond, 10*time.Millisecond)
+
+	require.NoError(t, leases.Delete(ctx, "active"))
+	require.Eventually(t, woken, 2*time.Second, 10*time.Millisecond)
+}
 
 func TestNewIncidentStorePreservesFileLayout(t *testing.T) {
 	t.Parallel()

@@ -69,15 +69,22 @@ func (s hookedHeartbeatStore) Get(ctx context.Context, workerID string) (*dispat
 	return s.WorkerHeartbeatStore.Get(ctx, workerID)
 }
 
-// hookedLeaseStore runs onDelete before each lease delete.
+// hookedLeaseStore runs hooks around each lease delete.
 type hookedLeaseStore struct {
 	dispatch.DAGRunLeaseStore
-	onDelete func()
+	onDelete    func()
+	afterDelete func()
 }
 
 func (s hookedLeaseStore) Delete(ctx context.Context, attemptKey string) error {
-	s.onDelete()
-	return s.DAGRunLeaseStore.Delete(ctx, attemptKey)
+	if s.onDelete != nil {
+		s.onDelete()
+	}
+	err := s.DAGRunLeaseStore.Delete(ctx, attemptKey)
+	if err == nil && s.afterDelete != nil {
+		s.afterDelete()
+	}
+	return err
 }
 
 // runLockWaiters reports how many callers hold or wait for the run's lock.
@@ -1956,6 +1963,8 @@ func (s *failingDispatchTaskStore) HasOutstandingAttemptUncached(context.Context
 func (*failingDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
 	return false, nil
 }
+
+func (*failingDispatchTaskStore) NotifyLeaseRelease() {}
 
 func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
@@ -4427,6 +4436,57 @@ func TestHandler_ZombieDetection(t *testing.T) {
 
 func TestHandler_ReportStatus(t *testing.T) {
 	t.Parallel()
+
+	t.Run("ReleasesAdmissionBeforeLease", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		dir := t.TempDir()
+		tasks, leases, _ := newTestDispatchAdmissionTaskStore(dir)
+		scheduler, _, _ := newTestDispatchAdmissionTaskStore(dir)
+		runs := newMockDAGRunStore()
+		ref := ir.NewDAGRunRef("test-dag", "running")
+		running := ir.DAGRunStatus{
+			Name: ref.Name, DAGRunID: ref.ID, AttemptID: "a", AttemptKey: "running-key",
+			WorkerID: "worker-1", ProcGroup: "queue", Status: ir.Running,
+		}
+		runs.addAttempt(ref, &running)
+		slot, err := tasks.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+			QueueName: "queue", MaxConcurrency: 1, DAGRun: ref,
+			AttemptID: running.AttemptID, AttemptKey: running.AttemptKey,
+		})
+		require.NoError(t, err)
+		require.True(t, slot.Reserved)
+		require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+			AttemptKey: running.AttemptKey, AttemptID: running.AttemptID, DAGRun: ref,
+			Root: ref, WorkerID: running.WorkerID, QueueName: "queue",
+		}))
+
+		// A separate scheduler can try to reserve the slot the instant the file disappears.
+		var next *dispatch.DispatchAdmissionDecision
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:  runs.repository,
+			DispatchTaskStore: tasks,
+			DAGRunLeaseStore: hookedLeaseStore{DAGRunLeaseStore: leases, afterDelete: func() {
+				var reserveErr error
+				next, reserveErr = scheduler.ReserveAdmission(ctx, dispatch.DispatchAdmissionRequest{
+					QueueName: "queue", MaxConcurrency: 1, DAGRun: ir.NewDAGRunRef(ref.Name, "waiting"),
+					AttemptID: "b", AttemptKey: "waiting-key",
+				})
+				require.NoError(t, reserveErr)
+			}},
+		})
+		finished := running
+		finished.Status = ir.Succeeded
+		report, err := convert.DAGRunStatusToProto(&finished)
+		require.NoError(t, err)
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{
+			WorkerId: running.WorkerID, Status: report,
+		})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted)
+		require.NotNil(t, next)
+		require.True(t, next.Reserved, "lease removal woke a full queue: %s", next.Reason)
+	})
 
 	t.Run("ValidStatusReport", func(t *testing.T) {
 		t.Parallel()

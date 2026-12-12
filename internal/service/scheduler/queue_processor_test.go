@@ -421,6 +421,94 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
+	t.Run("Leased", func(t *testing.T) { testLeaseRelease(t, false) })
+	t.Run("CachedPending", func(t *testing.T) { testLeaseRelease(t, true) })
+}
+
+func testLeaseRelease(t *testing.T, pending bool) {
+	t.Helper()
+	f := newQueueFixture(t).withDAG("distributed-wake", 1).enqueueRuns(1).
+		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+
+	// The coordinator uses a separate store over the same lease files.
+	fixture := newHASchedulerFixture(t)
+	fixture.cfg.Paths.DataDir = filepath.Dir(f.distributedDir)
+	fixture.queueStore = f.queueStore
+	coordinator := file.NewServerStores(fixture.cfg)
+	lease := dispatch.DAGRunLease{
+		AttemptKey: "active", QueueName: f.dag.Name, WorkerID: "worker-1",
+	}
+	if pending {
+		require.NoError(t, coordinator.DispatchTaskStore.Enqueue(f.ctx, &dispatch.DispatchTask{
+			AttemptKey: lease.AttemptKey, AttemptID: "a", QueueName: lease.QueueName,
+			DAGRunID: "running", Target: f.dag.Name, Operation: dispatch.DispatchOperationStart,
+		}))
+	} else {
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+	}
+	sc := newHASchedulerForTest(t, fixture, TestHooks{})
+	sc.queueProcessor = f.processor
+	sc.leaseReleases = file.NewServerStores(fixture.cfg).LeaseReleases
+	done := startSchedulerForTest(t, sc, f.ctx)
+	defer func() {
+		sc.Stop(f.ctx)
+		waitSchedulerStopForTest(t, done, "scheduler")
+	}()
+
+	// The first pass counts either a pending task or its lease against the only slot.
+	q := f.getQueue(f.dag.Name)
+	require.Eventually(t, func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		capacity := q.scanGeneration.capacity
+		return q.parked && capacity.distributedAliveCount+capacity.outstandingDispatchCount == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Zero(t, dispatcher.callCount.Load())
+	if pending {
+		// The coordinator can claim and finish the task between scheduler passes.
+		claim, err := coordinator.DispatchTaskStore.ClaimNext(f.ctx, dispatch.DispatchTaskClaim{
+			WorkerID: lease.WorkerID, PollerID: "poller-1",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, claim)
+		require.NoError(t, coordinator.DAGRunLeaseStore.Upsert(f.ctx, lease))
+		require.NoError(t, coordinator.DispatchTaskStore.DeleteClaim(f.ctx, claim.ClaimToken))
+	}
+	require.NoError(t, coordinator.DAGRunLeaseStore.Delete(f.ctx, lease.AttemptKey))
+	require.Eventually(t, func() bool {
+		return dispatcher.callCount.Load() == 1
+	}, leaseReleaseMinInterval+time.Second, 10*time.Millisecond, "the next run waited for the periodic pass")
+}
+
+func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
+	t.Parallel()
+	processor := func(busy bool) *QueueProcessor {
+		p := &QueueProcessor{leaseReleaseCh: make(chan struct{}, 1)}
+		p.hasQueuedWork.Store(busy)
+		return p
+	}
+	busy, idle := processor(true), processor(false)
+	s := &Scheduler{
+		queueProcessor: processor(true),
+		serverQueues:   &serverQueues{processor: processor(true)},
+		units:          &projectUnits{},
+	}
+	s.units.view.Store(&map[string]*unit{
+		"busy": {scheduler: &Scheduler{queueProcessor: busy}},
+		"idle": {scheduler: &Scheduler{queueProcessor: idle}},
+	})
+	s.leaseReleased()
+	s.leaseReleased()
+	assert.Len(t, s.queueProcessor.leaseReleaseCh, 1)
+	assert.Len(t, s.serverQueues.processor.leaseReleaseCh, 1)
+	assert.Len(t, busy.leaseReleaseCh, 1)
+	assert.Empty(t, idle.leaseReleaseCh)
+}
+
 // A dispatch failure that changes no queue state parks the queue until the
 // fallback interval, also when a refusal only mentions a lost admission.
 func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) {
@@ -897,6 +985,34 @@ func TestQueueProcessorPassesAtOnceWhenRunEnds(t *testing.T) {
 		processor.runEnded()
 		synctest.Wait()
 		require.Equal(t, int32(3), queueStore.lists.Load(), "a held wake passes at once")
+	})
+}
+
+// A lease release wakes a pass sooner than another wake does, yet a burst
+// of releases shares one pass a fixed interval after the last.
+func TestQueueProcessorSpacesLeaseReleasePasses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		queueStore := &countingQueueListStore{}
+		processor := NewQueueProcessor(queueStore, nil, nil, nil, config.Queues{})
+		processor.Start(t.Context(), nil)
+		defer processor.Stop()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "the first pass runs at start")
+
+		processor.leaseReleased()
+		synctest.Wait()
+		require.Equal(t, int32(1), queueStore.lists.Load(), "a release just after a pass waits")
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(2), queueStore.lists.Load(), "the release passes after its interval")
+
+		processor.wakeUp()
+		synctest.Wait()
+		processor.leaseReleased()
+		processor.leaseReleased()
+		time.Sleep(leaseReleaseMinInterval)
+		synctest.Wait()
+		require.Equal(t, int32(3), queueStore.lists.Load(), "releases shorten a held wake and share its pass")
 	})
 }
 
@@ -1526,6 +1642,8 @@ func (m *mockDispatchTaskStore) HasOutstandingAttemptUncached(ctx context.Contex
 func (*mockDispatchTaskStore) HasProjectTask(context.Context, string) (bool, error) {
 	return false, nil
 }
+
+func (*mockDispatchTaskStore) NotifyLeaseRelease() {}
 
 func (m *mockDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil

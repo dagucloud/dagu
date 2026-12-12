@@ -1707,6 +1707,8 @@ func (*queueConditionDispatchTaskStore) HasProjectTask(context.Context, string) 
 	return false, nil
 }
 
+func (*queueConditionDispatchTaskStore) NotifyLeaseRelease() {}
+
 func (s *queueConditionDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
