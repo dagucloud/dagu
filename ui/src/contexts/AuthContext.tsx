@@ -12,6 +12,7 @@ import {
 import { mutate as globalMutate } from 'swr';
 import { AppBarContext } from './AppBarContext';
 import { useConfig } from './ConfigContext';
+import { DEFAULT_PROJECT_NAME } from '@/lib/project';
 import { useProjectRole, useProjects } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
@@ -366,15 +367,22 @@ export function useCanWriteWorkspaceSettings(
 
 /**
  * Whether the user can change saved views of a workspace: while projects are
- * on, the role in the project of the page decides, as views belong to it.
+ * on, the role in the project of the page decides, as views belong to it. As
+ * on the server, a view saved for a workspace in the default project, where
+ * migration keeps such views, takes the role that workspace gives.
  */
 export function useCanManageViews(workspace?: string | null): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
+  const { project } = useProjects();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
+  const role =
+    workspace && project === DEFAULT_PROJECT_NAME
+      ? effectiveWorkspaceRole(user, workspace)
+      : roleIn(user, workspace ?? '');
+  return roleAtLeast(role, UserRole.developer);
 }
 
 /**
