@@ -664,12 +664,16 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		return nil, fmt.Errorf("coordinator client does not support workspace bundles")
 	}
 
-	privateDir, err := remoteWorkspacePrivateDir(task)
+	var sandbox config.SandboxConfig
+	if h.config != nil {
+		sandbox = h.config.Sandbox
+	}
+	privateDir, made, err := remoteWorkspacePrivateDir(task, sandbox)
 	if err != nil {
 		return nil, fmt.Errorf("create task workspace: %w", err)
 	}
 	cleanupFunc := func() {
-		if err := os.RemoveAll(privateDir); err != nil {
+		if err := fileutil.RemoveAllIfSame(privateDir, made); err != nil {
 			logger.Warn(ctx, "Failed to remove task workspace",
 				slog.String("path", privateDir),
 				tag.Error(err))

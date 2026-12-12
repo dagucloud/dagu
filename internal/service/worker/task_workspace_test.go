@@ -11,6 +11,7 @@ import (
 	goruntime "runtime"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -50,10 +51,10 @@ func TestRemoteWorkspacePrivateDir(t *testing.T) {
 	t.Parallel()
 
 	task := &coordinatorv1.Task{Target: "etl", DagRunId: "run-1"}
-	first, err := remoteWorkspacePrivateDir(task)
+	first, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(first) })
-	second, err := remoteWorkspacePrivateDir(task)
+	second, _, err := remoteWorkspacePrivateDir(task, config.SandboxConfig{})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(second) })
 

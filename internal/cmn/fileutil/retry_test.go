@@ -153,3 +153,27 @@ func TestRemoveAll(t *testing.T) {
 		require.FileExists(t, filepath.Join(external, "keep.txt"))
 	})
 }
+
+// RemoveAllIfSame removes the folder that it was given, keeps another entry
+// that took its path, and needs nothing for a path that is gone.
+func TestRemoveAllIfSame(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "run")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	made, err := os.Lstat(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
+
+	moved := dir + ".moved"
+	require.NoError(t, os.Rename(dir, moved))
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.ErrorContains(t, RemoveAllIfSame(dir, made), "another entry took its place")
+	require.DirExists(t, dir)
+
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Rename(moved, dir))
+	require.NoError(t, RemoveAllIfSame(dir, made))
+	require.NoDirExists(t, dir)
+	require.NoError(t, RemoveAllIfSame(dir, made))
+}

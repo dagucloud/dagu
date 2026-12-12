@@ -6,6 +6,7 @@ package fileutil
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -134,6 +135,24 @@ func RemoveAll(path string) error {
 			return nil
 		}
 		return err
+	}
+	return removeAllWithRetry(path, info)
+}
+
+// RemoveAllIfSame removes the tree at path, as RemoveAll does, only while
+// path names the folder or file that made describes. A path that is gone
+// needs nothing. Another entry at path, such as one that another user put in
+// place of a folder of a shared temp folder, stays and gives an error.
+func RemoveAllIfSame(path string, made os.FileInfo) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(made, info) {
+		return fmt.Errorf("remove %s: another entry took its place", path)
 	}
 	return removeAllWithRetry(path, info)
 }
