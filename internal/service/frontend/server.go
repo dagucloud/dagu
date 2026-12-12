@@ -615,7 +615,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.ProjectLifecycle != nil {
 		lifecycle := stores.ProjectLifecycle
 		if setup.ProjectStores != nil {
-			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores}
+			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
 		}
 		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
 	}
