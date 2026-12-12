@@ -273,7 +273,11 @@ func (a *API) DeleteView(ctx context.Context, request api.DeleteViewRequestObjec
 // authenticated user; a workspace-scoped view is visible only to callers who
 // can access that workspace.
 func (a *API) canViewViewWorkspace(ctx context.Context, workspace string) bool {
-	return workspace == "" || a.canAccessWorkspace(ctx, workspace)
+	if workspace == "" {
+		return true
+	}
+	_, ok, err := a.viewRole(ctx, workspace)
+	return err == nil && ok
 }
 
 // requireViewWriteForWorkspace authorizes a write to a view scoped to the given
@@ -282,7 +286,7 @@ func (a *API) canViewViewWorkspace(ctx context.Context, workspace string) bool {
 // can manage views in workspaces they can write. All-workspace views (empty
 // workspace) are governed by the global role.
 func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string) error {
-	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspace)
+	role, ok, err := a.viewRole(ctx, workspace)
 	if err != nil {
 		return err
 	}
@@ -290,6 +294,33 @@ func (a *API) requireViewWriteForWorkspace(ctx context.Context, workspace string
 		return errInsufficientPermissions
 	}
 	return nil
+}
+
+// viewRole returns the caller's role for a view scoped to workspace, and
+// false when the caller may not see it. In a project, the role there
+// applies; a view scoped to a workspace also stays with the callers that
+// workspace lets see it, with no more than the role it gives them, as
+// migration keeps such views in the default project.
+func (a *API) viewRole(ctx context.Context, workspace string) (auth.Role, bool, error) {
+	role, ok, err := a.effectiveRoleForWorkspace(ctx, workspace)
+	if err != nil || !ok || workspace == "" || !a.rolesApply(ctx) {
+		return role, ok, err
+	}
+	if _, scoped := projectScopeFrom(ctx); !scoped {
+		return role, true, nil
+	}
+	user, found := auth.UserFromContext(ctx)
+	if !found {
+		return auth.RoleNone, false, errAuthRequired
+	}
+	granted, ok := auth.EffectiveRole(user.Role, user.WorkspaceAccess, workspace)
+	if !ok {
+		return auth.RoleNone, false, nil
+	}
+	if role.Outranks(granted) {
+		return granted, true, nil
+	}
+	return role, true, nil
 }
 
 func viewFromSpec(spec api.ViewSpec) *view.View {

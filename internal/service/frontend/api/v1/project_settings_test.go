@@ -155,6 +155,27 @@ func TestProjectParam_ViewsInProject(t *testing.T) {
 	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?project=infra"))
 }
 
+// A view saved for a workspace stays hidden in the default project from a
+// caller that workspace did not let see it, such as one with only the
+// default project's viewer grant that migration gives.
+func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
+	t.Parallel()
+	server, adminToken := setupProjectDAGsServer(t)
+	workspace := "ops"
+	for _, spec := range []api.ViewSpec{
+		{Name: "Ops", IntervalDays: 1, Workspace: &workspace},
+		{Name: "All", IntervalDays: 1},
+	} {
+		server.Client().Post("/api/v1/views", spec).
+			WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
+	}
+	fallback := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("default-viewer",
+		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})).Key
+
+	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, adminToken, "/api/v1/views"))
+	assert.Equal(t, []string{"All"}, viewNames(t, server, fallback, "/api/v1/views"))
+}
+
 func viewNames(t *testing.T, server test.Server, token, path string) []string {
 	t.Helper()
 	var body api.ListViews200JSONResponse
