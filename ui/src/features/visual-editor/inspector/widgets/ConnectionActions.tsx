@@ -15,8 +15,6 @@ import {
   type EditorConnectionHint,
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
-import { useClient } from '@/hooks/api';
-import { useI18n } from '@/i18n/I18nProvider';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
 import {
   hasWizard,
@@ -25,7 +23,7 @@ import {
 import {
   type Connection,
   connectRoute,
-  LOCAL_NODE,
+  useFetchToken,
 } from '@/pages/connections/shared';
 import type { SearchPickerHandle } from '../SearchPicker';
 
@@ -90,8 +88,7 @@ export function useConnectionActions({
   picker: RefObject<SearchPickerHandle | null>;
   select(name: string): void;
 }): ConnectionActions {
-  const { ts } = useI18n();
-  const client = useClient();
+  const fetchToken = useFetchToken();
   const { workspace, list, refresh } = connections;
   const [flow, setFlow] = useState<Flow | null>(null);
   const [unconnected, setUnconnected] =
@@ -126,28 +123,17 @@ export function useConnectionActions({
     select(name);
   };
 
-  const fetchToken = async (record: Connection) => {
+  const connectWithToken = async (record: Connection) => {
     picker.current?.close();
     setProblem(null);
     setFetching(record.name);
-    const failed = ts('Could not fetch a token.');
-    try {
-      const { error } = await client.POST('/connections/{name}/token', {
-        params: {
-          path: { name: record.name },
-          query: { workspace: record.workspace, remoteNode: LOCAL_NODE },
-        },
-      });
-      if (error) throw new Error(error.message || failed);
+    const failed = await fetchToken(record);
+    if (failed) {
+      setProblem({ name: record.name, message: failed });
+    } else {
       await refresh();
-    } catch (err) {
-      setProblem({
-        name: record.name,
-        message: err instanceof Error && err.message ? err.message : failed,
-      });
-    } finally {
-      setFetching(null);
     }
+    setFetching(null);
   };
 
   const connect = (record: Connection, added: boolean) => {
@@ -155,7 +141,7 @@ export function useConnectionActions({
     if (route === 'sign-in') {
       start({ step: 'sign-in', record, added, done: false });
     } else if (route === 'token') {
-      void fetchToken(record);
+      void connectWithToken(record);
     }
   };
 

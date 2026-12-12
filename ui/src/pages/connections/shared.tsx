@@ -22,6 +22,7 @@ import {
   useProjects,
   useRequestProject,
 } from '@/contexts/ProjectContext';
+import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
 import { projectLink } from '@/lib/project';
@@ -161,6 +162,35 @@ export function connectRoute(
     default:
       return null;
   }
+}
+
+/**
+ * Fetches the token of a client credentials connection again, as its
+ * `token` route does. The returned function resolves to why the server
+ * could not, or to null once the connection holds a new token.
+ */
+export function useFetchToken(): (
+  connection: Connection
+) => Promise<string | null> {
+  const client = useClient();
+  const { ts } = useI18n();
+  return React.useCallback(
+    async (connection) => {
+      const failed = ts('Could not fetch a token.');
+      try {
+        const { error } = await client.POST('/connections/{name}/token', {
+          params: {
+            path: { name: connection.name },
+            query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+          },
+        });
+        return error ? error.message || failed : null;
+      } catch (err) {
+        return err instanceof Error && err.message ? err.message : failed;
+      }
+    },
+    [client, ts]
+  );
 }
 
 /**
