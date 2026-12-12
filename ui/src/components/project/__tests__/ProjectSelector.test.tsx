@@ -136,13 +136,14 @@ describe('ProjectSelector', () => {
     await waitFor(() => expect(selectProject).toHaveBeenCalledWith('ops'));
   });
 
-  // A vowel sign or a separate accent stays with its letter, and a letter
-  // that is two in upper case still gives two.
+  // A vowel sign or a separate accent stays with its letter, a letter that
+  // is two in upper case still gives two, and a leading emoji is no word.
   it.each([
     ['Operations', 'OP'],
     ['किरण', 'किर'],
     ['ßeta', 'SS'],
     ['E\u0301quipe Production', 'E\u0301P'],
+    ['\u2699\ufe0f Infrastructure Team', 'IT'],
   ])('shows %s as %s in the icon rail', (name, letters) => {
     renderSelector(
       '/dags',
