@@ -612,7 +612,10 @@ jobs:
       # cuts them short on Windows. The step deletes what it can once the
       # tests end; the runner is discarded after the job. GOTMPDIR is left
       # unset: go would also hand it to the tests as their temporary
-      # directory.
+      # directory. Neither test step vets: the Linux tests vet every package,
+      # and the lint job runs govet with GOOS=windows, tests included, on the
+      # packages whose files differ on Windows. The cache that main saves
+      # before the tests then holds all they read.
       - name: Test (Windows)
         shell: bash
         env:
@@ -627,7 +630,7 @@ jobs:
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/go-test-plan.tsv" \
             gotestsum --format=standard-quiet --raw-command -- \
-            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -ldflags="${GO_LDFLAGS}" || status=$?
+            gotestkeepwork -json -timeout=20m -count=1 -parallel=2 -vet=off -ldflags="${GO_LDFLAGS}" || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
 
@@ -659,11 +662,12 @@ jobs:
           DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu.exe
           ON_FAILURE: pwsh -NoProfile -NonInteractive -File scripts/ci/windows-socket-report.ps1
         run: |
-          # As in the test step, go keeps its build directories.
+          # As in the test step, go keeps its build directories and does not
+          # vet.
           status=0
           scripts/ci/run-go-test-plan.sh "${RUNNER_TEMP}/conformance-plan.tsv" \
             gotestsum --format=testname --format-hide-empty-pkg --raw-command -- \
-            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -ldflags=-w || status=$?
+            gotestkeepwork -json -v -count=1 -p=2 -parallel=4 -vet=off -ldflags=-w || status=$?
           rm -rf "$(cygpath -u "${RUNNER_TEMP}")"/go-build* 2>/dev/null || true
           exit "${status}"
 
