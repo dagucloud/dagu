@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
-import { ChevronDown } from 'lucide-react';
 import { useId, useMemo, useState, type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectionStatus } from '@/api/v1/schema';
@@ -26,7 +25,7 @@ import {
   PROVIDER_LABELS,
   useConnectionAccess,
 } from '@/pages/connections/shared';
-import { PICKER_TRIGGER_CLASS, SearchPicker } from '../SearchPicker';
+import { SearchPicker, WaitingTrigger } from '../SearchPicker';
 import { FieldLabel } from './ValueOrReference';
 
 const USE_OPTION = 'connectionUse';
@@ -299,35 +298,6 @@ function ConnectionPicker({
   );
 }
 
-/** The picker's trigger while the list loads: it shows the value and waits. */
-function LoadingTrigger({
-  id,
-  labelId,
-  value,
-}: {
-  id: string;
-  labelId: string;
-  value: string;
-}): ReactElement {
-  const valueId = useId();
-  return (
-    <button
-      id={id}
-      type="button"
-      disabled
-      aria-busy
-      aria-haspopup="listbox"
-      aria-labelledby={`${labelId} ${valueId}`}
-      className={PICKER_TRIGGER_CLASS}
-    >
-      <span id={valueId} className="truncate text-muted-foreground">
-        {value || <I18nText text="Loading connections…" />}
-      </span>
-      <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
-    </button>
-  );
-}
-
 /**
  * rjsf field for a field that names a connection: a picker of the listed
  * connections that the field can use (`connectionUiSchema`). While the list
@@ -387,7 +357,12 @@ export function ConnectionField(props: FieldProps): ReactElement {
     );
   } else if (connections.state === 'loading' && !typing) {
     control = (
-      <LoadingTrigger id={fieldPathId.$id} labelId={labelId} value={value} />
+      <WaitingTrigger
+        id={fieldPathId.$id}
+        labelId={labelId}
+        value={value}
+        waiting={<I18nText text="Loading connections…" />}
+      />
     );
   } else {
     control = (

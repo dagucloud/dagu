@@ -53,6 +53,40 @@ export interface SearchPickerProps<T> {
 export const PICKER_TRIGGER_CLASS =
   'flex h-7 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-md border border-input bg-card px-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50';
 
+/**
+ * A picker's trigger while its rows load: it shows the value, or waiting
+ * while there is none, and cannot open. labelId names the field's label.
+ */
+export function WaitingTrigger({
+  id,
+  labelId,
+  value,
+  waiting,
+}: {
+  id: string;
+  labelId: string;
+  value: string;
+  waiting: ReactNode;
+}): ReactElement {
+  const valueId = useId();
+  return (
+    <button
+      id={id}
+      type="button"
+      disabled
+      aria-busy
+      aria-haspopup="listbox"
+      aria-labelledby={`${labelId} ${valueId}`}
+      className={PICKER_TRIGGER_CLASS}
+    >
+      <span id={valueId} className="truncate text-muted-foreground">
+        {value || waiting}
+      </span>
+      <ChevronDown className="ml-auto size-3.5 shrink-0" aria-hidden />
+    </button>
+  );
+}
+
 /** Whether a key belongs to an input method's composition. */
 function composing(event: KeyboardEvent): boolean {
   // Safari sends the Enter that ends a composition with keyCode 229 and
