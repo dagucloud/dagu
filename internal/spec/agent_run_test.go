@@ -769,10 +769,13 @@ func TestAgentRunBuiltinToolsOfTheProvider(t *testing.T) {
 	_, err := loadAgentRunStep(t, t.TempDir(), "{ provider: claude, prompt: hello, "+all+" }")
 	require.NoError(t, err)
 
-	_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: { read: true, shell: { allow: [ls] } } } }")
-	require.Error(t, err)
-	for _, name := range []string{"read", "shell"} {
-		assert.Contains(t, err.Error(), "field 'with.tools.builtin."+name+`': the provider "codex" has no built-in tool "`+name+`"`)
+	// An invalid setting of a tool does not hide that the provider lacks it.
+	for _, tools := range []string{"{ read: true, shell: { allow: [ls] } }", "{ read: true, shell: true }"} {
+		_, err = loadAgentRunStep(t, t.TempDir(), "{ provider: codex, prompt: hello, tools: { builtin: "+tools+" } }")
+		require.Error(t, err, tools)
+		for _, name := range []string{"read", "shell"} {
+			assert.Contains(t, err.Error(), "field 'with.tools.builtin."+name+`': the provider "codex" has no built-in tool "`+name+`"`, tools)
+		}
 	}
 }
 
@@ -856,17 +859,42 @@ steps:
 	_, err = loadAgentRun(t, t.TempDir(), "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: codex, prompt: report }\n")
 	require.ErrorContains(t, err, `field 'handler_on.exit.with.provider': the provider "codex" `+agentRunNotYet)
 
-	// The refusals also follow an error of the with block and an error
-	// outside it.
-	for _, tc := range []struct{ step, failure string }{
-		{"with: { provider: codex }", "agent.run needs a prompt"},
-		{"with: { provider: codex, prompt: hello, tools: { builtin: { read: true } } }", `the provider "codex" has no built-in tool "read"`},
-		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", "timeout_sec must be >= 0"},
+	// The refusals also follow an error of the with block, an error outside
+	// it and an error of the outputs of the step.
+	const codex = `the provider "codex" ` + agentRunNotYet
+	const mcp = `key "mcp_servers" ` + agentRunNotYet
+	const schema = "\n    output_schema: { type: object, additionalProperties: false, properties: { verdict: { type: string } } }"
+	for _, tc := range []struct{ step, failure, refusal string }{
+		{"with: { provider: codex }", "agent.run needs a prompt", codex},
+		{"with: { provider: codex, prompt: hello, tools: { builtin: { read: true } } }", `the provider "codex" has no built-in tool "read"`, codex},
+		{"timeout_sec: -1\n    with: { provider: codex, prompt: hello }", "timeout_sec must be >= 0", codex},
+		{"stdout:\n      outputs: verdict" + schema + "\n    with: { provider: codex, prompt: hello }", "an agent.run step with output_schema publishes each property", codex},
+		{"outputs:\n      - name: tool_calls\n    with: { provider: codex, prompt: hello }", `the output "tool_calls" of an agent.run step`, codex},
+		{"output_schema: { type: string }\n    with: { provider: claude, prompt: hello, mcp_servers: [] }", "output_schema must declare type: object", mcp},
+		{"output_schema: { type: string }\n    with: { provider: codex, prompt: hello, mcp_servers: [] }", mcp, codex},
 	} {
-		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - action: agent.run\n    "+tc.step+"\n")
+		_, err = loadAgentRun(t, t.TempDir(), "steps:\n  - id: s\n    action: agent.run\n    "+tc.step+"\n")
 		require.Error(t, err, tc.step)
-		assert.Less(t, strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), `the provider "codex" `+agentRunNotYet), tc.step)
+		failure, refusal := strings.Index(err.Error(), tc.failure), strings.Index(err.Error(), tc.refusal)
+		require.NotEqual(t, -1, failure, "%s: %s", tc.step, err)
+		require.NotEqual(t, -1, refusal, "%s: %s", tc.step, err)
+		assert.Less(t, failure, refusal, tc.step)
 	}
+}
+
+// A step or a handler of the base config is checked against the harnesses
+// entries of the DAG that inherits it: an entry that takes the name of its
+// agent provider is the error of a provider that is not an agent provider.
+func TestAgentRunChecksAnInheritedProvider(t *testing.T) {
+	t.Parallel()
+
+	base := "handler_on:\n  exit:\n    action: agent.run\n    with: { provider: claude, prompt: report }\n"
+	dag, err := spec.LoadYAML(t.Context(),
+		[]byte("harnesses:\n  claude:\n    binary: my-claude\nsteps:\n  - run: echo hi\n"),
+		spec.WithDAGsDir(t.TempDir()), spec.WithBaseConfigContent([]byte(base)), spec.WithAllowBuildErrors())
+	require.NoError(t, err)
+	require.EqualError(t, errors.Join(dag.BuildErrors...),
+		`field 'handler_on.exit.with.provider': agent.run runs the agent providers "claude" and "codex"`)
 }
 
 // The output tool_calls of an agent.run step lists the tool calls of its
