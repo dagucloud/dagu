@@ -10,20 +10,23 @@ import { yamlRouter } from '../../testing/fixtures';
 import { applyEdit, parseDagDoc } from '../index';
 import { applyTextEdits } from '../patch';
 
-/** Applies the op, checks that the edits give the text, and returns the text. */
-function run(input: string, op: DagEditOp): string {
-  const result: EditResult = applyEdit(input, op);
+/** Checks that the edits of a successful result give its text, and returns the text. */
+function textOf(input: string, result: EditResult): string {
   if (!result.ok) throw new Error(`${result.code}: ${result.message}`);
   expect(applyTextEdits(input, result.edits)).toBe(result.text);
   return result.text;
+}
+
+/** Applies the op, checks that the edits give the text, and returns the text. */
+function run(input: string, op: DagEditOp): string {
+  return textOf(input, applyEdit(input, op));
 }
 
 /** Applies the ops one by one, as the edit session does: a noop keeps the text. */
 function runAll(input: string, ops: DagEditOp[]): string {
   return ops.reduce((text, op) => {
     const result = applyEdit(text, op);
-    if (!result.ok && result.code === 'noop') return text;
-    return run(text, op);
+    return !result.ok && result.code === 'noop' ? text : textOf(text, result);
   }, input);
 }
 
