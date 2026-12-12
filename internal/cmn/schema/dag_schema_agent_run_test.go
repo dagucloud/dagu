@@ -26,8 +26,9 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("    timeout_sec: 60\n", "provider: codex, connection: openai-team, model: '${MODEL}', effort: high"),
 		step("", "provider: codex, system: Be brief., dags: [{ name: lookup }], tools: {}, skills: [tone], max_tool_iterations: 3, max_tool_calls: 5"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
-		// The loader trims the provider.
+		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
+		step("", "provider: \"\\u0085claude\\u3000\""),
 		step("", "provider: claude, dags: [{ name: lookup, params: { A: b, Q: { from_ai: true } } }], tools: { builtin: { read: true, search: true, shell: { allow: ['git diff *'], deny: ['git push *'] } } }, skills: [tone]"),
 		step("    untrusted: true\n", "provider: claude"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: claude"),
@@ -49,6 +50,9 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: ' pi '"),
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
 		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
+		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
+		// A byte order mark is not a space that the loader trims.
+		step("", "provider: \"\\ufeffclaude\""),
 		step("", "provider: claude, mcp_servers: [{ connection: tracker }]"),
 		step("", "provider: claude, connection: '${CONN}', model: m"),
 		step("", "provider: claude, connection: cle1"),
