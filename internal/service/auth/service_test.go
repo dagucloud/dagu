@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/stretchr/testify/assert"
@@ -1117,7 +1118,15 @@ func newTestServiceWithAPIKeyStore(tb testing.TB, apiKeyStore auth.APIKeyStore) 
 		TokenTTL:    time.Hour,
 		BcryptCost:  4, // Low cost for faster tests
 	}
-	return New(userStore, config, WithAPIKeyStore(apiKeyStore))
+	return New(userStore, config, WithAPIKeyStore(apiKeyStore, newTestServiceAccountStore()))
+}
+
+func newTestServiceAccountStore() *persiststore.ServiceAccountStore {
+	backend := testutil.NewMemoryBackend()
+	return persiststore.NewServiceAccountStore(
+		backend.Collection(persis.CollectionServiceAccounts),
+		backend.Lock(persis.CollectionServiceAccounts),
+	)
 }
 
 type observedAPIKeyStore struct {
@@ -1158,13 +1167,16 @@ func (s *observedAPIKeyStore) counts() (promote, updateLastUsed int) {
 	return s.promoteCalls, s.updateLastUsedCalls
 }
 
-func createLegacyAPIKey(tb testing.TB, store auth.APIKeyStore, name string) (*auth.APIKey, *apiKeyParts) {
+// createLegacyAPIKey stores a key without a digest, as releases before
+// digests did, and gives it an account, as a start of svc does.
+func createLegacyAPIKey(tb testing.TB, svc *Service, name string) (*auth.APIKey, *apiKeyParts) {
 	tb.Helper()
 	parts, err := generateAPIKey(4)
 	require.NoError(tb, err)
 	key, err := auth.NewAPIKey(name, "", auth.RoleViewer, parts.keyHash, parts.keyPrefix, "creator-id")
 	require.NoError(tb, err)
-	require.NoError(tb, store.Create(context.Background(), key))
+	require.NoError(tb, svc.apiKeyStore.Create(context.Background(), key))
+	require.NoError(tb, svc.SyncServiceAccounts(context.Background()))
 	return key, parts
 }
 
@@ -1566,7 +1578,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "legacy-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1582,6 +1594,7 @@ func TestService_ValidateAPIKey_LazilyPersistsLegacyDigest(t *testing.T) {
 	restartedStore, err := persiststore.NewAPIKeyStore(backend.Collection("apikeys"))
 	require.NoError(t, err)
 	restartedSvc := newTestServiceWithAPIKeyStore(t, restartedStore)
+	restartedSvc.serviceAccountStore = svc.serviceAccountStore
 	restartedKey, err := restartedSvc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
 	assert.Equal(t, legacy.ID, restartedKey.ID)
@@ -1600,7 +1613,7 @@ func TestService_ValidateAPIKey_SerializesLegacyMigration(t *testing.T) {
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "concurrent-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "concurrent-legacy-key")
 
 	const workers = 24
 	start := make(chan struct{})
@@ -1638,7 +1651,7 @@ func TestService_ValidateAPIKey_PromotionFailureDoesNotRejectLegacyKey(t *testin
 		promoteErr:  errors.New("promotion failed"),
 	}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "promotion-failure-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "promotion-failure-key")
 
 	validated, err := svc.ValidateAPIKey(context.Background(), parts.fullKey)
 	require.NoError(t, err)
@@ -1657,7 +1670,7 @@ func TestService_ValidateAPIKey_DoesNotPromoteLegacyKeyForWrongSecret(t *testing
 	require.NoError(t, err)
 	observed := &observedAPIKeyStore{APIKeyStore: store}
 	svc := newTestServiceWithAPIKeyStore(t, observed)
-	legacy, parts := createLegacyAPIKey(t, store, "wrong-secret-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "wrong-secret-legacy-key")
 	wrongSecret := parts.keyPrefix + "different-secret"
 
 	_, err = svc.ValidateAPIKey(context.Background(), wrongSecret)
@@ -1681,7 +1694,7 @@ func TestService_ValidateAPIKey_PromotesLegacyKeyBeforeRejectingDisabledOwner(t 
 	owner.IsDisabled = true
 	require.NoError(t, svc.store.Create(context.Background(), owner))
 
-	legacy, parts := createLegacyAPIKey(t, store, "disabled-owner-legacy-key")
+	legacy, parts := createLegacyAPIKey(t, svc, "disabled-owner-legacy-key")
 	legacy.AttributionClass = auth.APIKeyAttributionUserOwned
 	legacy.OwnerUserID = owner.ID
 	require.NoError(t, store.Update(context.Background(), legacy))

@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -108,20 +109,23 @@ type Claims struct {
 
 // Service provides authentication and user management functionality.
 type Service struct {
-	store             auth.UserStore
-	apiKeyStore       auth.APIKeyStore
-	webhookStore      auth.WebhookStore
-	config            Config
-	apiKeyMigrationMu sync.Mutex
+	store               auth.UserStore
+	apiKeyStore         auth.APIKeyStore
+	serviceAccountStore auth.ServiceAccountStore
+	webhookStore        auth.WebhookStore
+	config              Config
+	apiKeyMigrationMu   sync.Mutex
 }
 
 // Option is a functional option for configuring the Service.
 type Option func(*Service)
 
-// WithAPIKeyStore sets the API key store for the service.
-func WithAPIKeyStore(store auth.APIKeyStore) Option {
+// WithAPIKeyStore sets the stores of the API keys and of the service
+// accounts that own them.
+func WithAPIKeyStore(keys auth.APIKeyStore, accounts auth.ServiceAccountStore) Option {
 	return func(s *Service) {
-		s.apiKeyStore = store
+		s.apiKeyStore = keys
+		s.serviceAccountStore = accounts
 	}
 }
 
@@ -577,7 +581,22 @@ func (s *Service) CreateAPIKey(ctx context.Context, input CreateAPIKeyInput, cre
 	if err := s.applyAPIKeyCreateMetadata(ctx, apiKey, input); err != nil {
 		return nil, err
 	}
+	// The account is stored first, so the key never exists without it.
+	var account *auth.ServiceAccount
+	if apiKey.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		account = serviceAccountForKey(apiKey, uuid.NewString())
+		if err := s.serviceAccountStore.CreateMissing(ctx, []*auth.ServiceAccount{account}); err != nil {
+			return nil, err
+		}
+		apiKey.ServiceAccountID = account.ID
+		applyServiceAccount(apiKey, account)
+	}
 	if err := s.apiKeyStore.Create(ctx, apiKey); err != nil {
+		if account != nil {
+			if deleteErr := s.serviceAccountStore.Delete(ctx, account.ID); deleteErr != nil {
+				return nil, errors.Join(err, deleteErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -632,20 +651,53 @@ func apiKeyDigest(fullKey string) string {
 	return apiKeyDigestPrefix + hex.EncodeToString(sum[:])
 }
 
-// GetAPIKey retrieves an API key by ID.
+// GetAPIKey retrieves an API key by ID. A service-account key has its
+// account's access and name; one whose account is missing is as stored.
 func (s *Service) GetAPIKey(ctx context.Context, id string) (*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.GetByID(ctx, id)
+	key, err := s.apiKeyStore.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	normalized := auth.NormalizeAPIKeyMetadata(key)
+	if normalized.AttributionClass != auth.APIKeyAttributionServiceAccount {
+		return key, nil
+	}
+	account, err := s.serviceAccountStore.GetByID(ctx, normalized.ServiceAccountID)
+	switch {
+	case errors.Is(err, auth.ErrServiceAccountNotFound):
+	case err != nil:
+		return nil, err
+	default:
+		applyServiceAccount(key, account)
+	}
+	return key, nil
 }
 
-// ListAPIKeys returns all API keys.
+// ListAPIKeys returns all API keys. A service-account key has its account's
+// access and name; one whose account is missing is as stored.
 func (s *Service) ListAPIKeys(ctx context.Context) ([]*auth.APIKey, error) {
 	if s.apiKeyStore == nil {
 		return nil, ErrAPIKeyNotConfigured
 	}
-	return s.apiKeyStore.List(ctx)
+	keys, err := s.apiKeyStore.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	accounts, err := s.serviceAccountsByID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range keys {
+		normalized := auth.NormalizeAPIKeyMetadata(key)
+		if account, ok := accounts[normalized.ServiceAccountID]; ok &&
+			normalized.AttributionClass == auth.APIKeyAttributionServiceAccount {
+			applyServiceAccount(key, account)
+		}
+	}
+	return keys, nil
 }
 
 // UpdateAPIKeyInput contains the input for updating an API key.
@@ -672,6 +724,25 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 	if err != nil {
 		return nil, err
 	}
+	stored := auth.NormalizeAPIKeyMetadata(apiKey)
+	if input.AttributionClass != nil {
+		requested := *input.AttributionClass
+		if requested == "" {
+			requested = auth.APIKeyAttributionServiceAccount
+		}
+		if requested != stored.AttributionClass {
+			return nil, auth.ErrInvalidAPIKeyAttribution
+		}
+	}
+	// A service-account key's access and name are its account's, which the
+	// changes below apply to.
+	var account *auth.ServiceAccount
+	if stored.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		if account, err = s.serviceAccountStore.GetByID(ctx, stored.ServiceAccountID); err != nil {
+			return nil, err
+		}
+		applyServiceAccount(apiKey, account)
+	}
 
 	if input.Name != nil && *input.Name != "" {
 		apiKey.Name = *input.Name
@@ -697,14 +768,8 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 		}
 		apiKey.AllowedSurfaces = auth.CloneAPIKeySurfaces(*input.AllowedSurfaces)
 	}
-	if input.AttributionClass != nil {
-		apiKey.AttributionClass = *input.AttributionClass
-	}
 	if input.OwnerUserID != nil {
 		apiKey.OwnerUserID = *input.OwnerUserID
-	}
-	if input.ServiceAccountName != nil {
-		apiKey.ServiceAccountName = *input.ServiceAccountName
 	}
 	if input.ProjectGrants != nil {
 		apiKey.ProjectGrants = slices.Clone(*input.ProjectGrants)
@@ -719,7 +784,30 @@ func (s *Service) UpdateAPIKey(ctx context.Context, id string, input UpdateAPIKe
 
 	apiKey.UpdatedAt = time.Now().UTC()
 
+	// The account is written first: it decides what the key may do, and the
+	// key keeps a copy for older releases.
+	var restoreAccount func() error
+	if account != nil && (input.Role != nil || input.WorkspaceAccess != nil ||
+		input.ProjectGrants != nil || input.ServiceAccountName != nil) {
+		previous := *account
+		if err := s.updateServiceAccount(ctx, account, apiKey, input.ServiceAccountName); err != nil {
+			return nil, err
+		}
+		// The key write and a restore finish even when the request goes away,
+		// so the account and the key's copy do not stay apart.
+		ctx = context.WithoutCancel(ctx)
+		applyServiceAccount(apiKey, account)
+		restoreAccount = func() error { return s.serviceAccountStore.Update(ctx, &previous) }
+	}
+
 	if err := s.apiKeyStore.Update(ctx, apiKey); err != nil {
+		// A refused change, such as a taken key name, leaves the account as
+		// it was.
+		if restoreAccount != nil {
+			if restoreErr := restoreAccount(); restoreErr != nil {
+				return nil, errors.Join(err, restoreErr)
+			}
+		}
 		return nil, err
 	}
 
@@ -797,11 +885,25 @@ func (s *Service) validateLegacyAPIKey(ctx context.Context, keySecret, digest st
 	return nil, ErrInvalidAPIKey
 }
 
+// finishAPIKeyValidation checks the owner of a found key. A service-account
+// key is returned with its account's access and name, which decide what the
+// request may do.
 func (s *Service) finishAPIKeyValidation(ctx context.Context, key *auth.APIKey) (*auth.APIKey, error) {
 	if key == nil {
 		return nil, ErrInvalidAPIKey
 	}
 	key = auth.NormalizeAPIKeyMetadata(key)
+	if key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		// A missing or disabled account fails as an unknown key does.
+		account, err := s.serviceAccountStore.GetByID(ctx, key.ServiceAccountID)
+		if err != nil && !errors.Is(err, auth.ErrServiceAccountNotFound) {
+			slog.Error("failed to read the service account of an API key", "keyID", key.ID, "error", err)
+		}
+		if err != nil || account.Disabled {
+			return nil, ErrInvalidAPIKey
+		}
+		applyServiceAccount(key, account)
+	}
 	if err := s.validateAPIKeyOwner(ctx, key); err != nil {
 		return nil, err
 	}
@@ -843,13 +945,6 @@ func (s *Service) applyAPIKeyUpdateMetadata(ctx context.Context, key *auth.APIKe
 		key.AttributionClass = auth.APIKeyAttributionServiceAccount
 		key.OwnerUserID = ""
 		key.OwnerUsername = ""
-		if strings.TrimSpace(key.ServiceAccountName) == "" {
-			key.ServiceAccountName = key.Name
-		}
-		key.ServiceAccountID = ""
-		normalized := auth.NormalizeAPIKeyMetadata(key)
-		key.ServiceAccountID = normalized.ServiceAccountID
-		key.ServiceAccountName = normalized.ServiceAccountName
 	case auth.APIKeyAttributionUserOwned:
 		if strings.TrimSpace(key.OwnerUserID) == "" {
 			return auth.ErrInvalidAPIKeyAttribution

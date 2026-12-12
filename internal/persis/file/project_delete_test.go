@@ -164,6 +164,7 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	gone := newAccount("gone", onWeather)
 	kept := newAccount("kept", onWeather, onIntraday)
 	unrelated := newAccount("unrelated", onIntraday)
+	stale := newAccount("stale", onWeather, onIntraday)
 
 	keys, err := f.server.APIKeyStore()
 	require.NoError(t, err)
@@ -188,6 +189,9 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 	unrelatedKey := newKey("unrelated-1", unrelated, onIntraday)
 	userOnlyWeather := newKey("alice-weather", nil, onWeather)
 	userBoth := newKey("alice-both", nil, onWeather, onIntraday)
+	// Likewise a key stays while its account keeps a role, even when the
+	// key's copy, narrowed by an older binary, is left with none.
+	staleKey := newKey("stale-1", stale, onWeather)
 
 	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
 	require.NoError(t, err)
@@ -209,6 +213,9 @@ func TestDeleteProjectServiceAccounts(t *testing.T) {
 		require.NoError(t, err, key.Name)
 		assert.Equal(t, []auth.ProjectGrant{onIntraday}, stored.ProjectGrants, key.Name)
 	}
+	stored, err := keys.GetByID(ctx, staleKey.ID)
+	require.NoError(t, err, "a key of an account that keeps a role stays")
+	assert.Empty(t, stored.ProjectGrants)
 }
 
 // TestDeleteProjectFinishesPartialRemoval: a delete run again after one
