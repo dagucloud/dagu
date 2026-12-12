@@ -120,6 +120,27 @@ describe('ParametersSection', () => {
     });
   });
 
+  // rjsf copies the form data key by key, which drops a __proto__ key: an
+  // edit of another field leaves it in the step.
+  it('keeps a __proto__ key of the step on an edit of another field', () => {
+    const { onEdit } = setup({
+      ...httpStepWithHeaders,
+      value: {
+        ...httpStepWithHeaders.value,
+        with: {
+          method: 'GET',
+          url: 'https://example.com',
+          headers: JSON.parse('{"__proto__": "x", "X": "a"}'),
+        },
+      },
+    });
+    fireEvent.change(screen.getByLabelText('url'), {
+      target: { value: 'https://example.com/items' },
+    });
+    wait();
+    expect(onEdit.mock.calls.map(([op]) => op.path)).toEqual([['with', 'url']]);
+  });
+
   it('emits nothing on mount and unmount', () => {
     const { onEdit, unmount } = setup(httpStepWithHeaders);
     wait();
