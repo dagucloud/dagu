@@ -131,6 +131,12 @@ type TickPlannerConfig struct {
 	// BeforeFlush reports whether Init and Stop may save the state, as each
 	// is about to. Nil allows every save.
 	BeforeFlush func(ctx context.Context) bool
+
+	// scheduledSince is when the planner's DAGs came to be scheduled, such
+	// as when their project was created. A planner with no saved last tick
+	// counts no slot before it as missed. Zero counts the whole catch-up
+	// window.
+	scheduledSince time.Time
 }
 
 // TickPlanner is the unified scheduling decision module.
@@ -382,6 +388,9 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	}
 	if state.DAGs == nil {
 		state.DAGs = make(map[string]schedulerstate.DAGWatermark)
+	}
+	if state.LastTick.IsZero() {
+		state.LastTick = tp.cfg.scheduledSince
 	}
 	catchup, err := tp.cfg.StateStore.LoadCatchup(ctx)
 	if err != nil {

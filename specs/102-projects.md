@@ -1016,6 +1016,10 @@ Rules:
 - A project created through any process starts scheduling without a
   restart. A project deleted, marked deleting, or missing is not
   scheduled.
+- A project's DAGs miss no slot before the project was created, so
+  `catchup_window` replays none of them, also for DAG files that were in
+  its DAG directory before the create. A project that migration made
+  keeps the window its DAGs had on v2.
 - Pausing the scheduler pauses every project.
 - Spec 085 applies to the scheduler process as a whole: one lock covers
   every project.

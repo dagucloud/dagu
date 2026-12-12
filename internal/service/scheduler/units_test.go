@@ -262,6 +262,25 @@ func TestProjectUnitsStartedLaterReplayNothing(t *testing.T) {
 	assert.Empty(t, f.queuedRuns(), "a catch-up run of a unit started after the takeover")
 }
 
+// A project created with a DAG already in its directory, as a checkout
+// brings it, replays no slot from before the project existed: its DAGs
+// missed none, whatever their catch-up window. The clock stands at the
+// moment of the create, so no slot comes due between the create and the
+// unit's start.
+func TestProjectUnitsCreatedProjectReplaysNothing(t *testing.T) {
+	t.Parallel()
+	f := newIdleUnitsFixture(t, 0)
+	weather := f.create(t, "weather")
+	f.writeDAGFile(t, weather, "forecast", "schedule: \"* * * * *\"\ncatchup_window: 1h\nsteps:\n  - run: echo ok\n")
+	f.process.clock = func() time.Time { return weather.CreatedAt }
+	f.startUnits(t)
+
+	f.registry.show(f.defaults, weather)
+	f.requireRunning(t, weather.ID)
+	assert.Equal(t, "weather/forecast", f.nextRun(t), "the slot of the minute the unit starts in")
+	assert.Empty(t, f.queuedRuns(), "a catch-up run of a slot before the project existed")
+}
+
 // A project the registry marks deleting is recorded as released only once
 // its unit has stopped, also while the unit is still starting or already
 // stopping when the change comes.
@@ -694,10 +713,16 @@ func (f *unitsFixture) migrate(t *testing.T, name, dagName string) (project.Proj
 // writeDAG writes a DAG that runs every minute into the DAG directory of p.
 func (f *unitsFixture) writeDAG(t *testing.T, p project.Project, name string) {
 	t.Helper()
+	f.writeDAGFile(t, p, name, "schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n")
+}
+
+// writeDAGFile writes the DAG name with the given YAML into the DAG
+// directory of p.
+func (f *unitsFixture) writeDAGFile(t *testing.T, p project.Project, name, yaml string) {
+	t.Helper()
 	dir := filepath.Join(f.cfg.Paths.ProjectsDir, p.Name)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"),
-		[]byte("schedule: \"* * * * *\"\nsteps:\n  - run: echo ok\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(yaml), 0o600))
 }
 
 // requireDirless requires that a unit of the project with the given ID
