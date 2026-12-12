@@ -10202,6 +10202,8 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
+            /** @description The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see. */
+            project?: string;
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
