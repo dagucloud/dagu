@@ -421,6 +421,68 @@ func TestQueueProcessor_RechecksDistributedCapacityAfterLeaseRelease(t *testing.
 	assert.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+func TestSchedulerWakesOnLeaseRelease(t *testing.T) {
+	f := newQueueFixture(t).withDAG("distributed-wake", 1).enqueueRuns(1).
+		withProcessor(config.Queues{}, WithLeaseStaleThreshold(freshDistributedTestThreshold)).
+		simulateQueue(1, false)
+	dispatcher := &mockDispatcher{}
+	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeDistributed, "")
+
+	// The coordinator uses a separate store over the same lease files.
+	fixture := newHASchedulerFixture(t)
+	fixture.cfg.Paths.DataDir = filepath.Dir(f.distributedDir)
+	fixture.queueStore = f.queueStore
+	coordinator := file.NewServerStores(fixture.cfg).DAGRunLeaseStore
+	require.NoError(t, coordinator.Upsert(f.ctx, dispatch.DAGRunLease{
+		AttemptKey: "active", QueueName: f.dag.Name, WorkerID: "worker-1",
+	}))
+	sc := newHASchedulerForTest(t, fixture, TestHooks{})
+	sc.queueProcessor = f.processor
+	done := startSchedulerForTest(t, sc, f.ctx)
+	defer func() {
+		sc.Stop(f.ctx)
+		waitSchedulerStopForTest(t, done, "scheduler")
+	}()
+
+	// Wait until the first pass has counted the lease against the only slot.
+	q := f.getQueue(f.dag.Name)
+	require.Eventually(t, func() bool {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return q.parked && q.scanGeneration.capacity.distributedAliveCount == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	require.Zero(t, dispatcher.callCount.Load())
+	require.NoError(t, coordinator.Delete(f.ctx, "active"))
+	require.Eventually(t, func() bool {
+		return dispatcher.callCount.Load() == 1
+	}, queueProcessMinInterval/2, 10*time.Millisecond, "the next run waited for the periodic pass")
+}
+
+func TestLeaseReleaseWakesBusyProjects(t *testing.T) {
+	t.Parallel()
+	processor := func(busy bool) *QueueProcessor {
+		p := &QueueProcessor{runEndCh: make(chan struct{}, 1)}
+		p.hasQueuedWork.Store(busy)
+		return p
+	}
+	busy, idle := processor(true), processor(false)
+	s := &Scheduler{
+		queueProcessor: processor(true),
+		serverQueues:   &serverQueues{processor: processor(true)},
+		units:          &projectUnits{},
+	}
+	s.units.view.Store(&map[string]*unit{
+		"busy": {scheduler: &Scheduler{queueProcessor: busy}},
+		"idle": {scheduler: &Scheduler{queueProcessor: idle}},
+	})
+	s.leaseReleased()
+	s.leaseReleased()
+	assert.Len(t, s.queueProcessor.runEndCh, 1)
+	assert.Len(t, s.serverQueues.processor.runEndCh, 1)
+	assert.Len(t, busy.runEndCh, 1)
+	assert.Empty(t, idle.runEndCh)
+}
+
 // A dispatch failure that changes no queue state parks the queue until the
 // fallback interval, also when a refusal only mentions a lost admission.
 func TestQueueProcessor_DefersUnchangedDistributedDispatchFailure(t *testing.T) {

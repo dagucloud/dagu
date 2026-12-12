@@ -117,6 +117,7 @@ type QueueProcessor struct {
 	queues                 sync.Map // map[string]*queue
 	wakeUpCh               chan struct{}
 	runEndCh               chan struct{} // wakes a pass the minimum interval does not hold back
+	hasQueuedWork          atomic.Bool
 	dispatchHandoffs       chan struct{}
 	quit                   chan struct{}
 	wg                     sync.WaitGroup
@@ -444,6 +445,9 @@ func (p *QueueProcessor) loop(ctx context.Context) {
 			logger.Error(ctx, "Failed to get queue list", tag.Error(err))
 			continue
 		}
+
+		// A release during the capacity check must wake the next pass.
+		p.hasQueuedWork.Store(len(queueList) > 0)
 
 		// Initialize queues that don't exist yet
 		activeQueues := make(map[string]struct{}, len(queueList))
@@ -791,7 +795,7 @@ func (p *QueueProcessor) wakeUp() {
 	}
 }
 
-// runEnded wakes a pass at once after a run this processor started ends.
+// runEnded wakes a pass at once when a run frees a slot.
 func (p *QueueProcessor) runEnded() {
 	select {
 	case p.runEndCh <- struct{}{}:

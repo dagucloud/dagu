@@ -966,6 +966,14 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
+	if p := s.queueProcessor; p.dagRunLeaseStore != nil && p.dagExecutor.coordinatorCli != nil {
+		stop, err := persisfile.WatchDAGRunLeaseReleases(ctx, s.config.Paths, s.leaseReleased)
+		if err != nil {
+			logger.Warn(ctx, "Cannot watch run leases, relying on periodic queue passes", tag.Error(err))
+		} else {
+			defer stop()
+		}
+	}
 	if err := s.startUnit(ctx, &wg, &state); err != nil {
 		if errors.Is(err, context.Canceled) && s.stopping() {
 			return nil
@@ -993,6 +1001,25 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	wg.Wait()
 
 	return nil
+}
+
+// The lease directory is shared across projects. Once the file is gone,
+// only processors with queued work need to recheck their capacity.
+func (s *Scheduler) leaseReleased() {
+	wake := func(p *QueueProcessor) {
+		if p.hasQueuedWork.Load() {
+			p.runEnded()
+		}
+	}
+	wake(s.queueProcessor)
+	if s.serverQueues != nil {
+		wake(s.serverQueues.processor)
+	}
+	if s.units != nil {
+		for _, u := range s.units.current() {
+			wake(u.scheduler.queueProcessor)
+		}
+	}
 }
 
 // startUnit starts what schedules the scheduler's project, after the
