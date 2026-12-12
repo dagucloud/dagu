@@ -101,7 +101,7 @@ wrong and what to do.
 
 | ID | State | Decision |
 | --- | --- | --- |
-| G1 | Closed 2026-12-01 | RFC 029 open question 1: `coordinator.require_tls` stays `false` by default in v3.0. From v3.0, a TLS file selects TLS without `peer.insecure: false`, and no client falls back to h2c when TLS fails on the network path. Before v3.0, a client that sets `peer.ca_cert_file` falls back like other clients. Every rule of this spec applies as written until v3.0 changes those two. |
+| G1 | Closed 2026-12-01, amended 2026-12-03 | RFC 029 open question 1: `coordinator.require_tls` stays `false` by default in v3.0. A TLS file selects TLS without `peer.insecure: false`, and falls back to h2c when TLS fails, as row 4 of [Client Transport](#client-transport) states. From v3.0, no client falls back to h2c when TLS fails. Before v3.0, a client that sets `peer.ca_cert_file` falls back like other clients. Every rule of this spec applies as written until v3.0 changes that. |
 
 ## Related Specs
 
@@ -191,14 +191,19 @@ A client picks its transport from the first row that matches:
 | `peer.insecure: true` | h2c |
 | `peer.insecure: false` with `peer.cert_file`, `peer.key_file`, `peer.client_ca_file`, or `peer.skip_tls_verify: true` | TLS with those settings, verified against `peer.client_ca_file` or the system roots |
 | A TLS source | Built-in TLS |
+| `peer.insecure` unset, with `peer.cert_file`, `peer.key_file`, or `peer.client_ca_file` that load | TLS with those settings and `peer.skip_tls_verify`, verified against `peer.client_ca_file` or the system roots, and h2c after a failed handshake, as [Fallback to h2c](#fallback-to-h2c) states |
 | `peer.insecure: false` | None: the process exits with code 1 at start with `TLS enabled but no certificates provided` |
 | None of these | h2c |
 
-- Rows 1, 2, 4, and 5 behave as a Dagu that predates this spec does.
+- Rows 1, 2, 5, and 6 behave as a Dagu that predates this spec does.
+- Row 4 applies to each coordinator address that no TLS source covers.
+  `peer.ca_cert_file` covers every address, so the TLS files have no effect
+  beside it.
 - A TLS setting that no matching row uses has no effect, and the process
-  warns at start, as [Ignored Settings](#ignored-settings) states. In
-  particular, `peer.cert_file`, `peer.key_file`, or `peer.client_ca_file`
-  without `peer.insecure: false` selects no TLS, as before this spec.
+  warns at start, as [Ignored Settings](#ignored-settings) states. TLS
+  files that do not load, and `peer.skip_tls_verify: true` without a TLS
+  file, select no TLS while `peer.insecure` is unset. `peer.cert_file`
+  without `peer.key_file`, or the reverse, does not load.
 - A client on built-in TLS presents a client certificate only when it is an
   invite worker that holds a worker certificate. Every other client on
   built-in TLS presents none and sends the peer token.
@@ -283,13 +288,21 @@ A client picks its transport from the first row that matches:
   over h2c while the window is open, so a fallback fails no call. A call
   that reached a coordinator is never sent again. The same holds for a call
   that met a certificate on an [unlisted address](#unlisted-addresses).
+- A client on TLS from row 4 falls back to h2c for an address after any
+  failed handshake but one that a timeout ended, since its files may not
+  fit that coordinator. The h2c reason is `tls failed on the network path`
+  after a transport-level failure, and `no TLS source` otherwise. Its
+  warning is `TLS with the peer TLS files failed; using h2c for 10
+  minutes`. A client with the files of row 4 keeps its windows to itself,
+  even while the files do not load yet, so the other clients that share
+  the data directory neither use nor read them.
 - These never fall back:
   - an invite worker, with or without a worker certificate
   - a client on TLS from row 2 of [Client Transport](#client-transport)
   - a client with `peer.insecure: false`
   - a handshake that fails for any reason other than a transport-level
     failure, such as a certificate that does not verify, except as
-    [Unlisted Addresses](#unlisted-addresses) states
+    [Unlisted Addresses](#unlisted-addresses) and row 4 state
 - A coordinator with `coordinator.require_tls: true` refuses the calls a
   client makes after a fallback, as [Require TLS](#require-tls) states. The
   first refusal ends the window, and the client's next call opens a new
@@ -312,6 +325,7 @@ output does not change.
 | --- | --- |
 | Row 1 | `Peer transport: h2c (from peer.insecure: true)` |
 | Row 2 | `Peer transport: TLS (from peer.insecure: false)` |
+| Row 4 | `Peer transport: TLS (from peer TLS files)` |
 | Invite worker with a worker certificate | `Peer transport: built-in TLS (from worker certificate)` |
 | Invite worker without one | `Peer transport: built-in TLS (from worker.invite)` |
 | `peer.ca_cert_file` | `Peer transport: built-in TLS (from peer.ca_cert_file)` |
@@ -333,8 +347,8 @@ the transport to that address changes:
 Peer transport to <host>:<port>: <transport> (from <source>)
 ```
 
-`<source>` is `the coordinator's data directory`, `no TLS source`, or
-`tls failed on the network path`.
+`<source>` is `the coordinator's data directory`, `peer TLS files`,
+`no TLS source`, or `tls failed on the network path`.
 
 #### Coordinator Line
 
@@ -361,6 +375,13 @@ A coordinator logs one line at start for what it serves:
   Peer TLS setting ignored: peer.ca_cert_file (/etc/dagu/ca.crt) has no effect while peer.insecure is true; remove peer.insecure: true to use it
   ```
 
+- With `peer.insecure` unset, a TLS file that does not load gets the
+  reason in place of the change:
+
+  ```text
+  Peer TLS setting ignored: peer.client_ca_file (/etc/dagu/ca.crt) has no effect, as the peer TLS files do not load: failed to read CA certificate: open /etc/dagu/ca.crt: no such file or directory
+  ```
+
 - A coordinator uses `peer.cert_file`, `peer.key_file`, and
   `peer.client_ca_file` to serve whatever `peer.insecure` says, so a process
   that only serves logs no such warning.
@@ -374,7 +395,7 @@ A coordinator logs one line at start for what it serves:
   | Value | When |
   | --- | --- |
   | `peer.insecure` | Row 1 |
-  | `no TLS source` | Row 5, a registry entry without `"tls": "builtin"`, a published CA certificate the client cannot read, or an [unlisted address](#unlisted-addresses) whose certificate does not chain to it |
+  | `no TLS source` | Row 6, a registry entry without `"tls": "builtin"`, a published CA certificate the client cannot read, an [unlisted address](#unlisted-addresses) whose certificate does not chain to it, or a handshake of row 4 that failed other than at the transport level |
   | `tls failed on the network path` | After a fallback |
 
 - A call over h2c without the key comes from a Dagu that predates this
@@ -1295,10 +1316,11 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   trust, an expired certificate, a certificate without server
   authentication, and a coordinator that requires a client certificate and
   refuses the worker's, or its lack of one.
-- After a failed built-in TLS handshake from which the worker falls back,
-  as [Fallback to h2c](#fallback-to-h2c) and
+- After a failed TLS handshake from which the worker falls back, as
+  [Fallback to h2c](#fallback-to-h2c) and
   [Unlisted Addresses](#unlisted-addresses) state, it says so and checks
-  the call over h2c, as the worker would make it.
+  the call over h2c, as the worker would make it. The credential then names
+  no client certificate, since h2c presents none.
 - A call that `coordinator.require_tls` refuses gets the client's message
   of [Messages](#messages).
 - A coordinator that does not answer within the dial timeout gets that

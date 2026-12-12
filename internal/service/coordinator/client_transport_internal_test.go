@@ -56,8 +56,11 @@ func TestStartTransport(t *testing.T) {
 		{name: "InsecureTrue", config: Config{Insecure: true, BuiltinCAFile: "ca.crt", PublishedCAFile: published}, want: "h2c (from peer.insecure: true)"},
 		{name: "TLSFiles", config: Config{CertFile: "client.crt", KeyFile: "client.key", PublishedCAFile: published}, want: "TLS (from peer.insecure: false)"},
 		{name: "SkipTLSVerify", config: Config{SkipTLSVerify: true}, want: "TLS (from peer.insecure: false)"},
-		// TLS files without peer.insecure: false select no TLS.
-		{name: "UnsetIgnoresTLSFiles", config: unset(Config{CAFile: "ca.crt"}), want: "h2c (from no TLS source)"},
+		{name: "UnsetTLSFiles", config: unset(Config{CAFile: published}), want: "TLS (from peer TLS files)"},
+		// TLS files that do not load select no TLS.
+		{name: "UnsetTLSFilesThatDoNotLoad", config: unset(Config{CAFile: "ca.crt"}), want: "h2c (from no TLS source)"},
+		{name: "UnsetCertFileWithoutKey", config: unset(Config{CertFile: "client.crt", CAFile: published}), want: "h2c (from no TLS source)"},
+		{name: "CACertFileOverTLSFiles", config: unset(Config{CAFile: published, BuiltinCAFile: "ca.crt"}), want: "built-in TLS (from peer.ca_cert_file)"},
 		{name: "WorkerCertificate", config: unset(Config{workerCert: &workerCredential{}, BuiltinCAFile: "ca.crt", PublishedCAFile: published}), want: "built-in TLS (from worker certificate)"},
 		{name: "InsecureFalseWorkerCertificate", config: Config{workerCert: &workerCredential{}}, want: "built-in TLS (from worker certificate)"},
 		{name: "Invite", config: unset(Config{invite: &Invite{}, PublishedCAFile: published}), want: "built-in TLS (from worker.invite)"},
@@ -205,6 +208,84 @@ func TestClientTransportFallback(t *testing.T) {
 	clock.Add(int64(time.Second))
 	healthCheck(t, cli, member)
 	assert.Equal(t, int32(2), coord.tlsHellos.Load(), "built-in TLS again after 10 minutes")
+}
+
+// A client with peer.insecure unset uses TLS from its TLS files with a
+// coordinator that serves own certificates. With a coordinator that its
+// files do not fit, it falls back to h2c as it used before (Spec 108
+// §Client Transport, §Fallback to h2c).
+func TestClientTransportTLSFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OwnCertificates", func(t *testing.T) {
+		t.Parallel()
+		ca := newTestCA(t)
+		coord := serveTestCoordinator(t, ownCertificateCredentials(t, ca))
+		config := unset(*DefaultConfig())
+		config.CAFile = publishedCA(t, ca)
+		member := coord.member("")
+		cli := newTestClient(t, &config, member)
+
+		assert.Empty(t, healthCheck(t, cli, member))
+		assert.True(t, coord.lastTLS.Load())
+	})
+
+	t.Run("FilesDoNotFit", func(t *testing.T) {
+		t.Parallel()
+		coord := serveTestCoordinator(t, builtinCredentials(t, newTestCA(t)))
+		config := unset(*DefaultConfig())
+		config.CAFile = publishedCA(t, newTestCA(t))
+		member := coord.member(serviceregistry.TLSBuiltin)
+		cli := newTestClient(t, &config, member)
+
+		lines := healthCheck(t, cli, member)
+		assert.False(t, coord.lastTLS.Load())
+		assert.Equal(t, sourceNoTLS, coord.lastReason.Load())
+		require.Len(t, lines, 2, lines)
+		assert.Equal(t, "WARN", lines[0].Level)
+		assert.Equal(t, "TLS with the peer TLS files failed; using h2c for 10 minutes", lines[0].Msg)
+		assert.Contains(t, lines[0].Error, "failed to verify certificate")
+		assert.Equal(t, []string{"Peer transport to " + coord.addr + ": h2c (from no TLS source)"}, transportLines(lines))
+	})
+
+	// The window from files that load only after the client starts stays
+	// in that client, so another client that shares the data directory
+	// keeps built-in TLS.
+	t.Run("FilesLoadLater", func(t *testing.T) {
+		t.Parallel()
+		ca := newTestCA(t)
+		coord := serveTestCoordinator(t, builtinCredentials(t, ca))
+		member := coord.member(serviceregistry.TLSBuiltin)
+		config := unset(*DefaultConfig())
+		config.CAFile = filepath.Join(t.TempDir(), "ca.crt")
+		cli := newTestClient(t, &config, member)
+		other := unset(*DefaultConfig())
+		other.PublishedCAFile = publishedCA(t, ca)
+		other.FallbackFile = config.FallbackFile
+		otherCli := newTestClient(t, &other, member)
+
+		publish(t, newTestCA(t), config.CAFile)
+		healthCheck(t, cli, member)
+		require.False(t, coord.lastTLS.Load(), "the files do not fit")
+		healthCheck(t, otherCli, member)
+		assert.True(t, coord.lastTLS.Load())
+	})
+}
+
+// ownCertificateCredentials serve TLS with own certificates for 127.0.0.1
+// that ca signs, as a coordinator with peer.cert_file and peer.key_file does.
+func ownCertificateCredentials(t *testing.T, ca *PeerCA) credentials.TransportCredentials {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	leaf := signedBy(t, ca, key.Public(), &x509.Certificate{
+		IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)},
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	})
+	return credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{leaf}, PrivateKey: key}},
+		MinVersion:   tls.VersionTLS13,
+	})
 }
 
 // A client on h2c, as every client before Spec 108 is, still calls a

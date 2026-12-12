@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -291,6 +292,33 @@ func TestCheckClientCertificate(t *testing.T) {
 			assert.Equal(t, "server", result.TLS.Certificate.CA)
 		})
 	}
+}
+
+// A worker with peer.insecure unset whose TLS files do not fit a built-in
+// coordinator falls back to h2c, which presents no client certificate, so
+// the check names none.
+func TestCheckTLSFilesFallback(t *testing.T) {
+	t.Parallel()
+
+	ca, err := coordinator.LoadOrCreatePeerCA(filepath.Join(t.TempDir(), "peer-ca.pem"))
+	require.NoError(t, err)
+	creds, err := coordinator.NewPeerTransportCredentials(t.Context(), ca)
+	require.NoError(t, err)
+	addr := startCheckServer(t, grpc.Creds(creds))
+	cert, key := peercert.Write(t, t.TempDir(), peercert.Options{Name: "client"})
+	config := coordinator.DefaultConfig()
+	config.InsecureUnset = true
+	config.CAFile = cert
+	config.CertFile = cert
+	config.KeyFile = key
+
+	result := coordinator.Check(t.Context(), config, checkMember(t, addr))
+
+	assert.True(t, result.Passed(), "%+v", result)
+	require.NotNil(t, result.TLS)
+	assert.Equal(t, "no TLS source", result.TLS.Fallback)
+	credential, _ := result.Describe()
+	assert.Equal(t, "no peer token", credential)
 }
 
 // A coordinator that accepts the connection and never answers gets a plain

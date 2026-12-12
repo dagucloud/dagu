@@ -29,7 +29,7 @@ func TestWorkerCheckBuiltinTLS(t *testing.T) {
 	addr := startCoordinator(t, dagu, sharedHome)
 
 	result := dagu.RunWithEnv(sharedHome, "worker", "--check", "--worker.coordinators="+addr,
-		"--peer.client-ca-file=/etc/dagu/ca.crt")
+		"--peer.client-ca-file="+missingCAFile)
 
 	result.ExpectExitCode(0)
 	for _, want := range []string{

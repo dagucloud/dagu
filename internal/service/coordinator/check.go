@@ -231,6 +231,9 @@ func Check(ctx context.Context, config *Config, member serviceregistry.HostInfo)
 	}
 	result.Transport = plan.choice.String()
 	result.Fallback = fallback
+	if plan.own != nil && config.CertFile != "" && config.KeyFile != "" {
+		result.Credential.CertFile = config.CertFile
+	}
 
 	conn, proxy, err := dialCoordinator(connectCtx, result.Address)
 	result.Proxy = proxy
@@ -249,6 +252,10 @@ func Check(ctx context.Context, config *Config, member serviceregistry.HostInfo)
 	} else {
 		result.TLS, result.Credential.CertSent = checkHandshake(connectCtx, config, plan, conn, member.Host)
 		h2cSource = result.TLS.Fallback
+		if h2cSource != "" {
+			// The calls fall back to h2c, which presents no certificate.
+			result.Credential.CertFile = ""
+		}
 	}
 	_ = conn.Close()
 	if result.TLS != nil && result.TLS.Err != nil && h2cSource == "" {
@@ -296,7 +303,7 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 	case h2c:
 		opts = append(opts, grpc.WithTransportCredentials(h2cCredentials{source: h2cSource}))
 	default:
-		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(builtinTLSConfig(plan, host))))
+		opts = append(opts, grpc.WithTransportCredentials(credentials.NewTLS(plan.tlsConfig(host))))
 	}
 	conn, err := grpc.NewClient(address, opts...)
 	if err != nil {
