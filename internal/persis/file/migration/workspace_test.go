@@ -265,6 +265,12 @@ func TestRunMovesSchedulerWatermarks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]time.Time{"invoices": slots["invoices"]}, saved)
 
+	// con-2's DAG has no watermark, so the project gets the last tick alone.
+	state, err = projectStates("con-2").Load(ctx)
+	require.NoError(t, err)
+	assert.True(t, lastTick.Equal(state.LastTick))
+	assert.Empty(t, state.DAGs)
+
 	state, err = projectStates(project.DefaultName).Load(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, cleanup, state.DAGs["cleanup"])

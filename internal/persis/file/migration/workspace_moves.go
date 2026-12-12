@@ -57,9 +57,10 @@ type attentionItem struct {
 // that directory's runs the same way, and each name's other state goes as
 // that name alone decides.
 //
-// The project of a name that only its DAGs have also gets a copy of the
-// name's scheduler watermark and saved catch-up slots, and the last tick,
-// which v2 keeps for every DAG together; see copySchedulerState.
+// Each workspace's project gets a copy of v2's last scheduler tick, and the
+// project of a name that only its DAGs have a copy of the name's scheduler
+// watermark and saved catch-up slots, which v2 keeps for every DAG
+// together; see copySchedulerState.
 //
 // v2 keeps the suspend flag, DAG settings, scheduler record, and webhook of
 // a DAG by its file's name, which follows its file's project; see
@@ -292,13 +293,13 @@ func copySuspendFlag(from, to config.ProjectPaths, flag string) error {
 	return fileutil.WriteFileAtomic(target, data, filePerm)
 }
 
-// copySchedulerState gives the project of each workspace in names the
-// scheduler watermarks and saved catch-up slots that the stores on from keep
-// for the DAG names it gets, and from's last tick, so its schedules go on
-// from where v2 left them instead of replaying their catch-up windows. v2
-// keeps them for every DAG in shared records, so they are copied; the
-// default project drops its copies once it has no DAG of the name. What the
-// project has already, as from an earlier attempt, is kept.
+// copySchedulerState gives the project of each workspace in to from's last
+// tick, and the scheduler watermarks and saved catch-up slots that the stores
+// on from keep for the DAG names names gives it, so its schedules go on from
+// where v2 left them instead of replaying their catch-up windows. v2 keeps
+// them for every DAG in shared records, so they are copied; the default
+// project drops its copies once it has no DAG of the name. What the project
+// has already, as from an earlier attempt, is kept.
 func copySchedulerState(ctx context.Context, from config.ProjectPaths, to map[string]config.ProjectPaths, names map[string][]string) error {
 	src := schedulerStateStore(from)
 	state, err := src.Load(ctx)
@@ -309,12 +310,14 @@ func copySchedulerState(ctx context.Context, from config.ProjectPaths, to map[st
 	if err != nil {
 		return err
 	}
-	for _, ws := range slices.Sorted(maps.Keys(names)) {
-		dst := schedulerStateStore(to[ws])
-		got, err := dst.Load(ctx)
+	for _, ws := range slices.Sorted(maps.Keys(to)) {
+		got, err := schedulerStateStore(to[ws]).Load(ctx)
 		if err != nil {
 			return err
 		}
+		// A store that has read no record writes the state record too, since
+		// the scheduler reads the last tick only beside one.
+		dst := schedulerStateStore(to[ws])
 		gotSlots, err := dst.LoadCatchup(ctx)
 		if err != nil {
 			return err
