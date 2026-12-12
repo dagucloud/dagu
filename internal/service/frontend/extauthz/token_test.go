@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,6 +127,14 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		}
 		return signEd(t, keys.edPriv, claims, "")
 	}
+	// exp equals nbf, both within the leeway, so only the window check rejects it.
+	emptyWindow := validClaims()
+	emptyWindow["nbf"] = testNow.Add(-5 * time.Second).Unix()
+	emptyWindow["exp"] = testNow.Add(-5 * time.Second).Unix()
+	// iat is early enough that only the exp check rejects it.
+	expired := validClaims()
+	expired["iat"] = testNow.Add(-40 * time.Second).Unix()
+	expired["exp"] = testNow.Add(-clockSkewLeeway - time.Second).Unix()
 	hs256, err := jwt.NewWithClaims(jwt.SigningMethodHS256, validClaims()).SignedString([]byte("shared-secret"))
 	require.NoError(t, err)
 	unsigned, err := jwt.NewWithClaims(jwt.SigningMethodNone, validClaims()).SignedString(jwt.UnsafeAllowNoneSignatureType)
@@ -142,11 +151,14 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 		{name: "None", token: unsigned},
 		{name: "WrongIssuer", token: withClaim("iss", "https://evil.example.org")},
 		{name: "WrongAudience", token: withClaim("aud", "other")},
-		{name: "Expired", token: withClaim("exp", testNow.Add(-time.Second).Unix())},
+		{name: "Expired", token: signEd(t, keys.edPriv, expired, "")},
 		{name: "MissingExp", token: withClaim("exp", nil)},
 		{name: "MissingIat", token: withClaim("iat", nil)},
-		{name: "TooOld", token: withClaim("iat", testNow.Add(-2*time.Minute).Unix())},
-		{name: "IssuedInFuture", token: withClaim("iat", testNow.Add(time.Minute).Unix())},
+		{name: "TooOld", token: withClaim("iat", testNow.Add(-time.Minute-time.Second).Unix())},
+		{name: "IssuedInFuture", token: withClaim("iat", testNow.Add(clockSkewLeeway+time.Second).Unix())},
+		{name: "NotYetValid", token: withClaim("nbf", testNow.Add(clockSkewLeeway+time.Second).Unix())},
+		{name: "ExpiresAtIssue", token: withClaim("exp", testNow.Add(-10*time.Second).Unix())},
+		{name: "ExpiresAtNotBefore", token: signEd(t, keys.edPriv, emptyWindow, "")},
 		{name: "MissingSub", token: withClaim("sub", nil)},
 		{name: "ControlInSub", token: withClaim("sub", "alice\nadmin")},
 		{name: "TooLarge", token: strings.Repeat("a", maxTokenBytes+1)},
@@ -156,6 +168,39 @@ func TestVerifyRejectsInvalidTokens(t *testing.T) {
 			t.Parallel()
 			_, err := verifier.Verify(tt.token)
 			require.Error(t, err)
+		})
+	}
+}
+
+// A gateway clock that is a few seconds off from this server must not reject
+// a valid token.
+func TestVerifyToleratesClockSkew(t *testing.T) {
+	t.Parallel()
+	keys := newTestKeys(t)
+	verifier := newTestVerifier(t, keys)
+	skew := clockSkewLeeway - time.Second
+
+	tests := []struct {
+		name   string
+		claims jwt.MapClaims
+	}{
+		{name: "GatewayAhead", claims: jwt.MapClaims{
+			"iat": testNow.Add(skew).Unix(),
+			"nbf": testNow.Add(skew).Unix(),
+			"exp": testNow.Add(skew + time.Minute).Unix(),
+		}},
+		{name: "GatewayBehind", claims: jwt.MapClaims{
+			"iat": testNow.Add(-skew - 10*time.Second).Unix(),
+			"exp": testNow.Add(-skew).Unix(),
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			claims := validClaims()
+			maps.Copy(claims, tt.claims)
+			_, err := verifier.Verify(signEd(t, keys.edPriv, claims, ""))
+			require.NoError(t, err)
 		})
 	}
 }

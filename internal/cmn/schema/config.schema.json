@@ -806,7 +806,7 @@
         },
         "token": {
           "type": "object",
-          "description": "Verification of the identity token that the access gateway sets on each request.",
+          "description": "Verification of the identity token that the access gateway sets on each request. The exp, nbf, and iat claims are checked with 30s of clock-skew leeway; max_age is checked without leeway.",
           "additionalProperties": false,
           "properties": {
             "header": {

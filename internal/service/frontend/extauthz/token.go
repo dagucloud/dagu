@@ -31,6 +31,10 @@ const (
 	algEdDSA           = "EdDSA"
 	algES256           = "ES256"
 	p256CoordinateSize = 32
+	// clockSkewLeeway tolerates a gateway clock that runs ahead of or behind
+	// this server when checking exp, nbf, and iat. The configured maximum
+	// token age is enforced exactly.
+	clockSkewLeeway = 30 * time.Second
 )
 
 // ErrMissingToken reports a request without an identity token.
@@ -72,6 +76,7 @@ func NewTokenVerifier(cfg TokenConfig, keys []PublicKey) (*TokenVerifier, error)
 		jwt.WithAudience(cfg.Audience),
 		jwt.WithExpirationRequired(),
 		jwt.WithIssuedAt(),
+		jwt.WithLeeway(clockSkewLeeway),
 		jwt.WithTimeFunc(cfg.Now),
 		jwt.WithStrictDecoding(),
 	)
@@ -93,6 +98,12 @@ func (v *TokenVerifier) Verify(raw string) (string, error) {
 	}
 	if claims.IssuedAt == nil {
 		return "", errors.New("invalid identity token: iat claim is required")
+	}
+	// The leeway applies to each claim on its own, so a token whose exp is
+	// not after its iat or nbf must be rejected explicitly.
+	if !claims.ExpiresAt.After(claims.IssuedAt.Time) ||
+		(claims.NotBefore != nil && !claims.ExpiresAt.After(claims.NotBefore.Time)) {
+		return "", errors.New("invalid identity token: exp is not after iat or nbf")
 	}
 	if age := v.cfg.Now().Sub(claims.IssuedAt.Time); age > v.cfg.MaxAge {
 		return "", fmt.Errorf("invalid identity token: token is older than %s", v.cfg.MaxAge)
