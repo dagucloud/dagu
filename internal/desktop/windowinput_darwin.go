@@ -4,7 +4,6 @@
 package desktop
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -67,10 +66,6 @@ const (
 	primerSettle     = 100 * time.Millisecond
 	multiClickGap    = 80 * time.Millisecond
 )
-
-// ErrWindowInput reports that input cannot be sent to a window where it
-// is, so it has to go to the desktop.
-var ErrWindowInput = errors.New("input cannot be sent to the window in the background")
 
 // processSerial is the window server's name for a process.
 type processSerial [8]byte
@@ -162,6 +157,10 @@ func activationRecord(window uint32) [eventRecordSize]byte {
 	record[0x8A] = subtypeActivated
 	return record
 }
+
+// SendsToWindows reports whether this release of macOS has the functions
+// window input needs.
+func (b *darwinBackend) SendsToWindows() bool { return loadWindowInput() }
 
 // ClickIn clicks the left button at a position in a window where the
 // window is, moving neither the pointer nor the front application. The
