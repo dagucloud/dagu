@@ -13081,6 +13081,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "List of views"
@@ -13108,6 +13109,7 @@ paths:
         - "views"
       parameters:
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13159,6 +13161,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "200":
           description: "View"
@@ -13196,6 +13199,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       requestBody:
         required: true
         content:
@@ -13251,6 +13255,7 @@ paths:
           schema:
             type: string
         - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/ProjectSelector"
       responses:
         "204":
           description: "View deleted"

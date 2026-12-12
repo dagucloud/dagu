@@ -3,7 +3,31 @@
 
 package auth
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+)
+
+// MaxServiceAccountNameLength is the most characters a service account name
+// has after trimming spaces.
+const MaxServiceAccountNameLength = 64
+
+// NumberedServiceAccountName returns the nth name tried for an account named
+// from name: name itself for n below 2, and name followed by "-n" after that.
+// It cuts name so that the result has at most MaxServiceAccountNameLength
+// characters, and trims surrounding spaces.
+func NumberedServiceAccountName(name string, n int) string {
+	suffix := ""
+	if n >= 2 {
+		suffix = "-" + strconv.Itoa(n)
+	}
+	runes := []rune(strings.TrimSpace(name))
+	if limit := MaxServiceAccountNameLength - len(suffix); len(runes) > limit {
+		runes = runes[:limit]
+	}
+	return strings.TrimSpace(string(runes)) + suffix
+}
 
 // ServiceAccount is an identity that holds API keys. Its access applies to
 // every request made with any of its keys. It never signs in to the UI.

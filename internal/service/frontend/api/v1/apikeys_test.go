@@ -4,13 +4,16 @@
 package api_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -260,6 +263,53 @@ func TestAPIKeys_CRUD(t *testing.T) {
 	server.Client().Get("/api/v1/dag-runs").
 		WithBearerToken(fullKey).
 		ExpectStatus(http.StatusUnauthorized).Send(t)
+}
+
+// A service-account key created through /api-keys gets an account, which a
+// change of the key's access changes and its delete keeps. Its attribution
+// class cannot change.
+func TestAPIKeys_ServiceAccount(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServer(t)
+	token := getAdminToken(t, server)
+	accounts := persisfile.NewServerStores(server.Config).ServiceAccountStore()
+	ctx := context.Background()
+
+	request := newCreateAPIKeyRequest("ci-1", api.UserRoleViewer)
+	accountName := "ci-bot"
+	request.ServiceAccountName = &accountName
+	var created api.CreateAPIKeyResponse
+	server.Client().Post("/api/v1/api-keys", request).WithBearerToken(token).
+		ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
+	require.NotNil(t, created.ApiKey.ServiceAccountId)
+	accountID := *created.ApiKey.ServiceAccountId
+	account, err := accounts.GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, "ci-bot", account.Name)
+	assert.Equal(t, auth.RoleViewer, account.Role)
+
+	role := api.UserRoleAdmin
+	var updated api.APIKeyResponse
+	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{Role: &role}).
+		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &updated)
+	assert.Equal(t, api.UserRoleAdmin, updated.ApiKey.Role)
+	account, err = accounts.GetByID(ctx, accountID)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, account.Role)
+	keys, err := persisfile.NewServerStores(server.Config).APIKeyStore()
+	require.NoError(t, err)
+	stored, err := keys.GetByID(ctx, created.ApiKey.Id)
+	require.NoError(t, err)
+	assert.Equal(t, auth.RoleAdmin, stored.Role, "the key keeps a copy of its account's access")
+
+	userOwned := api.UpdateAPIKeyRequestAttributionClassUserOwned
+	server.Client().Patch("/api/v1/api-keys/"+created.ApiKey.Id, api.UpdateAPIKeyRequest{AttributionClass: &userOwned}).
+		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
+
+	server.Client().Delete("/api/v1/api-keys/" + created.ApiKey.Id).
+		WithBearerToken(token).ExpectStatus(http.StatusNoContent).Send(t)
+	_, err = accounts.GetByID(ctx, accountID)
+	assert.NoError(t, err, "deleting the last key keeps the account")
 }
 
 // TestAPIKeys_CreateDuplicate tests that creating duplicate API keys fails

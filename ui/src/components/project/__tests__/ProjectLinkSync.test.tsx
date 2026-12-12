@@ -108,6 +108,12 @@ describe('ProjectLinkSync', () => {
     );
   });
 
+  // A saved view belongs to its project too.
+  it('names the selected project in the address of a saved view', async () => {
+    renderLink('/views/v1');
+    await waitFor(() => expect(location()).toBe('/views/v1?project=default'));
+  });
+
   // Naming another project in its place would point the address at a page
   // of the same name there.
   it('keeps a link to a project the user cannot see', () => {

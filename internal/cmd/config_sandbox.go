@@ -21,10 +21,9 @@ func printSandbox(ctx *Context) error {
 		values["mode"] = string(sandbox.Mode)
 		sources["mode"] = "file"
 	}
-	if sandbox.Mode == config.SandboxModeUser {
+	if sandbox.UIDSet() {
 		values["uid"] = strconv.FormatUint(uint64(sandbox.UID), 10)
-		values["gid"] = strconv.FormatUint(uint64(sandbox.GID), 10)
-		sources["uid"], sources["gid"] = "file", "file"
+		sources["uid"] = "file"
 	}
 	out := ctx.Command.OutOrStdout()
 	_, _ = fmt.Fprintln(out, "\nSandbox (key, value that applies, source):")
