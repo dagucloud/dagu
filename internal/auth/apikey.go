@@ -84,6 +84,10 @@ type APIKey struct {
 	CreatedBy string `json:"created_by"`
 	// LastUsedAt is the timestamp when the API key was last used for authentication.
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	// EffectiveAccess is, on a user's key whose owner exists and is
+	// enabled, the key's access under its owner's (see OwnerCappedAccess).
+	// Reads of keys fill it in; it is never stored.
+	EffectiveAccess *APIKeyAccess `json:"-"`
 }
 
 // NewAPIKey creates an APIKey with a new UUID and sets CreatedAt and UpdatedAt to the current UTC time.
