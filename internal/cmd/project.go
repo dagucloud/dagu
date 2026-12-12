@@ -302,9 +302,7 @@ func (c *Context) dagElsewhere(name string) error {
 	others := c.projectsWithDAG(name)
 	library := ""
 	if dir := c.Config.Paths.AltDAGsDir; dir != "" {
-		if path, err := spec.ResolveDAGFile(name, dir); err == nil && fileutil.FileExists(path) {
-			library = path
-		}
+		library = dagFileIn(name, dir)
 	}
 	if len(others) == 0 && library == "" {
 		return nil
@@ -321,6 +319,27 @@ func (c *Context) dagElsewhere(name string) error {
 		msg += ". Run the command with --" + projectFlag.name + " <name>"
 	}
 	return &dagElsewhereError{msg: msg}
+}
+
+// dagFileIn returns the existing DAG file that target, a DAG name or a
+// path, names relative to dir: target itself, else target with .yaml, else
+// with .yml, as the lookup of a dag.run target tries them. A test file is
+// no DAG. It returns "" when none exists.
+func dagFileIn(target, dir string) string {
+	file := target
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	candidates := []string{file}
+	if !fileutil.IsYAMLFile(file) {
+		candidates = append(candidates, file+".yaml", file+".yml")
+	}
+	for _, candidate := range candidates {
+		if fileutil.IsFile(candidate) && !spec.IsTestFile(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // projectsWithDAG returns the projects other than the addressed one whose
@@ -353,8 +372,13 @@ func (c *Context) projectsWithDAG(name string) []string {
 		if err != nil {
 			continue
 		}
-		path, err := spec.ResolveDAGFile(name, paths.DAGsDir)
-		found := err == nil && fileutil.FileExists(path)
+		baseConfig, err := c.Config.ProjectBaseConfig(p.Name)
+		if err != nil {
+			continue
+		}
+		// The project's base config lies in its DAG directory but is no DAG.
+		file := dagFileIn(name, paths.DAGsDir)
+		found := file != "" && filepath.Clean(file) != filepath.Clean(baseConfig)
 		for _, file := range inPlace[p.Name] {
 			found = found || (fileutil.TrimYAMLFileExtension(filepath.Base(file)) == stem && fileutil.IsFile(file))
 		}

@@ -520,13 +520,20 @@ func TestProjectDAGNameElsewhere(t *testing.T) {
 	assert.ErrorContains(t, run("start", "report"),
 		"DAG report not found in project default; projects with a DAG of that name: intraday, weather. "+
 			"Run the command with --project <name>")
+	h.file(t, "projects/weather/daily.yml")
+	assert.ErrorContains(t, run("start", "daily"),
+		"DAG daily not found in project default; projects with a DAG of that name: weather.")
 	assert.ErrorContains(t, run("start", "score"),
 		"DAG score not found in project default; the library has one, which a command reaches by its file: "+score)
 	assert.ErrorContains(t, run("start", "--project", "weather", "score"),
 		"DAG score not found in project weather; the library has one")
-	err := run("start", "nowhere")
-	assert.NotContains(t, err.Error(), "not found in project")
-	assert.ErrorContains(t, err, "nowhere.yaml")
+	// Another project's base config is no DAG of its name.
+	h.file(t, "projects/weather/base.yaml")
+	for _, name := range []string{"nowhere", "base"} {
+		err := run("start", name)
+		assert.NotContains(t, err.Error(), "not found in project", name)
+		assert.ErrorContains(t, err, name+".yaml")
+	}
 }
 
 // dagu validate reports a dag.run target that resolves only in another
@@ -547,6 +554,15 @@ func TestValidateChildInOtherProject(t *testing.T) {
 	byName := caller("by-name", "forecast")
 	byPath := caller("by-path", forecast)
 	missing := caller("missing", "nowhere")
+	// A path without its .yml extension reaches the file as the run does.
+	hourly := strings.TrimSuffix(h.file(t, "projects/weather/hourly.yml"), ".yml")
+	byPathYML := caller("by-path-yml", hourly)
+	// A relative path also resolves from the caller's project directory.
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o750))
+	nested := caller("nested/relative", "../weather/forecast.yaml")
+	// Another project's base config is no DAG of its name.
+	h.file(t, "projects/weather/base.yaml")
+	base := caller("base-call", "base")
 	validate := func(target string) (string, error) {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=intraday", target)
 		return stderr, err
@@ -560,14 +576,22 @@ func TestValidateChildInOtherProject(t *testing.T) {
 	stderr, err = validate(byPath)
 	require.Error(t, err)
 	assert.Contains(t, stderr, pathErr)
-	_, err = validate(missing)
-	require.NoError(t, err)
+	for _, file := range []string{byPathYML, nested} {
+		stderr, err = validate(file)
+		require.Error(t, err, file)
+		assert.Contains(t, stderr, pathErr, file)
+	}
+	for _, file := range []string{missing, base} {
+		_, err = validate(file)
+		require.NoError(t, err, file)
+	}
 
 	stderr, err = validate(dir)
 	require.Error(t, err)
 	assert.Contains(t, stderr, nameErr)
 	assert.Contains(t, stderr, pathErr)
 	assert.NotContains(t, stderr, missing)
+	assert.NotContains(t, stderr, base)
 }
 
 // A directory argument that reaches another project's DAG directory leaves

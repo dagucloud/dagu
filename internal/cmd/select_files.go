@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
@@ -240,14 +239,13 @@ func (c *Context) childElsewhere(call childDAGCall, callerDir string, lookupErr 
 		return nil
 	}
 	if strings.ContainsAny(call.dag, `/\`) {
-		file := call.dag
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(callerDir, file)
+		// A relative path is looked up from the caller's directory, then
+		// from its project's DAG directory, as the run looks it up.
+		file := dagFileIn(call.dag, callerDir)
+		if file == "" {
+			file = dagFileIn(call.dag, c.projectPaths().DAGsDir)
 		}
-		if !fileutil.FileExists(file) {
-			file = fileutil.EnsureYAMLExtension(file)
-		}
-		if !fileutil.FileExists(file) {
+		if file == "" {
 			return nil
 		}
 		owner, err := c.projectOf(file)
