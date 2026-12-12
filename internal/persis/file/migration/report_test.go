@@ -149,6 +149,47 @@ func TestPreviewListsCopiedSettings(t *testing.T) {
 	}, report.Attention[i].Items)
 }
 
+// The preview counts the settings of each workspace that move into its
+// project: its secrets, its profile defaults, and the routes and policies
+// v2 applied to it when its sets did not inherit the global ones. The move
+// of a settings store notes that the workspaces' entries move on.
+func TestPreviewCountsWorkspaceSettings(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	in := newWorkspaceInstall(t)
+	v2 := newV2Settings(t, in.cfg)
+	v2.putSecret(t, "", "db/pass", "global-pass")
+	v2.putSecret(t, "billing", "db/pass", "billing-pass")
+	v2.putSecret(t, "billing", "api/token", "billing-token")
+	billingRef, err := profile.WorkspaceInheritedRef("billing")
+	require.NoError(t, err)
+	billingDefaults, err := profile.NewInherited(billingRef, profile.InheritedCreateInput{}, time.Time{})
+	require.NoError(t, err)
+	require.NoError(t, billingDefaults.SetVariable("TIER", "billing", "", time.Time{}))
+	require.NoError(t, v2.profiles.Create(ctx, billingDefaults))
+	route := notification.Route{ID: "r", ChannelID: "slack", Enabled: true}
+	require.NoError(t, v2.notifications.SaveRouteSet(ctx, &notification.RouteSet{
+		ID: "c", Scope: notification.RouteScopeWorkspace, Workspace: "con", Enabled: true, Routes: []notification.Route{route},
+	}))
+	policy := incident.Policy{ID: "p", ProviderID: "pd", Enabled: true, Severity: incident.SeverityCritical}
+	require.NoError(t, v2.incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "b", Scope: incident.PolicyScopeWorkspace, Workspace: "billing", Enabled: true, Policies: []incident.Policy{policy},
+	}))
+
+	report, err := Preview(ctx, in.cfg, nil)
+	require.NoError(t, err)
+
+	// Secrets, profile defaults, notification routes, incident policies.
+	counts := make(map[string][4]int)
+	for _, p := range report.Projects {
+		counts[p.Name] = [4]int{p.Secrets, p.ProfileDefaults, p.NotificationRoutes, p.IncidentPolicies}
+	}
+	assert.Equal(t, map[string][4]int{"billing": {2, 1, 0, 1}, "con-2": {0, 0, 1, 0}}, counts)
+	i := slices.IndexFunc(report.Moves, func(mv ReportMove) bool { return filepath.Base(mv.From) == "secrets" })
+	require.GreaterOrEqual(t, i, 0)
+	assert.NotEmpty(t, report.Moves[i].Note)
+}
+
 // The preview lists the DAG files whose DAGs change: a file under
 // paths.alt_dags_dir inside the DAG directory, which becomes a library DAG
 // that every user reads although its label named a workspace;
