@@ -278,7 +278,7 @@ func (r *run) sendToOwn(ctx context.Context, action computeruse.Action, at *imag
 	case computeruse.KindClick:
 		return r.driver.ClickIn(own, *at, action.Count)
 	case computeruse.KindType:
-		return r.driver.TypeIn(own, r.substitute(action.Text))
+		return r.driver.TypeIn(ctx, own, r.substitute(action.Text))
 	case computeruse.KindKey:
 		keys, err := desktop.ParseKeys(action.Keys)
 		if err != nil {

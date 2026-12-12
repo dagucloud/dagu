@@ -664,8 +664,25 @@ func TestModelActFallsBackToTheDesktop(t *testing.T) {
 	})
 }
 
-// An action that had to wait for the desktop is not run when its window
-// changed meanwhile, as when the person worked in it: the model is told,
+// A click where another window of the act's application covers its own is
+// for the window the model saw there, so it goes to the desktop and never
+// to the covered window.
+func TestModelActClicksNoCoveredWindow(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		run, form := actsIn(t, "expense")
+		run.backend.sendsToWindows = true
+		run.backend.windowAt = func(int, int) desktop.WindowID {
+			return desktop.WindowID{Handle: 3, Title: "明細", PID: 20, App: "expense", Bounds: image.Rect(0, 0, 800, 600)}
+		}
+		run.backend.onRaise = func(desktop.WindowID) { run.elements.show(form.window, form.elements) }
+		run.sessions = []*scriptedSession{{turns: []*computeruse.Turn{actions(clickAt(30, 40)), done("Saved")}}}
+		_ = run.execute(`{"cache": false, "idle": "100ms", "do": [{"act": "Save the invoice"}]}`, nil)
+		assert.NotContains(t, strings.Join(run.backend.inputs(), "\n"), "click in expense")
+	})
+}
+
 // and looks at the window as it is now.
 func TestModelActionWaitingForTheDesktopMeetsAChangedWindow(t *testing.T) {
 	t.Parallel()

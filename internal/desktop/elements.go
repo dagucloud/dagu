@@ -195,10 +195,12 @@ type Elements interface {
 	// Driver.Windows lists, wherever it is among the others and whether or
 	// not another window covers it. Its FrontWindow, Find, Outline, and
 	// Rows read that window as this reader reads the window in front, and
-	// its Focus and Apply find their element in it. Its At and Focused read
-	// the window's application, whatever covers it, where the system
-	// answers for one application, and the desktop as this reader does
-	// otherwise. Its Apply refuses with ErrForeground
+	// its Focus and Apply find their element in it. Where the system
+	// answers for one application, its At reads the window's application,
+	// whatever other application covers it, and its Focused the element of
+	// the window its application sends keys to, failing when that element
+	// is in another window; otherwise both read the desktop as this reader
+	// does. Its Apply refuses with ErrForeground
 	// a pattern the system performs by bringing the window forward. A window
 	// that has closed reads as ErrNoWindow. Closing the reader it returns
 	// does nothing.

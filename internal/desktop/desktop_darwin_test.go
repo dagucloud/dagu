@@ -606,7 +606,7 @@ func TestDarwinTypeInBackgroundWindow(t *testing.T) {
 
 	// Fifteen units and then a character of two, which no event splits.
 	const text = "héllo 世界 abcdefg😀"
-	require.NoError(t, backend.TypeIn(target, text))
+	require.NoError(t, backend.TypeIn(t.Context(), target, text))
 	keyboardIsBack()
 	assert.Eventually(t, func() bool { return lines.has("value:" + text) }, 3*time.Second, 50*time.Millisecond, "the text never reached the field")
 	require.NoError(t, backend.KeyIn(target, KeyEnter))

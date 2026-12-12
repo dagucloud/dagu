@@ -636,7 +636,8 @@ func (e *axElements) Focused() (Element, error) {
 	return with(e, func() (Element, error) {
 		app, _, err := frontApplication()
 		if e.scope != nil {
-			// The element its application sends keys to, in front or not.
+			// The element its application sends keys to, in front or not,
+			// when it is one of this window.
 			if app != 0 {
 				cfRelease(app)
 			}
@@ -653,6 +654,19 @@ func (e *axElements) Focused() (Element, error) {
 			return Element{}, errors.New("no element has the keyboard focus")
 		}
 		defer cfRelease(ref)
+		if e.scope != nil {
+			// The application's focus may be in another of its windows,
+			// which says nothing of this one.
+			window := axCopy(ref, "AXWindow")
+			if window == 0 {
+				return Element{}, errors.New("no element of the window has the keyboard focus")
+			}
+			number := axWindowNumber(window)
+			cfRelease(window)
+			if uint64(number) != e.scope.Handle {
+				return Element{}, errors.New("no element of the window has the keyboard focus")
+			}
+		}
 		return e.place(ref)
 	})
 }

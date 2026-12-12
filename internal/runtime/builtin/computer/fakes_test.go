@@ -783,7 +783,7 @@ func (b *fakeBackend) ClickIn(w desktop.WindowID, _, _, clicks int) error {
 	return b.sendIn(fmt.Sprintf("click in %s #%d", w.App, clicks))
 }
 
-func (b *fakeBackend) TypeIn(w desktop.WindowID, text string) error {
+func (b *fakeBackend) TypeIn(_ context.Context, w desktop.WindowID, text string) error {
 	return b.sendIn(fmt.Sprintf("type in %s %s", w.App, text))
 }
 

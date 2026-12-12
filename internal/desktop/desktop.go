@@ -72,8 +72,8 @@ type WindowInput interface {
 	// ClickIn clicks the left button at a position, in screenshot pixels.
 	ClickIn(w WindowID, x, y, clicks int) error
 	// TypeIn types text into the element of the window that has its
-	// keyboard focus.
-	TypeIn(w WindowID, text string) error
+	// keyboard focus, and stops with the context's error when it ends.
+	TypeIn(ctx context.Context, w WindowID, text string) error
 	// KeyIn presses a key with modifiers held.
 	KeyIn(w WindowID, key Key, modifiers ...Key) error
 }
@@ -287,12 +287,12 @@ func (d *Driver) ClickIn(w WindowID, at image.Point, count int) error {
 }
 
 // TypeIn types text into a window where the window is.
-func (d *Driver) TypeIn(w WindowID, text string) error {
+func (d *Driver) TypeIn(ctx context.Context, w WindowID, text string) error {
 	if d.window == nil {
 		return ErrWindowInput
 	}
 	defer d.sent()
-	return d.window.TypeIn(w, text)
+	return d.window.TypeIn(ctx, w, text)
 }
 
 // PressKeysIn presses a chord, its last key with the others held, repeat

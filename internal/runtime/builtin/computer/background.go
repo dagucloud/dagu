@@ -126,15 +126,17 @@ func (r *run) ownInput() (desktop.WindowID, bool) {
 	}
 	for _, w := range r.driver.Windows() {
 		if w.Handle == r.own.Handle {
-			return w, !w.Minimized && !w.Bounds.Empty()
+			// A window that became one the step may not operate, as a page
+			// whose title turned protected, takes no input.
+			return w, !w.Minimized && !w.Bounds.Empty() && !r.offLimits(w)
 		}
 	}
 	return desktop.WindowID{}, false
 }
 
 // sendsToOwn reports an action the step sends to its own window where the
-// window is: a plain left click or double click inside it, typing, and
-// keys. A chord with the command key stays with the desktop, since an
+// window is: a plain left click or double click inside it where no other
+// window of its application covers it, typing, and keys. A chord with the command key stays with the desktop, since an
 // application runs a menu's shortcut only while it is active, and so does
 // every other action. at is where a pointer action lands, in display
 // pixels.
@@ -146,8 +148,14 @@ func (r *run) sendsToOwn(action computeruse.Action, at *image.Point) bool {
 	switch action.Kind { //nolint:exhaustive // Every other kind needs the desktop.
 	case computeruse.KindClick:
 		button, err := desktop.ParseButton(action.Button)
-		return err == nil && button == desktop.ButtonLeft && len(action.Modifiers) == 0 && action.Count <= 2 &&
-			at != nil && at.In(own.Bounds)
+		if err != nil || button != desktop.ButtonLeft || len(action.Modifiers) != 0 || action.Count > 2 || at == nil || !at.In(own.Bounds) {
+			return false
+		}
+		// Another window of the same application over the position is the
+		// one the model saw there, which the click would not reach; another
+		// application's is not shown to the model.
+		top := r.driver.WindowAt(*at)
+		return top.Handle == own.Handle || top.PID != own.PID
 	case computeruse.KindType:
 		return true
 	case computeruse.KindKey:
