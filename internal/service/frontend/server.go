@@ -2238,8 +2238,10 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		registrar.SetRefreshMode(sse.TopicTypeDAGRunChanges, sse.TopicRefreshModeOnDemand)
 		registrar.SetMinInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMinInterval)
 		registrar.SetMaxInterval(sse.TopicTypeDAGRunChanges, dagRunChangesMaxInterval)
-		// Connection events and removals wake the attention topic. Without
-		// the event store it is unsupported, and the badge polls instead.
+		// The connection store's reports of this process's changes and the
+		// connection events of other processes wake the attention topic.
+		// Without the event store it is unsupported, and the badge polls
+		// instead.
 		// While connections are off, the topic does not exist.
 		if srv.config != nil && srv.config.ConnectionsEnabled {
 			registrar.RegisterFetcher(sse.TopicTypeConnectionAttention, srv.streamFetch((*apiv1.API).GetConnectionAttentionData))
