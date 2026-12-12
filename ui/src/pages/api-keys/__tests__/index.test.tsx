@@ -237,7 +237,8 @@ describe('APIKeysPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
 
     await screen.findByText('API Key Created');
-    const [, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    const calls = fetchMock.mock.calls;
+    const [, init] = calls[calls.length - 1] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toMatchObject({
       role: UserRole.viewer,
       workspaceAccess: { all: false, grants: [] },

@@ -28,7 +28,7 @@ export function RoleBadge({
   return (
     <span
       className={cn(
-        'rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground',
+        'whitespace-nowrap rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground',
         !projectRolesOnly && 'capitalize'
       )}
     >

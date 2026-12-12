@@ -271,6 +271,8 @@ describe('UsersPage', () => {
             workspaceAccess: { all: true, grants: [] },
           }),
         ],
+        managedRoleProviders: [],
+        managedWorkspaceAccessProviders: [],
       },
       { projectsOn: true }
     );
