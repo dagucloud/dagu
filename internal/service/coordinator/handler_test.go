@@ -4439,7 +4439,7 @@ func TestHandler_ZombieDetection(t *testing.T) {
 
 // A run on a worker records its outputs where a local run does, from the
 // nodes of its final status, before that status is written. A status that is
-// not final records none.
+// not final records none, and a node reported as null is passed over.
 func TestReportStatusRecordsRunOutputs(t *testing.T) {
 	t.Parallel()
 
@@ -4458,6 +4458,7 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 			Nodes: []*ir.Node{
 				{Step: ir.Step{Name: "fetch", Output: "RESULT"}, Status: ir.NodeSucceeded, OutputValue: &result},
 				{Step: ir.Step{Name: "count"}, Status: ir.NodeSucceeded, OutputsValue: &published},
+				nil,
 			},
 		})
 		require.NoError(t, err)

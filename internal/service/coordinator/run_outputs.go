@@ -40,7 +40,10 @@ func runOutputs(status *ir.DAGRunStatus) *ir.DAGRunOutputs {
 	nodes := status.NodesInRunOrder()
 	data := make([]runtime.NodeData, 0, len(nodes))
 	for _, node := range nodes {
-		data = append(data, transform.ToNode(node).NodeData())
+		// A report may list a node as null, as the log paths allow too.
+		if node != nil {
+			data = append(data, transform.ToNode(node).NodeData())
+		}
 	}
 	outputs := runtime.RunOutputs(data)
 	if len(outputs) == 0 {
