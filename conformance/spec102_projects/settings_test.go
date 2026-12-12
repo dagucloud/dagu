@@ -235,7 +235,7 @@ func TestChannelsAreServerWide(t *testing.T) {
 		}
 
 		code, body = authorized(t, http.MethodPut, base+"/notification-routes/project?project=weather", manager, fmt.Sprintf(
-			`{"enabled":true,"inheritGlobal":false,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
+			`{"enabled":true,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
 			created.ID))
 		require.Equal(t, http.StatusOK, code, body)
 		code, body = authorized(t, http.MethodGet, base+"/notification-routes/project", admin, "")

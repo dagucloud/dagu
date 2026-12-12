@@ -40,7 +40,6 @@ func TestSecretsAPI_CreateWriteListDoesNotReturnPlaintext(t *testing.T) {
 	require.NoError(t, err)
 	created, ok := resp.(apigen.CreateSecret201JSONResponse)
 	require.True(t, ok)
-	assert.Equal(t, "global", created.Workspace)
 	assert.Equal(t, 1, created.CurrentVersion)
 	assert.True(t, created.HasValue)
 

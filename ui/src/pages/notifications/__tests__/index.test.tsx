@@ -156,7 +156,6 @@ function renderRulesPage(
     },
     '/notification-routes/project': {
       enabled: true,
-      inheritGlobal: true,
       routes: [
         {
           id: 'route',
@@ -1281,7 +1280,6 @@ describe('NotificationRulesPage', () => {
         params: { query: { remoteNode: 'local' } },
         body: {
           enabled: true,
-          inheritGlobal: true,
           routes: [
             {
               id: 'route',

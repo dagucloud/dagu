@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
-	incidentmodel "github.com/dagucloud/dagu/v2/internal/incident"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -162,8 +161,7 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	descriptionTemplate := "Run {{run.id}} failed\n{{run.link}}"
 	dedupKeyTemplate := "dagu:{{workspace}}:{{dag.name}}"
 	globalResp := server.Client().Put("/api/v1/incident-policies/project", api.IncidentPolicySetInput{
-		Enabled:       true,
-		InheritParent: false,
+		Enabled: true,
 		Policies: []api.IncidentPolicyInput{{
 			Id:                  new("global-policy"),
 			ProviderId:          provider.Id,
@@ -177,12 +175,16 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var globalSet api.IncidentPolicySet
 	globalResp.Unmarshal(t, &globalSet)
-	assert.Equal(t, api.IncidentPolicyScopeGlobal, globalSet.Scope)
-	assert.False(t, globalSet.InheritParent)
 	require.Len(t, globalSet.Policies, 1)
 	assert.Equal(t, "global-policy", globalSet.Policies[0].Id)
 	assert.True(t, globalSet.Policies[0].ResolveOnRecovery)
-	assert.Equal(t, incidentmodel.DefaultDedupKeyTemplate, globalSet.Policies[0].DedupKeyTemplate)
+	// The project's routing has no scope and no parent to inherit, and a
+	// route shows no deprecated dedup key template.
+	var globalJSON map[string]any
+	globalResp.Unmarshal(t, &globalJSON)
+	assert.NotContains(t, globalJSON, "scope")
+	assert.NotContains(t, globalJSON, "inheritParent")
+	assert.NotContains(t, globalJSON["policies"].([]any)[0], "dedupKeyTemplate")
 
 	dagName := "daily-report"
 	createTestDAG(t, server, "", dagName)
@@ -190,13 +192,12 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 		ExpectStatus(http.StatusOK).Send(t)
 	var dagDefault api.IncidentPolicySet
 	dagDefaultResp.Unmarshal(t, &dagDefault)
-	assert.Equal(t, api.IncidentPolicyScopeDag, dagDefault.Scope)
-	assert.True(t, dagDefault.InheritParent)
+	assert.Equal(t, new(true), dagDefault.InheritParent)
 	assert.Empty(t, dagDefault.Policies)
 
 	dagResp := server.Client().Put("/api/v1/dags/"+dagName+"/incidents", api.IncidentPolicySetInput{
 		Enabled:       true,
-		InheritParent: false,
+		InheritParent: new(false),
 		Policies: []api.IncidentPolicyInput{{
 			Id:                new("dag-policy"),
 			ProviderId:        provider.Id,
@@ -207,9 +208,8 @@ func TestIncidentManagement_ProjectAndDAGPolicySets(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var dagSet api.IncidentPolicySet
 	dagResp.Unmarshal(t, &dagSet)
-	assert.Equal(t, api.IncidentPolicyScopeDag, dagSet.Scope)
 	assert.Equal(t, dagName, testValue(dagSet.DagName))
-	assert.False(t, dagSet.InheritParent)
+	assert.Equal(t, new(false), dagSet.InheritParent)
 	require.Len(t, dagSet.Policies, 1)
 	assert.Equal(t, "dag-policy", dagSet.Policies[0].Id)
 	assert.Equal(t, "Dagu DAG {{dag.name}} failed", dagSet.Policies[0].MessageTemplate)

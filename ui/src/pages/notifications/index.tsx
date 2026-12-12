@@ -170,7 +170,6 @@ type DraftRoute = {
 
 type DraftRouteSet = {
   enabled: boolean;
-  inheritGlobal: boolean;
   routes: DraftRoute[];
 };
 
@@ -187,7 +186,6 @@ type NotificationHomeSection = {
 
 const blankRouteSet: DraftRouteSet = {
   enabled: true,
-  inheritGlobal: true,
   routes: [],
 };
 
@@ -262,7 +260,6 @@ function routeSetDraftFromAPI(routeSet?: NotificationRouteSet): DraftRouteSet {
   }
   return {
     enabled: routeSet.enabled,
-    inheritGlobal: routeSet.inheritGlobal,
     routes: (routeSet.routes || []).map((route) => ({
       id: route.id,
       channelId: route.channelId,
@@ -275,7 +272,6 @@ function routeSetDraftFromAPI(routeSet?: NotificationRouteSet): DraftRouteSet {
 function routeSetInput(draft: DraftRouteSet): NotificationRouteSetInput {
   return {
     enabled: draft.enabled,
-    inheritGlobal: draft.inheritGlobal,
     routes: draft.routes.map((route) => ({
       id: route.id,
       channelId: route.channelId,
@@ -453,7 +449,6 @@ function channelLabel(channel?: DraftChannel, fallback?: string): string {
 function sameRouteSet(left: DraftRouteSet, right: DraftRouteSet): boolean {
   return (
     left.enabled === right.enabled &&
-    left.inheritGlobal === right.inheritGlobal &&
     left.routes.length === right.routes.length &&
     left.routes.every((route, index) => {
       const other = right.routes[index];

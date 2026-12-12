@@ -6944,11 +6944,6 @@ export interface components {
             /** @description User ID that last updated the workspace notification settings */
             updatedBy?: string;
         };
-        /**
-         * @description Notification route scope
-         * @enum {string}
-         */
-        NotificationRouteScope: NotificationRouteScope;
         /** @description Route from notification events to a notification channel */
         NotificationRouteInput: {
             /** @description Stable route ID. Omit when adding a route. */
@@ -6971,25 +6966,18 @@ export interface components {
             /** @description Events delivered by this route. Empty is treated as operational defaults for backward compatibility. */
             events?: components["schemas"]["NotificationRouteEventType"][];
         };
-        /** @description Replacement route set for a global or workspace notification scope */
+        /** @description Replacement route set of the project */
         NotificationRouteSetInput: {
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes. Ignored for global route sets. */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRouteInput"][];
         };
-        /** @description Notification routes for a global or workspace scope */
+        /** @description Notification routes of the project */
         NotificationRouteSet: {
             /** @description Stable route set ID, present after the route set is saved */
             id?: string;
-            scope: components["schemas"]["NotificationRouteScope"];
-            /** @description Workspace name for workspace-scoped route sets */
-            workspace?: string;
             /** @description Whether this route set can deliver notifications */
             enabled: boolean;
-            /** @description For workspace route sets, true means inherit Global instead of using workspace routes */
-            inheritGlobal: boolean;
             routes: components["schemas"]["NotificationRoute"][];
             /** Format: date-time */
             createdAt?: string;
@@ -7291,7 +7279,7 @@ export interface components {
          */
         IncidentSeverity: IncidentSeverity;
         /**
-         * @description Incident routing scope
+         * @description Incident routing scope: the project's routing, or a DAG's
          * @enum {string}
          */
         IncidentPolicyScope: IncidentPolicyScope;
@@ -7413,34 +7401,29 @@ export interface components {
             severity: components["schemas"]["IncidentSeverity"];
             /** @description Deprecated. Dagu resolves saved open incidents on recovery. */
             resolveOnRecovery: boolean;
-            /** @description Deprecated and ignored. Dagu generates stable provider incident keys. */
-            dedupKeyTemplate: string;
             /** @description Template for the provider incident summary/message */
             messageTemplate: string;
             /** @description Template for the provider incident description/details */
             descriptionTemplate: string;
         };
-        /** @description Replacement incident routing for a global, workspace, or DAG scope */
+        /** @description Replacement incident routing of the project or of a DAG */
         IncidentPolicySetInput: {
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes. Ignored for global routing. */
-            inheritParent: boolean;
+            /** @description For a DAG's routing, true means the DAG uses its project's routing instead of its own routes. The project's routing reads none. */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicyInput"][];
         };
-        /** @description Incident routing for a global, workspace, or DAG scope */
+        /** @description Incident routing of the project or of a DAG */
         IncidentPolicySet: {
             /** @description Stable routing ID, present after routing is saved */
             id?: string;
-            scope: components["schemas"]["IncidentPolicyScope"];
-            /** @description Workspace name for workspace-scoped routing */
-            workspace?: string;
-            /** @description DAG name for DAG-scoped routing */
+            /** @description DAG name, present for a DAG's routing */
             dagName?: string;
-            /** @description Whether this scope can open new incidents */
+            /** @description Whether this routing can open new incidents */
             enabled: boolean;
-            /** @description For workspace and DAG routing, true means inherit the parent scope instead of using local routes */
-            inheritParent: boolean;
+            /** @description Present for a DAG's routing: true means the DAG uses its project's routing instead of its own routes */
+            inheritParent?: boolean;
             policies: components["schemas"]["IncidentPolicy"][];
             /** Format: date-time */
             createdAt?: string;
@@ -10917,8 +10900,6 @@ export interface components {
         };
         SecretResponse: {
             id: string;
-            /** @description global for workspace-less secrets, otherwise the workspace name. */
-            workspace: string;
             /** @description Secret ref used from DAG YAML, for example prod/db-password. */
             ref: string;
             description?: string;
@@ -31621,10 +31602,6 @@ export enum NotificationSMTPOAuthProvider {
     google_service_account = "google_service_account",
     google_refresh = "google_refresh"
 }
-export enum NotificationRouteScope {
-    global = "global",
-    workspace = "workspace"
-}
 export enum IncidentProviderType {
     pagerduty = "pagerduty",
     solarwinds_incident_response = "solarwinds_incident_response"
@@ -31637,7 +31614,6 @@ export enum IncidentSeverity {
 }
 export enum IncidentPolicyScope {
     global = "global",
-    workspace = "workspace",
     dag = "dag"
 }
 export enum IncidentPagerDutyProviderInputEnvelopeType {

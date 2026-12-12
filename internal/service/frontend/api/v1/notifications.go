@@ -596,11 +596,10 @@ func notificationWorkspaceSettingsFromRequest(input api.NotificationWorkspaceSet
 
 func notificationRouteSetFromRequest(scope notificationmodel.RouteScope, workspace string, input api.NotificationRouteSetInput) *notificationmodel.RouteSet {
 	routeSet := &notificationmodel.RouteSet{
-		Scope:         scope,
-		Workspace:     workspace,
-		Enabled:       input.Enabled,
-		InheritGlobal: input.InheritGlobal,
-		Routes:        make([]notificationmodel.Route, 0, len(input.Routes)),
+		Scope:     scope,
+		Workspace: workspace,
+		Enabled:   input.Enabled,
+		Routes:    make([]notificationmodel.Route, 0, len(input.Routes)),
 	}
 	for _, route := range input.Routes {
 		routeSet.Routes = append(routeSet.Routes, notificationRouteFromRequest(route))
@@ -832,22 +831,15 @@ func toAPINotificationRouteSets(routeSets []*notificationmodel.RouteSet) []api.N
 func toAPINotificationRouteSet(routeSet *notificationmodel.RouteSet) api.NotificationRouteSet {
 	if routeSet == nil {
 		return api.NotificationRouteSet{
-			Scope:         api.NotificationRouteScopeGlobal,
-			Enabled:       true,
-			InheritGlobal: true,
-			Routes:        []api.NotificationRoute{},
+			Enabled: true,
+			Routes:  []api.NotificationRoute{},
 		}
 	}
 	pub := routeSet.ToPublic()
 	result := api.NotificationRouteSet{
-		Id:            ptrOf(pub.ID),
-		Scope:         api.NotificationRouteScope(pub.Scope),
-		Enabled:       pub.Enabled,
-		InheritGlobal: pub.InheritGlobal,
-		Routes:        make([]api.NotificationRoute, 0, len(pub.Routes)),
-	}
-	if pub.Workspace != "" {
-		result.Workspace = ptrOf(pub.Workspace)
+		Id:      ptrOf(pub.ID),
+		Enabled: pub.Enabled,
+		Routes:  make([]api.NotificationRoute, 0, len(pub.Routes)),
 	}
 	if !pub.CreatedAt.IsZero() {
 		result.CreatedAt = ptrOf(pub.CreatedAt)

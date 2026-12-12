@@ -469,7 +469,6 @@ func toSecretResponse(sec *secretpkg.Secret) api.SecretResponse {
 		Ref:            sec.Ref,
 		Status:         api.SecretStatus(sec.Status),
 		UpdatedAt:      sec.UpdatedAt,
-		Workspace:      secretWorkspaceToAPI(sec.Workspace),
 	}
 	resp.Description = ptrOf(sec.Description)
 	resp.ProviderConnectionId = ptrOf(sec.ProviderConnectionID)
@@ -479,13 +478,6 @@ func toSecretResponse(sec *secretpkg.Secret) api.SecretResponse {
 	resp.LastResolvedAt = cloneTimePtr(sec.LastResolvedAt)
 	resp.LastRotatedAt = cloneTimePtr(sec.LastRotatedAt)
 	return resp
-}
-
-func secretWorkspaceToAPI(workspaceName string) string {
-	if secretpkg.IsGlobalWorkspace(workspaceName) {
-		return "global"
-	}
-	return workspaceName
 }
 
 func cloneTimePtr(t *time.Time) *time.Time {
@@ -499,7 +491,6 @@ func cloneTimePtr(t *time.Time) *time.Time {
 func secretAuditDetails(sec *secretpkg.Secret) map[string]any {
 	return map[string]any{
 		"id":              sec.ID,
-		"workspace":       secretWorkspaceToAPI(sec.Workspace),
 		"ref":             sec.Ref,
 		"provider_type":   string(sec.ProviderType),
 		"current_version": sec.CurrentVersion,

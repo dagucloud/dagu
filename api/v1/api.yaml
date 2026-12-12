@@ -18270,13 +18270,6 @@ components:
           type: string
           description: "User ID that last updated the workspace notification settings"
 
-    NotificationRouteScope:
-      type: string
-      description: "Notification route scope"
-      enum:
-        - global
-        - workspace
-
     NotificationRouteInput:
       type: object
       description: "Route from notification events to a notification channel"
@@ -18324,18 +18317,14 @@ components:
 
     NotificationRouteSetInput:
       type: object
-      description: "Replacement route set for a global or workspace notification scope"
+      description: "Replacement route set of the project"
       required:
         - enabled
-        - inheritGlobal
         - routes
       properties:
         enabled:
           type: boolean
           description: "Whether this route set can deliver notifications"
-        inheritGlobal:
-          type: boolean
-          description: "For workspace route sets, true means inherit Global instead of using workspace routes. Ignored for global route sets."
         routes:
           type: array
           items:
@@ -18343,27 +18332,17 @@ components:
 
     NotificationRouteSet:
       type: object
-      description: "Notification routes for a global or workspace scope"
+      description: "Notification routes of the project"
       required:
-        - scope
         - enabled
-        - inheritGlobal
         - routes
       properties:
         id:
           type: string
           description: "Stable route set ID, present after the route set is saved"
-        scope:
-          $ref: "#/components/schemas/NotificationRouteScope"
-        workspace:
-          type: string
-          description: "Workspace name for workspace-scoped route sets"
         enabled:
           type: boolean
           description: "Whether this route set can deliver notifications"
-        inheritGlobal:
-          type: boolean
-          description: "For workspace route sets, true means inherit Global instead of using workspace routes"
         routes:
           type: array
           items:
@@ -18932,10 +18911,9 @@ components:
 
     IncidentPolicyScope:
       type: string
-      description: "Incident routing scope"
+      description: "Incident routing scope: the project's routing, or a DAG's"
       enum:
         - global
-        - workspace
         - dag
 
     IncidentPagerDutyProviderInput:
@@ -19142,7 +19120,6 @@ components:
         - enabled
         - severity
         - resolveOnRecovery
-        - dedupKeyTemplate
         - messageTemplate
         - descriptionTemplate
       properties:
@@ -19160,9 +19137,6 @@ components:
         resolveOnRecovery:
           type: boolean
           description: "Deprecated. Dagu resolves saved open incidents on recovery."
-        dedupKeyTemplate:
-          type: string
-          description: "Deprecated and ignored. Dagu generates stable provider incident keys."
         messageTemplate:
           type: string
           description: "Template for the provider incident summary/message"
@@ -19172,18 +19146,17 @@ components:
 
     IncidentPolicySetInput:
       type: object
-      description: "Replacement incident routing for a global, workspace, or DAG scope"
+      description: "Replacement incident routing of the project or of a DAG"
       required:
         - enabled
-        - inheritParent
         - policies
       properties:
         enabled:
           type: boolean
-          description: "Whether this scope can open new incidents"
+          description: "Whether this routing can open new incidents"
         inheritParent:
           type: boolean
-          description: "For workspace and DAG routing, true means inherit the parent scope instead of using local routes. Ignored for global routing."
+          description: "For a DAG's routing, true means the DAG uses its project's routing instead of its own routes. The project's routing reads none."
         policies:
           type: array
           items:
@@ -19191,30 +19164,23 @@ components:
 
     IncidentPolicySet:
       type: object
-      description: "Incident routing for a global, workspace, or DAG scope"
+      description: "Incident routing of the project or of a DAG"
       required:
-        - scope
         - enabled
-        - inheritParent
         - policies
       properties:
         id:
           type: string
           description: "Stable routing ID, present after routing is saved"
-        scope:
-          $ref: "#/components/schemas/IncidentPolicyScope"
-        workspace:
-          type: string
-          description: "Workspace name for workspace-scoped routing"
         dagName:
           type: string
-          description: "DAG name for DAG-scoped routing"
+          description: "DAG name, present for a DAG's routing"
         enabled:
           type: boolean
-          description: "Whether this scope can open new incidents"
+          description: "Whether this routing can open new incidents"
         inheritParent:
           type: boolean
-          description: "For workspace and DAG routing, true means inherit the parent scope instead of using local routes"
+          description: "Present for a DAG's routing: true means the DAG uses its project's routing instead of its own routes"
         policies:
           type: array
           items:
@@ -25723,7 +25689,6 @@ components:
       type: object
       required:
         - id
-        - workspace
         - ref
         - providerType
         - currentVersion
@@ -25734,9 +25699,6 @@ components:
       properties:
         id:
           type: string
-        workspace:
-          type: string
-          description: "global for workspace-less secrets, otherwise the workspace name."
         ref:
           type: string
           description: "Secret ref used from DAG YAML, for example prod/db-password."

@@ -382,7 +382,7 @@ func incidentPolicySetFromRequest(scope incidentmodel.PolicyScope, workspaceName
 		Workspace:     workspaceName,
 		DAGName:       dagName,
 		Enabled:       input.Enabled,
-		InheritParent: input.InheritParent,
+		InheritParent: scope == incidentmodel.PolicyScopeDAG && valueOf(input.InheritParent),
 		Policies:      make([]incidentmodel.Policy, 0, len(input.Policies)),
 	}
 	for _, policy := range input.Policies {
@@ -473,26 +473,21 @@ func toAPIIncidentPolicySets(policySets []*incidentmodel.PolicySet) []api.Incide
 func toAPIIncidentPolicySet(policySet *incidentmodel.PolicySet) api.IncidentPolicySet {
 	if policySet == nil {
 		return api.IncidentPolicySet{
-			Scope:         api.IncidentPolicyScopeGlobal,
-			Enabled:       true,
-			InheritParent: false,
-			Policies:      []api.IncidentPolicy{},
+			Enabled:  true,
+			Policies: []api.IncidentPolicy{},
 		}
 	}
 	result := api.IncidentPolicySet{
-		Scope:         api.IncidentPolicyScope(policySet.Scope),
-		Enabled:       policySet.Enabled,
-		InheritParent: policySet.InheritParent,
-		Policies:      make([]api.IncidentPolicy, 0, len(policySet.Policies)),
+		Enabled:  policySet.Enabled,
+		Policies: make([]api.IncidentPolicy, 0, len(policySet.Policies)),
 	}
 	if policySet.ID != "" {
 		result.Id = ptrOf(policySet.ID)
 	}
-	if policySet.Workspace != "" {
-		result.Workspace = ptrOf(policySet.Workspace)
-	}
-	if policySet.DAGName != "" {
+	// Only a DAG's routing has a parent, its project's.
+	if policySet.Scope == incidentmodel.PolicyScopeDAG {
 		result.DagName = ptrOf(policySet.DAGName)
+		result.InheritParent = new(policySet.InheritParent)
 	}
 	if !policySet.CreatedAt.IsZero() {
 		result.CreatedAt = ptrOf(policySet.CreatedAt)
@@ -516,7 +511,6 @@ func toAPIIncidentPolicy(policy incidentmodel.Policy) api.IncidentPolicy {
 		Enabled:             policy.Enabled,
 		Severity:            api.IncidentSeverity(policy.Severity),
 		ResolveOnRecovery:   policy.ResolveOnRecovery,
-		DedupKeyTemplate:    policy.DedupKeyTemplate,
 		MessageTemplate:     policy.MessageTemplate,
 		DescriptionTemplate: policy.DescriptionTemplate,
 	}
