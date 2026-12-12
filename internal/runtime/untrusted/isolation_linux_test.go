@@ -53,12 +53,79 @@ func requireIsolation(t *testing.T) {
 	}
 }
 
+// usableRange returns the first ID of a range of size IDs that both ID maps
+// of the process cover and that holds no real, effective or supplementary ID
+// of the process, from testUID on and else from 1. Without one, the test is
+// skipped, or fails when requireIsolationEnv is set.
+func usableRange(t *testing.T, size uint32) uint32 {
+	t.Helper()
+	var maps [][]idExtent
+	for _, file := range []string{uidMapFile, gidMapFile} {
+		content, err := os.ReadFile(filepath.Join(procSelf, file))
+		require.NoError(t, err)
+		extents, err := parseIDMap(string(content))
+		require.NoError(t, err)
+		maps = append(maps, extents)
+	}
+	groups, err := os.Getgroups()
+	require.NoError(t, err)
+	var taken []uint64
+	for _, id := range append([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, groups...) {
+		taken = append(taken, uint64(idBits(id)))
+	}
+	for _, from := range []uint64{testUID, 1} {
+		if first, ok := nextUsableRange(maps, taken, from, uint64(size)); ok {
+			return uint32(first) //nolint:gosec // at most 4294967294
+		}
+	}
+	if os.Getenv(requireIsolationEnv) == "1" {
+		t.Fatalf("%s=1 and the ID maps of the process hold no %d free IDs", requireIsolationEnv, size)
+	}
+	t.Skipf("the ID maps of the process hold no %d free IDs", size)
+	return 0
+}
+
+// nextUsableRange returns the first ID from from on of a range of size IDs
+// that every map covers and that holds no ID of taken.
+func nextUsableRange(maps [][]idExtent, taken []uint64, from, size uint64) (uint64, bool) {
+	first := from
+	for moved := true; moved; {
+		moved = false
+		if first+size-1 > 4294967294 {
+			return 0, false
+		}
+		for _, extents := range maps {
+			id, missing := firstUnmapped(extents, first, first+size-1)
+			if !missing {
+				continue
+			}
+			// Move to the start of the next extent past the unmapped ID.
+			next := uint64(0)
+			for _, e := range extents {
+				if e.first > id && (next == 0 || e.first < next) {
+					next = e.first
+				}
+			}
+			if next == 0 {
+				return 0, false
+			}
+			first, moved = next, true
+		}
+		for _, id := range taken {
+			if id >= first && id < first+size {
+				first, moved = id+1, true
+			}
+		}
+	}
+	return first, true
+}
+
 // A process that can isolate a step passes the start check with a separate
 // restricted user, and fails it with its own IDs.
 func TestCheckSandboxPasses(t *testing.T) {
 	requireIsolation(t)
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: freeRange(t, testUID, 100)}, 100))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: usableRange(t, 100)}, 100))
 	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid())}
 	require.ErrorContains(t, CheckSandbox(own, 1), "the range of restricted user IDs")
 }

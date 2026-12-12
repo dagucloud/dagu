@@ -32,9 +32,8 @@ type idExtent struct {
 
 // checkIDMaps checks that the user namespace of the process maps every ID of
 // the range of restricted users, both as a user ID and as a group ID. proc
-// is procSelf. A kernel without user namespaces has neither the map files
-// nor ns/user, and maps every ID. A map that cannot be read or parsed fails
-// the check, so that a range that the process cannot use never passes.
+// is procSelf. Each map must be read: one that cannot be read or parsed
+// fails the check, so that a range that the process cannot use never passes.
 func checkIDMaps(proc fs.FS, ids config.SandboxRange) error {
 	if ids.Size == 0 {
 		return errors.New("the range of restricted user IDs is empty")
@@ -44,9 +43,6 @@ func checkIDMaps(proc fs.FS, ids config.SandboxRange) error {
 	for _, idMap := range []struct{ kind, file string }{{"user", uidMapFile}, {"group", gidMapFile}} {
 		path := procSelf + "/" + idMap.file
 		content, err := fs.ReadFile(proc, idMap.file)
-		if errors.Is(err, fs.ErrNotExist) && withoutUserNamespaces(proc) {
-			continue
-		}
 		if err != nil {
 			return fmt.Errorf("check the range of restricted user IDs %s: read %s: %w", ids, path, err)
 		}
@@ -60,17 +56,6 @@ func checkIDMaps(proc fs.FS, ids config.SandboxRange) error {
 		}
 	}
 	return nil
-}
-
-// withoutUserNamespaces reports a kernel without user namespaces: proc is
-// mounted, since it has status, and has no ns/user. A missing /proc reports
-// false.
-func withoutUserNamespaces(proc fs.FS) bool {
-	if _, err := fs.Stat(proc, "status"); err != nil {
-		return false
-	}
-	_, err := fs.Stat(proc, "ns/user")
-	return errors.Is(err, fs.ErrNotExist)
 }
 
 // parseIDMap reads the content of an ID map: one line of three decimal

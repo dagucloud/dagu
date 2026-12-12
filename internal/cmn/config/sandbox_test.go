@@ -158,13 +158,38 @@ func TestSandboxFirstID(t *testing.T) {
 	err = checkSandboxRange(1000, 1, false, processIDs{uids: []uint32{0}, gids: []uint32{0, 27, 1000}})
 	require.EqualError(t, err, "the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a group ID of the process: each restricted user needs its own ID")
 
-	// A group ID above 2147483647, which os gives as a negative int where
-	// int has 32 bits.
-	high := idBits(-2147483648)
-	assert.Equal(t, uint32(2147483648), high)
-	require.ErrorContains(t, checkSandboxRange(2147483648, 1, false, processIDs{gids: []uint32{high}}), "holds 2147483648, a group ID of the process")
+	require.ErrorContains(t, checkSandboxRange(2147483648, 1, false, processIDs{gids: []uint32{2147483648}}), "holds 2147483648, a group ID of the process")
 
 	require.NoError(t, checkSandboxRange(sandboxIDMax, 1, false, processIDs{}), "the maximum ID is a valid first ID")
+}
+
+// The IDs of a Linux process are every ID of the lines Uid, Gid and Groups of
+// /proc/self/status, up to 4294967295 also where int has 32 bits. A missing
+// or malformed line is an error, never a process without IDs.
+func TestParseStatusIDs(t *testing.T) {
+	t.Parallel()
+
+	status := "Name:\tdagu\nUid:\t0\t1000\t1001\t1002\nGid:\t2147483648\t5\t6\t7\nGroups:\t27 4294967294 \nNoNewPrivs:\t1\n"
+	ids, err := parseStatusIDs(status)
+	require.NoError(t, err)
+	assert.Equal(t, processIDs{uids: []uint32{0, 1000, 1001, 1002}, gids: []uint32{2147483648, 5, 6, 7, 27, 4294967294}}, ids)
+
+	ids, err = parseStatusIDs("Uid:\t1\t1\t1\t1\nGid:\t2\t2\t2\t2\nGroups:\n")
+	require.NoError(t, err, "a process may have no supplementary group")
+	assert.Equal(t, processIDs{uids: []uint32{1, 1, 1, 1}, gids: []uint32{2, 2, 2, 2}}, ids)
+
+	for _, bad := range []string{
+		"Uid:\t1\t1\t1\t1\nGid:\t2\t2\t2\t2\n",
+		"Uid:\t1\t1\t1\t1\nGroups:\t3\n",
+		"Gid:\t2\t2\t2\t2\nGroups:\t3\n",
+		"Uid:\t1\t1\nGid:\t2\t2\t2\t2\nGroups:\n",
+		"Uid:\t1\t1\t1\t-1\nGid:\t2\t2\t2\t2\nGroups:\n",
+		"Uid:\t1\t1\t1\t1\nGid:\t2\t2\t2\t2\nGroups:\tx\n",
+		"",
+	} {
+		_, err := parseStatusIDs(bad)
+		assert.Error(t, err, bad)
+	}
 }
 
 // The loader checks the one-ID range against the IDs of the process, except

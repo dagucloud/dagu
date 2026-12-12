@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -222,10 +223,20 @@ var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the w
 
 // separateUser reports whether the restricted user of cfg, whose group ID is
 // its user ID, is neither the ID 0 nor the user ID or the group ID of the
-// worker. The IDs compare as the 32 bits that the kernel uses.
+// worker. The IDs compare as the 32 bits that the kernel uses. An ID that os
+// cannot read, which it gives as -1, reports false outside Windows, which
+// has no IDs.
 func separateUser(cfg config.SandboxConfig) bool {
-	return cfg.UID != 0 && cfg.UID != idBits(os.Geteuid()) && cfg.UID != idBits(os.Getegid())
+	euid, egid := idBits(os.Geteuid()), idBits(os.Getegid())
+	if (euid == unreadableID || egid == unreadableID) && goruntime.GOOS != "windows" {
+		return false
+	}
+	return cfg.UID != 0 && cfg.UID != euid && cfg.UID != egid
 }
+
+// unreadableID is the 32 bits of the -1 that os gives for an ID it cannot
+// read. No process has it: the kernel reserves it.
+const unreadableID = 4294967295
 
 // idBits returns the 32 bits of an ID that os gives as an int, which is
 // negative for an ID above 2147483647 where int has 32 bits.

@@ -14,14 +14,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 )
 
-// sameMaps returns a /proc/self of a kernel with user namespaces whose user
-// and group maps are both idMap.
+// sameMaps returns a /proc/self whose user and group maps are both idMap.
 func sameMaps(idMap string) fstest.MapFS {
 	return fstest.MapFS{
 		uidMapFile: {Data: []byte(idMap)},
 		gidMapFile: {Data: []byte(idMap)},
-		"status":   {Data: []byte("Name:\tdagu\n")},
-		"ns/user":  {Data: []byte{}},
 	}
 }
 
@@ -61,9 +58,8 @@ func TestCheckIDMaps(t *testing.T) {
 	require.Error(t, checkIDMaps(sameMaps("0 0 4294967295\n"), config.SandboxRange{First: 61000}), "an empty range is no usable range")
 }
 
-// A map that cannot be read or parsed fails the check. Only a kernel without
-// user namespaces, whose mounted /proc/self has neither the maps nor ns/user,
-// maps every ID without a map.
+// A map that cannot be read or parsed fails the check: no missing or
+// unreadable map counts as one that maps the range.
 func TestCheckIDMapsUnreadable(t *testing.T) {
 	t.Parallel()
 
@@ -76,18 +72,11 @@ func TestCheckIDMapsUnreadable(t *testing.T) {
 	proc[gidMapFile] = &fstest.MapFile{Data: []byte("0 0\n")}
 	require.ErrorContains(t, checkIDMaps(proc, ids), `/proc/self/gid_map: invalid line "0 0"`)
 
-	noUserNamespaces := fstest.MapFS{"status": {Data: []byte("Name:\tdagu\n")}}
-	assert.NoError(t, checkIDMaps(noUserNamespaces, ids))
-
-	// A missing map is not read as a full map when /proc/self is missing, has
-	// ns/user, or cannot show whether ns/user exists.
-	hidden := sameMaps("0 0 4294967295\n")
-	delete(hidden, uidMapFile)
-	for name, proc := range map[string]fs.FS{
-		"no proc":        fstest.MapFS{},
-		"user namespace": hidden,
-		"ns denied":      deniedFS{files: noUserNamespaces, denied: "ns/user"},
-	} {
-		assert.ErrorContains(t, checkIDMaps(proc, ids), "read /proc/self/uid_map", name)
+	// Each map is read, also when the other passes.
+	for _, missing := range []string{uidMapFile, gidMapFile} {
+		proc := sameMaps("0 0 4294967295\n")
+		delete(proc, missing)
+		assert.ErrorContains(t, checkIDMaps(proc, ids), "read /proc/self/"+missing, missing)
 	}
+	assert.ErrorContains(t, checkIDMaps(fstest.MapFS{}, ids), "read /proc/self/uid_map")
 }

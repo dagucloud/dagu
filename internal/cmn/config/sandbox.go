@@ -5,9 +5,8 @@ package config
 
 import (
 	"fmt"
-	"os"
-	"runtime"
 	"strconv"
+	"strings"
 )
 
 // Spec 103, "The restricted user". The block sandbox has a closed schema. An unknown
@@ -100,29 +99,42 @@ type processIDs struct {
 	uids, gids []uint32
 }
 
-// currentProcessIDs returns the IDs of this process. It fails when it cannot
-// read the supplementary groups, so that a group of the process is never
-// missed. On Windows, which has no such IDs, os gives -1, whose 32 bits lie
-// outside every range, and no group.
-func currentProcessIDs() (processIDs, error) {
-	groups, err := os.Getgroups()
-	if err != nil && runtime.GOOS != "windows" {
-		return processIDs{}, fmt.Errorf("read the groups of the process: %w", err)
-	}
+// parseStatusIDs reads the IDs of a process from the content of
+// /proc/<pid>/status: every user ID of the line Uid (real, effective, saved
+// and file system), every group ID of the line Gid, and the supplementary
+// groups of the line Groups. A missing line or a value that is not an ID is
+// an error, so that an ID of the process is never missed.
+func parseStatusIDs(content string) (processIDs, error) {
 	var ids processIDs
-	for _, id := range []int{os.Getuid(), os.Geteuid()} {
-		ids.uids = append(ids.uids, idBits(id))
+	seen := map[string]bool{}
+	for line := range strings.Lines(content) {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), ":")
+		if !ok || (key != "Uid" && key != "Gid" && key != "Groups") {
+			continue
+		}
+		fields := strings.Fields(value)
+		if key != "Groups" && len(fields) != 4 {
+			return processIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
+		}
+		for _, field := range fields {
+			id, err := strconv.ParseUint(field, 10, 32)
+			if err != nil {
+				return processIDs{}, fmt.Errorf("invalid line %q", strings.TrimSpace(line))
+			}
+			if key == "Uid" {
+				ids.uids = append(ids.uids, uint32(id))
+			} else {
+				ids.gids = append(ids.gids, uint32(id))
+			}
+		}
+		seen[key] = true
 	}
-	for _, id := range append([]int{os.Getgid(), os.Getegid()}, groups...) {
-		ids.gids = append(ids.gids, idBits(id))
+	for _, key := range []string{"Uid", "Gid", "Groups"} {
+		if !seen[key] {
+			return processIDs{}, fmt.Errorf("no line %s", key)
+		}
 	}
 	return ids, nil
-}
-
-// idBits returns the 32 bits of an ID that os gives as an int, which is
-// negative for an ID above 2147483647 where int has 32 bits.
-func idBits(id int) uint32 {
-	return uint32(id) //nolint:gosec // keeps the 32 bits of the ID
 }
 
 // SandboxMode is a value of the key sandbox.mode.
