@@ -377,6 +377,32 @@ describe('McpArgumentsField', () => {
     expect(screen.getByLabelText('team')).toBeInTheDocument();
   });
 
+  // JSON of another type than the input's is sent as typed, and marked.
+  it('marks JSON of another type than its input', () => {
+    const { onChange } = renderMcpCall(
+      { connection: 'tracker', tool: 'store' },
+      {
+        connections: trackerWith({
+          name: 'store',
+          inputSchema: {
+            type: 'object',
+            properties: { data: { type: 'object' } },
+          },
+        }),
+      }
+    );
+    const data = screen.getByRole('textbox', { name: 'data' });
+
+    fireEvent.change(data, { target: { value: '5' } });
+    expect(lastArguments(onChange)).toEqual({ data: 5 });
+    expect(data).toHaveAttribute('aria-invalid', 'true');
+    expect(data).toHaveAccessibleDescription('Expected type: object');
+
+    fireEvent.change(data, { target: { value: '{"a": 1}' } });
+    expect(lastArguments(onChange)).toEqual({ data: { a: 1 } });
+    expect(data).not.toHaveAttribute('aria-invalid');
+  });
+
   // An input past the bounds of the form says so; the inputs after it keep
   // their controls.
   it('says which input is too large to show as fields', () => {

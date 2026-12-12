@@ -41,20 +41,47 @@ function jsonText(value: unknown): string {
   return value === undefined ? '' : JSON.stringify(value, null, 2);
 }
 
+/** The JSON type of a parsed value; a whole number is an integer. */
+function jsonTypeOf(value: unknown): JsonType {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? 'integer' : 'number';
+  }
+  return typeof value as 'string' | 'boolean' | 'object';
+}
+
+/** Whether types, none for any, take value; an integer is a number too. */
+function takesValue(
+  types: readonly JsonType[] | undefined,
+  value: unknown
+): boolean {
+  if (!types || value === undefined) {
+    return true;
+  }
+  const type = jsonTypeOf(value);
+  return (
+    types.includes(type) || (type === 'integer' && types.includes('number'))
+  );
+}
+
 /**
  * JSON of a value, kept as typed. A text that parses is sent as its value
- * at once; one that does not stays on screen, marked, and is not sent.
+ * at once; one that does not stays on screen, marked, and is not sent. A
+ * value of a type that types do not take is sent, and marked.
  */
 function JsonInput({
   id,
   label,
   value,
+  types,
   locked,
   onChange,
 }: {
   id: string;
   label: string;
   value: unknown;
+  types?: readonly JsonType[];
   locked: boolean;
   onChange(value: unknown): void;
 }): ReactElement {
@@ -69,14 +96,15 @@ function JsonInput({
     setDraft(text);
     setInvalid(false);
   }
+  const mismatch = !invalid && !takesValue(types, value);
 
   return (
     <>
       <Textarea
         id={id}
         aria-label={label}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? errorId : undefined}
+        aria-invalid={invalid || mismatch || undefined}
+        aria-describedby={invalid || mismatch ? errorId : undefined}
         className="min-h-16 resize-y overflow-auto px-2 py-1 font-mono text-xs"
         spellCheck={false}
         value={draft}
@@ -105,6 +133,13 @@ function JsonInput({
       {invalid ? (
         <p id={errorId} className="text-xs text-error">
           <I18nText text="Not valid JSON" />
+        </p>
+      ) : mismatch ? (
+        <p id={errorId} className="text-xs text-error">
+          <I18nText
+            text="Expected type: {types}"
+            values={{ types: types?.join(', ') ?? '' }}
+          />
         </p>
       ) : null}
     </>
@@ -184,6 +219,7 @@ export function JsonValueEditor({
           id={id}
           label={label}
           value={value}
+          types={types}
           locked={locked}
           onChange={onChange}
         />

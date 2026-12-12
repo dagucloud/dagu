@@ -1514,6 +1514,7 @@ export const baseEnglish = {
   "Couldn't list the tools: {error}": "Couldn't list the tools: {error}",
   JSON: 'JSON',
   'Not valid JSON': 'Not valid JSON',
+  'Expected type: {types}': 'Expected type: {types}',
   'The schema of this input is too large to show as fields.':
     'The schema of this input is too large to show as fields.',
   'A reference is sent as text.': 'A reference is sent as text.',

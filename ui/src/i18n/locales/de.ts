@@ -1544,6 +1544,7 @@ export const baseGerman = {
     'Die Tools konnten nicht aufgelistet werden: {error}',
   JSON: 'JSON',
   'Not valid JSON': 'Kein gültiges JSON',
+  'Expected type: {types}': 'Erwarteter Typ: {types}',
   'The schema of this input is too large to show as fields.':
     'Das Schema dieser Eingabe ist zu groß, um es als Felder anzuzeigen.',
   'A reference is sent as text.': 'Ein Verweis wird als Text gesendet.',
