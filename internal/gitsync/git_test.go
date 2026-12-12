@@ -6,6 +6,7 @@ package gitsync
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,9 +42,29 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 			expected: "git@github.com:dagucloud/dagu.git",
 		},
 		{
+			name:     "ssh url with another user",
+			repo:     "deploy@git.example.com:dagucloud/dagu.git",
+			expected: "deploy@git.example.com:dagucloud/dagu.git",
+		},
+		{
+			name:     "ssh scheme url",
+			repo:     "ssh://deploy@git.example.com/dagucloud/dagu.git",
+			expected: "ssh://deploy@git.example.com/dagucloud/dagu.git",
+		},
+		{
+			name:     "file url",
+			repo:     "file:///srv/git/dagu.git",
+			expected: "file:///srv/git/dagu.git",
+		},
+		{
 			name:     "short format",
 			repo:     "github.com/dagucloud/dagu",
 			expected: "https://github.com/dagucloud/dagu.git",
+		},
+		{
+			name:     "short format with credentials",
+			repo:     "oauth2:s3cret@gitlab.com:dagucloud/dagu",
+			expected: "https://oauth2:s3cret@gitlab.com:dagucloud/dagu.git",
 		},
 		{
 			name:     "empty",
@@ -59,6 +80,28 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 			if got := c.normalizeRepoURL(); got != tt.expected {
 				t.Errorf("normalizeRepoURL() = %v, want %v", got, tt.expected)
 			}
+		})
+	}
+}
+
+// A repository on this machine, given by path or as a file URL, is cloned
+// as it is rather than taken for a host and path to reach over HTTPS.
+func TestGitClient_CloneLocalRepository(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	remotePath := filepath.Join(root, "remote")
+	remoteRepo := initGitTestRepo(t, remotePath)
+	commitGitTestFile(t, remoteRepo, remotePath, "dag.yaml", "steps: []\n", "initial")
+
+	for name, repo := range map[string]string{
+		"path":     remotePath,
+		"file url": (&url.URL{Scheme: "file", Path: filepath.ToSlash(remotePath)}).String(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clonePath := filepath.Join(t.TempDir(), "clone")
+			client := NewGitClient(&Config{Enabled: true, Repository: repo, Branch: "main"}, clonePath)
+			require.NoError(t, client.Clone(ctx))
+			require.FileExists(t, filepath.Join(clonePath, "dag.yaml"))
 		})
 	}
 }

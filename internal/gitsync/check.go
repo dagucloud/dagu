@@ -173,7 +173,7 @@ func repositoryHostKey(repo string) string {
 // without the password of any other URL, and, for a URL that does not
 // parse, without all that may be user information.
 func DisplayURL(repo string) string {
-	if strings.HasPrefix(repo, "git@") {
+	if scpLike(repo) {
 		// An scp-like URL names an SSH user and no password.
 		return repo
 	}
@@ -265,7 +265,7 @@ func redactCredentialText(text string, cfg *Config) string {
 // redactRepoCredentials returns text without the credentials that repo
 // carries, as redactCredentialText describes.
 func redactRepoCredentials(text, repo string) string {
-	if strings.HasPrefix(repo, "git@") {
+	if scpLike(repo) {
 		return text
 	}
 	full := repo

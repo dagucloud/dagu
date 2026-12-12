@@ -40,3 +40,32 @@ func TestSSHKeyContentAuth(t *testing.T) {
 	_, err = client.getAuth()
 	require.Error(t, err)
 }
+
+// An SSH key authenticates as the user its repository names, as
+// deploy@git.example.com:org/repo.git does, and as git when it names none.
+func TestSSHKeyUser(t *testing.T) {
+	t.Parallel()
+
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	block, err := cryptossh.MarshalPrivateKey(key, "")
+	require.NoError(t, err)
+
+	for repo, user := range map[string]string{
+		"git@github.com:acme/dags.git":                   "git",
+		"deploy@git.example.com:acme/dags.git":           "deploy",
+		"ssh://deploy@git.example.com/acme/dags.git":     "deploy",
+		"ssh://deploy:pw@git.example.com:2222/acme/dags": "deploy",
+		"ssh://git.example.com/acme/dags.git":            "git",
+	} {
+		client := NewGitClient(&Config{Repository: repo, Auth: AuthConfig{
+			Type:   AuthTypeSSH,
+			SSHKey: string(pem.EncodeToMemory(block)),
+		}}, "")
+		auth, err := client.getAuth()
+		require.NoError(t, err, repo)
+		keys, ok := auth.(*ssh.PublicKeys)
+		require.True(t, ok, repo)
+		assert.Equal(t, user, keys.User, repo)
+	}
+}

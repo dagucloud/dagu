@@ -149,6 +149,7 @@ func TestDisplayURL(t *testing.T) {
 		"ssh://git:s3cret@github.com/acme/dags.git":  "ssh://git@github.com/acme/dags.git",
 		"ci:s3cret@github.com/acme/dags":             "github.com/acme/dags",
 		"git@github.com:acme/dags.git":               "git@github.com:acme/dags.git",
+		"deploy@git.example.com:acme/dags.git":       "deploy@git.example.com:acme/dags.git",
 		"github.com/acme/dags":                       "github.com/acme/dags",
 		// URLs that do not parse, with a password holding a slash.
 		"https://ci:s3/cret@github.com/acme/dags.git": "https://github.com/acme/dags.git",
