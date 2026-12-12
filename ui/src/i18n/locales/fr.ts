@@ -536,8 +536,7 @@ export const baseFrench = {
   'Workflow name': 'Nom du workflow',
   'DAG name filter': 'Filtre sur le nom du DAG',
   'DAG Name Override (optional)': 'Surcharge du nom du DAG (facultative)',
-  'DAG not found in this workspace.':
-    'DAG introuvable dans cet espace de travail.',
+  'DAG not found in this project.': 'DAG introuvable dans ce projet.',
   'Workflow notifications': 'Notifications du workflow',
   'Workflow override': 'Surcharge du workflow',
   'DAG Properties': 'Propriétés du DAG',
@@ -2605,8 +2604,8 @@ export const baseFrench = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     '{header} n’est accepté que pour les profils approuvés dans la politique de sélection des profils de ce webhook.',
   'DAG not found: {name}': 'DAG introuvable\u00a0: {name}',
-  'Requires operator access in this workspace':
-    'Nécessite un accès opérateur dans cet espace de travail',
+  'Requires operator access in this project':
+    'Nécessite un accès opérateur dans ce projet',
   'Name copied': 'Nom copié',
   'Copy name: {name}': 'Copier le nom\u00a0: {name}',
   'URL configured ({preview})': 'URL configurée ({preview})',

@@ -512,7 +512,7 @@ export const baseChinese = {
   'Workflow name': '工作流名称',
   'DAG name filter': 'DAG 名称筛选',
   'DAG Name Override (optional)': 'DAG 名称覆盖（可选）',
-  'DAG not found in this workspace.': '在此工作区中未找到 DAG。',
+  'DAG not found in this project.': '在此项目中未找到 DAG。',
   'Workflow notifications': '工作流通知',
   'Workflow override': '工作流覆盖',
   'DAG Properties': 'DAG 属性',
@@ -2469,7 +2469,7 @@ export const baseChinese = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     '{header} 仅接受此 Webhook 的配置文件选择策略中批准的配置文件。',
   'DAG not found: {name}': '找不到 DAG：{name}',
-  'Requires operator access in this workspace': '此工作区需要操作员权限',
+  'Requires operator access in this project': '此项目需要操作员权限',
   'Name copied': '名称已复制',
   'Copy name: {name}': '复制名称：{name}',
   'URL configured ({preview})': 'URL 已配置（{preview}）',

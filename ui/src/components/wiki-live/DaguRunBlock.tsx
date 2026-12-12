@@ -232,7 +232,7 @@ export function DaguRunBlock({ source }: Props) {
               lookup.state === 'not-found'
                 ? ts('DAG not found: {name}', { name: parsed.dag })
                 : !canExecuteProject
-                  ? ts('Requires operator access in this workspace')
+                  ? ts('Requires operator access in this project')
                   : undefined
             }
             className="flex items-center gap-1 px-2 py-0.5 text-xs rounded-md border border-border bg-primary-fill text-primary-foreground disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90"

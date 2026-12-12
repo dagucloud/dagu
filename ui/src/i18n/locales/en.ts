@@ -520,7 +520,7 @@ export const baseEnglish = {
   'Workflow name': 'Workflow name',
   'DAG name filter': 'DAG name filter',
   'DAG Name Override (optional)': 'DAG Name Override (optional)',
-  'DAG not found in this workspace.': 'DAG not found in this workspace.',
+  'DAG not found in this project.': 'DAG not found in this project.',
   'Workflow notifications': 'Workflow notifications',
   'Workflow override': 'Workflow override',
   'DAG Properties': 'DAG Properties',
@@ -2537,8 +2537,8 @@ export const baseEnglish = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     "{header} is accepted only for profiles approved in this webhook's profile-selection policy.",
   'DAG not found: {name}': 'DAG not found: {name}',
-  'Requires operator access in this workspace':
-    'Requires operator access in this workspace',
+  'Requires operator access in this project':
+    'Requires operator access in this project',
   'Name copied': 'Name copied',
   'Copy name: {name}': 'Copy name: {name}',
   'URL configured ({preview})': 'URL configured ({preview})',

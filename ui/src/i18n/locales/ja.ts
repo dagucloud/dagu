@@ -527,8 +527,7 @@ export const baseJapanese = {
   'Workflow name': 'ワークフロー名',
   'DAG name filter': 'DAG 名フィルター',
   'DAG Name Override (optional)': 'DAG 名のオーバーライド（任意）',
-  'DAG not found in this workspace.':
-    'このワークスペースに DAG が見つかりません。',
+  'DAG not found in this project.': 'このプロジェクトに DAG が見つかりません。',
   'Workflow notifications': 'ワークフローの通知',
   'Workflow override': 'ワークフローのオーバーライド',
   'DAG Properties': 'DAG プロパティ',
@@ -2563,8 +2562,8 @@ export const baseJapanese = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     '{header} は、この Webhook のプロファイル選択ポリシーで許可されたプロファイルにのみ使用できます。',
   'DAG not found: {name}': 'DAG「{name}」が見つかりません',
-  'Requires operator access in this workspace':
-    'このワークスペースではオペレーター権限が必要です',
+  'Requires operator access in this project':
+    'このプロジェクトのオペレーター権限が必要です',
   'Name copied': '名前をコピーしました',
   'Copy name: {name}': '名前をコピー：{name}',
   'URL configured ({preview})': 'URL 設定済み（{preview}）',
