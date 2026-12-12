@@ -29,6 +29,11 @@ describe('readToolInput', () => {
     ['an object without properties', { type: 'object' }],
     ['empty properties', { type: 'object', properties: {} }],
     ['a list', { type: 'array', items: { type: 'string' } }],
+    ['a reference to itself', { $ref: '#' }],
+    [
+      'a reference to no schema',
+      { $ref: '#/$defs/Gone', properties: { a: { type: 'string' } } },
+    ],
   ])('lists no input for %s', (_, schema) => {
     expect(readToolInput(schema)).toBeNull();
   });
@@ -110,6 +115,35 @@ describe('readToolInput', () => {
         { $defs: { 'a/b c~': { type: 'integer' } } }
       )
     ).toEqual({ kind: 'scalar', type: 'integer' });
+  });
+
+  // The description nearest the root is the tool input's.
+  it('reads the inputs that a reference and a sole branch lead to', () => {
+    expect(
+      readToolInput({
+        $ref: '#/$defs/Args',
+        description: 'The arguments.',
+        $defs: {
+          Args: {
+            anyOf: [
+              {
+                type: 'object',
+                description: 'Args.',
+                properties: { a: { type: 'string' } },
+                required: ['a'],
+              },
+              { type: 'null' },
+            ],
+          },
+        },
+      })
+    ).toEqual({
+      kind: 'object',
+      properties: { a: { kind: 'text' } },
+      required: ['a'],
+      extra: { kind: 'free' },
+      description: 'The arguments.',
+    });
   });
 
   it('requires only the inputs that it lists', () => {

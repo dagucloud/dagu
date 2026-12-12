@@ -416,20 +416,21 @@ function argumentsOf(schema: unknown): Arguments | null {
     if (!description && typeof node.description === 'string') {
       description = node.description;
     }
-    let next: unknown;
     if (typeof node.$ref === 'string') {
-      if (refs.has(node.$ref)) {
+      const target = pointerTarget(schema, node.$ref);
+      // A reference to itself, or to no schema, names no input.
+      if (refs.has(node.$ref) || !isRecord(target)) {
         return null;
       }
       refs.add(node.$ref);
-      next = pointerTarget(schema, node.$ref);
-    } else {
-      next = soleBranch(node);
+      node = target;
+      continue;
     }
-    if (next === undefined) {
+    const branch = soleBranch(node);
+    if (branch === undefined) {
       break;
     }
-    node = next;
+    node = branch;
   }
   if (!isRecord(node)) {
     return null;
