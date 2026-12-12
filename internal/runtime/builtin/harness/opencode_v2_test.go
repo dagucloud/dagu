@@ -24,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1073,7 +1072,7 @@ func TestV2ResumeErrors(t *testing.T) {
 			defer server.Close()
 			host := server.URL
 			if tc.name == "host" {
-				host = "http://" + nettest.RefusedAddr
+				host = unreachableHostURL
 			}
 			executor := &harnessExecutor{agentSession: &ir.AgentSession{SessionID: "ses_test", SessionOwned: false}}
 			ctx := runtime.WithEnv(t.Context(), runtime.Env{})

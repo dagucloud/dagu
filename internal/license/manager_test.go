@@ -524,7 +524,7 @@ func TestManager_Start_ActivationFile(t *testing.T) {
 		// Cloud URL is unreachable; the immediate heartbeat fails gracefully and state stays cached.
 		m := NewManager(ManagerConfig{
 			LicenseDir: t.TempDir(),
-			CloudURL:   "http://127.0.0.1:0",
+			CloudURL:   "http://" + nettest.RefusedAddr,
 		}, pub, store, slog.Default())
 
 		err := m.Start(context.Background())
@@ -1514,7 +1514,7 @@ func TestManager_Source(t *testing.T) {
 
 		m := NewManager(ManagerConfig{
 			LicenseDir: t.TempDir(),
-			CloudURL:   "http://127.0.0.1:0",
+			CloudURL:   "http://" + nettest.RefusedAddr,
 		}, pub, store, slog.Default())
 		require.NoError(t, m.Start(context.Background()))
 
@@ -1580,7 +1580,7 @@ func TestManager_Deactivate(t *testing.T) {
 
 		m := NewManager(ManagerConfig{
 			LicenseDir: t.TempDir(),
-			CloudURL:   "http://127.0.0.1:0",
+			CloudURL:   "http://" + nettest.RefusedAddr,
 		}, pub, store, slog.Default())
 		require.NoError(t, m.Start(context.Background()))
 
@@ -1645,7 +1645,7 @@ func TestManager_Deactivate(t *testing.T) {
 
 		m := NewManager(ManagerConfig{
 			LicenseDir: t.TempDir(),
-			CloudURL:   "http://127.0.0.1:0",
+			CloudURL:   "http://" + nettest.RefusedAddr,
 		}, pub, store, slog.Default())
 		require.NoError(t, m.Start(context.Background()))
 
