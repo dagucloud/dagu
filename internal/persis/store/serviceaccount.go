@@ -157,9 +157,13 @@ func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
 }
 
 // RemoveProjectGrants removes every account's grant on the project with the
-// given ID, keeping an account it leaves with no role. An account is written
-// only if no write changed it since it was read, and is read again otherwise.
-func (s *ServiceAccountStore) RemoveProjectGrants(ctx context.Context, projectID string) error {
+// given ID, and deletes each account left with no project grant and no
+// server-wide role once deleteKeys has deleted its keys. An account is
+// written or deleted only if no write changed it since it was read, and is
+// read again otherwise.
+func (s *ServiceAccountStore) RemoveProjectGrants(
+	ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
+) error {
 	recs, err := listAll(ctx, s.col, persis.ListQuery{})
 	if err != nil {
 		return err
@@ -170,7 +174,7 @@ func (s *ServiceAccountStore) RemoveProjectGrants(ctx context.Context, projectID
 			continue
 		}
 		if err := retryConflict(ctx, func(ctx context.Context) error {
-			return s.removeProjectGrant(ctx, rec.ID, projectID)
+			return s.removeProjectGrant(ctx, rec.ID, projectID, deleteKeys)
 		}); err != nil {
 			return fmt.Errorf("service account store: remove the project grant of %s: %w", stored.Name, err)
 		}
@@ -178,9 +182,12 @@ func (s *ServiceAccountStore) RemoveProjectGrants(ctx context.Context, projectID
 	return nil
 }
 
-// removeProjectGrant removes account id's grant on projectID, and returns
+// removeProjectGrant removes account id's grant on projectID, or its keys
+// and then the account when that leaves it no role, and returns
 // [persis.ErrConflict] when the account changed before the write.
-func (s *ServiceAccountStore) removeProjectGrant(ctx context.Context, id, projectID string) error {
+func (s *ServiceAccountStore) removeProjectGrant(
+	ctx context.Context, id, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
+) error {
 	rec, err := s.col.Get(ctx, id)
 	if errors.Is(err, persis.ErrNotFound) {
 		return nil
@@ -196,6 +203,19 @@ func (s *ServiceAccountStore) removeProjectGrant(ctx context.Context, id, projec
 		return nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
+	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
+		// The account keeps its grant until its keys are gone, so a removal
+		// stopped in between finds it again, and no key names a deleted
+		// account.
+		if err := deleteKeys(ctx, id); err != nil {
+			return err
+		}
+		err := s.col.CompareAndDelete(ctx, rec)
+		if errors.Is(err, persis.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
 	stored.UpdatedAt = time.Now().UTC()
 	data, err := persis.Encode(&stored)
 	if err != nil {

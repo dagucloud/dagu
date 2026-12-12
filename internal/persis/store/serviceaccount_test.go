@@ -5,6 +5,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,8 +226,9 @@ func TestServiceAccountDelete(t *testing.T) {
 	assert.NoError(t, s.Create(ctx, newServiceAccount("ci")))
 }
 
-// An account left with no role by the removal is kept; deleting it, with
-// its keys, is up to the caller.
+// An account left with no role by the removal is deleted after its keys.
+// When its keys cannot be deleted, it keeps its grant, so that the removal
+// run again finds it.
 func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	ctx := context.Background()
 	s := newServiceAccountStore()
@@ -242,12 +244,23 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	require.NoError(t, s.Create(ctx, both))
 	require.NoError(t, s.Create(ctx, only))
 
-	require.NoError(t, s.RemoveProjectGrants(ctx, "p1"))
+	failKeys := errors.New("keys not deleted")
+	err := s.RemoveProjectGrants(ctx, "p1", func(context.Context, string) error { return failKeys })
+	require.ErrorIs(t, err, failKeys)
+	got, err := s.GetByID(ctx, only.ID)
+	require.NoError(t, err)
+	assert.Equal(t, only.ProjectGrants, got.ProjectGrants)
 
-	got, err := s.GetByID(ctx, both.ID)
+	var keysOf []string
+	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(_ context.Context, id string) error {
+		keysOf = append(keysOf, id)
+		return nil
+	}))
+
+	got, err = s.GetByID(ctx, both.ID)
 	require.NoError(t, err)
 	assert.Equal(t, []auth.ProjectGrant{{ProjectID: "p2", Role: auth.RoleViewer}}, got.ProjectGrants)
-	got, err = s.GetByID(ctx, only.ID)
-	require.NoError(t, err)
-	assert.Empty(t, got.ProjectGrants)
+	_, err = s.GetByID(ctx, only.ID)
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	assert.Equal(t, []string{only.ID}, keysOf)
 }

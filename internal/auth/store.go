@@ -261,9 +261,14 @@ type ServiceAccountStore interface {
 	Delete(ctx context.Context, id string) error
 
 	// RemoveProjectGrants removes every account's grant on the project with
-	// the given ID, keeping an account it leaves with no role. Each account
+	// the given ID, and deletes each account left with no role, as
+	// APIKeyStore.RemoveProjectGrants defines it. It deletes such an
+	// account only after deleteKeys has deleted the account's keys, and
+	// keeps the account and its grant when deleteKeys fails. Each account
 	// changes only as read last, so a change made meanwhile is kept.
-	RemoveProjectGrants(ctx context.Context, projectID string) error
+	RemoveProjectGrants(
+		ctx context.Context, projectID string, deleteKeys func(ctx context.Context, accountID string) error,
+	) error
 }
 
 // WebhookStore defines the interface for webhook persistence operations.

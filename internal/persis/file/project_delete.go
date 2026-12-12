@@ -70,8 +70,8 @@ type DeleteProjectOptions struct {
 	// Users and APIKeys hold the grants on projects. Nil opens the server's.
 	Users   auth.UserStore
 	APIKeys auth.APIKeyStore
-	// GrantsLock, when set, is held while the grants and API keys change,
-	// so that other writes of API keys do not overwrite them.
+	// GrantsLock, when set, is held while the grants, service accounts, and
+	// API keys change, so that other writes do not overwrite them.
 	GrantsLock sync.Locker
 }
 
@@ -91,9 +91,10 @@ type ProjectWiki interface {
 // case, and returns it as it was. It marks the project deleting and waits
 // until every live server, scheduler, and coordinator has released it. It
 // then removes the project's DAG directory, its state directories, its
-// grants, each API key left with no role, and last its registry entry,
-// which holds its Dagu Cloud binding. One create or delete of a project
-// runs at a time, across every process that shares paths.data_dir.
+// grants, each service account left with no role with its keys, each API
+// key left with no role, and last its registry entry, which holds its Dagu
+// Cloud binding. One create or delete of a project runs at a time, across
+// every process that shares paths.data_dir.
 //
 // It returns an error wrapping project.ErrNotFound when no project has the
 // name, project.ErrDefaultProject for the default project,
@@ -596,8 +597,9 @@ func removeLinkedState(cfg *config.Config, paths config.ProjectPaths, p project.
 	return nil
 }
 
-// removeGrants removes every grant on the project with the given ID, and
-// each API key that has no role without its grant.
+// removeGrants removes every grant on the project with the given ID, each
+// service account that has no role without its grant together with its
+// keys, and each API key that has no role without its grant.
 func removeGrants(ctx context.Context, server *ServerStores, id string, opts DeleteProjectOptions) error {
 	users, keys := opts.Users, opts.APIKeys
 	var err error
@@ -618,8 +620,32 @@ func removeGrants(ctx context.Context, server *ServerStores, id string, opts Del
 	if err := users.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the user grants: %w", err)
 	}
+	deleteKeys := func(ctx context.Context, accountID string) error {
+		return deleteAccountKeys(ctx, keys, accountID)
+	}
+	if err := server.ServiceAccountStore().RemoveProjectGrants(ctx, id, deleteKeys); err != nil {
+		return fmt.Errorf("remove the service account grants: %w", err)
+	}
 	if err := keys.RemoveProjectGrants(ctx, id); err != nil {
 		return fmt.Errorf("remove the API key grants: %w", err)
+	}
+	return nil
+}
+
+// deleteAccountKeys deletes every key of the service account with the given
+// ID.
+func deleteAccountKeys(ctx context.Context, keys auth.APIKeyStore, accountID string) error {
+	list, err := keys.List(ctx)
+	if err != nil {
+		return fmt.Errorf("read the API keys: %w", err)
+	}
+	for _, key := range list {
+		if key.ServiceAccountID != accountID {
+			continue
+		}
+		if err := keys.Delete(ctx, key.ID); err != nil && !errors.Is(err, auth.ErrAPIKeyNotFound) {
+			return fmt.Errorf("delete API key %s: %w", key.Name, err)
+		}
 	}
 	return nil
 }
