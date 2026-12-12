@@ -17,9 +17,8 @@ import (
 // ANTHROPIC_API_KEY as its key. It prints the answer to stdout, and exits 1
 // when the answer is not 200. With --output-format stream-json, as an
 // agent.run step runs it, it prints the answer as the result message of a
-// stream instead, and adds a line to calls.txt. With --json-schema, the
-// stream also has a call of the tool Grep, and the result message has the
-// structured output {"verdict":"accept"}.
+// stream that starts with the event system/init instead, and adds a line to
+// calls.txt. The fake of Spec 091 covers the rest of agent.run.
 func main() {
 	stream := slices.Contains(os.Args, "stream-json")
 	if stream {
@@ -44,6 +43,9 @@ func main() {
 		fail(err)
 	}
 	fmt.Fprintf(os.Stderr, "relay secret %s\n", os.Getenv("ANTHROPIC_API_KEY"))
+	if stream {
+		fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
+	}
 
 	model := ""
 	for i, arg := range os.Args {
@@ -78,24 +80,16 @@ func main() {
 	fmt.Println(string(body))
 }
 
-// printResult prints a stream whose result message has text, and exits 1
+// printResult prints the result message of a stream with text, and exits 1
 // when status, the status of the answer, is not 200.
 func printResult(status int, text string) {
 	result := map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": text}
 	if status != http.StatusOK {
 		result["is_error"], result["api_error_status"] = true, status
 	}
-	typed := slices.Contains(os.Args, "--json-schema")
-	if typed {
-		result["structured_output"] = map[string]any{"verdict": "accept"}
-	}
 	line, err := json.Marshal(result)
 	if err != nil {
 		fail(err)
-	}
-	fmt.Println(`{"type":"system","subtype":"init","mcp_servers":[]}`)
-	if typed {
-		fmt.Println(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Grep"}]}}`)
 	}
 	fmt.Println(string(line))
 	if status != http.StatusOK {

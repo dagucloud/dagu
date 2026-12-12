@@ -65,6 +65,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/metrics"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -567,7 +568,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if setup.ProjectStores != nil {
 		projectGitSyncs = newProjectSyncs(ctx, cfg, setup.ProjectStores)
 	}
-	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs)
+	syncSvc := initSyncService(ctx, cfg, stores.Inventory, projectGitSyncs, dr)
 	switch {
 	case syncSvc != nil && projectGitSyncs != nil:
 		// A change of git_sync's settings must not conflict with a
@@ -612,7 +613,25 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	}
 	if stores.ProjectLifecycle != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
+		lifecycle := stores.ProjectLifecycle
+		if setup.ProjectStores != nil {
+			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
+		}
+		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
+	}
+
+	var externalAuthz *extauthz.Authorizer
+	if cfg.Server.Auth.External.Enabled {
+		authz, err := extauthz.New(cfg.Server.Auth.External)
+		if err != nil {
+			return nil, fmt.Errorf("external authorization: %w", err)
+		}
+		externalAuthz = authz
+		apiOpts = append(apiOpts, apiv1.WithExternalAuthorizer(externalAuthz))
+		logger.Info(ctx, "External authorization hook enabled",
+			slog.String("tokenHeader", cfg.Server.Auth.External.Token.Header),
+			slog.String("pdp", cfg.Server.Auth.External.AuthZEN.BaseURL),
+			slog.Duration("cacheTTL", cfg.Server.Auth.External.AuthZEN.CacheTTL))
 	}
 
 	var authSvc *authservice.Service
@@ -963,6 +982,13 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if srv.licenseManager != nil && srv.trustedProxyCfg != nil && srv.trustedProxyCfg.Enabled && !srv.licenseManager.Checker().IsFeatureEnabled(license.FeatureSSO) {
 		logger.Warn(ctx, "Proxy authentication is configured but currently unavailable because the active license does not enable it")
 	}
+	if externalAuthz != nil {
+		manager := srv.licenseManager
+		externalAuthz.RequireLicense(func() bool { return externalAuthzLicensed(manager) })
+		if !externalAuthzLicensed(manager) {
+			logger.Warn(ctx, "External authorization is configured but denies every request because the active license does not enable SSO and RBAC")
+		}
+	}
 
 	if srv.auditService != nil {
 		apiOpts = append(apiOpts, apiv1.WithAuditService(srv.auditService))
@@ -1143,14 +1169,18 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 // initSyncService creates and returns a Git sync service if enabled.
 // inventories are the default project's node inventories, or nil. While
 // projects are on, projects is not nil: the service leaves out what they
-// sync, and they start it.
-func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs) gitsync.Service {
+// sync, and they start it. The service writes DAG files under the write
+// locks of dags.
+func initSyncService(ctx context.Context, cfg *config.Config, inventories gitsync.InventoryStore, projects *projectSyncs, dags *persis.DAGRepository) gitsync.Service {
 	if !cfg.GitSync.Enabled {
 		return nil
 	}
 
 	syncCfg := gitsync.NewConfigFromGlobal(cfg.GitSync)
-	opts := []gitsync.ServiceOption{gitsync.WithA2ADir(cfg.Paths.A2ADir)}
+	opts := []gitsync.ServiceOption{
+		gitsync.WithA2ADir(cfg.Paths.A2ADir),
+		gitsync.WithDAGFileLocks(dags.WithFileLocks),
+	}
 	if inventories != nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	}
@@ -1408,7 +1438,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	srv.startLocalSocket(ctx)
 	var webURL string
 	if srv.listener != nil {
-		webURL = localURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
+		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
 	}
 	metrics.StartUptime(ctx)
 	if srv.listener != nil {
@@ -1452,9 +1482,9 @@ func (srv *Server) listen(addr string) error {
 	return nil
 }
 
-// localURL returns the URL that opens the web UI from this host for a server
+// LocalURL returns the URL that opens the web UI from this host for a server
 // listening on addr. An unspecified address is reached through localhost.
-func localURL(addr net.Addr, useTLS bool, basePath string) string {
+func LocalURL(addr net.Addr, useTLS bool, basePath string) string {
 	hostPort := addr.String()
 	if tcpAddr, ok := addr.(*net.TCPAddr); ok && tcpAddr.IP.IsUnspecified() {
 		hostPort = net.JoinHostPort("localhost", strconv.Itoa(tcpAddr.Port))
@@ -1887,9 +1917,9 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 	var resolveProject func(context.Context, url.Values) (string, context.Context, error)
 	if srv.projectStreams != nil {
 		streamConfig.WatchScope = srv.projectStreams.watch
-		streamConfig.RecheckStream = srv.recheckStream
 		resolveProject = srv.resolveStreamProject
 	}
+	streamConfig.RecheckStream = srv.streamRecheck()
 	srv.sseMultiplexer = sse.NewMultiplexer(streamConfig, sseMetrics)
 	srv.registerDedicatedSSEFetchers(srv.sseMultiplexer)
 	srv.startAppStreamInvalidationBridge(ctx)
@@ -1921,6 +1951,10 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 			r.Use(streamCallerMiddleware(admission...))
 		}
 		r.Use(admission...)
+		// The external check stays out of admission: a stream outlives its
+		// short identity token, so its heartbeats ask the PDP again with
+		// the subject the token named instead of verifying it again.
+		r.Use(srv.apiV1.ExternalStreamAuthorization)
 
 		r.Get("/stream", multiplexHandler.HandleStream)
 		r.Post("/stream/topics", multiplexHandler.HandleTopicMutation)
@@ -2088,6 +2122,7 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 		r.Use(auth.QueryTokenMiddleware())
 		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
+		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())
 		r.Use(srv.mcpAuditSubjectMiddleware())
 		r.Use(clearWriteDeadlineMiddleware)
@@ -2210,6 +2245,43 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		if srv.config != nil && srv.config.ProjectsEnabled {
 			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 		}
+	}
+}
+
+// externalAuthzLicensed reports whether the license of manager enables the
+// external authorization hook, which stands in for SSO and RBAC.
+func externalAuthzLicensed(manager *license.Manager) bool {
+	if manager == nil {
+		return false
+	}
+	checker := manager.Checker()
+	return checker.IsFeatureEnabled(license.FeatureSSO) && checker.IsFeatureEnabled(license.FeatureRBAC)
+}
+
+// streamRecheck returns the check that an event stream runs at each
+// heartbeat, or nil when none applies: the project check while projects are
+// on, and the external check while the external authorization hook is on.
+// A stream that the external policy no longer allows is closed rather than
+// emptied: its session then takes no new topics, and reopening it asks the
+// PDP again.
+func (srv *Server) streamRecheck() func(context.Context) error {
+	projects := srv.projectStreams != nil
+	external := srv.config.Server.Auth.External.Enabled
+	if !projects && !external {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		if projects {
+			if err := srv.recheckStream(ctx); err != nil {
+				return err
+			}
+		}
+		if external {
+			if err := srv.apiV1.RecheckExternalStream(ctx); err != nil {
+				return fmt.Errorf("%w: %w", sse.ErrUnauthenticated, err)
+			}
+		}
+		return nil
 	}
 }
 

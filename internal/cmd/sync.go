@@ -711,7 +711,11 @@ func newSyncService(ctx *Context) (gitsync.Service, error) {
 	if !syncCfg.Enabled {
 		return nil, fmt.Errorf("git sync is not enabled, set gitSync.enabled=true in your config")
 	}
-	opts := []gitsync.ServiceOption{gitsync.WithA2ADir(ctx.Config.Paths.A2ADir)}
+	opts := []gitsync.ServiceOption{
+		gitsync.WithA2ADir(ctx.Config.Paths.A2ADir),
+		// The locks of DAG files are the same in every project's store.
+		gitsync.WithDAGFileLocks(ctx.Persistence.DAGRepository.WithFileLocks),
+	}
 	if syncCfg.InventoryPath != "" {
 		// git_sync belongs to the default project, whatever project the
 		// command addresses.

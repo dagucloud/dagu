@@ -1,0 +1,198 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package frontend
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
+)
+
+func externalAuthzServerConfig(keysFile, pdpURL string) *config.Config {
+	return &config.Config{
+		DefaultExecMode: config.ExecutionModeLocal,
+		Server: config.Server{
+			APIBasePath: "/api/v1",
+			Auth: config.Auth{
+				Mode: config.AuthModeNone,
+				External: config.AuthExternal{
+					Enabled: true,
+					Token: config.ExternalIdentityToken{
+						Header: "X-Identity-Token", Issuer: "gw", Audience: "dagu",
+						MaxAge: time.Minute, PublicKeysFile: keysFile,
+					},
+					AuthZEN: config.ExternalAuthZEN{BaseURL: pdpURL, Timeout: time.Second},
+				},
+			},
+			AccessLog: config.AccessLogNone,
+			Terminal:  config.TerminalConfig{MaxSessions: 5},
+			SSE: config.SSEConfig{
+				MaxTopicsPerConnection: 20,
+				MaxClients:             100,
+				HeartbeatInterval:      time.Hour,
+			},
+		},
+		UI:       config.UI{MaxDashboardPageLimit: 100},
+		Webhooks: config.WebhooksConfig{MaxPayloadSize: config.DefaultWebhookMaxPayloadSize},
+	}
+}
+
+func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	require.NoError(t, err)
+	keysFile := filepath.Join(t.TempDir(), "keys.pem")
+	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
+
+	var mu sync.Mutex
+	allowed := map[string]bool{
+		"alice server.read server:dagu":     true,
+		"carol stream.read project:default": true,
+		"carol mcp.use server:dagu":         true,
+	}
+	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Subject  struct{ ID string }
+			Action   struct{ Name string }
+			Resource struct{ Type, ID string }
+		}
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&req))
+		question := req.Subject.ID + " " + req.Action.Name + " " + req.Resource.Type + ":" + req.Resource.ID
+		mu.Lock()
+		decision := allowed[question]
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
+	}))
+	t.Cleanup(pdp.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
+	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
+	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener),
+		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
+	require.NoError(t, err)
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- srv.Serve(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-serveDone:
+			require.NoError(t, err)
+		case <-time.After(2 * time.Second):
+			t.Error("server did not shut down")
+		}
+	})
+
+	client := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true},
+		Timeout:   5 * time.Second,
+	}
+	baseURL := "http://" + listener.Addr().String()
+	require.Eventually(t, func() bool {
+		resp, err := client.Get(baseURL + "/api/v1/health")
+		if err != nil {
+			return false
+		}
+		return resp.Body.Close() == nil
+	}, 10*time.Second, 20*time.Millisecond, "server never started serving")
+
+	token := func(sub string) string {
+		now := time.Now()
+		signed, err := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+			"iss": "gw", "aud": "dagu", "sub": sub,
+			"iat": now.Add(-time.Second).Unix(), "exp": now.Add(time.Minute).Unix(),
+		}).SignedString(priv)
+		require.NoError(t, err)
+		return signed
+	}
+	send := func(method, path, tok string) *http.Response {
+		req, err := http.NewRequestWithContext(ctx, method, baseURL+path, nil)
+		require.NoError(t, err)
+		if tok != "" {
+			req.Header.Set("X-Identity-Token", tok)
+		}
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		return resp
+	}
+	status := func(method, path, tok string) int {
+		resp := send(method, path, tok)
+		require.NoError(t, resp.Body.Close())
+		return resp.StatusCode
+	}
+	// errorCode returns the code of the JSON error that a request gets.
+	errorCode := func(method, path, tok string) string {
+		resp := send(method, path, tok)
+		defer func() { _ = resp.Body.Close() }()
+		var body struct{ Code string }
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+		return body.Code
+	}
+
+	assert.Equal(t, http.StatusOK, status(http.MethodGet, "/api/v1/health", ""))
+	assert.Equal(t, http.StatusUnauthorized, status(http.MethodGet, "/api/v1/dags", ""))
+	assert.Equal(t, http.StatusUnauthorized, status(http.MethodGet, "/api/v1/dags", token("alice")+"x"))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "/api/v1/dags", token("alice")))
+	assert.Equal(t, http.StatusOK, status(http.MethodGet, "/api/v1/openapi.json", token("alice")))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "/api/v1/openapi.json", token("bob")))
+	assert.Equal(t, http.StatusUnauthorized, status(http.MethodGet, "/api/v1/events/stream", ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodGet, "/api/v1/events/stream", token("alice")))
+	assert.Equal(t, "forbidden", errorCode(http.MethodGet, "/api/v1/events/stream", token("alice")))
+	assert.Equal(t, http.StatusOK, status(http.MethodGet, "/api/v1/events/stream", token("carol")))
+	assert.Equal(t, http.StatusUnauthorized, status(http.MethodPost, "/mcp", ""))
+	assert.Equal(t, "unauthorized", errorCode(http.MethodPost, "/mcp", ""))
+	assert.Equal(t, http.StatusForbidden, status(http.MethodPost, "/mcp", token("alice")))
+	assert.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, status(http.MethodPost, "/mcp", token("carol")))
+
+	// An open stream is asked again at each heartbeat and closes once the
+	// policy no longer allows it.
+	stream := send(http.MethodGet, "/api/v1/events/stream", token("carol"))
+	defer func() { _ = stream.Body.Close() }()
+	require.Equal(t, http.StatusOK, stream.StatusCode)
+	mu.Lock()
+	delete(allowed, "carol stream.read project:default")
+	mu.Unlock()
+	closed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, stream.Body)
+		closed <- err
+	}()
+	select {
+	case err := <-closed:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("the stream stayed open after its grant was revoked")
+	}
+}
+
+func TestServerExternalAuthzFailsAtStart(t *testing.T) {
+	cfg := externalAuthzServerConfig(filepath.Join(t.TempDir(), "missing.pem"), "http://127.0.0.1:1")
+	_, err := NewServer(ServerConfig{Context: context.Background(), Config: cfg})
+	require.ErrorContains(t, err, "auth.external.token.public_keys_file")
+}

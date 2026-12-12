@@ -11,11 +11,10 @@ import {
   useCanWriteForWorkspace,
   useIsAdmin,
 } from '@/contexts/AuthContext';
-import { useConfig } from '@/contexts/ConfigContext';
 import { useWorkspaceData } from './context';
 import type { WorkspacePermissions } from './types';
 
-/** Each gate is today's gate of the action; no gate is merged into another. */
+/** The gates of the actions of a workflow, as the server checks them. */
 export function useWorkspacePermissions(): WorkspacePermissions {
   const { workspaceName, remoteNode, standaloneRun } = useWorkspaceData(
     'useWorkspacePermissions'
@@ -23,11 +22,14 @@ export function useWorkspacePermissions(): WorkspacePermissions {
   // A run without its workflow file can be retried or stopped, but nothing
   // that writes the file or its settings applies to it.
   const fileWritable = !standaloneRun;
-  const config = useConfig();
   const canWrite = useCanWriteForWorkspace(workspaceName) && fileWritable;
-  const canRunDags = config.permissions.runDags;
   const canExecute = useCanExecute();
-  const canExecuteForWorkspace = useCanExecuteForWorkspace(workspaceName);
+  // A run without its workflow file belongs to the workspace it ran in.
+  const canExecuteForWorkspace = useCanExecuteForWorkspace(
+    standaloneRun ? standaloneRun.workspace : workspaceName
+  );
+  // The server lets the operator role where the workflow belongs run it.
+  const canRunDags = canExecuteForWorkspace;
   const isAdmin = useIsAdmin();
   const canManageProfiles = useCanManageProfiles() && fileWritable;
   // The gate reads the local server only. A remote node can refuse the

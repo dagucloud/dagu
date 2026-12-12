@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -36,7 +37,7 @@ func beginUntrustedStep(ctx context.Context, node *Node) (context.Context, *untr
 	}
 	session, err := untrusted.Begin(ctx, untrusted.Request{
 		StepName:    step.Name,
-		Config:      config.GetConfig(ctx).Untrusted,
+		Config:      config.GetConfig(ctx).Sandbox,
 		WorkDir:     GetDAGContext(ctx).RunWorkDir,
 		ManagedRoot: config.GetConfig(ctx).Paths.DAGRunWorkDir,
 		WorkingDir:  env.WorkingDir,
@@ -129,8 +130,8 @@ func copyFile(src, dst string) (err error) {
 // The caller calls the returned function at the end of the step, which
 // removes the private HOME.
 func withTrustedHome(ctx context.Context, node *Node) (context.Context, func(), error) {
-	cfg := config.GetConfig(ctx).Untrusted
-	if !cfg.Enabled {
+	cfg := config.GetConfig(ctx).Sandbox
+	if cfg.Mode != config.SandboxModeUser {
 		return ctx, func() {}, nil
 	}
 	env, ok := LookupEnv(ctx)
@@ -163,7 +164,7 @@ func untrustedRun(ctx context.Context) bool {
 // isolatedRun reports whether the run has an untrusted step and the
 // configuration has a restricted user.
 func isolatedRun(ctx context.Context) bool {
-	return untrustedRun(ctx) && config.GetConfig(ctx).Untrusted.Enabled
+	return untrustedRun(ctx) && config.GetConfig(ctx).Sandbox.Mode == config.SandboxModeUser
 }
 
 // gatedStep reports whether the step takes a place in the gate of its run. A
@@ -271,11 +272,48 @@ func checkUntrustedExecutor(ctx context.Context, node *Node, cmd executor.Execut
 // OpenStepFile opens a file that Dagu reads or writes for a step, such as a
 // redirect of stdout or the file of stdin. In a run with an untrusted step, a
 // path in the work directory of the run cannot pass a symbolic link, which an
-// untrusted step could have made to a file of the worker (Spec 103).
+// untrusted step could have made to a file of the worker (Spec 103). In a
+// child run that an untrusted step started, the same holds for the work
+// directory of the run of that step.
 func OpenStepFile(ctx context.Context, path string, flags int, perm os.FileMode) (*os.File, error) {
-	rCtx, ok := LookupDAGContext(ctx)
-	if !ok || !rCtx.HasUntrustedStep {
-		return os.OpenFile(path, flags, perm) // #nosec G304 -- the path comes from the workflow.
+	var workDirs []string
+	if workDir, ok := untrusted.ParentWorkDir(ctx); ok {
+		workDirs = append(workDirs, workDir)
 	}
-	return untrusted.OpenWorkFile(rCtx.RunWorkDir, path, flags, perm)
+	if rCtx, ok := LookupDAGContext(ctx); ok && rCtx.HasUntrustedStep {
+		workDirs = append(workDirs, rCtx.RunWorkDir)
+	}
+	for _, workDir := range workDirs {
+		if inWorkDir(workDir, path) {
+			return untrusted.OpenWorkFile(workDir, path, flags, perm)
+		}
+	}
+	return os.OpenFile(path, flags, perm) // #nosec G304 -- the path comes from the workflow.
+}
+
+// inWorkDir reports whether path is below workDir, as written or with the
+// links of workDir resolved.
+func inWorkDir(workDir, path string) bool {
+	if workDir == "" {
+		return false
+	}
+	dirs := []string{workDir}
+	if real, err := filepath.EvalSymlinks(workDir); err == nil {
+		dirs = append(dirs, real)
+	}
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(dir, path)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			return true
+		}
+	}
+	return false
+}
+
+// guardedStepFiles reports whether the step files of ctx open through
+// OpenStepFile: in a run with an untrusted step, and in a child run that an
+// untrusted step started.
+func guardedStepFiles(ctx context.Context) bool {
+	_, childOfUntrusted := untrusted.ParentWorkDir(ctx)
+	return untrustedRun(ctx) || childOfUntrusted
 }

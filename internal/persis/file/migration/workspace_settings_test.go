@@ -359,9 +359,10 @@ func policyIDs(set *incident.PolicySet) []string {
 	return ids
 }
 
-// A user or API key limited to workspaces gets its role in each as a grant
-// on the workspace's project, and viewer on the default project. One with
-// every workspace keeps its server-wide role and gets no grant.
+// A user, API key, or service account limited to workspaces gets its role
+// in each as a grant on the workspace's project, and viewer on the default
+// project. One with every workspace keeps its server-wide role and gets no
+// grant.
 func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -388,6 +389,7 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	key, err := auth.NewAPIKey("ci", "", auth.RoleViewer, "key-hash", "dagu_ci", "admin")
 	require.NoError(t, err)
 	key.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "con", Role: auth.RoleDeveloper}}}
+	key.ServiceAccountID = "sa-ci"
 	require.NoError(t, keys.Create(ctx, key))
 	// A key made with projects on holds project grants, and keeps them as
 	// they are.
@@ -396,6 +398,12 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 	projectKey.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
 	projectKey.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p-1", Role: auth.RoleOperator}}
 	require.NoError(t, keys.Create(ctx, projectKey))
+	// A service-account key's account holds the same access as the key.
+	accounts := server.ServiceAccountStore()
+	account := &auth.ServiceAccount{
+		ID: key.ServiceAccountID, Name: "ci", Role: key.Role, WorkspaceAccess: key.WorkspaceAccess,
+	}
+	require.NoError(t, accounts.Create(ctx, account))
 
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(ctx))
 
@@ -430,6 +438,9 @@ func TestRunGrantsWorkspaceRoles(t *testing.T) {
 		{ProjectID: id("con-2"), Role: auth.RoleDeveloper},
 		{ProjectID: id(project.DefaultName), Role: auth.RoleViewer, Fallback: true},
 	}, gotKey.ProjectGrants)
+	gotAccount, err := accounts.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, gotKey.ProjectGrants, gotAccount.ProjectGrants, "an account gets the grants its key gets")
 	gotKey, err = keys.GetByID(ctx, projectKey.ID)
 	require.NoError(t, err)
 	assert.Equal(t, projectKey.ProjectGrants, gotKey.ProjectGrants)

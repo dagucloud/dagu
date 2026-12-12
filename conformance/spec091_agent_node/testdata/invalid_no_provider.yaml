@@ -1,0 +1,7 @@
+steps:
+  - id: review
+    action: agent.run
+    with:
+      connection: anthropic-main
+      model: claude-sonnet-4-6
+      prompt: hi

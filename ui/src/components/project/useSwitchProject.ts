@@ -11,11 +11,14 @@ import { normalizeWikiPagePathFromURL } from '@/pages/wiki/lib/wiki-page-url';
 
 type Client = ReturnType<typeof useClient>;
 
-// Pages of one DAG, run, or wiki page. A switch keeps a DAG or wiki page
-// when the other project has one of that name, and shows the list otherwise.
+// Pages of one DAG, run, wiki page, queue, or connection. A switch keeps a
+// DAG, wiki page, queue, or connection page when the other project has one of
+// that name, and shows the list otherwise.
 const DAG_PAGE = /^\/dags\/([^/]+)/;
 const LOG_TABS = new Set(['log', 'dagRun-log']);
 const WIKI_PAGE = /^\/wiki\/(.+)$/;
+const QUEUE_PAGE = /^\/queues\/([^/]+)\/?$/;
+const CONNECTION_PAGE = /^\/connections\/([^/]+)\/?$/;
 const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
 
 function decoded(segment: string): string {
@@ -83,6 +86,31 @@ export async function equivalentPage(
       })
     );
     return exists ? pathname : '/wiki';
+  }
+  const queue = QUEUE_PAGE.exec(pathname);
+  if (queue) {
+    const exists = await found(
+      client.GET('/queues/{name}', {
+        params: {
+          path: { name: decoded(queue[1]!) },
+          query: { remoteNode, project },
+        },
+      })
+    );
+    return exists ? pathname : '/queues';
+  }
+  const connection = CONNECTION_PAGE.exec(pathname);
+  if (connection) {
+    const exists = await found(
+      client.GET('/connections/{name}', {
+        params: {
+          path: { name: decoded(connection[1]!) },
+          // The connections page reads the local server only.
+          query: { remoteNode: 'local', project },
+        },
+      })
+    );
+    return exists ? pathname : '/connections';
   }
   if (RUN_PAGE.test(pathname)) {
     return '/dag-runs';

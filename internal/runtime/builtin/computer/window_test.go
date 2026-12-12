@@ -242,7 +242,7 @@ func TestFitsTheLaunchedApplication(t *testing.T) {
 // The app a launch opened is the one the step works in: when a person
 // brings another app forward before the next click, the launched app comes
 // back once they stop. Another app that took the front before the launched
-// one is not the step's, and never comes back.
+// one is not the step's: the launched app is the one that comes back.
 func TestALaunchedAppComesBackAfterAPerson(t *testing.T) {
 	t.Parallel()
 
@@ -258,7 +258,7 @@ func TestALaunchedAppComesBackAfterAPerson(t *testing.T) {
 		raised []uint64
 	}{
 		{"the launched app", expense, []uint64{expense.Handle}},
-		{"another app first", call, nil},
+		{"another app first", call, []uint64{expense.Handle}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

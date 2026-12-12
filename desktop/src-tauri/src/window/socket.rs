@@ -28,9 +28,13 @@ const PROFILE_ID_LENGTH: usize = 64;
 const PROFILE_KEY_LENGTH: usize = 16;
 /// The folder of the private discovery records in the runtime folder.
 const RECORDS_FOLDER: &str = "web-servers";
-/// The path of the REST API without `base_path` or `api_base_path`.
-const DEFAULT_API_PATH: &str = "/api/v1";
 const NOT_RUNNING: &str = "Dagu is not running.";
+/// The route of the user that a request acts as.
+const CURRENT_USER: &str = "auth/me";
+/// The health status of a server that waits to migrate its state.
+const MIGRATING: &str = "migrating";
+/// Why the window cannot use a server that waits to migrate its state.
+const UPDATING: &str = "Dagu is updating its data.";
 /// The route of API keys in the REST API, which MCP setup uses on macOS
 /// and Linux.
 #[cfg(unix)]
@@ -164,7 +168,7 @@ pub(crate) struct Health {
     instance_id: Option<String>,
     profile_id: Option<String>,
     /// `migrating` while a migration waits.
-    pub(crate) status: Option<String>,
+    status: Option<String>,
     /// `starting`, `standby`, or `active`, when the server runs a scheduler.
     pub(crate) scheduler: Option<String>,
     /// While `standby`, the host of the active scheduler, when known.
@@ -173,6 +177,14 @@ pub(crate) struct Health {
     pub(crate) admission: Option<String>,
     pub(crate) admission_reason: Option<String>,
     pub(crate) migration: Option<Migration>,
+}
+
+impl Health {
+    /// Reports whether the server waits to migrate its state, and answers
+    /// only health until it has.
+    pub(crate) fn migrating(&self) -> bool {
+        self.status.as_deref() == Some(MIGRATING)
+    }
 }
 
 /// The migration that a server waits to run.
@@ -188,6 +200,17 @@ pub(crate) struct Migration {
 #[derive(Deserialize)]
 struct SchedulerPause {
     paused: bool,
+}
+
+/// The user that a request acts as, which the server reports.
+#[derive(Deserialize)]
+struct CurrentUser {
+    user: User,
+}
+
+#[derive(Deserialize)]
+struct User {
+    username: String,
 }
 
 /// The error reply of the REST API.
@@ -251,16 +274,20 @@ impl Locator {
         *self.server.lock().unwrap() = None;
     }
 
-    /// Connects to the server and checks it.
+    /// Connects to the server and checks it. It fails while the server
+    /// waits to migrate its state.
     pub(super) fn connect(&self) -> Result<Connection, Unavailable> {
-        let (socket, server, _) = self.reach()?;
+        let (socket, server, health) = self.reach()?;
+        if health.migrating() {
+            return Err(Unavailable(UPDATING.to_owned()));
+        }
         Ok(server.connection(socket))
     }
 
-    /// Fails unless a server of the profile answers on the local socket and
-    /// passes the check.
-    pub(crate) fn verify(&self) -> Result<(), Unavailable> {
-        self.reach().map(drop)
+    /// Returns the health of the server of the profile that answers on the
+    /// local socket and passes the check, and fails without one.
+    pub(crate) fn verify(&self) -> Result<Health, Unavailable> {
+        self.reach().map(|(_, _, health)| health)
     }
 
     /// Returns the servers that the private discovery records of the profile
@@ -287,11 +314,11 @@ impl Locator {
     }
 
     /// Checks the server and returns its report, with whether the socket
-    /// accepts the desktop user, which the window needs to be ready (RFC 033
-    /// §Port, discovery and readiness).
+    /// accepts the desktop user, which the window needs to load the UI (RFC
+    /// 033 §Port, discovery and readiness).
     pub(crate) fn report(&self) -> Result<Report, Unavailable> {
         let (socket, server, health) = self.reach()?;
-        let target = format!("{}/auth/me", server.api_path.trim_end_matches('/'));
+        let target = format!("{}/{CURRENT_USER}", server.api_path.trim_end_matches('/'));
         Ok(Report {
             health,
             url: server.url,
@@ -300,27 +327,28 @@ impl Locator {
         })
     }
 
-    /// Checks the desktop service that the host started as instance_id, at
-    /// the default API path, and returns its health. It needs no discovery
-    /// record, which a service writes only after a migration wait (Spec
-    /// 110, Migration Wait).
-    pub(crate) fn service_health(&self, instance_id: &str) -> Result<Health, Unavailable> {
-        let profile = self.profile()?;
-        let server = Server {
-            instance_id: instance_id.to_owned(),
-            api_path: DEFAULT_API_PATH.to_owned(),
-            base_path: String::new(),
-            url: None,
-            coordinator: None,
-        };
-        Ok(self.dial(&profile, &server)?.1)
-    }
-
     /// Returns the address a browser opens, of the server that a check
     /// accepts, or None when no server answers or it has no TCP listener.
     #[cfg(windows)]
     pub(super) fn browser_url(&self) -> Option<String> {
         self.report().ok()?.url
+    }
+
+    /// Returns the username of the desktop user, as the server reads it.
+    pub(crate) fn desktop_username(&self) -> Result<String, String> {
+        let connection = self.connect().map_err(|err| err.0)?;
+        let target = format!(
+            "{}/{CURRENT_USER}",
+            connection.api_path.trim_end_matches('/')
+        );
+        let (status, reply) = exchange(&connection.socket, "GET", &target, &[], true)
+            .map_err(|err| format!("Dagu did not answer: {err}"))?;
+        if status != 200 {
+            return Err(api_message(&reply, status));
+        }
+        let current: CurrentUser =
+            serde_json::from_slice(&reply).map_err(|err| format!("Dagu answered badly: {err}"))?;
+        Ok(current.user.username)
     }
 
     /// Sets the password of the user user_id to password, as the desktop
@@ -453,7 +481,9 @@ impl Locator {
 
     /// Returns a checked connection to the server, with the server and its
     /// health. It tries the server it found before first, and reads the
-    /// discovery records again when that one no longer answers.
+    /// discovery records again when that one no longer answers. A server
+    /// that waits to migrate is not kept: its record names no coordinator,
+    /// and the record it writes once migrated may.
     fn reach(&self) -> Result<(Socket, Server, Health), Unavailable> {
         let profile = self.profile()?;
         let known = self.server.lock().unwrap().clone();
@@ -463,7 +493,9 @@ impl Locator {
             return Ok((socket, server, health));
         }
         let (socket, server, health) = self.locate(&profile)?;
-        *self.server.lock().unwrap() = Some(server.clone());
+        if !health.migrating() {
+            *self.server.lock().unwrap() = Some(server.clone());
+        }
         Ok((socket, server, health))
     }
 
@@ -733,6 +765,22 @@ pub(crate) mod testing {
             profile: &'static str,
             respond: fn(&Received) -> Vec<u8>,
         ) -> Self {
+            Self::start(base_path, profile, "healthy", respond)
+        }
+
+        /// Returns a Desktop folder whose server waits to migrate its
+        /// state.
+        pub(crate) fn migrating(respond: fn(&Received) -> Vec<u8>) -> Self {
+            Self::start("", PROFILE, super::MIGRATING, respond)
+        }
+
+        /// Returns a Desktop folder whose server reports status on health.
+        fn start(
+            base_path: &'static str,
+            profile: &'static str,
+            status: &'static str,
+            respond: fn(&Received) -> Vec<u8>,
+        ) -> Self {
             let dir = TestDir::new();
             let settings = format!(r#"{{"profile": {{"id": "{PROFILE}"}}}}"#);
             std::fs::write(dir.0.join("settings.json"), settings).unwrap();
@@ -758,7 +806,14 @@ pub(crate) mod testing {
                     let sender = sender.clone();
                     let health = format!("GET {base_path}/api/v1/health ");
                     thread::spawn(move || {
-                        serve(connection.unwrap(), &health, profile, respond, &sender);
+                        serve(
+                            connection.unwrap(),
+                            &health,
+                            profile,
+                            status,
+                            respond,
+                            &sender,
+                        );
                     });
                 }
             });
@@ -778,6 +833,7 @@ pub(crate) mod testing {
         connection: UnixStream,
         health: &str,
         profile: &str,
+        status: &str,
         respond: fn(&Received) -> Vec<u8>,
         sender: &mpsc::Sender<Received>,
     ) {
@@ -804,7 +860,7 @@ pub(crate) mod testing {
             let request = Received { head, body };
             if request.head.starts_with(health) {
                 let health = format!(
-                    r#"{{"instanceId": "{INSTANCE}", "profileId": "{profile}", "scheduler": "active"}}"#
+                    r#"{{"status": "{status}", "instanceId": "{INSTANCE}", "profileId": "{profile}", "scheduler": "active"}}"#
                 );
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{health}",
@@ -891,19 +947,16 @@ mod tests {
         assert!(locator.verify().is_err());
     }
 
-    // A service that waits to migrate answers health before it writes its
-    // discovery record.
+    // A service that waits to migrate is the server of the profile, which
+    // the startup decision opens, but the window cannot use it until it has
+    // migrated.
     #[test]
-    fn service_health_needs_no_record() {
-        let desktop = Desktop::new(PROFILE, no_reply);
-        let records = desktop.run().join(RECORDS_FOLDER);
-        fs::remove_dir_all(&records).unwrap();
+    fn connect_waits_for_a_migration() {
+        let desktop = Desktop::migrating(ok);
+        let locator = desktop.locator();
 
-        let health = desktop.locator().service_health(testing::INSTANCE).unwrap();
-
-        assert_eq!(health.scheduler.as_deref(), Some("active"));
-        assert!(desktop.locator().report().is_err());
-        assert!(desktop.locator().service_health("other").is_err());
+        assert!(locator.verify().unwrap().migrating());
+        assert_eq!(locator.connect().err().unwrap().0, UPDATING);
     }
 
     #[test]

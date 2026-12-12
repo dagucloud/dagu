@@ -630,7 +630,7 @@ func hasArtifactEntries(archiveDir string) bool {
 		return false
 	}
 
-	info, err := os.Stat(archiveDir)
+	info, err := os.Stat(archiveDir) // #nosec G703 -- callers pass the archive directory stored with a run.
 	if err != nil || !info.IsDir() {
 		return false
 	}
@@ -1269,6 +1269,10 @@ func authoredOutputDeclarations(declarations []ir.StepOutputDeclaration) []api.S
 		}
 		if declaration.Path != "" {
 			output.Path = &declaration.Path
+		}
+		if declaration.Display != "" {
+			display := api.StepOutputDeclarationDisplay(declaration.Display)
+			output.Display = &display
 		}
 		outputs = append(outputs, output)
 	}

@@ -78,6 +78,13 @@ jobs:
       - name: Copy web assets
         run: cp ui/dist/* ./internal/service/frontend/assets/
 
+      # GoReleaser writes the third-party notices of each binary with this
+      # part, which reads the UI dependencies that the next step removes.
+      - name: Write the web UI notices
+        run: |
+          sh scripts/notices/generate.sh ui ui "$RUNNER_TEMP/web-ui-notices.txt"
+          echo "DAGU_WEB_UI_NOTICES=$RUNNER_TEMP/web-ui-notices.txt" >> "$GITHUB_ENV"
+
       - name: Clean UI dependencies
         run: rm -rf ui/node_modules
 

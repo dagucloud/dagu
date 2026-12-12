@@ -153,6 +153,11 @@ func (in *workspaceInstall) requireMigrated(t *testing.T) []project.Project {
 		record, err := projectrecord.Read(filepath.Join(in.cfg.Paths.DataDir, "projects", p.Name))
 		require.NoError(t, err)
 		assert.Equal(t, projectrecord.Record{ID: p.ID, Name: p.Name}, record)
+		// Each project gets its DAG directory, empty, since its files run
+		// in place.
+		entries, err := os.ReadDir(filepath.Join(in.cfg.Paths.ProjectsDir, p.Name))
+		require.NoError(t, err)
+		assert.Empty(t, entries)
 	}
 	state := filepath.Join(in.cfg.Paths.DataDir, "projects")
 	for _, rel := range dagState {
@@ -174,7 +179,7 @@ func TestRunMakesWorkspacesProjects(t *testing.T) {
 	require.NoError(t, newStateMigrator(t, in.cfg).Run(context.Background()))
 
 	in.requireMigrated(t)
-	assert.NoDirExists(t, filepath.Join(in.cfg.Paths.ProjectsDir, "billing"), "migration moves no DAG file")
+	assert.FileExists(t, filepath.Join(in.cfg.Paths.DAGsDir, "invoices.yaml"), "migration moves no DAG file")
 }
 
 // A data directory that an earlier release migrated, moving every DAG's

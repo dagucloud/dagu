@@ -52,8 +52,8 @@ func (h *Handler) expireGoneWorkerDispatches(ctx context.Context, now time.Time)
 	}
 	for _, task := range tasks {
 		reason, gone, err := h.boundWorkerGone(ctx, task.BoundNode, now, grace)
-		if err == nil && !gone && task.Project != (dispatch.ProjectScope{}) {
-			reason, gone, err = h.boundWorkerWithoutProjects(ctx, task.BoundNode)
+		if err == nil && !gone && (task.Project != (dispatch.ProjectScope{}) || task.NeedsSandbox) {
+			reason, gone, err = h.boundWorkerCannotServe(ctx, task)
 		}
 		if err != nil {
 			logger.Warn(ctx, "Failed to tell whether a bound worker is gone",
@@ -115,12 +115,14 @@ func (h *Handler) boundWorkerGone(ctx context.Context, node string, now time.Tim
 	return fmt.Sprintf("worker node %q is offline and did not take the run within %s", node, grace), true, nil
 }
 
-// boundWorkerWithoutProjects reports whether the worker node's last
-// heartbeat says it has no projects, so it takes no task of another
-// project, and the run error that says why.
-func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (string, bool, error) {
-	var projects bool
-	var version string
+// boundWorkerCannotServe reports whether the last heartbeat of the worker
+// node the task is bound to says that it cannot take the task, and the run
+// error that says why: it has no projects, for a task of another project, or
+// it reported no sandbox mode, for a task that needs one. A record that does
+// not say, as one that an older coordinator wrote has no mode, says nothing.
+func (h *Handler) boundWorkerCannotServe(ctx context.Context, task *dispatch.DispatchTask) (string, bool, error) {
+	node := task.BoundNode
+	var record dispatch.WorkerHeartbeatRecord
 	if h.workerHeartbeatStore == nil {
 		h.mu.Lock()
 		info, ok := h.heartbeats[node]
@@ -128,22 +130,25 @@ func (h *Handler) boundWorkerWithoutProjects(ctx context.Context, node string) (
 		if !ok {
 			return "", false, nil
 		}
-		projects, version = info.projects, info.version
+		record = dispatch.WorkerHeartbeatRecord{Projects: info.projects, Version: info.version, SandboxMode: &info.sandboxMode}
 	} else {
-		record, err := h.workerHeartbeatStore.Get(ctx, node)
+		stored, err := h.workerHeartbeatStore.Get(ctx, node)
 		if errors.Is(err, dispatch.ErrWorkerHeartbeatNotFound) {
 			return "", false, nil
 		}
 		if err != nil {
 			return "", false, err
 		}
-		projects, version = record.Projects, record.Version
+		record = *stored
 	}
-	if projects {
-		return "", false, nil
+	switch {
+	case task.Project != (dispatch.ProjectScope{}) && !record.Projects:
+		return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
+			node, daguVersion(record.Version), daguVersion(config.Version)), true, nil
+	case !record.RunsSandboxNeed(task.NeedsSandbox):
+		return fmt.Sprintf("worker node %q: %v", node, errNoSandboxWorkers), true, nil
 	}
-	return fmt.Sprintf("worker node %q runs %s without projects on, so it cannot take a run of another project; upgrade it to %s and turn projects on",
-		node, daguVersion(version), daguVersion(config.Version)), true, nil
+	return "", false, nil
 }
 
 // workerLastSeen returns when the worker sent its last heartbeat, as the

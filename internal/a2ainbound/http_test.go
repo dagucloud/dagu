@@ -115,6 +115,7 @@ type rig struct {
 	backend *fakeBackend
 	srv     *httptest.Server
 	dir     string
+	agents  *Server
 }
 
 func newRig(t *testing.T, maxWait time.Duration) *rig {
@@ -128,7 +129,11 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 	}
 	publish("incident.yaml", "dag: incident\ntext_param: PROMPT\n")
 	publish("old.yaml", "dag: legacy\nretired: true\n")
-	resolve := func(_ context.Context, name string) (*ir.DAG, error) {
+	// Like the DAG store, the resolver fails once ctx has ended.
+	resolve := func(ctx context.Context, name string) (*ir.DAG, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return &ir.DAG{Name: name, Location: "/d/" + name + ".yaml", ParamDefs: []ir.ParamDef{{Name: "PROMPT", Required: true}},
 			Outputs: map[string]ir.DAGOutput{"summary": {Step: "s", Output: "summary"}}}, nil
 	}
@@ -147,11 +152,12 @@ func newRig(t *testing.T, maxWait time.Duration) *rig {
 			next.ServeHTTP(w, req.WithContext(WithSubject(req.Context(), who)))
 		})
 	})
+	r.Get("/.well-known/ai-catalog.json", agents.Catalog)
 	r.Get("/a2a/agents/{id}/.well-known/agent-card.json", agents.Card)
 	r.Post("/a2a/agents/{id}", agents.Message)
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
-	return &rig{backend: backend, srv: srv, dir: dir}
+	return &rig{backend: backend, srv: srv, dir: dir, agents: agents}
 }
 
 type rpcResponse struct {

@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 // Protocol is the form of the HTTP API of a model provider.
@@ -117,17 +119,24 @@ type ModelCredential struct {
 // ValidateKey checks a key before it is saved. A key is not empty, has no
 // control character and has at most 8192 bytes.
 func ValidateKey(key string) error {
+	return validateValue("key", key)
+}
+
+// validateValue checks a write-only value, which field names: it is not
+// empty, is UTF-8 with no control character, and has at most 8192 bytes.
+// The error never quotes the value.
+func validateValue(field, value string) error {
 	switch {
-	case key == "":
-		return invalidf("key must not be empty")
-	case len(key) > maxKeyBytes:
-		return invalidf("key has %d bytes, above the limit of %d", len(key), maxKeyBytes)
-	case !utf8.ValidString(key):
-		return invalidf("key is not valid UTF-8")
+	case value == "":
+		return invalidf("%s must not be empty", field)
+	case len(value) > maxKeyBytes:
+		return invalidf("%s has %d bytes, above the limit of %d", field, len(value), maxKeyBytes)
+	case !utf8.ValidString(value):
+		return invalidf("%s is not valid UTF-8", field)
 	}
-	for _, r := range key {
+	for _, r := range value {
 		if unicode.IsControl(r) {
-			return invalidf("key must not have a control character")
+			return invalidf("%s must not have a control character", field)
 		}
 	}
 	return nil
@@ -250,10 +259,17 @@ func (c *Connection) admitConsumers(consumers []string) error {
 }
 
 // AdmitOnWorker reports why a run on a worker may not use c: a model
-// connection with a base URL that is local to the host that dials it,
-// which for a run on a worker is the Dagu host and not the worker (Spec
-// 093 "Binding"). It checks only what Admit leaves out.
+// connection with a base URL, or a static mcp connection with an MCP
+// server, that is local to the host that dials it, which for a run on a
+// worker is the Dagu host and not the worker (Spec 093 "Binding", Spec 095
+// "Static Credentials"). It checks only what Admit leaves out.
 func (c *Connection) AdmitOnWorker() error {
+	if c.Grant == GrantStatic {
+		if u, err := url.Parse(c.Resource); err == nil && dialsLocalHost(u.Hostname()) {
+			return fmt.Errorf("connection %q: its MCP server, %s, is local to the host that dials it, so a run on a worker cannot use it", c.Name, c.Resource)
+		}
+		return nil
+	}
 	if c.Model == nil {
 		return nil
 	}
@@ -271,9 +287,13 @@ func (c *Connection) AdmitOnWorker() error {
 // RFC 6761 reserves them), a loopback address, or the unspecified address.
 // isLoopback grants plain http, where a missed spelling fails closed; this
 // check refuses, where a missed spelling would fail open, so it takes
-// every spelling.
+// every spelling, including a Unicode one that a resolver maps to ASCII,
+// such as localhost written with an ideographic full stop.
 func dialsLocalHost(host string) bool {
 	host = normalizeHost(host)
+	if ascii, err := idna.Lookup.ToASCII(host); err == nil {
+		host = normalizeHost(ascii)
+	}
 	if host == localhostName || strings.HasSuffix(host, "."+localhostName) {
 		return true
 	}
@@ -281,7 +301,9 @@ func dialsLocalHost(host string) bool {
 	if err != nil {
 		return false
 	}
-	addr = addr.Unmap()
+	// A zone does not change which host an address names, but the
+	// comparison of IsUnspecified counts it.
+	addr = addr.Unmap().WithZone("")
 	return addr.IsLoopback() || addr.IsUnspecified()
 }
 
@@ -294,8 +316,8 @@ func (c *Connection) validateModel() error {
 		return invalidf("a %s connection uses the %s or %s grant, not %s", ProviderModel, GrantAPIKey, GrantNone, c.Grant)
 	case c.App != "":
 		return invalidf("a %s connection holds its own key and has no app", ProviderModel)
-	case len(c.Services) > 0, len(c.Scopes) > 0, c.Subject != "", len(c.BoundHosts) > 0, c.Resource != "":
-		return invalidf("a %s connection has no services, scopes, subject, bound hosts, or resource", ProviderModel)
+	case len(c.Services) > 0, len(c.Scopes) > 0, len(c.BoundHosts) > 0, c.Resource != "":
+		return invalidf("a %s connection has no services, scopes, bound hosts, or resource", ProviderModel)
 	case c.AllowTokenExport:
 		return invalidf("a %s connection never exports its key", ProviderModel)
 	case c.Model == nil:

@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -127,13 +128,81 @@ func TestAddressedProject(t *testing.T) {
 		})
 	}
 
+	// The error names where the name came from and how to see the projects.
 	t.Run("Unknown", func(t *testing.T) {
-		for _, tt := range []struct{ flag, env string }{{flag: "nowhere"}, {env: "nowhere"}} {
+		for _, tt := range []struct{ flag, env, source string }{
+			{flag: "nowhere", source: "--project"},
+			{env: "nowhere", source: "DAGU_PROJECT"},
+		} {
 			t.Setenv(runenv.EnvKeyProject, tt.env)
 			_, err := NewContext(h.command(t, "status", tt.flag), nil)
-			require.ErrorContains(t, err, `project "nowhere" does not exist`)
+			require.ErrorContains(t, err,
+				`project "nowhere" does not exist; `+tt.source+` names it. Run "dagu project list" to see the projects`)
 		}
 	})
+}
+
+// TestPsEveryProject proves that dagu ps covers the host while projects are
+// on: the runs of every project and of the library DAGs that run in each,
+// whatever the current directory. --project or DAGU_PROJECT narrows it to
+// one project. It sets the environment and the working directory, so it
+// does not run in parallel.
+func TestPsEveryProject(t *testing.T) {
+	h := newProjectsHome(t, true)
+	t.Setenv(runenv.EnvKeyProject, "")
+	acquire := func(projectName string, library bool, dagName string) {
+		t.Helper()
+		c, err := NewContext(h.command(t, "ps", projectName), nil)
+		require.NoError(t, err)
+		procs := c.projectStores.ProcRepository
+		if library {
+			_, procs = c.projectStores.LibraryRuns()
+		}
+		handle, err := procs.Acquire(context.Background(), dagName, proc.ProcMeta{
+			Name: dagName, DAGRunID: dagName + "-run", AttemptID: "attempt-1",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	}
+	acquire("default", false, "cleanup")
+	acquire("weather", false, "forecast")
+	acquire("intraday", true, "score")
+	ps := func(args ...string) string {
+		t.Helper()
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Ps()}, append([]string{"ps"}, args...)...)
+		require.NoError(t, err)
+		return stdout
+	}
+
+	t.Chdir(filepath.Join(h.dags, "projects", "weather"))
+	all := ps()
+	assert.Regexp(t, `(?m)^PROJECT +DAG +RUN_ID `, all)
+	assert.Regexp(t, `(?m)^default +cleanup +cleanup-run `, all)
+	assert.Regexp(t, `(?m)^weather +forecast +forecast-run `, all)
+	assert.Regexp(t, `(?m)^intraday +score \(library\) +score-run `, all)
+
+	var listed []struct {
+		Project string `json:"project"`
+		Library bool   `json:"library"`
+		Name    string `json:"name"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(ps("--format", "json")), &listed))
+	var rows []string
+	for _, l := range listed {
+		rows = append(rows, l.Project+"/"+l.Name+"/"+strconv.FormatBool(l.Library))
+	}
+	assert.ElementsMatch(t, []string{"default/cleanup/false", "intraday/score/true", "weather/forecast/false"}, rows)
+
+	weather := ps("--project", "weather")
+	assert.Contains(t, weather, "forecast-run")
+	assert.NotContains(t, weather, "score-run")
+	assert.NotContains(t, weather, "cleanup-run")
+	t.Setenv(runenv.EnvKeyProject, "intraday")
+	intraday := ps()
+	assert.Contains(t, intraday, "score-run")
+	assert.NotContains(t, intraday, "forecast-run")
+	t.Setenv(runenv.EnvKeyProject, "")
+	assert.Equal(t, "No running processes in project weather\n", ps("--project", "weather", "--dag", "nowhere"))
 }
 
 // TestProjectsOff proves the dark rule: with projects off, --project is the
@@ -528,12 +597,22 @@ func TestProjectCommands(t *testing.T) {
 	assert.Equal(t, []string{"ops", "ops", "active"}, row(lines[3], filepath.Join(h.dags, "projects", "ops")))
 	assert.Equal(t, []string{"weather", "weather", "active"}, row(lines[4], filepath.Join(h.dags, "projects", "weather")))
 
-	stdout, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	// A test's stdin is no terminal, so a delete without --yes removes
+	// nothing and says how to go on.
+	_, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	require.EqualError(t, err, "no terminal to confirm the delete of project weather on; pass --yes to delete it")
+	assert.DirExists(t, filepath.Join(h.dags, "projects", "weather"))
+
+	stdout, _, err = h.runDagu(t, commands, "project", "delete", "--yes", "Weather")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Deleted project weather")
 	assert.NoDirExists(t, filepath.Join(h.dags, "projects", "weather"))
-	_, _, err = h.runDagu(t, commands, "project", "delete", "default")
+	// Fresh commands, so --yes above does not carry over: the default
+	// project and an unknown one fail at once, with no question.
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "default")
 	require.ErrorIs(t, err, project.ErrDefaultProject)
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "nowhere")
+	require.EqualError(t, err, `delete project nowhere: project not found: "nowhere"`)
 }
 
 // A migrated project with no DAG directory is active while a file that runs

@@ -140,6 +140,77 @@ func TestDeleteProject(t *testing.T) {
 	require.NoError(t, err, "nothing of the deleted project refuses a new one of its name")
 }
 
+// TestDeleteProjectServiceAccounts proves Spec 112 "Project Delete": a
+// delete removes the project's grants from service accounts, and deletes
+// each account left with no role together with its keys.
+func TestDeleteProjectServiceAccounts(t *testing.T) {
+	ctx := context.Background()
+	f := newDeleteFixture(t)
+	intraday, err := persisfile.CreateProject(ctx, f.cfg, f.registry, project.CreateInput{Name: "intraday"})
+	require.NoError(t, err)
+	onWeather := auth.ProjectGrant{ProjectID: f.weather.ID, Role: auth.RoleOperator}
+	onIntraday := auth.ProjectGrant{ProjectID: intraday.ID, Role: auth.RoleViewer}
+	noServerRole := &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}
+
+	accounts := f.server.ServiceAccountStore()
+	newAccount := func(name string, grants ...auth.ProjectGrant) *auth.ServiceAccount {
+		account := &auth.ServiceAccount{
+			ID: "id-" + name, Name: name, Role: auth.RoleViewer,
+			WorkspaceAccess: noServerRole, ProjectGrants: grants,
+		}
+		require.NoError(t, accounts.Create(ctx, account))
+		return account
+	}
+	gone := newAccount("gone", onWeather)
+	kept := newAccount("kept", onWeather, onIntraday)
+	unrelated := newAccount("unrelated", onIntraday)
+
+	keys, err := f.server.APIKeyStore()
+	require.NoError(t, err)
+	newKey := func(name string, account *auth.ServiceAccount, grants ...auth.ProjectGrant) *auth.APIKey {
+		key, err := auth.NewAPIKey(name, "", auth.RoleViewer, "hash-"+name, name, "admin")
+		require.NoError(t, err)
+		key.KeyDigest = "digest-" + name
+		key.WorkspaceAccess, key.ProjectGrants = noServerRole, grants
+		if account != nil {
+			key.ServiceAccountID = account.ID
+		} else {
+			key.AttributionClass, key.OwnerUserID = auth.APIKeyAttributionUserOwned, "alice"
+		}
+		require.NoError(t, keys.Create(ctx, key))
+		return key
+	}
+	// The account is the authority, so its key goes with it even when the
+	// key's own copy of the access, as an older binary may leave it, still
+	// holds a role.
+	goneKey := newKey("gone-1", gone, onIntraday)
+	keptKey := newKey("kept-1", kept, onWeather, onIntraday)
+	unrelatedKey := newKey("unrelated-1", unrelated, onIntraday)
+	userOnlyWeather := newKey("alice-weather", nil, onWeather)
+	userBoth := newKey("alice-both", nil, onWeather, onIntraday)
+
+	_, err = f.delete("weather", persisfile.DeleteProjectOptions{})
+	require.NoError(t, err)
+
+	_, err = accounts.GetByID(ctx, gone.ID)
+	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	for _, key := range []*auth.APIKey{goneKey, userOnlyWeather} {
+		_, err = keys.GetByID(ctx, key.ID)
+		require.ErrorIs(t, err, auth.ErrAPIKeyNotFound, key.Name)
+	}
+	got, err := accounts.GetByID(ctx, kept.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{onIntraday}, got.ProjectGrants)
+	got, err = accounts.GetByID(ctx, unrelated.ID)
+	require.NoError(t, err)
+	assert.Equal(t, unrelated.ProjectGrants, got.ProjectGrants)
+	for _, key := range []*auth.APIKey{keptKey, unrelatedKey, userBoth} {
+		stored, err := keys.GetByID(ctx, key.ID)
+		require.NoError(t, err, key.Name)
+		assert.Equal(t, []auth.ProjectGrant{onIntraday}, stored.ProjectGrants, key.Name)
+	}
+}
+
 // TestDeleteProjectFinishesPartialRemoval: a delete run again after one
 // that removed a state directory's record but not the rest of it removes
 // what is left, so a new project of the name finds none of it.

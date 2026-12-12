@@ -145,6 +145,9 @@ The run history does not depend on the retention of the run records:
 - The scheduler records the sample of a run before it queues the next run. The retention applies
   when a run starts. Thus the retention never removes a run that the scheduler follows before its
   sample exists. This is also true with `hist_retention_runs: 1`.
+- With `dag_runs.retention_days` set, the scheduler also removes the finished runs past retention
+  of a DAG that keeps days of runs. It keeps the 10 newest runs of the DAG. It removes no run
+  younger than a day, and none in the first five minutes after it starts.
 - A run that a user starts while no scheduler runs gets its sample when the scheduler starts again,
   if it is still among the 10 newest runs of the DAG.
 

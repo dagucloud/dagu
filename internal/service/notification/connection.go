@@ -237,6 +237,8 @@ func connectionText(event chatbridge.NotificationEvent, links runLinks) string {
 		fmt.Fprintf(&b, "Connection %s is connected again.", connectionNames(change.Connections))
 	case change.KeyRejected:
 		fmt.Fprintf(&b, "Connection %s: Key rejected. Its model steps fail until a manager rotates the key.", connectionNames(change.Connections))
+	case change.CredentialRejected:
+		fmt.Fprintf(&b, "Connection %s: Credential rejected. Its MCP steps fail until a manager rotates the credentials.", connectionNames(change.Connections))
 	default:
 		fmt.Fprintf(&b, "Connection %s needs to be reconnected.", connectionNames(change.Connections))
 	}
@@ -269,6 +271,12 @@ func connectionAction(change *eventstore.ConnectionChange, links runLinks) strin
 			return "Rotate the key on the Connections page."
 		}
 		return "Rotate the key: " + connectionURL(base, conn, links.projects)
+	}
+	if change.CredentialRejected {
+		if base == "" {
+			return "Rotate the credentials on the Connections page."
+		}
+		return "Rotate the credentials: " + connectionURL(base, conn, links.projects)
 	}
 	if conn.Notification && base == "" {
 		return "Reconnect it on the notification settings page."

@@ -530,6 +530,124 @@ func TestComposeMailSanitizesHeaders(t *testing.T) {
 	assert.Contains(t, payload, "Subject: subjectX-Dagu-Subject: injected")
 }
 
+func TestComposeMailEncodesNonASCIIHeaders(t *testing.T) {
+	t.Parallel()
+
+	client := New(Config{})
+	payload, err := client.composeMail(
+		[]string{"to@example.com"},
+		nil,
+		"ダグ通知 <sender@example.com>",
+		"ジョブ失敗: daily-report",
+		"body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	message, err := mail.ReadMessage(bytes.NewReader(payload))
+	require.NoError(t, err)
+
+	rawSubject := message.Header.Get("Subject")
+	assertASCIIHeader(t, "Subject", rawSubject)
+	decodedSubject, err := new(mime.WordDecoder).DecodeHeader(rawSubject)
+	require.NoError(t, err)
+	assert.Equal(t, "ジョブ失敗: daily-report", decodedSubject)
+
+	rawFrom := message.Header.Get("From")
+	assertASCIIHeader(t, "From", rawFrom)
+	parsedFrom, err := mail.ParseAddress(rawFrom)
+	require.NoError(t, err)
+	assert.Equal(t, "ダグ通知", parsedFrom.Name)
+	assert.Equal(t, "sender@example.com", parsedFrom.Address)
+}
+
+func TestSendNonASCIIFromDisplayNameAndSubject(t *testing.T) {
+	t.Parallel()
+
+	server, err := newSMTPRecordingServer()
+	require.NoError(t, err)
+	defer func() {
+		_ = server.Close()
+	}()
+
+	go server.Serve()
+
+	host, port, err := net.SplitHostPort(server.Address())
+	require.NoError(t, err)
+
+	client := New(Config{Host: host, Port: port})
+	err = client.Send(
+		context.Background(),
+		"ダグ通知 <sender@example.com>",
+		[]string{"to@example.com"},
+		"ジョブ失敗: daily-report",
+		"Body",
+		nil,
+	)
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"sender@example.com"}, server.RecordedMailFrom())
+
+	payloads := server.RecordedDataBodies()
+	require.Len(t, payloads, 1)
+	message, err := mail.ReadMessage(bytes.NewReader([]byte(payloads[0])))
+	require.NoError(t, err)
+
+	rawSubject := message.Header.Get("Subject")
+	assertASCIIHeader(t, "Subject", rawSubject)
+	decodedSubject, err := new(mime.WordDecoder).DecodeHeader(rawSubject)
+	require.NoError(t, err)
+	assert.Equal(t, "ジョブ失敗: daily-report", decodedSubject)
+
+	rawFrom := message.Header.Get("From")
+	assertASCIIHeader(t, "From", rawFrom)
+	parsedFrom, err := mail.ParseAddress(rawFrom)
+	require.NoError(t, err)
+	assert.Equal(t, "ダグ通知", parsedFrom.Name)
+	assert.Equal(t, "sender@example.com", parsedFrom.Address)
+}
+
+// MAIL FROM must keep the quotes of a local part that SMTP cannot accept bare.
+func TestSendQuotedSenderEnvelope(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range []string{
+		`"daily reports"@example.com`,
+		`Reports <"daily reports"@example.com>`,
+	} {
+		t.Run(from, func(t *testing.T) {
+			t.Parallel()
+
+			server, err := newSMTPRecordingServer()
+			require.NoError(t, err)
+			defer func() {
+				_ = server.Close()
+			}()
+
+			go server.Serve()
+
+			host, port, err := net.SplitHostPort(server.Address())
+			require.NoError(t, err)
+
+			client := New(Config{Host: host, Port: port})
+			err = client.Send(context.Background(), from, []string{"to@example.com"}, "Subject", "Body", nil)
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{`"daily reports"@example.com`}, server.RecordedMailFrom())
+		})
+	}
+}
+
+func assertASCIIHeader(t *testing.T, name, value string) {
+	t.Helper()
+	for i := 0; i < len(value); i++ {
+		if value[i] >= 0x80 {
+			t.Errorf("%s header contains non-ASCII byte 0x%x: %q", name, value[i], value)
+			return
+		}
+	}
+}
+
 func TestComposeMailMessageIDUsesFromDomain(t *testing.T) {
 	t.Parallel()
 
@@ -956,6 +1074,7 @@ type smtpRecordingServer struct {
 	mu                 sync.Mutex
 	startTLSCount      int
 	recordedDataBodies []string
+	recordedMailFrom   []string
 	recordedRecipients []string
 }
 
@@ -992,14 +1111,20 @@ func (s *smtpRecordingServer) RecordedDataBodies() []string {
 	return append([]string(nil), s.recordedDataBodies...)
 }
 
+func (s *smtpRecordingServer) RecordedMailFrom() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.recordedMailFrom...)
+}
+
 func (s *smtpRecordingServer) RecordedRecipients() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.recordedRecipients...)
 }
 
-func smtpPathAddress(line string) string {
-	address := strings.TrimSpace(strings.TrimPrefix(line, "RCPT TO:"))
+func smtpPathAddress(line, command string) string {
+	address := strings.TrimSpace(strings.TrimPrefix(line, command))
 	address = strings.Trim(address, "<>")
 	return strings.TrimSpace(address)
 }
@@ -1052,10 +1177,13 @@ func (s *smtpRecordingServer) handleConnection(conn net.Conn) {
 			}
 			_, _ = writer.WriteString(s.startTLSResponse)
 		case strings.HasPrefix(line, "MAIL FROM:"):
+			s.mu.Lock()
+			s.recordedMailFrom = append(s.recordedMailFrom, smtpPathAddress(line, "MAIL FROM:"))
+			s.mu.Unlock()
 			_, _ = writer.WriteString(s.mailFromResponse)
 		case strings.HasPrefix(line, "RCPT TO:"):
 			s.mu.Lock()
-			s.recordedRecipients = append(s.recordedRecipients, smtpPathAddress(line))
+			s.recordedRecipients = append(s.recordedRecipients, smtpPathAddress(line, "RCPT TO:"))
 			s.mu.Unlock()
 			_, _ = writer.WriteString(s.rcptToResponse)
 		case strings.HasPrefix(line, "DATA"):

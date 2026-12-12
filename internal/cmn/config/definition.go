@@ -99,6 +99,7 @@ type Definition struct {
 	Terminal   *TerminalDef   `mapstructure:"terminal"`
 	Audit      *AuditDef      `mapstructure:"audit"`
 	EventStore *EventStoreDef `mapstructure:"event_store"`
+	DAGRuns    *DAGRunsDef    `mapstructure:"dag_runs"`
 	Webhooks   *WebhooksDef   `mapstructure:"webhooks"`
 	SSE        *SSEDef        `mapstructure:"sse"`
 	A2A        *A2ADef        `mapstructure:"a2a"`
@@ -181,11 +182,12 @@ type ServerDef struct {
 
 // AuthDef configures authentication for the application.
 type AuthDef struct {
-	Mode    *string              `mapstructure:"mode"` // "none", "basic", or "builtin"
-	Basic   *AuthBasicDef        `mapstructure:"basic"`
-	OIDC    *AuthOIDCDef         `mapstructure:"oidc"`
-	Proxy   *AuthTrustedProxyDef `mapstructure:"proxy"`
-	Builtin *AuthBuiltinDef      `mapstructure:"builtin"`
+	Mode     *string              `mapstructure:"mode"` // "none", "basic", or "builtin"
+	Basic    *AuthBasicDef        `mapstructure:"basic"`
+	OIDC     *AuthOIDCDef         `mapstructure:"oidc"`
+	Proxy    *AuthTrustedProxyDef `mapstructure:"proxy"`
+	Builtin  *AuthBuiltinDef      `mapstructure:"builtin"`
+	External *AuthExternalDef     `mapstructure:"external"`
 }
 
 // AuthBasicDef configures basic authentication credentials.
@@ -277,6 +279,30 @@ type TrustedProxyRoleMappingDef struct {
 
 	ProjectMappings      map[string][]ProjectMappingGrant `mapstructure:"project_mappings" yaml:"project_mappings"`
 	DefaultProjectAccess *string                          `mapstructure:"default_project_access" yaml:"default_project_access"`
+}
+
+// AuthExternalDef configures the external authorization hook.
+type AuthExternalDef struct {
+	Enabled *bool                     `mapstructure:"enabled"`
+	Token   *ExternalIdentityTokenDef `mapstructure:"token"`
+	AuthZEN *ExternalAuthZENDef       `mapstructure:"authzen"`
+}
+
+// ExternalIdentityTokenDef configures verification of the gateway identity token.
+type ExternalIdentityTokenDef struct {
+	Header         string `mapstructure:"header"`
+	Issuer         string `mapstructure:"issuer"`
+	Audience       string `mapstructure:"audience"`
+	MaxAge         string `mapstructure:"max_age"` // Default: 60s
+	PublicKeysFile string `mapstructure:"public_keys_file"`
+}
+
+// ExternalAuthZENDef configures the AuthZEN policy decision point.
+type ExternalAuthZENDef struct {
+	BaseURL   string `mapstructure:"base_url"`
+	Timeout   string `mapstructure:"timeout"`   // Default: 2s
+	CacheTTL  string `mapstructure:"cache_ttl"` // Default: 0 (no cache)
+	TokenFile string `mapstructure:"token_file"`
 }
 
 // PermissionsDef configures UI and API permissions.
@@ -543,6 +569,11 @@ type TerminalDef struct {
 type AuditDef struct {
 	Enabled       *bool `mapstructure:"enabled"`        // Default: true
 	RetentionDays *int  `mapstructure:"retention_days"` // Default: 7
+}
+
+// DAGRunsDef configures stored DAG runs.
+type DAGRunsDef struct {
+	RetentionDays *int `mapstructure:"retention_days"` // Default: 0
 }
 
 // EventStoreDef configures the centralized event store.

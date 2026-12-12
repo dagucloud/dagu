@@ -21,8 +21,14 @@ type isolation struct{ home string }
 
 // isolate fails: the restricted user exists on Linux only.
 func isolate(_ context.Context, req Request, _ *Step) (*Step, error) {
-	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets untrusted.uid", req.StepName, errNeedsLinux)
+	return nil, fmt.Errorf("untrusted step %q: %w: the configuration sets sandbox.mode: user", req.StepName, errNeedsLinux)
 }
+
+// checkIsolationSupport fails: the restricted user exists on Linux only.
+func checkIsolationSupport() error { return errNeedsLinux }
+
+// checkSwitch fails: the restricted user exists on Linux only.
+func checkSwitch(uint32, uint32) error { return errNeedsLinux }
 
 func (*isolation) end(context.Context) error { return nil }
 
@@ -35,6 +41,8 @@ func (*isolation) prepare(*exec.Cmd, []string) (func(), error) { return nil, err
 func (*isolation) setOutputTarget(target string) string { return target }
 
 func (*isolation) shareReadOnly(string) error { return errNeedsLinux }
+
+func (*isolation) shareReadOnlyTree(context.Context, string) error { return errNeedsLinux }
 
 func (*isolation) tempDir(string) (string, func() error, error) { return "", nil, errNeedsLinux }
 

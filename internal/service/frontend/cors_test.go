@@ -157,6 +157,32 @@ func TestCORSPolicy_AllowsMCPRequestHeaders(t *testing.T) {
 	assert.Contains(t, allowedHeaders, "mcp-name")
 }
 
+func TestCORSPolicy_AllowsA2AVersionHeader(t *testing.T) {
+	t.Parallel()
+
+	policy := corsPolicy{
+		allowedOrigins: []string{"https://app.example"},
+		setupPath:      "/api/v1/auth/setup",
+	}
+	handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	req := newPreflightRequest("/a2a/agents/x/.well-known/agent-card.json", "https://app.example")
+	req.Header.Set("Access-Control-Request-Headers", "authorization,a2a-version")
+	resp := httptest.NewRecorder()
+
+	handler.ServeHTTP(resp, req)
+
+	require.Equal(t, http.StatusOK, resp.Code)
+	assert.Equal(t, "https://app.example", resp.Header().Get("Access-Control-Allow-Origin"))
+	allowedHeaders := strings.Split(strings.ToLower(resp.Header().Get("Access-Control-Allow-Headers")), ",")
+	for i := range allowedHeaders {
+		allowedHeaders[i] = strings.TrimSpace(allowedHeaders[i])
+	}
+	assert.Contains(t, allowedHeaders, "a2a-version")
+	assert.Contains(t, allowedHeaders, "authorization")
+}
+
 func TestCORSPolicy_WildcardPattern(t *testing.T) {
 	t.Parallel()
 

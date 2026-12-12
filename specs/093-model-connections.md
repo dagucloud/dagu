@@ -268,7 +268,7 @@ A model connection has the Spec 107 metadata fields `name`, `project`,
 - `grant` is `api_key` or `none`. `app` names a shared key, and is empty
   otherwise. See [Credentials](#credentials). Spec 107 lists the provider
   `model` and these grants.
-- `services`, `scopes`, `subject`, `bound_hosts`, and `resource` do not
+- `services`, `scopes`, `bound_hosts`, and `resource` do not
   apply.
 - `allow_token_export` is always off. No step, `secrets` entry, or route
   reads the key of a model connection. Only the steps of [Keys](#keys)
@@ -325,7 +325,7 @@ This spec adds these transitions to Spec 107, for the grants `api_key` and
 
 - A shared key is an app with the provider `model`. It holds `preset`,
   `protocols`, `models_url`, and the key, encrypted as Spec 107 keeps a
-  service account key. It has no `kind`, `client_id`, `client_type`, or
+  client secret. It has no `kind`, `client_id`, `client_type`, or
   `endpoints`. Apps are server-wide, as Spec 107 states.
 - Only an admin creates, changes, rotates, shares, or deletes a shared
   key. A rotation works while connections use the key. Only a delete
@@ -571,10 +571,10 @@ admission with `protocol_mismatch`.
   entry of a chat step and to each `fallback` attempt of `harness.run`.
   It also fails an attempt of a custom harness, which no adapter can
   point at the gateway.
-- A step that runs as the Dagu user can read `<data_dir>`, which holds
-  `auth/encryption_key` by default. That is every trusted step, and an
-  untrusted step under `untrusted.isolation: off`, which Spec 092 needs
-  when the coordinator is off. For such a step, a connection does not
+- A step that runs with the Dagu user's access can read `<data_dir>`, which
+  holds `auth/encryption_key` by default, such as an untrusted step under
+  `sandbox.mode: off` (Spec 103). Spec 092 gives the open trusted-step
+  policy for `user` workers. For such a step, a connection does not
   hide its key from the agent or from DAG authors. Creating a connection
   on such a server says so, as Spec 107 states.
 
@@ -665,7 +665,7 @@ conformance test confirms them.
 - For a step on a worker, it runs in the coordinator, as Specs 092 and
   [094](094-ai-gateway.md#where-the-gateway-runs) state.
 - Every worker that serves the gateway reports the connection consumer
-  `model` of Spec 094, general workers too, and the consumer of each CLI
+  `model` of Spec 094, and the consumer of each CLI
   adapter that it runs. A run with a model connection goes only to a
   worker that reports each consumer the run uses.
 

@@ -128,6 +128,15 @@ type TickPlannerConfig struct {
 	RecoveryWindow func() time.Duration
 	// Periods records the time no scheduler ran. Nil records none.
 	Periods schedulerstate.PeriodStore
+	// BeforeFlush reports whether Init and Stop may save the state, as each
+	// is about to. Nil allows every save.
+	BeforeFlush func(ctx context.Context) bool
+
+	// scheduledSince is when the planner's DAGs came to be scheduled, such
+	// as when their project was created. A planner that finds no saved
+	// last tick replays no slot before it. Zero replays the whole catch-up
+	// window.
+	scheduledSince time.Time
 }
 
 // TickPlanner is the unified scheduling decision module.
@@ -167,7 +176,11 @@ type TickPlanner struct {
 	// firstTick is the minute Init counted the first tick to run, until a
 	// tick is planned, resumed, or advanced (protected by mu).
 	firstTick time.Time
-	flushMu   sync.Mutex
+	// replayFloor is cfg.scheduledSince when Init found no saved last tick,
+	// and zero otherwise; catch-up replays no slot before it (protected by
+	// mu).
+	replayFloor time.Time
+	flushMu     sync.Mutex
 	// saved is the snapshot Flush last wrote. It is never modified.
 	saved atomic.Pointer[schedulerstate.State]
 
@@ -439,6 +452,12 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.catchup = catchup
 	tp.catchupDirty = catchupDirty
 	tp.catchupStored = catchupStored
+	// A saved tick is a scheduler's own record of what it ran, so the slots
+	// after it were missed whenever the DAGs came to be scheduled.
+	tp.replayFloor = time.Time{}
+	if state.LastTick.IsZero() {
+		tp.replayFloor = tp.cfg.scheduledSince
+	}
 	tp.mu.Unlock()
 
 	logger.Info(ctx, "Loaded scheduler watermark",
@@ -472,7 +491,9 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.mu.Lock()
 	tp.saveQueues()
 	tp.mu.Unlock()
-	tp.Flush(ctx)
+	if ctx.Err() == nil && (tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx)) {
+		tp.Flush(ctx)
+	}
 	return nil
 }
 
@@ -644,6 +665,16 @@ func (tp *TickPlanner) recordSlot(dagName string, at time.Time, outcome schedule
 	return true
 }
 
+// replayAfter returns the time after which catch-up looks for missed slots:
+// lastTick, or the replay floor when it is later. Outages are still
+// recorded from lastTick alone. Caller must hold tp.mu.
+func (tp *TickPlanner) replayAfter(lastTick time.Time) time.Time {
+	if tp.replayFloor.After(lastTick) {
+		return tp.replayFloor
+	}
+	return lastTick
+}
+
 // includeUnstartedSlot moves replayFrom back to cover a slot that a failed
 // scheduler planned but never started, unless the slot is older than earliest.
 func includeUnstartedSlot(replayFrom time.Time, slot *schedulerstate.ScheduleSlot, earliest time.Time) time.Time {
@@ -673,7 +704,7 @@ func (tp *TickPlanner) initBuffers(ctx context.Context, entries []DAGEntry, acti
 	// called from Init (before Start), we snapshot defensively to avoid
 	// reading the shared DAGs map outside the lock.
 	tp.mu.RLock()
-	lastTick := tp.watermarkState.LastTick
+	lastTick := tp.replayAfter(tp.watermarkState.LastTick)
 	dagWatermarks := make(map[string]schedulerstate.DAGWatermark, len(tp.watermarkState.DAGs))
 	maps.Copy(dagWatermarks, tp.watermarkState.DAGs)
 	savedSlots := maps.Clone(tp.catchup)
@@ -1604,7 +1635,9 @@ func (tp *TickPlanner) Stop(ctx context.Context) {
 		cancel()
 	}
 	tp.wg.Wait()
-	tp.Flush(ctx)
+	if tp.cfg.BeforeFlush == nil || tp.cfg.BeforeFlush(ctx) {
+		tp.Flush(ctx)
+	}
 }
 
 // startFlusher runs the periodic watermark flusher. Blocks until ctx is done.
@@ -1988,7 +2021,7 @@ func (tp *TickPlanner) resume(ctx context.Context, now time.Time) {
 			continue
 		}
 		tp.mu.RLock()
-		from := ComputeReplayFrom(dag.CatchupWindow, lastTick,
+		from := ComputeReplayFrom(dag.CatchupWindow, tp.replayAfter(lastTick),
 			tp.watermarkState.DAGs[name].LastScheduledTime, now)
 		tp.mu.RUnlock()
 		buffer := tp.buffers[name]
@@ -2044,7 +2077,7 @@ func (tp *TickPlanner) recomputeBuffer(ctx context.Context, entry DAGEntry, acti
 	// Snapshot needed values under the lock to avoid reading the shared map
 	// after releasing it (Advance and applyEvent can modify DAGs concurrently).
 	tp.mu.RLock()
-	lastTick := tp.watermarkState.LastTick
+	lastTick := tp.replayAfter(tp.watermarkState.LastTick)
 	var lastScheduledTime time.Time
 	if wm, ok := tp.watermarkState.DAGs[dag.Name]; ok {
 		lastScheduledTime = wm.LastScheduledTime

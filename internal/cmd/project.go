@@ -64,13 +64,7 @@ func checkProjectFlag(cmd *cobra.Command, cfg *config.Config) error {
 // holds the current directory, else the default project. A name that no
 // registered project has is an error.
 func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Config, owners *filedag.Owners) (project.Project, error) {
-	name := ""
-	if flag := cmd.Flags().Lookup(projectFlag.name); flag != nil {
-		name = strings.TrimSpace(flag.Value.String())
-	}
-	if name == "" {
-		name = strings.TrimSpace(os.Getenv(runenv.EnvKeyProject))
-	}
+	name := namedProject(cmd)
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	if name != "" {
 		if strings.EqualFold(name, project.DefaultName) {
@@ -78,7 +72,7 @@ func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Confi
 		}
 		p, err := registry.Get(ctx, name)
 		if errors.Is(err, project.ErrNotFound) {
-			return project.Project{}, fmt.Errorf("project %q does not exist", name)
+			return project.Project{}, unknownProjectError(cmd, name)
 		}
 		return p, err
 	}
@@ -94,6 +88,27 @@ func addressedProject(ctx context.Context, cmd *cobra.Command, cfg *config.Confi
 		return defaultProject(), err
 	}
 	return registry.Get(ctx, owner)
+}
+
+// namedProject returns the project name that --project gives, else
+// DAGU_PROJECT, or "" when neither names one.
+func namedProject(cmd *cobra.Command) string {
+	if flag := cmd.Flags().Lookup(projectFlag.name); flag != nil {
+		if name := strings.TrimSpace(flag.Value.String()); name != "" {
+			return name
+		}
+	}
+	return strings.TrimSpace(os.Getenv(runenv.EnvKeyProject))
+}
+
+// unknownProjectError says that no project has name, names where name came
+// from, --project or else DAGU_PROJECT, and how to see the projects.
+func unknownProjectError(cmd *cobra.Command, name string) error {
+	source := "--" + projectFlag.name
+	if flag := cmd.Flags().Lookup(projectFlag.name); flag == nil || strings.TrimSpace(flag.Value.String()) == "" {
+		source = runenv.EnvKeyProject
+	}
+	return fmt.Errorf("project %q does not exist; %s names it. Run \"dagu project list\" to see the projects", name, source)
 }
 
 // directoryProbe names a file in a directory whose project is looked up.
@@ -438,11 +453,22 @@ func (c *Context) projectPaths() config.ProjectPaths {
 // projectLoadOptions returns the options that load a DAG of the addressed
 // project: its base config and its DAG directory.
 func (c *Context) projectLoadOptions() []spec.LoadOption {
-	dagsDir := c.Config.Paths.DAGsDir
+	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(c.projectDAGsDir()))
+}
+
+// projectDAGsDir returns the DAG directory from which the addressed project
+// loads its DAGs.
+func (c *Context) projectDAGsDir() string {
 	if c.projectStores != nil {
-		dagsDir = c.projectStores.Paths.DAGsDir
+		return c.projectStores.Paths.DAGsDir
 	}
-	return append(c.projectBaseConfigOptions(), spec.WithDAGsDir(dagsDir))
+	return c.Config.Paths.DAGsDir
+}
+
+// projectSkillsDir returns the skills directory from which a load of the
+// addressed project reads the skills of a DAG (Spec 096, "Terms").
+func (c *Context) projectSkillsDir() string {
+	return filepath.Join(c.projectDAGsDir(), spec.SkillsDirName)
 }
 
 // projectBaseConfigOptions returns the options that apply the addressed

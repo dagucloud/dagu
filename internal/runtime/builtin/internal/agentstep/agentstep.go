@@ -106,6 +106,11 @@ func ToolParameters(schema map[string]any) map[string]any {
 	return parameters
 }
 
+// thinkClosePattern matches one closing think tag. FindStringIndex reports
+// byte offsets of the original text, so the cut stays aligned when a
+// character's lowercase form has a different length.
+var thinkClosePattern = regexp.MustCompile(`(?i)</think>`)
+
 // StructuredAnswer returns the JSON the model produced, preferring the
 // respond tool call and falling back to JSON in the text content.
 func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
@@ -114,15 +119,44 @@ func StructuredAnswer(resp *llmpkg.ChatResponse) (json.RawMessage, error) {
 			return json.RawMessage(call.Function.Arguments), nil
 		}
 	}
-	text := strings.TrimSpace(resp.Content)
+	if answer, ok := jsonAnswer(resp.Content); ok {
+		return answer, nil
+	}
+	if answer, ok := jsonAnswer(withoutThink(resp.Content)); ok {
+		return answer, nil
+	}
+	return nil, errors.New("model did not return structured output")
+}
+
+// jsonAnswer returns text when it is JSON, after one markdown fence is removed.
+func jsonAnswer(content string) (json.RawMessage, bool) {
+	text := strings.TrimSpace(content)
 	text = strings.TrimPrefix(text, "```json")
 	text = strings.TrimPrefix(text, "```")
 	text = strings.TrimSuffix(text, "```")
 	text = strings.TrimSpace(text)
 	if text != "" && json.Valid([]byte(text)) {
-		return json.RawMessage(text), nil
+		return json.RawMessage(text), true
 	}
-	return nil, errors.New("model did not return structured output")
+	return nil, false
+}
+
+// withoutThink drops reasoning that precedes a JSON answer. While the
+// remainder is not JSON, the prefix through the next closing think tag is
+// cut. A closed block and a lone closing tag are both covered, and cutting
+// stops once the remainder is JSON, so a quoted tag inside the answer stays.
+func withoutThink(content string) string {
+	text := content
+	for {
+		if _, ok := jsonAnswer(text); ok {
+			return text
+		}
+		loc := thinkClosePattern.FindStringIndex(text)
+		if loc == nil {
+			return text
+		}
+		text = text[loc[1]:]
+	}
 }
 
 const (

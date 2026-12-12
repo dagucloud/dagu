@@ -281,6 +281,51 @@ test.describe('workspace deep links', () => {
     }
   });
 
+  test('switches between the main DAG and a child from the DAG list', async ({
+    page,
+    inlineDAG,
+    gotoWorkspace,
+  }) => {
+    const children = [
+      'extract-orders-from-source-system',
+      'normalize-customer-records-from-import',
+      'publish-daily-report-to-operations',
+      'reconcile-orders-with-warehouse',
+    ];
+    const spec = children.reduce(
+      (text, name) =>
+        `${text}---\nname: ${name}\nsteps:\n  - name: child-step\n    run: echo child\n`,
+      labelledSpec('parent')
+    );
+    const dag = await inlineDAG(spec, 'e2e-ws-dag-picker');
+    await gotoWorkspace(
+      page,
+      withCarry(`/dags/${encodeURIComponent(dag.fileName)}/spec`)
+    );
+
+    const lastName = children.at(-1)!;
+    const jump = page.getByRole('button', { name: /^DAG list:/ });
+    // The hosted toolbar is hidden in the workspace-mobile project.
+    await expect(jump).toBeVisible();
+    const graph = page.getByRole('button', { name: 'Graph', exact: true });
+    if (await graph.isVisible()) await graph.click();
+    await jump.click();
+    await page.getByRole('menuitemradio', { name: lastName }).click();
+    await expect(page.getByRole('menu')).toBeHidden();
+    await expect(jump).toHaveText(lastName);
+
+    await jump.click();
+    await expect(
+      page.getByRole('menuitemradio', { name: lastName })
+    ).toHaveAttribute('aria-checked', 'true');
+    const main = page.getByRole('menuitemradio').first();
+    await expect(main).toHaveAccessibleName(`${dag.dagName} main`);
+    await main.click();
+    await expect(jump).toHaveText(dag.dagName);
+    await jump.click();
+    await expect(main).toHaveAttribute('aria-checked', 'true');
+  });
+
   // R4. parity:run-page-subrun-deeplink parity:shell-subdag-run-load
   test('opens /spec of a sub-run on the root run of that sub-run', async ({
     page,
@@ -313,6 +358,44 @@ test.describe('workspace deep links', () => {
         .first()
     ).toBeVisible({ timeout: 30_000 });
   });
+
+  test(
+    'keeps the sub-run canvas above activity in short viewports',
+    { tag: '@desktop' },
+    async ({ page, request, inlineDAG, gotoWorkspace }) => {
+      const parent = await inlineDAG(PARENT_WITH_CHILD, 'e2e-ws-child-layout');
+      const api = { request, token: parent.token };
+      const rootId = await runToEnd(api, parent);
+      const subId = await subRunOf(api, parent.dagName, rootId, 'call-child');
+
+      await page.setViewportSize({ width: 1568, height: 713 });
+      await gotoWorkspace(
+        page,
+        withCarry(
+          `/dags/${encodeURIComponent(parent.fileName)}?run=${rootId}&subRun=${subId}`
+        )
+      );
+      const dialog = page.getByRole('dialog', { name: 'deeplink-child' });
+      const canvas = dialog.getByRole('region', { name: 'Workflow canvas' });
+      const activity = dialog.getByRole('region', { name: 'Activity' });
+      await expect(canvas).toBeVisible({ timeout: 30_000 });
+
+      for (const height of [713, 500]) {
+        await page.setViewportSize({ width: 1568, height });
+        await expect
+          .poll(async () => {
+            const graph = await canvas.boundingBox();
+            const panel = await activity.boundingBox();
+            return graph && panel ? graph.y + graph.height - panel.y : Infinity;
+          })
+          .toBeLessThanOrEqual(0);
+      }
+
+      const log = activity.getByRole('tab', { name: 'Run log' });
+      await log.click();
+      await expect(log).toHaveAttribute('aria-selected', 'true');
+    }
+  );
 
   // R11: the old Executions route is the workflow route. It redirects, with
   // replace, to /dags/:f with every key; ?run opens the Run panel on the run

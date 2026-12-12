@@ -39,11 +39,14 @@ type migrationHealth struct {
 
 // TestMigrationWaitsForRuns shows the desktop service that finds state to
 // migrate while a run runs. It cancels no run: it reports on its report pipe
-// and answers health on TCP and on the socket with the run it waits for, and
-// every other request with 503, while the desktop CLI refuses to migrate.
-// Closing the lifeline ends the wait with nothing migrated. The next service,
-// on port 0, migrates once the run finishes and serves at the URL it
-// reported while it waited, and the run has succeeded.
+// and answers health on TCP and on the socket with the run it waits for,
+// naming itself and its admission on the socket only, and every other
+// request with 503, while the desktop CLI refuses to migrate. Meanwhile its
+// private discovery record names it, and the start lock is free. Closing
+// the lifeline ends the wait with nothing migrated and removes the record.
+// The next service, on port 0, migrates once the run finishes and serves at
+// the URL it reported while it waited, with its record, and the run has
+// succeeded.
 func TestMigrationWaitsForRuns(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -73,21 +76,31 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), *report.URL)
 	assert.NotEmpty(t, report.StoreKeyFingerprint)
 	waiting := func(h migrationHealth) bool { return h.Migration.Phase == "waiting-for-runs" }
+	overSocket := pollHealth(t, service, socket, socketOrigin+"/api/v1", waiting)
+	assert.Equal(t, "migrating", overSocket.Status)
+	assert.Equal(t, report.InstanceID, overSocket.InstanceID)
+	assert.Equal(t, p.id(t), overSocket.ProfileID)
+	assert.Equal(t, "closed", overSocket.Admission)
+	assert.NotEmpty(t, overSocket.AdmissionReason)
+	assert.Equal(t, []string{"long:run-1"}, overSocket.Migration.WaitingFor)
+	// TCP, which may face a network, tells only the progress.
 	overTCP := pollHealth(t, service, http.DefaultClient, apiURL(port), waiting)
-	assert.Equal(t, "migrating", overTCP.Status)
-	assert.Equal(t, report.InstanceID, overTCP.InstanceID)
-	assert.Equal(t, p.id(t), overTCP.ProfileID)
-	assert.Equal(t, "closed", overTCP.Admission)
-	assert.NotEmpty(t, overTCP.AdmissionReason)
-	assert.Equal(t, []string{"long:run-1"}, overTCP.Migration.WaitingFor)
-	assert.Equal(t, overTCP, pollHealth(t, service, socket, socketOrigin+"/api/v1", waiting))
+	assert.Equal(t, migrationHealth{Status: overSocket.Status, Migration: overSocket.Migration}, overTCP)
 	assert.Equal(t, http.StatusServiceUnavailable, call(t, http.MethodGet, apiURL(port)+"/dags", nil, nil))
 	result := install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(1)
 	result.ExpectStderrContains(refused)
+	private := filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
+	r := readRecord(t, private)
+	assert.Equal(t, report.URL, r.URL)
+	assert.True(t, r.LocalSocket)
+	startLock, err := fileutil.TryLockFile(t.Context(), filepath.Join(install.folder, runtimeFolder, p.key(t)+".start.lock"), 0o600)
+	require.NoError(t, err, "the start lock is held while the migration waits")
+	require.NoError(t, startLock.Unlock())
 
 	require.NoError(t, lifeline.Close())
 	requireExit(t, service, 0)
+	assert.NoFileExists(t, private)
 	install.run(t, projectsEnv, "status", "--run-id=run-1", "long").ExpectStderrContains(refused)
 
 	service, lifeline, pipe = install.startReportingService(t, migrationEnv(0))
@@ -98,6 +111,9 @@ func TestMigrationWaitsForRuns(t *testing.T) {
 	require.NoError(t, os.WriteFile(release, nil, 0o600))
 	requireExit(t, run, 0)
 	pollHealth(t, service, http.DefaultClient, api, func(h migrationHealth) bool { return h.Status == "healthy" })
+	private = filepath.Join(install.folder, runtimeFolder, webServersFolder, report.InstanceID+".json")
+	require.Eventually(t, func() bool { return fileutil.FileExists(private) },
+		harness.WaitTimeout(t), 50*time.Millisecond, "the service wrote no record once it migrated")
 	result = install.run(t, projectsEnv, "status", "--run-id=run-1", "long")
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "Succeeded")

@@ -4,6 +4,7 @@
 package spec110_desktop_mode
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -28,7 +29,7 @@ import (
 // runtime folder.
 const webServersFolder = "web-servers"
 
-// health is what Spec 110 adds to the health answer.
+// health is what Spec 110 adds to the health answer on the local socket.
 type health struct {
 	InstanceID      string `json:"instanceId"`
 	ProfileID       string `json:"profileId"`
@@ -52,7 +53,8 @@ type record struct {
 }
 
 // TestDiscoveryRecords shows a server reporting its instance, its profile,
-// and its scheduler on health, and writing a record of that instance in the
+// and its scheduler on health over its local socket, and none of them over
+// TCP, which may face a network. It writes a record of that instance in the
 // data folder and a private one in the runtime folder, which it removes when
 // it stops.
 func TestDiscoveryRecords(t *testing.T) {
@@ -60,12 +62,14 @@ func TestDiscoveryRecords(t *testing.T) {
 	install := newDesktopInstall(t)
 	p := install.writeServerProfile(t)
 	port := harness.FreePort(t)
-	server := install.startServer(t, port)
+	server := install.startSocketServer(t, "start-all", port)
 
-	h := waitForHealth(t, port, func(h health) bool { return h.Scheduler == "active" })
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	h := waitForHealth(t, socket, socketOrigin+"/api/v1", func(h health) bool { return h.Scheduler == "active" })
 
 	assert.Equal(t, p.id(t), h.ProfileID)
 	require.NotEmpty(t, h.InstanceID)
+	assert.Equal(t, health{}, waitForHealth(t, http.DefaultClient, apiURL(port), func(health) bool { return true }))
 	hostname, err := os.Hostname()
 	require.NoError(t, err)
 	shared := filepath.Join(p.dataDir, webServersFolder, h.InstanceID+".json")
@@ -81,7 +85,7 @@ func TestDiscoveryRecords(t *testing.T) {
 		assert.Equal(t, new(fmt.Sprintf("http://127.0.0.1:%d", port)), r.URL, path)
 		assert.Empty(t, r.BasePath, path)
 		assert.Equal(t, "/api/v1", r.APIPath, path)
-		assert.False(t, r.LocalSocket, path)
+		assert.True(t, r.LocalSocket, path)
 		// The fields are those of the spec, so the record holds no secret,
 		// and no coordinator runs.
 		assert.Equal(t, []string{
@@ -108,17 +112,19 @@ func TestDiscoveryRecords(t *testing.T) {
 func TestSchedulerStandby(t *testing.T) {
 	t.Parallel()
 	install := newDesktopInstall(t)
-	install.writeServerProfile(t)
-	firstPort := harness.FreePort(t)
-	install.startServer(t, firstPort)
-	waitForHealth(t, firstPort, func(h health) bool { return h.Scheduler == "active" })
-	secondPort := harness.FreePort(t)
+	p := install.writeServerProfile(t)
+	// Both servers serve the local socket, where health tells the scheduler.
+	writeFile(t, p.configFile, "server:\n  local_socket: true\n")
+	install.startServer(t, harness.FreePort(t))
+	waitForHealth(t, socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock")), socketOrigin+"/api/v1",
+		func(h health) bool { return h.Scheduler == "active" })
+	second := p
+	second.dagsDir = filepath.Join(t.TempDir(), "other-dags")
 
-	install.startServer(t, secondPort, "--dags="+filepath.Join(t.TempDir(), "other-dags"))
+	install.startServer(t, harness.FreePort(t), "--dags="+second.dagsDir)
 
-	h := waitForHealth(t, secondPort, func(h health) bool {
-		return h.Scheduler == "standby" && h.ActiveScheduler != ""
-	})
+	h := waitForHealth(t, socketClient(filepath.Join(install.folder, runtimeFolder, second.key(t)+".sock")), socketOrigin+"/api/v1",
+		func(h health) bool { return h.Scheduler == "standby" && h.ActiveScheduler != "" })
 	hostname, err := os.Hostname()
 	require.NoError(t, err)
 	assert.Equal(t, hostname, h.ActiveScheduler)
@@ -166,14 +172,13 @@ func TestServerOutsideDesktopMode(t *testing.T) {
 
 	server := install.dagu.StartWithEnv(env, "server", "--port="+strconv.Itoa(port))
 
-	h := waitForHealth(t, port, func(h health) bool { return h.InstanceID != "" })
-	assert.NotEmpty(t, h.ProfileID)
-	assert.Empty(t, h.Scheduler, "dagu server runs no scheduler")
-	shared := filepath.Join(home, "data", webServersFolder, h.InstanceID+".json")
-	private := filepath.Join(run, webServersFolder, h.InstanceID+".json")
+	shared := recordIn(t, filepath.Join(home, "data", webServersFolder))
+	instance := readRecord(t, shared)
+	assert.NotEmpty(t, instance.ProfileID)
+	private := filepath.Join(run, webServersFolder, instance.InstanceID+".json")
 	for _, path := range []string{shared, private} {
 		r := readRecord(t, path)
-		assert.Equal(t, h.ProfileID, r.ProfileID, path)
+		assert.Equal(t, instance.ProfileID, r.ProfileID, path)
 		assert.Equal(t, server.PID(), r.PID, path)
 	}
 	locks, err := filepath.Glob(filepath.Join(run, "*.lock"))
@@ -200,7 +205,8 @@ func TestSocketServerRecord(t *testing.T) {
 
 	install.startSocketServer(t, "server", port)
 
-	h := waitForHealth(t, port, func(h health) bool { return h.InstanceID != "" })
+	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
+	h := waitForHealth(t, socket, socketOrigin+"/api/v1", func(h health) bool { return h.InstanceID != "" })
 	for _, path := range []string{
 		filepath.Join(p.dataDir, webServersFolder, h.InstanceID+".json"),
 		filepath.Join(install.folder, runtimeFolder, webServersFolder, h.InstanceID+".json"),
@@ -209,15 +215,19 @@ func TestSocketServerRecord(t *testing.T) {
 	}
 }
 
-// waitForHealth waits until the health of the server on port answers and
-// satisfies ok, and returns that answer.
-func waitForHealth(t *testing.T, port int, ok func(health) bool) health {
+// waitForHealth waits until the health of the API at api, which client
+// reaches, answers and satisfies ok, and returns that answer.
+func waitForHealth(t *testing.T, client *http.Client, api string, ok func(health) bool) health {
 	t.Helper()
-	url := fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", port)
-	client := &http.Client{Timeout: time.Second}
 	var last health
 	require.Eventually(t, func() bool {
-		resp, err := client.Get(url)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, api+"/health", nil)
+		if err != nil {
+			return false
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return false
 		}
@@ -228,8 +238,24 @@ func waitForHealth(t *testing.T, port int, ok func(health) bool) health {
 		}
 		last = h
 		return ok(h)
-	}, harness.WaitTimeout(t), 100*time.Millisecond, "health of port %d", port)
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "health of %s", api)
 	return last
+}
+
+// recordIn waits for the discovery record that a server writes in dir once
+// it listens, and returns its path. dir holds no other record.
+func recordIn(t *testing.T, dir string) string {
+	t.Helper()
+	var path string
+	require.Eventually(t, func() bool {
+		paths, err := filepath.Glob(filepath.Join(dir, "*.json"))
+		if err != nil || len(paths) != 1 {
+			return false
+		}
+		path = paths[0]
+		return true
+	}, harness.WaitTimeout(t), 50*time.Millisecond, "no discovery record in %s", dir)
+	return path
 }
 
 // readRecord waits for the discovery record at path, which a server writes

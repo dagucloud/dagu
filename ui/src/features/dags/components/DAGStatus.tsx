@@ -796,7 +796,8 @@ function DAGStatus({
         </div>
         )}
 
-        {displayDAGRun.status === Status.Waiting &&
+        {(displayDAGRun.status === Status.Waiting ||
+          displayDAGRun.status === Status.Queued) &&
           displayDAGRun.approvalResumePending && (
             <ApprovalResumeAlert
               key={displayDAGRunIdentity}

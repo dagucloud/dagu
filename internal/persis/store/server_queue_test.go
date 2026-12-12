@@ -79,6 +79,27 @@ func TestServerQueueProjects(t *testing.T) {
 	assert.Equal(t, "weather-id", all[0].(queue.ProjectItem).ProjectID())
 }
 
+func TestServerQueueRetryAdmissionState(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	server := store.NewServerQueueStore(file.NewCollection(filepath.Join(root, "server")))
+	def := server.ForProject("", store.NewQueueStore(file.NewCollection(filepath.Join(root, "default"))), []string{"shared"}).(queue.RetryAdmissionStore)
+	weather := server.ForProject("weather-id", store.NewQueueStore(file.NewCollection(filepath.Join(root, "weather"))), []string{"shared"}).(queue.RetryAdmissionStore)
+	ref := ir.NewDAGRunRef("etl", "run-1")
+	identity := queue.RetryAdmissionIdentity{ID: "resume-shared", AttemptID: "att-1", QueuedAt: "2026-10-22T01:02:03.123456789Z"}
+
+	added, err := weather.EnsureRetryAdmission(ctx, "shared", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	require.True(t, added)
+
+	state, err := weather.RetryAdmissionState(ctx, "shared", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionIndexed, state)
+	state, err = def.RetryAdmissionState(ctx, "shared", queue.QueuePriorityHigh, ref, identity)
+	require.NoError(t, err)
+	assert.Equal(t, queue.RetryAdmissionAbsent, state, "another project must not observe this project's shared-queue admission")
+}
+
 // A project's page through a shared queue skips other projects' items and
 // resumes after the last item it returned.
 func TestServerQueueProjectPages(t *testing.T) {
