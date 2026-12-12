@@ -70,8 +70,8 @@ func TestConfigCommand(t *testing.T) {
 		out := runConfigCmd(t)
 		assert.Contains(t, out, "Sandbox (key, value that applies, source):")
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+\(none\)\s+not set$`, out)
-		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(none\)\s+not set$`, out)
-		assert.Regexp(t, `(?m)^\s+sandbox\.gid:\s+\(none\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
+		assert.NotContains(t, out, "sandbox.gid")
 	})
 
 	t.Run("ShowsSandboxFromFile", func(t *testing.T) {
@@ -80,7 +80,12 @@ func TestConfigCommand(t *testing.T) {
 
 		out := runConfigCmd(t, "--config", file)
 		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+off\s+file$`, out)
-		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(none\)\s+not set$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+\(61000\)\s+not set$`, out)
+
+		require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
+		out = runConfigCmd(t, "--config", file)
+		assert.Regexp(t, `(?m)^\s+sandbox\.mode:\s+user\s+file$`, out)
+		assert.Regexp(t, `(?m)^\s+sandbox\.uid:\s+64011\s+file$`, out)
 	})
 
 	t.Run("ValuesTable", func(t *testing.T) {

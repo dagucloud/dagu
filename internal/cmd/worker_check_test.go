@@ -83,13 +83,13 @@ func TestWorkerCheck(t *testing.T) {
 func TestWorkerCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
+	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 100}
 	startErr := untrusted.CheckSandbox(sandbox)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
 	home := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
 
 	out, err := runWorkerCheckIn(t, home, "--worker.coordinators="+startCheckCoordinator(t))
 	require.ErrorContains(t, err, startErr.Error())

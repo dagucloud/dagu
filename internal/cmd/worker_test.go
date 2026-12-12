@@ -169,12 +169,12 @@ func newWorkerContext(t *testing.T, args ...string) *cmd.Context {
 func TestWorkerStopsWithUnusableSandbox(t *testing.T) {
 	t.Parallel()
 
-	if untrusted.CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}) == nil {
+	if untrusted.CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 100}) == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
 	home := t.TempDir()
 	configPath := filepath.Join(home, "config.yaml")
-	require.NoError(t, os.WriteFile(configPath, []byte("sandbox:\n  mode: user\n  uid: 64011\n  gid: 64011\n"), 0o600))
+	require.NoError(t, os.WriteFile(configPath, []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
 
 	command := cmd.CmdWorker()
 	command.SetArgs([]string{"--dagu-home", home, "--config", configPath, "--worker.coordinators=127.0.0.1:1"})

@@ -179,7 +179,7 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 	if !separateUser(req.Config) {
 		// Begin stops each process of the restricted user: with these IDs, it
 		// would stop the processes of the worker.
-		return nil, fmt.Errorf("untrusted step %q: sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user", req.StepName)
+		return nil, fmt.Errorf("untrusted step %q: %w", req.StepName, errNotSeparateUser)
 	}
 	return isolate(ctx, req, step)
 }
@@ -187,18 +187,20 @@ func Begin(ctx context.Context, req Request) (*Step, error) {
 // CheckSandbox checks, when a process starts, that it can run an untrusted
 // step with the sandbox of cfg, as the first such step would check. With
 // sandbox.mode: user, the process must meet the prerequisites of isolation
-// and switch to sandbox.uid and sandbox.gid, which needs Linux. Another mode
-// needs no check. The error names the failed check.
+// and switch to the first ID of the range of restricted users, which needs
+// Linux. Another mode needs no check. The error names the failed check.
 func CheckSandbox(cfg config.SandboxConfig) error {
 	if cfg.Mode != config.SandboxModeUser {
 		return nil
 	}
 	err := checkIsolationSupport()
 	if err == nil && !separateUser(cfg) {
-		err = errors.New("sandbox.uid and sandbox.gid must not be 0 or the IDs of the worker user")
+		err = errNotSeparateUser
 	}
 	if err == nil {
-		err = checkSwitch(cfg.UID, cfg.GID)
+		// The process uses the first ID of the range as its restricted user,
+		// whose group ID is its user ID.
+		err = checkSwitch(cfg.UID, cfg.UID)
 	}
 	if err != nil {
 		return fmt.Errorf("sandbox.mode is %q, but an untrusted step cannot run as the restricted user: %w", cfg.Mode, err)
@@ -206,11 +208,15 @@ func CheckSandbox(cfg config.SandboxConfig) error {
 	return nil
 }
 
-// separateUser reports whether the restricted user of cfg is neither the user
-// ID 0 nor the worker user, and its group neither 0 nor the group of the
+// errNotSeparateUser is the error of a restricted user that is the user ID 0
+// or has an ID of the worker user.
+var errNotSeparateUser = errors.New("sandbox.uid must not be 0 or an ID of the worker user")
+
+// separateUser reports whether the restricted user of cfg, whose group ID is
+// its user ID, is neither the ID 0 nor the user ID or the group ID of the
 // worker.
 func separateUser(cfg config.SandboxConfig) bool {
-	return cfg.UID != 0 && cfg.GID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.GID) != int64(os.Getegid())
+	return cfg.UID != 0 && int64(cfg.UID) != int64(os.Geteuid()) && int64(cfg.UID) != int64(os.Getegid())
 }
 
 // Isolated reports whether the step runs as the restricted user.

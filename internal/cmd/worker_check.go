@@ -79,7 +79,7 @@ func checkWorkerSandbox(out io.Writer, sandbox config.SandboxConfig) error {
 		_, _ = fmt.Fprintf(out, "Sandbox: user, check failed (%v)\n", err)
 		return err
 	}
-	_, _ = fmt.Fprintf(out, "Sandbox: user, can switch to user ID %d and group ID %d\n", sandbox.UID, sandbox.GID)
+	_, _ = fmt.Fprintf(out, "Sandbox: user, can use the restricted user IDs %s\n", sandbox.UIDRange())
 	return nil
 }
 

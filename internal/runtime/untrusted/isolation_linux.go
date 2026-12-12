@@ -177,7 +177,7 @@ func beginIsolation(ctx context.Context, req Request) (iso *isolation, err error
 	iso = &isolation{
 		step:        req.StepName,
 		uid:         req.Config.UID,
-		gid:         req.Config.GID,
+		gid:         req.Config.UID, // the group ID of a restricted user is its user ID
 		workerUID:   os.Geteuid(),
 		workerGID:   os.Getegid(),
 		outputLimit: req.OutputLimit,

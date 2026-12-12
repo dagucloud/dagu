@@ -241,7 +241,7 @@ func TestTrustedStepGetsAPrivateHome(t *testing.T) {
 
 	shared := t.TempDir()
 	require.NoError(t, os.Chmod(shared, os.ModeSticky|0o777)) //nolint:gosec // a folder that any user can write, as /tmp
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	result := untrustedPlan(t, cfg, t.TempDir(),
 		newStep("check", withEnvVars("HOME="+shared), withScript(`touch "$HOME/planted"; printf '%s\n%s' "$HOME" "$XDG_CONFIG_HOME"`), withOutput("HOMES")),
 		// The untrusted step makes the run isolated and does not run.
@@ -283,7 +283,7 @@ func TestUntrustedHandlerIsolatesTheRun(t *testing.T) {
 	notify := newStep("notify", withEnvVars("HOME="+shared), printHome, withOutput("H"))
 	// The untrusted handler makes the run isolated and does not run.
 	cleanup := newStep("cleanup", withUntrusted(), withPrecondition(&ir.Condition{Condition: "false"}), withCommand("true"))
-	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}
+	cfg := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 1}
 	result := untrustedHandlerPlan(t, cfg, ir.HandlerOn{Success: &notify, Exit: &cleanup},
 		newStep("check", withEnvVars("HOME="+shared), printHome, withOutput("H"))).assertRun(t, ir.Succeeded)
 
