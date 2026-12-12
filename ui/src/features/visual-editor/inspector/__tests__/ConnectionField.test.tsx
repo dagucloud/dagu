@@ -1220,6 +1220,31 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveTextContent('Connected');
   });
 
+  // A list read again that failed is the list read before, which may be out
+  // of date: the field says so, and reads it again on request.
+  it('reads again a list whose read again failed', async () => {
+    const refresh = vi.fn(async () => undefined);
+    renderField(
+      { connection: 'drive' },
+      {
+        connections: {
+          state: 'ready',
+          workspace: 'ops',
+          list: [github, drive],
+          readFailed: true,
+          refresh,
+          readTools: vi.fn(),
+        },
+      }
+    );
+
+    expect(trigger()).toHaveTextContent('drive');
+    expect(screen.getByText("Couldn't load the connections.")).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await settle();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the text box while it has the focus', () => {
     const view = renderField(
       { connection: 'git' },

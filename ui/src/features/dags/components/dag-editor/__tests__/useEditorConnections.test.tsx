@@ -108,8 +108,25 @@ describe('useEditorConnections', () => {
       state: 'ready',
       workspace: 'ops',
       list: [{ ...tracker, tools: { state: 'unread' } }],
+      readFailed: false,
       refresh: expect.any(Function),
       readTools: expect.any(Function),
+    });
+  });
+
+  // A failed read keeps the list read before, which may be out of date.
+  it('marks a list whose read again failed', () => {
+    useQueryMock.mockReturnValue({
+      data: { connections: [tracker] },
+      error: new Error('offline'),
+      mutate,
+    });
+    const { result } = renderConnections('local', '');
+
+    expect(result.current).toMatchObject({
+      state: 'ready',
+      list: [{ name: 'tracker' }],
+      readFailed: true,
     });
   });
 

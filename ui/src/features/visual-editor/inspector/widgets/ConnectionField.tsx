@@ -587,8 +587,9 @@ function ConnectionPicker({
  * loads, the picker shows the value and waits. While the editor has no
  * list, because connections are off, the DAG is on a remote node, or the
  * list failed, the field takes the name as text, and keeps the text box
- * while it has the focus; a failed list can be read again. A cleared field
- * sends no value, so the key leaves the step.
+ * while it has the focus. A failed list can be read again, as can a list
+ * whose read again failed, which shows the list read before. A cleared
+ * field sends no value, so the key leaves the step.
  */
 export function ConnectionField(props: FieldProps): ReactElement {
   const {
@@ -685,7 +686,8 @@ export function ConnectionField(props: FieldProps): ReactElement {
         description={schema.description}
       />
       {control}
-      {connections.state === 'failed' && (
+      {(connections.state === 'failed' ||
+        (connections.state === 'ready' && connections.readFailed)) && (
         <ReadAgain refresh={connections.refresh} onLeave={onReadAgainLeave} />
       )}
     </div>

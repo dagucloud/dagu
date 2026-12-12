@@ -236,6 +236,8 @@ export function useEditorConnections(
     return {
       state: 'ready',
       workspace: scope,
+      // A failed read keeps the list read before, with the error.
+      readFailed: Boolean(error),
       list: connections.map((connection) => ({
         ...connection,
         tools: isUnlisted(connection)

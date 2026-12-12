@@ -45,8 +45,9 @@ export interface EditorConnectionHint extends Connection {
  * connections this server does not serve. `workspace` is the workspace
  * that the list was read for, as the connection pages name it. `refresh`
  * reads the list again, and the tools that failed to list, and resolves
- * once the list is read. `readTools` asks for the tools of a connection
- * that a field shows, once.
+ * once the list is read. `readFailed` marks a list whose last read failed:
+ * it is the list read before. `readTools` asks for the tools of a
+ * connection that a field shows, once.
  */
 export type EditorConnections =
   | { state: 'unavailable' }
@@ -56,6 +57,7 @@ export type EditorConnections =
       state: 'ready';
       workspace: string;
       list: EditorConnectionHint[];
+      readFailed?: boolean;
       refresh(): Promise<void>;
       readTools(name: string): void;
     };
