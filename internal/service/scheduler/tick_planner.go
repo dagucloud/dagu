@@ -133,8 +133,9 @@ type TickPlannerConfig struct {
 	BeforeFlush func(ctx context.Context) bool
 
 	// scheduledSince is when the planner's DAGs came to be scheduled, such
-	// as when their project was created. Catch-up replays no slot before
-	// it. Zero replays the whole catch-up window.
+	// as when their project was created. A planner that finds no saved
+	// last tick replays no slot before it. Zero replays the whole catch-up
+	// window.
 	scheduledSince time.Time
 }
 
@@ -175,7 +176,11 @@ type TickPlanner struct {
 	// firstTick is the minute Init counted the first tick to run, until a
 	// tick is planned, resumed, or advanced (protected by mu).
 	firstTick time.Time
-	flushMu   sync.Mutex
+	// replayFloor is cfg.scheduledSince when Init found no saved last tick,
+	// and zero otherwise; catch-up replays no slot before it (protected by
+	// mu).
+	replayFloor time.Time
+	flushMu     sync.Mutex
 	// saved is the snapshot Flush last wrote. It is never modified.
 	saved atomic.Pointer[schedulerstate.State]
 
@@ -447,6 +452,12 @@ func (tp *TickPlanner) Init(ctx context.Context, entries []DAGEntry) error {
 	tp.catchup = catchup
 	tp.catchupDirty = catchupDirty
 	tp.catchupStored = catchupStored
+	// A saved tick is a scheduler's own record of what it ran, so the slots
+	// after it were missed whenever the DAGs came to be scheduled.
+	tp.replayFloor = time.Time{}
+	if state.LastTick.IsZero() {
+		tp.replayFloor = tp.cfg.scheduledSince
+	}
 	tp.mu.Unlock()
 
 	logger.Info(ctx, "Loaded scheduler watermark",
@@ -655,11 +666,11 @@ func (tp *TickPlanner) recordSlot(dagName string, at time.Time, outcome schedule
 }
 
 // replayAfter returns the time after which catch-up looks for missed slots:
-// lastTick, or when the planner's DAGs came to be scheduled after it, that
-// time. Outages are still recorded from lastTick alone.
+// lastTick, or the replay floor when it is later. Outages are still
+// recorded from lastTick alone. Caller must hold tp.mu.
 func (tp *TickPlanner) replayAfter(lastTick time.Time) time.Time {
-	if tp.cfg.scheduledSince.After(lastTick) {
-		return tp.cfg.scheduledSince
+	if tp.replayFloor.After(lastTick) {
+		return tp.replayFloor
 	}
 	return lastTick
 }
