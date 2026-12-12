@@ -54,8 +54,8 @@ export interface SearchPickerProps<T> {
   footer?: ReactNode;
   /**
    * Shown under the trigger and above the list, such as a link about the
-   * value. It is part of the picker: the list does not move it, and a press
-   * on it keeps the list.
+   * value, and describes the trigger. It is part of the picker: the list
+   * does not move it, and a press on it keeps the list.
    */
   belowTrigger?: ReactNode;
   /** With a label, a button beside the trigger that clears the value. */
@@ -105,6 +105,7 @@ export function SearchPicker<T>({
   clear,
 }: SearchPickerProps<T>): ReactElement {
   const listId = useId();
+  const belowId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -202,6 +203,7 @@ export function SearchPicker<T>({
           aria-expanded={open}
           aria-label={'text' in label ? label.text : undefined}
           aria-labelledby={'by' in label ? label.by : undefined}
+          aria-describedby={belowTrigger ? belowId : undefined}
           onClick={() => (open ? close() : show())}
           onKeyDown={(event) => {
             if (
@@ -232,7 +234,11 @@ export function SearchPicker<T>({
           </button>
         )}
       </div>
-      {belowTrigger}
+      {belowTrigger && (
+        <div id={belowId} className="space-y-1">
+          {belowTrigger}
+        </div>
+      )}
       {open && (
         <div className="rounded-md border border-border bg-card p-1 shadow-sm">
           <Input

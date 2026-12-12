@@ -1527,6 +1527,7 @@ export const baseJapanese = {
   'Clear the connection': '接続をクリア',
   'Open the connection to fix it': '接続を開いて修正する',
   'Open connection': '接続を開く',
+  'Open connection {name}': '接続 {name} を開く',
   '{name} was added but is not listed yet.':
     '{name} を追加しましたが、まだ一覧にありません。',
   '{name} was added but is not connected yet.':

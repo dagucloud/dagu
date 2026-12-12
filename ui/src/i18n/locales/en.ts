@@ -1509,6 +1509,7 @@ export const baseEnglish = {
   'Clear the connection': 'Clear the connection',
   'Open the connection to fix it': 'Open the connection to fix it',
   'Open connection': 'Open connection',
+  'Open connection {name}': 'Open connection {name}',
   '{name} was added but is not listed yet.':
     '{name} was added but is not listed yet.',
   '{name} was added but is not connected yet.':

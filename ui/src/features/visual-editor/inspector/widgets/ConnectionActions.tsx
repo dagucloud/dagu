@@ -14,6 +14,7 @@ import {
   type ConnectionUse,
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
+import { useI18n } from '@/i18n/I18nProvider';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
 import {
   hasWizard,
@@ -64,6 +65,11 @@ export interface ConnectionActions {
    * does not have yet, while the field keeps the value that it had then.
    */
   added: string | null;
+  /**
+   * What a screen reader hears once a connection connects without a dialog
+   * that says so.
+   */
+  announcement: string;
   /** The dialogs, to render beside the picker. */
   dialogs: ReactNode;
 }
@@ -91,6 +97,7 @@ export function useConnectionActions({
   picker: RefObject<SearchPickerHandle | null>;
   select(name: string): void;
 }): ConnectionActions {
+  const { ts } = useI18n();
   const fetchToken = useFetchToken();
   const { workspace, list, refresh } = connections;
   const [flow, setFlow] = useState<Flow | null>(null);
@@ -98,6 +105,7 @@ export function useConnectionActions({
   const [reads, setReads] = useState(0);
   const [fetching, setFetching] = useState<string | null>(null);
   const [problem, setProblem] = useState<ConnectionActions['problem']>(null);
+  const [announcement, setAnnouncement] = useState('');
   const canAdd = Object.values(ConnectionProviderName).some(
     (provider) => hasWizard(provider) && connectionFits(use, provider)
   );
@@ -127,9 +135,13 @@ export function useConnectionActions({
       setAdded(null);
     } else if (added && ready) {
       setAdded(null);
+      // An open connect dialog says so itself.
+      if (!running) {
+        setAnnouncement(ts('{name} is connected.', { name: added.name }));
+      }
       select(added.name);
     }
-  }, [added, moved, ready, select]);
+  }, [added, moved, ready, running, select, ts]);
 
   const read = () => {
     setReads((count) => count + 1);
@@ -139,12 +151,14 @@ export function useConnectionActions({
   const start = (next: Flow) => {
     picker.current?.close();
     setProblem(null);
+    setAnnouncement('');
     setFlow(next);
   };
 
   const connectWithToken = async (connection: Connection) => {
     picker.current?.close();
     setProblem(null);
+    setAnnouncement('');
     setFetching(connection.name);
     const failed = await fetchToken(connection);
     setFetching(null);
@@ -152,6 +166,7 @@ export function useConnectionActions({
       setProblem({ name: connection.name, message: failed });
       return;
     }
+    setAnnouncement(ts('{name} is connected.', { name: connection.name }));
     read();
   };
 
@@ -215,6 +230,7 @@ export function useConnectionActions({
     fetching,
     problem,
     added: added && !moved ? added.name : null,
+    announcement,
     dialogs: (
       <>
         {flow?.step === 'add' && (

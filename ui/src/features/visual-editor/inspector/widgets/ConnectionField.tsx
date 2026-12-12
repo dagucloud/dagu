@@ -233,7 +233,8 @@ function addModelCommand(workspace: string, project: string): string {
  * The line under the trigger for a connection that is not connected: the
  * action that connects it, while it has one, a link to its page, and why it
  * is not connected. Every action closes the list first, so the trigger
- * gets the focus back.
+ * gets the focus back. The controls name the connection, since the lines
+ * of two connections can show at once.
  */
 function ConnectLine({
   connection,
@@ -247,6 +248,7 @@ function ConnectLine({
   actions: ConnectionActions;
   page: string;
 }): ReactElement {
+  const { ts } = useI18n();
   const { name } = connection;
   const fetching = actions.fetching === name;
   const problem =
@@ -272,6 +274,9 @@ function ConnectLine({
             <button
               type="button"
               disabled={fetching}
+              aria-label={ts(pending ? 'Connect {name}' : 'Reconnect {name}', {
+                name,
+              })}
               onClick={() => actions.connect(connection)}
               className={ACTION_CLASS}
             >
@@ -286,6 +291,7 @@ function ConnectLine({
               to={page}
               target="_blank"
               rel="noreferrer"
+              aria-label={ts('Open connection {name}', { name })}
               className={cn(ACTION_CLASS, 'text-muted-foreground')}
             >
               <ExternalLink className="size-3" aria-hidden />
@@ -470,6 +476,10 @@ function ConnectionPicker({
 
   return (
     <>
+      {/* Says that a connection connected in place, without a dialog. */}
+      <p role="status" className="sr-only">
+        {actions.announcement}
+      </p>
       <SearchPicker<Choice>
         ref={picker}
         id={id}

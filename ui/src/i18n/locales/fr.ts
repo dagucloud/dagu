@@ -1559,6 +1559,7 @@ export const baseFrench = {
   'Clear the connection': 'Effacer la connexion',
   'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
   'Open connection': 'Ouvrir la connexion',
+  'Open connection {name}': 'Ouvrir la connexion {name}',
   '{name} was added but is not listed yet.':
     '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
   '{name} was added but is not connected yet.':

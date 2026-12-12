@@ -544,11 +544,15 @@ describe('ConnectionField', () => {
 
     expect(trigger()).toHaveTextContent('Needs reconnect');
     expect(
-      screen.getByRole('button', { name: 'Reconnect' })
+      screen.getByRole('button', { name: 'Reconnect drive' })
     ).toBeEnabled();
     expect(
-      screen.getByRole('link', { name: 'Open connection' })
+      screen.getByRole('link', { name: 'Open connection drive' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
+    // The trigger is described by why its connection needs a reconnect.
+    expect(trigger()).toHaveAccessibleDescription(
+      /invalid_grant: Token has been expired or revoked\./
+    );
   });
 
   // A broken connection is removed and added again on its page.
@@ -560,7 +564,7 @@ describe('ConnectionField', () => {
       }
     );
 
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
@@ -572,7 +576,7 @@ describe('ConnectionField', () => {
   it('keeps the actions above the open list and its click', () => {
     renderField({ connection: 'drive' });
     openList();
-    const reconnect = screen.getByRole('button', { name: 'Reconnect' });
+    const reconnect = screen.getByRole('button', { name: 'Reconnect drive' });
     const search = screen.getByRole('combobox', { name: 'Search connections' });
 
     expect(fireEvent.mouseDown(reconnect)).toBe(false);
@@ -588,7 +592,7 @@ describe('ConnectionField', () => {
   it("links to the connection pages of the editor's project", () => {
     renderField({ connection: 'drive' }, { project: 'alpha' });
     expect(
-      screen.getByRole('link', { name: 'Open connection' })
+      screen.getByRole('link', { name: 'Open connection drive' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops&project=alpha');
   });
 
@@ -598,7 +602,7 @@ describe('ConnectionField', () => {
     access.manages = false;
     const view = renderField({ connection: 'drive' });
     expect(trigger()).toHaveTextContent('Needs reconnect');
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
     expect(screen.queryByRole('link')).toBeNull();
     expect(
       screen.getByText(
@@ -810,9 +814,13 @@ describe('ConnectionField', () => {
     expect(
       screen.getByText('linear was added but is not connected yet.')
     ).toBeVisible();
+    // The focus is back on the trigger, which the notice describes.
+    expect(trigger()).toHaveAccessibleDescription(
+      /linear was added but is not connected yet\./
+    );
     expect(optionNames(openList())).toContain('linearMCP serverNot connected');
 
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(screen.getByRole('button', { name: 'Connect linear' }));
     const again = await screen.findByRole('dialog', { name: 'Connect linear' });
     await signIn(user, again);
     expect(
@@ -849,7 +857,7 @@ describe('ConnectionField', () => {
   });
 
   // A client credentials connection fetches its token as it is added, so
-  // the field takes it at once.
+  // the field takes it at once, and says so to a screen reader.
   it('sets a client credentials connection once it is added', async () => {
     const user = userEvent.setup();
     const server: Server = { list: [github] };
@@ -862,6 +870,9 @@ describe('ConnectionField', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(trigger()).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'reports is connected.'
+    );
     expect(api.calls).not.toContain('POST /connections/{name}/token');
   });
 
@@ -894,7 +905,7 @@ describe('ConnectionField', () => {
       server.list = [github, reports(ConnectionStatus.connected)];
       return {};
     };
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(screen.getByRole('button', { name: 'Connect reports' }));
     expect(await within(trigger()).findByText('reports')).toBeVisible();
     expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'reports' });
   });
@@ -1012,7 +1023,7 @@ describe('ConnectionField', () => {
     });
     const { onChange, refresh } = renderLive({ connection: 'drive' }, server);
 
-    await user.click(screen.getByRole('button', { name: 'Reconnect' }));
+    await user.click(screen.getByRole('button', { name: 'Reconnect drive' }));
     const dialog = await screen.findByRole('dialog', {
       name: 'Reconnect drive',
     });
@@ -1026,7 +1037,7 @@ describe('ConnectionField', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(onChange).not.toHaveBeenCalled();
     expect(trigger()).toHaveTextContent('Connected');
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
     expect(trigger()).toHaveFocus();
   });
 
@@ -1042,7 +1053,7 @@ describe('ConnectionField', () => {
       });
     const { refresh } = renderLive({ connection: 'reports' }, server);
 
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(screen.getByRole('button', { name: 'Connect reports' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The token endpoint refused the client.'
     );
@@ -1053,11 +1064,14 @@ describe('ConnectionField', () => {
       server.list = [reports(ConnectionStatus.connected)];
       return {};
     };
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.click(screen.getByRole('button', { name: 'Connect reports' }));
 
     expect(await within(trigger()).findByText('Connected')).toBeVisible();
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'reports is connected.'
+    );
   });
 
   it('shows the value of a read-only form without actions', () => {
@@ -1071,7 +1085,7 @@ describe('ConnectionField', () => {
 
     view.unmount();
     renderField({ connection: 'drive' }, { disabled: true });
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reconnect drive' })).toBeNull();
     expect(
       screen.getByRole('link', { name: 'Open the connection to fix it' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');

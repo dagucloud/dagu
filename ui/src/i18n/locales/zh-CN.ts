@@ -1471,6 +1471,7 @@ export const baseChinese = {
   'Clear the connection': '清除连接',
   'Open the connection to fix it': '打开连接以修复',
   'Open connection': '打开连接',
+  'Open connection {name}': '打开连接 {name}',
   '{name} was added but is not listed yet.': '已添加 {name}，但尚未出现在列表中。',
   '{name} was added but is not connected yet.': '已添加 {name}，但尚未连接。',
   'Only a manager of this workspace adds or reconnects connections.':
