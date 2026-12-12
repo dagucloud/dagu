@@ -268,6 +268,7 @@ fn open_window(app: &AppHandle, url: WebviewUrl, visible: bool) -> tauri::Result
         .title(TITLE)
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(MIN_SIZE.0, MIN_SIZE.1)
+        .prevent_overflow()
         .center()
         .visible(visible)
         .devtools(cfg!(debug_assertions))

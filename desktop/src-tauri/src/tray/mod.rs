@@ -328,6 +328,7 @@ pub(crate) fn app_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 app.package_info().name.clone(),
                 true,
                 &[
+                    &MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?,
                     &PredefinedMenuItem::hide(app, None)?,
                     &MenuItem::with_id(
                         app,

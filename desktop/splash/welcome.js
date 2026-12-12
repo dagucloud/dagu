@@ -46,9 +46,10 @@
   }
 
   const run = desktopPanel('read_welcome', render);
-  element('shortcut').textContent = /mac/i.test(navigator.platform)
-    ? '⌘ K'
-    : 'Ctrl K';
+  const mac = /mac/i.test(navigator.platform);
+  element('shortcut').textContent = mac ? '⌘ K' : 'Ctrl K';
+  element('back').textContent = mac ? '⌘ [' : 'Alt ←';
+  element('forward').textContent = mac ? '⌘ ]' : 'Alt →';
   element('done').addEventListener('click', () =>
     window.__TAURI_INTERNALS__.invoke('plugin:window|close').catch((err) => {
       element('status').textContent = String(err);

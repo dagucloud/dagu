@@ -17,6 +17,31 @@
     return;
   }
 
+  // The WebView has no browser toolbar. Leave editing and terminal chords
+  // to their owners, and use history so the UI's leave guards still run.
+  if (window === window.top) {
+    const keyOwners = 'input, textarea, select, [role="textbox"], [role="dialog"], ' +
+      '[role="alertdialog"], .monaco-editor, .cm-editor, .xterm';
+    window.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.shiftKey) {
+        return;
+      }
+      const { key, metaKey, altKey, target } = event;
+      const bracket = metaKey && !altKey && (key === '[' || key === ']');
+      const arrow = altKey && !metaKey && (key === 'ArrowLeft' || key === 'ArrowRight');
+      if (!bracket && !arrow) {
+        return;
+      }
+      if (target instanceof Element && (target.isContentEditable || target.closest(keyOwners))) {
+        return;
+      }
+      event.preventDefault();
+      if (!event.repeat) {
+        history.go(key === '[' || key === 'ArrowLeft' ? -1 : 1);
+      }
+    });
+  }
+
   const internals = () => window.__TAURI_INTERNALS__;
   const invoke = (command, args, options) => internals().invoke(command, args, options);
 
