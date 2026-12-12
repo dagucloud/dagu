@@ -158,7 +158,8 @@ func TestProjectParam_ViewsInProject(t *testing.T) {
 // A view saved for a workspace, which migration keeps in the default
 // project, keeps the access that workspace gives: a caller with only the
 // default project's viewer grant that migration adds does not see it, and
-// the workspace's developer still changes it.
+// the workspace's developer still changes it. In another project, the role
+// there decides, whatever the workspace.
 func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
 	t.Parallel()
 	server, adminToken := setupProjectDAGsServer(t)
@@ -173,7 +174,8 @@ func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
 	fallback := createAPIKey(t, server, adminToken, newProjectAPIKeyRequest("default-viewer",
 		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})).Key
 	request := newProjectAPIKeyRequest("ops-developer",
-		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer})
+		api.ProjectGrant{Project: "default", Role: api.UserRoleViewer},
+		api.ProjectGrant{Project: "infra", Role: api.UserRoleViewer})
 	request.WorkspaceAccess.Grants = []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}
 	developer := createAPIKey(t, server, adminToken, request).Key
 
@@ -181,6 +183,8 @@ func TestProjectParam_WorkspaceViewStaysScoped(t *testing.T) {
 	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, developer, "/api/v1/views"))
 	server.Client().Put("/api/v1/views/"+scoped.Id, api.ViewSpec{Name: "Ops nightly", IntervalDays: 1, Workspace: &workspace}).
 		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
+	server.Client().Post("/api/v1/views?project=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
+		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 func viewNames(t *testing.T, server test.Server, token, path string) []string {
