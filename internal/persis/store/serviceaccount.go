@@ -23,9 +23,11 @@ const maxServiceAccountNameLength = 64
 // unique across every process that opens the same collection and lock.
 type ServiceAccountStore struct {
 	col persis.Collection
-	// lock serializes every write of an account: one that sets a name checks
-	// it against every stored account, and RemoveProjectGrants deletes an
-	// account's keys only while no write can give the account a role.
+	// lock is held by every write of an account: Create, Update, Delete, and
+	// RemoveProjectGrants. Under it, a write that sets a name checks it
+	// against every stored account, and RemoveProjectGrants holds it from
+	// reading an account to deleting it, so that no write changes the
+	// account between the decision and the delete.
 	lock persis.Lock
 }
 
@@ -150,10 +152,15 @@ func (s *ServiceAccountStore) updateOnce(ctx context.Context, id, name string, d
 // Delete removes a service account by its ID.
 // Returns [auth.ErrServiceAccountNotFound] if the account does not exist.
 func (s *ServiceAccountStore) Delete(ctx context.Context, id string) error {
-	if _, err := s.get(ctx, id); err != nil {
-		return err
-	}
-	return s.col.Delete(ctx, id)
+	return s.lock.Do(ctx, func(held func() error) error {
+		if _, err := s.get(ctx, id); err != nil {
+			return err
+		}
+		if err := held(); err != nil {
+			return err
+		}
+		return s.col.Delete(ctx, id)
+	})
 }
 
 // RemoveProjectGrants removes every account's grant on the project with the

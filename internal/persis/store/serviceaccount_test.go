@@ -265,9 +265,9 @@ func TestServiceAccountRemoveProjectGrants(t *testing.T) {
 	assert.Equal(t, []string{only.ID}, keysOf)
 }
 
-// Another process's write that would give an account a role while its keys
-// are deleted waits until the account is gone, so an account never
-// survives the deletion of its keys.
+// Another process's write of an account whose keys are being deleted, as
+// one that would give it a role, waits until the account is gone, so an
+// account never survives the deletion of its keys.
 func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 	ctx := context.Background()
 	stores := newServiceAccountStores(2)
@@ -278,17 +278,22 @@ func TestServiceAccountRemoveProjectGrantsHoldsWrites(t *testing.T) {
 	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
 	require.NoError(t, s.Create(ctx, account))
 
-	var updateErr error
+	var updateErr, deleteErr error
 	require.NoError(t, s.RemoveProjectGrants(ctx, "p1", func(ctx context.Context, _ string) error {
 		granted := *account
 		granted.ProjectGrants = append(granted.ProjectGrants, auth.ProjectGrant{ProjectID: "p2", Role: auth.RoleViewer})
-		waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		defer cancel()
-		updateErr = other.Update(waitCtx, &granted)
+		wait := func(write func(ctx context.Context) error) error {
+			waitCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer cancel()
+			return write(waitCtx)
+		}
+		updateErr = wait(func(ctx context.Context) error { return other.Update(ctx, &granted) })
+		deleteErr = wait(func(ctx context.Context) error { return other.Delete(ctx, account.ID) })
 		return nil
 	}))
 
-	require.ErrorIs(t, updateErr, context.DeadlineExceeded, "the write waits for the deletion")
+	require.ErrorIs(t, updateErr, context.DeadlineExceeded, "the update waits for the deletion")
+	require.ErrorIs(t, deleteErr, context.DeadlineExceeded, "the delete waits for the deletion")
 	_, err := s.GetByID(ctx, account.ID)
 	require.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
 }
