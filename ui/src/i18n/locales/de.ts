@@ -1537,6 +1537,20 @@ export const baseGerman = {
   'Use the name {name}': 'Den Namen {name} verwenden',
   'Clear the connection': 'Verbindungsauswahl aufheben',
   'Open the connection to fix it': 'Verbindung zum Beheben öffnen',
+  'Open connection': 'Verbindung öffnen',
+  'Open connection {name}': 'Verbindung {name} öffnen',
+  '{name} was added but is not listed yet.':
+    '{name} wurde hinzugefügt, steht aber noch nicht in der Liste.',
+  '{name} was added but is not connected yet.':
+    '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
+  'Only a manager of this workspace adds or reconnects connections.':
+    'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Only a manager of this project adds or reconnects connections.':
+    'Nur ein Manager dieses Projekts fügt Verbindungen hinzu oder verbindet sie neu.',
+  'Add a model connection with {command}.':
+    'Eine Modellverbindung mit {command} hinzufügen.',
+  "Couldn't load the connections.":
+    'Die Verbindungen konnten nicht geladen werden.',
   'Edit the other fields in YAML': 'Übrige Felder im YAML bearbeiten',
   Routes: 'Wege',
   'Add entry': 'Eintrag hinzufügen',

@@ -10,6 +10,7 @@ import {
   ValidationIssueSeverity,
   ValidationIssueSource,
 } from '@/api/v1/schema';
+import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import type {
   EditorConnections,
   JSONSchema,
@@ -224,18 +225,18 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
     state: 'ready',
     workspace: 'global',
     list: [
-      {
+      connectionHint({
         name: 'github',
         provider: ConnectionProviderName.oauth2,
         status: ConnectionStatus.connected,
         tools: { state: 'none' },
-      },
-      {
+      }),
+      connectionHint({
         name: 'gitlab',
         provider: ConnectionProviderName.oauth2,
         status: ConnectionStatus.connected,
         tools: { state: 'none' },
-      },
+      }),
     ],
     refresh: vi.fn(),
   };

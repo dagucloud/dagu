@@ -43,7 +43,11 @@ import {
   useCanvasOverlayInset,
 } from './canvas/overlayInset';
 import { useCanvasDirection } from './canvas/useCanvasDirection';
-import { canvasShortcut, isTextEntryTarget } from './canvas/useCanvasKeymap';
+import {
+  canvasShortcut,
+  isTextEntryTarget,
+  OPEN_DIALOG_SELECTOR,
+} from './canvas/useCanvasKeymap';
 import type {
   ActionCatalogEntry,
   ApiDAGDetails,
@@ -350,19 +354,42 @@ function useViewportBand(enabled: boolean): ViewportBand {
 }
 
 /**
- * Undo or redo for a key event, or null. Text fields and Monaco keep their
- * own undo, so the keys stay theirs there.
+ * Whether the target of a key event is in an open dialog over the element
+ * that handles it. React passes the keys of a dialog up to the component
+ * that renders it, though the dialog is portaled over the page; a dialog
+ * that holds the element does not count.
+ */
+function inDialogOver({
+  target,
+  currentTarget,
+}: Pick<KeyboardEvent, 'target' | 'currentTarget'>): boolean {
+  const dialog =
+    target instanceof Element ? target.closest(OPEN_DIALOG_SELECTOR) : null;
+  return dialog !== null && !dialog.contains(currentTarget);
+}
+
+/**
+ * Undo or redo for a key event that the editor's root handles, or null.
+ * Text fields and Monaco keep their own undo, so the keys stay theirs
+ * there. A dialog that the editor opens keeps them too: an undo under it
+ * could remove the step that the dialog works on.
  */
 export function historyKeyAction(
   event: Pick<
     KeyboardEvent,
-    'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey' | 'target'
+    | 'key'
+    | 'ctrlKey'
+    | 'metaKey'
+    | 'shiftKey'
+    | 'altKey'
+    | 'target'
+    | 'currentTarget'
   >
 ): 'undo' | 'redo' | null {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) {
     return null;
   }
-  if (isTextEntryTarget(event.target)) {
+  if (isTextEntryTarget(event.target) || inDialogOver(event)) {
     return null;
   }
   const key = event.key.toLowerCase();
