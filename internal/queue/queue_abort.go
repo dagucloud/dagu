@@ -34,8 +34,11 @@ func (e *DAGRunNotQueuedError) Error() string {
 // and removes the dag-run record only when no visible attempts remain. A run
 // that a restart policy queued stays visible instead, with a stop request, so
 // the dequeue counts as an operator stop. A retry-disabled run stays visible
-// too, without a stop request.
-func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef) error {
+// too, without a stop request. Each of aborted runs once the attempt is
+// aborted and before it is hidden, while the run can still be found, as the
+// coordinator needs to drop its hold on a run that waits for a worker; an
+// error from it ends the dequeue with the run aborted and visible.
+func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef, aborted ...func(context.Context) error) error {
 	attempt, err := dagRunRepository.FindAttempt(ctx, dagRun)
 	if err != nil {
 		return err
@@ -70,6 +73,11 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 	}
 	if !swapped {
 		return newDAGRunNotQueuedError(currentStatus)
+	}
+	for _, fn := range aborted {
+		if err := fn(ctx); err != nil {
+			return err
+		}
 	}
 
 	// The scheduler derives the next restart from the latest visible run, so
