@@ -12,18 +12,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestMCPAuditSeedMiddlewareDefaultsWorkspace(t *testing.T) {
+// An MCP request records no workspace, even when its URL names one: the
+// project a tool call names is recorded instead.
+func TestMCPAuditSeedMiddlewareRecordsNoWorkspace(t *testing.T) {
 	t.Parallel()
 
 	srv := &Server{}
+	served := false
 	handler := srv.mcpAuditSeedMiddleware()(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		served = true
 		source, ok := audit.SourceContextFromContext(r.Context())
 		require.True(t, ok)
-		require.Equal(t, "default", source.RequestedWorkspace)
-		require.Equal(t, "default", source.ResolvedWorkspace)
+		var entry audit.Entry
+		audit.ApplySourceContext(&entry, source)
+		require.Equal(t, "mcp", entry.Source)
+		require.Empty(t, entry.Workspace)
 	}))
 
-	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/mcp?workspace=ops", nil))
+	require.True(t, served)
 }
 
 func TestCredentialTypeFromRequestUsesDocumentedValues(t *testing.T) {

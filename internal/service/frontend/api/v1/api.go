@@ -1555,8 +1555,6 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	put("attribution_class", source.AttributionClass)
 	put("credential_owner_id", source.CredentialOwnerID)
 	put("service_account_id", source.ServiceAccountID)
-	put("requested_workspace", source.RequestedWorkspace)
-	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)
 	put("subject_id", source.SubjectID)
 	put("subject_name", source.SubjectName)
@@ -1595,9 +1593,6 @@ func applyAuditDetailsToEntry(entry *audit.Entry, details map[string]any) {
 		entry.ResourceID = value
 	}
 	if value := get("workspace"); value != "" {
-		entry.Workspace = value
-	}
-	if value := get("resolved_workspace"); value != "" && entry.Workspace == "" {
 		entry.Workspace = value
 	}
 	if value := get("credential_id"); value != "" {

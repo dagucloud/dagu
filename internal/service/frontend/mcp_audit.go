@@ -24,9 +24,6 @@ func (srv *Server) mcpAuditSeedMiddleware() func(http.Handler) http.Handler {
 				CorrelationID: uuid.NewString(),
 				Transport:     "streamable_http",
 			}
-			requestedWorkspace := strings.TrimSpace(r.URL.Query().Get("workspace"))
-			source.RequestedWorkspace = canonicalMCPWorkspace(requestedWorkspace)
-			source.ResolvedWorkspace = canonicalMCPWorkspace(requestedWorkspace)
 			next.ServeHTTP(w, r.WithContext(audit.WithSourceContext(r.Context(), source)))
 		})
 	}
@@ -127,11 +124,4 @@ func credentialTypeFromRequest(r *http.Request) string {
 		return "jwt"
 	}
 	return "none"
-}
-
-func canonicalMCPWorkspace(workspace string) string {
-	if workspace == "" {
-		return "default"
-	}
-	return workspace
 }

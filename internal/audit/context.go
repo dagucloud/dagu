@@ -29,8 +29,6 @@ type SourceContext struct {
 	AttributionClass          string
 	CredentialOwnerID         string
 	ServiceAccountID          string
-	RequestedWorkspace        string
-	ResolvedWorkspace         string
 	SubjectType               string
 	SubjectID                 string
 	SubjectName               string
@@ -76,9 +74,6 @@ func ApplySourceContext(entry *Entry, source *SourceContext) {
 	}
 	if entry.CorrelationID == "" {
 		entry.CorrelationID = source.CorrelationID
-	}
-	if entry.Workspace == "" {
-		entry.Workspace = source.ResolvedWorkspace
 	}
 	if entry.ProjectID == "" {
 		entry.ProjectID, entry.Project = source.ProjectID, source.ProjectName
