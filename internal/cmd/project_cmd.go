@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -149,21 +148,20 @@ needed without a terminal.`,
 }
 
 // confirmProjectDelete asks whether to delete the project called name, and
-// names what the delete removes. It asks nothing, and confirms, with --yes,
-// or when no project other than the default one has the name, so the
-// delete's own error answers. Without a terminal and without --yes, it
-// fails.
+// names what the delete removes. It asks nothing, and confirms, with --yes
+// or for the default project, so the delete's own error answers. It fails
+// for a project that does not exist, and without a terminal and --yes.
 func confirmProjectDelete(ctx *Context, name string) (bool, error) {
 	yes, err := ctx.Command.Flags().GetBool(projectDeleteYesFlag.name)
-	if err != nil || yes {
-		return yes, err
-	}
-	target, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, name)
-	if errors.Is(err, project.ErrNotFound) || (err == nil && strings.EqualFold(target.Name, project.DefaultName)) {
-		return true, nil
-	}
 	if err != nil {
 		return false, err
+	}
+	if yes || strings.EqualFold(name, project.DefaultName) {
+		return true, nil
+	}
+	target, err := projectregistry.New(ctx.Config.Paths.DataDir).Get(ctx, name)
+	if err != nil {
+		return false, fmt.Errorf("delete project %s: %w", name, err)
 	}
 	if !isTerminal(os.Stdin) {
 		return false, fmt.Errorf("no terminal to confirm the delete of project %s on; pass --yes to delete it", target.Name)

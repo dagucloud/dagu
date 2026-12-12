@@ -543,10 +543,12 @@ func TestProjectCommands(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Deleted project weather")
 	assert.NoDirExists(t, filepath.Join(h.dags, "projects", "weather"))
-	_, _, err = h.runDagu(t, commands, "project", "delete", "default")
+	// Fresh commands, so --yes above does not carry over: the default
+	// project and an unknown one fail at once, with no question.
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "default")
 	require.ErrorIs(t, err, project.ErrDefaultProject)
-	_, _, err = h.runDagu(t, commands, "project", "delete", "nowhere")
-	require.ErrorIs(t, err, project.ErrNotFound)
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "nowhere")
+	require.EqualError(t, err, `delete project nowhere: project not found: "nowhere"`)
 }
 
 // A migrated project with no DAG directory is active while a file that runs
