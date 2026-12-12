@@ -5,6 +5,10 @@ import { renderHook } from '@testing-library/react';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import { useQuery } from '@/hooks/api';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import { useSSE } from '@/hooks/useSSE';
@@ -28,10 +32,30 @@ const useQueryMock = vi.mocked(useQuery) as unknown as {
 };
 const useSSEMock = vi.mocked(useSSE);
 
-function renderAttention(connectionsEnabled: boolean) {
+function renderAttention(
+  connectionsEnabled: boolean,
+  projects?: Partial<ProjectContextValue>
+) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
-      {children}
+      {projects ? (
+        <ProjectContext.Provider
+          value={{
+            enabled: true,
+            projects: [],
+            loaded: true,
+            error: null,
+            project: 'default',
+            selectProject: vi.fn(),
+            refresh: vi.fn(),
+            ...projects,
+          }}
+        >
+          {children}
+        </ProjectContext.Provider>
+      ) : (
+        children
+      )}
     </ConfigContext.Provider>
   );
   return renderHook(() => useConnectionAttention(), { wrapper });
@@ -80,6 +104,20 @@ describe('useConnectionAttention', () => {
     expect(useQueryMock.mock.calls[0]?.[1]).toEqual({
       params: { query: { remoteNode: 'local' } },
     });
+  });
+
+  // Until the project list answers, the selected project is a guess, such
+  // as the default project, which a user with roles in other projects only
+  // cannot read.
+  it('waits for the project list before it streams or reads', () => {
+    renderAttention(true, { loaded: false });
+
+    expect(useSSEMock).toHaveBeenCalledWith(
+      '/events/connection-attention',
+      false,
+      'local'
+    );
+    expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
   });
 
   // The project selected for another node may not exist on this server, so

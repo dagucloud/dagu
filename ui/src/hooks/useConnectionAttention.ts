@@ -3,6 +3,7 @@
 
 import { components } from '@/api/v1/schema';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
@@ -34,7 +35,12 @@ const NO_ATTENTION: ConnectionAttention = {
  * are off, it neither streams nor reads.
  */
 export function useConnectionAttention(): ConnectionAttention {
-  const enabled = useConfig().connectionsEnabled === true;
+  const projects = useProjects();
+  // Until the project list answers, the selected project may be one the
+  // user cannot read, such as the default project.
+  const enabled =
+    useConfig().connectionsEnabled === true &&
+    (!projects.enabled || projects.loaded);
   const streamLocal = useRemoteNode() === LOCAL_NODE;
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',

@@ -36,8 +36,12 @@ import {
   useRequestProject,
 } from './contexts/ProjectContext';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
-import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
-import { Config, ConfigContext } from './contexts/ConfigContext';
+import {
+  AuthProvider,
+  useCanAccessGitSync,
+  useIsAdmin,
+} from './contexts/AuthContext';
+import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
 import { useHasFeature, useLicense } from './hooks/useLicense';
 import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
@@ -306,6 +310,52 @@ function GitSyncElement({
   if (projectsOn && !loaded) return null;
   if (!canAccess) return <Navigate to="/" replace />;
   return children;
+}
+
+/**
+ * Adds the remote nodes kept on the server to the node selector, which
+ * otherwise offers those of the server configuration. Only an admin can
+ * list them, so nothing is read for anyone else.
+ */
+function RemoteNodeNames(): null {
+  const config = useConfig();
+  const isAdmin = useIsAdmin();
+  const { setRemoteNodes } = React.useContext(AppBarContext);
+
+  React.useEffect(() => {
+    if (!isAdmin || isDesktopSession()) {
+      return;
+    }
+
+    const fetchRemoteNodeNames = async () => {
+      try {
+        const token = getAuthToken();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        const response = await fetchWithTimeout(
+          `${config.apiURL}/remote-nodes?remoteNode=local`,
+          { headers }
+        );
+        if (!response.ok) return;
+        const data = await response.json();
+        const nodes: { name: string }[] = data.remoteNodes || [];
+        if (nodes.length > 0) {
+          const names = [
+            'local',
+            ...nodes.map((n: { name: string }) => n.name),
+          ];
+          setRemoteNodes([...new Set(names)]);
+        }
+      } catch {
+        // Silently fall back to template-provided nodes
+      }
+    };
+    fetchRemoteNodeNames();
+  }, [config.apiURL, isAdmin, setRemoteNodes]);
+
+  return null;
 }
 
 type RoleElementProps = {
@@ -942,41 +992,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
     ]
   );
 
-  // Fetch remote node names from the API on mount so the dropdown
-  // includes store-sourced nodes (not just config-sourced ones from the template).
-  React.useEffect(() => {
-    if (!canFetchAuthenticatedResources || desktopSession) {
-      return;
-    }
-
-    const fetchRemoteNodeNames = async () => {
-      try {
-        const token = getAuthToken();
-        const headers: Record<string, string> = { Accept: 'application/json' };
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        const response = await fetchWithTimeout(
-          `${config.apiURL}/remote-nodes?remoteNode=local`,
-          { headers }
-        );
-        if (!response.ok) return;
-        const data = await response.json();
-        const nodes: { name: string }[] = data.remoteNodes || [];
-        if (nodes.length > 0) {
-          const names = [
-            'local',
-            ...nodes.map((n: { name: string }) => n.name),
-          ];
-          setRemoteNodes([...new Set(names)]);
-        }
-      } catch {
-        // Silently fall back to template-provided nodes
-      }
-    };
-    fetchRemoteNodeNames();
-  }, [canFetchAuthenticatedResources, config.apiURL, desktopSession]);
-
   React.useEffect(() => {
     const unsubscribe = addAuthSessionListener((change) => {
       setAuthToken(change.token);
@@ -1068,6 +1083,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
               initialLicense={initialConfig.license}
             >
               <AuthProvider>
+                <RemoteNodeNames />
                 <SearchStateProvider>
                   <SchemaProvider>
                     <ErrorModalProvider>
