@@ -13,7 +13,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,13 +92,20 @@ Fails when the call or the tool reports an error.`,
 
 // call calls tool on server through the connection named name, asking
 // first unless the tool is marked read-only or yes, and prints its output.
+// An interrupt ends the call rather than the process, and cancels a form
+// the server holds (Spec 107). A second interrupt ends the process.
 func (c *connectionCLI) call(ctx context.Context, name, server, tool, rawArgs string, yes bool) error {
-	// An interrupt ends the wait instead of the process, so confirmCall
-	// can cancel a form the server is still holding (Spec 107).
-	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	sigCtx, stop := notifyShutdownContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	ctx = sigCtx
+	err := c.callTool(sigCtx, name, server, tool, rawArgs, yes)
+	if err != nil && sigCtx.Err() != nil && ctx.Err() == nil {
+		return errors.New("call interrupted")
+	}
+	return err
+}
 
+// callTool is call, ending when ctx does.
+func (c *connectionCLI) callTool(ctx context.Context, name, server, tool, rawArgs string, yes bool) error {
 	arguments, err := toolArguments(rawArgs)
 	if err != nil {
 		return err
