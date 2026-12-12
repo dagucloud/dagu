@@ -25,29 +25,29 @@ func TestElementsBlockSkipsScreenRecording(t *testing.T) {
 	assert.Nil(t, elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{screen}}, false))
 
 	err := elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{screen, access}}, false)
-	require.Error(t, err)
+	require.NotNil(t, err)
 	assert.Equal(t, "accessibility", err.Code)
 	assert.Equal(t, access.Message, err.Message)
 	assert.NotContains(t, err.Message, "Screen Recording")
 
 	err = elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{display, screen}}, false)
-	require.Error(t, err)
+	require.NotNil(t, err)
 	assert.Equal(t, "no_display", err.Code)
 	assert.Equal(t, display.Message, err.Message)
 
 	err = elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{screen}}, true)
-	require.Error(t, err)
+	require.NotNil(t, err)
 	assert.Equal(t, "screen_recording", err.Code)
 	assert.Equal(t, screen.Message, err.Message)
 
 	err = elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{screen, access}}, true)
-	require.Error(t, err)
+	require.NotNil(t, err)
 	assert.Equal(t, "screen_recording", err.Code)
 	assert.Contains(t, err.Message, screen.Message)
 	assert.Contains(t, err.Message, access.Message)
 
 	err = elementsBlock(desktop.Diagnostics{Problems: []desktop.Problem{access}}, false)
-	require.Error(t, err)
+	require.NotNil(t, err)
 	assert.Equal(t, "accessibility", err.Code)
 	assert.Equal(t, access.Message, err.Message)
 
