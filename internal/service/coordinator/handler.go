@@ -2225,11 +2225,12 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 
 // claimedAttemptMovedOn reports whether the run of a claimed task no longer
 // waits for it: the run has a newer attempt, finished the claimed one, has a
-// stop request, or is gone, as a dequeue removes a run that no worker took.
-// A run with a stop request that no worker started is cancelled here, as a
-// cancel through the coordinator ends it, since no claim of it remains. A
-// run that cannot be read for another reason does not count as moved on.
-func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
+// stop request, or, for a task held for a worker, is gone, as a dequeue
+// removes a run that no worker took. A run with a stop request that no
+// worker started is cancelled here, as a cancel through the coordinator
+// ends it, since no claim of it remains. A run that cannot be read for
+// another reason does not count as moved on.
+func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task, held bool) bool {
 	ctx, err := h.inProjectOf(ctx, task.GetProject())
 	if err != nil {
 		return false
@@ -2237,9 +2238,9 @@ func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, task.Target, task.DagRunId, rootRef)
 	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
-		// The coordinator wrote the attempt of a root or child run when it
-		// took the dispatch, so only a removal can have taken it away.
-		return h.stores(ctx).DAGRunRepository != nil && (isRootTask(task) || task.ParentDagRunId != "")
+		// The coordinator wrote the attempt of a held root or child run when
+		// it took the dispatch, so only a removal can have taken it away.
+		return held && h.stores(ctx).DAGRunRepository != nil && (isRootTask(task) || task.ParentDagRunId != "")
 	}
 	if err != nil || runStatus == nil {
 		return false
@@ -2626,7 +2627,7 @@ func (h *Handler) AckTaskClaim(ctx context.Context, req *coordinatorv1.AckTaskCl
 	}
 	// A duplicate task of an attempt that finished or was replaced must not
 	// start it again under that attempt's lease.
-	if h.claimedAttemptMovedOn(ctx, task) {
+	if h.claimedAttemptMovedOn(ctx, task, !claimed.Task.HoldUntil.IsZero()) {
 		if err := h.dispatchTaskStore.DeleteClaim(ctx, req.ClaimToken); err != nil {
 			return nil, status.Error(codes.Internal, "failed to drop task claim: "+err.Error())
 		}
