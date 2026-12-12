@@ -459,7 +459,7 @@ func TestDeleteProjectRefusals(t *testing.T) {
 		"EphemeralWaitingRun": {reason: "is waiting", setup: func(t *testing.T, f *deleteFixture) {
 			writeRunWithOptions(t, f.stores(t).DAGRunRepository, ir.Waiting, persis.DAGRunCreateAttemptOptions{Ephemeral: true})
 		}},
-		"DispatchedRun": {reason: "dispatched", setup: func(t *testing.T, f *deleteFixture) {
+		"DispatchedRun": {reason: "run run-1 of DAG forecast is dispatched to a worker", setup: func(t *testing.T, f *deleteFixture) {
 			require.NoError(t, f.server.DispatchTaskStore.Enqueue(ctx, &dispatch.DispatchTask{
 				DAGRunID: "run-1", Target: "forecast", AttemptID: "attempt-1", AttemptKey: "key-1",
 				Project: dispatch.ProjectScope{ID: f.weather.ID},
