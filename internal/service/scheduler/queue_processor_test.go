@@ -452,6 +452,7 @@ func testLeaseRelease(t *testing.T, pending bool) {
 	}
 	sc := newHASchedulerForTest(t, fixture, TestHooks{})
 	sc.queueProcessor = f.processor
+	sc.leaseReleases = file.NewServerStores(fixture.cfg).LeaseReleases
 	done := startSchedulerForTest(t, sc, f.ctx)
 	defer func() {
 		sc.Stop(f.ctx)

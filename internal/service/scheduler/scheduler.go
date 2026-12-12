@@ -122,6 +122,7 @@ type Scheduler struct {
 	libraryRuns         libraryRuns
 	instanceID          string          // Unique instance identifier for service registry
 	queueProcessor      *QueueProcessor // Processor for queued DAG runs
+	leaseReleases       dispatch.LeaseReleaseWatcher
 	queueWatcher        queuedomain.QueueWatcher
 	retryScanner        *RetryScanner // DAG-level retry scanner
 	planner             *TickPlanner  // Unified scheduling decision module
@@ -206,6 +207,9 @@ type Dependencies struct {
 	RestartBackoffStore schedulerstate.RestartBackoffStore
 	// PeriodStore records the time no scheduler ran. Nil records none.
 	PeriodStore schedulerstate.PeriodStore
+	// LeaseReleases wakes the queues when a run on a worker ends. Nil
+	// leaves them to the periodic queue passes.
+	LeaseReleases dispatch.LeaseReleaseWatcher
 	// BackfillStore holds the backfills the scheduler runs. Nil runs none.
 	BackfillStore        backfill.Store
 	DAGRunLeaseStore     dispatch.DAGRunLeaseStore
@@ -359,6 +363,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.libraryRuns = libraryRuns{dagRunRepository: deps.LibraryDAGRunRepository, procRepository: deps.LibraryProcRepository}
 	scheduler.dagExecutor.nodes = deps.Nodes
 	scheduler.queueProcessor.dagRunLeaseStore = deps.DAGRunLeaseStore
+	scheduler.leaseReleases = deps.LeaseReleases
 	scheduler.queueProcessor.dispatchTaskStore = deps.DispatchTaskStore
 	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
 	scheduler.queueProcessor.dispatchScope = dispatch.ProjectScope{ID: sc.projectID}
@@ -966,8 +971,8 @@ func (s *Scheduler) Start(ctx context.Context) (err error) {
 	}
 
 	s.updateServiceStatus(ctx, serviceregistry.ServiceStatusActive, "Failed to update status to active", "Updated scheduler status to active")
-	if p := s.queueProcessor; p.dagRunLeaseStore != nil && p.dagExecutor.coordinatorCli != nil {
-		stop, err := persisfile.WatchDAGRunLeaseReleases(ctx, s.config.Paths, s.leaseReleased)
+	if s.leaseReleases != nil && s.queueProcessor.dagExecutor.coordinatorCli != nil {
+		stop, err := s.leaseReleases.WatchReleases(ctx, s.leaseReleased)
 		if err != nil {
 			logger.Warn(ctx, "Cannot watch run leases, relying on periodic queue passes", tag.Error(err))
 		} else {

@@ -32,12 +32,13 @@ func TestLeaseWatchIgnoresHeartbeats(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+	stores := persisfile.NewServerStores(cfg)
 	var wakes atomic.Int32
-	stop, err := persisfile.WatchDAGRunLeaseReleases(ctx, cfg.Paths, func() { wakes.Add(1) })
+	stop, err := stores.LeaseReleases.WatchReleases(ctx, func() { wakes.Add(1) })
 	require.NoError(t, err)
 	defer stop()
 
-	leases := persisfile.NewServerStores(cfg).DAGRunLeaseStore
+	leases := stores.DAGRunLeaseStore
 	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{AttemptKey: "active", WorkerID: "worker-1"}))
 	require.NoError(t, leases.Touch(ctx, "active", time.Now()))
 	woken := func() bool { return wakes.Load() > 0 }

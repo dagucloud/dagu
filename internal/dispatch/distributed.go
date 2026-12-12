@@ -373,6 +373,16 @@ type DAGRunLeaseStore interface {
 	RequestStop(ctx context.Context, attemptKey, certificateID string) (bool, error)
 }
 
+// LeaseReleaseWatcher reports the removal of run leases, including those
+// another process removes.
+type LeaseReleaseWatcher interface {
+	// WatchReleases calls onRelease after a lease is removed, until ctx ends
+	// or the returned stop function is called. Several removals may share
+	// one call, and a removal may go unreported, so a caller must not rely
+	// on the calls alone.
+	WatchReleases(ctx context.Context, onRelease func()) (stop func(), err error)
+}
+
 // ActiveDistributedRun is the durable active-set record for a remote attempt.
 type ActiveDistributedRun struct {
 	AttemptKey string       `json:"attemptKey"`
