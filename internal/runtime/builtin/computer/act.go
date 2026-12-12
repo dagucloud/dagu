@@ -502,7 +502,7 @@ func (l *actLoop) run(ctx context.Context) error {
 		// screenshot and now, sends the model a fresh screen instead of acting
 		// on a stale one.
 		// The look that reconcile takes next guards the turn's actions.
-		if needsScreen(turn.Actions) {
+		if l.needsDesktop(turn.Actions) {
 			if err := l.holdDesktop(ctx); err != nil {
 				return err
 			}
@@ -912,8 +912,9 @@ func (l *actLoop) invokeElement(ctx context.Context, els desktop.Elements, actio
 		return true, nil, result
 	}
 	// Giving a field the focus moves the keyboard focus, so the act holds
-	// the desktop for it.
-	if focus {
+	// the desktop for it, unless its keys go to its own window where the
+	// window is, whose focus is its own.
+	if _, own := l.r.ownInput(); focus && !own {
 		if err := l.takeScreen(ctx); err != nil {
 			result.Error = l.r.masker.MaskString(err.Error())
 			return true, nil, result
@@ -1029,13 +1030,36 @@ func (l *actLoop) recordInvoked(ctx context.Context, action computeruse.Action, 
 	return rec
 }
 
-// needsScreen reports a turn with an action aimed at the screen or the
+// needsDesktop reports a turn with an action aimed at the screen or the
 // keyboard rather than at an element by its id, which only an act holding
-// the desktop sends.
-func needsScreen(actions []computeruse.Action) bool {
+// the desktop sends, unless the action goes to the act's own window where
+// the window is; see run.sendsToOwn.
+func (l *actLoop) needsDesktop(actions []computeruse.Action) bool {
 	return slices.ContainsFunc(actions, func(action computeruse.Action) bool {
-		return action.ElementID == "" && !onlyObserves(action)
+		if action.ElementID != "" || onlyObserves(action) {
+			return false
+		}
+		if at, ok := l.pointOf(action); ok {
+			return !l.r.sendsToOwn(action, &at)
+		}
+		return !l.r.sendsToOwn(action, nil)
 	})
+}
+
+// perform runs one action as run.performOne does. An action for the act's
+// own window that the window could not take where it is was not sent, so
+// the act takes the desktop and sends it there.
+func (l *actLoop) perform(ctx context.Context, action computeruse.Action) (computeruse.Result, *recordedAction) {
+	l.r.ownInputLost = false
+	result, rec := l.r.performOne(ctx, l.index, action, l.seen, l.limit)
+	if !l.r.ownInputLost {
+		return result, rec
+	}
+	l.r.ownInputLost = false
+	if err := l.takeScreen(ctx); err != nil {
+		return computeruse.Result{CallID: action.CallID, Error: l.r.masker.MaskString(err.Error())}, nil
+	}
+	return l.r.performOne(ctx, l.index, action, l.seen, l.limit)
 }
 
 // errWindowChanged answers an action whose window changed while the act
@@ -1253,6 +1277,10 @@ func (l *actLoop) pointOf(action computeruse.Action) (image.Point, bool) {
 // the pixel check alone then guards the turn.
 func (l *actLoop) focusLeftModel(turn *computeruse.Turn) bool {
 	if !usesKeyboard(turn.Actions) {
+		return false
+	}
+	// Keys the act sends to its own window reach it whatever has the focus.
+	if _, own := l.r.ownInput(); own {
 		return false
 	}
 	focus := l.r.driver.FocusedWindow()
@@ -1491,17 +1519,21 @@ func (l *actLoop) apply(ctx context.Context, turn *computeruse.Turn) []computeru
 				continue
 			}
 			// No pattern, or a host without elements: click the element's
-			// position on the screen instead, which takes the pointer.
-			if err := l.takeScreen(ctx); err != nil {
-				results[i] = computeruse.Result{CallID: action.CallID, Error: l.r.masker.MaskString(err.Error())}
-				failed = true
-				continue
-			}
-			point := l.seen.toModel(elementCentre(e))
+			// position instead, which takes the pointer unless the click
+			// goes to the act's own window where the window is.
+			centre := elementCentre(e)
+			point := l.seen.toModel(centre)
 			action.Point = &point
 			action.ElementID = ""
+			if !l.r.sendsToOwn(action, &centre) {
+				if err := l.takeScreen(ctx); err != nil {
+					results[i] = computeruse.Result{CallID: action.CallID, Error: l.r.masker.MaskString(err.Error())}
+					failed = true
+					continue
+				}
+			}
 		}
-		results[i], rec = l.r.performOne(ctx, l.index, action, l.seen, l.limit)
+		results[i], rec = l.perform(ctx, action)
 		if results[i].Failed() {
 			failed = true
 			continue

@@ -147,8 +147,11 @@ func runComputerElements(ctx *Context, _ []string) error {
 	if err != nil {
 		return writeElementsError(ctx, opts.format, err)
 	}
-	if diag := desktop.Check(); len(diag.Problems) > 0 {
-		return writeElementsError(ctx, opts.format, &elementsError{Code: diag.Problems[0].Code, Message: diag.Err().Error()})
+	// Listing and --match read the accessibility tree and do not capture the
+	// screen. --at-pointer and --watch also read the pointer, which opens
+	// the desktop driver and needs every permission Check reports.
+	if err := elementsBlock(desktop.Check(), opts.atPointer || opts.watch); err != nil {
+		return writeElementsError(ctx, opts.format, err)
 	}
 	els, err := desktop.OpenElements()
 	if err != nil {
@@ -168,6 +171,32 @@ func runComputerElements(ctx *Context, _ []string) error {
 		return matchElements(ctx, opts, els)
 	default:
 		return outlineElements(ctx, opts, els)
+	}
+}
+
+// elementsBlock reports the first diagnostic that blocks this elements
+// command, or nil when the command can open the element reader. A missing
+// Screen Recording permission does not block listing or --match: on macOS
+// Check reports it before Accessibility, and OpenElements needs only
+// Accessibility. Pointer modes keep it, because they open the desktop driver.
+func elementsBlock(diag desktop.Diagnostics, pointer bool) *elementsError {
+	problems := diag.Problems
+	if !pointer {
+		filtered := make([]desktop.Problem, 0, len(problems))
+		for _, problem := range problems {
+			if problem.Code == "screen_recording" {
+				continue
+			}
+			filtered = append(filtered, problem)
+		}
+		problems = filtered
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return &elementsError{
+		Code:    problems[0].Code,
+		Message: desktop.Diagnostics{Problems: problems}.Err().Error(),
 	}
 }
 

@@ -8,6 +8,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import { NEW_SKILL_SEGMENT } from '@/features/skills/skill';
@@ -110,7 +111,8 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  projectsEnabled = false
+  projectsEnabled = false,
+  isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -297,7 +299,8 @@ export function getBreadcrumbItems(
       'git-sync',
     ].includes(segments[0] ?? '')
   ) {
-    if (normalized !== '/administration') {
+    // Administration is an admin page; others reach these pages directly.
+    if (normalized !== '/administration' && isAdmin) {
       items.push({
         label: t('navigation.administration'),
         to: '/administration',
@@ -428,12 +431,14 @@ export function ContentNavigation({
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
   const { enabled: projectsEnabled } = useProjects();
+  const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    projectsEnabled
+    projectsEnabled,
+    isAdmin
   );
 
   return (

@@ -186,6 +186,16 @@ describe('ProfilesPage', () => {
     ).toBeVisible();
   });
 
+  it('names the selected project while projects are on', () => {
+    renderInProject();
+
+    expect(
+      screen.getByText(
+        'Manage the environment profiles and secret references that runs in the Payments project use.'
+      )
+    ).toBeVisible();
+  });
+
   // The server lets a project developer change the defaults of the project.
   it('reads the defaults of a project for its developer', () => {
     renderInProject();

@@ -243,7 +243,7 @@ export const baseGerman = {
   '(more available)': '(weitere vorhanden)',
   '(optional) can be used as an idempotency key.':
     '(optional) kann als Idempotenzschlüssel dienen.',
-  '(Parent)': '(Übergeordnet)',
+  main: 'Haupt-DAG',
   '(Running)': '(Läuft)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(ohne Gruppe)',
@@ -861,6 +861,12 @@ export const baseGerman = {
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Vorgaben des Projekts {project}, die seine Abläufe erben',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Wählen, wohin das Projekt {project} Ablauf-Meldungen sendet und wann.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Umgebungsprofile und Geheimnis-Verweise der Läufe im Projekt {project} verwalten.',
+  'The secret ref belongs to project {project}.':
+    'Der Geheimnis-Verweis gehört zum Projekt {project}.',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -963,6 +969,7 @@ export const baseGerman = {
     'Einträge? Das lässt sich nicht rückgängig machen.',
   Iteration: 'Durchgang',
   'Jump to line:': 'Zu Zeile springen:',
+  'DAG list': 'DAG-Liste',
   'Keep Token and Add HMAC': 'Token behalten und HMAC hinzufügen',
   'Keep your changes (you may overwrite external changes when saving)':
     'Deine Änderungen behalten (beim Speichern werden externe Änderungen evtl. überschrieben)',
@@ -1689,7 +1696,6 @@ export const baseGerman = {
     'Der Agent wählt den auszuführenden Schritt, daher haben die Schritte keine Reihenfolge.',
   'Hide YAML': 'YAML ausblenden',
   Handlers: 'Handler',
-  Document: 'Dokument',
   'Export graph': 'Graph exportieren',
   'Convert steps': 'Schritte umwandeln',
   'Run only the step {name} now? Its command runs for real.':

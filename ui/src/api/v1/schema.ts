@@ -3036,7 +3036,7 @@ export interface paths {
         put?: never;
         /**
          * Create incident provider
-         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only.
+         * @description Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["createIncidentProvider"];
         delete?: never;
@@ -3059,13 +3059,13 @@ export interface paths {
         get: operations["getIncidentProvider"];
         /**
          * Update incident provider
-         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only.
+         * @description Replaces an incident provider. Existing secret values are preserved when omitted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         put: operations["updateIncidentProvider"];
         post?: never;
         /**
          * Delete incident provider
-         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted.
+         * @description Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         delete: operations["deleteIncidentProvider"];
         options?: never;
@@ -3084,7 +3084,7 @@ export interface paths {
         put?: never;
         /**
          * Send a test incident
-         * @description Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only.
+         * @description Sends a test trigger and resolve event to one incident provider. Admin only while projects are on, since providers serve every project; developer, manager, or admin otherwise.
          */
         post: operations["testIncidentProvider"];
         delete?: never;
@@ -3965,7 +3965,7 @@ export interface paths {
         };
         /**
          * List skills
-         * @description Lists the skill folders of the DAGs directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
+         * @description Lists the skill folders of the project's DAG directory, sorted by name: at most the first 1000. A skill that is not in the Agent Skills format is listed too, with its errors: Dagu refuses to load it.
          */
         get: operations["listSkills"];
         put?: never;
@@ -7094,7 +7094,7 @@ export interface components {
             code: components["schemas"]["ErrorCode"];
             /** @description Short error message */
             message: string;
-            /** @description Additional error details */
+            /** @description Additional error details. A 404 on a DAG path for a DAG that the addressed project lacks has projects, the names of the projects the caller can see that have a DAG of that name, when there is one. */
             details?: Record<string, never>;
         };
         /** @description Timeout error response with DAG run tracking information */
@@ -10476,6 +10476,8 @@ export interface components {
             rootDagRunId?: components["schemas"]["DAGRunId"];
             parentDagRunName?: components["schemas"]["DAGName"];
             parentDagRunId?: components["schemas"]["DAGRunId"];
+            /** @description The name of the project whose run the task runs. Set while projects are on; the list then leaves out the tasks of the projects the caller cannot see. */
+            project?: string;
         };
         /**
          * @description What a service DAG does, as its latest run shows it:
@@ -25621,6 +25623,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25666,6 +25670,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path?: never;
@@ -25745,6 +25751,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -25816,6 +25824,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The write applies only when the skill still has this hash. Every write needs this header, or If-None-Match: * to create. */
@@ -25926,6 +25936,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: {
                 /** @description The hash of the skill that the client read (the field hash). The request applies only when the skill still has this hash. The request needs this header. */
@@ -26018,6 +26030,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
             };
             header?: never;
             path: {
@@ -26093,6 +26107,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -26179,6 +26195,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };
@@ -26288,6 +26306,8 @@ export interface operations {
             query: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the project the request addresses, matched without regard to case. Omitted means the default project. Read only while projects are on. A project the caller cannot see answers 404, as a missing one does. */
+                project?: components["parameters"]["ProjectSelector"];
                 /** @description Path of a file of the skill, relative to its folder, with / separators, for example references/guide.md */
                 path: components["parameters"]["SkillFilePath"];
             };

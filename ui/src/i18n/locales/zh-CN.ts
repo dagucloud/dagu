@@ -229,7 +229,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
@@ -825,6 +825,12 @@ export const baseChinese = {
   Global: '全局',
   '{project} project defaults inherited by its workflows':
     '{project} 项目的默认设置，由其工作流继承',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '选择 {project} 项目将工作流通知发送到哪里，以及何时发送。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '管理 {project} 项目中的运行使用的环境配置文件和密钥引用。',
+  'The secret ref belongs to project {project}.':
+    '该密钥引用属于项目 {project}。',
   'Global defaults inherited by all workflows': '所有工作流继承的全局默认值',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
     '默认应用全局规则。仅当配置了工作区和工作流设置时，它们才会覆盖全局规则。',
@@ -924,6 +930,7 @@ export const baseChinese = {
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',
@@ -1627,7 +1634,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':

@@ -115,18 +115,20 @@ func (s *GitSyncStore) Get(ctx context.Context) (*gitsync.Config, error) {
 // may be a token, or a password in any other URL.
 func (s *GitSyncStore) Save(ctx context.Context, cfg *gitsync.Config) error {
 	repo := cfg.Repository
-	if !strings.Contains(repo, "://") && !strings.HasPrefix(repo, "git@") {
+	scpLike := gitsync.IsSCPLike(repo)
+	if !strings.Contains(repo, "://") && !scpLike {
 		// A clone takes a URL without a scheme as an HTTPS one.
 		repo = "https://" + repo
 	}
 	u, parseErr := url.Parse(repo)
 	isHTTP := strings.HasPrefix(strings.ToLower(repo), "http://") || strings.HasPrefix(strings.ToLower(repo), "https://")
 	switch {
+	case scpLike:
+		// An scp-like URL names an SSH user and no password.
 	case parseErr != nil:
 		// Credentials need an @; a URL that does not parse, such as a
-		// local Windows path taken as one, carries none without it. An
-		// scp-like URL names an SSH user and no password.
-		if strings.Contains(repo, "@") && !strings.HasPrefix(repo, "git@") {
+		// local Windows path taken as one, carries none without it.
+		if strings.Contains(repo, "@") {
 			return errGitSyncURLCredentials
 		}
 	case u.User == nil:

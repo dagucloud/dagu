@@ -86,6 +86,7 @@ const auth = vi.hoisted(() => ({ canManageWebhooks: false }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
   useCanManageWebhooks: () => auth.canManageWebhooks,
+  useWorkspaceExecuteCheck: () => () => true,
 }));
 
 // Reads the locale from stored preferences, as the app does.

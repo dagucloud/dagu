@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 // Spec 091, "Tool bridge": what an attempt of the provider claude builds
@@ -55,11 +57,12 @@ func (a *agentHarness) bridgeCatalog(ctx context.Context, secrets []string) (*ag
 			return nil, fmt.Errorf("agent.run: a tool or DAG name of with.dags[%d] holds the value of a secret of the run, which Dagu never records or passes to the CLI", i)
 		}
 	}
+	prefix, limit := a.dialect.bridgeToolPrefix, a.dialect.maxToolNameLen
 	for _, tool := range registry.ToLLMTools() {
 		// Dagu does not cut the name: the author uses a DAG with a shorter name.
-		if name := tool.Function.Name; len(bridgeToolPrefix+name) > maxCLIToolNameLen {
+		if name := tool.Function.Name; len(prefix+name) > limit {
 			return nil, fmt.Errorf("agent.run: the tool %q is too long for the tool bridge: the CLI takes at most %d characters for %s<name>",
-				name, maxCLIToolNameLen, bridgeToolPrefix)
+				name, limit, prefix)
 		}
 	}
 	return registry, nil
@@ -124,6 +127,31 @@ func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
 		}
 	}
 	return json.Marshal(map[string]any{"mcpServers": servers})
+}
+
+// writeMCPConfig writes the MCP config of an attempt, with the server of
+// bridge when it is not nil, in a new folder of step that the CLI can read
+// and cannot change, and not in the config directory of the attempt. It
+// returns the path of the file with the func that removes the folder.
+func writeMCPConfig(step *untrusted.Step, _ string, bridge *agenttools.Bridge) (string, func() error, error) {
+	config, err := claudeMCPConfig(bridge)
+	if err != nil {
+		return "", nil, err
+	}
+	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
+	if err != nil {
+		return "", nil, err
+	}
+	path := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(path, config, 0o400); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return path, remove, nil
 }
 
 // bridgeAllowRules returns the allow rule of each tool of bridge, or nil when

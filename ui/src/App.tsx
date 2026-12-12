@@ -35,9 +35,15 @@ import {
   useProjects,
   useRequestProject,
 } from './contexts/ProjectContext';
+import { ProjectLinkGate } from './components/project/ProjectLinkGate';
 import { ProjectLinkSync } from './components/project/ProjectLinkSync';
-import { AuthProvider, useCanAccessGitSync } from './contexts/AuthContext';
-import { Config, ConfigContext } from './contexts/ConfigContext';
+import {
+  AuthProvider,
+  useCanAccessGitSync,
+  useCanManageAPIKeys,
+  useIsAdmin,
+} from './contexts/AuthContext';
+import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
 import { useHasFeature, useLicense } from './hooks/useLicense';
 import { SchemaProvider } from './contexts/SchemaContext';
 import { SearchStateProvider } from './contexts/SearchStateContext';
@@ -313,6 +319,69 @@ function GitSyncElement({
   return children;
 }
 
+/**
+ * Adds the remote nodes kept on the server to the node selector, which
+ * otherwise offers those of the server configuration. Only an admin can
+ * list them, so nothing is read for anyone else.
+ */
+function RemoteNodeNames(): null {
+  const config = useConfig();
+  const isAdmin = useIsAdmin();
+  const { setRemoteNodes } = React.useContext(AppBarContext);
+
+  React.useEffect(() => {
+    if (!isAdmin || isDesktopSession()) {
+      return;
+    }
+
+    const fetchRemoteNodeNames = async () => {
+      try {
+        const token = getAuthToken();
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        const response = await fetchWithTimeout(
+          `${config.apiURL}/remote-nodes?remoteNode=local`,
+          { headers }
+        );
+        if (!response.ok) return;
+        const data = await response.json();
+        const nodes: { name: string }[] = data.remoteNodes || [];
+        if (nodes.length > 0) {
+          const names = [
+            'local',
+            ...nodes.map((n: { name: string }) => n.name),
+          ];
+          setRemoteNodes([...new Set(names)]);
+        }
+      } catch {
+        // Silently fall back to template-provided nodes
+      }
+    };
+    fetchRemoteNodeNames();
+  }, [config.apiURL, isAdmin, setRemoteNodes]);
+
+  return null;
+}
+
+/**
+ * Guards the API keys page: admins, and while projects are on, managers of
+ * a project, who manage the keys limited to the projects they manage.
+ */
+function APIKeysElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement | null {
+  const { enabled: projectsOn, loaded } = useProjects();
+  const canManage = useCanManageAPIKeys();
+  if (canManage) return children;
+  // The roles in projects decide once the list answers.
+  if (projectsOn && !loaded) return null;
+  return <Navigate to="/" replace />;
+}
+
 type RoleElementProps = {
   children: React.ReactElement;
   /** Whether the page works on one project; see ProtectedRoute. */
@@ -522,7 +591,7 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          {routes}
+          <ProjectLinkGate location={shown}>{routes}</ProjectLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
@@ -729,21 +798,23 @@ function WorkflowOverlayHost(): React.ReactElement | null {
             <LayoutChromeContext.Provider value={null}>
               <LazyRouteErrorBoundary>
                 <React.Suspense fallback={<RouteFallback />}>
-                  <Routes
-                    key={project}
-                    location={isOpen ? location : shown.panel}
-                  >
-                    <Route
-                      path="/dags/:fileName/:tab"
-                      element={<DAGDetails />}
-                    />
-                    <Route path="/dags/:fileName/" element={<DAGDetails />} />
-                    {/* From the click until the URL names the workflow. */}
-                    <Route
-                      path="*"
-                      element={<OverlayLoading target={overlay.target} />}
-                    />
-                  </Routes>
+                  <ProjectLinkGate location={isOpen ? location : shown.panel}>
+                    <Routes
+                      key={project}
+                      location={isOpen ? location : shown.panel}
+                    >
+                      <Route
+                        path="/dags/:fileName/:tab"
+                        element={<DAGDetails />}
+                      />
+                      <Route path="/dags/:fileName/" element={<DAGDetails />} />
+                      {/* From the click until the URL names the workflow. */}
+                      <Route
+                        path="*"
+                        element={<OverlayLoading target={overlay.target} />}
+                      />
+                    </Routes>
+                  </ProjectLinkGate>
                 </React.Suspense>
               </LazyRouteErrorBoundary>
             </LayoutChromeContext.Provider>
@@ -952,41 +1023,6 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
     ]
   );
 
-  // Fetch remote node names from the API on mount so the dropdown
-  // includes store-sourced nodes (not just config-sourced ones from the template).
-  React.useEffect(() => {
-    if (!canFetchAuthenticatedResources || desktopSession) {
-      return;
-    }
-
-    const fetchRemoteNodeNames = async () => {
-      try {
-        const token = getAuthToken();
-        const headers: Record<string, string> = { Accept: 'application/json' };
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
-        }
-        const response = await fetchWithTimeout(
-          `${config.apiURL}/remote-nodes?remoteNode=local`,
-          { headers }
-        );
-        if (!response.ok) return;
-        const data = await response.json();
-        const nodes: { name: string }[] = data.remoteNodes || [];
-        if (nodes.length > 0) {
-          const names = [
-            'local',
-            ...nodes.map((n: { name: string }) => n.name),
-          ];
-          setRemoteNodes([...new Set(names)]);
-        }
-      } catch {
-        // Silently fall back to template-provided nodes
-      }
-    };
-    fetchRemoteNodeNames();
-  }, [canFetchAuthenticatedResources, config.apiURL, desktopSession]);
-
   React.useEffect(() => {
     const unsubscribe = addAuthSessionListener((change) => {
       setAuthToken(change.token);
@@ -1078,6 +1114,7 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
               initialLicense={initialConfig.license}
             >
               <AuthProvider>
+                <RemoteNodeNames />
                 <SearchStateProvider>
                   <SchemaProvider>
                     <ErrorModalProvider>
@@ -1356,9 +1393,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/api-keys"
                                             element={
-                                              <AdminElement>
+                                              <APIKeysElement>
                                                 <APIKeysPage />
-                                              </AdminElement>
+                                              </APIKeysElement>
                                             }
                                           />
                                           <Route

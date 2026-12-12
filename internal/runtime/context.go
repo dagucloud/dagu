@@ -62,6 +62,8 @@ var (
 	WithWorkerID = runctx.WithWorkerID
 	// WithProject sets the name of the run's project.
 	WithProject = runctx.WithProject
+	// WithLibrary records that the run is a run of a library DAG.
+	WithLibrary = runctx.WithLibrary
 	// WithWikiDir sets the wiki directory of the run's project.
 	WithWikiDir = runctx.WithWikiDir
 	// WithTriggerType sets the DAG-run trigger type.

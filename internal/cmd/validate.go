@@ -285,6 +285,10 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 	)
 	if target.scanned {
 		children, problems = fileCtx.calledDAGFiles(target.foundFile, dag)
+	} else {
+		// A file given alone is checked only for the children its run
+		// would refuse as another project's.
+		problems = fileCtx.childrenElsewhere(dag)
 	}
 
 	if !validatedInput && dag.Location != "" {

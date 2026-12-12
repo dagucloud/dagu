@@ -42,9 +42,11 @@ func (store *Store) loadCatalog(ctx context.Context, includeSearchPaths bool) (*
 	}
 	inPlace, inPlaceErrors := store.filesInPlace(recorded)
 	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
-	// A project whose files run in place has DAGs before its DAG directory
-	// exists, as migration leaves it, and none while those files are absent.
-	if errors.Is(err, fs.ErrNotExist) && len(recorded) > 0 {
+	// A project's DAG directory may not exist: migration leaves a project
+	// whose files run in place without one, and a missing project has lost
+	// its own. Such a project has only its files that run in place, and no
+	// DAG while those are absent.
+	if errors.Is(err, fs.ErrNotExist) && store.project != nil {
 		scan, err = DiscoveryResult{}, nil
 	}
 	if err != nil {

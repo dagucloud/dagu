@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -58,6 +59,10 @@ func NewGitClient(cfg *Config, repoPath string) *GitClient {
 // anything.
 const tokenAuthUser = "git"
 
+// defaultSSHUser is the user an SSH key authenticates as when the
+// repository names none.
+const defaultSSHUser = "git"
+
 // getAuth returns the appropriate authentication method based on config.
 func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 	switch c.cfg.Auth.Type {
@@ -72,7 +77,7 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 
 	case AuthTypeSSH:
 		if c.cfg.Auth.SSHKey != "" {
-			auth, err := newPublicKeys("git", []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
+			auth, err := newPublicKeys(c.sshUser(), []byte(c.cfg.Auth.SSHKey), c.cfg.Auth.SSHPassphrase)
 			if err != nil {
 				return nil, fmt.Errorf("failed to load SSH key: %w", err)
 			}
@@ -81,7 +86,7 @@ func (c *GitClient) getAuth() (transport.AuthMethod, error) {
 		if c.cfg.Auth.SSHKeyPath == "" {
 			return nil, &ValidationError{Field: "auth.sshKeyPath", Message: "SSH key path is required for SSH auth"}
 		}
-		auth, err := newPublicKeysFromFile("git", c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
+		auth, err := newPublicKeysFromFile(c.sshUser(), c.cfg.Auth.SSHKeyPath, c.cfg.Auth.SSHPassphrase)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load SSH key: %w", err)
 		}
@@ -135,12 +140,50 @@ func (c *GitClient) normalizeRepoURL() string {
 	return "https://" + repo + ".git"
 }
 
-// isFullURL checks if the string is already a complete Git URL.
+// isFullURL reports whether s is a repository that a clone takes as it is:
+// a URL with a scheme, a path on this machine, or an scp-like SSH address.
+// Any other repository is a host and path, such as github.com/org/repo,
+// reached over HTTPS.
 func (c *GitClient) isFullURL(s string) bool {
-	return strings.HasPrefix(s, "https://") ||
-		strings.HasPrefix(s, "http://") ||
-		strings.HasPrefix(s, "git@") ||
-		strings.HasPrefix(s, "ssh://")
+	return urlScheme.MatchString(s) || filepath.IsAbs(s) || IsSCPLike(s)
+}
+
+// urlScheme matches a repository URL that names its scheme.
+var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
+// IsSCPLike reports whether repo is an scp-like SSH address,
+// user@host:path, such as git@github.com:org/repo.git or
+// deploy@git.example.com:org/repo.git, which names an SSH user and no
+// password. Any address of the user git is one. For another user, a user
+// with a password, as in oauth2:token@host:path, and a host followed by a
+// port or a slash, as in token@host:8443/org/repo, make a host and path
+// reached over HTTPS instead.
+func IsSCPLike(repo string) bool {
+	if urlScheme.MatchString(repo) {
+		return false
+	}
+	ep, err := transport.NewEndpoint(repo)
+	if err != nil || ep.Protocol != "ssh" || ep.User == "" {
+		return false
+	}
+	if strings.HasPrefix(repo, defaultSSHUser+"@") {
+		return true
+	}
+	return !strings.Contains(ep.User, ":") && !httpsPath.MatchString(ep.Path)
+}
+
+// httpsPath matches what follows the host of a host and path reached over
+// HTTPS: a port, possibly empty, and the path, as in host:8443/org/repo or
+// host:/org/repo.
+var httpsPath = regexp.MustCompile(`^[0-9]*/`)
+
+// sshUser returns the user an SSH key authenticates as: the one the
+// repository names, else defaultSSHUser.
+func (c *GitClient) sshUser() string {
+	if ep, err := transport.NewEndpoint(c.normalizeRepoURL()); err == nil && ep.User != "" {
+		return ep.User
+	}
+	return defaultSSHUser
 }
 
 // Clone clones the repository.

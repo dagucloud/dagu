@@ -115,10 +115,7 @@ its first action that needs the pointer or the keyboard, a replayed action
 other than an element performing a pattern itself, a model-read `extract`, a statement check, a `screenshot`, and the capture of
 a screenshot the step's `screenshots` policy takes. Focusing an element,
 which on Windows brings its window forward, bringing a window forward, and
-restoring a minimized one count as input too, and so does every element
-pattern on Windows, where UI Automation brings the element's window forward
-to perform one: it focuses a Win32 or Windows Forms control first, and
-Chromium takes the foreground to set a field's value. A step that finds the
+restoring a minimized one count as input too. A step that finds the
 desktop in use waits for it and logs that it is waiting; the waiting event
 on the timeline is named `desktop`. A failing step captures the screen
 only when no other step holds the desktop. A step paused by `ask` does not
@@ -127,7 +124,7 @@ system stay awake, as far as the operating system allows.
 
 Any other operation runs without the desktop, beside a person and beside
 steps working in other applications, and waits for no person: an element
-performing a pattern on macOS, an exact or value check, an `extract` read from its
+performing a pattern, an exact or value check, an `extract` read from its
 bindings, an `outline`, and a `wait`. It reads a window of the application
 its selector names or the step works in, where that window is, behind
 another application's or covered by one, and never the window in front: a
@@ -144,9 +141,17 @@ holds the desktop from that look. An element the model names by its id
 performs its pattern, or takes a field's value, in the window where it is.
 The act takes the desktop, waiting for a person using it to pause, and
 brings its window forward for the first action that needs more: an action
-at a position on the screen, keys, choosing an option, focusing a field, an
-element with no pattern for the action, and, on Windows, every element
-pattern. It then holds the desktop until it ends. Without the desktop an
+at a position on the screen, keys, choosing an option, focusing a field,
+and an element with no pattern for the action. It then holds the desktop
+until it ends. On Windows a control may bring its window forward as it
+performs a pattern, so the window is kept from activating for the call.
+On macOS a left click or double click without modifiers inside the act's
+window, typing, keys without the command key, and focusing a field go to
+the window where it is: they move neither the pointer nor the application
+in front, wait for no person, and the keyboard goes back to the window of
+the application that had it. The act takes the desktop for such an action
+only when the window cannot take it there, and for every other one.
+Without the desktop an
 act maximizes no window.
 
 An element's pattern that fails once the element may have acted, as when
@@ -243,7 +248,9 @@ order for every request.
 
 `extract` and conditions ask for a `respond` tool call whose parameters are
 the answer schema. A reply without a tool call is accepted when its text is
-valid JSON. Any other reply gets one correction: the next request to the same
+valid JSON. Text through a closing `</think>` tag, in any letter case, is
+ignored when the rest is valid JSON; the earliest such tag counts.
+Any other reply gets one correction: the next request to the same
 model carries the rejected reply as an assistant message, followed by a user
 message stating why it was rejected, and the step log shows the rejected reply
 after `warning: <provider>/<model> answer rejected: <reason>`. When the
@@ -586,13 +593,12 @@ click at the element's centre may not reach what the pattern did. A click
 the model aims at a combo box lands on it as a person's click does, opening
 one that only offers a list and putting the caret in one that takes typing.
 `direct` has the element act itself through its
-automation pattern, which moves no pointer. On macOS such an action needs
-no window in front and runs without the desktop, except focusing a field
-and choosing a list box's option, which may press keys; on Windows, where
-UI Automation brings the window forward to perform a pattern, it holds the
-desktop while the call runs, though a call the application holds past five
-seconds is abandoned and may still finish after the step lets the desktop
-go (see above): a
+automation pattern, which moves no pointer. Such an action needs no
+window in front and runs without the desktop, except focusing a field and
+choosing a list box's option, which may press keys; on Windows, where a
+control may bring its window forward to perform a pattern, the window is
+kept from activating while the call runs, and a call the application holds
+past five seconds is abandoned and may still finish later (see above): a
 plain click on a `button`, `menu_item`, `link`, or a control of role
 `other` invokes it, on a `checkbox` toggles it, on a `radio`, `list_item`,
 `tab`, or `cell` selects it, on a `combo_box` opens it, and on a

@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -127,13 +128,81 @@ func TestAddressedProject(t *testing.T) {
 		})
 	}
 
+	// The error names where the name came from and how to see the projects.
 	t.Run("Unknown", func(t *testing.T) {
-		for _, tt := range []struct{ flag, env string }{{flag: "nowhere"}, {env: "nowhere"}} {
+		for _, tt := range []struct{ flag, env, source string }{
+			{flag: "nowhere", source: "--project"},
+			{env: "nowhere", source: "DAGU_PROJECT"},
+		} {
 			t.Setenv(runenv.EnvKeyProject, tt.env)
 			_, err := NewContext(h.command(t, "status", tt.flag), nil)
-			require.ErrorContains(t, err, `project "nowhere" does not exist`)
+			require.ErrorContains(t, err,
+				`project "nowhere" does not exist; `+tt.source+` names it. Run "dagu project list" to see the projects`)
 		}
 	})
+}
+
+// TestPsEveryProject proves that dagu ps covers the host while projects are
+// on: the runs of every project and of the library DAGs that run in each,
+// whatever the current directory. --project or DAGU_PROJECT narrows it to
+// one project. It sets the environment and the working directory, so it
+// does not run in parallel.
+func TestPsEveryProject(t *testing.T) {
+	h := newProjectsHome(t, true)
+	t.Setenv(runenv.EnvKeyProject, "")
+	acquire := func(projectName string, library bool, dagName string) {
+		t.Helper()
+		c, err := NewContext(h.command(t, "ps", projectName), nil)
+		require.NoError(t, err)
+		procs := c.projectStores.ProcRepository
+		if library {
+			_, procs = c.projectStores.LibraryRuns()
+		}
+		handle, err := procs.Acquire(context.Background(), dagName, proc.ProcMeta{
+			Name: dagName, DAGRunID: dagName + "-run", AttemptID: "attempt-1",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = handle.Stop(context.Background()) })
+	}
+	acquire("default", false, "cleanup")
+	acquire("weather", false, "forecast")
+	acquire("intraday", true, "score")
+	ps := func(args ...string) string {
+		t.Helper()
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Ps()}, append([]string{"ps"}, args...)...)
+		require.NoError(t, err)
+		return stdout
+	}
+
+	t.Chdir(filepath.Join(h.dags, "projects", "weather"))
+	all := ps()
+	assert.Regexp(t, `(?m)^PROJECT +DAG +RUN_ID `, all)
+	assert.Regexp(t, `(?m)^default +cleanup +cleanup-run `, all)
+	assert.Regexp(t, `(?m)^weather +forecast +forecast-run `, all)
+	assert.Regexp(t, `(?m)^intraday +score \(library\) +score-run `, all)
+
+	var listed []struct {
+		Project string `json:"project"`
+		Library bool   `json:"library"`
+		Name    string `json:"name"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(ps("--format", "json")), &listed))
+	var rows []string
+	for _, l := range listed {
+		rows = append(rows, l.Project+"/"+l.Name+"/"+strconv.FormatBool(l.Library))
+	}
+	assert.ElementsMatch(t, []string{"default/cleanup/false", "intraday/score/true", "weather/forecast/false"}, rows)
+
+	weather := ps("--project", "weather")
+	assert.Contains(t, weather, "forecast-run")
+	assert.NotContains(t, weather, "score-run")
+	assert.NotContains(t, weather, "cleanup-run")
+	t.Setenv(runenv.EnvKeyProject, "intraday")
+	intraday := ps()
+	assert.Contains(t, intraday, "score-run")
+	assert.NotContains(t, intraday, "forecast-run")
+	t.Setenv(runenv.EnvKeyProject, "")
+	assert.Equal(t, "No running processes in project weather\n", ps("--project", "weather", "--dag", "nowhere"))
 }
 
 // TestProjectsOff proves the dark rule: with projects off, --project is the
@@ -424,6 +493,105 @@ func TestProjectTestFiles(t *testing.T) {
 	assert.Equal(t, "default", ctx.project.Name, "the addressed project stays as it was")
 }
 
+// A DAG name that the addressed project lacks fails every command that
+// resolves it, naming the other projects that have a DAG of that name, as
+// the API's 404 does, and the --project to use. A library DAG's name says
+// to give its file. A name nothing has fails as it did.
+func TestProjectDAGNameElsewhere(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	h.file(t, "projects/weather/forecast.yaml")
+	h.file(t, "projects/weather/report.yaml")
+	h.file(t, "projects/intraday/report.yaml")
+	score := h.file(t, "library/score.yaml")
+	run := func(args ...string) error {
+		t.Helper()
+		commands := []*cobra.Command{Start(), Enqueue(), Dry(), Stop(), Restart(), Validate(), Test()}
+		_, _, err := h.runDagu(t, commands, args...)
+		require.Error(t, err, args)
+		return err
+	}
+
+	for _, command := range []string{"start", "enqueue", "dry", "stop", "restart", "validate", "test"} {
+		assert.ErrorContains(t, run(command, "forecast"),
+			"DAG forecast not found in project default; projects with a DAG of that name: weather. "+
+				"Run the command with --project weather", command)
+	}
+	assert.ErrorContains(t, run("start", "report"),
+		"DAG report not found in project default; projects with a DAG of that name: intraday, weather. "+
+			"Run the command with --project <name>")
+	// A name resolves as a command resolves it in the addressed project, so
+	// each project named would run it.
+	h.file(t, "projects/weather/daily.yml")
+	h.file(t, "projects/weather/README")
+	assert.ErrorContains(t, run("start", "score"),
+		"DAG score not found in project default; the library has one, which a command reaches by its file: "+score)
+	assert.ErrorContains(t, run("start", "--project", "weather", "score"),
+		"DAG score not found in project weather; the library has one")
+	// Another project's base config is no DAG of its name.
+	h.file(t, "projects/weather/base.yaml")
+	for _, name := range []string{"nowhere", "base", "daily", "README"} {
+		err := run("start", name)
+		assert.NotContains(t, err.Error(), "not found in project", name)
+		assert.ErrorContains(t, err, name+".yaml")
+	}
+}
+
+// dagu validate reports a dag.run target given by the path of another
+// project's file, with the error the run fails with, for a file given
+// alone and for the files a directory selects. The path is looked up as
+// the run looks it up. A target by name, which the project may yet have,
+// and a path to nothing stay unreported, as before.
+func TestValidateChildInOtherProject(t *testing.T) {
+	t.Parallel()
+	h := newProjectsHome(t, true)
+	forecast := h.file(t, "projects/weather/forecast.yaml")
+	h.file(t, "projects/weather/README")
+	dir := filepath.Join(h.dags, "projects", "intraday")
+	caller := func(name, target string) string {
+		path := filepath.Join(dir, name+".yaml")
+		content := "steps:\n  - id: call\n    action: dag.run\n    with:\n      dag: " + strconv.Quote(target) + "\n"
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+		return path
+	}
+	byPath := caller("by-path", forecast)
+	// A path without its .yml extension reaches the file as the run does.
+	hourly := strings.TrimSuffix(h.file(t, "projects/weather/hourly.yml"), ".yml")
+	byPathYML := caller("by-path-yml", hourly)
+	// A relative path also resolves from the caller's project directory.
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "nested"), 0o750))
+	nested := caller("nested/relative", "../weather/forecast.yaml")
+	quiet := []string{
+		caller("by-name", "forecast"),
+		caller("missing", "../weather/nowhere.yaml"),
+		// The run looks a path up with .yaml or .yml only.
+		caller("plain-file", "../weather/README"),
+	}
+	validate := func(target string) (string, error) {
+		_, stderr, err := h.runDagu(t, []*cobra.Command{Validate()}, "validate", "--project=intraday", target)
+		return stderr, err
+	}
+	pathErr := `belongs to project "weather"; project "intraday" runs only its own DAGs and library DAGs`
+
+	for _, file := range []string{byPath, byPathYML, nested} {
+		stderr, err := validate(file)
+		require.Error(t, err, file)
+		assert.Contains(t, stderr, "child DAG ", file)
+		assert.Contains(t, stderr, pathErr, file)
+	}
+	for _, file := range quiet {
+		_, err := validate(file)
+		require.NoError(t, err, file)
+	}
+
+	stderr, err := validate(dir)
+	require.Error(t, err)
+	assert.Contains(t, stderr, byPath+": step call: child DAG "+forecast)
+	for _, file := range quiet {
+		assert.NotContains(t, stderr, file+":")
+	}
+}
+
 // A directory argument that reaches another project's DAG directory leaves
 // out that project's base.yaml, which is its base config and no DAG, as it
 // leaves out the base config of the addressed project. Each DAG there loads
@@ -528,12 +696,22 @@ func TestProjectCommands(t *testing.T) {
 	assert.Equal(t, []string{"ops", "ops", "active"}, row(lines[3], filepath.Join(h.dags, "projects", "ops")))
 	assert.Equal(t, []string{"weather", "weather", "active"}, row(lines[4], filepath.Join(h.dags, "projects", "weather")))
 
-	stdout, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	// A test's stdin is no terminal, so a delete without --yes removes
+	// nothing and says how to go on.
+	_, _, err = h.runDagu(t, commands, "project", "delete", "Weather")
+	require.EqualError(t, err, "no terminal to confirm the delete of project weather on; pass --yes to delete it")
+	assert.DirExists(t, filepath.Join(h.dags, "projects", "weather"))
+
+	stdout, _, err = h.runDagu(t, commands, "project", "delete", "--yes", "Weather")
 	require.NoError(t, err)
 	assert.Contains(t, stdout, "Deleted project weather")
 	assert.NoDirExists(t, filepath.Join(h.dags, "projects", "weather"))
-	_, _, err = h.runDagu(t, commands, "project", "delete", "default")
+	// Fresh commands, so --yes above does not carry over: the default
+	// project and an unknown one fail at once, with no question.
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "default")
 	require.ErrorIs(t, err, project.ErrDefaultProject)
+	_, _, err = h.runDagu(t, []*cobra.Command{Project()}, "project", "delete", "nowhere")
+	require.EqualError(t, err, `delete project nowhere: project not found: "nowhere"`)
 }
 
 // A migrated project with no DAG directory is active while a file that runs

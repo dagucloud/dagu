@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import LiveSwitch from '../LiveSwitch';
 
-vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ permissions: { runDags: true } }),
+// The workspaces that the user may run DAGs in.
+const execute = vi.hoisted(() => ({ workspaces: [''] }));
+
+vi.mock('@/contexts/AuthContext', () => ({
+  useCanExecuteForWorkspace: (workspace?: string | null) =>
+    execute.workspaces.includes(workspace ?? ''),
 }));
 
 vi.mock('@/hooks/api', () => ({
@@ -17,7 +21,31 @@ vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),
 }));
 
+beforeEach(() => {
+  execute.workspaces = [''];
+});
+
 describe('LiveSwitch', () => {
+  // Suspending a schedule takes the operator role where the DAG belongs.
+  it('is read-only to a user who cannot run the DAG', () => {
+    execute.workspaces = ['ops'];
+    render(
+      <LiveSwitch
+        dag={
+          {
+            fileName: 'nightly',
+            suspended: false,
+            dag: { name: 'nightly', workspace: 'billing' },
+          } as never
+        }
+      />
+    );
+
+    expect(
+      screen.getByRole('switch', { name: 'Schedule for nightly' })
+    ).toBeDisabled();
+  });
+
   it('names the switch after the workflow schedule', () => {
     render(
       <LiveSwitch

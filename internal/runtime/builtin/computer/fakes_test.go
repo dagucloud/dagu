@@ -45,6 +45,9 @@ type fakeBackend struct {
 	// typeErr fails typing, and positionErr reading the pointer's
 	// position, when set.
 	typeErr, positionErr error
+	// sendsToWindows makes the desktop one that sends input to one window
+	// where it is, and windowRefuses makes its windows take none there.
+	sendsToWindows, windowRefuses bool
 	// pointer is where the pointer rests, which Position reports.
 	pointer image.Point
 	// lastEvent and personInputAt are when the desktop last received input
@@ -755,6 +758,45 @@ func (b *fakeBackend) Key(key desktop.Key, down bool) error {
 		onKey(key)
 	}
 	return nil
+}
+
+func (b *fakeBackend) SendsToWindows() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sendsToWindows
+}
+
+// sendIn records input sent to one window, which the desktop does not
+// report as input, or refuses it.
+func (b *fakeBackend) sendIn(event string) error {
+	b.mu.Lock()
+	refuses := b.windowRefuses
+	b.mu.Unlock()
+	if refuses {
+		return desktop.ErrWindowInput
+	}
+	b.recordAccessibility(event)
+	return nil
+}
+
+func (b *fakeBackend) ClickIn(w desktop.WindowID, _, _, clicks int) error {
+	return b.sendIn(fmt.Sprintf("click in %s #%d", w.App, clicks))
+}
+
+func (b *fakeBackend) TypeIn(_ context.Context, w desktop.WindowID, text string) error {
+	return b.sendIn(fmt.Sprintf("type in %s %s", w.App, text))
+}
+
+func (b *fakeBackend) KeyIn(w desktop.WindowID, key desktop.Key, modifiers ...desktop.Key) error {
+	return b.sendIn(fmt.Sprintf("key in %s %s", w.App, strings.Join(append(keyNames(modifiers), string(key)), "+")))
+}
+
+func keyNames(keys []desktop.Key) []string {
+	names := make([]string, 0, len(keys))
+	for _, key := range keys {
+		names = append(names, string(key))
+	}
+	return names
 }
 
 func (b *fakeBackend) Type(text string) error {

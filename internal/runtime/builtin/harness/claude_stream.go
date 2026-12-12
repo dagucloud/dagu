@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,13 +202,30 @@ func normalizeToolName(name string) string {
 	}
 }
 
-// claudeOutcome is the class of one attempt of claude.
-type claudeOutcome struct {
-	kind executor.AgentFailureKind
-	// reason is a short key such as max_tool_iterations or no_result.
-	reason string
-	// detail is a short text for the error, without the answer of the agent.
-	detail string
+// parseClaudeStream reads stdout, the whole stream of an attempt of claude.
+func parseClaudeStream(stdout io.Reader) (agentStream, error) {
+	stream := &claudeStream{}
+	if _, err := io.Copy(stream, stdout); err != nil {
+		return nil, err
+	}
+	stream.Flush()
+	return stream, nil
+}
+
+// transcript implements agentStream.
+func (s *claudeStream) transcript(exitCode int) agentTranscript {
+	transcript := agentTranscript{
+		toolCalls:       s.toolCalls,
+		outcome:         classifyClaude(exitCode, s),
+		bridgeUnreached: s.initSeen && !s.bridgeConnected,
+	}
+	if result := s.result; result != nil {
+		if result.Result != nil {
+			transcript.text = *result.Result
+		}
+		transcript.structuredOutput = result.StructuredOutput
+	}
+	return transcript
 }
 
 // classifyClaude applies Spec 091, "Detection with claude", to an attempt
@@ -215,14 +233,14 @@ type claudeOutcome struct {
 // assistant message, and not the events system/api_retry, since the CLI can
 // recover from them. A text test is a fallback when the structured fields
 // are absent.
-func classifyClaude(exitCode int, stream *claudeStream) claudeOutcome {
+func classifyClaude(exitCode int, stream *claudeStream) agentOutcome {
 	result := stream.result
 	if result == nil {
 		if exitCode != 0 {
-			return claudeOutcome{kind: executor.AgentKindError, reason: "exit",
+			return agentOutcome{kind: executor.AgentKindError, reason: "exit",
 				detail: "the CLI exited with the code " + strconv.Itoa(exitCode) + " and wrote no result message"}
 		}
-		return claudeOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
+		return agentOutcome{kind: executor.AgentKindError, reason: "no_result", detail: "the CLI wrote no result message"}
 	}
 
 	if result.IsError {
@@ -236,26 +254,26 @@ func classifyClaude(exitCode int, stream *claudeStream) claudeOutcome {
 			kind = kindFromText(result.Result)
 		}
 		if kind != executor.AgentKindError {
-			return claudeOutcome{kind: kind, reason: string(kind), detail: "the CLI ended with " + string(kind)}
+			return agentOutcome{kind: kind, reason: string(kind), detail: "the CLI ended with " + string(kind)}
 		}
 	}
 
 	switch {
 	case result.Subtype == "success" && !result.IsError && exitCode == 0:
-		return claudeOutcome{kind: executor.AgentKindOK}
+		return agentOutcome{kind: executor.AgentKindOK}
 	case result.Subtype == "error_max_turns":
-		return claudeOutcome{kind: executor.AgentKindError, reason: "max_tool_iterations",
+		return agentOutcome{kind: executor.AgentKindError, reason: "max_tool_iterations",
 			detail: "the CLI reached max_tool_iterations before an answer"}
 	case result.Subtype == "error_max_structured_output_retries":
-		return claudeOutcome{kind: executor.AgentKindError, reason: "schema_mismatch",
+		return agentOutcome{kind: executor.AgentKindError, reason: "schema_mismatch",
 			detail: "the CLI ended with error_max_structured_output_retries"}
 	case result.Subtype == "success" && exitCode != 0:
-		return claudeOutcome{kind: executor.AgentKindError, reason: "exit",
+		return agentOutcome{kind: executor.AgentKindError, reason: "exit",
 			detail: "the CLI reported success and exited with the code " + strconv.Itoa(exitCode)}
 	case result.Subtype != "" && result.Subtype != "success":
-		return claudeOutcome{kind: executor.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
+		return agentOutcome{kind: executor.AgentKindError, reason: result.Subtype, detail: "the CLI ended with " + result.Subtype}
 	default:
-		return claudeOutcome{kind: executor.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
+		return agentOutcome{kind: executor.AgentKindError, reason: "error", detail: "the CLI ended with an error result"}
 	}
 }
 

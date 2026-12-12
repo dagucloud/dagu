@@ -25,14 +25,17 @@ import StatusChip from '@/components/ui/status-chip';
 import { CircleStop, Play, RotateCcw, X } from 'lucide-react';
 import React from 'react';
 import { components, Status } from '../../../../api/v1/schema';
-import { useCanManageProfiles } from '../../../../contexts/AuthContext';
-import { useConfig } from '../../../../contexts/ConfigContext';
+import {
+  useCanExecuteForWorkspace,
+  useCanManageProfiles,
+} from '../../../../contexts/AuthContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useRequestProject } from '../../../../contexts/ProjectContext';
 import { useUnsavedChanges } from '../../../../contexts/UnsavedChangesContext';
 import { useClient, useQuery } from '../../../../hooks/api';
 import { whenEnabled } from '../../../../hooks/queryUtils';
 import ConfirmModal from '@/components/ui/confirm-dialog';
+import { workspaceNameFromLabels } from '@/lib/workspace';
 import LabeledItem from '@/components/ui/labeled-item';
 import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
 import { getDAGRunTerminateActionDetails } from '../../../dag-runs/components/common/terminateAction';
@@ -135,7 +138,10 @@ function DAGActions({
     markActions ? action : undefined;
   const { ts } = useI18n();
   const dagContext = React.useContext(DAGContext);
-  const config = useConfig();
+  // Start, Stop, and Retry take the operator role where the DAG belongs.
+  const canExecute = useCanExecuteForWorkspace(
+    workspaceNameFromLabels([...(dag?.labels ?? []), ...(dag?.tags ?? [])])
+  );
   const { hasUnsavedChanges, canSave, save } = useUnsavedChanges();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
@@ -363,7 +369,7 @@ function DAGActions({
 
   const restartAfterSec = getRestartAfterStopSec(dag, service);
 
-  if (!dag || !config.permissions.runDags) {
+  if (!dag || !canExecute) {
     return <></>;
   }
 

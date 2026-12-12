@@ -232,6 +232,20 @@ export function useIsAdmin(): boolean {
 }
 
 /**
+ * Whether the user can open the API keys page: an admin, or while projects
+ * are on, a manager of a project, who manages the keys limited to the
+ * projects they manage.
+ */
+export function useCanManageAPIKeys(): boolean {
+  const isAdmin = useIsAdmin();
+  const { enabled, projects } = useProjects();
+  return (
+    isAdmin ||
+    (enabled && projects.some((project) => project.role === UserRole.manager))
+  );
+}
+
+/**
  * Like useIsAdmin, but false outside an AuthProvider instead of an error. A
  * hint that only an administrator can act on uses it, so that a form that a
  * host renders with no sign-in still works.
@@ -427,13 +441,30 @@ export function useCanExecute(): boolean {
 }
 
 export function useCanExecuteForWorkspace(workspace?: string | null): boolean {
+  return useWorkspaceExecuteCheck()(workspace);
+}
+
+/**
+ * Returns a check for whether the current user can run DAGs in a workspace,
+ * for lists whose items belong to different workspaces.
+ */
+export function useWorkspaceExecuteCheck(): (
+  workspace?: string | null
+) => boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
-  if (!config.permissions.runDags) return false;
-  if (config.authMode !== 'builtin') return true;
-  if (!user) return false;
-  return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+  const { authMode } = config;
+  const { runDags } = config.permissions;
+  return useCallback(
+    (workspace?: string | null) => {
+      if (!runDags) return false;
+      if (authMode !== 'builtin') return true;
+      if (!user) return false;
+      return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.operator);
+    },
+    [authMode, roleIn, runDags, user]
+  );
 }
 
 export function useCanAccessSystemStatus(): boolean {

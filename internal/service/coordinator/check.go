@@ -321,7 +321,8 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 		return nil
 	}
 	// The health service takes no credential; the worker list does.
-	if _, err := coordinatorv1.NewCoordinatorServiceClient(conn).GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{}); err != nil {
+	workers, err := coordinatorv1.NewCoordinatorServiceClient(conn).GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
+	if err != nil {
 		if isRequireTLSRefusal(err) {
 			return requireTLSError{source: h2cSource}
 		}
@@ -329,6 +330,9 @@ func checkAnswer(ctx context.Context, config *Config, plan connectionPlan, host,
 			return removedWorkerError{}
 		}
 		return fmt.Errorf("serving, but %w", callError(config, err))
+	}
+	if config.Projects && !workers.GetProjects() {
+		return errors.New("serving, but the worker takes no task from it: it " + withoutProjects)
 	}
 	return nil
 }

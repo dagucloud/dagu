@@ -23,6 +23,10 @@ import (
 // may be upgraded in place meanwhile.
 const olderCoordinatorRecheck = 5 * time.Minute
 
+// withoutProjects says why a worker with projects on takes no task from a
+// coordinator, and what to change.
+const withoutProjects = "answers without projects, as it runs a Dagu version older than this worker's or has projects off; upgrade it to the worker's version and turn projects on"
+
 // errNoCoordinatorServesProjects fails a poll or heartbeat of a worker with
 // projects on while every coordinator it knows answered without projects.
 var errNoCoordinatorServesProjects = fmt.Errorf("no coordinator serves projects: every coordinator answers without projects, so it runs a Dagu version older than this worker's %s or has projects off; upgrade the coordinators to %s and turn projects on",
@@ -108,7 +112,7 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 // and the task returns to the queue.
 func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
 	if cli.older.refuse(member, time.Now()) {
-		logger.Warn(ctx, "Taking no task from a coordinator that answers without projects: it runs a Dagu version older than this worker's, or has projects off; upgrade it to the worker's version and turn projects on",
+		logger.Warn(ctx, "Taking no task from a coordinator that "+withoutProjects,
 			slog.String("coordinator-id", member.ID),
 			tag.Host(member.Host),
 			tag.Port(member.Port),

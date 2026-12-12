@@ -393,6 +393,29 @@ func TestProjectCatalogInPlaceFiles(t *testing.T) {
 	assert.Empty(t, l.inPlace.files["weather"])
 }
 
+// A missing project, whose DAG directory is gone and which runs no file in
+// place, has no DAGs. Its catalog is empty rather than an error, so pages
+// and searches that read every project the caller can see still answer,
+// and reading it does not make the directory again.
+func TestProjectCatalogMissingDir(t *testing.T) {
+	t.Parallel()
+
+	l := newProjectLayout(t)
+	writeDAG(t, filepath.Join(l.dir("weather"), "forecast.yaml"))
+	// A project keeps its DAG index in its state directory.
+	weather := l.store("weather", WithIndexDir(t.TempDir()))
+	catalog, err := weather.Catalog(t.Context())
+	require.NoError(t, err)
+	require.Len(t, catalog.Items, 1)
+
+	require.NoError(t, os.RemoveAll(l.dir("weather")))
+	catalog, err = weather.Catalog(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, catalog.Items)
+	assert.Empty(t, catalog.Issues)
+	assert.NoDirExists(t, l.dir("weather"))
+}
+
 // A default-project file that migration recorded for an unsettled
 // workspace label does not load on an install that had workspaces. On one
 // that had none it loads, and a caller whose only role in the default

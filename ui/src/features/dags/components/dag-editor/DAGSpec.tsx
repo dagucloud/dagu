@@ -69,7 +69,7 @@ import {
 } from './customActionSchema';
 import type { QuickFixSource } from './quickFixProvider';
 import { childDocumentSpan, replaceSpan } from './childDocument';
-import { DocumentTabs } from './DocumentTabs';
+import { DocumentPicker } from './DocumentPicker';
 import { buildIssueMarkers } from './issueMarkers';
 import { issueRows } from './issueRows';
 import { IssuesPopover } from './IssuesPopover';
@@ -120,6 +120,7 @@ import type {
   CodeEditorLike,
   VisualEditorValidation,
 } from '@/features/visual-editor';
+import { useCanvasToolbarHost } from '@/features/visual-editor/canvas/toolbarHost';
 import type {
   DagType,
   EditResult,
@@ -1130,6 +1131,7 @@ function DAGSpec({
   // From md the toggles of the toolbar row swap the docks: the YAML dock has
   // no header, and so no switch button.
   const phone = !useMediaQuery(WIDE_QUERY, true);
+  const hostedCanvas = useCanvasToolbarHost() !== undefined;
   // The step that the YAML shows alone: the schema docs follow it.
   const [yamlStepPath, setYamlStepPath] = React.useState<string[] | null>(null);
   // Where the visual editor puts its controls in the bar of the YAML drawer.
@@ -1859,8 +1861,8 @@ function DAGSpec({
   // A file with several documents shows one at a time. The parent is the
   // one that the editor edits; a sub-DAG shows read-only, as its YAML is part
   // of the same text.
-  const documentTabs = hasLocalDags ? (
-    <DocumentTabs
+  const documentPicker = hasLocalDags ? (
+    <DocumentPicker
       value={activeTab}
       onChange={switchDocument}
       documents={[
@@ -1874,6 +1876,9 @@ function DAGSpec({
       ]}
     />
   ) : null;
+  // The workspace hides its canvas toolbar row on phones.
+  const pickerInPhoneRow = phone && hostedCanvas;
+  const toolbarPicker = pickerInPhoneRow ? null : documentPicker;
 
   // Opening a step that calls a workflow opens that workflow: the child run
   // in the shown run, else the tab of a child workflow of this file, else
@@ -2368,6 +2373,11 @@ function DAGSpec({
                   )}
 
                 <div className="flex min-h-80 min-w-0 flex-1 flex-col">
+                  {pickerInPhoneRow && documentPicker && (
+                    <div className="flex shrink-0 items-center px-2 py-1 [&>button]:min-h-10 [&>button]:max-w-full">
+                      {documentPicker}
+                    </div>
+                  )}
                   {activeTab === 'parent' ? (
                     <React.Suspense fallback={null}>
                       <InspectorViewProvider
@@ -2430,7 +2440,7 @@ function DAGSpec({
                           initialYamlMode={yamlKind}
                           initialWorkflowOpen={workflowOpen}
                           onWorkflowOpenChange={setWorkflowOpen}
-                          toolbarStart={documentTabs}
+                          toolbarStart={toolbarPicker}
                           toolbarTrail={specActions}
                           yamlTools={
                             yamlKind === 'file' ? yamlTools : undefined
@@ -2507,7 +2517,7 @@ function DAGSpec({
                         editable={editable}
                         isDirty={localHasUnsavedChanges}
                         savedText={savedChildText}
-                        toolbarStart={documentTabs}
+                        toolbarStart={toolbarPicker}
                         toolbarTrail={childTrail}
                         onRevertToSave={
                           editable ? requestChildRevert : undefined
@@ -2546,7 +2556,7 @@ function DAGSpec({
                         workflowPanel={<WorkflowPanel dag={preview.dag} />}
                         // The order of the parent: selector, Workflow, YAML,
                         // then the actions.
-                        toolbarStart={documentTabs}
+                        toolbarStart={toolbarPicker}
                         toolbarTrail={childTrail}
                         onSelectStep={(name) => {
                           setSelectedSpecStepName(name);

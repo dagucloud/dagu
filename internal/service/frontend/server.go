@@ -615,7 +615,11 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		apiOpts = append(apiOpts, apiv1.WithProjectAccess(projectaccess.New(stores.Projects)))
 	}
 	if stores.ProjectLifecycle != nil {
-		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(stores.ProjectLifecycle))
+		lifecycle := stores.ProjectLifecycle
+		if setup.ProjectStores != nil {
+			lifecycle = followingLifecycle{ProjectLifecycle: lifecycle, stores: setup.ProjectStores, wait: followWait}
+		}
+		apiOpts = append(apiOpts, apiv1.WithProjectLifecycle(lifecycle))
 	}
 
 	var externalAuthz *extauthz.Authorizer
@@ -845,6 +849,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			notificationservice.WithProjectsEnabled(cfg.ProjectsEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
+		}
+		if setup.ProjectStores != nil && stores.Projects != nil {
+			projects := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
+			notificationOpts = append(notificationOpts, notificationservice.WithProjectDisplayName(func() string {
+				p, err := projects.Get(ctx, projectName)
+				if err != nil {
+					return ""
+				}
+				return p.DisplayName
+			}))
 		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.

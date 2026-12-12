@@ -6,16 +6,23 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { usePageLeaveGuard, useProjects } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
-import { PROJECT_PARAM } from '@/lib/project';
+import {
+  PROJECT_PARAM,
+  projectLink,
+  showsProjectResource,
+} from '@/lib/project';
 import { normalizeWikiPagePathFromURL } from '@/pages/wiki/lib/wiki-page-url';
 
 type Client = ReturnType<typeof useClient>;
 
-// Pages of one DAG, run, or wiki page. A switch keeps a DAG or wiki page
-// when the other project has one of that name, and shows the list otherwise.
+// Pages of one DAG, run, wiki page, queue, or connection. A switch keeps a
+// DAG, wiki page, queue, or connection page when the other project has one of
+// that name, and shows the list otherwise.
 const DAG_PAGE = /^\/dags\/([^/]+)/;
 const LOG_TABS = new Set(['log', 'dagRun-log']);
 const WIKI_PAGE = /^\/wiki\/(.+)$/;
+const QUEUE_PAGE = /^\/queues\/([^/]+)\/?$/;
+const CONNECTION_PAGE = /^\/connections\/([^/]+)\/?$/;
 const RUN_PAGE = /^\/(dag-runs\/[^/]+\/[^/]+|backfills\/[^/]+)/;
 
 function decoded(segment: string): string {
@@ -40,9 +47,32 @@ async function found(read: Promise<{ response: Response }>): Promise<boolean> {
 
 /**
  * The page of project that matches the page at pathname and search in the
- * project shown before.
+ * project shown before. Its address names project where it names one: on a
+ * page of one resource, and where a link named the project shown before,
+ * which would otherwise select that project again.
  */
 export async function equivalentPage(
+  client: Client,
+  remoteNode: string,
+  project: string,
+  pathname: string,
+  search: string
+): Promise<string> {
+  const page = await matchingPage(
+    client,
+    remoteNode,
+    project,
+    pathname,
+    search
+  );
+  const path = page.split('?', 1)[0]!;
+  return showsProjectResource(path) ||
+    new URLSearchParams(search).has(PROJECT_PARAM)
+    ? projectLink(page, project)
+    : page;
+}
+
+async function matchingPage(
   client: Client,
   remoteNode: string,
   project: string,
@@ -84,15 +114,36 @@ export async function equivalentPage(
     );
     return exists ? pathname : '/wiki';
   }
+  const queue = QUEUE_PAGE.exec(pathname);
+  if (queue) {
+    const exists = await found(
+      client.GET('/queues/{name}', {
+        params: {
+          path: { name: decoded(queue[1]!) },
+          query: { remoteNode, project },
+        },
+      })
+    );
+    return exists ? pathname : '/queues';
+  }
+  const connection = CONNECTION_PAGE.exec(pathname);
+  if (connection) {
+    const exists = await found(
+      client.GET('/connections/{name}', {
+        params: {
+          path: { name: decoded(connection[1]!) },
+          // The connections page reads the local server only.
+          query: { remoteNode: 'local', project },
+        },
+      })
+    );
+    return exists ? pathname : '/connections';
+  }
   if (RUN_PAGE.test(pathname)) {
     return '/dag-runs';
   }
-  // A list or settings page shows the same in every project. A link's
-  // project leaves the URL, which would select it again.
-  const query = new URLSearchParams(search);
-  query.delete(PROJECT_PARAM);
-  const rest = query.toString();
-  return rest ? `${pathname}?${rest}` : pathname;
+  // A list or settings page shows the same in every project.
+  return `${pathname}${search}`;
 }
 
 /**

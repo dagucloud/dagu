@@ -130,17 +130,13 @@ func TestRemoteStatusJSONIntegration(t *testing.T) {
 	server := test.SetupServer(t)
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, fileName, []byte(fmt.Sprintf(`name: %s
 params:
-  - MODE=ok
+  - CODE=0
 steps:
   - name: work
     run: echo working
 handler_on:
   exit:
-    run: |
-      if [ "${MODE}" = "fail-exit" ]; then
-        exit 1
-      fi
-      echo done
+    run: exit ${CODE}
 `, dagName)))
 
 	baseURL := fmt.Sprintf("http://%s:%d/api/v1", server.Config.Server.Host, server.Config.Server.Port)
@@ -168,11 +164,11 @@ handler_on:
 		}, 10*time.Second, 50*time.Millisecond)
 	}
 
-	_, stderr, err := runRemoteCLI(t, "start", "--context=review", "--run-id=remote-1-ok", fileName, "--", "MODE=ok")
+	_, stderr, err := runRemoteCLI(t, "start", "--context=review", "--run-id=remote-1-ok", fileName, "--", "CODE=0")
 	require.NoError(t, err, "stderr: %s", stderr)
 	waitStatus(t, "remote-1-ok", ir.Succeeded)
 
-	_, stderr, err = runRemoteCLI(t, "start", "--context=review", "--run-id=remote-2-fail", fileName, "--", "MODE=fail-exit")
+	_, stderr, err = runRemoteCLI(t, "start", "--context=review", "--run-id=remote-2-fail", fileName, "--", "CODE=1")
 	require.NoError(t, err, "stderr: %s", stderr)
 	waitStatus(t, "remote-2-fail", ir.Failed)
 

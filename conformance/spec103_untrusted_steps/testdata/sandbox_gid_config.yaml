@@ -1,3 +1,3 @@
 sandbox:
-  uid: 10001
+  mode: user
   gid: 10001

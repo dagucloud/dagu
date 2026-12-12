@@ -96,6 +96,10 @@ type run struct {
 	app     *desktopLease
 	appName string
 	own     *desktop.WindowID
+	// ownInputOff is set once the step's own window could not take input
+	// where it is, so the rest of the step sends its input to the desktop.
+	// ownInputLost marks the action that found it out, which sent nothing.
+	ownInputOff, ownInputLost bool
 	// granted records that a person let the step use the screen, acted
 	// that an element acted in the operation running now, and driving that
 	// a model drives it; see wantsScreen. paused is what an act carried

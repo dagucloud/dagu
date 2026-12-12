@@ -103,6 +103,38 @@ func TestCheckDialTimeout(t *testing.T) {
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
 }
 
+// A worker with projects on takes no task from a coordinator that answers
+// without projects, as an older one does, so its check fails there with the
+// worker's own reason. A worker with projects off checks as before.
+func TestCheckCoordinatorWithoutProjects(t *testing.T) {
+	t.Parallel()
+
+	serve := func(projects bool) string {
+		healthServer := health.NewServer()
+		healthServer.SetServingStatus("", grpc_health_v1.HealthCheckResponse_SERVING)
+		server, addr := startMockServerWithHealth(t, &mockCoordinatorService{
+			getWorkersFunc: func(context.Context, *coordinatorv1.GetWorkersRequest) (*coordinatorv1.GetWorkersResponse, error) {
+				return &coordinatorv1.GetWorkersResponse{Projects: projects}, nil
+			},
+		}, healthServer)
+		t.Cleanup(server.Stop)
+		return addr
+	}
+	older, current := serve(false), serve(true)
+	worker := coordinator.DefaultConfig()
+	worker.Projects = true
+
+	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
+	assert.False(t, result.Passed())
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without projects, as it runs a Dagu version older than this worker's or has projects off; upgrade it to the worker's version and turn projects on")
+
+	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
+	assert.True(t, result.Passed(), "%+v", result)
+
+	result = coordinator.Check(t.Context(), coordinator.DefaultConfig(), checkMember(t, older))
+	assert.True(t, result.Passed(), "%+v", result)
+}
+
 func TestCheckTokenRefused(t *testing.T) {
 	t.Parallel()
 

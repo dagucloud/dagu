@@ -591,8 +591,8 @@ func rawLabels(raw any) [][2]string {
 }
 
 // registerWorkspaces registers the project of plan for each workspace, with
-// the records of its DAGs and files, and records it in each of its state
-// directories.
+// the records of its DAGs and files, makes its DAG directory where it can, and
+// records it in each of its state directories.
 func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspacePlan) error {
 	registry := projectregistry.New(cfg.Paths.DataDir)
 	fileOwner := fileStateOwners(plan.dags)
@@ -616,6 +616,15 @@ func registerWorkspaces(ctx context.Context, cfg *config.Config, plan workspaceP
 		paths, err := cfg.ProjectPaths(p.Name)
 		if err != nil {
 			return err
+		}
+		// As a created project does, it gets its DAG directory, so DAGs can
+		// be added to it and it is not missing without a file in place. Its
+		// files run in place without it, so a directory that cannot be made
+		// does not stop the upgrade.
+		if err := fileutil.MkdirAll(paths.DAGsDir, dirPerm); err != nil {
+			logger.Warn(ctx, "Could not make the DAG directory of a project made from a workspace; "+
+				"its files still run in place, and DAGs can be added to it once the directory exists",
+				tag.Name(p.Name), tag.Dir(paths.DAGsDir), tag.Error(err))
 		}
 		for _, dir := range paths.RecordDirs {
 			if err := projectrecord.Write(dir, projectrecord.Record{ID: p.ID, Name: p.Name}); err != nil {
