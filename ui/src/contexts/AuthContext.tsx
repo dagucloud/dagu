@@ -300,13 +300,20 @@ export function useCanWriteCalendars(): boolean {
 export const useCanWriteForWorkspace: (workspace?: string | null) => boolean =
   useCanWrite;
 
-/** Whether the user can change saved views, which takes the developer role. */
+/**
+ * Whether the user can change saved views, which takes the developer role
+ * server-wide or in the selected project. The server checks each view.
+ */
 export function useCanManageViews(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(user.role, UserRole.developer);
+  return (
+    roleAtLeast(user.role, UserRole.developer) ||
+    roleAtLeast(projectRole, UserRole.developer)
+  );
 }
 
 /**

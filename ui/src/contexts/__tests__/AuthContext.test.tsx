@@ -14,6 +14,7 @@ import {
   useCanExecute,
   useCanExecuteForWorkspace,
   useCanManageAPIKeys,
+  useCanManageViews,
   useCanManageWebhooks,
   useCanTestNodes,
   useCanWrite,
@@ -289,6 +290,25 @@ describe('project-scoped permission hooks', () => {
         { id: 'user-1', username: 'grantee' },
         projectRole,
         () => ({ manage: useCanManageAPIKeys() })
+      );
+
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      expect(result.current.manage).toBe(manage);
+    }
+  );
+
+  // The server lets a developer of a project edit the saved views that its
+  // grants reach, such as those of a migrated v2 workspace.
+  it.each([
+    { projectRole: UserRole.developer, manage: true },
+    { projectRole: UserRole.operator, manage: false },
+  ])(
+    'let a $projectRole grant manage saved views: $manage',
+    async ({ projectRole, manage }) => {
+      const { result } = renderInProject(
+        { id: 'user-1', username: 'grantee' },
+        projectRole,
+        () => ({ manage: useCanManageViews() })
       );
 
       await waitFor(() => expect(result.current.user).not.toBeNull());
