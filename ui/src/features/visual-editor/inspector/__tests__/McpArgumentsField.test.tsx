@@ -30,6 +30,31 @@ const lastArguments = (onChange: ReturnType<typeof vi.fn>) =>
 const trackerWith = (...tools: ConnectionTool[]) =>
   ready([tracker({ state: 'ready', servers: [{ server: '', tools }] })]);
 
+/** A tool with an integer, and lists of integers, objects and any values. */
+const batch: ConnectionTool = {
+  name: 'batch',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      count: { type: 'integer' },
+      ids: { type: 'array', items: { type: 'integer' } },
+      rows: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            n: { type: 'integer' },
+            kind: { type: 'string', enum: ['a', 'b'] },
+            meta: {},
+          },
+        },
+      },
+      anys: { type: 'array', items: {} },
+      filter: {},
+    },
+  },
+};
+
 const pickTool = (name: string) =>
   fireEvent.click(
     within(openTools()).getByRole('option', { name: new RegExp(`^${name}`) })
@@ -477,6 +502,102 @@ describe('McpArgumentsField', () => {
 
     act(() => json.blur());
     expect(screen.getByRole('button', { name: 'Fields' })).toBeVisible();
+  });
+
+  // A written editor gives way once its key takes a value from outside,
+  // and does not come back for a later value that equals the written one.
+  it('drops a written editor for a value from outside', () => {
+    const view = renderMcpCall(
+      issue({ labels: '${steps.tags.outputs.list}', title: 't' })
+    );
+    const labels = screen.getByRole('textbox', { name: 'labels' });
+    act(() => labels.focus());
+    fireEvent.change(labels, { target: { value: '' } });
+    act(() => screen.getByLabelText(/^title/).focus());
+
+    view.setFormData(issue({ labels: ['x'], title: 't' }));
+    view.setFormData(issue({ title: 't2' }));
+    expect(screen.queryByRole('textbox', { name: 'labels' })).toBeNull();
+  });
+
+  // rjsf stores a value cleared in a list as null, in an item and in an
+  // object of an item, and leaves out one cleared beside the lists. The
+  // field takes either for its own clear, keeps its control and the focus,
+  // and still follows a value from outside.
+  it.each([false, true])(
+    'keeps the control of a value cleared in a list (strict: %s)',
+    (strict) => {
+      const view = renderMcpCall(
+        {
+          connection: 'tracker',
+          tool: 'batch',
+          arguments: {
+            count: '${a.b}',
+            ids: ['${x.y}'],
+            rows: [{ n: '${c.d}', kind: '${k.k}', meta: 'text' }],
+            anys: ['plain'],
+          },
+        },
+        { connections: trackerWith(batch), strict }
+      );
+      const shown = ['${a.b}', '${x.y}', '${c.d}', '${k.k}', 'text', 'plain'];
+      for (const value of shown) {
+        const input = screen.getByDisplayValue(value);
+        act(() => input.focus());
+        fireEvent.change(input, { target: { value: '' } });
+        expect(input).toBeInTheDocument();
+        expect(input).toHaveFocus();
+      }
+      expect(lastArguments(view.onChange)).toEqual({
+        count: undefined,
+        ids: [null],
+        rows: [{ n: null, kind: null, meta: null }],
+        anys: [null],
+      });
+
+      view.setFormData({
+        connection: 'tracker',
+        tool: 'batch',
+        arguments: {
+          count: 4,
+          ids: [5],
+          rows: [{ n: 6, kind: 'a' }],
+          anys: [{}],
+        },
+      });
+      expect(screen.getByDisplayValue('4')).toHaveAttribute('type', 'number');
+      expect(screen.getByDisplayValue('5')).toHaveAttribute('type', 'number');
+      expect(screen.getByDisplayValue('6')).toHaveAttribute('type', 'number');
+      expect(screen.getByDisplayValue('{}').tagName).toBe('TEXTAREA');
+    }
+  );
+
+  // An emptied JSON editor stays empty, though rjsf stores null for an
+  // item of a list, and takes the next JSON as typed.
+  it('empties the JSON of an input and of a list item', () => {
+    const view = renderMcpCall(
+      {
+        connection: 'tracker',
+        tool: 'batch',
+        arguments: { filter: { state: 'open' }, anys: [{ a: 1 }] },
+      },
+      { connections: trackerWith(batch) }
+    );
+    const filter = screen.getByRole('textbox', { name: 'filter' });
+    // The query reads the JSON with its whitespace collapsed.
+    const item = screen.getByDisplayValue('{ "a": 1 }');
+    for (const json of [filter, item]) {
+      act(() => json.focus());
+      fireEvent.change(json, { target: { value: '' } });
+      expect(json).toHaveValue('');
+      expect(json).toHaveFocus();
+      expect(json).not.toHaveAttribute('aria-invalid');
+      fireEvent.change(json, { target: { value: '[1]' } });
+    }
+    expect(lastArguments(view.onChange)).toEqual({
+      filter: [1],
+      anys: [[1]],
+    });
   });
 
   // JSON of another type than the input's is sent as typed, and marked.

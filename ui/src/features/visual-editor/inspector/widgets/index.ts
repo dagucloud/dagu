@@ -38,6 +38,11 @@ export interface InspectorFormContext {
   candidates: ReferenceCandidate[];
   /** The connections that the connection fields offer. */
   connections: EditorConnections;
+  /**
+   * Counts the times that the data of the form was replaced with a value
+   * from outside the form (`formRevision`).
+   */
+  revision: number;
 }
 
 /** Widgets of the parameters form: the Dagu widgets with reference-aware text. */

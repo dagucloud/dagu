@@ -165,12 +165,17 @@ export function ready(list: EditorConnectionHint[]): EditorConnections {
 /** Renders the mcp.call form with connections. */
 export function renderMcpCall(
   formData: Record<string, unknown>,
-  options: { connections?: EditorConnections; disabled?: boolean } = {}
+  options: {
+    connections?: EditorConnections;
+    disabled?: boolean;
+    strict?: boolean;
+  } = {}
 ) {
   return renderInspectorForm(mcpCallSchema, formData, {
     uiSchema: buildUiSchema(mcpCallSchema, PATTERN),
     connections: options.connections ?? ready([tracker(), work(), github]),
     disabled: options.disabled,
+    strict: options.strict,
   });
 }
 

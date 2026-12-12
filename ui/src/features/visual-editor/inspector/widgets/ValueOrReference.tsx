@@ -10,6 +10,7 @@ import { ReferenceInput } from '@/features/visual-editor/references';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { cn } from '@/lib/utils';
+import { formRevision, useOutsideChange } from './formRevision';
 import { contextCandidates } from './ReferenceTextWidget';
 
 export type ScalarKind = 'integer' | 'number' | 'boolean';
@@ -107,37 +108,24 @@ function listedValues(schema: RJSFSchema): Choice[] {
 const KEPT_CHOICE = 'kept';
 
 /**
- * value as a key of its own: equal values give equal keys, whatever copies
- * of them rjsf makes, and no value gives an empty key.
- */
-export function valueKey(value: unknown): string {
-  return value === undefined ? '' : JSON.stringify(value);
-}
-
-/**
  * The mode of a field that takes its value in several ways (`ModeToggle`).
  * It starts as derive gives it for the value, and `pick` sets the user's
- * choice. A value that the field did not send, as by undo, an edit of the
- * YAML or a refresh, gives the derived mode again, whether the field has
- * the focus or not. `sent` records each value that the field sends, so that
- * its own edits keep the mode under the cursor.
+ * choice. A value from outside the form (`useOutsideChange`), as by undo,
+ * an edit of the YAML or a refresh, gives the derived mode again, whether
+ * the field has the focus or not. The field's own edits keep the mode, in
+ * whatever form rjsf stores them.
  */
 export function useValueMode<M extends string>(
   value: unknown,
+  revision: number,
   derive: (value: unknown) => M
-): { mode: M; pick: (mode: M) => void; sent: (value: unknown) => void } {
-  const key = valueKey(value);
-  const [state, setState] = useState(() => ({ key, mode: derive(value) }));
-  let { mode } = state;
-  if (state.key !== key) {
-    mode = derive(value);
-    setState({ key, mode });
+): { mode: M; pick: (mode: M) => void } {
+  const outside = useOutsideChange(value, revision);
+  const [mode, setMode] = useState(() => derive(value));
+  if (outside && derive(value) !== mode) {
+    setMode(derive(value));
   }
-  return {
-    mode,
-    pick: (next) => setState((prev) => ({ ...prev, mode: next })),
-    sent: (next) => setState((prev) => ({ ...prev, key: valueKey(next) })),
-  };
+  return { mode, pick: setMode };
 }
 
 /**
@@ -261,8 +249,9 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
   const { ts } = useI18n();
   const kind = valueKind(schema);
   const choices = kind === 'choice' ? listedValues(schema) : [];
-  const { mode, pick, sent } = useValueMode<'value' | 'reference'>(
+  const { mode, pick } = useValueMode<'value' | 'reference'>(
     formData,
+    formRevision(registry.formContext),
     (value) => {
       if (kind === 'choice') {
         return value === undefined ||
@@ -276,10 +265,7 @@ export function ValueOrReferenceField(props: FieldProps): ReactElement {
   );
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
-  const send = (value: unknown) => {
-    sent(value);
-    onChange(value, fieldPathId.path);
-  };
+  const send = (value: unknown) => onChange(value, fieldPathId.path);
 
   let input: ReactElement;
   if (mode === 'reference') {

@@ -194,6 +194,32 @@ describe('ParametersSection', () => {
     expect(Object.getOwnPropertyDescriptor(row, '__proto__')?.value).toBe('p');
   });
 
+  // rjsf stores a value cleared in a list item as null: the field keeps its
+  // reference box through the write and its echo. A value from outside
+  // that comes before the write wins, and gives the field its control.
+  it('keeps a reference cleared in a list item until a value from outside', () => {
+    const at = (n: unknown) => rowsStep({ rows: [{ n, name: 'r' }] });
+    const { onEdit, setStep } = setup(at('${c.d}'), {
+      customActions: [ROWS_ACTION],
+    });
+    const n = screen.getByDisplayValue('${c.d}');
+    act(() => n.focus());
+    fireEvent.change(n, { target: { value: '' } });
+    wait();
+    expect(onEdit).toHaveBeenCalledWith(
+      expect.objectContaining({ path: ['with', 'rows', 0, 'n'], value: null })
+    );
+    setStep(at(null));
+    expect(n).toBeInTheDocument();
+    expect(n).toHaveFocus();
+
+    fireEvent.change(n, { target: { value: '${e.f}' } });
+    setStep(at(5));
+    wait();
+    expect(screen.getByDisplayValue('5')).toHaveAttribute('type', 'number');
+    expect(onEdit).toHaveBeenCalledTimes(1);
+  });
+
   it('emits nothing on mount and unmount', () => {
     const { onEdit, unmount } = setup(httpStepWithHeaders);
     wait();

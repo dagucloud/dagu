@@ -17,6 +17,7 @@ import { ReferenceInput } from '@/features/visual-editor/references';
 import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import type { ReferenceCandidate } from '../../contracts';
+import { formRevision, useOutsideKeys } from './formRevision';
 import { JsonValueEditor } from './JsonValueField';
 import { namedTool, useMcpCall } from './mcpCall';
 import { useFocusWithin } from './mcpFieldParts';
@@ -32,12 +33,7 @@ import {
   shapeTypes,
   type ObjectShape,
 } from './toolInput';
-import {
-  FieldLabel,
-  ModeToggle,
-  useValueMode,
-  valueKey,
-} from './ValueOrReference';
+import { FieldLabel, ModeToggle, useValueMode } from './ValueOrReference';
 
 const ARGUMENT_MODES = [
   ['fields', 'Fields'],
@@ -53,31 +49,40 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-const NOTHING_WRITTEN: ReadonlyMap<string, string> = new Map();
+const NOTHING_WRITTEN: ReadonlySet<string> = new Set();
 
-// The key of the arguments as a whole, among the values written.
+// The key of the arguments as a whole, among the keys written.
 const WHOLE = '';
 
 /**
- * The values that the user wrote in text or JSON editors, by key, while the
- * focus stays in the arguments. An editor that stands for an input of
- * another shape keeps its place while its key holds the value it wrote, so
- * that a value that starts to fit its input does not swap the control
- * under the cursor. A value from outside, and the focus leaving, give each
- * key the control that its value and input call for.
+ * The keys of values that the user wrote in text or JSON editors, while
+ * the focus stays in the arguments. An editor that stands for an input of
+ * another shape keeps its place while its key is written, so that a value
+ * that starts to fit its input does not swap the control under the cursor.
+ * A value of the key from outside the form (`useOutsideKeys`), and the
+ * focus leaving, give the key the control that its value and input call
+ * for.
  */
-function useWritten(focused: boolean): {
-  holds(key: string, value: unknown): boolean;
-  wrote(key: string, value: unknown): void;
-} {
+function useWritten(
+  focused: boolean,
+  values: Readonly<Record<string, unknown>>,
+  revision: number
+): { holds(key: string): boolean; wrote(key: string): void } {
+  const outside = useOutsideKeys(values, revision);
   const [written, setWritten] = useState(NOTHING_WRITTEN);
-  if (!focused && written !== NOTHING_WRITTEN) {
-    setWritten(NOTHING_WRITTEN);
+  let held = written;
+  if (!focused) {
+    held = NOTHING_WRITTEN;
+  } else if ([...written].some((key) => outside.has(key))) {
+    held = new Set([...written].filter((key) => !outside.has(key)));
+  }
+  if (held !== written) {
+    setWritten(held);
   }
   return {
-    holds: (key, value) => written.get(key) === valueKey(value),
-    wrote: (key, value) =>
-      setWritten((prev) => new Map(prev).set(key, valueKey(value))),
+    holds: (key) => held.has(key),
+    wrote: (key) =>
+      setWritten((prev) => (prev.has(key) ? prev : new Set(prev).add(key))),
   };
 }
 
@@ -101,6 +106,7 @@ interface OtherArgument {
 function OtherArguments({
   shape,
   values,
+  revision,
   tool,
   locked,
   candidates,
@@ -109,6 +115,7 @@ function OtherArguments({
 }: {
   shape: ObjectShape;
   values: Record<string, unknown>;
+  revision: number;
   tool: string;
   locked: boolean;
   candidates: ReferenceCandidate[];
@@ -231,6 +238,7 @@ function OtherArguments({
                   id={rowId(index)}
                   label={key}
                   value={value}
+                  revision={revision}
                   types={shape.extra ? shapeTypes(shape.extra) : undefined}
                   locked={locked}
                   candidates={candidates}
@@ -349,20 +357,20 @@ function ToolArguments({
     required,
     registry,
   } = props;
-  const { mode, pick, sent } = useValueMode<'fields' | 'reference'>(
+  const revision = formRevision(registry.formContext);
+  const { mode, pick } = useValueMode<'fields' | 'reference'>(
     formData,
+    revision,
     (value) => (typeof value === 'string' ? 'reference' : 'fields')
   );
   const fields = useRef<HTMLDivElement>(null);
   const locked = Boolean(disabled || readonly);
   const label = schema.title ?? name;
   const values = isRecord(formData) ? formData : NO_VALUES;
-  const written = useWritten(focused);
+  const written = useWritten(focused, values, revision);
   // The keys whose editors keep the values that the user wrote in them.
   const kept = new Set(
-    Object.keys(shape.properties).filter((key) =>
-      written.holds(key, hasOwn(values, key) ? values[key] : undefined)
-    )
+    Object.keys(shape.properties).filter((key) => written.holds(key))
   );
   const form = objectForm(shape, values, kept);
   const uiSchema = {
@@ -394,11 +402,9 @@ function ToolArguments({
           value={typeof formData === 'string' ? formData : ''}
           candidates={candidates}
           disabled={locked}
-          onChange={(text) => {
-            const next = text === '' ? undefined : text;
-            sent(next);
-            onChange(next, fieldPathId.path);
-          }}
+          onChange={(text) =>
+            onChange(text === '' ? undefined : text, fieldPathId.path)
+          }
         />
       ) : (
         <>
@@ -415,7 +421,7 @@ function ToolArguments({
                   typeof key === 'string' &&
                   editsAsJson(form.uiSchema[key] as UiSchema | undefined)
                 ) {
-                  written.wrote(key, value);
+                  written.wrote(key);
                 }
                 onChange(value, path, ...rest);
               }}
@@ -424,6 +430,7 @@ function ToolArguments({
           <OtherArguments
             shape={shape}
             values={values}
+            revision={revision}
             tool={tool}
             locked={locked}
             candidates={candidates}
@@ -466,9 +473,13 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
   if (shown.name !== call.tool || (shown.input !== input && !focus.focused)) {
     setShown({ name: call.tool, tool, input });
   }
-  const written = useWritten(focus.focused);
+  const written = useWritten(
+    focus.focused,
+    { [WHOLE]: formData },
+    formRevision(props.registry.formContext)
+  );
   const asJson =
-    written.holds(WHOLE, formData) ||
+    written.holds(WHOLE) ||
     !(
       formData === undefined ||
       formData === null ||
@@ -479,10 +490,7 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
   let content: ReactElement;
   if (shown.input && shown.tool) {
     content = asJson ? (
-      <ArgumentsAsJson
-        props={props}
-        wrote={(value) => written.wrote(WHOLE, value)}
-      />
+      <ArgumentsAsJson props={props} wrote={() => written.wrote(WHOLE)} />
     ) : (
       // Each tool's inputs start anew, as do the modes of their fields.
       <ToolArguments
@@ -517,14 +525,14 @@ export function McpArgumentsField(props: FieldProps): ReactElement {
 
 /**
  * Arguments that are not an object, such as a list, edited as JSON. wrote
- * receives each value that the user writes.
+ * is called on each value that the user writes.
  */
 function ArgumentsAsJson({
   props,
   wrote,
 }: {
   props: FieldProps;
-  wrote(value: unknown): void;
+  wrote(): void;
 }): ReactElement {
   const {
     formData,
@@ -549,11 +557,12 @@ function ArgumentsAsJson({
         id={fieldPathId.$id}
         label={label}
         value={formData}
+        revision={formRevision(registry.formContext)}
         types={['object', 'string']}
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}
         onChange={(value) => {
-          wrote(value);
+          wrote();
           onChange(value, fieldPathId.path);
         }}
       />

@@ -32,12 +32,12 @@ import {
  * a router for the links of the fields, an empty request cache for their
  * dialogs, and in project while one is given. `onChange` receives the form
  * data of each change; `setConnections` renders the form again with other
- * connections, and `setFormData` with other data, as a change from outside
- * the form, such as undo, does. `useConnections` reads the connections on
- * each render, as
- * the editor does, in place of `connections`; the form's data is then kept
- * as the editor keeps it, since rjsf sets it from its props again on any
- * change of them.
+ * connections, and `setFormData` with other data and the next revision, as
+ * a change from outside the form, such as undo, does. `useConnections`
+ * reads the connections on each render, as the editor does, in place of
+ * `connections`; the form's data is then kept as the editor keeps it, since
+ * rjsf sets it from its props again on any change of them. `strict` renders
+ * in React's strict mode, which renders each component twice.
  */
 export function renderInspectorForm(
   schema: JSONSchema,
@@ -49,6 +49,7 @@ export function renderInspectorForm(
     connections?: EditorConnections;
     useConnections?: () => EditorConnections;
     project?: string;
+    strict?: boolean;
   } = {}
 ) {
   const onChange = vi.fn();
@@ -81,6 +82,7 @@ export function renderInspectorForm(
   const form = (
     connections = options.connections ?? NO_CONNECTIONS,
     data: unknown = formData,
+    revision = 0,
     keep?: (data: unknown) => void
   ) => (
     <Form
@@ -95,7 +97,11 @@ export function renderInspectorForm(
         ...(options.uiSchema ?? buildUiSchema(schema)),
         'ui:submitButtonOptions': { norender: true },
       }}
-      formContext={{ candidates: options.candidates ?? [], connections }}
+      formContext={{
+        candidates: options.candidates ?? [],
+        connections,
+        revision,
+      }}
       disabled={options.disabled}
       noHtml5Validate
       showErrorList={false}
@@ -106,14 +112,23 @@ export function renderInspectorForm(
     />
   );
   const { useConnections } = options;
-  type Shown = { connections?: EditorConnections; data: unknown };
-  const Live = ({ connections, data }: Shown) => {
+  type Shown = {
+    connections?: EditorConnections;
+    data: unknown;
+    revision: number;
+  };
+  const Live = ({ connections, data, revision }: Shown) => {
     const [kept, setKept] = useState(data);
     const live = useConnections?.();
-    return live ? form(live, kept, setKept) : form(connections, data);
+    return live
+      ? form(live, kept, revision, setKept)
+      : form(connections, data, revision);
   };
-  let shown: Shown = { data: formData };
-  const view = render(<Live {...shown} />, { wrapper });
+  let shown: Shown = { data: formData, revision: 0 };
+  const view = render(<Live {...shown} />, {
+    wrapper,
+    reactStrictMode: options.strict,
+  });
   const show = (next: Partial<Shown>) => {
     shown = { ...shown, ...next };
     view.rerender(<Live {...shown} />);
@@ -122,6 +137,7 @@ export function renderInspectorForm(
     ...view,
     onChange,
     setConnections: (connections: EditorConnections) => show({ connections }),
-    setFormData: (data: unknown) => show({ data }),
+    setFormData: (data: unknown) =>
+      show({ data, revision: shown.revision + 1 }),
   };
 }

@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ReferenceInput } from '@/features/visual-editor/references';
 import { I18nText } from '@/i18n/I18nText';
 import type { ReferenceCandidate } from '../../contracts';
+import { formRevision, useOutsideChange } from './formRevision';
 import { contextCandidates } from './ReferenceTextWidget';
 import {
   FieldLabel,
@@ -75,12 +76,14 @@ function takesValue(
 /**
  * JSON of a value, kept as typed. A text that parses is sent as its value
  * at once; one that does not stays on screen, marked, and is not sent. A
- * value of a type that types do not take is sent, and marked.
+ * value of a type that types do not take is sent, and marked. Only a value
+ * from outside the form (`useOutsideChange`) replaces the text.
  */
 function JsonInput({
   id,
   label,
   value,
+  revision,
   types,
   locked,
   onChange,
@@ -88,22 +91,22 @@ function JsonInput({
   id: string;
   label: string;
   value: unknown;
+  revision: number;
   types?: readonly JsonType[];
   locked: boolean;
   onChange(value: unknown): void;
 }): ReactElement {
   const errorId = useId();
   const text = jsonText(value);
+  const outside = useOutsideChange(value, revision);
   const [draft, setDraft] = useState(text);
   const [invalid, setInvalid] = useState(false);
-  // The value that draft stands for: another one comes from outside.
-  const [shown, setShown] = useState(text);
-  if (text !== shown) {
-    setShown(text);
+  if (outside && (draft !== text || invalid)) {
     setDraft(text);
     setInvalid(false);
   }
-  const mismatch = !invalid && !takesValue(types, value);
+  // An emptied editor shows no value, whatever rjsf stores for it.
+  const mismatch = !invalid && draft.trim() !== '' && !takesValue(types, value);
 
   return (
     <>
@@ -121,7 +124,6 @@ function JsonInput({
           setDraft(next);
           if (next.trim() === '') {
             setInvalid(false);
-            setShown('');
             onChange(undefined);
             return;
           }
@@ -133,7 +135,6 @@ function JsonInput({
             return;
           }
           setInvalid(false);
-          setShown(jsonText(parsed));
           onChange(parsed);
         }}
       />
@@ -159,13 +160,15 @@ function JsonInput({
  * modes to the ones that hold its types, beside the one that holds the
  * current value and the one in use, so that clearing a value keeps its
  * control. The mode follows the value (`useValueMode`): a string is text.
- * A mode change sends nothing until the user enters a value. tooLarge says
- * why the schema of the value is too large to show as fields.
+ * A mode change sends nothing until the user enters a value. revision is
+ * the form's (`formRevision`). tooLarge says why the schema of the value is
+ * too large to show as fields.
  */
 export function JsonValueEditor({
   id,
   label,
   value,
+  revision,
   types,
   locked,
   candidates,
@@ -175,6 +178,7 @@ export function JsonValueEditor({
   id: string;
   label: string;
   value: unknown;
+  revision: number;
   types?: readonly JsonType[];
   locked: boolean;
   candidates: ReferenceCandidate[];
@@ -184,15 +188,11 @@ export function JsonValueEditor({
   const takesText = !types || types.includes('string');
   const takesJson = !types || types.some((type) => type !== 'string');
   const isText = typeof value === 'string';
-  const { mode, pick, sent } = useValueMode<JsonMode>(value, (next) =>
+  const { mode, pick } = useValueMode<JsonMode>(value, revision, (next) =>
     typeof next === 'string' || (next === undefined && takesText)
       ? 'text'
       : 'json'
   );
-  const send = (next: unknown) => {
-    sent(next);
-    onChange(next);
-  };
   const modes = [
     ...(takesText || isText || mode === 'text' ? [TEXT_MODE] : []),
     ...(takesJson || (value !== undefined && !isText) || mode === 'json'
@@ -219,7 +219,7 @@ export function JsonValueEditor({
             value={typeof value === 'string' ? value : ''}
             candidates={candidates}
             disabled={locked}
-            onChange={(text) => send(text === '' ? undefined : text)}
+            onChange={(text) => onChange(text === '' ? undefined : text)}
           />
           {takesText ? null : <ReferenceAsTextNote />}
         </>
@@ -228,9 +228,10 @@ export function JsonValueEditor({
           id={id}
           label={label}
           value={value}
+          revision={revision}
           types={types}
           locked={locked}
-          onChange={send}
+          onChange={onChange}
         />
       )}
       {tooLarge === 'input' ? (
@@ -278,6 +279,7 @@ export function JsonValueField(props: FieldProps): ReactElement {
         id={fieldPathId.$id}
         label={label}
         value={formData}
+        revision={formRevision(registry.formContext)}
         types={options[JSON_TYPES_OPTION] as JsonType[] | undefined}
         locked={Boolean(disabled || readonly)}
         candidates={contextCandidates(registry.formContext)}

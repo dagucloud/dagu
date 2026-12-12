@@ -213,6 +213,7 @@ export function ParametersSection({
   );
 
   const [draft, setDraft] = useState(base);
+  const [revision, setRevision] = useState(0);
   const sent = useRef(base);
   const pending = useRef<Record<string, unknown> | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -222,6 +223,7 @@ export function ParametersSection({
       sent.current = base;
       pending.current = null;
       setDraft(base);
+      setRevision((count) => count + 1);
     }
   }, [base]);
 
@@ -278,8 +280,8 @@ export function ParametersSection({
     [fieldIssues]
   );
   const formContext: InspectorFormContext = useMemo(
-    () => ({ candidates, connections }),
-    [candidates, connections]
+    () => ({ candidates, connections, revision }),
+    [candidates, connections, revision]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes
