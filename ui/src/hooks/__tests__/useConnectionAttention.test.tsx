@@ -9,6 +9,7 @@ import {
   ProjectContext,
   type ProjectContextValue,
 } from '@/contexts/ProjectContext';
+import type { Project } from '@/lib/project';
 import { useQuery } from '@/hooks/api';
 import { useConnectionAttention } from '@/hooks/useConnectionAttention';
 import { useSSE } from '@/hooks/useSSE';
@@ -42,10 +43,10 @@ function renderAttention(
         <ProjectContext.Provider
           value={{
             enabled: true,
-            projects: [],
+            projects: [{ name: 'ops', displayName: 'ops' } as Project],
             loaded: true,
             error: null,
-            project: 'default',
+            project: 'ops',
             selectProject: vi.fn(),
             refresh: vi.fn(),
             ...projects,
@@ -117,6 +118,13 @@ describe('useConnectionAttention', () => {
       false,
       'local'
     );
+    expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
+  });
+
+  // A user with a role in no project can read no project's count.
+  it('reads nothing for a user who sees no project', () => {
+    renderAttention(true, { projects: [] });
+
     expect(useQueryMock.mock.calls[0]?.[1]).toBeNull();
   });
 

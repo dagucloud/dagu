@@ -37,12 +37,15 @@ const NO_ATTENTION: ConnectionAttention = {
 export function useConnectionAttention(): ConnectionAttention {
   const projects = useProjects();
   const streamLocal = useRemoteNode() === LOCAL_NODE;
-  // Until the project list answers, the selected project may be one the
-  // user cannot read, such as the default project. The count of another
-  // node names this server's default project, so it does not wait.
+  // Until the project list answers with a project, the selected project
+  // may be one the user cannot read, such as the default project. The
+  // count of another node names this server's default project, so it does
+  // not wait.
   const enabled =
     useConfig().connectionsEnabled === true &&
-    (!streamLocal || !projects.enabled || projects.loaded);
+    (!streamLocal ||
+      !projects.enabled ||
+      (projects.loaded && projects.projects.length > 0));
   const sse = useSSE<ConnectionAttention>(
     '/events/connection-attention',
     enabled && streamLocal,
