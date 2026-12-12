@@ -1808,9 +1808,7 @@ func (h *Handler) prepareAttemptForDispatch(ctx context.Context, task *coordinat
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	isRootRun := task.ParentDagRunId == "" &&
-		(task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
-	if isRootRun {
+	if isRootTask(task) {
 		return h.createAttemptForTask(ctx, task)
 	}
 	if task.ParentDagRunId != "" {
@@ -2225,9 +2223,10 @@ func (h *Handler) dispatchOrphaned(ctx context.Context, task *dispatch.DispatchT
 	return runStatus.Status != ir.Queued && runStatus.Status != ir.NotStarted
 }
 
-// claimedAttemptMovedOn reports whether the run of a claimed task has a newer
-// attempt or has finished the claimed one. A run that cannot be read does not
-// count as moved on.
+// claimedAttemptMovedOn reports whether the run of a claimed task no longer
+// waits for it: the run has a newer attempt, finished the claimed one, has a
+// stop request, or is gone, as a dequeue removes a run that no worker took.
+// A run that cannot be read for another reason does not count as moved on.
 func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1.Task) bool {
 	ctx, err := h.inProjectOf(ctx, task.GetProject())
 	if err != nil {
@@ -2235,13 +2234,27 @@ func (h *Handler) claimedAttemptMovedOn(ctx context.Context, task *coordinatorv1
 	}
 	rootRef := ir.DAGRunRef{Name: task.RootDagRunName, ID: task.RootDagRunId}
 	attempt, runStatus, err := h.resolveLatestAttempt(ctx, task.Target, task.DagRunId, rootRef)
+	if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
+		// The coordinator wrote the attempt of a root or child run when it
+		// took the dispatch, so only a removal can have taken it away.
+		return h.stores(ctx).DAGRunRepository != nil && (isRootTask(task) || task.ParentDagRunId != "")
+	}
 	if err != nil || runStatus == nil {
 		return false
 	}
 	if task.AttemptId != "" && attempt.ID() != task.AttemptId {
 		return true
 	}
-	return runStatus.Status.IsTerminal()
+	if runStatus.Status.IsTerminal() {
+		return true
+	}
+	aborting, err := attempt.IsAborting(ctx)
+	return err == nil && aborting
+}
+
+// isRootTask reports whether task starts or retries a root run.
+func isRootTask(task *coordinatorv1.Task) bool {
+	return task.ParentDagRunId == "" && (task.RootDagRunId == "" || task.RootDagRunId == task.DagRunId)
 }
 
 // writeHeldAttemptStatus writes through the attempt handle kept open since the

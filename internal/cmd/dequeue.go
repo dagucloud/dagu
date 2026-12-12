@@ -4,12 +4,14 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
@@ -82,7 +84,7 @@ func dequeueFirst(ctx *Context, queueName string) error {
 		}
 
 		err = withQueueProcLock(ctx, queueName, func() error {
-			if err := queue.AbortQueuedDAGRun(ctx.Context, ctx.Persistence.DAGRunRepository, *data); err != nil {
+			if err := queue.AbortQueuedDAGRun(ctx.Context, ctx.Persistence.DAGRunRepository, *data, releaseWorkerHold(ctx, *data)); err != nil {
 				return err
 			}
 			if _, err := ctx.Persistence.QueueStore.DeleteByItemIDs(ctx.Context, queueName, []string{item.ID()}); err != nil {
@@ -137,7 +139,7 @@ func dequeueQueuedDAGRun(ctx *Context, requestedQueueName string, dagRun ir.DAGR
 	}
 
 	err = withQueueProcLock(ctx, actualQueueName, func() error {
-		if err := queue.AbortQueuedDAGRun(ctx.Context, ctx.Persistence.DAGRunRepository, dagRun); err != nil {
+		if err := queue.AbortQueuedDAGRun(ctx.Context, ctx.Persistence.DAGRunRepository, dagRun, releaseWorkerHold(ctx, dagRun)); err != nil {
 			return err
 		}
 		if _, err := ctx.Persistence.QueueStore.DequeueByDAGRunID(ctx.Context, actualQueueName, dagRun); err != nil {
@@ -232,4 +234,35 @@ func isQueueLookupFallbackAllowed(err error) bool {
 	return errors.Is(err, dagrun.ErrDAGRunIDNotFound) ||
 		errors.Is(err, dagrun.ErrNoStatusData) ||
 		errors.Is(err, dagrun.ErrCorruptedStatusData)
+}
+
+// releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
+// for a run of a distributed DAG, it asks the coordinator to cancel the run,
+// which drops the coordinator's hold on a run that waits for a worker. A
+// coordinator that cannot be reached is logged: no worker starts the
+// dequeued run anyway, and the hold ends when its wait does.
+func releaseWorkerHold(ctx *Context, dagRun ir.DAGRunRef) func(context.Context) error {
+	return func(callCtx context.Context) error {
+		attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(callCtx, dagRun)
+		if err != nil {
+			return err
+		}
+		dag, err := attempt.ReadDAG(callCtx)
+		if err != nil {
+			return fmt.Errorf("failed to read the DAG of dag-run %s: %w", dagRun.ID, err)
+		}
+		if !dispatch.ShouldDispatchToCoordinator(dag, ctx.coordinatorEnabled(), ctx.Config.DefaultExecMode) {
+			return nil
+		}
+		client, err := ctx.coordinatorClient()
+		if err == nil {
+			err = client.RequestCancel(callCtx, dagRun.Name, dagRun.ID, nil)
+			_ = client.Cleanup(callCtx)
+		}
+		if err != nil {
+			logger.Warn(callCtx, "Failed to release the worker hold of a dequeued run",
+				tag.DAG(dagRun.Name), tag.RunID(dagRun.ID), tag.Error(err))
+		}
+		return nil
+	}
 }

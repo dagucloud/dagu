@@ -3822,8 +3822,10 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		}
 
 		if dispatch.ShouldDispatchToCoordinator(dag, a.coordinatorCli != nil, a.defaultExecMode) {
-			// For distributed DAGs, use saved status for running check
-			if savedStatus.Status != ir.Running {
+			// For distributed DAGs, use saved status for running check. A
+			// queued run that no worker took, as one held for a worker, ends
+			// at the coordinator too, which drops its hold.
+			if savedStatus.Status != ir.Running && !queuedForWorker(savedStatus) {
 				return nil, &Error{
 					HTTPStatus: http.StatusBadRequest,
 					Code:       api.ErrorCodeNotRunning,
@@ -3875,6 +3877,41 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 	return api.TerminateDAGRun200Response{}, nil
 }
 
+// queuedForWorker reports whether status is of a queued run that no worker
+// has taken.
+func queuedForWorker(status *ir.DAGRunStatus) bool {
+	return status.Status == ir.Queued && status.WorkerID == ""
+}
+
+// releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
+// for a run of a distributed DAG, it asks the coordinator to cancel the run,
+// which drops the coordinator's hold on a run that waits for a worker. A
+// coordinator that cannot be reached is logged: no worker starts the
+// dequeued run anyway, and the hold ends when its wait does.
+func (a *API) releaseWorkerHold(dagRun ir.DAGRunRef) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if a.coordinatorCli == nil {
+			return nil
+		}
+		attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
+		if err != nil {
+			return err
+		}
+		dag, err := attempt.ReadDAG(ctx)
+		if err != nil {
+			return fmt.Errorf("error reading DAG: %w", err)
+		}
+		if !dispatch.ShouldDispatchToCoordinator(dag, true, a.defaultExecMode) {
+			return nil
+		}
+		if err := a.coordinatorCli.RequestCancel(ctx, dagRun.Name, dagRun.ID, nil); err != nil {
+			logger.Warn(ctx, "Failed to release the worker hold of a dequeued run",
+				tag.DAG(dagRun.Name), tag.RunID(dagRun.ID), tag.Error(err))
+		}
+		return nil
+	}
+}
+
 func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunRequestObject) (api.DequeueDAGRunResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
@@ -3893,7 +3930,7 @@ func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunReques
 	}
 
 	err = a.procRepository.WithLock(ctx, queueName, func() error {
-		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun); err != nil {
+		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun, a.releaseWorkerHold(dagRun)); err != nil {
 			return mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
 		}
 		if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, dagRun); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {
