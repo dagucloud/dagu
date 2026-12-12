@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,11 @@ func TestGitClient_NormalizeRepoURL(t *testing.T) {
 			expected: "https://oauth2:s3cret@gitlab.com:dagucloud/dagu.git",
 		},
 		{
+			name:     "short format with a token and a port",
+			repo:     "s3cret@git.example.com:8443/dagucloud/dagu",
+			expected: "https://s3cret@git.example.com:8443/dagucloud/dagu.git",
+		},
+		{
 			name:     "empty",
 			repo:     "",
 			expected: "",
@@ -95,7 +101,7 @@ func TestGitClient_CloneLocalRepository(t *testing.T) {
 
 	for name, repo := range map[string]string{
 		"path":     remotePath,
-		"file url": (&url.URL{Scheme: "file", Path: filepath.ToSlash(remotePath)}).String(),
+		"file url": (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(remotePath), "/")}).String(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			clonePath := filepath.Join(t.TempDir(), "clone")

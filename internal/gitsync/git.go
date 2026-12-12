@@ -145,22 +145,29 @@ func (c *GitClient) normalizeRepoURL() string {
 // Any other repository is a host and path, such as github.com/org/repo,
 // reached over HTTPS.
 func (c *GitClient) isFullURL(s string) bool {
-	return urlScheme.MatchString(s) || filepath.IsAbs(s) || scpLike(s)
+	return urlScheme.MatchString(s) || filepath.IsAbs(s) || IsSCPLike(s)
 }
 
 // urlScheme matches a repository URL that names its scheme.
 var urlScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 
-// scpLike reports whether s is an scp-like SSH address, user@host:path,
-// such as git@github.com:org/repo.git. A user with a password, as in
-// oauth2:token@host:path, is not an SSH user.
-func scpLike(s string) bool {
-	if urlScheme.MatchString(s) {
+// IsSCPLike reports whether repo is an scp-like SSH address,
+// user@host:path, such as git@github.com:org/repo.git, which names an SSH
+// user and no password. A user with a password, as in
+// oauth2:token@host:path, and a host followed by a port, as in
+// token@host:8443/org/repo, make a host and path reached over HTTPS.
+func IsSCPLike(repo string) bool {
+	if urlScheme.MatchString(repo) {
 		return false
 	}
-	ep, err := transport.NewEndpoint(s)
-	return err == nil && ep.Protocol == "ssh" && ep.User != "" && !strings.Contains(ep.User, ":")
+	ep, err := transport.NewEndpoint(repo)
+	return err == nil && ep.Protocol == "ssh" && ep.User != "" && !strings.Contains(ep.User, ":") &&
+		!portPath.MatchString(ep.Path)
 }
+
+// portPath matches the path of an scp-like address that begins with a
+// port, as host:8443/org/repo spells a host and port.
+var portPath = regexp.MustCompile(`^[0-9]+/`)
 
 // sshUser returns the user an SSH key authenticates as: the one the
 // repository names, else defaultSSHUser.
