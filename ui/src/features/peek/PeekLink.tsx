@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { ReactElement } from 'react';
-import { Link, type LinkProps } from 'react-router-dom';
-import { useRequestProject } from '@/contexts/ProjectContext';
+import { Link, useNavigate, type LinkProps } from 'react-router-dom';
+import { useProjects, useRequestProject } from '@/contexts/ProjectContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { projectLink } from '@/lib/project';
 import { peekPageURL, type PeekTarget } from './peekParams';
@@ -31,17 +31,20 @@ export function PeekLink({
 }: Props): ReactElement {
   const node = useRemoteNode(remoteNode);
   const pageProject = useRequestProject();
+  const { selectProject } = useProjects();
+  const navigate = useNavigate();
   const showPeek = useShowPeek();
   // A target of another project opens in that project, which the peek of
   // this page cannot show.
   const otherProject = !!pageProject && !!project && project !== pageProject;
+  const to = projectLink(
+    peekPageURL(peek, node),
+    pageProject && (project || pageProject)
+  );
   return (
     <Link
       {...props}
-      to={projectLink(
-        peekPageURL(peek, node),
-        pageProject && (project || pageProject)
-      )}
+      to={to}
       onClick={(event) => {
         onClick?.(event);
         if (
@@ -54,7 +57,16 @@ export function PeekLink({
         ) {
           return;
         }
-        if (!otherProject && showPeek(peek)) event.preventDefault();
+        if (otherProject) {
+          // The page opens in its project from its first render, as after a
+          // switch: rendered in the page's project first, it would read the
+          // target there.
+          event.preventDefault();
+          selectProject(project);
+          navigate(to);
+          return;
+        }
+        if (showPeek(peek)) event.preventDefault();
       }}
     />
   );

@@ -2,11 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import React from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { WithProjectsOn } from '@/test/projects';
+import { ProjectContext } from '@/contexts/ProjectContext';
+import { projectsOn, WithProjectsOn } from '@/test/projects';
 import { PeekLink } from '../PeekLink';
 import { PeekContext } from '../PeekContext';
+
+function Location(): React.ReactElement {
+  const location = useLocation();
+  return (
+    <output data-testid="location">{`${location.pathname}${location.search}`}</output>
+  );
+}
 
 describe('PeekLink', () => {
   // A copied link address opens the workflow in its project, not in a
@@ -46,22 +55,28 @@ describe('PeekLink', () => {
   });
 
   // The peek of the page shows its own project, so a target of another
-  // project opens its page there.
+  // project opens its page there, selected before the page first renders.
   it('opens a target of another project on its page', () => {
     const open = vi.fn();
+    const selectProject = vi.fn();
     render(
       <MemoryRouter>
-        <WithProjectsOn>
+        <ProjectContext.Provider value={{ ...projectsOn, selectProject }}>
           <PeekContext.Provider value={{ open } as never}>
             <PeekLink peek={{ dag: 'etl', run: 'r1' }} project="infra">
               etl
             </PeekLink>
           </PeekContext.Provider>
-        </WithProjectsOn>
+          <Location />
+        </ProjectContext.Provider>
       </MemoryRouter>
     );
 
     fireEvent.click(screen.getByRole('link', { name: 'etl' }));
     expect(open).not.toHaveBeenCalled();
+    expect(selectProject).toHaveBeenCalledWith('infra');
+    expect(screen.getByTestId('location').textContent).toContain(
+      'project=infra'
+    );
   });
 });
