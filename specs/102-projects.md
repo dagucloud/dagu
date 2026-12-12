@@ -1317,6 +1317,12 @@ Rules:
   profiles, notification routes, and incident policies work on one project.
   The base config page, the pages for secrets, profiles, and notification
   routes, and the secret dialog name it.
+- A user who is `manager` in a project and not an admin finds API Keys in
+  the navigation. The page lists the keys that user manages, and its
+  dialog offers roles only in the projects where the user is `manager`,
+  with no server-wide role.
+- The users and API keys lists show a user or key with no server-wide role
+  as having project roles only.
 - The projects page shows admins:
   - missing projects
   - unattached state directories, to restore or delete

@@ -34,6 +34,7 @@ import {
   useAuth,
   useCanAccessGitSync,
   useCanAccessSystemStatus,
+  useCanManageAPIKeys,
   useCanManageProfiles,
   useCanManageWebhooks,
   useCanViewAuditLogs,
@@ -98,6 +99,7 @@ export function useNavigationSections(): {
   const canManageProfiles = useCanManageProfiles();
   const canViewEventLogs = useCanViewEventLogs();
   const canViewAuditLogs = useCanViewAuditLogs();
+  const canManageAPIKeys = useCanManageAPIKeys();
   const { t } = useI18n();
 
   const mainItems: NavigationLink[] = [
@@ -231,6 +233,13 @@ export function useNavigationSections(): {
             to: '/git-sync',
             text: t('navigation.gitSync'),
             icon: <GitBranch size={16} />,
+          },
+        // Admins find API keys under Administration.
+        !isAdmin &&
+          canManageAPIKeys && {
+            to: '/api-keys',
+            text: t('navigation.apiKeys'),
+            icon: <KeyRound size={16} />,
           },
         isAdmin &&
           withSubpages(

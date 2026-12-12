@@ -39,6 +39,7 @@ import { ProjectLinkSync } from './components/project/ProjectLinkSync';
 import {
   AuthProvider,
   useCanAccessGitSync,
+  useCanManageAPIKeys,
   useIsAdmin,
 } from './contexts/AuthContext';
 import { Config, ConfigContext, useConfig } from './contexts/ConfigContext';
@@ -356,6 +357,23 @@ function RemoteNodeNames(): null {
   }, [config.apiURL, isAdmin, setRemoteNodes]);
 
   return null;
+}
+
+/**
+ * Guards the API keys page: admins, and while projects are on, managers of
+ * a project, who manage the keys limited to the projects they manage.
+ */
+function APIKeysElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement | null {
+  const { enabled: projectsOn, loaded } = useProjects();
+  const canManage = useCanManageAPIKeys();
+  if (canManage) return children;
+  // The roles in projects decide once the list answers.
+  if (projectsOn && !loaded) return null;
+  return <Navigate to="/" replace />;
 }
 
 type RoleElementProps = {
@@ -1329,9 +1347,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/api-keys"
                                             element={
-                                              <AdminElement>
+                                              <APIKeysElement>
                                                 <APIKeysPage />
-                                              </AdminElement>
+                                              </APIKeysElement>
                                             }
                                           />
                                           <Route

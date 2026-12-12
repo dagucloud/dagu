@@ -5,6 +5,7 @@ import { useState, useEffect, useContext } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
 import { useProjects } from '@/contexts/ProjectContext';
 import {
   APIKeyAllowedSurfaces,
@@ -70,6 +71,14 @@ export function APIKeyFormModal({
   const { t } = useI18n();
   const appBarContext = useContext(AppBarContext);
   const projects = useProjects();
+  const isAdmin = useIsAdmin();
+  // A manager who is not an admin gives keys roles only in the projects
+  // they manage, and no server-wide role, as the server allows.
+  const grantable = isAdmin
+    ? projects.projects
+    : projects.projects.filter((project) => project.role === UserRole.manager);
+  const newKeyRole = isAdmin ? UserRole.viewer : null;
+  const { user } = useAuth();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
   const isEditing = !!apiKey;
   const [name, setName] = useState('');
@@ -79,7 +88,7 @@ export function APIKeyFormModal({
     defaultWorkspaceAccess()
   );
   const [projectAccess, setProjectAccess] = useState<ProjectAccess>({
-    role: UserRole.viewer,
+    role: newKeyRole,
     grants: [],
   });
   const [allowedSurfaces, setAllowedSurfaces] = useState<APIKeySurface[]>([
@@ -89,6 +98,10 @@ export function APIKeyFormModal({
   const [attributionClass, setAttributionClass] =
     useState<APIKeyAttributionClass>(APIKeyAttributionClass.service_account);
   const [ownerUserId, setOwnerUserId] = useState('');
+  // A manager owns the user-owned keys they create, as the server requires.
+  const owner = isAdmin ? ownerUserId.trim() : (user?.id ?? '');
+  const ownerName =
+    apiKey?.ownerUsername || (isAdmin ? undefined : user?.username);
   const [serviceAccountName, setServiceAccountName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -125,7 +138,7 @@ export function APIKeyFormModal({
         setDescription('');
         setRole(UserRole.viewer);
         setWorkspaceAccess(defaultWorkspaceAccess());
-        setProjectAccess({ role: UserRole.viewer, grants: [] });
+        setProjectAccess({ role: newKeyRole, grants: [] });
         setAllowedSurfaces([
           APIKeyAllowedSurfaces.rest_api,
           APIKeyAllowedSurfaces.mcp,
@@ -137,7 +150,7 @@ export function APIKeyFormModal({
       setError(null);
       setCreatedKey(null);
     }
-  }, [open, apiKey]);
+  }, [open, apiKey, newKeyRole]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,7 +178,7 @@ export function APIKeyFormModal({
     }
     if (
       attributionClass === APIKeyAttributionClass.user_owned &&
-      ownerUserId.trim() === ''
+      owner === ''
     ) {
       setError('Owner user ID is required for user-owned keys');
       setIsLoading(false);
@@ -198,7 +211,7 @@ export function APIKeyFormModal({
           attributionClass,
           ownerUserId:
             attributionClass === APIKeyAttributionClass.user_owned
-              ? ownerUserId.trim()
+              ? owner
               : undefined,
           serviceAccountName:
             attributionClass === APIKeyAttributionClass.service_account
@@ -371,7 +384,8 @@ export function APIKeyFormModal({
               <ProjectAccessEditor
                 value={projectAccess}
                 onChange={setProjectAccess}
-                projects={projects.projects}
+                projects={grantable}
+                roleDisabled={!isAdmin}
               />
             ) : (
               <>
@@ -520,17 +534,18 @@ export function APIKeyFormModal({
                 <I18nProps>
                   <Input
                     id="ownerUserId"
-                    value={ownerUserId}
+                    value={isAdmin ? ownerUserId : owner}
                     onChange={(e) => setOwnerUserId(e.target.value)}
+                    readOnly={!isAdmin}
                     placeholder="User ID"
                     required={
                       attributionClass === APIKeyAttributionClass.user_owned
                     }
                   />
                 </I18nProps>
-                {apiKey?.ownerUsername && (
+                {ownerName && (
                   <p className="text-xs text-muted-foreground">
-                    <I18nText text={'Current owner:'} /> {apiKey.ownerUsername}
+                    <I18nText text={'Current owner:'} /> {ownerName}
                   </p>
                 )}
               </div>
