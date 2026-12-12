@@ -1,12 +1,27 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { cn } from '@/lib/utils';
 import { WorkspaceLoading } from '../../../features/workflow-workspace/WorkspaceLoading';
-import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  Link,
+  Navigate,
+  useLocation,
+  useParams,
+  useSearchParams,
+} from 'react-router-dom';
 import { components } from '../../../api/v1/schema';
 import { AppBarContext } from '../../../contexts/AppBarContext';
+import { useProjectLabel, useProjects } from '../../../contexts/ProjectContext';
+import { findProject, projectLink } from '@/lib/project';
 import {
   useFullBleed,
   useHideBreadcrumb,
@@ -57,6 +72,54 @@ function runFileURL(
   if (runName && runName !== file) query.set('dagRunName', runName);
   else query.delete('dagRunName');
   return `/dags/${encodeURIComponent(file)}?${query.toString()}`;
+}
+
+/** The projects that a 404 of a DAG names as having a DAG of that name. */
+function projectsWithDAG(error: unknown): string[] {
+  const projects = (error as { details?: { projects?: unknown } } | null)
+    ?.details?.projects;
+  return Array.isArray(projects)
+    ? projects.filter((name): name is string => typeof name === 'string')
+    : [];
+}
+
+/**
+ * Says that the project shown has no workflow called fileName, and links the
+ * page in each project that the 404 error names as having one.
+ */
+function NotInProject({
+  fileName,
+  error,
+}: {
+  fileName: string;
+  error: unknown;
+}): ReactNode {
+  const { ts } = useI18n();
+  const location = useLocation();
+  const { projects } = useProjects();
+  const shown = useProjectLabel();
+  const page = `${location.pathname}${location.search}`;
+  return (
+    <>
+      <span className="block">
+        <I18nTemplate
+          text="{project} has no workflow named {name}."
+          values={{ project: shown, name: <code>{fileName}</code> }}
+        />
+      </span>
+      {projectsWithDAG(error).map((name) => (
+        <Link
+          key={name}
+          to={projectLink(page, name)}
+          className="mt-2 block font-medium text-primary underline underline-offset-4"
+        >
+          {ts('Open it in {project}', {
+            project: findProject(projects, name)?.displayName || name,
+          })}
+        </Link>
+      ))}
+    </>
+  );
 }
 
 function DAGDetails() {
@@ -347,7 +410,9 @@ function DAGDetails() {
                   // Neither the workflow nor the run of the link exists.
                   <NotFoundState
                     title={ts('Run not found')}
-                    description={ts('This run may have been deleted.')}
+                    description={
+                      <NotInProject fileName={fileName} error={dagError} />
+                    }
                     action={{
                       to: buildUrl(
                         `/dag-runs?name=${encodeURIComponent(fileName)}`
@@ -367,10 +432,7 @@ function DAGDetails() {
                   <NotFoundState
                     title={ts('Workflow not found')}
                     description={
-                      <I18nTemplate
-                        text="No workflow named {name} exists. It may have been renamed or deleted."
-                        values={{ name: <code>{fileName}</code> }}
-                      />
+                      <NotInProject fileName={fileName} error={dagError} />
                     }
                     action={{
                       to: buildUrl('/dags'),

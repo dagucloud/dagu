@@ -73,7 +73,6 @@ function Where() {
 // Renders the list on a page of the default project.
 function renderInProject(workers: Worker[]) {
   const projects = {
-    enabled: true,
     loaded: true,
     project: 'default',
     projects: [],
