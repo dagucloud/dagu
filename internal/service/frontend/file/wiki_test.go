@@ -436,6 +436,29 @@ func TestProjectWikiNeedsDAGDirectory(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(f.cfg.Paths.ProjectsDir, "weather"))
 }
 
+// A project whose DAG directory goes away after its wiki was opened, as
+// when it is renamed while the server runs, has no pages either, and a
+// write does not make the directory again.
+func TestProjectWikiAfterDAGDirectoryGoes(t *testing.T) {
+	t.Parallel()
+
+	f := newWikiFixture(t)
+	weather, err := f.registry.Create(t.Context(), project.CreateInput{Name: "weather"})
+	require.NoError(t, err)
+	dir := filepath.Join(f.cfg.Paths.ProjectsDir, "weather")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	store := f.wikis.projectStore(weather)
+	ctx := t.Context()
+	require.NoError(t, store.Create(ctx, "forecast", "text"))
+	require.NoError(t, os.RemoveAll(dir))
+
+	assert.Empty(t, flatIDs(t, store))
+	_, err = store.Get(ctx, "forecast")
+	assert.ErrorIs(t, err, wiki.ErrPageNotFound)
+	require.ErrorIs(t, store.Create(ctx, "home", "text"), os.ErrNotExist)
+	assert.NoDirExists(t, dir)
+}
+
 // TestWikiLinksResolveInPageProject links home in the default project to
 // runbook, and runbook in ops to home. Each link names a page of its own
 // project, so ops gets a home that links back, and neither project's pages

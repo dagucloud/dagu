@@ -116,11 +116,9 @@ func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths co
 	opening := w.openingLock(p.ID)
 	opening.Lock()
 	defer opening.Unlock()
-	if store := w.cachedStore(p.ID); store != nil {
-		return store, nil
-	}
-	// Opening a store creates its directory, which must not bring back the
-	// DAG directory of a missing project.
+	// A store writes its directory, which must not bring back the DAG
+	// directory of a missing project, also when the store was opened
+	// before that directory went away.
 	exists, err := dirExists(paths.DAGsDir)
 	if err != nil {
 		return nil, err
@@ -129,6 +127,9 @@ func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths co
 		return missingWiki{
 			err: fmt.Errorf("project %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist),
 		}, nil
+	}
+	if store := w.cachedStore(p.ID); store != nil {
+		return store, nil
 	}
 	stateDir := filepath.Join(paths.OtherStateDir, projectWikiDirName)
 	store, err := filewiki.New(dir, filewiki.WithDataDir(stateDir), filewiki.WithMetadataDir(stateDir))

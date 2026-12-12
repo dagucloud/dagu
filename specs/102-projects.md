@@ -988,9 +988,11 @@ Rules:
 - A missing project is listed as missing and is not scheduled. It keeps its
   registry entry, grants, binding, and state until its DAG directory returns
   or an admin deletes it.
-- A missing project has no DAGs and no wiki pages. Its DAG and wiki lists
-  and searches answer empty, and a search of every project still covers
-  the others. Creating a wiki page in it fails and makes no directory.
+- A missing project has no DAGs, and a wiki kept in its DAG directory has
+  no pages. Those lists and searches answer empty, also when the directory
+  goes away while the server runs, and a search of every project still
+  covers the others. Creating a wiki page there fails and makes no
+  directory.
 - A project whose DAG directory is gone but which has a file running in
   place that exists is not missing, and keeps running that file.
 - A DAG directory renamed outside Dagu is not a project until an admin
