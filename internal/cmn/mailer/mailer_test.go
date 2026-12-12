@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
@@ -1467,14 +1468,7 @@ func TestMailerTimeout(t *testing.T) {
 		// Set an even shorter timeout for this test
 		mailTimeout = 100 * time.Millisecond
 
-		// Create a listener that never responds
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		require.NoError(t, err)
-
-		// Close the listener immediately to ensure connection fails
-		_ = listener.Close()
-
-		host, port, err := net.SplitHostPort(listener.Addr().String())
+		host, port, err := net.SplitHostPort(nettest.RefusedAddr)
 		require.NoError(t, err)
 
 		mailer := New(Config{

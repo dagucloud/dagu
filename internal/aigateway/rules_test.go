@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/aigateway"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 )
 
 // slashKey has a slash, which JSON may escape as \/.
@@ -169,10 +169,7 @@ func TestMaskBaseURL(t *testing.T) {
 // line or in the failure: only its origin and a fixed cause.
 func TestUpstreamErrorHidesThePath(t *testing.T) {
 	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	origin := "http://" + listener.Addr().String()
-	require.NoError(t, listener.Close())
+	origin := "http://" + nettest.RefusedAddr
 
 	buf := &syncBuffer{b: &bytes.Buffer{}}
 	ctx := logger.WithLogger(context.Background(), logger.NewLogger(logger.WithWriter(buf), logger.WithFormat("json"), logger.WithQuiet()))
