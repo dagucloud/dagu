@@ -9,7 +9,10 @@ import {
   ConnectionProviderName,
   ConnectionRedirectMode,
   ConnectionStatus,
+  OAuthAppKind,
+  OAuthAppStatus,
   OAuthClientType,
+  OAuthTokenAuth,
 } from '@/api/v1/schema';
 import { connectionHint } from '@/features/dags/components/dag-editor/__tests__/connectionHint';
 import userEvent from '@/test/userEvent';
@@ -25,8 +28,9 @@ type Handler = (init: { params?: unknown; body?: unknown }) => unknown;
 
 const PATTERN = '^[a-z0-9][a-z0-9-]{0,62}$';
 
-// Whether the user manages the connections, as a manager does.
-const access = vi.hoisted(() => ({ manages: true }));
+// Whether the user manages the connections, as a manager does, and is an
+// admin, who alone adds a client credentials connection.
+const access = vi.hoisted(() => ({ manages: true, admin: false }));
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   useConnectionAccess: () => ({ canTest: true, canManage: access.manages }),
@@ -88,7 +92,7 @@ vi.mock('@/hooks/api', async () => {
 });
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: 'manager' } }),
-  useIsAdmin: () => false,
+  useIsAdmin: () => access.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
@@ -96,6 +100,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 
 beforeEach(() => {
   access.manages = true;
+  access.admin = false;
   api.routes = {};
   api.calls = [];
 });
@@ -133,6 +138,7 @@ const drive = connectionHint({
   name: 'drive',
   provider: ConnectionProviderName.google,
   status: ConnectionStatus.needs_reconnect,
+  statusReason: 'invalid_grant: Token has been expired or revoked.',
   account: 'ops@example.com',
   tools: { state: 'unread' },
 });
@@ -180,16 +186,31 @@ function renderField(
   });
 }
 
+/** The connections of the workspace, as the server lists them. */
+interface Server {
+  list: EditorConnectionHint[];
+  /** Whether a read fails, which keeps the list that was read last. */
+  fails?: boolean;
+  /** Holds each read until it settles. */
+  held?: Promise<void>;
+}
+
 /**
  * Renders the field over the connections of server, which the editor's
  * refresh reads again, as it reads the list of the workspace.
  */
 function renderLive(
   formData: Record<string, unknown>,
-  server: { list: EditorConnectionHint[] },
+  server: Server,
   schema = httpSchema
 ) {
-  const refresh = vi.fn(async () => view.setConnections(listed()));
+  let shown = true;
+  const refresh = vi.fn(async () => {
+    await server.held;
+    if (!server.fails && shown) {
+      view.setConnections(listed());
+    }
+  });
   const listed = (): EditorConnections => ({
     state: 'ready',
     workspace: 'ops',
@@ -197,7 +218,14 @@ function renderLive(
     refresh,
   });
   const view = renderField(formData, { schema, connections: listed() });
-  return { ...view, refresh };
+  return {
+    ...view,
+    refresh,
+    unmount: () => {
+      shown = false;
+      view.unmount();
+    },
+  };
 }
 
 function trigger() {
@@ -305,7 +333,7 @@ function linear(status: ConnectionStatus): EditorConnectionHint {
 /** Adds linear through the MCP wizard, up to its connect dialog. */
 async function addLinear(
   user: ReturnType<typeof userEvent.setup>,
-  server: { list: EditorConnectionHint[] }
+  server: Server
 ) {
   api.routes['POST /connections'] = () => {
     const added = linear(ConnectionStatus.pending);
@@ -327,6 +355,114 @@ async function addLinear(
     within(wizard).getByRole('button', { name: 'Create and sign in' })
   );
   return screen.findByRole('dialog', { name: 'Connect linear' });
+}
+
+/** An oauth2 app with a client secret and no sign-in. */
+const reportsApp = {
+  id: 'reports-app',
+  name: 'Reports',
+  provider: ConnectionProviderName.oauth2,
+  kind: OAuthAppKind.byo,
+  clientId: 'reports',
+  clientType: OAuthClientType.web,
+  agent: false,
+  pkce: true,
+  status: OAuthAppStatus.ok,
+  clientSecretConfigured: true,
+  endpoints: { tokenUrl: 'https://auth.example.com/token' },
+  tokenAuth: OAuthTokenAuth.client_secret_basic,
+  createdAt: '2026-11-01T00:00:00Z',
+  updatedAt: '2026-11-01T00:00:00Z',
+};
+
+/** The client credentials connection reports, as the server lists it. */
+function reports(
+  status: ConnectionStatus,
+  statusReason?: string
+): EditorConnectionHint {
+  return connectionHint({
+    name: 'reports',
+    provider: ConnectionProviderName.oauth2,
+    status,
+    statusReason,
+    tools: { state: 'none' },
+    app: reportsApp.id,
+    grant: ConnectionGrant.client_credentials,
+  });
+}
+
+/**
+ * Adds reports through the OAuth2 wizard as an admin. The server answers
+ * the create with created, which fetched the client's token or not.
+ */
+async function addReports(
+  user: ReturnType<typeof userEvent.setup>,
+  server: Server,
+  created: EditorConnectionHint
+) {
+  access.admin = true;
+  signInRoutes(() => undefined);
+  api.routes['GET /oauth-apps'] = () => ({ apps: [reportsApp] });
+  api.routes['POST /connections'] = () => {
+    server.list = [...server.list, created];
+    return created;
+  };
+  openList();
+  await user.click(screen.getByRole('button', { name: 'New connection' }));
+  const wizard = await screen.findByRole('dialog');
+  await user.click(
+    await within(wizard).findByRole('button', { name: /Custom OAuth2/ })
+  );
+  await user.click(
+    await within(wizard).findByRole('radio', { name: /Reports/ })
+  );
+  await user.click(within(wizard).getByRole('button', { name: 'Next' }));
+  await user.type(within(wizard).getByLabelText('Name'), 'reports');
+  await user.type(within(wizard).getByLabelText('Scopes'), 'read');
+  await user.type(
+    within(wizard).getByLabelText('Bound hosts'),
+    'api.example.com'
+  );
+  await user.click(within(wizard).getByRole('button', { name: 'Create' }));
+  await settle();
+}
+
+/**
+ * Lets the authorization server refuse this server's Client ID Metadata
+ * Document, as a sign-in of linear then reports.
+ */
+function refuseCIMD() {
+  api.routes['GET /oauth-apps/{appId}'] = () => ({
+    id: 'app-1',
+    kind: OAuthAppKind.cimd,
+    clientId: 'https://dagu.example.com/oauth/client-metadata.json',
+    clientType: OAuthClientType.desktop,
+  });
+  api.routes['POST /connections/{name}/authorization/complete'] = () =>
+    new ApiFailure(400, { code: 'bad_request', message: 'consent failed' });
+  api.routes['GET /connections/{name}/authorization'] = () => ({
+    phase: ConnectionAuthorizationPhase.failed,
+    reason:
+      'invalid_client: The authorization server refused this server’s Client ID Metadata Document.',
+  });
+  api.routes['GET /connections/{name}'] = () =>
+    linear(ConnectionStatus.pending);
+}
+
+/** Signs in through the connect dialog until the session fails. */
+async function failSignIn(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement
+) {
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Open sign-in' })
+  );
+  await user.type(
+    await within(dialog).findByLabelText('Address the popup ended on'),
+    `${REDIRECT_URI}?error=invalid_client&state=s`
+  );
+  await user.click(within(dialog).getByRole('button', { name: 'Continue' }));
+  await within(dialog).findByText(/Signing in failed: invalid_client/);
 }
 
 describe('ConnectionField', () => {
@@ -407,7 +543,9 @@ describe('ConnectionField', () => {
     renderField({ connection: 'drive' });
 
     expect(trigger()).toHaveTextContent('Needs reconnect');
-    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled();
+    expect(
+      screen.getByRole('button', { name: 'Reconnect' })
+    ).toBeEnabled();
     expect(
       screen.getByRole('link', { name: 'Open connection' })
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
@@ -614,8 +752,9 @@ describe('ConnectionField', () => {
     ).toEqual(tiles);
   });
 
-  // The wizard and the sign-in run over the editor. Once signed in, the
-  // list is read again once and the field takes the new connection.
+  // The wizard and the sign-in run over the editor. The list is read again
+  // once the connection is added and once it signs in, and the field takes
+  // the connection when the list shows it connected.
   it('adds a connection, signs it in and sets it', async () => {
     const user = userEvent.setup();
     const server = { list: [github, tracker] };
@@ -630,7 +769,7 @@ describe('ConnectionField', () => {
     expect(
       await within(connect).findByText('linear is connected.')
     ).toBeVisible();
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(2);
     expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'linear' });
     // The starter DAGs, which open another DAG, are not offered.
     expect(api.calls).not.toContain('GET /connection-templates');
@@ -641,15 +780,18 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveTextContent('linear');
     expect(trigger()).toHaveTextContent('Connected');
     expect(trigger()).toHaveFocus();
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   // A sign-in that is cancelled keeps the connection, pending: the field
-  // stays as it was, and says how to finish.
+  // stays as it was, says so, and takes the connection once it signs in
+  // from there.
   it('keeps a connection whose sign-in is cancelled unset', async () => {
     const user = userEvent.setup();
-    const server = { list: [github, tracker] };
-    signInRoutes(() => undefined);
+    const server: Server = { list: [github, tracker] };
+    signInRoutes(() => {
+      server.list = [github, tracker, linear(ConnectionStatus.connected)];
+    });
     const { onChange, refresh } = renderLive(
       { connection: 'tracker' },
       server,
@@ -671,14 +813,200 @@ describe('ConnectionField', () => {
     expect(optionNames(openList())).toContain('linearMCP serverNot connected');
 
     await user.click(screen.getByRole('button', { name: 'Connect' }));
+    const again = await screen.findByRole('dialog', { name: 'Connect linear' });
+    await signIn(user, again);
     expect(
-      await screen.findByRole('dialog', { name: 'Connect linear' })
+      await within(again).findByText('linear is connected.')
     ).toBeVisible();
+    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'linear' });
+    expect(
+      screen.queryByText('linear was added but is not connected yet.')
+    ).toBeNull();
+  });
+
+  // A read that fails after the create leaves the field as it was, since
+  // the list would show the connection as unknown, and offers to read it
+  // again.
+  it('reads the list again for an added connection that it lacks', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github], fails: true };
+    const { onChange, refresh } = renderLive({}, server);
+
+    await addReports(user, server, reports(ConnectionStatus.connected));
+
+    expect(
+      await screen.findByText('reports was added but is not listed yet.')
+    ).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveTextContent('Choose a connection');
+
+    server.fails = false;
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await within(trigger()).findByText('reports')).toBeVisible();
+    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'reports' });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(trigger()).toHaveFocus();
+  });
+
+  // A client credentials connection fetches its token as it is added, so
+  // the field takes it at once.
+  it('sets a client credentials connection once it is added', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github] };
+    const { onChange, refresh } = renderLive({}, server);
+
+    await addReports(user, server, reports(ConnectionStatus.connected));
+
+    expect(await within(trigger()).findByText('reports')).toBeVisible();
+    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'reports' });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(trigger()).toHaveFocus();
+    expect(api.calls).not.toContain('POST /connections/{name}/token');
+  });
+
+  // The server keeps a client credentials connection whose first token
+  // fetch failed, pending with the reason: as a cancelled sign-in does, it
+  // stays unset until a fetch works.
+  it('keeps a client credentials connection without a token unset', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github] };
+    const { onChange } = renderLive({}, server);
+
+    await addReports(
+      user,
+      server,
+      reports(
+        ConnectionStatus.pending,
+        'invalid_client: The client secret is wrong.'
+      )
+    );
+
+    expect(
+      await screen.findByText('reports was added but is not connected yet.')
+    ).toBeVisible();
+    expect(
+      screen.getByText('invalid_client: The client secret is wrong.')
+    ).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+
+    api.routes['POST /connections/{name}/token'] = () => {
+      server.list = [github, reports(ConnectionStatus.connected)];
+      return {};
+    };
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await within(trigger()).findByText('reports')).toBeVisible();
+    expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'reports' });
+  });
+
+  // The field takes an added connection only while it keeps the value that
+  // it had: a pick made while the list is read wins.
+  it('keeps a connection picked while the list is read', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const server: Server = {
+      list: [github],
+      held: new Promise((resolve) => (release = resolve)),
+    };
+    const { onChange } = renderLive({}, server);
+
+    await addReports(user, server, reports(ConnectionStatus.connected));
+    expect(screen.getByText('Loading connections…')).toBeVisible();
+    fireEvent.click(
+      within(openList()).getByRole('option', { name: /^github/ })
+    );
+    await act(async () => release());
+
+    expect(onChange.mock.calls).toEqual([[{ connection: 'github' }]]);
+    expect(screen.queryByText(/reports was added/)).toBeNull();
+  });
+
+  // The form of another step, or a closed inspector, has no say in it.
+  it('sets nothing once the form of the step is gone', async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => undefined;
+    const server: Server = {
+      list: [github],
+      held: new Promise((resolve) => (release = resolve)),
+    };
+    const view = renderLive({}, server);
+
+    await addReports(user, server, reports(ConnectionStatus.connected));
+    view.unmount();
+    await act(async () => release());
+    const other = renderField({}, { connections: ready(server.list) });
+
+    expect(view.onChange).not.toHaveBeenCalled();
+    expect(other.onChange).not.toHaveBeenCalled();
+    expect(trigger()).toHaveTextContent('Choose a connection');
+  });
+
+  // A refused CIMD client is replaced by a DCR one, as on the connection
+  // page; the list is read again for the new client.
+  it('reads the list again once the client is replaced', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github, tracker] };
+    signInRoutes(() => undefined);
+    refuseCIMD();
+    const { refresh } = renderLive({}, server, mcpSchema);
+
+    const connect = await addLinear(user, server);
+    await failSignIn(user, connect);
+    api.routes['DELETE /connections/{name}'] = () => undefined;
+    api.routes['POST /connections'] = () => linear(ConnectionStatus.pending);
+    await user.click(
+      within(connect).getByRole('button', { name: 'Add again with DCR' })
+    );
+
+    expect(
+      await within(connect).findByRole('button', { name: 'Open sign-in' })
+    ).toBeEnabled();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  // A connection removed for a new client that could not be added again is
+  // gone: the field says nothing more of it.
+  it('drops an added connection that is removed', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github, tracker] };
+    signInRoutes(() => undefined);
+    refuseCIMD();
+    const { onChange, refresh } = renderLive(
+      { connection: 'tracker' },
+      server,
+      mcpSchema
+    );
+
+    const connect = await addLinear(user, server);
+    await failSignIn(user, connect);
+    api.routes['DELETE /connections/{name}'] = () => {
+      server.list = [github, tracker];
+      return undefined;
+    };
+    api.routes['POST /connections'] = () =>
+      new ApiFailure(400, {
+        code: 'bad_request',
+        message: 'offers no dynamic client registration',
+      });
+    await user.click(
+      within(connect).getByRole('button', { name: 'Add again with DCR' })
+    );
+    await within(connect).findByText(/linear was removed/);
+    await user.click(within(connect).getByRole('button', { name: 'Cancel' }));
+    await settle();
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/linear was added/)).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(optionNames(openList())).not.toContain(
+      'linearMCP serverNot connected'
+    );
   });
 
   it('reconnects a connection and reads its status again', async () => {
     const user = userEvent.setup();
-    const server = { list: [github, drive] };
+    const server: Server = { list: [github, drive] };
     signInRoutes(() => {
       server.list = [github, { ...drive, status: ConnectionStatus.connected }];
     });
@@ -706,14 +1034,7 @@ describe('ConnectionField', () => {
   // the client's token again, in place.
   it('fetches the token of a client credentials connection', async () => {
     const user = userEvent.setup();
-    const reports = connectionHint({
-      name: 'reports',
-      provider: ConnectionProviderName.oauth2,
-      status: ConnectionStatus.pending,
-      tools: { state: 'none' },
-      grant: ConnectionGrant.client_credentials,
-    });
-    const server = { list: [reports] };
+    const server: Server = { list: [reports(ConnectionStatus.pending)] };
     api.routes['POST /connections/{name}/token'] = () =>
       new ApiFailure(502, {
         code: 'bad_gateway',
@@ -729,7 +1050,7 @@ describe('ConnectionField', () => {
     expect(trigger()).toHaveFocus();
 
     api.routes['POST /connections/{name}/token'] = () => {
-      server.list = [{ ...reports, status: ConnectionStatus.connected }];
+      server.list = [reports(ConnectionStatus.connected)];
       return {};
     };
     await user.click(screen.getByRole('button', { name: 'Connect' }));

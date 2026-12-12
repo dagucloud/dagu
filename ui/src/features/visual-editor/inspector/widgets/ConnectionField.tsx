@@ -231,80 +231,141 @@ function addModelCommand(workspace: string, project: string): string {
 
 /**
  * The line under the trigger for a connection that is not connected: the
- * action that connects it, while it has one, and a link to its page. Every
- * action closes the list first, so the trigger gets the focus back.
+ * action that connects it, while it has one, a link to its page, and why it
+ * is not connected. Every action closes the list first, so the trigger
+ * gets the focus back.
  */
 function ConnectLine({
   connection,
   message,
-  added,
   actions,
   page,
 }: {
   connection: EditorConnectionHint;
   /** What precedes the action, if anything. */
   message?: ReactElement;
-  /** Whether the wizard added the connection for this field. */
-  added: boolean;
   actions: ConnectionActions;
   page: string;
 }): ReactElement {
-  const fetching = actions.fetching === connection.name;
+  const { name } = connection;
+  const fetching = actions.fetching === name;
   const problem =
-    actions.problem?.name === connection.name ? actions.problem.message : null;
-  if (connectRoute(connection) === null) {
-    // A broken connection is added again, and one that holds its own
-    // credential changes its settings: both on its page.
-    return (
-      <p className={LINE_CLASS}>
-        {message}
-        <Link to={page} target="_blank" rel="noreferrer" className={LINK_CLASS}>
-          <I18nText text="Open the connection to fix it" />
-        </Link>
-      </p>
-    );
-  }
+    actions.problem?.name === name ? actions.problem.message : null;
+  const pending = connection.status === ConnectionStatus.pending;
   return (
     <div className="space-y-0.5 text-xs">
       <p className={LINE_CLASS}>
         {message}
-        <button
-          type="button"
-          disabled={fetching}
-          onClick={() =>
-            added ? actions.finish(connection) : actions.connect(connection)
-          }
-          className={ACTION_CLASS}
-        >
-          {fetching ? (
-            <Spinner className="size-3" />
-          ) : (
-            <PlugZap className="size-3" aria-hidden />
-          )}
-          <I18nText
-            text={
-              connection.status === ConnectionStatus.pending
-                ? 'Connect'
-                : 'Reconnect'
-            }
-          />
-        </button>
-        <Link
-          to={page}
-          target="_blank"
-          rel="noreferrer"
-          className={cn(ACTION_CLASS, 'text-muted-foreground')}
-        >
-          <ExternalLink className="size-3" aria-hidden />
-          <I18nText text="Open connection" />
-        </Link>
+        {connectRoute(connection) === null ? (
+          // A broken connection is added again, and one that holds its own
+          // credential changes its settings: both on its page.
+          <Link
+            to={page}
+            target="_blank"
+            rel="noreferrer"
+            className={LINK_CLASS}
+          >
+            <I18nText text="Open the connection to fix it" />
+          </Link>
+        ) : (
+          <>
+            <button
+              type="button"
+              disabled={fetching}
+              onClick={() => actions.connect(connection)}
+              className={ACTION_CLASS}
+            >
+              {fetching ? (
+                <Spinner className="size-3" />
+              ) : (
+                <PlugZap className="size-3" aria-hidden />
+              )}
+              <I18nText text={pending ? 'Connect' : 'Reconnect'} />
+            </button>
+            <Link
+              to={page}
+              target="_blank"
+              rel="noreferrer"
+              className={cn(ACTION_CLASS, 'text-muted-foreground')}
+            >
+              <ExternalLink className="size-3" aria-hidden />
+              <I18nText text="Open connection" />
+            </Link>
+          </>
+        )}
       </p>
-      {problem && (
-        <p role="alert" className="text-destructive">
+      {problem ? (
+        <p role="alert" className="break-words text-destructive">
           {problem}
         </p>
+      ) : (
+        connection.statusReason && (
+          <p className="break-words text-muted-foreground">
+            {connection.statusReason}
+          </p>
+        )
       )}
     </div>
+  );
+}
+
+/**
+ * The line under the trigger for a connection that the wizard added for
+ * the field and that the field does not have yet: why, and what finishes
+ * it. The field takes the connection once the list shows it connected.
+ */
+function AddedLine({
+  name,
+  list,
+  actions,
+  page,
+}: {
+  name: string;
+  list: EditorConnectionHint[];
+  actions: ConnectionActions;
+  page: string;
+}): ReactElement | null {
+  const listed = list.find((connection) => connection.name === name);
+  if (listed) {
+    return listed.status === ConnectionStatus.connected ? null : (
+      <ConnectLine
+        connection={listed}
+        message={
+          <span className="text-muted-foreground">
+            <I18nText
+              text="{name} was added but is not connected yet."
+              values={{ name }}
+            />
+          </span>
+        }
+        actions={actions}
+        page={page}
+      />
+    );
+  }
+  return (
+    <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
+      {actions.reading ? (
+        <>
+          <Spinner className="size-3" />
+          <I18nText text="Loading connections…" />
+        </>
+      ) : (
+        <>
+          <I18nText
+            text="{name} was added but is not listed yet."
+            values={{ name }}
+          />
+          <button
+            type="button"
+            onClick={actions.readAgain}
+            className={ACTION_CLASS}
+          >
+            <I18nText text="Try again" />
+          </button>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -369,23 +430,12 @@ function ConnectionPicker({
     current.connection.status !== ConnectionStatus.connected
       ? current.connection
       : null;
-  // A connection that the wizard added and that did not sign in, while the
-  // field still has the value it had then.
-  const unconnected =
-    manages && actions.unconnected?.value === value
-      ? list.find(
-          (connection) =>
-            connection.name === actions.unconnected?.name &&
-            connection.status !== ConnectionStatus.connected
-        )
-      : undefined;
 
   let fix: ReactElement | null = null;
   if (attention && manages) {
     fix = (
       <ConnectLine
         connection={attention}
-        added={false}
         actions={actions}
         page={page(attention.name)}
       />
@@ -408,6 +458,15 @@ function ConnectionPicker({
       </p>
     );
   }
+  const addedLine =
+    manages && actions.added ? (
+      <AddedLine
+        name={actions.added}
+        list={list}
+        actions={actions}
+        page={page(actions.added)}
+      />
+    ) : null;
 
   return (
     <>
@@ -489,25 +548,12 @@ function ConnectionPicker({
           </>
         }
         belowTrigger={
-          <>
-            {fix}
-            {unconnected && (
-              <ConnectLine
-                connection={unconnected}
-                message={
-                  <span className="text-muted-foreground">
-                    <I18nText
-                      text="{name} was added but is not connected yet."
-                      values={{ name: unconnected.name }}
-                    />
-                  </span>
-                }
-                added
-                actions={actions}
-                page={page(unconnected.name)}
-              />
-            )}
-          </>
+          fix || addedLine ? (
+            <>
+              {fix}
+              {addedLine}
+            </>
+          ) : undefined
         }
         clear={
           value

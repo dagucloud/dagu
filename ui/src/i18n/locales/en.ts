@@ -1509,6 +1509,8 @@ export const baseEnglish = {
   'Clear the connection': 'Clear the connection',
   'Open the connection to fix it': 'Open the connection to fix it',
   'Open connection': 'Open connection',
+  '{name} was added but is not listed yet.':
+    '{name} was added but is not listed yet.',
   '{name} was added but is not connected yet.':
     '{name} was added but is not connected yet.',
   'Only a manager of this workspace adds or reconnects connections.':

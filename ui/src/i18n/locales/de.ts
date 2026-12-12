@@ -1538,6 +1538,8 @@ export const baseGerman = {
   'Clear the connection': 'Verbindungsauswahl aufheben',
   'Open the connection to fix it': 'Verbindung zum Beheben öffnen',
   'Open connection': 'Verbindung öffnen',
+  '{name} was added but is not listed yet.':
+    '{name} wurde hinzugefügt, steht aber noch nicht in der Liste.',
   '{name} was added but is not connected yet.':
     '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
   'Only a manager of this workspace adds or reconnects connections.':

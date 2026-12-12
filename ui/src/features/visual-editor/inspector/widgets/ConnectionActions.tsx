@@ -8,11 +8,10 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { ConnectionProviderName } from '@/api/v1/schema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import {
   connectionFits,
   type ConnectionUse,
-  type EditorConnectionHint,
   type EditorConnections,
 } from '@/features/dags/components/dag-editor/connectionSchema';
 import { ConnectDialog } from '@/pages/connections/ConnectDialog';
@@ -30,36 +29,41 @@ import type { SearchPickerHandle } from '../SearchPicker';
 /** The connections of an editor that read its list. */
 export type ReadyConnections = Extract<EditorConnections, { state: 'ready' }>;
 
+/** The dialog that runs over the editor: the wizard, or a sign-in. */
+type Flow = { step: 'add' } | { step: 'sign-in'; connection: Connection };
+
 /**
- * The dialog that runs over the editor: the wizard, or the sign-in of a
- * connection. `added` marks a connection that the wizard added for the
- * field, which the field takes once it signs in; `done` that it signed in.
+ * A connection that the wizard added for the field, and the value that the
+ * field had then.
  */
-type Flow =
-  | { step: 'add' }
-  | { step: 'sign-in'; record: Connection; added: boolean; done: boolean };
+interface Added {
+  name: string;
+  value: string;
+}
 
 export interface ConnectionActions {
   /** Whether the wizard adds a connection that the field can use. */
   canAdd: boolean;
   /** Opens the wizard. */
   add(): void;
-  /** Connects or reconnects a connection that is not connected. */
-  connect(connection: EditorConnectionHint): void;
   /**
-   * Opens the sign-in of a connection that the wizard added and that did
-   * not sign in, which the field takes once it signs in.
+   * Connects or reconnects a connection that is not connected: its sign-in,
+   * or a new token for client credentials.
    */
-  finish(connection: EditorConnectionHint): void;
+  connect(connection: Connection): void;
+  /** Reads the list again, as for an added connection that it lacks. */
+  readAgain(): void;
+  /** Whether a read of the list that an action started is running. */
+  reading: boolean;
   /** The connection whose token is being fetched. */
   fetching: string | null;
   /** Why the last token fetch of a connection failed. */
   problem: { name: string; message: string } | null;
   /**
-   * A connection that the wizard added and that did not sign in, with the
-   * value that the field had then.
+   * A connection that the wizard added for the field and that the field
+   * does not have yet, while the field keeps the value that it had then.
    */
-  unconnected: { name: string; value: string } | null;
+  added: string | null;
   /** The dialogs, to render beside the picker. */
   dialogs: ReactNode;
 }
@@ -68,11 +72,10 @@ export interface ConnectionActions {
  * Adds, connects, and reconnects the connections of a connection field in
  * place, over the editor, so that its unsaved text stays as it is: no step
  * of a flow leaves the page. A flow that changes a connection reads the
- * list again once. A connection that the wizard adds is set on the field
- * once it is ready to use, and only after the list that names it is read,
- * so the field never shows it as unknown. One that does not sign in stays
- * unset, as `unconnected`. The trigger of picker gets the focus back when
- * a flow ends.
+ * list again. A connection that the wizard adds is set on the field once
+ * the list shows it connected, unless the field's value changed since, as
+ * when another connection was picked; until then the field tells where it
+ * stands. The trigger of picker gets the focus back when a flow ends.
  */
 export function useConnectionActions({
   use,
@@ -91,8 +94,8 @@ export function useConnectionActions({
   const fetchToken = useFetchToken();
   const { workspace, list, refresh } = connections;
   const [flow, setFlow] = useState<Flow | null>(null);
-  const [unconnected, setUnconnected] =
-    useState<ConnectionActions['unconnected']>(null);
+  const [added, setAdded] = useState<Added | null>(null);
+  const [reads, setReads] = useState(0);
   const [fetching, setFetching] = useState<string | null>(null);
   const [problem, setProblem] = useState<ConnectionActions['problem']>(null);
   const canAdd = Object.values(ConnectionProviderName).some(
@@ -111,87 +114,91 @@ export function useConnectionActions({
     ran.current = running;
   }, [running, picker]);
 
+  const moved = added !== null && value !== added.value;
+  const ready =
+    added !== null &&
+    list.some(
+      (connection) =>
+        connection.name === added.name &&
+        connection.status === ConnectionStatus.connected
+    );
+  useEffect(() => {
+    if (moved) {
+      setAdded(null);
+    } else if (added && ready) {
+      setAdded(null);
+      select(added.name);
+    }
+  }, [added, moved, ready, select]);
+
+  const read = () => {
+    setReads((count) => count + 1);
+    void refresh().finally(() => setReads((count) => count - 1));
+  };
+
   const start = (next: Flow) => {
     picker.current?.close();
     setProblem(null);
     setFlow(next);
   };
 
-  const take = async (name: string) => {
-    setUnconnected(null);
-    await refresh();
-    select(name);
-  };
-
-  const connectWithToken = async (record: Connection) => {
+  const connectWithToken = async (connection: Connection) => {
     picker.current?.close();
     setProblem(null);
-    setFetching(record.name);
-    const failed = await fetchToken(record);
-    if (failed) {
-      setProblem({ name: record.name, message: failed });
-    } else {
-      await refresh();
-    }
+    setFetching(connection.name);
+    const failed = await fetchToken(connection);
     setFetching(null);
+    if (failed) {
+      setProblem({ name: connection.name, message: failed });
+      return;
+    }
+    read();
   };
 
-  const connect = (record: Connection, added: boolean) => {
-    const route = connectRoute(record);
+  const connect = (connection: Connection) => {
+    const route = connectRoute(connection);
     if (route === 'sign-in') {
-      start({ step: 'sign-in', record, added, done: false });
+      start({ step: 'sign-in', connection });
     } else if (route === 'token') {
-      void connectWithToken(record);
+      void connectWithToken(connection);
     }
   };
 
   const created = (connection: Connection) => {
-    if (connectRoute(connection) === 'sign-in') {
-      setFlow({
-        step: 'sign-in',
-        record: connection,
-        added: true,
-        done: false,
-      });
-    } else {
-      // No account signs in: a client credentials connection fetched its
-      // token as it was added.
-      void take(connection.name);
+    setAdded({ name: connection.name, value });
+    read();
+    // A client credentials connection fetched its token as it was added,
+    // and is pending with the reason when that failed.
+    if (
+      connection.status !== ConnectionStatus.connected &&
+      connectRoute(connection) === 'sign-in'
+    ) {
+      setFlow({ step: 'sign-in', connection });
     }
   };
 
   let signIn: ReactNode = null;
   if (flow?.step === 'sign-in') {
-    const { record, added, done } = flow;
     // The list's copy is the latest, as after the connection is added
     // again with another client.
-    const latest =
-      list.find((connection) => connection.name === record.name) ?? record;
+    const connection =
+      list.find((listed) => listed.name === flow.connection.name) ??
+      flow.connection;
     signIn = (
       <ConnectDialog
-        connection={latest}
+        connection={connection}
         open
         starters={false}
-        onConnected={() => {
-          setFlow({ ...flow, done: true });
-          void (added ? take(record.name) : refresh());
-        }}
-        onReplaced={() => void refresh()}
+        onConnected={read}
+        onReplaced={read}
         onRemoved={() => {
           setFlow(null);
-          void refresh();
+          setAdded((current) =>
+            current?.name === connection.name ? null : current
+          );
+          read();
         }}
-        onClose={() => {
-          setFlow(null);
-          if (added && !done) {
-            // The connection is kept, waiting for its sign-in, and is
-            // listed once the list is read again.
-            setUnconnected({ name: record.name, value });
-            if (!list.some((connection) => connection.name === record.name)) {
-              void refresh();
-            }
-          }
-        }}
+        onClose={() => setFlow(null)}
       />
     );
   }
@@ -199,11 +206,15 @@ export function useConnectionActions({
   return {
     canAdd,
     add: () => start({ step: 'add' }),
-    connect: (connection) => connect(connection, false),
-    finish: (connection) => connect(connection, true),
+    connect,
+    readAgain: () => {
+      picker.current?.close();
+      read();
+    },
+    reading: reads > 0,
     fetching,
     problem,
-    unconnected,
+    added: added && !moved ? added.name : null,
     dialogs: (
       <>
         {flow?.step === 'add' && (

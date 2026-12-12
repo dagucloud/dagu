@@ -1559,6 +1559,8 @@ export const baseFrench = {
   'Clear the connection': 'Effacer la connexion',
   'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
   'Open connection': 'Ouvrir la connexion',
+  '{name} was added but is not listed yet.':
+    '{name} a été ajoutée mais n’apparaît pas encore dans la liste.',
   '{name} was added but is not connected yet.':
     '{name} a été ajoutée mais n’est pas encore connectée.',
   'Only a manager of this workspace adds or reconnects connections.':
