@@ -2360,7 +2360,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			}
 			workers = append(workers, workerInfo)
 		}
-		return &coordinatorv1.GetWorkersResponse{Workers: workers}, nil
+		return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: h.servesProjects()}, nil
 	}
 
 	records, err := h.workerHeartbeatStore.List(context.Background())
@@ -2400,7 +2400,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 		workers = append(workers, workerInfo)
 	}
 
-	return &coordinatorv1.GetWorkersResponse{Workers: workers}, nil
+	return &coordinatorv1.GetWorkersResponse{Workers: workers, Projects: h.servesProjects()}, nil
 }
 
 // addCertificate sets, on the listed worker, the certificate certID it

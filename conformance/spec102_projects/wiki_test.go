@@ -102,6 +102,34 @@ func TestStepWritesProjectWiki(t *testing.T) {
 	require.FileExists(t, filepath.Join(home, "dags", "wiki", "ops", "report", "note.md"))
 }
 
+// TestMissingProjectWiki proves Spec 102 "Changed on Disk": a missing
+// project has no wiki pages. Its wiki lists none, a wiki search of every
+// project still covers the others, and creating a page in it fails and
+// makes no directory.
+func TestMissingProjectWiki(t *testing.T) {
+	t.Parallel()
+	in := newProjectsInstall(t)
+	notes := filepath.Join(in.home, "projects", "intraday", "wiki", "notes.md")
+	require.NoError(t, os.MkdirAll(filepath.Dir(notes), 0o750))
+	require.NoError(t, os.WriteFile(notes, []byte("needle\n"), 0o600))
+	dayAhead := filepath.Join(in.home, "projects", "day-ahead")
+	require.NoError(t, os.Rename(dayAhead, dayAhead+"-renamed"))
+	server, base := startProjectsServer(t, in)
+	defer server.Stop()
+
+	code, body := get(t, base+"/wiki?flat=true&project=day-ahead")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.NotContains(t, body, `"id":`)
+
+	code, body = get(t, base+"/search/wiki?q=needle")
+	require.Equal(t, http.StatusOK, code, "%s", body)
+	require.Contains(t, body, `"project":"intraday"`)
+
+	code, body = request(t, http.MethodPost, base+"/wiki?project=day-ahead", "application/json", `{"id":"notes","content":"x"}`)
+	require.GreaterOrEqual(t, code, http.StatusBadRequest, "%s", body)
+	require.NoDirExists(t, dayAhead)
+}
+
 // startWikiServer starts a server with env and returns the base URL of its
 // API once it is healthy.
 func startWikiServer(t *testing.T, dagu *harness.Runner, env []string) string {

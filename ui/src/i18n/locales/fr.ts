@@ -869,6 +869,12 @@ export const baseFrench = {
   Global: 'Global',
   '{project} project defaults inherited by its workflows':
     'Valeurs par défaut du projet {project} héritées par ses workflows',
+  'Choose where the {project} project sends workflow updates, and when.':
+    'Choisir où le projet {project} envoie les notifications des workflows, et à quel moment.',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    'Gérer les profils d’environnement et les références de secrets utilisés par les exécutions du projet {project}.',
+  'The secret ref belongs to project {project}.':
+    'La référence de secret appartient au projet {project}.',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':

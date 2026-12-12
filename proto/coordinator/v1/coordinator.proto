@@ -313,6 +313,7 @@ message GetWorkersRequest {
 // Response message for getting workers.
 message GetWorkersResponse {
   repeated WorkerInfo workers = 1;
+  bool projects = 2; // As PollResponse.projects
 }
 
 // Information about a worker and its pollers.

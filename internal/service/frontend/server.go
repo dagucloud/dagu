@@ -833,6 +833,16 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithProject(projectName),
 		}
+		if setup.ProjectStores != nil && stores.Projects != nil {
+			projects := projectSnapshot{Registry: stores.Projects, stores: setup.ProjectStores}
+			notificationOpts = append(notificationOpts, notificationservice.WithProjectDisplayName(func() string {
+				p, err := projects.Get(ctx, projectName)
+				if err != nil {
+					return ""
+				}
+				return p.DisplayName
+			}))
+		}
 		// Command channels run shell commands, so they need the same server
 		// permissions as writing and running DAGs.
 		if cfg.Server.Permissions[config.PermissionWriteDAGs] && cfg.Server.Permissions[config.PermissionRunDAGs] {

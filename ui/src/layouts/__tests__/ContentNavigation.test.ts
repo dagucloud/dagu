@@ -108,6 +108,17 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  // Administration is an admin page, so a project manager on API Keys gets
+  // no link to it.
+  it('leaves administration out for a user who is not an admin', () => {
+    expect(
+      getBreadcrumbItems('/api-keys', undefined, '', false, true, false)
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'API Keys', to: '/api-keys' },
+    ]);
+  });
+
   it('shows the projects page as not found while projects are off', () => {
     expect(getBreadcrumbItems('/projects')).toEqual([
       { label: 'Home', to: '/home' },

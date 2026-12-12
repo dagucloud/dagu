@@ -58,6 +58,13 @@ var commandEnvFields = []commandEnvField{
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
 }
 
+// projectCommandEnvFields name a run's project. A run without one leaves
+// the variables as the server's environment has them.
+var projectCommandEnvFields = []commandEnvField{
+	{"PROJECT_NAME", "project.name"},
+	{"PROJECT_DISPLAY_NAME", "project.displayName"},
+}
+
 func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
 	if !s.commandChannelsEnabled {
 		return errors.New("command channels are disabled on this server")
@@ -188,6 +195,11 @@ func commandEnvironment(base []string, values map[string]string, logPath string)
 	extra := make(map[string]string, len(commandEnvFields)+1)
 	for _, field := range commandEnvFields {
 		extra[field.env] = sanitizeEnvValue(values[field.token])
+	}
+	for _, field := range projectCommandEnvFields {
+		if value, ok := values[field.token]; ok {
+			extra[field.env] = sanitizeEnvValue(value)
+		}
 	}
 	extra["EXECUTION_LOG"] = sanitizeEnvValue(logPath)
 	skip := make(map[string]struct{}, len(extra))

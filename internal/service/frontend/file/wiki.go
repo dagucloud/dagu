@@ -112,21 +112,24 @@ func (w *projectWikis) storeOf(ctx context.Context, p project.Project) (wiki.Pag
 	return w.ownStore(ctx, p, paths, dir)
 }
 
-func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths config.ProjectPaths, dir string) (*filewiki.Store, error) {
+func (w *projectWikis) ownStore(ctx context.Context, p project.Project, paths config.ProjectPaths, dir string) (wiki.PageStore, error) {
 	opening := w.openingLock(p.ID)
 	opening.Lock()
 	defer opening.Unlock()
-	if store := w.cachedStore(p.ID); store != nil {
-		return store, nil
-	}
-	// Opening a store creates its directory, which must not bring back the
-	// DAG directory of a missing project.
+	// A store writes its directory, which must not bring back the DAG
+	// directory of a missing project, also when the store was opened
+	// before that directory went away.
 	exists, err := dirExists(paths.DAGsDir)
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		return nil, fmt.Errorf("project %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist)
+		return missingWiki{
+			err: fmt.Errorf("project %q has no DAG directory %s: %w", p.Name, paths.DAGsDir, os.ErrNotExist),
+		}, nil
+	}
+	if store := w.cachedStore(p.ID); store != nil {
+		return store, nil
 	}
 	stateDir := filepath.Join(paths.OtherStateDir, projectWikiDirName)
 	store, err := filewiki.New(dir, filewiki.WithDataDir(stateDir), filewiki.WithMetadataDir(stateDir))
@@ -853,4 +856,91 @@ func (p projectWiki) ExactDirectoryExists(ctx context.Context, id string) (bool,
 		return false, err
 	}
 	return s.ExactDirectoryExists(ctx, id)
+}
+
+// missingWiki is the wiki of a project whose DAG directory does not exist.
+// It has no pages, and a create fails with err, since writing a page would
+// make the directory again.
+type missingWiki struct {
+	err error
+}
+
+var _ wiki.PageStore = missingWiki{}
+
+func (missingWiki) List(_ context.Context, opts wiki.ListPagesOptions) (*pagination.PaginatedResult[*wiki.PageTreeNode], error) {
+	result := pagination.NewPaginatedResult([]*wiki.PageTreeNode{}, 0, pagination.NewPaginator(opts.Page, opts.PerPage))
+	return &result, nil
+}
+
+func (missingWiki) ListFlat(_ context.Context, opts wiki.ListPagesOptions) (*pagination.PaginatedResult[wiki.PageMetadata], error) {
+	result := pagination.NewPaginatedResult([]wiki.PageMetadata{}, 0, pagination.NewPaginator(opts.Page, opts.PerPage))
+	return &result, nil
+}
+
+func (missingWiki) Get(context.Context, string) (*wiki.Page, error) {
+	return nil, wiki.ErrPageNotFound
+}
+
+func (m missingWiki) Create(context.Context, string, string) error {
+	return m.err
+}
+
+func (missingWiki) Update(context.Context, string, string) error {
+	return wiki.ErrPageNotFound
+}
+
+func (missingWiki) Delete(context.Context, string) error {
+	return wiki.ErrPageNotFound
+}
+
+func (missingWiki) DeleteBatch(_ context.Context, ids []string) ([]string, []wiki.DeleteError, error) {
+	failed := make([]wiki.DeleteError, 0, len(ids))
+	for _, id := range ids {
+		failed = append(failed, wiki.DeleteError{ID: id, Error: wiki.ErrPageNotFound.Error()})
+	}
+	return nil, failed, nil
+}
+
+func (missingWiki) Rename(context.Context, string, string) error {
+	return wiki.ErrPageNotFound
+}
+
+func (missingWiki) Backlinks(context.Context, string, string) ([]wiki.PageMetadata, error) {
+	return nil, nil
+}
+
+func (missingWiki) ListRevisions(context.Context, string) ([]wiki.PageRevision, error) {
+	return nil, wiki.ErrPageNotFound
+}
+
+func (missingWiki) GetRevision(context.Context, string, string) (*wiki.PageRevision, error) {
+	return nil, wiki.ErrPageNotFound
+}
+
+func (missingWiki) PutAttachment(context.Context, string, string, io.Reader) (*wiki.PageAttachment, error) {
+	return nil, wiki.ErrPageNotFound
+}
+
+func (missingWiki) OpenAttachment(context.Context, string, string) (io.ReadCloser, *wiki.PageAttachment, error) {
+	return nil, nil, wiki.ErrPageNotFound
+}
+
+func (missingWiki) Search(context.Context, string) ([]*wiki.PageSearchResult, error) {
+	return nil, nil
+}
+
+func (missingWiki) SearchCursor(context.Context, wiki.SearchPagesOptions) (*pagination.CursorResult[wiki.PageSearchResult], error) {
+	return &pagination.CursorResult[wiki.PageSearchResult]{Items: []wiki.PageSearchResult{}}, nil
+}
+
+func (missingWiki) SearchMatches(context.Context, string, wiki.SearchPageMatchesOptions) (*pagination.CursorResult[*textsearch.Match], error) {
+	return nil, wiki.ErrPageNotFound
+}
+
+func (missingWiki) PathExists(context.Context, string) (bool, bool, error) {
+	return false, false, nil
+}
+
+func (missingWiki) ExactDirectoryExists(context.Context, string) (bool, error) {
+	return false, nil
 }

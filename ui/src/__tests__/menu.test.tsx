@@ -40,6 +40,7 @@ const useCanViewEventLogsMock = vi.fn();
 const useCanManageWebhooksMock = vi.fn();
 const useCanManageProfilesMock = vi.fn();
 const useCanViewAuditLogsMock = vi.fn();
+const useCanManageAPIKeysMock = vi.fn();
 const useHasFeatureMock = vi.fn();
 const useViewsMock = vi.fn();
 const useConnectionAttentionMock = vi.fn();
@@ -58,6 +59,7 @@ vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => useCanManageWebhooksMock(),
   useCanManageProfiles: () => useCanManageProfilesMock(),
   useCanViewAuditLogs: () => useCanViewAuditLogsMock(),
+  useCanManageAPIKeys: () => useCanManageAPIKeysMock(),
 }));
 
 vi.mock('@/hooks/useLicense', () => ({
@@ -206,6 +208,7 @@ beforeEach(() => {
   useCanManageWebhooksMock.mockReturnValue(true);
   useCanManageProfilesMock.mockReturnValue(true);
   useCanViewAuditLogsMock.mockReturnValue(true);
+  useCanManageAPIKeysMock.mockReturnValue(true);
   useHasFeatureMock.mockReturnValue(true);
 });
 
@@ -512,6 +515,25 @@ describe('sidebar menu', () => {
       screen.queryByRole('link', { name: 'Remote Nodes' })
     ).not.toBeInTheDocument();
   });
+
+  // A manager of a project manages the API keys limited to the projects
+  // they manage, without the admin-only Administration page.
+  it.each([
+    { canManage: true, shown: true },
+    { canManage: false, shown: false },
+  ])(
+    'links API Keys for a non-admin who can manage keys: $shown',
+    ({ canManage, shown }) => {
+      useIsAdminMock.mockReturnValue(false);
+      useCanManageAPIKeysMock.mockReturnValue(canManage);
+
+      renderMenu();
+
+      const link = screen.queryByRole('link', { name: 'API Keys' });
+      if (shown) expect(link).toHaveAttribute('href', '/api-keys');
+      else expect(link).not.toBeInTheDocument();
+    }
+  );
 
   it('renders pinned views as standalone sidebar links', () => {
     useViewsMock.mockImplementation((type?: ViewSpecType) => ({
