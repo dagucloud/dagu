@@ -17,7 +17,6 @@ import (
 	"strings"
 	"sync"
 	"text/template"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -25,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 //go:embed templates/* assets/*
@@ -145,15 +143,6 @@ type UpdateStatus struct {
 	WebUpgradeAvailable bool
 }
 
-// initialWorkspace is a workspace in the page's initial configuration.
-type initialWorkspace struct {
-	ID          string     `json:"id"`
-	Name        string     `json:"name"`
-	Description *string    `json:"description,omitempty"`
-	CreatedAt   *time.Time `json:"createdAt,omitempty"`
-	UpdatedAt   *time.Time `json:"updatedAt,omitempty"`
-}
-
 type funcsConfig struct {
 	NavbarColor           string
 	NavbarTitle           string
@@ -173,7 +162,6 @@ type funcsConfig struct {
 	TerminalEnabled       bool
 	GitSyncEnabled        bool
 	ConnectionsEnabled    bool
-	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
 	UpdateChecker        UpdateChecker
@@ -205,41 +193,6 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		"authMode":              func() string { return string(cfg.AuthMode) },
 		"oidcButtonLabel":       func() string { return cfg.OIDCButtonLabel },
 		"proxyButtonLabel":      func() string { return cfg.ProxyButtonLabel },
-		"initialWorkspacesJSON": func() string {
-			if cfg.WorkspaceStore == nil {
-				return "[]"
-			}
-			workspaces, err := cfg.WorkspaceStore.List(context.Background())
-			if err != nil {
-				return "[]"
-			}
-			response := make([]initialWorkspace, 0, len(workspaces))
-			for _, ws := range workspaces {
-				if ws == nil {
-					continue
-				}
-				item := initialWorkspace{
-					ID:   ws.ID,
-					Name: ws.Name,
-				}
-				if ws.Description != "" {
-					item.Description = &ws.Description
-				}
-				if !ws.CreatedAt.IsZero() {
-					item.CreatedAt = &ws.CreatedAt
-				}
-				if !ws.UpdatedAt.IsZero() {
-					item.UpdatedAt = &ws.UpdatedAt
-				}
-				response = append(response, item)
-			}
-			data, err := json.Marshal(response)
-			if err != nil {
-				return "[]"
-			}
-			return string(data)
-		},
-
 		// Permission functions
 		"permissionsWriteDags": func() string { return boolStr(cfg.Permissions[config.PermissionWriteDAGs]) },
 		"permissionsRunDags":   func() string { return boolStr(cfg.Permissions[config.PermissionRunDAGs]) },
