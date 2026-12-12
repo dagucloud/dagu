@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -81,9 +82,38 @@ func scanAccounts(open func() (io.ReadCloser, error), id string, check func(fiel
 	return nil
 }
 
-// sameID reports whether the field holds the decimal ID id, also with leading
-// zeros.
+// sameID reports whether the field holds the ID id, as fileID reads it.
 func sameID(field string, id uint32) bool {
-	n, err := strconv.ParseUint(field, 10, 32)
-	return err == nil && uint32(n) == id
+	n, ok := fileID(field)
+	return ok && n == id
+}
+
+// fileID reads an ID field of an account file as the files parser of glibc
+// does, with strtoul in base 10 clamped to 32 bits: white space, an optional
+// sign, then decimal digits, which must end the field. A value above
+// 4294967295, and a negative value other than zero, read as 4294967295. ok is
+// false for a field that glibc rejects, whose row names no account.
+func fileID(field string) (id uint32, ok bool) {
+	digits := strings.TrimLeft(field, " \t\n\v\f\r")
+	negative := false
+	if digits != "" && (digits[0] == '+' || digits[0] == '-') {
+		negative = digits[0] == '-'
+		digits = digits[1:]
+	}
+	if digits == "" {
+		return 0, false
+	}
+	var n uint64
+	for _, c := range []byte(digits) {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if n <= math.MaxUint32 {
+			n = n*10 + uint64(c-'0')
+		}
+	}
+	if n > math.MaxUint32 || (negative && n != 0) {
+		return math.MaxUint32, true
+	}
+	return uint32(n), true
 }

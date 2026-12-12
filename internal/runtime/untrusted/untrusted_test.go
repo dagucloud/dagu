@@ -89,11 +89,21 @@ func TestCheckFreeID(t *testing.T) {
 		files accountFiles
 		want  string
 	}{
-		"free":            {files: files(root+"# alice:x:61000:61000\n\n", "root:x:0:\n")},
-		"malformed rows":  {files: files(root+"+::::::\nbad:x:61000x:61000x::/:/bin/sh\nshort:x\n", "+:::\nbad:x:x61000:\n")},
-		"no files":        {files: accountFiles{passwd: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }, group: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }}},
-		"user account":    {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
-		"leading zero":    {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"free":           {files: files(root+"# alice:x:61000:61000\n\n", "root:x:0:\n")},
+		"malformed rows": {files: files(root+"+::::::\nbad:x:61000x:61000x::/:/bin/sh\nshort:x\n", "+:::\nbad:x:x61000:\n")},
+		"no files":       {files: accountFiles{passwd: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }, group: func() (io.ReadCloser, error) { return nil, os.ErrNotExist }}},
+		"user account":   {files: files(root+"alice:x:61000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"leading zero":   {files: files(root+"alice:x:061000:100::/home/alice:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		// glibc reads an ID with strtoul: white space and a sign before the
+		// digits, and nothing after them.
+		"plus user":       {files: files(root+"alice:x:+61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"space user":      {files: files(root+"alice:x: 61000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"tab user":        {files: files(root+"alice:x:\t+061000:100::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`},
+		"plus primary":    {files: files(root+"bob:x:1001:+61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"space primary":   {files: files(root+"bob:x:1001: 61000::/:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
+		"plus group":      {files: files(root, "staff:x:+61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"space group":     {files: files(root, "staff:x: 61000:\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
+		"other spellings": {files: files(root+"neg:x:-61000:-61000::/:/bin/sh\nbig:x:4295028296:1::/:/bin/sh\ntail:x:61000 :1::/:/bin/sh\nsign:x:+ 61000:1::/:/bin/sh\n", "neg:x:-61000:\n")},
 		"primary group":   {files: files(root+"bob:x:1001:0061000::/home/bob:/bin/sh\n", ""), want: `the restricted user ID 61000 (sandbox.uid) is the primary group of the user account "bob" of the host`},
 		"group":           {files: files(root, "staff:x:61000:carol\n"), want: `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`},
 		"unreadable file": {files: accountFiles{passwd: file(root), group: func() (io.ReadCloser, error) { return nil, errors.New("input/output error") }}, want: "read the account files of the host for the restricted user ID 61000 (sandbox.uid): input/output error"},
