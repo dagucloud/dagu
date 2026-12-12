@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -83,13 +84,12 @@ func TestWorkerCheck(t *testing.T) {
 func TestWorkerCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	sandbox := config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, Size: 100}
-	startErr := untrusted.CheckSandbox(sandbox)
+	home := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
+	startErr := workerSandboxCheck(t, home)
 	if startErr == nil {
 		t.Skip("the process can switch to the restricted user")
 	}
-	home := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.yaml"), []byte("sandbox:\n  mode: user\n  uid: 64011\n"), 0o600))
 
 	out, err := runWorkerCheckIn(t, home, "--worker.coordinators="+startCheckCoordinator(t))
 	require.ErrorContains(t, err, startErr.Error())
@@ -178,6 +178,19 @@ func runWorkerCheckIn(t *testing.T, home string, args ...string) (string, error)
 	command.SetArgs(append(checkArgs(home), args...))
 	err := command.ExecuteContext(t.Context())
 	return out.String(), err
+}
+
+// workerSandboxCheck returns the result of the check of a worker at start
+// for the config file of home, loaded as the worker loads it.
+func workerSandboxCheck(t *testing.T, home string) error {
+	t.Helper()
+	cfg, err := config.NewConfigLoader(viper.New(),
+		config.WithAppHomeDir(home),
+		config.WithConfigFile(filepath.Join(home, "config.yaml")),
+		config.WithService(config.ServiceWorker),
+	).Load()
+	require.NoError(t, err)
+	return untrusted.CheckSandbox(cfg.Sandbox, cfg.Worker.MaxActiveRuns)
 }
 
 // checkHome returns a DAGU_HOME with an empty config file.

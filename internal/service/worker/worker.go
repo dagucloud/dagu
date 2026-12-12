@@ -247,7 +247,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	// A worker reports its sandbox mode only when its untrusted steps can
 	// use it.
 	if w.cfg != nil {
-		if err := untrusted.CheckSandbox(w.cfg.Sandbox); err != nil {
+		if err := untrusted.CheckSandbox(w.cfg.Sandbox, w.maxActiveRuns); err != nil {
 			return err
 		}
 	}

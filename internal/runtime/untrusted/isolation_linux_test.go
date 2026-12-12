@@ -58,9 +58,9 @@ func requireIsolation(t *testing.T) {
 func TestCheckSandboxPasses(t *testing.T) {
 	requireIsolation(t)
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, Size: 100}))
-	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid()), Size: 1}
-	require.ErrorContains(t, CheckSandbox(own), "must not be 0 or an ID of the worker user")
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID}, 100))
+	own := config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(os.Geteuid())}
+	require.ErrorContains(t, CheckSandbox(own, 1), "the range of restricted user IDs")
 }
 
 // A process that cannot change to the restricted user fails the start check
@@ -70,7 +70,7 @@ func TestCheckSandboxRefuses(t *testing.T) {
 	if reason == nil {
 		t.Skip("the process can change to the restricted user")
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, Size: 1})
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID}, 1)
 	require.ErrorContains(t, err, reason.Error())
 }
 
@@ -106,7 +106,7 @@ func testRequest(t *testing.T, workDir, workingDir string) Request {
 	t.Helper()
 	return Request{
 		StepName:    "verify",
-		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID, Size: 1},
+		Config:      config.SandboxConfig{Mode: config.SandboxModeUser, UID: testUID},
 		WorkDir:     workDir,
 		WorkingDir:  workingDir,
 		OutputLimit: 1 << 20,

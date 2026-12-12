@@ -29,31 +29,31 @@ type idExtent struct {
 }
 
 // checkIDMaps checks that the user namespace of the process maps every ID of
-// the range of restricted users of cfg, both as a user ID and as a group ID.
+// the range of restricted users, both as a user ID and as a group ID.
 // read reads a file. A kernel without user namespaces has no map files and
 // maps every ID. A map that cannot be read or parsed fails the check, so that
 // a range that the process cannot use never passes.
-func checkIDMaps(read func(string) ([]byte, error), cfg config.SandboxConfig) error {
-	if cfg.Size == 0 {
+func checkIDMaps(read func(string) ([]byte, error), ids config.SandboxRange) error {
+	if ids.Size == 0 {
 		return nil
 	}
-	first := uint64(cfg.UID)
-	last := first + uint64(cfg.Size) - 1
+	first := uint64(ids.First)
+	last := first + uint64(ids.Size) - 1
 	for _, idMap := range []struct{ kind, file string }{{"user", uidMapFile}, {"group", gidMapFile}} {
 		content, err := read(idMap.file)
 		if errors.Is(err, fs.ErrNotExist) && procMounted(read) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("check the range of restricted user IDs %s: %w", cfg.UIDRange(), err)
+			return fmt.Errorf("check the range of restricted user IDs %s: %w", ids, err)
 		}
 		extents, err := parseIDMap(string(content))
 		if err != nil {
-			return fmt.Errorf("check the range of restricted user IDs %s: %s: %w", cfg.UIDRange(), idMap.file, err)
+			return fmt.Errorf("check the range of restricted user IDs %s: %s: %w", ids, idMap.file, err)
 		}
 		if id, missing := firstUnmapped(extents, first, last); missing {
 			return fmt.Errorf("the range of restricted user IDs %s holds %d, which the user namespace of the process does not map as a %s ID (%s)",
-				cfg.UIDRange(), id, idMap.kind, idMap.file)
+				ids, id, idMap.kind, idMap.file)
 		}
 	}
 	return nil

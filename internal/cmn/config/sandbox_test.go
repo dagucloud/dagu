@@ -5,6 +5,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,15 +17,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// freeUID returns a user ID that is neither a user ID nor a group ID of the
-// test process. The loader refuses the IDs of the process for a restricted
-// user, so a fixed ID would fail on a host whose user has it.
-func freeUID() uint32 {
-	id := 10001
-	for slices.Contains([]int{os.Getuid(), os.Geteuid(), os.Getgid(), os.Getegid()}, id) {
+// freeUID returns a user ID that is no ID of the test process. The loader
+// refuses the IDs of the process for a restricted user, so a fixed ID would
+// fail on a host whose user has it.
+func freeUID(t *testing.T) uint32 {
+	t.Helper()
+	process, err := currentProcessIDs()
+	require.NoError(t, err)
+	id := uint32(10001)
+	for slices.Contains(process.uids, id) || slices.Contains(process.gids, id) {
 		id++
 	}
-	return uint32(id)
+	return id
 }
 
 // Without the block, there is no mode, and an untrusted step fails.
@@ -46,38 +50,31 @@ func sandboxWarnings(cfg *Config) []string {
 }
 
 // The mode off runs an untrusted step as the Dagu user, and the start logs a
-// warning that names the key. The mode user alone is complete: the range of
-// restricted users starts at 61000 and holds one ID outside a worker.
+// warning that names the key. The mode user alone is complete.
 func TestSandboxMode(t *testing.T) {
 	cfg := loadFromYAML(t, "sandbox:\n  mode: off\n")
 	assert.Equal(t, SandboxConfig{Mode: SandboxModeOff}, cfg.Sandbox)
 	assert.Len(t, sandboxWarnings(cfg), 1)
 
-	cfg = loadFromYAML(t, "sandbox:\n  mode: user\n")
-	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: 61000, Size: 1}, cfg.Sandbox)
-	assert.False(t, cfg.Sandbox.UIDSet())
-	assert.Empty(t, sandboxWarnings(cfg))
-
-	uid := freeUID()
+	uid := freeUID(t)
 	cfg = loadFromYAML(t, fmt.Sprintf("sandbox:\n  mode: user\n  uid: %d\n", uid))
-	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: uid, Size: 1, uidSet: true}, cfg.Sandbox)
-	assert.Equal(t, fmt.Sprintf("%d-%d (sandbox.uid %d)", uid, uid, uid), cfg.Sandbox.UIDRange())
+	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: uid, uidSet: true}, cfg.Sandbox)
+	assert.True(t, cfg.Sandbox.UIDSet())
+	assert.Empty(t, sandboxWarnings(cfg))
 }
 
-// A worker's range holds worker.max_active_runs IDs, whichever source sets
-// that key.
-func TestSandboxWorkerRange(t *testing.T) {
-	t.Setenv("DAGU_WORKER_MAX_ACTIVE_RUNS", "")
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(file, []byte("sandbox:\n  mode: user\n"), 0o600))
+// Without sandbox.uid, the range of restricted users starts at 61000.
+func TestSandboxDefaultUID(t *testing.T) {
+	t.Parallel()
 
-	cfg := testLoad(t, WithConfigFile(file), WithService(ServiceWorker))
-	assert.Equal(t, uint32(100), cfg.Sandbox.Size)
-	assert.Equal(t, "61000-61099 (sandbox.uid 61000, worker.max_active_runs 100)", cfg.Sandbox.UIDRange())
+	parsed, err := parseSandboxConfig(map[string]any{"mode": "user"}, processIDs{uids: []uint32{0}, gids: []uint32{0}})
+	require.NoError(t, err)
+	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: 61000}, parsed)
+	assert.False(t, parsed.UIDSet())
 
-	t.Setenv("DAGU_WORKER_MAX_ACTIVE_RUNS", "3")
-	cfg = testLoad(t, WithConfigFile(file), WithService(ServiceWorker))
-	assert.Equal(t, "61000-61002 (sandbox.uid 61000, worker.max_active_runs 3)", cfg.Sandbox.UIDRange())
+	ids, err := workerRange(parsed.UID, 100, processIDs{})
+	require.NoError(t, err)
+	assert.Equal(t, "61000-61099 (sandbox.uid 61000, worker.max_active_runs 100)", ids.String())
 }
 
 // The blocks sandbox and agent_tools are file only. A variable that names a
@@ -150,36 +147,56 @@ func TestSandboxErrors(t *testing.T) {
 	})
 }
 
-// Every ID of the range lies from 1 to 4294967294 and is neither a user ID
-// nor a group ID of the process. The error names the range and the keys that
-// set it.
-func TestSandboxRange(t *testing.T) {
+// Each process checks at load its one-ID range: the first ID is no ID of the
+// process, its supplementary groups included. The IDs compare as 32 bits.
+func TestSandboxFirstID(t *testing.T) {
 	t.Parallel()
 
 	user := func(uid any) map[string]any { return map[string]any{"mode": "user", "uid": uid} }
-	worker := sandboxRange{worker: true, maxActiveRuns: 100}
 
-	_, err := parseSandboxConfig(user(int64(4294967200)), worker, nil, nil)
-	require.EqualError(t, err, "config: the range of restricted user IDs 4294967200-4294967299 (sandbox.uid 4294967200, worker.max_active_runs 100) ends above 4294967294")
+	_, err := parseSandboxConfig(user(1000), processIDs{uids: []uint32{1000}})
+	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a user ID of the process: each restricted user needs its own ID")
 
-	_, err = parseSandboxConfig(user(1000), worker, []int{0, 1050}, []int{0})
-	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1099 (sandbox.uid 1000, worker.max_active_runs 100) holds 1050, the user ID of the process: each restricted user needs its own ID")
+	_, err = parseSandboxConfig(user(1000), processIDs{uids: []uint32{0}, gids: []uint32{0, 27, 1000}})
+	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, a group ID of the process: each restricted user needs its own ID")
 
-	_, err = parseSandboxConfig(user(1000), sandboxRange{}, []int{5}, []int{1000})
-	require.EqualError(t, err, "config: the range of restricted user IDs 1000-1000 (sandbox.uid 1000) holds 1000, the group ID of the process: each restricted user needs its own ID")
+	// A group ID above 2147483647, which os gives as a negative int where
+	// int has 32 bits.
+	high := idBits(-2147483648)
+	assert.Equal(t, uint32(2147483648), high)
+	_, err = parseSandboxConfig(user(int64(2147483648)), processIDs{gids: []uint32{high}})
+	require.ErrorContains(t, err, "holds 2147483648, a group ID of the process")
 
-	// The last ID of the range may be the maximum.
-	parsed, err := parseSandboxConfig(user(uint64(4294967195)), worker, []int{0}, []int{0})
+	// The maximum ID is a valid first ID outside a worker.
+	parsed, err := parseSandboxConfig(user(uint64(4294967294)), processIDs{})
 	require.NoError(t, err)
-	assert.Equal(t, SandboxConfig{Mode: SandboxModeUser, UID: 4294967195, Size: 100, worker: true, uidSet: true}, parsed)
+	assert.Equal(t, uint32(4294967294), parsed.UID)
+}
 
-	// IDs of the process just outside the range do not count.
-	_, err = parseSandboxConfig(user(1000), worker, []int{999, 1100}, []int{999, 1100})
-	require.NoError(t, err)
+// A worker's range holds worker.max_active_runs IDs, at least one, from
+// 1 to 4294967294, and no ID of the process. The error names the range,
+// sandbox.uid and worker.max_active_runs.
+func TestSandboxWorkerRange(t *testing.T) {
+	t.Parallel()
 
-	// A worker that sets no positive worker.max_active_runs still has the
-	// first ID.
-	parsed, err = parseSandboxConfig(user(1000), sandboxRange{worker: true}, nil, nil)
+	ids, err := workerRange(4294967195, 100, processIDs{})
 	require.NoError(t, err)
-	assert.Equal(t, uint32(1), parsed.Size)
+	assert.Equal(t, SandboxRange{First: 4294967195, Size: 100}, ids, "the last ID may be the maximum")
+
+	_, err = workerRange(4294967200, 100, processIDs{})
+	require.EqualError(t, err, "the range of restricted user IDs 4294967200-4294967299 (sandbox.uid 4294967200, worker.max_active_runs 100) lies outside 1-4294967294")
+
+	// A size that does not fit 32 bits is an error, not a truncated range.
+	_, err = workerRange(61000, math.MaxInt, processIDs{})
+	require.ErrorContains(t, err, "lies outside 1-4294967294")
+
+	_, err = workerRange(1000, 100, processIDs{uids: []uint32{0}, gids: []uint32{0, 1050}})
+	require.EqualError(t, err, "the range of restricted user IDs 1000-1099 (sandbox.uid 1000, worker.max_active_runs 100) holds 1050, a group ID of the process: each restricted user needs its own ID")
+
+	_, err = workerRange(1000, 100, processIDs{uids: []uint32{999, 1100}, gids: []uint32{999, 1100}})
+	require.NoError(t, err, "IDs just outside the range do not count")
+
+	ids, err = workerRange(1000, 0, processIDs{})
+	require.NoError(t, err)
+	assert.Equal(t, SandboxRange{First: 1000, Size: 1}, ids, "a worker without a positive worker.max_active_runs still has the first ID")
 }

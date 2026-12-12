@@ -58,7 +58,7 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 	// Windows has no user ID: Geteuid and Getegid return -1 there.
 	for _, id := range []int{os.Geteuid(), os.Getegid()} {
 		if id > 0 {
-			configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(id), Size: 1}) //nolint:gosec // An ID fits in uint32.
+			configs = append(configs, config.SandboxConfig{Mode: config.SandboxModeUser, UID: uint32(id)}) //nolint:gosec // An ID fits in uint32.
 		}
 	}
 	for _, cfg := range configs {
@@ -112,11 +112,11 @@ func TestFilterEnv(t *testing.T) {
 func TestCheckSandbox(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, CheckSandbox(config.SandboxConfig{}))
-	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{}, 1))
+	require.NoError(t, CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeOff}, 1))
 	if goruntime.GOOS == "linux" {
 		return
 	}
-	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 10001, Size: 1})
+	err := CheckSandbox(config.SandboxConfig{Mode: config.SandboxModeUser, UID: 10001}, 1)
 	require.EqualError(t, err, `sandbox.mode is "user", but an untrusted step cannot run as the restricted user: the change to the restricted user needs Linux`)
 }
