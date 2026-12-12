@@ -101,6 +101,21 @@ describe('SearchPicker', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  // The list scrolls under a pointer at rest, on open and with the arrow
+  // keys: only a pointer that moves takes the active row.
+  it('leaves the active row to the keyboard under a resting pointer', () => {
+    setup();
+    open();
+    const row = screen.getByRole('option', { name: 'row-3' });
+    fireEvent.mouseEnter(row);
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+      'row-0'
+    );
+
+    fireEvent.mouseMove(row);
+    expect(row).toHaveAttribute('aria-selected', 'true');
+  });
+
   // After Shift+Tab out of the search box, the focus is still in the
   // picker and the list still open.
   it('closes with Escape from anywhere in the picker', () => {

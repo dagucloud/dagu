@@ -245,7 +245,9 @@ export function SearchPicker<T>({
                 id={optionId(index)}
                 role="option"
                 aria-selected={index === activeIndex}
-                onMouseEnter={() => setActive(index)}
+                // A row that scrolls under a resting pointer stays inactive:
+                // only a pointer that moves takes the row from the keyboard.
+                onMouseMove={() => setActive(index)}
                 onClick={() => pick(row)}
                 className={cn(
                   'flex cursor-pointer items-center gap-2 rounded px-2 text-xs',
