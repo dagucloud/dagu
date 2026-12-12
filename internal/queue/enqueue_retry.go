@@ -20,6 +20,11 @@ var ErrRetryStaleLatest = errors.New("retry target is no longer the latest attem
 // ErrRetryDisabled indicates the run is terminal and does not accept retries.
 var ErrRetryDisabled = errors.New("this run cannot be retried; start a new run instead")
 
+// ErrAutoRetryUnsettled indicates an automatic DAG-level retry was refused
+// because a failed step left an unconfirmed action unsettled. Manual retries
+// remain allowed.
+var ErrAutoRetryUnsettled = errors.New("automatic retry skipped: failed step is unsettled")
+
 var errRetryAdmissionExists = errors.New("retry admission item already exists")
 
 // CheckRetryable returns ErrRetryDisabled for a terminal run that disables
@@ -243,6 +248,9 @@ func prepareRetry(
 	if err := CheckRetryable(status); err != nil {
 		return nil, err
 	}
+	if opts.AutoRetry && status.HasUnsettledFailure() {
+		return nil, ErrAutoRetryUnsettled
+	}
 	if status.Status == ir.Queued {
 		return nil, nil
 	}
@@ -262,9 +270,12 @@ func prepareRetry(
 		status.AttemptID,
 		status.Status,
 		func(latest *ir.DAGRunStatus) error {
-			// The caller's status may be a summary without the attribute.
+			// The caller's status may be a summary without the attribute or nodes.
 			if err := CheckRetryable(latest); err != nil {
 				return err
+			}
+			if opts.AutoRetry && latest.HasUnsettledFailure() {
+				return ErrAutoRetryUnsettled
 			}
 			snapshot := *latest
 			originalStatus = &snapshot
@@ -298,6 +309,9 @@ func prepareRetry(
 	)
 	if errors.Is(err, ErrRetryDisabled) {
 		return nil, ErrRetryDisabled
+	}
+	if errors.Is(err, ErrAutoRetryUnsettled) {
+		return nil, ErrAutoRetryUnsettled
 	}
 	if err != nil {
 		return nil, fmt.Errorf("persist queued retry status: %w", err)

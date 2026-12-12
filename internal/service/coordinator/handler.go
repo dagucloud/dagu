@@ -2962,6 +2962,7 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 			node.FinishedAt = "-"
 		}
 		node.Error = ""
+		node.Unsettled = false
 	}
 }
 

@@ -437,7 +437,7 @@ func (s *APIKeyStore) removeProjectGrant(ctx context.Context, id, projectID stri
 		return nil
 	}
 	stored.ProjectGrants = withoutProjectGrant(stored.ProjectGrants, projectID)
-	if len(stored.ProjectGrants) == 0 && !auth.ServerRole(stored.Role, stored.WorkspaceAccess).IsSet() {
+	if hasNoRole(stored.Role, stored.WorkspaceAccess, stored.ProjectGrants) {
 		err := s.col.CompareAndDelete(ctx, rec)
 		switch {
 		case errors.Is(err, persis.ErrNotFound):
@@ -504,6 +504,12 @@ func (s *APIKeyStore) copyServiceAccount(ctx context.Context, id string, account
 		return auth.ErrAPIKeyNotFound
 	}
 	return err
+}
+
+// hasNoRole reports whether access of role, workspace access, and project
+// grants gives no role anywhere: no project grant and no server-wide role.
+func hasNoRole(role auth.Role, access *auth.WorkspaceAccess, grants []auth.ProjectGrant) bool {
+	return len(grants) == 0 && !auth.ServerRole(role, access).IsSet()
 }
 
 func apikeyFromRecord(rec *persis.Record) (*auth.APIKey, error) {

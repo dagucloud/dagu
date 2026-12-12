@@ -92,6 +92,9 @@ type RunStatus struct {
 	// the run, also when it does not check. It is not part of the step's
 	// output.
 	AttemptID string `json:"-"`
+	// Unsettled reports that the run has an unsettled failure, for the
+	// parent step that ran it. It is not part of the step's output.
+	Unsettled bool `json:"-"`
 }
 
 // MarshalJSON implements json.Marshaler.

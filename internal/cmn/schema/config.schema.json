@@ -784,7 +784,7 @@
     },
     "AuthExternalDef": {
       "type": "object",
-      "description": "External authorization hook. Verifies a signed identity token set by an access gateway and asks an OpenID AuthZEN 1.0 policy decision point for each action. Requires auth.mode 'none'.",
+      "description": "External authorization hook. Verifies a signed identity token set by an access gateway and asks an OpenID AuthZEN 1.0 policy decision point for each action. Requires auth.mode 'none' and a license that enables SSO and RBAC; without one, every request is denied.",
       "additionalProperties": false,
       "if": {
         "required": ["enabled"],
@@ -806,7 +806,7 @@
         },
         "token": {
           "type": "object",
-          "description": "Verification of the identity token that the access gateway sets on each request.",
+          "description": "Verification of the identity token that the access gateway sets on each request. The exp, nbf, and iat claims are checked with 30s of clock-skew leeway; max_age is checked without leeway.",
           "additionalProperties": false,
           "properties": {
             "header": {

@@ -92,29 +92,33 @@ type BuildExecution struct {
 
 // Node represents a DAG step with its execution state for persistence
 type Node struct {
-	Step                Step                 `json:"step,omitzero"`
-	PreconditionResults []ConditionResult    `json:"-"`
-	Stdout              string               `json:"stdout"` // standard output log file path
-	Stderr              string               `json:"stderr"` // standard error log file path
-	WorkingDir          string               `json:"workingDir,omitempty"`
-	StartedAt           string               `json:"startedAt"`
-	FinishedAt          string               `json:"finishedAt"`
-	Status              NodeStatus           `json:"status"`
-	RetriedAt           string               `json:"retriedAt,omitempty"`
-	RetryCount          int                  `json:"retryCount,omitempty"`
-	DoneCount           int                  `json:"doneCount,omitempty"`
-	Repeated            bool                 `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous          bool                 `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry      bool                 `json:"skippedByRetry,omitempty"`
-	Error               string               `json:"error,omitempty"`
-	StatusDetails       []NodeStatusDetail   `json:"statusDetails,omitempty"`
-	Build               *BuildExecution      `json:"build,omitempty"`
-	SubRuns             []SubDAGRun          `json:"children,omitempty"`
-	SubRunsRepeated     []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
-	OutputVariables     *collections.SyncMap `json:"outputVariables,omitempty"`
-	OutputValue         *string              `json:"outputValue,omitempty"`
-	OutputsValue        *string              `json:"outputsValue,omitempty"`
-	StepOutputsValue    *string              `json:"stepOutputsValue,omitempty"`
+	Step                Step              `json:"step,omitzero"`
+	PreconditionResults []ConditionResult `json:"-"`
+	Stdout              string            `json:"stdout"` // standard output log file path
+	Stderr              string            `json:"stderr"` // standard error log file path
+	WorkingDir          string            `json:"workingDir,omitempty"`
+	StartedAt           string            `json:"startedAt"`
+	FinishedAt          string            `json:"finishedAt"`
+	Status              NodeStatus        `json:"status"`
+	RetriedAt           string            `json:"retriedAt,omitempty"`
+	RetryCount          int               `json:"retryCount,omitempty"`
+	DoneCount           int               `json:"doneCount,omitempty"`
+	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry      bool              `json:"skippedByRetry,omitempty"`
+	Error               string            `json:"error,omitempty"`
+	// Unsettled records that the node failed after an attempt that may have
+	// changed something outside Dagu without confirming it, so automatic
+	// retries skip the run while manual retries remain available.
+	Unsettled        bool                 `json:"unsettled,omitempty"`
+	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
+	Build            *BuildExecution      `json:"build,omitempty"`
+	SubRuns          []SubDAGRun          `json:"children,omitempty"`
+	SubRunsRepeated  []SubDAGRun          `json:"childrenRepeated,omitempty"` // repeated sub DAG runs
+	OutputVariables  *collections.SyncMap `json:"outputVariables,omitempty"`
+	OutputValue      *string              `json:"outputValue,omitempty"`
+	OutputsValue     *string              `json:"outputsValue,omitempty"`
+	StepOutputsValue *string              `json:"stepOutputsValue,omitempty"`
 	// MaskedOutputs records which of the outputs above secret masking changed,
 	// so a retry does not feed the masked text to a step as if it were the value.
 	MaskedOutputs  *MaskedOutputs  `json:"maskedOutputs,omitempty"`

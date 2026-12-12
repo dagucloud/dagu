@@ -21,11 +21,15 @@ const maxPDPTokenBytes = 64 << 10
 // ErrDenied reports a "false" decision of the PDP.
 var ErrDenied = errors.New("denied by the external policy")
 
+// ErrUnlicensed reports that the license does not enable the hook.
+var ErrUnlicensed = errors.New("external authorization is not licensed")
+
 // Authorizer verifies identity tokens and asks the PDP for decisions.
 type Authorizer struct {
 	header   string
 	verifier *TokenVerifier
 	pdp      *PDPClient
+	licensed func() bool
 }
 
 // New builds the authorizer from the server configuration. It reads the
@@ -71,6 +75,13 @@ func NewWith(header string, verifier *TokenVerifier, pdp *PDPClient) *Authorizer
 	return &Authorizer{header: http.CanonicalHeaderKey(header), verifier: verifier, pdp: pdp}
 }
 
+// RequireLicense makes every check fail with ErrUnlicensed while licensed
+// reports false, so that the hook denies each request instead of leaving the
+// server open. It must be called before the authorizer serves requests.
+func (a *Authorizer) RequireLicense(licensed func() bool) {
+	a.licensed = licensed
+}
+
 // Authenticate verifies the identity token of the request.
 func (a *Authorizer) Authenticate(r *http.Request) (Subject, error) {
 	values := r.Header.Values(a.header)
@@ -89,8 +100,12 @@ func (a *Authorizer) Authenticate(r *http.Request) (Subject, error) {
 }
 
 // Check returns nil when the PDP allows the action. It returns ErrDenied for
-// a "false" decision and another error when no valid decision is available.
+// a "false" decision, ErrUnlicensed when the license does not enable the
+// hook, and another error when no valid decision is available.
 func (a *Authorizer) Check(ctx context.Context, subject Subject, action Action, resource Resource) error {
+	if a.licensed != nil && !a.licensed() {
+		return ErrUnlicensed
+	}
 	allowed, err := a.pdp.Evaluate(ctx, subject, action, resource)
 	if err != nil {
 		logger.Warn(ctx, "External authorization failed; denying the request",

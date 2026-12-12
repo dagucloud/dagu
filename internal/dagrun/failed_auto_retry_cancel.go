@@ -48,7 +48,7 @@ func FailedAutoRetryCancelEligibilityOf(status *ir.DAGRunStatus) FailedAutoRetry
 		return FailedAutoRetryCancelNotPending
 	case !status.Parent.Zero():
 		return FailedAutoRetryCancelNotRoot
-	case status.AutoRetryLimit <= 0 || status.AutoRetryCount >= status.AutoRetryLimit:
+	case !status.AwaitsAutoRetry():
 		return FailedAutoRetryCancelNotPending
 	default:
 		return FailedAutoRetryCancelEligible

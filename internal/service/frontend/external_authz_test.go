@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
 func externalAuthzServerConfig(keysFile, pdpURL string) *config.Config {
@@ -91,7 +92,8 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, err)
 	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
 	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener))
+	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener),
+		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
 	require.NoError(t, err)
 	serveDone := make(chan error, 1)
 	go func() {

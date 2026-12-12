@@ -781,3 +781,86 @@ func TestRunOwnershipJSON(t *testing.T) {
 	assert.Nil(t, old.TriggerSubject)
 	assert.False(t, old.RetryDisabled)
 }
+
+func TestNodeUnsettledJSON(t *testing.T) {
+	status := ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{
+				Step:      ir.Step{Name: "click"},
+				Status:    ir.NodeFailed,
+				Error:     "unconfirmed click",
+				Unsettled: true,
+			},
+			{
+				Step:   ir.Step{Name: "plain"},
+				Status: ir.NodeSucceeded,
+			},
+		},
+	}
+
+	data, err := json.Marshal(status)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), `"unsettled":true`)
+
+	var decoded ir.DAGRunStatus
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Len(t, decoded.Nodes, 2)
+	assert.True(t, decoded.Nodes[0].Unsettled)
+	assert.False(t, decoded.Nodes[1].Unsettled)
+	assert.True(t, decoded.HasUnsettledFailure())
+
+	plain, err := json.Marshal(ir.Node{Step: ir.Step{Name: "plain"}, Status: ir.NodeFailed})
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), "unsettled")
+
+	var old ir.Node
+	require.NoError(t, json.Unmarshal([]byte(`{"status":2,"error":"boom"}`), &old))
+	assert.False(t, old.Unsettled)
+
+	var nilStatus *ir.DAGRunStatus
+	assert.False(t, nilStatus.HasUnsettledFailure())
+	assert.False(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "ok"}, Status: ir.NodeSucceeded, Unsettled: true},
+			{Step: ir.Step{Name: "pending"}, Status: ir.NodeNotStarted, Unsettled: true},
+			{Step: ir.Step{Name: "fail"}, Status: ir.NodeFailed, Unsettled: false},
+		},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "timed-out"}, Status: ir.NodeAborted, Unsettled: true},
+		},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		OnInit: &ir.Node{Step: ir.Step{Name: "onInit"}, Status: ir.NodeFailed, Unsettled: true},
+	}).HasUnsettledFailure())
+	assert.True(t, (&ir.DAGRunStatus{
+		Status: ir.Failed,
+		OnExit: &ir.Node{Step: ir.Step{Name: "onExit"}, Status: ir.NodeAborted, Unsettled: true},
+	}).HasUnsettledFailure())
+}
+
+func TestAwaitsAutoRetry(t *testing.T) {
+	unsettled := []*ir.Node{{Step: ir.Step{Name: "act"}, Status: ir.NodeFailed, Unsettled: true}}
+	for name, tc := range map[string]struct {
+		status ir.DAGRunStatus
+		want   bool
+	}{
+		"retries left":      {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 1, AutoRetryLimit: 2}, want: true},
+		"retries spent":     {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryCount: 2, AutoRetryLimit: 2}},
+		"no retry policy":   {status: ir.DAGRunStatus{Status: ir.Failed}},
+		"not failed":        {status: ir.DAGRunStatus{Status: ir.Succeeded, AutoRetryLimit: 2}},
+		"unsettled failure": {status: ir.DAGRunStatus{Status: ir.Failed, AutoRetryLimit: 2, Nodes: unsettled}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.status.AwaitsAutoRetry())
+		})
+	}
+
+	var missing *ir.DAGRunStatus
+	assert.False(t, missing.AwaitsAutoRetry())
+}

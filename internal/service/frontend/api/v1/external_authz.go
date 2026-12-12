@@ -38,15 +38,25 @@ var (
 		Code:       api.ErrorCodeInternalError,
 		Message:    "The external authorization policy gave no decision; see the server log",
 	}
+	errExternalNotLicensed = &Error{
+		HTTPStatus: http.StatusForbidden,
+		Code:       api.ErrorCodeForbidden,
+		Message:    "External authorization requires a Dagu Pro license",
+	}
 )
 
 // externalCheckError returns the answer to a failed external check: 403 for
-// a policy denial, and 503 when the PDP gave no decision. Both deny.
+// a policy denial or a license that does not enable the hook, and 503 when
+// the PDP gave no decision. All deny.
 func externalCheckError(err error) *Error {
-	if errors.Is(err, extauthz.ErrDenied) {
+	switch {
+	case errors.Is(err, extauthz.ErrDenied):
 		return errExternalDenied
+	case errors.Is(err, extauthz.ErrUnlicensed):
+		return errExternalNotLicensed
+	default:
+		return errExternalUnavailable
 	}
-	return errExternalUnavailable
 }
 
 // externalScope tells which resource an external check is asked on.
@@ -405,6 +415,8 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 		return nil
 	case errors.Is(err, extauthz.ErrDenied):
 		return errors.New("access to the event stream ended: the external authorization policy denies it")
+	case errors.Is(err, extauthz.ErrUnlicensed):
+		return errors.New("access to the event stream ended: external authorization requires a Dagu Pro license")
 	default:
 		return errors.New("access to the event stream ended: the external authorization policy gave no decision; see the server log")
 	}

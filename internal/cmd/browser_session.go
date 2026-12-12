@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/browser"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -298,11 +300,27 @@ func startSessionWatchdog(ctx *Context, id string) error {
 		return fmt.Errorf("find this executable: %w", err)
 	}
 	args := []string{"browser", "session", "reap", id}
-	// The watchdog reads the same configuration as this command.
-	for _, name := range []string{configFlag.name, daguHomeFlag.name} {
-		if value, _ := ctx.Command.Flags().GetString(name); value != "" {
-			args = append(args, "--"+name, value)
+	// The watchdog reads the same configuration as this command. It runs
+	// in the executable's directory, so a path given relative to the
+	// caller's directory has to be absolute before the child starts.
+	for _, flag := range []struct {
+		name    string
+		resolve func(string) (string, error)
+	}{
+		// The config loader reads --config as written but expands
+		// --dagu-home, so each keeps the meaning it has here.
+		{configFlag.name, filepath.Abs},
+		{daguHomeFlag.name, fileutil.ResolvePath},
+	} {
+		value, _ := ctx.Command.Flags().GetString(flag.name)
+		if value == "" {
+			continue
 		}
+		resolved, err := flag.resolve(value)
+		if err != nil {
+			return fmt.Errorf("resolve --%s: %w", flag.name, err)
+		}
+		args = append(args, "--"+flag.name, resolved)
 	}
 	return startDetached(executable, args)
 }

@@ -20,6 +20,9 @@ const (
 	evaluationPath    = "/access/v1/evaluation"
 	maxPDPAnswerBytes = 1 << 20
 	maxCacheEntries   = 10000
+	// Every API request asks the one PDP host, so the client keeps enough
+	// idle connections to it for concurrent requests to reuse them.
+	maxIdleConnsPerPDP = 64
 )
 
 // Subject is an AuthZEN subject.
@@ -77,6 +80,7 @@ func NewPDPClient(cfg PDPConfig) *PDPClient {
 	c := &PDPClient{
 		cfg: cfg,
 		client: &http.Client{
+			Transport:     newPDPTransport(),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
@@ -84,6 +88,17 @@ func NewPDPClient(cfg PDPConfig) *PDPClient {
 		c.cache = &decisionCache{ttl: cfg.CacheTTL, now: cfg.Now, entries: map[string]cacheEntry{}}
 	}
 	return c
+}
+
+// newPDPTransport clones the default transport, or builds a fresh one when
+// the default has been replaced by another RoundTripper type.
+func newPDPTransport() *http.Transport {
+	t := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	if d, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = d.Clone()
+	}
+	t.MaxIdleConnsPerHost = maxIdleConnsPerPDP
+	return t
 }
 
 // Evaluate asks the PDP for one decision.
