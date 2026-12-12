@@ -1,0 +1,253 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package store_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+)
+
+// newServiceAccountStores opens n stores over one backend, as n processes
+// sharing the data directory do.
+func newServiceAccountStores(n int) []*store.ServiceAccountStore {
+	backend := testutil.NewMemoryBackend()
+	stores := make([]*store.ServiceAccountStore, n)
+	for i := range stores {
+		stores[i] = store.NewServiceAccountStore(
+			backend.Collection(persis.CollectionServiceAccounts),
+			backend.Lock(persis.CollectionServiceAccounts),
+		)
+	}
+	return stores
+}
+
+func newServiceAccountStore() *store.ServiceAccountStore {
+	return newServiceAccountStores(1)[0]
+}
+
+func newServiceAccount(name string) *auth.ServiceAccount {
+	now := time.Now().UTC().Truncate(time.Second)
+	return &auth.ServiceAccount{
+		ID:        "id-" + name,
+		Name:      name,
+		Role:      auth.RoleOperator,
+		CreatedAt: now,
+		CreatedBy: "admin",
+		UpdatedAt: now,
+	}
+}
+
+func TestServiceAccountCreate(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci-bot")
+	account.Name = "  ci-bot  "
+	account.Description = "deploys"
+	account.WorkspaceAccess = auth.AllWorkspaceAccess()
+	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleDeveloper}}
+
+	require.NoError(t, s.Create(ctx, account))
+
+	got, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "ci-bot", got.Name)
+	assert.Equal(t, account, got)
+}
+
+func TestServiceAccountCreateInvalid(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*auth.ServiceAccount)
+		want   error
+	}{
+		{"BlankName", func(a *auth.ServiceAccount) { a.Name = "   " }, auth.ErrInvalidServiceAccountName},
+		{"LongName", func(a *auth.ServiceAccount) { a.Name = strings.Repeat("é", 65) }, auth.ErrInvalidServiceAccountName},
+		{"AdminGrant", func(a *auth.ServiceAccount) {
+			a.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleAdmin}}
+		}, auth.ErrInvalidProjectGrant},
+		{"NoRole", func(a *auth.ServiceAccount) { a.Role = "" }, auth.ErrInvalidWorkspaceAccess},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			account := newServiceAccount("ci")
+			tt.mutate(account)
+			assert.ErrorIs(t, newServiceAccountStore().Create(context.Background(), account), tt.want)
+		})
+	}
+}
+
+// Two processes that create the same account learn which one stored it:
+// the other is refused for the ID, even though the name matches too.
+func TestServiceAccountCreateIDTaken(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	require.NoError(t, stores[0].Create(ctx, newServiceAccount("ci")))
+
+	assert.ErrorIs(t, stores[1].Create(ctx, newServiceAccount("ci")), auth.ErrServiceAccountIDTaken)
+}
+
+// The ID is checked before the name, also when another account has the name.
+func TestServiceAccountCreateIDTakenBeforeName(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	require.NoError(t, s.Create(ctx, newServiceAccount("build")))
+
+	account := newServiceAccount("ci")
+	account.Name = "build"
+	assert.ErrorIs(t, s.Create(ctx, account), auth.ErrServiceAccountIDTaken)
+}
+
+// A name stored by one process is taken for another, ignoring case.
+func TestServiceAccountCreateNameTaken(t *testing.T) {
+	ctx := context.Background()
+	stores := newServiceAccountStores(2)
+	require.NoError(t, stores[0].Create(ctx, newServiceAccount("ci-bot")))
+
+	dupe := newServiceAccount("CI-Bot")
+	assert.ErrorIs(t, stores[1].Create(ctx, dupe), auth.ErrServiceAccountNameTaken)
+}
+
+// An account whose record file cannot be read may hold the name, so a create
+// is refused rather than risk a duplicate. The file backend's listing skips
+// such a file, which a check over that listing would miss.
+func TestServiceAccountCreateUnreadableAccount(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	backend := file.NewBackend(config.PathsConfig{DataDir: dataDir})
+	s := store.NewServiceAccountStore(
+		backend.Collection(persis.CollectionServiceAccounts),
+		backend.Lock(persis.CollectionServiceAccounts),
+	)
+	require.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+	corruptPath := filepath.Join(dataDir, "service-accounts", "id-ci.json")
+	require.NoError(t, os.WriteFile(corruptPath, []byte("{"), 0o600))
+
+	dupe := newServiceAccount("ci")
+	dupe.ID = "id-dupe"
+	require.ErrorIs(t, s.Create(ctx, dupe), persis.ErrCorrupt)
+	_, err := s.GetByID(ctx, dupe.ID)
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
+func TestServiceAccountGetByIDNotFound(t *testing.T) {
+	_, err := newServiceAccountStore().GetByID(context.Background(), "missing")
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
+func TestServiceAccountList(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, s.Create(ctx, newServiceAccount(name)))
+	}
+
+	list, err := s.List(ctx)
+	require.NoError(t, err)
+	names := make([]string, 0, len(list))
+	for _, account := range list {
+		names = append(names, account.Name)
+	}
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, names)
+}
+
+func TestServiceAccountUpdate(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	account.Description = "nightly"
+	account.Disabled = true
+	account.Role = auth.RoleViewer
+	account.WorkspaceAccess = &auth.WorkspaceAccess{}
+	account.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleManager}}
+	require.NoError(t, s.Update(ctx, account))
+
+	got, err := s.GetByID(ctx, account.ID)
+	require.NoError(t, err)
+	assert.Equal(t, account, got)
+}
+
+func TestServiceAccountUpdateNotFound(t *testing.T) {
+	err := newServiceAccountStore().Update(context.Background(), newServiceAccount("ci"))
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+}
+
+func TestServiceAccountRename(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci")
+	other := newServiceAccount("deploy")
+	require.NoError(t, s.Create(ctx, account))
+	require.NoError(t, s.Create(ctx, other))
+
+	other.Name = "CI"
+	require.ErrorIs(t, s.Update(ctx, other), auth.ErrServiceAccountNameTaken)
+
+	// A change of case alone keeps the account's own name.
+	account.Name = "CI"
+	require.NoError(t, s.Update(ctx, account))
+
+	account.Name = "build"
+	require.NoError(t, s.Update(ctx, account))
+	reuse := newServiceAccount("ci")
+	reuse.ID = "id-reuse"
+	assert.NoError(t, s.Create(ctx, reuse))
+}
+
+func TestServiceAccountDelete(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	account := newServiceAccount("ci")
+	require.NoError(t, s.Create(ctx, account))
+
+	require.NoError(t, s.Delete(ctx, account.ID))
+
+	_, err := s.GetByID(ctx, account.ID)
+	assert.ErrorIs(t, err, auth.ErrServiceAccountNotFound)
+	assert.ErrorIs(t, s.Delete(ctx, account.ID), auth.ErrServiceAccountNotFound)
+	assert.NoError(t, s.Create(ctx, newServiceAccount("ci")))
+}
+
+// An account left with no role by the removal is kept; deleting it, with
+// its keys, is up to the caller.
+func TestServiceAccountRemoveProjectGrants(t *testing.T) {
+	ctx := context.Background()
+	s := newServiceAccountStore()
+	both := newServiceAccount("both")
+	both.ProjectGrants = []auth.ProjectGrant{
+		{ProjectID: "p1", Role: auth.RoleDeveloper},
+		{ProjectID: "p2", Role: auth.RoleViewer},
+	}
+	only := newServiceAccount("only")
+	only.Role = auth.RoleViewer
+	only.WorkspaceAccess = &auth.WorkspaceAccess{}
+	only.ProjectGrants = []auth.ProjectGrant{{ProjectID: "p1", Role: auth.RoleOperator}}
+	require.NoError(t, s.Create(ctx, both))
+	require.NoError(t, s.Create(ctx, only))
+
+	require.NoError(t, s.RemoveProjectGrants(ctx, "p1"))
+
+	got, err := s.GetByID(ctx, both.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: "p2", Role: auth.RoleViewer}}, got.ProjectGrants)
+	got, err = s.GetByID(ctx, only.ID)
+	require.NoError(t, err)
+	assert.Empty(t, got.ProjectGrants)
+}

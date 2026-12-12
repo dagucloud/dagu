@@ -58,6 +58,22 @@ var (
 	ErrInvalidRole = errors.New("invalid role")
 )
 
+// Common errors for service account store operations.
+var (
+	// ErrServiceAccountNotFound is returned when a service account cannot be
+	// found.
+	ErrServiceAccountNotFound = errors.New("service account not found")
+	// ErrServiceAccountIDTaken is returned when creating a service account
+	// whose ID another account already has.
+	ErrServiceAccountIDTaken = errors.New("service account ID already exists")
+	// ErrServiceAccountNameTaken is returned when another service account
+	// has the same name, ignoring case.
+	ErrServiceAccountNameTaken = errors.New("service account name already exists")
+	// ErrInvalidServiceAccountName is returned when a service account name is
+	// empty or longer than 64 characters after trimming spaces.
+	ErrInvalidServiceAccountName = errors.New("invalid service account name")
+)
+
 // Common errors for webhook store operations.
 var (
 	// ErrWebhookNotFound is returned when a webhook cannot be found.
@@ -211,6 +227,42 @@ type APIKeyStore interface {
 	// given ID, and deletes each key left with no role: no project grant
 	// and no server-wide role. Each key changes only as read last, so a
 	// change made meanwhile is kept, and a key it gave another role stays.
+	RemoveProjectGrants(ctx context.Context, projectID string) error
+}
+
+// ServiceAccountStore defines the interface for service account persistence
+// operations. Implementations must be safe for concurrent use, also by other
+// processes sharing the store.
+//
+// Create and Update store the name with surrounding spaces trimmed. They
+// return ErrInvalidServiceAccountName for an invalid name, and the errors of
+// ValidateAccess for invalid access.
+type ServiceAccountStore interface {
+	// Create stores a new service account.
+	// Returns ErrServiceAccountIDTaken if an account with the same ID exists,
+	// checked first, and ErrServiceAccountNameTaken if an account with the
+	// same name exists.
+	Create(ctx context.Context, account *ServiceAccount) error
+
+	// GetByID retrieves a service account by its ID.
+	// Returns ErrServiceAccountNotFound if the account does not exist.
+	GetByID(ctx context.Context, id string) (*ServiceAccount, error)
+
+	// List returns all service accounts in the store.
+	List(ctx context.Context) ([]*ServiceAccount, error)
+
+	// Update replaces an existing service account.
+	// Returns ErrServiceAccountNotFound if the account does not exist, and
+	// ErrServiceAccountNameTaken if another account has the new name.
+	Update(ctx context.Context, account *ServiceAccount) error
+
+	// Delete removes a service account by its ID.
+	// Returns ErrServiceAccountNotFound if the account does not exist.
+	Delete(ctx context.Context, id string) error
+
+	// RemoveProjectGrants removes every account's grant on the project with
+	// the given ID, keeping an account it leaves with no role. Each account
+	// changes only as read last, so a change made meanwhile is kept.
 	RemoveProjectGrants(ctx context.Context, projectID string) error
 }
 
