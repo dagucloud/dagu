@@ -384,11 +384,10 @@ test.describe('visual editor', () => {
       .locator('.monaco-editor')
       .first()
       .locator('.view-lines');
-    await expect(lines).toContainText(/connection:\s*tracker/, {
-      timeout: 30_000,
-    });
+    // The form writes the step after a short pause in typing.
+    await expect(lines).toContainText(/title:\s*Crash/, { timeout: 30_000 });
+    await expect(lines).toContainText(/connection:\s*tracker/);
     await expect(lines).toContainText(/tool:\s*create_issue/);
-    await expect(lines).toContainText(/title:\s*Crash/);
   });
 
   // Run step from the canvas: e2e/workspace/run-actions.spec.ts. The editor of
