@@ -278,15 +278,17 @@ type startupState struct {
 // New constructs a Scheduler from its configuration and dependencies.
 func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 	sc := configScope(cfg)
+	// The units, made below, hear the registry for every project.
+	var units *projectUnits
 	if deps.Projects != nil {
-		sc.displayName = projectDisplayName(deps.Projects, project.DefaultName)
+		sc.displayName = func() string { return units.displayNameOf(project.DefaultName)() }
 	}
 	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
 	if deps.Projects != nil && deps.OpenProject != nil {
-		scheduler.units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
+		units = newProjectUnits(scheduler, deps.Projects, deps.InPlace,
 			func(ctx context.Context, p project.Project, stores *persisfile.ProjectStores, dirless bool) (*Scheduler, error) {
 				unitDeps, err := deps.OpenProject(ctx, p, stores)
 				if err != nil {
@@ -294,6 +296,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 				}
 				return scheduler.newUnit(cfg, p, stores, unitDeps, dirless)
 			})
+		scheduler.units = units
 		if scheduler.publicWebhooks != nil {
 			every := newProjectWebhooks(scheduler)
 			scheduler.publicWebhooks = newPublicWebhooks(cfg, deps, every, every)

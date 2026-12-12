@@ -1563,12 +1563,13 @@ func (s *Service) sendEmail(ctx context.Context, target notificationmodel.Target
 	if from == "" {
 		return safeErrorf("email sender is not configured")
 	}
-	subject := emailSubjectForEvents(target.Email, events, s.runLinks())
+	links := s.runLinks()
+	subject := emailSubjectForEvents(target.Email, events, links)
 	attachments := []string{}
 	if target.Email.AttachLogs {
 		attachments = logAttachments(events)
 	}
-	body := emailBodyForEvents(target.Email.BodyTemplate, events, s.runLinks())
+	body := emailBodyForEvents(target.Email.BodyTemplate, events, links)
 	return s.sendSMTP(ctx, workspaceSettings.SMTP, func(client *mailer.Client) error {
 		return client.SendWithRecipients(ctx, from, target.Email.To, target.Email.Cc, target.Email.Bcc, subject, body, attachments)
 	})
@@ -1959,7 +1960,10 @@ func emailSubjectForEvents(email *notificationmodel.EmailTarget, events []chatbr
 			}
 			subject := strings.TrimSpace(renderNotificationTemplate(email.SubjectTemplate, event, links))
 			if subject != "" {
-				return subject
+				if namesProject(email.SubjectTemplate) {
+					return subject
+				}
+				return links.withProject(subject)
 			}
 		}
 		return titleForEvents(events, links)
@@ -2032,6 +2036,15 @@ func messageForEvents(
 		}
 		return body
 	}
+	// A template that places no project token is led by the project's
+	// line, as the default body is.
+	projectLine := ""
+	if shown := links.shownProject(); shown != "" && !namesProject(template) {
+		if escape != nil {
+			shown = escape(shown)
+		}
+		projectLine = "Project: " + shown + "\n"
+	}
 	parts := make([]string, 0, len(events))
 	for _, event := range events {
 		if event.Status == nil {
@@ -2039,10 +2052,20 @@ func messageForEvents(
 		}
 		rendered := strings.TrimSpace(renderTemplateTokens(template, notificationTemplateValues(event, links), escape))
 		if rendered != "" {
-			parts = append(parts, rendered)
+			parts = append(parts, projectLine+rendered)
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// namesProject reports whether template places a token of the project.
+func namesProject(template string) bool {
+	for _, match := range notificationTemplateTokenRE.FindAllStringSubmatch(template, -1) {
+		if strings.HasPrefix(match[1], "project.") {
+			return true
+		}
+	}
+	return false
 }
 
 var notificationTemplateTokenRE = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}`)

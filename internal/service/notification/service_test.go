@@ -2719,3 +2719,38 @@ func TestNotificationsReadTheDisplayNameWhenSent(t *testing.T) {
 	name = "Operations"
 	assert.Equal(t, "Operations / daily-report failed", titleForEvents(events, svc.runLinks()))
 }
+
+// A channel's own templates, as the UI saves them, name a project other
+// than the default one too, unless they place a project token themselves:
+// the subject is led by the display name, and each message by a Project
+// line. The templates of the default project, and all of them while
+// projects are off, render as written.
+func TestNotificationTemplatesNameTheProject(t *testing.T) {
+	t.Parallel()
+
+	events := []chatbridge.NotificationEvent{{
+		Type:   eventstore.TypeDAGRunFailed,
+		Status: &ir.DAGRunStatus{Name: "daily-report", DAGRunID: "run-1", Status: ir.Failed},
+	}}
+	email := &notificationmodel.EmailTarget{SubjectTemplate: "{{dag.name}} {{run.status}}"}
+	const message = "DAG {{dag.name}} {{run.status}}"
+	render := func(opts ...Option) runLinks {
+		return New(newMemoryStore(), nil, opts...).runLinks()
+	}
+
+	for name, links := range map[string]runLinks{
+		"ProjectsOff":    render(WithProject("ops"), WithProjectDisplayName(func() string { return "Ops Team" })),
+		"DefaultProject": render(WithProjectsEnabled(true), WithProject("default")),
+	} {
+		assert.Equal(t, "daily-report failed", emailSubjectForEvents(email, events, links), name)
+		assert.Equal(t, "DAG daily-report failed", messageForEvents(message, events, links, nil), name)
+	}
+
+	links := render(WithProjectsEnabled(true), WithProject("ops"), WithProjectDisplayName(func() string { return "<Ops> & Co" }))
+	assert.Equal(t, "<Ops> & Co / daily-report failed", emailSubjectForEvents(email, events, links))
+	assert.Equal(t, "Project: <Ops> & Co\nDAG daily-report failed", messageForEvents(message, events, links, nil))
+	assert.Equal(t, "Project: &lt;Ops&gt; &amp; Co\nDAG daily-report failed", slackTextForEvents(message, events, links))
+	placed := &notificationmodel.EmailTarget{SubjectTemplate: "[{{project.name}}] {{dag.name}}"}
+	assert.Equal(t, "[ops] daily-report", emailSubjectForEvents(placed, events, links))
+	assert.Equal(t, "daily-report in <Ops> & Co", messageForEvents("{{dag.name}} in {{ project.displayName }}", events, links, nil))
+}

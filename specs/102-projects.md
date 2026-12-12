@@ -463,10 +463,11 @@ Rules:
   the project by its display name at the time it is sent: its default title,
   such as an email's subject, reads `<display name> / <title>`, its default
   text starts with `Project: <display name>`, and each run of a webhook's
-  default payload has `project`, the project's name. The templates of a
-  channel read `{{project.name}}` and `{{project.displayName}}` of every
-  project, and a command channel reads `PROJECT_NAME` and
-  `PROJECT_DISPLAY_NAME`. The default project's notifications read as on v2.
+  default payload has `project`, the project's name. A subject or message
+  template that places no project token is led the same way. Templates
+  read `{{project.name}}` and `{{project.displayName}}` of every project,
+  and a command channel reads `PROJECT_NAME` and `PROJECT_DISPLAY_NAME`.
+  The default project's notifications read as on v2.
 - Changing a project's settings needs the role in that project that
   [Roles](#roles) lists.
 - A credential that every project uses belongs in a secret provider

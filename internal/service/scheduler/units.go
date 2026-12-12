@@ -100,7 +100,7 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
 	sc := projectScope(p, stores)
 	if s.units != nil {
-		sc.displayName = projectDisplayName(s.units.stores, p.Name)
+		sc.displayName = s.units.displayNameOf(p.Name)
 	}
 	unit, err := newWithScope(cfg, deps, sc)
 	if err != nil {
@@ -125,22 +125,6 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.lockOwnerLost = s.lockLostError
 	unit.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return unit, nil
-}
-
-// projectDisplayName returns what reads the display name of the project
-// called name from the registry as projects last read it, or name while
-// projects hold no such project.
-func projectDisplayName(projects *persisfile.ProjectStoreCache, name string) func() string {
-	return func() string {
-		if listed, ok := projects.Projects(); ok {
-			for _, p := range listed {
-				if strings.EqualFold(p.Name, name) {
-					return p.DisplayName
-				}
-			}
-		}
-		return name
-	}
 }
 
 // projectName names the scheduler's project.
@@ -220,6 +204,10 @@ type projectUnits struct {
 	// default one as last heard; replaced with each change, it is read
 	// without a lock.
 	registered atomic.Pointer[map[string]registration]
+	// displayNames holds the display name of each registered project, the
+	// default one included, by its name in lower case; replaced with each
+	// change, it is read without a lock.
+	displayNames atomic.Pointer[map[string]string]
 	// missing holds the projects last found missing, so each change is
 	// logged once. Only run changes it, under mu.
 	missing map[string]bool
@@ -292,6 +280,22 @@ type registration struct {
 	missing  bool
 }
 
+// displayNameOf returns what reads the display name of the project called
+// name as the registry was last heard, or name before the registry holds
+// it. It reads nothing while u is nil.
+func (u *projectUnits) displayNameOf(name string) func() string {
+	return func() string {
+		if u != nil {
+			if names := u.displayNames.Load(); names != nil {
+				if displayName, ok := (*names)[strings.ToLower(name)]; ok {
+					return displayName
+				}
+			}
+		}
+		return name
+	}
+}
+
 // registration returns how the project with the given ID was last left,
 // and false when the registry does not hold it.
 func (u *projectUnits) registration(id string) (registration, bool) {
@@ -319,6 +323,11 @@ func (u *projectUnits) awaited() []string {
 // publishRegistered replaces what registration and awaited read. The caller
 // holds mu.
 func (u *projectUnits) publishRegistered() {
+	displayNames := make(map[string]string, len(u.projects))
+	for _, p := range u.projects {
+		displayNames[strings.ToLower(p.Name)] = p.DisplayName
+	}
+	u.displayNames.Store(&displayNames)
 	registered := make(map[string]registration, len(u.projects))
 	for _, p := range u.projects {
 		if !strings.EqualFold(p.Name, project.DefaultName) {
