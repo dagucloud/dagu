@@ -103,9 +103,9 @@ func TestCheckDialTimeout(t *testing.T) {
 	assert.EqualError(t, result.DialErr, "the coordinator did not answer within 10s")
 }
 
-// A worker with projects on takes no task from a coordinator that answers
-// without projects, as an older one does, so its check fails there with the
-// worker's own reason. A worker with projects off checks as before.
+// A worker takes no task from a coordinator that answers without projects,
+// as an older one does, so its check fails there with the worker's own
+// reason. A check for a client that is not a worker passes there.
 func TestCheckCoordinatorWithoutProjects(t *testing.T) {
 	t.Parallel()
 
@@ -126,7 +126,7 @@ func TestCheckCoordinatorWithoutProjects(t *testing.T) {
 
 	result := coordinator.Check(t.Context(), worker, checkMember(t, older))
 	assert.False(t, result.Passed())
-	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without projects, as it runs a Dagu version older than this worker's or has projects off; upgrade it to the worker's version and turn projects on")
+	assert.EqualError(t, result.AnswerErr, "serving, but the worker takes no task from it: it answers without projects, as it runs a Dagu version older than this worker's; upgrade it to the worker's version")
 
 	result = coordinator.Check(t.Context(), worker, checkMember(t, current))
 	assert.True(t, result.Passed(), "%+v", result)
