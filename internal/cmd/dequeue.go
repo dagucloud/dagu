@@ -238,27 +238,30 @@ func isQueueLookupFallbackAllowed(err error) bool {
 
 // releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
 // for a run of a distributed DAG, it asks the coordinator to cancel the run,
-// which drops the coordinator's hold on a run that waits for a worker. A
-// coordinator that cannot be reached is logged: no worker starts the
-// dequeued run anyway, and the hold ends when its wait does.
+// which drops the coordinator's hold on a run that waits for a worker. It
+// never fails the dequeue, only logs: no worker starts the dequeued run
+// anyway, and the hold ends when its wait does.
 func releaseWorkerHold(ctx *Context, dagRun ir.DAGRunRef) func(context.Context) error {
 	return func(callCtx context.Context) error {
-		attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(callCtx, dagRun)
-		if err != nil {
-			return err
-		}
-		dag, err := attempt.ReadDAG(callCtx)
-		if err != nil {
-			return fmt.Errorf("failed to read the DAG of dag-run %s: %w", dagRun.ID, err)
-		}
-		if !dispatch.ShouldDispatchToCoordinator(dag, ctx.coordinatorEnabled(), ctx.Config.DefaultExecMode) {
+		if !ctx.coordinatorEnabled() {
 			return nil
 		}
-		client, err := ctx.coordinatorClient()
-		if err == nil {
-			err = client.RequestCancel(callCtx, dagRun.Name, dagRun.ID, nil)
-			_ = client.Cleanup(callCtx)
-		}
+		err := func() error {
+			attempt, err := ctx.Persistence.DAGRunRepository.FindAttempt(callCtx, dagRun)
+			if err != nil {
+				return err
+			}
+			dag, err := attempt.ReadDAG(callCtx)
+			if err != nil || !dispatch.ShouldDispatchToCoordinator(dag, true, ctx.Config.DefaultExecMode) {
+				return err
+			}
+			client, err := ctx.coordinatorClient()
+			if err != nil {
+				return err
+			}
+			defer func() { _ = client.Cleanup(callCtx) }()
+			return client.RequestCancel(callCtx, dagRun.Name, dagRun.ID, nil)
+		}()
 		if err != nil {
 			logger.Warn(callCtx, "Failed to release the worker hold of a dequeued run",
 				tag.DAG(dagRun.Name), tag.RunID(dagRun.ID), tag.Error(err))

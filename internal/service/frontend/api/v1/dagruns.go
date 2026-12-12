@@ -3885,26 +3885,26 @@ func queuedForWorker(status *ir.DAGRunStatus) bool {
 
 // releaseWorkerHold returns what a dequeue runs once it has aborted dagRun:
 // for a run of a distributed DAG, it asks the coordinator to cancel the run,
-// which drops the coordinator's hold on a run that waits for a worker. A
-// coordinator that cannot be reached is logged: no worker starts the
-// dequeued run anyway, and the hold ends when its wait does.
+// which drops the coordinator's hold on a run that waits for a worker. It
+// never fails the dequeue, only logs: no worker starts the dequeued run
+// anyway, and the hold ends when its wait does.
 func (a *API) releaseWorkerHold(dagRun ir.DAGRunRef) func(context.Context) error {
 	return func(ctx context.Context) error {
 		if a.coordinatorCli == nil {
 			return nil
 		}
-		attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
+		err := func() error {
+			attempt, err := a.dagRunRepository.FindAttempt(ctx, dagRun)
+			if err != nil {
+				return err
+			}
+			dag, err := attempt.ReadDAG(ctx)
+			if err != nil || !dispatch.ShouldDispatchToCoordinator(dag, true, a.defaultExecMode) {
+				return err
+			}
+			return a.coordinatorCli.RequestCancel(ctx, dagRun.Name, dagRun.ID, nil)
+		}()
 		if err != nil {
-			return err
-		}
-		dag, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return fmt.Errorf("error reading DAG: %w", err)
-		}
-		if !dispatch.ShouldDispatchToCoordinator(dag, true, a.defaultExecMode) {
-			return nil
-		}
-		if err := a.coordinatorCli.RequestCancel(ctx, dagRun.Name, dagRun.ID, nil); err != nil {
 			logger.Warn(ctx, "Failed to release the worker hold of a dequeued run",
 				tag.DAG(dagRun.Name), tag.RunID(dagRun.ID), tag.Error(err))
 		}
