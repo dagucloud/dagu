@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -72,6 +73,7 @@ type DispatchTaskStore struct {
 	admissionActiveRunStore  dispatch.ActiveDistributedRunStore
 	lastReservationCleanupAt time.Time
 	index                    *dispatchTaskIndex
+	leaseReleased            atomic.Bool
 	transitionLock           func(context.Context, func(context.Context) error) error
 	// mu protects the in-memory index and serializes dispatch transitions;
 	// per-record CompareAndDelete provides cross-process safety.
@@ -564,12 +566,23 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 	return idx, nil
 }
 
+// NotifyLeaseRelease asks the next index reader to recheck reservations that
+// another process may have claimed and finished since the last queue pass.
+func (s *DispatchTaskStore) NotifyLeaseRelease() {
+	s.leaseReleased.Store(true)
+}
+
 func (s *DispatchTaskStore) reconcileDispatchIndexIDsIfDue(ctx context.Context, now time.Time) (bool, error) {
 	if s.index == nil {
 		if err := s.rebuildDispatchIndex(ctx); err != nil {
 			return false, err
 		}
 		return true, nil
+	}
+	// An empty index has no stale reservations. Mark a nonempty index due
+	// so a failed read will be retried by the next reader.
+	if s.leaseReleased.Swap(false) && (len(s.index.pending) > 0 || len(s.index.claims) > 0) {
+		s.index.reconciledAt = time.Time{}
 	}
 	if !s.index.reconcileDue(now) {
 		return false, nil
