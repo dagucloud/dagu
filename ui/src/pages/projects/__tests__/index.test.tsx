@@ -113,6 +113,24 @@ describe('ProjectsPage', () => {
     expect(screen.queryByText('Migration report')).toBeNull();
   });
 
+  // An upgrade without workspaces still moved the default project's state,
+  // which the report lists.
+  it('points to a report that lists moves', () => {
+    answer(
+      { data: { projects: [project('default', 'Default')] } },
+      {
+        data: {
+          projects: [],
+          moves: [{ from: '/old', to: '/new' }],
+          attention: [],
+        },
+      }
+    );
+    renderPage();
+
+    expect(screen.getByRole('link', { name: 'Open report' })).toBeVisible();
+  });
+
   it('points to the migration report with what needs attention', () => {
     answer(
       { data: { projects: [project('default', 'Default')] } },
