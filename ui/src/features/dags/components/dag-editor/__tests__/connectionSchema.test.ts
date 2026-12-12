@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Yota Hamada
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ConnectionProviderName } from '@/api/v1/schema';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
 import { realSchema } from '@/features/visual-editor/inspector/__tests__/realSchema';
 import { getSchemaAtPath, type JSONSchema } from '@/lib/schema-utils';
 import { describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import { buildAugmentedDAGSchema } from '../customActionSchema';
 const tracker: EditorConnectionHint = {
   name: 'tracker',
   provider: ConnectionProviderName.mcp,
+  status: ConnectionStatus.connected,
   servers: [
     {
       server: '',
@@ -33,11 +34,13 @@ const tracker: EditorConnectionHint = {
 const github: EditorConnectionHint = {
   name: 'github',
   provider: ConnectionProviderName.oauth2,
+  status: ConnectionStatus.connected,
 };
 // A connection whose services are presets with MCP servers.
 const notes: EditorConnectionHint = {
   name: 'notes',
   provider: ConnectionProviderName.google,
+  status: ConnectionStatus.needs_reconnect,
   servers: [
     {
       server: 'drive',
@@ -48,6 +51,7 @@ const notes: EditorConnectionHint = {
 const claude: EditorConnectionHint = {
   name: 'claude',
   provider: ConnectionProviderName.model,
+  status: ConnectionStatus.connected,
 };
 
 // The with block of an mcp.call step that names tracker.

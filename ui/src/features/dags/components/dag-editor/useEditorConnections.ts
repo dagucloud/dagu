@@ -7,10 +7,13 @@ import { useClient, useQuery } from '@/hooks/api';
 import { PREFETCH_OPTIONS, whenEnabled } from '@/hooks/queryUtils';
 import { LOCAL_NODE, useConnectionWorkspace } from '@/pages/connections/shared';
 import React from 'react';
-import type { EditorConnectionHint } from './connectionSchema';
+import { NO_CONNECTIONS, type EditorConnections } from './connectionSchema';
 
 type Connection = components['schemas']['Connection'];
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
+
+const LOADING: EditorConnections = { state: 'loading' };
+const FAILED: EditorConnections = { state: 'failed' };
 
 /**
  * A literal connection name after a `connection:` key, in a block or a flow
@@ -29,19 +32,19 @@ function hasTools(connection: Connection): boolean {
 }
 
 /**
- * Returns the connections of the DAG's workspace for the editor's
- * completion, with the tools of each one that spec names. The list is read
- * once, and the tools of each connection once, for the editor's session: a
- * keystroke reads nothing. It reads nothing and returns no connection
- * while connections are off, while workspace is null because the DAG is not
- * read yet, or for a DAG of a remote node, whose connections this server
- * does not serve.
+ * Returns the connections of the DAG's workspace, or of the page's project
+ * while projects are on, for the editor, with the tools of each one that
+ * spec names. The list is read once, and the tools of each connection once,
+ * for the editor's session: a keystroke reads nothing. It reads nothing
+ * and is unavailable while connections are off, while workspace is null
+ * because the DAG is not read yet, or for a DAG of a remote node, whose
+ * connections this server does not serve.
  */
 export function useEditorConnections(
   workspace: string | null,
   remoteNode: string,
   spec: string | null
-): EditorConnectionHint[] {
+): EditorConnections {
   const enabled =
     useConfig()?.connectionsEnabled === true &&
     workspace !== null &&
@@ -49,12 +52,13 @@ export function useEditorConnections(
   const client = useClient();
   // A project owns the connections of its DAGs, whatever their labels.
   const scope = useConnectionWorkspace(workspace);
-  const { data } = useQuery(
+  const { data, error } = useQuery(
     '/connections',
     whenEnabled(enabled, {
       params: { query: { workspace: scope, remoteNode: LOCAL_NODE } },
     }),
-    // A failed list completes nothing, as a failed tools listing does.
+    // A failed list completes nothing, as a failed tools listing does, and
+    // the forms take a connection name as text.
     { ...PREFETCH_OPTIONS, shouldRetryOnError: false }
   );
   const connections = enabled ? data?.connections : undefined;
@@ -115,13 +119,23 @@ export function useEditorConnections(
     }
   }, [client, namedKey, scope, toolsKey]);
 
-  return React.useMemo(
-    () =>
-      (connections ?? []).map((connection) => ({
+  return React.useMemo((): EditorConnections => {
+    if (!enabled) {
+      return NO_CONNECTIONS;
+    }
+    if (!connections) {
+      return error ? FAILED : LOADING;
+    }
+    return {
+      state: 'ready',
+      workspace: scope,
+      list: connections.map((connection) => ({
         name: connection.name,
         provider: connection.provider,
+        status: connection.status,
+        account: connection.account || undefined,
         servers: tools[toolsKey(connection.name)],
       })),
-    [connections, tools, toolsKey]
-  );
+    };
+  }, [connections, enabled, error, scope, tools, toolsKey]);
 }

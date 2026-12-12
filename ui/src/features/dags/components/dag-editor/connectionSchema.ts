@@ -2,16 +2,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { JSONSchema } from '@/lib/schema-utils';
-import { ConnectionProviderName, type components } from '@/api/v1/schema';
+import {
+  ConnectionProviderName,
+  type ConnectionStatus,
+  type components,
+} from '@/api/v1/schema';
 
 type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
 
-/** A connection of the DAG's workspace, as the editor completes it. */
+/** A connection of the DAG's workspace, as the editor offers it. */
 export interface EditorConnectionHint {
   name: string;
   provider: ConnectionProviderName;
+  status: ConnectionStatus;
+  /** The account that the connection signed in as, when it names one. */
+  account?: string;
   /** The connection's MCP servers and their tools, once listed. */
   servers?: ConnectionToolServer[];
+}
+
+/**
+ * The connections of the DAG's workspace, or of its project while projects
+ * are on, as an editor session reads them once. `unavailable` while
+ * connections are off, before the DAG is read, and for a DAG of a remote
+ * node, whose connections this server does not serve. `workspace` is the
+ * workspace that the list was read for, as the connection pages name it.
+ */
+export type EditorConnections =
+  | { state: 'unavailable' }
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'ready'; workspace: string; list: EditorConnectionHint[] };
+
+/** The connections of an editor without a list. */
+export const NO_CONNECTIONS: EditorConnections = { state: 'unavailable' };
+
+const NO_HINTS: EditorConnectionHint[] = [];
+
+/** The listed connections, and none until the list is read. */
+export function listedConnections(
+  connections: EditorConnections
+): EditorConnectionHint[] {
+  return connections.state === 'ready' ? connections.list : NO_HINTS;
 }
 
 /**

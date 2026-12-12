@@ -31,6 +31,8 @@ const tracker = {
   name: 'tracker',
   provider: 'mcp',
   services: [],
+  status: 'needs_reconnect',
+  account: 'ops@example.com',
 };
 
 function renderConnections(
@@ -70,7 +72,7 @@ describe('useEditorConnections', () => {
 
     expect(lastQuery()[1]).toBeNull();
     expect(getTools).not.toHaveBeenCalled();
-    expect(result.current).toEqual([]);
+    expect(result.current).toEqual({ state: 'unavailable' });
   });
 
   it('reads the list once, without retrying a failure', () => {
@@ -84,14 +86,48 @@ describe('useEditorConnections', () => {
     expect(options).toMatchObject({ shouldRetryOnError: false });
   });
 
+  it('gives the status and account of each connection', () => {
+    const { result } = renderConnections('local', '', { workspace: 'ops' });
+
+    expect(result.current).toEqual({
+      state: 'ready',
+      workspace: 'ops',
+      list: [
+        {
+          name: 'tracker',
+          provider: 'mcp',
+          status: 'needs_reconnect',
+          account: 'ops@example.com',
+          servers: undefined,
+        },
+      ],
+    });
+  });
+
+  it('tells a list that loads from one that failed', () => {
+    useQueryMock.mockReturnValue({ data: undefined });
+    expect(renderConnections('local', '').result.current).toEqual({
+      state: 'loading',
+    });
+
+    useQueryMock.mockReturnValue({ data: undefined, error: new Error('x') });
+    expect(renderConnections('local', '').result.current).toEqual({
+      state: 'failed',
+    });
+  });
+
   // A project owns the connections of its DAGs: the API refuses a
   // workspace for them, so a DAG's workspace label must not reach it.
   it('reads the project connections for a DAG with a workspace label', () => {
-    renderConnections('local', '', { workspace: 'ops', projects: true });
+    const { result } = renderConnections('local', '', {
+      workspace: 'ops',
+      projects: true,
+    });
 
     expect(lastQuery()[1]).toEqual({
       params: { query: { workspace: 'global', remoteNode: 'local' } },
     });
+    expect(result.current).toMatchObject({ workspace: 'global' });
   });
 
   it.each([
