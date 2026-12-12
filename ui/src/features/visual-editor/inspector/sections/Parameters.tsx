@@ -257,8 +257,8 @@ export function ParametersSection({
     [fieldIssues]
   );
   const formContext: InspectorFormContext = useMemo(
-    () => ({ candidates, connections }),
-    [candidates, connections]
+    () => ({ candidates, connections, formData: draft }),
+    [candidates, connections, draft]
   );
   const routes = isPlainObject(step.value.with)
     ? step.value.with.routes

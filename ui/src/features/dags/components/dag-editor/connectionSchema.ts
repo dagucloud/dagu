@@ -8,7 +8,9 @@ import {
   type components,
 } from '@/api/v1/schema';
 
-type ConnectionToolServer = components['schemas']['ConnectionToolServer'];
+export type ConnectionToolServer =
+  components['schemas']['ConnectionToolServer'];
+export type ConnectionTool = components['schemas']['ConnectionTool'];
 
 /**
  * The MCP servers of a connection and their tools, as the editor read them.
@@ -131,6 +133,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * The servers of a tool listing that an mcp.call names in `server`: the
+ * services of the connection. An mcp connection's one server has an empty
+ * name and takes no `server`.
+ */
+export function namedServers(
+  servers: ConnectionToolServer[]
+): ConnectionToolServer[] {
+  return servers.filter((server) => server.server !== '');
+}
+
+/**
  * Completes the connection fields of schema, recognized by the pattern of
  * its connectionName definition: each field offers the names of the
  * connections it can use. An mcp.call also completes `server`, `tool`, and
@@ -195,7 +208,7 @@ function toolCompletionRules(
   const servers =
     connection.tools.state === 'ready' ? connection.tools.servers : [];
   const rules: JSONSchema[] = [];
-  const services = servers.map((s) => s.server).filter(Boolean);
+  const services = namedServers(servers).map((s) => s.server);
   if (services.length > 0) {
     rules.push(
       rule(

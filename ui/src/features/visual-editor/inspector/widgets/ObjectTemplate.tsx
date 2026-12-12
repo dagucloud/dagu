@@ -2,11 +2,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Templates } from '@rjsf/shadcn';
-import type { ObjectFieldTemplateProps } from '@rjsf/utils';
+import { getUiOptions, type ObjectFieldTemplateProps } from '@rjsf/utils';
 import { useState, type ComponentType, type ReactElement } from 'react';
 
 const BaseObjectFieldTemplate =
   Templates.ObjectFieldTemplate as ComponentType<ObjectFieldTemplateProps>;
+
+/**
+ * The `ui:options` key of a field that shows only while its function, given
+ * the data of the field's object and the form context, says so. A hidden
+ * field takes no room in its object.
+ */
+export const SHOWN_WHEN_OPTION = 'shownWhen';
+
+/** The function of `SHOWN_WHEN_OPTION`. */
+export type ShownWhen = (data: unknown, formContext: unknown) => boolean;
+
+function withShownFields(
+  props: ObjectFieldTemplateProps
+): ObjectFieldTemplateProps {
+  const { properties, uiSchema, formData, registry } = props;
+  return {
+    ...props,
+    properties: properties.map((property) => {
+      const shownWhen = getUiOptions(uiSchema?.[property.name])[
+        SHOWN_WHEN_OPTION
+      ] as ShownWhen | undefined;
+      return shownWhen && !shownWhen(formData, registry.formContext)
+        ? { ...property, hidden: true }
+        : property;
+    }),
+  };
+}
 
 function hasData(formData: unknown): boolean {
   return (
@@ -19,15 +46,29 @@ function hasData(formData: unknown): boolean {
 /**
  * Object template of the parameters form. The root object renders as in
  * the theme. A nested object renders in a collapsible block, which starts
- * closed when the object has no value.
+ * closed when the object has no value. Either hides the fields that
+ * `SHOWN_WHEN_OPTION` hides.
  */
 export function CollapsibleObjectFieldTemplate(
   props: ObjectFieldTemplateProps
 ): ReactElement {
+  const shown = withShownFields(props);
   if (props.fieldPathId.path.length === 0) {
-    return <BaseObjectFieldTemplate {...props} />;
+    return <BaseObjectFieldTemplate {...shown} />;
   }
-  return <NestedObjectFieldTemplate {...props} />;
+  return <NestedObjectFieldTemplate {...shown} />;
+}
+
+/**
+ * Object template of a nested object whose field gives its own label: the
+ * fields as in the theme, without a title or a block.
+ */
+export function PlainObjectFieldTemplate(
+  props: ObjectFieldTemplateProps
+): ReactElement {
+  return (
+    <BaseObjectFieldTemplate {...props} title="" description={undefined} />
+  );
 }
 
 function NestedObjectFieldTemplate(

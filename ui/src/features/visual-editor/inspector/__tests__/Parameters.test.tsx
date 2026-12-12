@@ -27,6 +27,7 @@ import {
   routerStep,
   schemaSample,
 } from './fixtures';
+import { ready, tracker } from './mcpFixtures';
 import { realSchema } from './realSchema';
 
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
@@ -298,5 +299,45 @@ describe.skipIf(!realSchema)('ParametersSection connection field', () => {
     ) as HTMLElement;
     expect(box).toHaveTextContent('Unknown connection');
     expect(box).toHaveTextContent(issue.message);
+  });
+});
+
+describe.skipIf(!realSchema)('ParametersSection mcp.call', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const step = (withBlock: Record<string, unknown>): StepView => ({
+    ...httpStep,
+    action: 'mcp.call',
+    value: { name: 'file', action: 'mcp.call', with: withBlock },
+  });
+
+  // The tool, then an input of its form, end in the step as two edits.
+  it('sets the picked tool and its arguments in the step', () => {
+    const { onEdit } = setup(step({ connection: 'tracker' }), {
+      schema: realSchema!,
+      connections: ready([tracker()]),
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^tool/ }));
+    fireEvent.click(screen.getByRole('option', { name: /^create_issue/ }));
+    fireEvent.change(screen.getByLabelText('title*'), {
+      target: { value: 'Crash' },
+    });
+    wait();
+
+    expect(onEdit.mock.calls.map(([op]) => op)).toEqual([
+      {
+        kind: 'setStepField',
+        step: 'steps[0]',
+        path: ['with', 'tool'],
+        value: 'create_issue',
+      },
+      {
+        kind: 'setStepField',
+        step: 'steps[0]',
+        path: ['with', 'arguments'],
+        value: { title: 'Crash' },
+      },
+    ]);
   });
 });

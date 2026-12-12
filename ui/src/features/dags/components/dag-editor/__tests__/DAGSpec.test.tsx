@@ -48,6 +48,8 @@ const mocks = vi.hoisted(() => {
     editorMounts: 0,
     canWrite: true,
     connections: null as EditorConnections | null,
+    // The text from which the editor reads the connections that it names.
+    connectionsText: '',
   };
 });
 
@@ -57,9 +59,12 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 // useEditorConnections has its own suite; here each test sets the
-// connections that the hook returns.
+// connections that the hook returns, and reads the text that it gets.
 vi.mock('../useEditorConnections', () => ({
-  useEditorConnections: () => mocks.connections,
+  useEditorConnections: (_workspace: string, _node: string, text: string) => {
+    mocks.connectionsText = text;
+    return mocks.connections;
+  },
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
@@ -1452,6 +1457,19 @@ describe('DAGSpec visual view', () => {
     await renderSpec();
 
     expect(visual.props?.connections).toBe(connections);
+  });
+
+  // A connection that the step form picks names it in the text, from which
+  // the editor reads the tools of the connections that the text names.
+  it('reads the connections of the text that the visual editor edits', async () => {
+    mocks.useQuery.mockReturnValue(specData());
+    await renderSpec();
+    expect(mocks.connectionsText).toBe(savedSpec);
+
+    const edited = `${savedSpec}    with:\n      connection: tracker\n`;
+    act(() => visual.props?.onTextChange(edited));
+
+    expect(mocks.connectionsText).toBe(edited);
   });
 
   // An agent DAG is edited on the same canvas as every other DAG.
