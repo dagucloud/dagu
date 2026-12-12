@@ -1,0 +1,321 @@
+// Copyright (C) 2026 Yota Hamada
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package auth
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+)
+
+// keyData is a data directory's API keys and service accounts, which each
+// service started on it shares, as processes do.
+type keyData struct {
+	backend *testutil.MemoryBackend
+	secrets map[string]string
+}
+
+func newKeyData() *keyData {
+	return &keyData{backend: testutil.NewMemoryBackend(), secrets: map[string]string{}}
+}
+
+// write stores key as an earlier release wrote it, with a new secret.
+func (d *keyData) write(t *testing.T, key auth.APIKeyForStorage) {
+	t.Helper()
+	parts, err := generateAPIKey(4)
+	require.NoError(t, err)
+	key.KeyHash, key.KeyDigest, key.KeyPrefix = parts.keyHash, parts.keyDigest, parts.keyPrefix
+	data, err := json.Marshal(key)
+	require.NoError(t, err)
+	require.NoError(t, d.backend.Collection(persis.CollectionAPIKeys).Create(context.Background(), &persis.Record{
+		ID: key.ID, Data: data, CreatedAt: key.CreatedAt, UpdatedAt: key.UpdatedAt,
+	}))
+	d.secrets[key.ID] = parts.fullKey
+}
+
+func (d *keyData) accounts() *persiststore.ServiceAccountStore {
+	return persiststore.NewServiceAccountStore(
+		d.backend.Collection(persis.CollectionServiceAccounts),
+		d.backend.Lock(persis.CollectionServiceAccounts),
+	)
+}
+
+// start opens a service on the data, as a starting process does, without
+// syncing its accounts.
+func (d *keyData) start(t *testing.T) *Service {
+	t.Helper()
+	keys, err := persiststore.NewAPIKeyStore(d.backend.Collection(persis.CollectionAPIKeys))
+	require.NoError(t, err)
+	svc := newTestServiceWithAPIKeyStore(t, keys)
+	svc.serviceAccountStore = d.accounts()
+	return svc
+}
+
+func (d *keyData) storedKey(t *testing.T, id string) auth.APIKeyForStorage {
+	t.Helper()
+	rec, err := d.backend.Collection(persis.CollectionAPIKeys).Get(context.Background(), id)
+	require.NoError(t, err)
+	var key auth.APIKeyForStorage
+	require.NoError(t, json.Unmarshal(rec.Data, &key))
+	return key
+}
+
+func (d *keyData) records(t *testing.T, collection string) map[string]string {
+	t.Helper()
+	page, err := d.backend.Collection(collection).List(context.Background(), persis.ListQuery{})
+	require.NoError(t, err)
+	out := map[string]string{}
+	for _, rec := range page.Records {
+		out[rec.ID] = string(rec.Data)
+	}
+	return out
+}
+
+func storedServiceAccountKey(id, name, accountName string, role auth.Role, createdAt time.Time) auth.APIKeyForStorage {
+	return auth.APIKeyForStorage{
+		ID:                 id,
+		Name:               name,
+		Role:               role,
+		WorkspaceAccess:    auth.AllWorkspaceAccess(),
+		AttributionClass:   auth.APIKeyAttributionServiceAccount,
+		ServiceAccountID:   "api_key:" + id,
+		ServiceAccountName: accountName,
+		CreatedAt:          createdAt,
+		UpdatedAt:          createdAt,
+		CreatedBy:          "admin-id",
+	}
+}
+
+// Keys as the release before service accounts stored them get accounts
+// with the subject ID and access they had, and authenticate as before.
+func TestSyncServiceAccountsMigratesKeys(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	scoped := storedServiceAccountKey("k-scoped", "scoped", "ci", auth.RoleViewer, t0.Add(2*time.Hour))
+	scoped.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleOperator}}}
+	data.write(t, scoped)
+	// The older key keeps the name both keys share.
+	data.write(t, storedServiceAccountKey("k-old", "old", "ci", auth.RoleDeveloper, t0.Add(time.Hour)))
+	// A key of the release before attribution has no class and no account
+	// fields.
+	data.write(t, auth.APIKeyForStorage{ID: "k-legacy", Name: "legacy", Role: auth.RoleAdmin, CreatedAt: t0, UpdatedAt: t0})
+	data.write(t, storedServiceAccountKey("k-blank", "blank-name", " ", auth.RoleOperator, t0.Add(3*time.Hour)))
+	data.write(t, auth.APIKeyForStorage{
+		ID: "k-user", Name: "user", Role: auth.RoleViewer, CreatedAt: t0,
+		AttributionClass: auth.APIKeyAttributionUserOwned, OwnerUserID: "u1", OwnerUsername: "alice",
+	})
+
+	svc := data.start(t)
+	require.NoError(t, svc.SyncServiceAccounts(ctx))
+
+	accounts, err := data.accounts().List(ctx)
+	require.NoError(t, err)
+	byID := map[string]*auth.ServiceAccount{}
+	for _, account := range accounts {
+		byID[account.ID] = account
+	}
+	require.Len(t, byID, 4, "a user's key gets no account")
+	assert.Equal(t, "ci", byID["api_key:k-old"].Name)
+	assert.Equal(t, "ci-2", byID["api_key:k-scoped"].Name)
+	assert.Equal(t, "legacy", byID["api_key:k-legacy"].Name)
+	assert.Equal(t, "blank-name", byID["api_key:k-blank"].Name)
+	assert.Equal(t, scoped.WorkspaceAccess, byID["api_key:k-scoped"].WorkspaceAccess)
+	assert.Equal(t, t0.Add(time.Hour), byID["api_key:k-old"].CreatedAt)
+	assert.Equal(t, "admin-id", byID["api_key:k-old"].CreatedBy)
+	assert.False(t, byID["api_key:k-old"].Disabled)
+	assert.Equal(t, "ci-2", data.storedKey(t, "k-scoped").ServiceAccountName, "the copy names the account")
+
+	tests := []struct {
+		id   string
+		role auth.Role
+		name string
+	}{
+		{"k-old", auth.RoleDeveloper, "ci"},
+		{"k-scoped", auth.RoleViewer, "ci-2"},
+		{"k-legacy", auth.RoleAdmin, "legacy"},
+	}
+	for _, tt := range tests {
+		key, err := svc.ValidateAPIKey(ctx, data.secrets[tt.id])
+		require.NoError(t, err, tt.id)
+		user, ok := auth.UserForAPIKeyAttribution(key)
+		require.True(t, ok)
+		assert.Equal(t, "api_key:"+tt.id, user.ID)
+		assert.Equal(t, tt.name, user.Username)
+		assert.Equal(t, tt.role, user.Role)
+	}
+
+	accountRecords := data.records(t, persis.CollectionServiceAccounts)
+	keyRecords := data.records(t, persis.CollectionAPIKeys)
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+	assert.Equal(t, accountRecords, data.records(t, persis.CollectionServiceAccounts), "a second run changes nothing")
+	assert.Equal(t, keyRecords, data.records(t, persis.CollectionAPIKeys))
+}
+
+// Access the account store refuses gives no account; the key fails as an
+// unknown key, and the other keys still get theirs.
+func TestSyncServiceAccountsSkipsInvalidAccess(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	now := time.Now().UTC()
+	invalid := storedServiceAccountKey("k-bad", "bad", "bad", auth.RoleDeveloper, now)
+	invalid.WorkspaceAccess = &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleOperator}}}
+	data.write(t, invalid)
+	data.write(t, storedServiceAccountKey("k-good", "good", "good", auth.RoleViewer, now))
+
+	svc := data.start(t)
+	require.NoError(t, svc.SyncServiceAccounts(ctx))
+
+	_, err := svc.ValidateAPIKey(ctx, data.secrets["k-bad"])
+	assert.ErrorIs(t, err, ErrInvalidAPIKey)
+	_, err = svc.ValidateAPIKey(ctx, data.secrets["k-good"])
+	assert.NoError(t, err)
+}
+
+// Processes that start together on the same data create each account once.
+func TestSyncServiceAccountsConcurrentStarts(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	now := time.Now().UTC()
+	for _, id := range []string{"a", "b", "c", "d"} {
+		data.write(t, storedServiceAccountKey(id, id, "shared", auth.RoleViewer, now))
+	}
+	services := []*Service{data.start(t), data.start(t), data.start(t)}
+
+	var wg sync.WaitGroup
+	errs := make([]error, len(services))
+	for i, svc := range services {
+		wg.Go(func() { errs[i] = svc.SyncServiceAccounts(ctx) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+
+	accounts, err := data.accounts().List(ctx)
+	require.NoError(t, err)
+	var names []string
+	for _, account := range accounts {
+		names = append(names, account.Name)
+	}
+	assert.ElementsMatch(t, []string{"shared", "shared-2", "shared-3", "shared-4"}, names)
+}
+
+// A key whose copy an older release changed gets its account's access back
+// in its stored record, wider or narrower, and a later start writes nothing.
+func TestSyncServiceAccountsRewritesCopies(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	now := time.Now().UTC()
+	data.write(t, storedServiceAccountKey("wider", "wider", "wider", auth.RoleViewer, now))
+	data.write(t, storedServiceAccountKey("narrower", "narrower", "narrower", auth.RoleAdmin, now))
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+
+	// An older release edits the copies after a downgrade.
+	keys, err := persiststore.NewAPIKeyStore(data.backend.Collection(persis.CollectionAPIKeys))
+	require.NoError(t, err)
+	for id, role := range map[string]auth.Role{"wider": auth.RoleAdmin, "narrower": auth.RoleViewer} {
+		key, err := keys.GetByID(ctx, id)
+		require.NoError(t, err)
+		key.Role = role
+		require.NoError(t, keys.Update(ctx, key))
+	}
+
+	require.NoError(t, data.start(t).SyncServiceAccounts(ctx))
+	assert.Equal(t, auth.RoleViewer, data.storedKey(t, "wider").Role)
+	assert.Equal(t, auth.RoleAdmin, data.storedKey(t, "narrower").Role)
+
+	before := data.records(t, persis.CollectionAPIKeys)
+	counting := &countingAPIKeyStore{APIKeyStore: keys}
+	svc := data.start(t)
+	svc.apiKeyStore = counting
+	require.NoError(t, svc.SyncServiceAccounts(ctx))
+	assert.Zero(t, counting.updates)
+	assert.Equal(t, before, data.records(t, persis.CollectionAPIKeys))
+}
+
+type countingAPIKeyStore struct {
+	auth.APIKeyStore
+	updates int
+}
+
+func (s *countingAPIKeyStore) Update(ctx context.Context, key *auth.APIKey) error {
+	s.updates++
+	return s.APIKeyStore.Update(ctx, key)
+}
+
+// Every key of an account runs as the account, and an account change applies
+// to the next request with any of its keys. A key's own copy of the access
+// does not count.
+func TestValidateAPIKeyRunsAsAccount(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	first, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{
+		Name: "ci-1", Role: auth.RoleOperator, ServiceAccountName: "ci-bot",
+	}, "admin-id")
+	require.NoError(t, err)
+	accountID := first.APIKey.ServiceAccountID
+
+	// A second key of the account, whose copy differs from the account.
+	second := storedServiceAccountKey("ci-2", "ci-2", "stale", auth.RoleAdmin, time.Now().UTC())
+	second.ServiceAccountID = accountID
+	data.write(t, second)
+	svc = data.start(t)
+
+	for _, secret := range []string{first.FullKey, data.secrets["ci-2"]} {
+		key, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		user, ok := auth.UserForAPIKeyAttribution(key)
+		require.True(t, ok)
+		assert.Equal(t, accountID, user.ID)
+		assert.Equal(t, "ci-bot", user.Username)
+		assert.Equal(t, auth.RoleOperator, user.Role)
+	}
+
+	account, err := data.accounts().GetByID(ctx, accountID)
+	require.NoError(t, err)
+	account.Role = auth.RoleViewer
+	require.NoError(t, data.accounts().Update(ctx, account))
+	for id, secret := range map[string]string{first.APIKey.ID: first.FullKey, "ci-2": data.secrets["ci-2"]} {
+		key, err := svc.ValidateAPIKey(ctx, secret)
+		require.NoError(t, err)
+		assert.Equal(t, id, key.ID, "the key stays the credential")
+		assert.Equal(t, auth.RoleViewer, key.Role)
+	}
+}
+
+// A key of a disabled or missing account fails as an unknown key does.
+func TestValidateAPIKeyAccountGone(t *testing.T) {
+	ctx := context.Background()
+	data := newKeyData()
+	svc := data.start(t)
+	_, unknown := svc.ValidateAPIKey(ctx, "dagu_unknown")
+	require.ErrorIs(t, unknown, ErrInvalidAPIKey)
+
+	disabled, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "disabled", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	account, err := data.accounts().GetByID(ctx, disabled.APIKey.ServiceAccountID)
+	require.NoError(t, err)
+	account.Disabled = true
+	require.NoError(t, data.accounts().Update(ctx, account))
+	_, err = svc.ValidateAPIKey(ctx, disabled.FullKey)
+	assert.Equal(t, unknown, err)
+
+	missing, err := svc.CreateAPIKey(ctx, CreateAPIKeyInput{Name: "missing", Role: auth.RoleViewer}, "admin-id")
+	require.NoError(t, err)
+	require.NoError(t, data.accounts().Delete(ctx, missing.APIKey.ServiceAccountID))
+	_, err = svc.ValidateAPIKey(ctx, missing.FullKey)
+	assert.Equal(t, unknown, err)
+}
