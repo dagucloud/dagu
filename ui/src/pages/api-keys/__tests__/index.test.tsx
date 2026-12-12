@@ -356,38 +356,114 @@ describe('APIKeysPage', () => {
     ).toBeVisible();
   });
 
-  // A user's key whose owner has less access shows the access it runs
-  // with beside its own; one its owner does not limit shows only its own.
-  it('shows the access an owner limits a user key to', async () => {
-    const userKey = (id: string, effectiveRole: UserRole): APIKey => ({
-      ...makeAPIKey(id),
-      role: UserRole.developer,
-      attributionClass: APIKeyAttributionClass.user_owned,
-      ownerUserId: 'user-alice',
-      ownerUsername: 'alice',
-      effectiveAccess: {
-        role: effectiveRole,
-        workspaceAccess: { all: true, grants: [] },
-      },
-    });
-    renderPage({
-      license: { valid: true, plan: 'pro', community: false, source: 'file' },
-      apiKeys: [
-        userKey('limited', UserRole.viewer),
-        userKey('full', UserRole.developer),
-      ],
-    });
+  // A user's key whose owner has less access shows, for each scope that
+  // differs, its own role and the role it runs with; a key its owner does
+  // not limit shows only its own access.
+  const OWNER_LIMIT = "Limited by the owner's access";
+  const userKey = (
+    access: Pick<APIKey, 'role' | 'workspaceAccess' | 'projectGrants'>,
+    effectiveAccess: APIKey['effectiveAccess']
+  ): APIKey => ({
+    ...makeAPIKey('user'),
+    ...access,
+    attributionClass: APIKeyAttributionClass.user_owned,
+    ownerUserId: 'user-alice',
+    effectiveAccess,
+  });
+  const noWorkspace = { all: false, grants: [] };
+  const allWorkspaces = { all: true, grants: [] };
 
-    const limited = (await screen.findByText('api-key-limited')).closest('tr');
-    expect(
-      within(limited!).getByText("Owner's access limits it to")
-    ).toBeVisible();
-    expect(within(limited!).getByText('developer')).toBeVisible();
-    expect(within(limited!).getByText('viewer')).toBeVisible();
-    const full = screen.getByText('api-key-full').closest('tr');
-    expect(
-      within(full!).queryByText("Owner's access limits it to")
-    ).not.toBeInTheDocument();
+  it.each([
+    {
+      name: 'server-wide role',
+      key: userKey(
+        { role: UserRole.developer, workspaceAccess: allWorkspaces },
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces }
+      ),
+      shown: ['viewer'],
+    },
+    {
+      name: 'project grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.developer }],
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.viewer }],
+        }
+      ),
+      shown: ['intraday: developer → viewer'],
+    },
+    {
+      name: 'project grant the owner lacks',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: noWorkspace,
+          projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+        },
+        { role: UserRole.viewer, workspaceAccess: noWorkspace }
+      ),
+      shown: ['intraday: operator → No role'],
+    },
+    {
+      name: 'workspace grant',
+      key: userKey(
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.developer }],
+          },
+        },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'ops', role: UserRole.viewer }],
+          },
+        }
+      ),
+      shown: ['ops: developer → viewer'],
+    },
+    {
+      name: 'every workspace limited to some',
+      key: userKey(
+        { role: UserRole.viewer, workspaceAccess: allWorkspaces },
+        {
+          role: UserRole.viewer,
+          workspaceAccess: {
+            all: false,
+            grants: [{ workspace: 'prod', role: UserRole.viewer }],
+          },
+        }
+      ),
+      shown: ['prod: viewer'],
+    },
+  ])('shows an owner limit of a $name', async ({ key, shown }) => {
+    renderPage({ apiKeys: [key] });
+
+    const row = (await screen.findByText('api-key-user')).closest('tr');
+    expect(within(row!).getByText(OWNER_LIMIT)).toBeVisible();
+    for (const text of shown) {
+      expect(within(row!).getByText(text)).toBeVisible();
+    }
+  });
+
+  it('does not mark a user key its owner does not limit', async () => {
+    const access = {
+      role: UserRole.viewer,
+      workspaceAccess: noWorkspace,
+      projectGrants: [{ project: 'intraday', role: UserRole.operator }],
+    };
+    renderPage({ apiKeys: [userKey(access, access)] });
+
+    await screen.findByText('api-key-user');
+    expect(screen.queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
   });
 });
 

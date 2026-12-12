@@ -1152,7 +1152,7 @@ export const baseEnglish = {
   'No path information available': 'No path information available',
   'No profile': 'No profile',
   'No profiles found.': 'No profiles found.',
-  'No project roles': 'No project roles',
+  'No role': 'No role',
   'No queued items in this queue.': 'No queued items in this queue.',
   'No remote nodes configured': 'No remote nodes configured',
   'No running, retrying, or failed steps at the moment.':
@@ -1319,7 +1319,7 @@ export const baseEnglish = {
   Overview: 'Overview',
   'Overview views': 'Overview views',
   'Owner User ID': 'Owner User ID',
-  "Owner's access limits it to": "Owner's access limits it to",
+  "Limited by the owner's access": "Limited by the owner's access",
   Page: 'Page',
   'Page 1': 'Page 1',
   'page to activate one.': 'page to activate one.',

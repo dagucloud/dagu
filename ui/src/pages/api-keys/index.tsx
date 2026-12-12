@@ -3,7 +3,7 @@
 
 import { Link } from 'react-router-dom';
 import { hasActiveLicense, isFreeLicense } from '@/lib/license';
-import { components } from '@/api/v1/schema';
+import { components, UserRole } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -46,54 +46,138 @@ type APIKey = components['schemas']['APIKey'];
 type APIKeyAccess = components['schemas']['APIKeyAccess'];
 const COMMUNITY_API_KEY_LIMIT = 2;
 
-/** Describes project grants so that equal grants, in any order, compare equal. */
-function grantsSignature(access: APIKeyAccess): string {
-  return (access.projectGrants ?? [])
-    .map((grant) => `${grant.project}=${grant.role}`)
-    .sort()
-    .join(',');
+/** Roles from lowest to highest. */
+const ROLE_RANK: string[] = [
+  UserRole.viewer,
+  UserRole.operator,
+  UserRole.developer,
+  UserRole.manager,
+  UserRole.admin,
+];
+
+/** The role access has in every scope, if any. */
+function serverRole(access: APIKeyAccess): UserRole | undefined {
+  return access.workspaceAccess.all ? access.role : undefined;
 }
 
-/** Describes access so that equal access, in any order, compares equal. */
-function accessSignature(access: APIKeyAccess): string {
-  const workspaces = access.workspaceAccess.all
-    ? '*'
-    : access.workspaceAccess.grants
-        .map((grant) => `${grant.workspace}=${grant.role}`)
-        .sort()
-        .join(',');
-  return `${access.role}|${workspaces}|${grantsSignature(access)}`;
+/** The role access has in a workspace, if any. */
+function workspaceRole(
+  access: APIKeyAccess,
+  workspace: string
+): UserRole | undefined {
+  return (
+    serverRole(access) ??
+    access.workspaceAccess.grants.find((grant) => grant.workspace === workspace)
+      ?.role
+  );
+}
+
+/** The role access has in a project: the higher of the server-wide role and the grant. */
+function projectRole(
+  access: APIKeyAccess,
+  project: string
+): UserRole | undefined {
+  const server = serverRole(access);
+  const granted = access.projectGrants?.find(
+    (grant) => grant.project === project
+  )?.role;
+  if (!server || !granted) {
+    return server ?? granted;
+  }
+  return ROLE_RANK.indexOf(granted) > ROLE_RANK.indexOf(server)
+    ? granted
+    : server;
+}
+
+/** A workspace or project where the owner's access lowers a key. */
+type ScopeLimit = {
+  scope: string;
+  own?: UserRole;
+  effective?: UserRole;
+};
+
+/** Lists the workspaces and projects where effective differs from own. */
+function scopeLimits(own: APIKeyAccess, effective: APIKeyAccess): ScopeLimit[] {
+  const limits: ScopeLimit[] = [];
+  const workspaces = new Set(
+    [...own.workspaceAccess.grants, ...effective.workspaceAccess.grants].map(
+      (grant) => grant.workspace
+    )
+  );
+  for (const scope of workspaces) {
+    const limit = {
+      scope,
+      own: workspaceRole(own, scope),
+      effective: workspaceRole(effective, scope),
+    };
+    if (limit.own !== limit.effective) limits.push(limit);
+  }
+  const projects = new Set(
+    [...(own.projectGrants ?? []), ...(effective.projectGrants ?? [])].map(
+      (grant) => grant.project
+    )
+  );
+  for (const scope of projects) {
+    const limit = {
+      scope,
+      own: projectRole(own, scope),
+      effective: projectRole(effective, scope),
+    };
+    if (limit.own !== limit.effective) limits.push(limit);
+  }
+  return limits;
 }
 
 /**
- * Shows the access a user's key runs with when its owner's current access
- * limits it below the key's own access, and nothing otherwise.
+ * Shows where a user's key runs with less than its own access because of
+ * its owner's current access, with the key's own role and the role it runs
+ * with, and nothing when the owner does not limit it.
  */
 function OwnerLimit({ apiKey }: { apiKey: APIKey }): React.ReactElement | null {
   const effective = apiKey.effectiveAccess;
-  if (!effective || accessSignature(effective) === accessSignature(apiKey)) {
+  if (!effective) {
     return null;
   }
-  const grants = effective.projectGrants ?? [];
+  const serverLimited =
+    effective.role !== apiKey.role ||
+    effective.workspaceAccess.all !== apiKey.workspaceAccess.all;
+  const limits = scopeLimits(apiKey, effective);
+  if (!serverLimited && limits.length === 0) {
+    return null;
+  }
+  // A key for every workspace that its owner limits to some keeps only
+  // those; the ones not listed below as lowered are named here.
+  const keptWorkspaces =
+    apiKey.workspaceAccess.all && !effective.workspaceAccess.all
+      ? effective.workspaceAccess.grants.filter(
+          (grant) => !limits.some((limit) => limit.scope === grant.workspace)
+        )
+      : [];
+  const role = (value?: UserRole) => value ?? <I18nText text="No role" />;
   return (
-    <div className="mt-1 flex flex-col items-start gap-0.5 text-xs text-muted-foreground">
+    <div className="mt-1 flex max-w-[200px] flex-col items-start gap-0.5 whitespace-normal break-words text-xs text-muted-foreground">
       <span className="flex items-center gap-1">
         <AlertTriangle className="h-3 w-3 shrink-0 text-warning" />
-        <I18nText text="Owner's access limits it to" />
+        <I18nText text="Limited by the owner's access" />
       </span>
-      <RoleBadge
-        role={effective.role}
-        workspaceAccess={effective.workspaceAccess}
-      />
-      {grantsSignature(effective) !== grantsSignature(apiKey) && (
+      {serverLimited && (
+        <RoleBadge
+          role={effective.role}
+          workspaceAccess={effective.workspaceAccess}
+        />
+      )}
+      {keptWorkspaces.length > 0 && (
         <span>
-          {grants.length > 0 ? (
-            grants.map((grant) => `${grant.project}: ${grant.role}`).join(', ')
-          ) : (
-            <I18nText text="No project roles" />
-          )}
+          {keptWorkspaces
+            .map((grant) => `${grant.workspace}: ${grant.role}`)
+            .join(', ')}
         </span>
       )}
+      {limits.map((limit) => (
+        <span key={limit.scope}>
+          {limit.scope}: {role(limit.own)} → {role(limit.effective)}
+        </span>
+      ))}
     </div>
   );
 }
