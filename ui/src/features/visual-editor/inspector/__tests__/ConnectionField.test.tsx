@@ -189,6 +189,24 @@ describe('ConnectionField', () => {
     ).toHaveAttribute('href', '/connections/drive?workspace=ops');
   });
 
+  // The link belongs to the picker: a press on it while the list is open
+  // keeps the focus, so the list stays and the link does not move under the
+  // click.
+  it('keeps the fix link above the open list and its click', () => {
+    renderField({ connection: 'drive' });
+    openList();
+    const link = screen.getByRole('link', {
+      name: 'Open the connection to fix it',
+    });
+    const search = screen.getByRole('combobox', { name: 'Search connections' });
+
+    expect(fireEvent.mouseDown(link)).toBe(false);
+    expect(search).toHaveFocus();
+    expect(
+      link.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
   // A new tab takes the project that the link names, not the one that
   // another tab selected last.
   it("links to the connection pages of the editor's project", () => {

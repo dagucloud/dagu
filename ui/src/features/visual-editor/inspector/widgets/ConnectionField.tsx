@@ -225,77 +225,77 @@ function ConnectionPicker({
     current.connection.status !== ConnectionStatus.connected;
 
   return (
-    <div className="space-y-1">
-      <SearchPicker<Choice>
-        id={id}
-        label={{ by: `${labelId} ${valueId}` }}
-        value={
-          <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
-            {current ? (
-              <ChoiceLine choice={current} />
-            ) : (
-              <span className="truncate text-muted-foreground">
-                <I18nText text="Choose a connection" />
-              </span>
+    <SearchPicker<Choice>
+      id={id}
+      label={{ by: `${labelId} ${valueId}` }}
+      value={
+        <span id={valueId} className="flex min-w-0 flex-1 items-center gap-2">
+          {current ? (
+            <ChoiceLine choice={current} />
+          ) : (
+            <span className="truncate text-muted-foreground">
+              <I18nText text="Choose a connection" />
+            </span>
+          )}
+        </span>
+      }
+      disabled={locked}
+      searchLabel={ts('Search connections')}
+      listLabel={ts('Connections')}
+      search={(query) => choicesFor(current, usable, list, query, pattern)}
+      rowKey={(choice) => `${choice.kind}:${choiceName(choice)}`}
+      renderRow={(choice) => <ChoiceLine choice={choice} />}
+      isCurrent={(choice) => choiceName(choice) === value}
+      onPick={(choice) => {
+        if (choiceName(choice) !== value) {
+          onChange(choiceName(choice));
+        }
+      }}
+      rowClassName="h-7"
+      noMatch={
+        usable.length > 0 ? <I18nText text="No matching connections" /> : null
+      }
+      footer={
+        usable.length === 0 ? (
+          <p className="px-2 py-1 text-xs text-muted-foreground">
+            <I18nText text="No connection that this field can use yet." />
+            {canManage && (
+              <>
+                {' '}
+                <Link
+                  to={projectLink(connectionsPath(workspace), project)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-primary hover:underline"
+                >
+                  <I18nText text="Open Connections" />
+                </Link>
+              </>
             )}
-          </span>
-        }
-        disabled={locked}
-        searchLabel={ts('Search connections')}
-        listLabel={ts('Connections')}
-        search={(query) => choicesFor(current, usable, list, query, pattern)}
-        rowKey={(choice) => `${choice.kind}:${choiceName(choice)}`}
-        renderRow={(choice) => <ChoiceLine choice={choice} />}
-        isCurrent={(choice) => choiceName(choice) === value}
-        onPick={(choice) => {
-          if (choiceName(choice) !== value) {
-            onChange(choiceName(choice));
-          }
-        }}
-        rowClassName="h-7"
-        noMatch={
-          usable.length > 0 ? <I18nText text="No matching connections" /> : null
-        }
-        footer={
-          usable.length === 0 ? (
-            <p className="px-2 py-1 text-xs text-muted-foreground">
-              <I18nText text="No connection that this field can use yet." />
-              {canManage && (
-                <>
-                  {' '}
-                  <Link
-                    to={projectLink(connectionsPath(workspace), project)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-primary hover:underline"
-                  >
-                    <I18nText text="Open Connections" />
-                  </Link>
-                </>
-              )}
-            </p>
-          ) : null
-        }
-        clear={
-          value
-            ? {
-                label: ts('Clear the connection'),
-                onClear: () => onChange(undefined),
-              }
-            : undefined
-        }
-      />
-      {attention && (
-        <Link
-          to={projectLink(connectionPath(value, workspace), project)}
-          target="_blank"
-          rel="noreferrer"
-          className="block text-xs text-primary hover:underline"
-        >
-          <I18nText text="Open the connection to fix it" />
-        </Link>
-      )}
-    </div>
+          </p>
+        ) : null
+      }
+      belowTrigger={
+        attention ? (
+          <Link
+            to={projectLink(connectionPath(value, workspace), project)}
+            target="_blank"
+            rel="noreferrer"
+            className="block text-xs text-primary hover:underline"
+          >
+            <I18nText text="Open the connection to fix it" />
+          </Link>
+        ) : null
+      }
+      clear={
+        value
+          ? {
+              label: ts('Clear the connection'),
+              onClear: () => onChange(undefined),
+            }
+          : undefined
+      }
+    />
   );
 }
 

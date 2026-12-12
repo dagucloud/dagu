@@ -24,6 +24,7 @@ function setup(current = 'row-0') {
       onPick={onPick}
       noMatch="No matching rows"
       footer={<a href="#more">More rows</a>}
+      belowTrigger={<a href="#fix">Fix the value</a>}
       clear={{ label: 'Clear', onClear }}
     />
   );
@@ -69,6 +70,7 @@ describe('SearchPicker', () => {
     for (const pressed of [
       screen.getByText('No matching rows'),
       screen.getByRole('link', { name: 'More rows' }),
+      screen.getByRole('link', { name: 'Fix the value' }),
       screen.getByRole('button', { name: 'Clear' }),
       trigger(),
     ]) {
