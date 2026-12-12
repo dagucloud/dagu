@@ -343,6 +343,37 @@ func (r connectionRun) modelWork(t *testing.T) connection.Key {
 	return key
 }
 
+// A worker gets no value of a static mcp connection: a token request is
+// refused, and a check of a step that is not mcp_servers fails admission,
+// naming the host at most.
+func TestResolveConnectionTokenStatic(t *testing.T) {
+	t.Parallel()
+	run := newConnectionRun(t)
+	ctx := context.Background()
+	key := connection.Key{Project: project.DefaultName, Name: "work"}
+	require.NoError(t, run.conns.Delete(ctx, key))
+	conn, err := run.conns.Create(ctx, &connection.Connection{
+		Project: project.DefaultName, Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Resource: "https://docs.example.com",
+	})
+	require.NoError(t, err)
+	_, err = run.conns.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.StaticCredential = &connection.StaticCredential{Resource: "https://docs.example.com/path-secret", Token: "static-token"}
+		return nil
+	})
+	require.NoError(t, err)
+
+	resp, err := run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	assert.ErrorContains(t, err, "a static mcp connection serves only mcp_servers")
+	assert.Nil(t, resp)
+	_, err = run.resolve(&coordinatorv1.ResolveConnectionTokenRequest{Connection: "work", CheckOnly: true})
+	assert.ErrorContains(t, err, "a static mcp connection serves only mcp_servers")
+	assert.NotContains(t, err.Error(), "static-token")
+	assert.NotContains(t, err.Error(), "path-secret")
+}
+
 // A connection that needs reconnecting fails with a detail that a pending
 // one lacks, so the worker records only the first as a run's cause.
 func TestResolveConnectionTokenNeedsAttention(t *testing.T) {

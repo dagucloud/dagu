@@ -114,6 +114,8 @@ type dispatchTaskIndexEntry struct {
 	// NeedsConnectionTokens and ConnectionConsumers.
 	needsConnectionTokens bool
 	connectionConsumers   []string
+	// needsSandbox is the task's NeedsSandbox.
+	needsSandbox bool
 }
 
 type dispatchTaskPayload struct {
@@ -198,7 +200,7 @@ func (idx *dispatchTaskIndex) addPending(rec *persis.Record, payload dispatchTas
 	if idx == nil || rec == nil {
 		return
 	}
-	entry := dispatchTaskIndexEntryFromRecord(rec, payload)
+	entry := idx.entryFromRecord(rec, payload)
 	if _, ok := idx.pending[rec.ID]; !ok {
 		idx.insertPendingID(rec.ID)
 	}
@@ -222,7 +224,7 @@ func (idx *dispatchTaskIndex) addClaim(rec *persis.Record, payload dispatchTaskP
 	if idx == nil || rec == nil {
 		return
 	}
-	idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+	idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	idx.invalidateDerivedState()
 }
 
@@ -246,7 +248,7 @@ func (idx *dispatchTaskIndex) replacePendingWithClaim(pendingID string, claimRec
 		idx.removePendingID(pendingID)
 	}
 	if claimRec != nil {
-		idx.claims[claimRec.ID] = dispatchTaskIndexEntryFromRecord(claimRec, payload)
+		idx.claims[claimRec.ID] = idx.entryFromRecord(claimRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -260,7 +262,7 @@ func (idx *dispatchTaskIndex) replaceClaimWithPending(claimID string, pendingRec
 		if _, ok := idx.pending[pendingRec.ID]; !ok {
 			idx.insertPendingID(pendingRec.ID)
 		}
-		idx.pending[pendingRec.ID] = dispatchTaskIndexEntryFromRecord(pendingRec, payload)
+		idx.pending[pendingRec.ID] = idx.entryFromRecord(pendingRec, payload)
 	}
 	idx.invalidateDerivedState()
 }
@@ -315,6 +317,9 @@ func (idx *dispatchTaskIndex) candidatePendingIDs(claim dispatch.DispatchTaskCla
 		if !claimRunsProject(claim, entry.project) {
 			continue
 		}
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, entry.needsSandbox) {
+			continue
+		}
 		if !ir.MatchWorkerSelector(claim.Labels, entry.workerSelector) {
 			continue
 		}
@@ -362,7 +367,7 @@ func (idx *dispatchTaskIndex) hasNoMatch(key string) bool {
 	return ok
 }
 
-func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
+func (idx *dispatchTaskIndex) entryFromRecord(rec *persis.Record, payload dispatchTaskPayload) dispatchTaskIndexEntry {
 	entry := dispatchTaskIndexEntry{
 		id:           rec.ID,
 		taskFileName: payload.TaskFileName,
@@ -382,6 +387,7 @@ func dispatchTaskIndexEntryFromRecord(rec *persis.Record, payload dispatchTaskPa
 		entry.workerSelector = maps.Clone(payload.Task.WorkerSelector)
 		entry.needsConnectionTokens = payload.Task.NeedsConnectionTokens
 		entry.connectionConsumers = payload.Task.ConnectionConsumers
+		entry.needsSandbox = payload.Task.NeedsSandbox
 		if !payload.Task.HoldUntil.IsZero() {
 			entry.holdUntil = payload.Task.HoldUntil.UnixMilli()
 		}
@@ -423,10 +429,10 @@ func claimRunsProject(claim dispatch.DispatchTaskClaim, scope dispatch.ProjectSc
 	return claim.Projects || scope == (dispatch.ProjectScope{})
 }
 
-// dispatchNoMatchKey identifies a claim's worker, label set, and the
-// connection consumers it runs in the no-match cache. Every field is
-// length-prefixed so boundaries stay unambiguous regardless of the bytes
-// in the worker ID, consumers, keys, and values.
+// dispatchNoMatchKey identifies, in the no-match cache, a claim's worker,
+// label set, the connection consumers it runs, and whether it has a
+// sandbox. Every field is length-prefixed so boundaries stay unambiguous
+// regardless of the bytes in the worker ID, consumers, keys, and values.
 func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	workerID, labels := claim.WorkerID, claim.Labels
 	workerIDLength := strconv.Itoa(len(workerID))
@@ -441,8 +447,9 @@ func dispatchNoMatchKey(claim dispatch.DispatchTaskClaim) string {
 	}
 	sort.Strings(keys)
 	var b strings.Builder
-	b.Grow(size + 2)
+	b.Grow(size + 3)
 	b.WriteString(strconv.FormatBool(claim.Projects)[:1])
+	b.WriteString(strconv.FormatBool(dispatch.MeetsSandboxNeed(claim.SandboxMode, true))[:1])
 	b.WriteString(strconv.Itoa(len(claim.ConnectionConsumers)))
 	b.WriteByte(':')
 	for _, consumer := range claim.ConnectionConsumers {
@@ -538,7 +545,7 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.pending[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.pending[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	idx.rebuildPendingIDs()
 
@@ -551,7 +558,7 @@ func (s *DispatchTaskStore) buildDispatchIndex(ctx context.Context) (*dispatchTa
 		if err != nil {
 			return nil, err
 		}
-		idx.claims[rec.ID] = dispatchTaskIndexEntryFromRecord(rec, payload)
+		idx.claims[rec.ID] = idx.entryFromRecord(rec, payload)
 	}
 	return idx, nil
 }
@@ -755,22 +762,30 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 			s.index.addPending(rec, payload)
 			continue
 		}
+		if !dispatch.MeetsSandboxNeed(claim.SandboxMode, payload.Task.NeedsSandbox) {
+			s.index.addPending(rec, payload)
+			continue
+		}
 
 		var claimed *dispatch.ClaimedDispatchTask
 		var stale bool
+		// The closure captures these fields, not claim: a claim larger than
+		// the closure's by-value limit would move to the heap on every call,
+		// an idle one included.
+		workerID, pollerID, owner := claim.WorkerID, claim.PollerID, claim.Owner
 		transition := func(lockCtx context.Context) error {
 			claimToken := uuid.NewString()
 			claimedAt := time.Now().UTC()
-			task, err := applyDispatchTaskClaim(payload.Task, claim.Owner, claimToken)
+			task, err := applyDispatchTaskClaim(payload.Task, owner, claimToken)
 			if err != nil {
 				return err
 			}
 			payload.Task = task
 			payload.ClaimToken = claimToken
 			payload.ClaimedAt = claimedAt.UnixMilli()
-			payload.WorkerID = claim.WorkerID
-			payload.PollerID = claim.PollerID
-			payload.Owner = claim.Owner
+			payload.WorkerID = workerID
+			payload.PollerID = pollerID
+			payload.Owner = owner
 
 			claimRec, err := s.newDispatchRecord(claimDispatchRecordID(claimToken), payload, rec.CreatedAt, claimedAt)
 			if err != nil {
@@ -794,9 +809,9 @@ func (s *DispatchTaskStore) claimNextPending(ctx context.Context, claim dispatch
 				Task:       cloneDispatchTask(task),
 				ClaimToken: claimToken,
 				ClaimedAt:  claimedAt,
-				WorkerID:   claim.WorkerID,
-				PollerID:   claim.PollerID,
-				Owner:      claim.Owner,
+				WorkerID:   workerID,
+				PollerID:   pollerID,
+				Owner:      owner,
 			}
 			return nil
 		}

@@ -44,7 +44,6 @@ const SIGN_IN_WARNING_MS = 2 * 24 * 60 * 60_000;
 
 export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.google]: 'Google Workspace',
-  [ConnectionProviderName.microsoft]: 'Microsoft 365',
   [ConnectionProviderName.oauth2]: 'OAuth2',
   [ConnectionProviderName.mcp]: 'MCP server',
   [ConnectionProviderName.model]: 'Model API',

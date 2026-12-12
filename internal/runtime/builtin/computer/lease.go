@@ -5,6 +5,7 @@ package computer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -206,6 +207,9 @@ func (r *run) takeDesktop(ctx context.Context, app string) error {
 		}
 		r.releaseDesktop()
 	}
+	if r.wantsScreen() {
+		return errScreenWanted
+	}
 	if err := r.takeApp(ctx, app); err != nil {
 		return err
 	}
@@ -221,10 +225,25 @@ func (r *run) takeDesktop(ctx context.Context, app string) error {
 	return nil
 }
 
-// tryDesktop takes the desktop unless another step holds it, waiting for
-// nothing, and reports whether the step holds it.
+// errScreenWanted stops an operation that needs the desktop in a step that
+// takes it only once a person lets it; the step then pauses to ask. See
+// waitForScreen.
+var errScreenWanted = errors.New("the step waits to be let use the screen")
+
+// wantsScreen reports a step that must ask before it takes the desktop:
+// one set to ask that no person has let yet. An operation in which an
+// element already acted cannot start over once the person answers, so it
+// takes the desktop as a step set to when_away does, unless a model drives
+// it, which goes on from what it carried out.
+func (r *run) wantsScreen() bool {
+	return r.cfg.Screen == screenAsk && !r.granted && (!r.acted || r.driving)
+}
+
+// tryDesktop takes the desktop unless another step holds it or the step
+// has yet to be let use the screen, waiting for nothing, and reports
+// whether the step holds it.
 func (r *run) tryDesktop(ctx context.Context) bool {
-	if r.lease == nil {
+	if r.lease == nil && !r.wantsScreen() {
 		r.lease, _ = tryLock(ctx, r.lockDir)
 	}
 	return r.lease != nil

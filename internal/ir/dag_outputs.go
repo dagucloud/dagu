@@ -29,7 +29,7 @@ func ProjectDAGOutputs(dag *DAG, status *DAGRunStatus) map[string]json.RawMessag
 	results := make(map[string]json.RawMessage, len(dag.Outputs))
 	for name, out := range dag.Outputs {
 		node := nodeByStepID(status.Nodes, out.Step)
-		if node == nil || node.StepOutputsValue == nil || node.MaskedOutputs.hidesPublished(out.Output) {
+		if node == nil || node.StepOutputsValue == nil || node.MaskedOutputs.HasPublished(out.Output) {
 			continue
 		}
 		if node.Status == NodeFailed || node.Status == NodeAborted || node.Status == NodeRejected {
@@ -104,8 +104,4 @@ func projectValue(decl *StepOutputDeclaration, raw json.RawMessage) (json.RawMes
 	}
 	quoted, err := json.Marshal(string(raw))
 	return quoted, err == nil
-}
-
-func (m *MaskedOutputs) hidesPublished(name string) bool {
-	return m != nil && (m.AllPublished || slices.Contains(m.Published, name))
 }

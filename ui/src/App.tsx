@@ -735,9 +735,12 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
   }, [canFetchAuthenticatedResources, config.apiURL, desktopSession]);
 
   React.useEffect(() => {
-    return addAuthSessionListener((change) => {
+    const unsubscribe = addAuthSessionListener((change) => {
       setAuthToken(change.token);
     });
+    // An external login can store its token before this effect subscribes.
+    setAuthToken(getAuthToken());
+    return unsubscribe;
   }, []);
 
   React.useEffect(() => {

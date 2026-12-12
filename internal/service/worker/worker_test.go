@@ -21,6 +21,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -459,6 +460,59 @@ func TestWorkerRejectsInvalidLabels(t *testing.T) {
 			require.ErrorContains(t, w.Start(ctx), tt.want)
 		})
 	}
+}
+
+// A worker reports its sandbox mode with its polls and heartbeats.
+func TestWorkerReportsSandboxMode(t *testing.T) {
+	t.Parallel()
+
+	polled := make(chan string, 1)
+	beat := make(chan string, 1)
+	cli := newMockCoordinatorCli()
+	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, req *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
+		select {
+		case polled <- req.SandboxMode:
+		default:
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	cli.SetHeartbeatFunc(func(_ context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
+		select {
+		case beat <- req.SandboxMode:
+		default:
+		}
+		return &coordinatorv1.HeartbeatResponse{}, nil
+	})
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeOff}}
+	w := worker.NewWorker("sandbox-off", 1, cli, nil, cfg, nil)
+	w.SetHandler(&mockHandler{})
+	go func() { _ = w.Start(context.Background()) }()
+
+	for _, reported := range []chan string{polled, beat} {
+		select {
+		case mode := <-reported:
+			assert.Equal(t, string(config.SandboxModeOff), mode)
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not report its sandbox mode")
+		}
+	}
+	require.NoError(t, w.Stop(context.Background()))
+}
+
+// A worker with sandbox.mode: user that cannot change to the restricted user
+// does not start, so it never reports the mode.
+func TestWorkerRefusesUnusableSandbox(t *testing.T) {
+	t.Parallel()
+
+	cfg := &config.Config{Sandbox: config.SandboxConfig{Mode: config.SandboxModeUser, UID: 64011, GID: 64011}}
+	if untrusted.CheckSandbox(cfg.Sandbox) == nil {
+		t.Skip("the process can change to the restricted user")
+	}
+	w := worker.NewWorker("sandbox-user", 1, newMockCoordinatorCli(), nil, cfg, nil)
+	w.SetHandler(&mockHandler{})
+
+	require.ErrorContains(t, w.Start(context.Background()), `sandbox.mode is "user", but an untrusted step cannot run as the restricted user`)
 }
 
 func TestWorkerHeartbeat(t *testing.T) {

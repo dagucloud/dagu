@@ -459,7 +459,7 @@ func printRemoteWarnings(ctx *Context, warnings *[]string) {
 	}
 }
 
-func remoteRunStatus(ctx *Context, args []string, recursive bool) error {
+func remoteRunStatus(ctx *Context, args []string, format string, recursive bool) error {
 	subRunID, _ := ctx.StringParam("sub-run-id")
 	if subRunID != "" {
 		return fmt.Errorf("--sub-run-id is not supported for remote contexts")
@@ -480,6 +480,9 @@ func remoteRunStatus(ctx *Context, args []string, recursive bool) error {
 	status, err := toExecStatus(detail)
 	if err != nil {
 		return err
+	}
+	if format == "json" {
+		return renderStatusJSON(ctx.Command.OutOrStdout(), coreDAG, status)
 	}
 	var subRuns output.SubRunResolver
 	if recursive {

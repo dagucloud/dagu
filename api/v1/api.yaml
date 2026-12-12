@@ -19342,7 +19342,7 @@ components:
 
     HealthResponse:
       type: object
-      description: "Response object for the health check endpoint"
+      description: "Response object for the health check endpoint. instanceId, profileId, scheduler, activeScheduler, admission, and admissionReason describe the server process, and only a request on the local socket of the server, which the OS limits to its user, gets them"
       properties:
         status:
           type: string
@@ -20618,6 +20618,9 @@ components:
           type: string
         value:
           type: string
+        link:
+          type: boolean
+          description: "True when the executed declaration opts into link display and the complete value is a validated absolute HTTP(S) URL without credentials or known masking. Clients should still validate before navigation."
         truncated:
           type: boolean
           description: "True when the value was cut."
@@ -22158,6 +22161,11 @@ components:
             - string
             - json
           description: "Output value type. JSON outputs must contain valid JSON text."
+        display:
+          type: string
+          enum:
+            - link
+          description: "Optional presentation hint for string value outputs only, not JSON or path outputs."
         path:
           type: string
           description: "Regular-file path published atomically by a build step"
@@ -25781,19 +25789,17 @@ components:
       type: string
       enum:
         - google
-        - microsoft
         - oauth2
         - mcp
         - model
 
     OAuthClientType:
       type: string
-      description: "web for the server callback, desktop for loopback and paste, public for a client without a secret, and service_account for a service account key."
+      description: "web for the server callback, desktop for loopback and paste, and public for a client without a secret."
       enum:
         - web
         - desktop
         - public
-        - service_account
 
     OAuthApp:
       type: object
@@ -25834,8 +25840,6 @@ components:
         agent:
           type: boolean
           description: "True when an admin attests that the client is set up for use by an AI-powered agent."
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -25916,7 +25920,6 @@ components:
           description: "An mcp app is a client that a user registered at an MCP server's authorization server. Its kind is byo. A connection that names it skips discovery, whatever kinds of client the authorization server takes."
           enum:
             - google
-            - microsoft
             - oauth2
             - mcp
         clientFile:
@@ -25932,8 +25935,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -25960,8 +25961,6 @@ components:
           $ref: "#/components/schemas/OAuthClientType"
         agent:
           type: boolean
-        tenant:
-          type: string
         endpoints:
           $ref: "#/components/schemas/OAuthAppEndpoints"
         pkce:
@@ -26033,17 +26032,28 @@ components:
           $ref: "#/components/schemas/ConnectionProviderName"
         app:
           type: string
-          description: "The ID of the OAuth app. Empty for a model connection."
+          description: "The ID of the OAuth app. Empty for a model connection and a static mcp connection."
         grant:
           type: string
-          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model."
+          description: "api_key and none are the grants of a model connection: its own key, or no key for a local model. static is an mcp connection with a fixed token or headers."
           enum:
             - authorization_code
             - device_code
             - client_credentials
-            - service_account
             - api_key
             - none
+            - static
+        host:
+          type: string
+          description: "static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it."
+        tokenSet:
+          type: boolean
+          description: "static mcp only: whether the connection holds a token. No response holds the token or a value derived from it."
+        headers:
+          type: array
+          description: "static mcp only: the name of each header the connection sends. No response holds a value or a value derived from it."
+          items:
+            $ref: "#/components/schemas/ConnectionHeader"
         preset:
           type: string
           description: "model only: the preset ID, or custom."
@@ -26080,7 +26090,7 @@ components:
             type: string
         resource:
           type: string
-          description: "mcp only: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it."
+          description: "mcp only, and absent for a static mcp connection: the canonical URL of the MCP server, which mcp.call calls and which receives the token. It never changes, so no tool catalog outlives it."
         allowTokenExport:
           type: boolean
         status:
@@ -26113,6 +26123,20 @@ components:
         updatedAt:
           type: string
           format: date-time
+
+    ConnectionHeader:
+      type: object
+      required:
+        - name
+        - updatedAt
+      properties:
+        name:
+          type: string
+          description: "The header's name, in lower case."
+        updatedAt:
+          type: string
+          format: date-time
+          description: "When the connection's values were last set."
 
     ModelAuth:
       type: string
@@ -26218,9 +26242,10 @@ components:
           description: "Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit."
         provider:
           type: string
-          description: "Only model, which makes a model connection with no app. Other connections take the provider of their app."
+          description: "model, which makes a model connection with no app, or mcp, only with the grant static. Other connections take the provider of their app."
           enum:
             - model
+            - mcp
         preset:
           type: string
           description: "model only, and required: a preset ID, such as anthropic or ollama, or custom. It never changes."
@@ -26243,7 +26268,17 @@ components:
           description: "The ID of the OAuth app. The connection takes its provider. Required without resource or provider. With resource, it names an mcp app that a user registered, which skips discovery; without it, the server discovers the MCP server's authorization server and uses its cimd app, or registers a dcr app for this connection alone."
         resource:
           type: string
-          description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs."
+          description: "The URL of an MCP server, which makes an mcp connection. It must be HTTPS and is stored in canonical form. Discovery runs only here, and its fetches are HTTPS and bounded. Without app, the scopes default to those the server names; with app, which skips discovery, give the scopes the server needs. With the grant static, it may have a query, and it is stored encrypted, since past its host it can hold a secret; no response shows more than its host."
+        token:
+          type: string
+          writeOnly: true
+          description: "static mcp only: a token sent as authorization Bearer, stored encrypted and never returned. Blank is no token. Not taken with a header authorization. At most 8192 bytes of UTF-8 with no control character."
+        headers:
+          type: object
+          writeOnly: true
+          description: "static mcp only: at most 16 headers, each a name and a write-only value, stored encrypted and never returned. A name matches ^[A-Za-z][A-Za-z0-9-]{0,63}$, is kept in lower case, differs from the others by more than case, and is not host, content-length, content-type, accept, accept-encoding, content-encoding, mcp-session-id, mcp-protocol-version, or a hop-by-hop header. A value is not empty, has no control character, and has at most 8192 bytes."
+          additionalProperties:
+            type: string
         client:
           type: string
           description: "With resource and without app: the kind of client to use. cimd uses this server's Client ID Metadata Document, which the authorization server must be able to fetch from this server's public URL. dcr registers a client for this connection alone (RFC 7591). Omitted, the server picks cimd when the authorization server takes it and this server has a public HTTPS URL, else dcr."
@@ -26252,13 +26287,14 @@ components:
             - dcr
         grant:
           type: string
-          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key."
+          description: "Defaults to authorization_code, or api_key for a model connection. device_code, for an oauth2 app with a public client and a device authorization URL, signs in with a code entered on another device. client_credentials, for an oauth2 app with a client secret, fetches the client's own token at once and needs admin. none, for a model connection on a local-model preset, holds no key. static makes an mcp connection with resource and a fixed token, headers, or neither, and no app; the create lists its tools at once, which sets connected, or pending with the error."
           enum:
             - authorization_code
             - device_code
             - client_credentials
             - api_key
             - none
+            - static
         services:
           type: array
           x-go-type-skip-optional-pointer: true
@@ -26343,6 +26379,19 @@ components:
           type: string
           writeOnly: true
           description: "model only: a new API key, which replaces the stored one and sets the status connected. Blank keeps the stored key."
+        resource:
+          type: string
+          description: "static mcp only: a new URL of the MCP server. On a connection that holds a token or headers, a new URL needs token or headers in the same request."
+        token:
+          type: string
+          writeOnly: true
+          description: "static mcp only: with headers, the whole new set of values, which replaces the stored set and lists the tools again; a value the new set lacks is deleted. A blank token alone keeps the stored values, as a blank secret does on every PATCH; to remove the token, send headers, or an empty headers object for no values. Rules as on create."
+        headers:
+          type: object
+          writeOnly: true
+          description: "static mcp only: with token, the whole new set of values; an empty object, without token, removes every value. Rules as on create."
+          additionalProperties:
+            type: string
         services:
           type: array
           items:

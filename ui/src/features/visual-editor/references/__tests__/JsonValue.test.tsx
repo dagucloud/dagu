@@ -212,6 +212,24 @@ describe('JsonValue', () => {
     expect(writeText).toHaveBeenCalledWith('42');
   });
 
+  it('shows a value with an address as a link that opens in a new tab', () => {
+    const writeText = clipboard();
+    const url = 'https://jobs.example.com/123';
+    render(<JsonValue value={url} href={url} />);
+    const link = screen.getByRole('link', { name: url });
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy value' }));
+    expect(writeText).toHaveBeenCalledWith(url);
+  });
+
+  // Spec 012: no output is linked automatically.
+  it('shows a URL with no address as text', () => {
+    render(<JsonValue value="https://jobs.example.com/123" />);
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   it('folds a long value and opens it with Show more', () => {
     const value = JSON.stringify(Array.from({ length: 30 }, (_, i) => i));
     render(<JsonValue value={value} />);

@@ -11,7 +11,10 @@ text runs as a command, of any step of the DAG: `run`, `script` and `command` wi
 name to the `output:` variable of such a step, or to the variable of an `env` entry set from its
 output, except `$NAME` in a `run` or `script` that a POSIX shell runs as a command step, where
 Dagu leaves the name to the shell. It rejects such a reference in any form in `prompt` and `system`
-of an `agent.run` step, and in a fixed input of a DAG tool in its `with.dags`. The other rules are
+of an `agent.run` step, and in a fixed input of a DAG tool in its `with.dags`. When an `agent.run`
+step starts, each DAG of its `with.dags` gets the check of a tool DAG of [Spec
+059](059-chat-completion.md#tool-calling) instead of the rule of this spec, and its tool takes no
+input that the agent sets until D03 (#4189) decides how a tool DAG reads one. The other rules are
 not implemented yet: the references in other fields, such as other keys of `with`, `params` or
 `working_dir`, and in other forms, the outputs of a `foreach` step or of a sub-DAG step as agent
 data, and the checks of each DAG of `with.dags` and of a tool call.

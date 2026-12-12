@@ -104,7 +104,7 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		return err
 	}
 	defer leaveGate()
-	if untrustedRun(ctx) && !node.Step().IsUntrusted() {
+	if guardedStepFiles(ctx) && !node.Step().IsUntrusted() {
 		ctx = untrusted.WithGitSafetyContext(ctx)
 		var removeHome func()
 		if ctx, removeHome, err = withTrustedHome(ctx, node); err != nil {
@@ -234,8 +234,8 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 		// its action published before it failed.
 		node.clearOutputsValue()
 		node.clearStepOutputsValue()
-		if errors.Is(err, untrusted.ErrRunAborted) {
-			// The run still stops.
+		if errors.Is(err, untrusted.ErrRunAborted) || executor.IsUnsettled(err) {
+			// The run still stops, or an unsettled step is not retried.
 			return errors.Join(err, outputErr)
 		}
 		return outputErr

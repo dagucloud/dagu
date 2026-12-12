@@ -1462,6 +1462,23 @@ func TestCompleteHumanTask(t *testing.T) {
 	require.True(t, completeBody.AlreadyCompleted)
 	require.False(t, completeBody.Queued)
 	require.False(t, completeBody.ResumeRequested)
+
+	// While the item is queued and indexed, API details must not report a pending resume.
+	queuedDetailsResp := server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_api_test/%s", startBody.DagRunId),
+	).ExpectStatus(http.StatusOK).Send(t)
+	var queuedDetailsBody api.GetDAGRunDetails200JSONResponse
+	queuedDetailsResp.Unmarshal(t, &queuedDetailsBody)
+	require.Nil(t, queuedDetailsBody.DagRunDetails.HumanTaskResumePending)
+
+	// Removing the queue item leaves the unacknowledged queued admission pending recovery.
+	_, err = server.QueueStore.DequeueByDAGRunID(t.Context(), queueName, queuedStatus.DAGRun())
+	require.NoError(t, err)
+	queuedDetailsResp = server.Client().Get(
+		fmt.Sprintf("/api/v1/dag-runs/human_task_api_test/%s", startBody.DagRunId),
+	).ExpectStatus(http.StatusOK).Send(t)
+	queuedDetailsResp.Unmarshal(t, &queuedDetailsBody)
+	require.Equal(t, new(true), queuedDetailsBody.DagRunDetails.HumanTaskResumePending)
 }
 
 // A push-back through the API validates feedback, honors the expected

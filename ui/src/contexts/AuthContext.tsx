@@ -285,7 +285,8 @@ export function useCanWrite(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const roleIn = useWorkspaceRole();
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   return roleAtLeast(roleIn(user, ''), UserRole.developer);
 }
@@ -320,7 +321,8 @@ export function useWorkspaceWriteCheck(): (
   const { writeDags } = config.permissions;
   return useCallback(
     (workspace?: string | null) => {
-      if (authMode !== 'builtin') return writeDags;
+      if (!writeDags) return false;
+      if (authMode !== 'builtin') return true;
       if (!user) return false;
       return roleAtLeast(roleIn(user, workspace ?? ''), UserRole.developer);
     },
@@ -366,7 +368,8 @@ export function useCanWriteGitSync(): boolean {
   const { user } = useAuth();
   const config = useConfig();
   const projectRole = useProjectRole();
-  if (config.authMode !== 'builtin') return config.permissions.writeDags;
+  if (!config.permissions.writeDags) return false;
+  if (config.authMode !== 'builtin') return true;
   if (!user) return false;
   if (projectRole !== undefined) {
     return roleAtLeast(projectRole, UserRole.developer);

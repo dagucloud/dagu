@@ -38,6 +38,10 @@ const (
 // reject, its answer may be AgentDecisionSkip.
 const AgentPermissionBrowserWrite = "browser.write"
 
+// AgentPermissionComputerScreen is the permission a computer step asks for
+// before it takes the pointer, the keyboard, and the window in front.
+const AgentPermissionComputerScreen = "computer.screen"
+
 // AgentDecisionSkip answers a browser write permission: neither the
 // operation nor any after it runs, so nothing further is sent, and the
 // step ends without failing.

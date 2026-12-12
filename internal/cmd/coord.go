@@ -58,7 +58,7 @@ func CmdCoordinator() *cobra.Command {
 
 The coordinator server provides a central point for distributed workers to:
 - Poll for tasks to execute
-- Fetch DAG definitions and workspace bundles
+- Fetch DAG definitions and file-dependency bundles
 - Report task execution status, logs, artifacts, and persistent state
 - Send heartbeats, task-claim acknowledgements, and cancellation requests
 

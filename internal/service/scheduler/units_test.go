@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -891,4 +892,93 @@ func TestUnitReadsItsProjectsDistributedState(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, pending)
 	assert.NotNil(t, unit.restartScanner.cfg.HasDistributedRun)
+}
+
+// newLeasedUnit returns the unit of a project in a scheduler that holds lock,
+// and the store the unit saves its planner state to.
+func newLeasedUnit(t *testing.T, lock dirlock.DirLock) (*Scheduler, *mockStateStore) {
+	t.Helper()
+	ctx := context.Background()
+	root := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Core.Location = time.UTC
+	cfg.Paths = config.PathsConfig{
+		DAGsDir:     filepath.Join(root, "dags"),
+		ProjectsDir: filepath.Join(root, "projects"),
+		DataDir:     filepath.Join(root, "data"),
+		LogDir:      filepath.Join(root, "logs"),
+	}
+	server := persisfile.NewServerStores(cfg)
+	weather := project.Project{ID: "weather-id", Name: "weather"}
+	stores, err := persisfile.NewProjectStores(ctx, cfg, server, weather, persisfile.ProjectStoreOptions{})
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(stores.Paths.DAGsDir, 0o750))
+
+	lease, err := startLockLease(ctx, lock, testLeaseStale)
+	require.NoError(t, err)
+	process := &Scheduler{quit: make(chan any), clock: time.Now, dagExecutor: &DAGExecutor{}, dirLock: lock}
+	process.lease.Store(lease)
+
+	store := &mockStateStore{state: newMockState(time.Now().Truncate(time.Minute))}
+	baseConfig := stores.BaseConfig()
+	unit, err := process.newUnit(cfg, weather, stores, Dependencies{
+		EntryReader: filedag.NewFileEntryReader(stores.Paths.DAGsDir, stores.DAGRepository,
+			false, baseConfig),
+		DAGRunManager:       runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, cfg),
+		DAGRepository:       stores.DAGRepository,
+		DAGRunRepository:    stores.DAGRunRepository,
+		QueueStore:          stores.QueueStore,
+		ProcRepository:      stores.ProcRepository,
+		DAGRunLeaseStore:    server.DAGRunLeaseStore,
+		DispatchTaskStore:   server.DispatchTaskStore,
+		SchedulerStateStore: store,
+	}, false)
+	require.NoError(t, err)
+	return unit, store
+}
+
+// A unit runs under the lock of the scheduler it runs in, so its planner
+// saves no state as it stops once that lock is lost.
+func TestUnitSavesNoStateWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	var lost atomic.Bool
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(int32) error {
+		if lost.Load() {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+	require.NoError(t, unit.planner.Init(context.Background(), nil))
+	saved := store.saveCount()
+	require.Equal(t, 1, saved, "Init saves the state while the lock is held")
+
+	lost.Store(true)
+	unit.planner.Advance(nextTick())
+	unit.planner.Stop(context.Background())
+
+	require.Equal(t, saved, store.saveCount(), "state saved without the lock")
+}
+
+// A unit that finds the lock of its scheduler lost as it starts fails to
+// start: its planner, once started, would save state without the lock.
+func TestUnitStartFailsWithoutProcessLock(t *testing.T) {
+	t.Parallel()
+
+	// The first renewal confirms the lock as it is acquired, and the next
+	// finds it taken over.
+	unit, store := newLeasedUnit(t, &scriptedLock{heartbeat: func(beat int32) error {
+		if beat > 1 {
+			return dirlock.ErrLockNotHeld
+		}
+		return nil
+	}})
+
+	var loops sync.WaitGroup
+	err := unit.startAsUnit(context.Background(), &loops)
+
+	require.ErrorIs(t, err, ErrLockLost)
+	loops.Wait()
+	require.False(t, unit.planner.started.Load(), "the planner started without the lock")
+	require.Zero(t, store.saveCount(), "state saved without the lock")
 }

@@ -1220,9 +1220,10 @@ var stdoutOutputsConfigFields = map[string]struct{}{
 var declaredOutputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
 var declaredOutputFields = map[string]struct{}{
-	"name": {},
-	"type": {},
-	"path": {},
+	"name":    {},
+	"type":    {},
+	"path":    {},
+	"display": {},
 }
 
 func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
@@ -1301,10 +1302,23 @@ func parseDeclaredOutputs(raw any) ([]ir.StepOutputDeclaration, error) {
 			outputType = ""
 		}
 
+		var display string
+		if rawDisplay, ok := obj["display"]; ok {
+			str, ok := rawDisplay.(string)
+			if !ok || str != ir.StepDeclaredOutputDisplayLink {
+				return nil, fmt.Errorf("outputs[%d]: display must be %q", idx, ir.StepDeclaredOutputDisplayLink)
+			}
+			if outputType != ir.StepDeclaredOutputTypeString {
+				return nil, fmt.Errorf("outputs[%d]: display requires a string value output", idx)
+			}
+			display = str
+		}
+
 		result = append(result, ir.StepOutputDeclaration{
-			Name: name,
-			Type: outputType,
-			Path: outputPath,
+			Name:    name,
+			Type:    outputType,
+			Path:    outputPath,
+			Display: display,
 		})
 	}
 	return result, nil

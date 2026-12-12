@@ -223,7 +223,7 @@ func (m *Client) send(ctx context.Context, msg Message, useAuth bool) error {
 		}
 	}
 
-	if err := c.Mail(safeFrom); err != nil {
+	if err := c.Mail(envelopeAddress(safeFrom)); err != nil {
 		return fmt.Errorf("MAIL FROM failed: %w", err)
 	}
 	for _, recipient := range recipients {
@@ -428,13 +428,43 @@ func (*Client) composeHeader(
 		header += "Cc: " + strings.Join(cc, ",") + "\r\n"
 	}
 	return header +
-		"From: " + from + "\r\n" +
-		"Subject: " + subject + "\r\n" +
+		"From: " + encodeAddressHeader(from) + "\r\n" +
+		"Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n" +
 		"Date: " + time.Now().Format(time.RFC1123Z) + "\r\n" +
 		"Message-ID: " + newMessageID(from) + "\r\n" +
 		thread +
 		"MIME-Version: 1.0\r\n" +
 		"Content-Type: " + contentType + "\r\n"
+}
+
+// envelopeAddress returns the mailbox of from for MAIL FROM, without the
+// display name and angle brackets. A local part that needs quotes keeps them.
+func envelopeAddress(from string) string {
+	parsed, err := mail.ParseAddress(from)
+	if err != nil {
+		return from
+	}
+	mailbox := (&mail.Address{Address: parsed.Address}).String()
+	return strings.TrimSuffix(strings.TrimPrefix(mailbox, "<"), ">")
+}
+
+func encodeAddressHeader(value string) string {
+	if !hasNonASCII(value) {
+		return value
+	}
+	if parsed, err := mail.ParseAddress(value); err == nil {
+		return parsed.String()
+	}
+	return mime.QEncoding.Encode("utf-8", value)
+}
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Client) composeMail(

@@ -1,0 +1,63 @@
+# Delegates a text to the Dagu agent published by a2a/summarize.yaml on another
+# Dagu instance and checks its declared outputs. The agent URL is fixed here,
+# never a parameter, so nobody who can start a run can redirect the credential
+# in A2A_TOKEN, an API key with the a2a surface (see README.md).
+#
+# A completed task carries one artifact, "outputs", with one data part that
+# holds the declared DAG outputs as JSON, read below as parts[0].data.
+
+env:
+  - A2A_URL: https://localhost:18443/a2a/agents/summarize
+
+params:
+  - name: PROMPT
+    type: string
+    default: one two three four
+
+secrets:
+  - name: A2A_TOKEN
+    provider: env
+    key: A2A_TOKEN
+
+steps:
+  - id: send
+    action: a2a.send
+    with:
+      agent_url: ${A2A_URL}
+      message: "${params.PROMPT}"
+      message_id: "delegate-${DAG_RUN_ID}"
+      headers:
+        Authorization: Bearer ${A2A_TOKEN}
+    timeout_sec: 60
+    output: SEND
+
+  - id: wait_for_task
+    depends: send
+    action: a2a.get_task
+    with:
+      agent_url: ${A2A_URL}
+      task_id: ${SEND.task_id}
+      history_length: 0
+      headers:
+        Authorization: Bearer ${A2A_TOKEN}
+    timeout_sec: 30
+    output: TASK
+    repeat_policy:
+      repeat: until
+      condition: ${TASK.state}
+      expected: "re:^(completed|failed|canceled|rejected|input-required|auth-required)$"
+      interval_sec: 2
+      limit: 60
+      on_limit: fail
+    continue_on:
+      failed: true
+
+  - id: verify
+    depends: wait_for_task
+    env:
+      - STATE: ${TASK.state}
+      - SUMMARY: ${TASK.artifacts[0].parts[0].data.summary}
+      - WORDS: ${TASK.artifacts[0].parts[0].data.detail.words}
+    run: |
+      if [ "$STATE" != completed ]; then echo "task ended as '$STATE'" >&2; exit 1; fi
+      printf 'summary: %s, words: %s\n' "$SUMMARY" "$WORDS"

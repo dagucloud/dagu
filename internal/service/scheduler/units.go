@@ -106,6 +106,8 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	if s.units != nil {
 		unit.stopRetries = s.units.quit
 	}
+	unit.lockOwnerLost = s.lockLostError
+	unit.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return unit, nil
 }
 

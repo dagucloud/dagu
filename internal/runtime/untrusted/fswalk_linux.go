@@ -6,6 +6,7 @@
 package untrusted
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,7 +34,9 @@ type fsEntry struct {
 	fd int
 	// depth counts the folders between the root of the walk and the entry.
 	depth int
-	st    unix.Stat_t
+	// maxDepth bounds depth in the walk of the entry. Zero is maxWalkDepth.
+	maxDepth int
+	st       unix.Stat_t
 }
 
 func (e *fsEntry) isDir() bool     { return e.st.Mode&unix.S_IFMT == unix.S_IFDIR }
@@ -58,12 +61,17 @@ type visitFunc func(e *fsEntry) (skip bool, err error)
 // walkFD calls visit for root and for each entry below it, in the order of the
 // names. The descriptors are valid only during the call of visit.
 func walkFD(root string, visit visitFunc) error {
+	return walkFDDepth(root, maxWalkDepth, visit)
+}
+
+// walkFDDepth is walkFD for a tree of at most maxDepth folders below root.
+func walkFDDepth(root string, maxDepth int, visit visitFunc) error {
 	fd, err := unix.Open(root, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &fs.PathError{Op: "open", Path: root, Err: err}
 	}
 	defer func() { _ = unix.Close(fd) }()
-	entry := &fsEntry{path: root, name: filepath.Base(root), parent: -1, fd: fd}
+	entry := &fsEntry{path: root, name: filepath.Base(root), parent: -1, fd: fd, maxDepth: maxDepth}
 	if err := unix.Fstat(fd, &entry.st); err != nil {
 		return &fs.PathError{Op: "stat", Path: root, Err: err}
 	}
@@ -86,8 +94,8 @@ func walkEntry(entry *fsEntry, visit visitFunc) error {
 	if err != nil || skip || !entry.isDir() {
 		return err
 	}
-	if entry.depth >= maxWalkDepth {
-		return &fs.PathError{Op: "walk", Path: entry.path, Err: errTooDeep}
+	if maxDepth := cmp.Or(entry.maxDepth, maxWalkDepth); entry.depth >= maxDepth {
+		return &fs.PathError{Op: "walk", Path: entry.path, Err: fmt.Errorf("the tree is deeper than %d folders", maxDepth)}
 	}
 	names, err := readNames(entry.fd, entry.path)
 	if err != nil {
@@ -101,7 +109,7 @@ func walkEntry(entry *fsEntry, visit visitFunc) error {
 		if err != nil {
 			return err
 		}
-		child.depth = entry.depth + 1
+		child.depth, child.maxDepth = entry.depth+1, entry.maxDepth
 		err = walkEntry(child, visit)
 		_ = unix.Close(child.fd)
 		if err != nil {

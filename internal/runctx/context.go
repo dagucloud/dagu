@@ -42,7 +42,9 @@ type Context struct {
 	WorkerID            string
 	// Project names the run's project. It is empty for a run on a worker or
 	// in the embedded engine.
-	Project      string
+	Project string
+	// Library reports that the run is a run of a library DAG of Project.
+	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
 	RunStartedAt string
@@ -91,6 +93,10 @@ type Context struct {
 	RunSecrets *RunSecrets
 	// fetchedStep names the step whose fetched secrets the scope holds.
 	fetchedStep string
+	// SkillsDir is the skills directory of the run's project (Spec 096),
+	// from which an agent.run step mounts its skills. It is empty when the
+	// run has none.
+	SkillsDir string
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
@@ -336,6 +342,13 @@ func WithWorkerID(workerID string) ContextOption {
 func WithProject(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Project = name
+	}
+}
+
+// WithLibrary records that the run is a run of a library DAG of its project.
+func WithLibrary(library bool) ContextOption {
+	return func(o *contextOptions) {
+		o.Library = library
 	}
 }
 
@@ -620,6 +633,13 @@ func WithModelGateway(gateway ModelGateway) ContextOption {
 	}
 }
 
+// WithSkillsDir sets the skills directory of the run's project.
+func WithSkillsDir(dir string) ContextOption {
+	return func(o *contextOptions) {
+		o.SkillsDir = dir
+	}
+}
+
 // WithNoReuse records that manifest hits are disabled for the run.
 func WithNoReuse(disabled bool) ContextOption {
 	return func(o *contextOptions) {
@@ -793,10 +813,11 @@ func NewContext(
 	if len(secretEnvs) > 0 {
 		scope = scope.WithEntries(secretEnvs, cmnvalue.EnvSourceSecret)
 	}
-	// In a run with an untrusted step, git opens a bare repository only when
-	// the command names it (Spec 103, "Protections for later trusted steps").
+	// In a run with an untrusted step, and in a child run that an untrusted
+	// step started, git opens a bare repository only when the command names it
+	// (Spec 103, "Protections for later trusted steps").
 	hasUntrustedStep := dag.HasUntrustedStep()
-	if hasUntrustedStep {
+	if _, childOfUntrusted := untrusted.ParentWorkDir(ctx); hasUntrustedStep || childOfUntrusted {
 		scope = scope.WithEntries(untrusted.GitSafetyEntries(scope.Get), cmnvalue.EnvSourceDAGEnv)
 	}
 	scope = scope.WithMaskedSecrets(options.maskedSecrets)

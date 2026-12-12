@@ -316,7 +316,10 @@ type pinnedOutcome struct {
 	// carried lists the steps that acted, element or not, for the model
 	// that takes over when one misses.
 	carried []recordedAction
-	reason  string
+	// unsure is the step the application did not say it ran, when the
+	// steps stopped on one; see replayOutcome.
+	unsure *recordedAction
+	reason string
 }
 
 // replayPinned runs an act's pinned steps in order through the same element
@@ -360,7 +363,7 @@ func (r *run) replayPinned(ctx context.Context, index int, steps []pinnedStep, d
 			return result, err
 		}
 		if reason != "" {
-			result.reason, result.carried = reason, outcome.carried
+			result.reason, result.carried, result.unsure = reason, outcome.carried, outcome.unsure
 			keepRan()
 			return result, nil
 		}

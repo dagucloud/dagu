@@ -103,6 +103,9 @@ function MarkdownEditor({
           padding: { top: 8, bottom: 8 },
           quickSuggestions: false,
           renderValidationDecorations: 'off',
+          // Monaco's paste-as stops every paste on the container, so pasted
+          // files would never reach the Wiki page's upload listener.
+          pasteAs: { enabled: false },
         }}
       />
     </div>

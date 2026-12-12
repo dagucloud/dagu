@@ -83,6 +83,14 @@ type RunStatus struct {
 	// ConnectionCause is the run's DAGRunStatus.ConnectionCause, for the
 	// parent step that ran it. It is not part of the step's output.
 	ConnectionCause []string `json:"-"`
+	// AttemptID is the attempt of the run whose status the run lookup reads
+	// back after the run. It is empty when the runner reads no status of
+	// the run, also when it does not check. It is not part of the step's
+	// output.
+	AttemptID string `json:"-"`
+	// Unsettled reports that the run has an unsettled failure, for the
+	// parent step that ran it. It is not part of the step's output.
+	Unsettled bool `json:"-"`
 }
 
 // MarshalJSON implements json.Marshaler.

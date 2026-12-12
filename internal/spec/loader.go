@@ -210,6 +210,16 @@ func SkipSchemaValidation() LoadOption {
 	}
 }
 
+// WithoutSchemaFetch leaves unread a params schema that a path or a URL
+// names, so the load reads no file and makes no request for it. Such params
+// then take no value from the DAG, as when the schema declares none. It
+// serves a load that reads only what the steps declare.
+func WithoutSchemaFetch() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagNoSchemaFetch
+	}
+}
+
 // SkipSkillRead keeps the names of a skills list and reads no skill folder:
 // each skill holds its name only. It serves a load whose skills come from the
 // DAG of a stored run, or that never runs the steps.

@@ -112,13 +112,18 @@ function WikiPageEditor({
     serverContent,
   });
 
-  const [mode, setMode] = useState<'edit' | 'preview'>(() => {
+  const [editorMode, setEditorMode] = useState<'edit' | 'preview'>(() => {
     const stored = readMigratedLocalStorage(
       'wiki-page-editor-mode',
       'doc-editor-mode'
     );
     return stored === 'preview' ? 'preview' : 'edit';
   });
+  // A reader opens the rendered page and may still switch to the source. The
+  // choice is not stored, so it leaves the mode kept for editable pages alone.
+  const [readerMode, setReaderMode] = useState<'edit' | 'preview'>('preview');
+  const mode = canEdit ? editorMode : readerMode;
+  const setMode = canEdit ? setEditorMode : setReaderMode;
   const [isSaving, setIsSaving] = useState(false);
 
   const scopedDraftKey = useMemo(
@@ -148,8 +153,8 @@ function WikiPageEditor({
 
   // Persist mode preference
   useEffect(() => {
-    writeLocalStorage('wiki-page-editor-mode', mode);
-  }, [mode]);
+    writeLocalStorage('wiki-page-editor-mode', editorMode);
+  }, [editorMode]);
 
   // Report content changes to parent for outline panel (debounced)
   const contentChangeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
@@ -306,9 +311,6 @@ function WikiPageEditor({
 
   const handleEditorMount = useCallback((editor: MarkdownEditorInstance) => {
     editorInstanceRef.current = editor;
-    // Monaco's paste-as stops every paste on the container before the
-    // listener below, so pasted files would not upload.
-    editor.updateOptions({ pasteAs: { enabled: false } });
     const dom = editor.getContainerDomNode();
     const uploadFiles = (files: FileList | null | undefined, event: Event) => {
       if (!canEditRef.current || !files?.length) return;

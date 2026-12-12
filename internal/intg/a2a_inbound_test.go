@@ -641,3 +641,59 @@ func TestA2AHalfAdmittedRunIsNotEnqueuedAgain(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, items, "no run is queued for the half-admitted message")
 }
+
+const catalogPath = "/.well-known/ai-catalog.json"
+
+func catalogURLs(t *testing.T, env *a2aEnv, token string) []string {
+	t.Helper()
+	var doc struct {
+		SpecVersion string `json:"specVersion"`
+		Entries     []struct {
+			Identifier string   `json:"identifier"`
+			URL        string   `json:"url"`
+			Tags       []string `json:"tags"`
+		} `json:"entries"`
+	}
+	resp := env.get(t, catalogPath, token, http.StatusOK)
+	assert.Contains(t, resp.Body, `"entries":[`)
+	resp.Unmarshal(t, &doc)
+	assert.Equal(t, "0.9", doc.SpecVersion)
+	urls := []string{}
+	for _, e := range doc.Entries {
+		assert.Equal(t, e.Identifier, e.URL)
+		assert.NotNil(t, e.Tags)
+		urls = append(urls, e.URL)
+	}
+	return urls
+}
+
+func TestA2ACatalogDisabledAnd401(t *testing.T) {
+	off := newA2AEnv(t, false)
+	resp := off.get(t, catalogPath, "", http.StatusNotFound)
+	assert.NotContains(t, resp.Body, "<html")
+
+	env := newA2AEnv(t, true)
+	legacy := env.key(t, "legacy", api.UserRoleAdmin, "", api.CreateAPIKeyRequestAllowedSurfacesRestApi)
+	env.get(t, catalogPath, "", http.StatusUnauthorized)
+	env.get(t, catalogPath, "dagu_invalid", http.StatusUnauthorized)
+	env.get(t, catalogPath, legacy.secret, http.StatusUnauthorized)
+	env.get(t, catalogPath, env.admin, http.StatusUnauthorized)
+}
+
+func TestA2ACatalogReflectsAccessAndChanges(t *testing.T) {
+	env := newA2AEnv(t, true)
+	card := "http://dagu.example.test/a2a/agents/hello/.well-known/agent-card.json"
+	operator := env.key(t, "op", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	viewer := env.key(t, "viewer", api.UserRoleViewer, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
+	env.publish(t, "bad", "dag: hello\nunknown: 1\n")
+
+	assert.Equal(t, []string{card}, catalogURLs(t, env, operator.secret))
+	assert.Empty(t, catalogURLs(t, env, viewer.secret), "a caller who may not run the DAG sees nothing")
+
+	env.publish(t, "hello", "dag: hello\nretired: true\n")
+	assert.Empty(t, catalogURLs(t, env, operator.secret))
+	env.publish(t, "hello", "dag: hello\n")
+	assert.Equal(t, []string{card}, catalogURLs(t, env, operator.secret))
+	require.NoError(t, os.Remove(filepath.Join(env.dir, "hello.yaml")))
+	assert.Empty(t, catalogURLs(t, env, operator.secret))
+}

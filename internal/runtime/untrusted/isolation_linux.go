@@ -1092,6 +1092,46 @@ func (iso *isolation) shareReadOnly(path string) error {
 	return nil
 }
 
+// maxSharedTreeDepth bounds the folders of a tree that the worker shares. The
+// tree is a copy that the worker wrote, such as a skill, whose path of up to
+// 512 bytes has up to 256 folders below a short prefix of the caller.
+const maxSharedTreeDepth = maxWalkDepth + 16
+
+// shareReadOnlyTree gives each folder and regular file of the tree at dir the
+// worker as owner and the group of the restricted user, with the mode 0750 for
+// a folder and 0440 for a file, so that the restricted user reads them and
+// cannot change them. The changes go through descriptors, so a link that
+// replaces a path cannot redirect them, and any other entry fails.
+func (iso *isolation) shareReadOnlyTree(ctx context.Context, dir string) error {
+	if err := iso.checkTraversable(dir); err != nil {
+		return stepError(iso.step, "share", dir, err)
+	}
+	err := walkFDDepth(dir, maxSharedTreeDepth, func(e *fsEntry) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return true, err
+		}
+		mode := uint32(0o440)
+		switch {
+		case e.isDir():
+			mode = 0o750
+		case !e.isRegular() || e.st.Nlink > 1:
+			return true, fmt.Errorf("%s is not a folder or a regular file with one link", e.path)
+		}
+		if err := chownFD(e, iso.workerUID, int(iso.gid)); err != nil {
+			return true, err
+		}
+		// The mode sets the mask of an access ACL, as in shareReadOnly.
+		if err := removeACLs(e); err != nil {
+			return true, err
+		}
+		return false, chmodFD(e, mode)
+	})
+	if err != nil {
+		return stepError(iso.step, "share", dir, err)
+	}
+	return nil
+}
+
 func ownerOf(info fs.FileInfo) (uid, gid int) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {

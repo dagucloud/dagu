@@ -63,6 +63,24 @@ func (d *DAG) HasUntrustedStep() bool {
 	return found
 }
 
+// NeedsSandbox reports whether a run of the DAG needs a worker with a
+// sandbox mode: the DAG or one of its local DAGs, which a child run may
+// start in the same process, has an untrusted step.
+func (d *DAG) NeedsSandbox() bool {
+	if d == nil {
+		return false
+	}
+	if d.HasUntrustedStep() {
+		return true
+	}
+	for _, child := range d.LocalDAGs {
+		if child.HasUntrustedStep() {
+			return true
+		}
+	}
+	return false
+}
+
 // StepSecretScope tells which secrets of the run a step gets.
 type StepSecretScope struct {
 	// Scoped is false when the step gets each secret of the run, as in Spec 069.

@@ -226,7 +226,7 @@ export const baseChinese = {
   '(estimated)': '(预估)',
   '(more available)': '(还有更多)',
   '(optional) can be used as an idempotency key.': '（可选）可用作幂等性键。',
-  '(Parent)': '(父级)',
+  main: '主 DAG',
   '(Running)': '(运行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未分组)',
@@ -921,6 +921,7 @@ export const baseChinese = {
   'items? This cannot be undone.': '项？此操作无法撤销。',
   Iteration: '迭代',
   'Jump to line:': '跳转到行：',
+  'DAG list': 'DAG 列表',
   'Keep Token and Add HMAC': '保留令牌并添加 HMAC',
   'Keep your changes (you may overwrite external changes when saving)':
     '保留更改（保存时可能会覆盖外部更改）',
@@ -1624,7 +1625,6 @@ export const baseChinese = {
     '由智能体选择运行哪个步骤，因此步骤没有顺序。',
   'Hide YAML': '隐藏 YAML',
   Handlers: '处理器',
-  Document: '文档',
   'Export graph': '导出图',
   'Convert steps': '转换步骤',
   'Run only the step {name} now? Its command runs for real.':

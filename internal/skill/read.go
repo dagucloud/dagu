@@ -4,6 +4,7 @@
 package skill
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -116,6 +117,11 @@ type cacheEntry struct {
 //
 // The caller MUST NOT change the result: the cache shares it.
 func Read(dir string) (*Skill, error) {
+	return ReadContext(context.Background(), dir)
+}
+
+// ReadContext is Read, which the end of ctx stops with the error of ctx.
+func ReadContext(ctx context.Context, dir string) (*Skill, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
@@ -146,10 +152,19 @@ func Read(dir string) (*Skill, error) {
 	unreadable := false
 	for attempt := range maxReadAttempts {
 		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * readRetryPause)
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt) * readRetryPause):
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		start := now()
-		before, folderIssues, newest, err := walk(abs)
+		before, folderIssues, newest, err := walk(ctx, abs)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
 			if _, statErr := os.Lstat(abs); errors.Is(statErr, fs.ErrNotExist) {
 				return nil, ErrNotFound
@@ -165,12 +180,15 @@ func Read(dir string) (*Skill, error) {
 		if cached, ok := lookup(abs, signature); settled && ok {
 			return cached, nil
 		}
-		s, err := readFiles(abs, name, before, folderIssues)
+		s, err := readFiles(ctx, abs, name, before, folderIssues)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if err != nil {
 			unreadable = !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errFolderChanged)
 			continue
 		}
-		after, afterIssues, _, err := walk(abs)
+		after, afterIssues, _, err := walk(ctx, abs)
 		if err != nil || signatureOf(after, afterIssues) != signature {
 			unreadable = false
 			continue
@@ -268,7 +286,7 @@ func signatureOf(entries []entry, issues []Issue) string {
 
 // walk lists the non-directory entries of the folder, sorted by path, and the
 // issues of the layout. It reads no file content.
-func walk(dir string) (entries []entry, issues []Issue, newest time.Time, err error) { //nolint:revive // the walk gives the entries, the issues, the newest time and an error
+func walk(ctx context.Context, dir string) (entries []entry, issues []Issue, newest time.Time, err error) { //nolint:revive // the walk gives the entries, the issues, the newest time and an error
 	add := func(rule, file, format string, args ...any) {
 		issues = append(issues, Issue{Severity: SeverityError, Rule: rule, File: file, Message: fmt.Sprintf(format, args...)})
 	}
@@ -290,6 +308,9 @@ func walk(dir string) (entries []entry, issues []Issue, newest time.Time, err er
 			return err
 		}
 		for _, item := range items {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			name := item.Name()
 			path := name
 			if rel != "" {
@@ -413,7 +434,7 @@ func checkPathSegment(name string) string {
 var readFiles = build
 
 // build reads the content of the files and checks the skill.
-func build(dir, name string, entries []entry, folderIssues []Issue) (*Skill, error) {
+func build(ctx context.Context, dir, name string, entries []entry, folderIssues []Issue) (*Skill, error) {
 	root, err := openFolder(dir)
 	if err != nil {
 		return nil, err
@@ -426,6 +447,9 @@ func build(dir, name string, entries []entry, folderIssues []Issue) (*Skill, err
 	var raw []byte // SKILL.md
 	lines := make([]hashLine, 0, len(entries))
 	for _, e := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if e.kind != kindFile {
 			lines = append(lines, hashLine{path: e.rel, sum: zeroSum})
 			continue
@@ -441,7 +465,7 @@ func build(dir, name string, entries []entry, folderIssues []Issue) (*Skill, err
 			file.SHA256 = hex.EncodeToString(sum[:])
 			file.Text = false
 		case file.Text:
-			data, err := readAtMost(root, rel, e.size)
+			data, err := readAtMost(ctx, root, rel, e.size)
 			if err != nil {
 				return nil, err
 			}
@@ -456,7 +480,7 @@ func build(dir, name string, entries []entry, folderIssues []Issue) (*Skill, err
 				raw = data
 			}
 		default:
-			sum, n, err := hashFile(root, rel)
+			sum, n, err := hashFile(ctx, root, rel)
 			if err != nil {
 				return nil, err
 			}
@@ -530,27 +554,40 @@ func openFolder(dir string) (*os.Root, error) {
 // readAtMost reads at most size+1 bytes of a file of the skill, so a file that
 // grows after the walk cannot fill the memory. The caller sees the extra byte
 // as a change of the file.
-func readAtMost(root *os.Root, rel string, size int64) ([]byte, error) {
+func readAtMost(ctx context.Context, root *os.Root, rel string, size int64) ([]byte, error) {
 	f, err := root.Open(rel)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	return io.ReadAll(io.LimitReader(f, size+1))
+	return io.ReadAll(io.LimitReader(ctxReader{ctx: ctx, r: f}, size+1))
 }
 
-func hashFile(root *os.Root, rel string) (string, int64, error) {
+func hashFile(ctx context.Context, root *os.Root, rel string) (string, int64, error) {
 	f, err := root.Open(rel)
 	if err != nil {
 		return "", 0, err
 	}
 	defer func() { _ = f.Close() }()
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, MaxFileBytes+1))
+	n, err := io.Copy(h, io.LimitReader(ctxReader{ctx: ctx, r: f}, MaxFileBytes+1))
 	if err != nil {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// ctxReader ends a read with the error of ctx once ctx ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
 }
 
 // Open returns the content of one file of the skill as the read recorded it.

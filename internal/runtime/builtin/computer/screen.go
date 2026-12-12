@@ -24,6 +24,11 @@ const pngMediaType = "image/png"
 // what the screen shows.
 var errCapture = errors.New("capture the screen")
 
+// errOwnWindows reports that the windows of the applications a step works
+// in cannot be captured where they are, so a step that does not hold the
+// desktop has nothing of its own to look at.
+var errOwnWindows = errors.New("the windows the step works in cannot be captured where they are")
+
 // settleTiming controls how long the step waits for the screen to stop
 // changing after input.
 type settleTiming struct {
@@ -156,9 +161,10 @@ func (r *run) seenAt(s screen, at image.Point) desktop.WindowID {
 
 // grab captures what a look shows: the windows of the applications the
 // step works in (see lookApps), or the whole screen until it works in one
-// or when their windows cannot be captured. The timeline says what the
-// step captures whenever that changes, and r.shown keeps what this capture
-// shows.
+// or when their windows cannot be captured. The whole screen shows what a
+// person has in front, so a step that does not hold the desktop is given
+// errOwnWindows in its place. The timeline says what the step captures
+// whenever that changes, and r.shown keeps what this capture shows.
 func (r *run) grab() (*image.RGBA, error) {
 	apps := r.lookApps()
 	note := "Capturing the whole screen until the step works in an app"
@@ -174,6 +180,9 @@ func (r *run) grab() (*image.RGBA, error) {
 			note = fmt.Sprintf("Capturing the whole screen, since no window of %s shows on the main display", strings.Join(apps, ", "))
 		}
 	}
+	if r.lease == nil {
+		return nil, errOwnWindows
+	}
 	full, err := r.driver.Screenshot()
 	if err != nil {
 		return nil, err
@@ -181,6 +190,22 @@ func (r *run) grab() (*image.RGBA, error) {
 	r.shown = captured{}
 	r.noteCapture(note)
 	return full, nil
+}
+
+// grabHeld captures what a look shows, taking the desktop first when the
+// step does not hold it and its own windows cannot be captured.
+func (r *run) grabHeld(ctx context.Context) (*image.RGBA, error) {
+	shot, err := r.grab()
+	if !errors.Is(err, errOwnWindows) {
+		return shot, err
+	}
+	if err := r.takeDesktop(ctx, r.homeApp()); err != nil {
+		return nil, err
+	}
+	if err := r.awaitPerson(ctx); err != nil {
+		return nil, err
+	}
+	return r.grab()
 }
 
 // noteCapture records in the timeline what the step captures, when that
@@ -257,7 +282,7 @@ func (r *run) settle(ctx context.Context) (*image.RGBA, error) {
 	if err := sleep(ctx, timing.delay); err != nil {
 		return nil, err
 	}
-	previous, err := r.grab()
+	previous, err := r.grabHeld(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errCapture, err)
 	}
@@ -266,7 +291,7 @@ func (r *run) settle(ctx context.Context) (*image.RGBA, error) {
 		if err := sleep(ctx, timing.poll); err != nil {
 			return nil, err
 		}
-		current, err := r.grab()
+		current, err := r.grabHeld(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errCapture, err)
 		}

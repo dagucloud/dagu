@@ -74,7 +74,6 @@ func (a *API) CreateOAuthApp(ctx context.Context, request api.CreateOAuthAppRequ
 	app.Name = body.Name
 	app.CallbackURI = a.localCallback(ctx, app.ClientType)
 	app.Agent = valueOf(body.Agent)
-	app.Tenant = valueOf(body.Tenant)
 	app.Endpoints = mergeEndpoints(nil, body.Endpoints)
 	app.DisablePKCE = body.Pkce != nil && !*body.Pkce
 	app.TokenAuth = connection.TokenAuth(valueOf(body.TokenAuth))
@@ -146,9 +145,6 @@ func (a *API) UpdateOAuthApp(ctx context.Context, request api.UpdateOAuthAppRequ
 		}
 		if body.Agent != nil {
 			app.Agent = *body.Agent
-		}
-		if body.Tenant != nil {
-			app.Tenant = *body.Tenant
 		}
 		before := app.Endpoints
 		app.Endpoints = mergeEndpoints(app.Endpoints, body.Endpoints)
@@ -271,7 +267,6 @@ func toOAuthAppResponse(app *connection.App) api.OAuthApp {
 		ClientType:             api.OAuthClientType(app.ClientType),
 		CallbackUri:            ptrOf(app.CallbackURI),
 		Agent:                  app.Agent,
-		Tenant:                 ptrOf(app.Tenant),
 		Endpoints:              toAppEndpoints(app.Endpoints),
 		Pkce:                   !app.DisablePKCE,
 		TokenAuth:              toTokenAuth(app),

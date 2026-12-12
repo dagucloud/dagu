@@ -238,7 +238,7 @@ export const baseJapanese = {
   '(more available)': '(さらに表示可能)',
   '(optional) can be used as an idempotency key.':
     '（任意）は、冪等性キーとして使用できます。',
-  '(Parent)': '(親)',
+  main: 'メイン DAG',
   '(Running)': '(実行中)',
   '(sha256=<hex>)': '(sha256=<hex>)',
   '(ungrouped)': '(未グループ化)',
@@ -951,6 +951,7 @@ export const baseJapanese = {
   'items? This cannot be undone.': '項目？これは元に戻せません。',
   Iteration: 'イテレーション',
   'Jump to line:': '行へジャンプ:',
+  'DAG list': 'DAG 一覧',
   'Keep Token and Add HMAC': 'トークンを保持し HMAC を追加',
   'Keep your changes (you may overwrite external changes when saving)':
     '変更を保持する（保存時に外部の変更を上書きする可能性があります）',
@@ -1685,7 +1686,6 @@ export const baseJapanese = {
     'どのステップを実行するかはエージェントが選ぶため、ステップに順序はありません。',
   'Hide YAML': 'YAML を隠す',
   Handlers: 'ハンドラー',
-  Document: 'ドキュメント',
   'Export graph': 'グラフをエクスポート',
   'Convert steps': 'ステップを変換',
   'Run only the step {name} now? Its command runs for real.':

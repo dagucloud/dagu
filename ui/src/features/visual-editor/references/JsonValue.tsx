@@ -139,19 +139,23 @@ const BUTTON =
 /**
  * The value of a step output. A JSON object or array shows prettified, in
  * monospace, with colours; a Raw button shows the original text. Any other
- * text shows as it is. A long value folds, with a Show more button, and
- * scrolls when open. The Raw and Copy buttons float on the top right corner
- * of the box of the value; the copy button copies the prettified text.
+ * text shows as it is, or as a link that opens in a new tab when `href` is
+ * given. A long value folds, with a Show more button, and scrolls when open.
+ * The Raw and Copy buttons float on the top right corner of the box of the
+ * value; the copy button copies the prettified text.
  */
 export function JsonValue({
   value,
   decoded,
   className,
+  href,
 }: {
   value: string;
   /** The output is declared as JSON. */
   decoded?: boolean;
   className?: string;
+  /** A validated external link for an explicitly marked string output. */
+  href?: string;
 }): ReactElement {
   const { ts } = useI18n();
   const [raw, setRaw] = useState(false);
@@ -187,13 +191,24 @@ export function JsonValue({
             expanded ? 'max-h-64 overflow-auto' : 'max-h-24 overflow-hidden'
           )}
         >
-          {pieces
-            ? pieces.map((piece, i) => (
-                <span key={i} className={SYNTAX_CLASS[piece.kind]}>
-                  {piece.text}
-                </span>
-              ))
-            : shown}
+          {href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-info underline underline-offset-2"
+            >
+              {value}
+            </a>
+          ) : pieces ? (
+            pieces.map((piece, i) => (
+              <span key={i} className={SYNTAX_CLASS[piece.kind]}>
+                {piece.text}
+              </span>
+            ))
+          ) : (
+            shown
+          )}
         </pre>
         <div
           data-testid="json-value-corner"

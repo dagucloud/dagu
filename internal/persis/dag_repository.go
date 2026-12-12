@@ -65,6 +65,12 @@ func (r *DAGRepository) Rename(ctx context.Context, oldID, newID string) error {
 	return r.store.Rename(ctx, oldID, newID)
 }
 
+// WithFileLocks runs fn while holding the write lock of each DAG file at
+// paths, as DAGDefinitionStore describes.
+func (r *DAGRepository) WithFileLocks(ctx context.Context, paths []string, fn func() error) error {
+	return r.store.WithFileLocks(ctx, paths, fn)
+}
+
 func (r *DAGRepository) GetMetadata(ctx context.Context, id string) (*ir.DAG, error) {
 	return r.store.GetMetadata(ctx, id)
 }

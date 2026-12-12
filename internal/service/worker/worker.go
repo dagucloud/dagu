@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/sql"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -221,10 +222,27 @@ func NewWorker(
 	return w
 }
 
+// sandboxMode returns the worker's sandbox.mode, or empty when it sets none.
+// The coordinator gives a run with an untrusted step only to a worker with a
+// mode.
+func (w *Worker) sandboxMode() string {
+	if w.cfg == nil {
+		return ""
+	}
+	return string(w.cfg.Sandbox.Mode)
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
+	}
+	// A worker reports its sandbox mode only when its untrusted steps can
+	// use it.
+	if w.cfg != nil {
+		if err := untrusted.CheckSandbox(w.cfg.Sandbox); err != nil {
+			return err
+		}
 	}
 	logger.Info(ctx, "Starting worker",
 		tag.WorkerID(w.id),
@@ -311,6 +329,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
+			poller.sandboxMode = w.sandboxMode()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1087,7 +1106,8 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Environment:         coordinator.ProcessEnvironment(),
 		// The worker runs the tasks of every project, and takes tasks
 		// only from coordinators that serve every project.
-		Projects: true,
+		Projects:    true,
+		SandboxMode: w.sandboxMode(),
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)

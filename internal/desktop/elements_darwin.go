@@ -517,8 +517,19 @@ func (e *axElements) resolveWindow(window Element) (axWindow, error) {
 // releases it.
 func (e *axElements) elementAt(at image.Point) (uintptr, error) {
 	point := e.display.points(at)
+	// The system answers with the element of the window in front at the
+	// point; an application answers with its own, whatever covers it.
+	from := e.system
+	if e.scope != nil {
+		app := axUIElementCreateApplication(int32(e.scope.PID)) //nolint:gosec // process ids fit 32 bits
+		if app == 0 {
+			return 0, ErrNoWindow
+		}
+		defer cfRelease(app)
+		from = app
+	}
 	var ref uintptr
-	if code := axUIElementCopyElementAtPosition(e.system, float32(point.X), float32(point.Y), &ref); code != axErrorSuccess || ref == 0 {
+	if code := axUIElementCopyElementAtPosition(from, float32(point.X), float32(point.Y), &ref); code != axErrorSuccess || ref == 0 {
 		return 0, axError("element at point", code)
 	}
 	return ref, nil
@@ -624,6 +635,16 @@ func itemIndex(item uintptr) int {
 func (e *axElements) Focused() (Element, error) {
 	return with(e, func() (Element, error) {
 		app, _, err := frontApplication()
+		if e.scope != nil {
+			// The element its application sends keys to, in front or not,
+			// when it is one of this window.
+			if app != 0 {
+				cfRelease(app)
+			}
+			if app, err = axUIElementCreateApplication(int32(e.scope.PID)), nil; app == 0 { //nolint:gosec // process ids fit 32 bits
+				err = ErrNoWindow
+			}
+		}
 		if err != nil {
 			return Element{}, err
 		}
@@ -633,6 +654,19 @@ func (e *axElements) Focused() (Element, error) {
 			return Element{}, errors.New("no element has the keyboard focus")
 		}
 		defer cfRelease(ref)
+		if e.scope != nil {
+			// The application's focus may be in another of its windows,
+			// which says nothing of this one.
+			window := axCopy(ref, "AXWindow")
+			if window == 0 {
+				return Element{}, errors.New("no element of the window has the keyboard focus")
+			}
+			number := axWindowNumber(window)
+			cfRelease(window)
+			if uint64(number) != e.scope.Handle {
+				return Element{}, errors.New("no element of the window has the keyboard focus")
+			}
+		}
 		return e.place(ref)
 	})
 }
@@ -879,7 +913,9 @@ func (n *axTreeNode) children() []treeNode {
 }
 
 // Focus finds the element again and gives it the keyboard focus, bringing
-// its application and window to the front.
+// its application and window to the front. A reader of one window leaves
+// the window where it is: the element becomes the one its application
+// sends keys to once the window has the application's keyboard.
 func (e *axElements) Focus(target Element) error {
 	_, err := with(e, func() (struct{}, error) {
 		ref, err := e.locate(target)
@@ -887,7 +923,9 @@ func (e *axElements) Focus(target Element) error {
 			return struct{}{}, err
 		}
 		defer cfRelease(ref)
-		e.bringForward(ref)
+		if e.scope == nil {
+			e.bringForward(ref)
+		}
 		// An element that has the focus may refuse to be given it again,
 		// as a combo box being edited does.
 		if focused, ok := axBool(ref, "AXFocused"); ok && focused {

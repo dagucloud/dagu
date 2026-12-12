@@ -83,10 +83,8 @@ func (e *Engine) fetchLocked(ctx context.Context, conn *connection.Connection, l
 		}
 		return fmt.Errorf("connection %q: %w: %w", conn.Name, ErrFetchFailed, cause)
 	}
-	// The connection's subject is its account, empty for a client that acts
-	// as itself.
-	id := Identity{Account: current.Subject, AccountID: current.Subject}
-	tokens := tokensOf(token, id, current.RequestedScopes(), fetchedAt)
+	// The client acts as itself, so the token is for no account.
+	tokens := tokensOf(token, Identity{}, current.RequestedScopes(), fetchedAt)
 	_, err = e.store.UpdateTokenState(writeCtx, current, func(st *connection.TokenState) error {
 		// A holder that lost the lock may race the next one's write.
 		if err := lock.Held(); err != nil {

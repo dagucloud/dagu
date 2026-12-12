@@ -216,35 +216,35 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
-    "untrusted": {
+    "sandbox": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "isolation": {
+        "mode": {
           "type": "string",
-          "enum": ["on", "off"],
-          "default": "on",
-          "description": "With on, an untrusted step needs uid and gid and fails without them. With off, an untrusted step runs without isolation, as the process user; for development only."
+          "enum": ["user", "off"],
+          "description": "How an untrusted step runs. With user, it runs as the restricted user of uid and gid. With off, it runs as the user that runs Dagu. Without a mode, an untrusted step fails before it starts."
         },
         "uid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
-          "description": "User ID of the restricted user that runs untrusted steps. Not the user ID of the process."
+          "description": "User ID of the restricted user of the mode user. Not the user ID of the process."
         },
         "gid": {
           "type": "integer",
           "minimum": 1,
           "maximum": 4294967294,
-          "description": "Group ID of the restricted user. Not the group ID of the process."
+          "description": "Group ID of the restricted user of the mode user. Not the group ID of the process."
         }
       },
-      "dependencies": { "uid": ["gid"], "gid": ["uid"] },
-      "not": {
-        "properties": { "isolation": { "const": "off" } },
-        "required": ["isolation", "uid"]
+      "if": {
+        "properties": { "mode": { "const": "user" } },
+        "required": ["mode"]
       },
-      "description": "The restricted user of untrusted steps (Spec 103). Read from the configuration file only."
+      "then": { "required": ["uid", "gid"] },
+      "else": { "not": { "anyOf": [{ "required": ["uid"] }, { "required": ["gid"] }] } },
+      "description": "The sandbox of untrusted steps (Spec 103). Read from the configuration file only."
     },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
@@ -279,6 +279,9 @@
     },
     "event_store": {
       "$ref": "#/definitions/EventStoreDef"
+    },
+    "dag_runs": {
+      "$ref": "#/definitions/DAGRunsDef"
     },
     "webhooks": {
       "$ref": "#/definitions/WebhooksDef"
@@ -393,6 +396,9 @@
         },
         "builtin": {
           "$ref": "#/definitions/AuthBuiltinDef"
+        },
+        "external": {
+          "$ref": "#/definitions/AuthExternalDef"
         }
       }
     },
@@ -773,6 +779,80 @@
         "role": {
           "type": "string",
           "enum": ["manager", "developer", "operator", "viewer"]
+        }
+      }
+    },
+    "AuthExternalDef": {
+      "type": "object",
+      "description": "External authorization hook. Verifies a signed identity token set by an access gateway and asks an OpenID AuthZEN 1.0 policy decision point for each action. Requires auth.mode 'none' and a license that enables SSO and RBAC; without one, every request is denied.",
+      "additionalProperties": false,
+      "if": {
+        "required": ["enabled"],
+        "properties": {
+          "enabled": {"const": true}
+        }
+      },
+      "then": {
+        "required": ["token", "authzen"],
+        "properties": {
+          "token": {"required": ["header", "issuer", "audience", "public_keys_file"]},
+          "authzen": {"required": ["base_url"]}
+        }
+      },
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the external authorization hook. Defaults to false."
+        },
+        "token": {
+          "type": "object",
+          "description": "Verification of the identity token that the access gateway sets on each request. The exp, nbf, and iat claims are checked with 30s of clock-skew leeway; max_age is checked without leeway.",
+          "additionalProperties": false,
+          "properties": {
+            "header": {
+              "type": "string",
+              "description": "Request header that carries the compact JWT, for example X-Identity-Token."
+            },
+            "issuer": {
+              "type": "string",
+              "description": "Required value of the iss claim."
+            },
+            "audience": {
+              "type": "string",
+              "description": "Required value of the aud claim."
+            },
+            "max_age": {
+              "type": "string",
+              "description": "Maximum token age measured from the iat claim. Defaults to 60s."
+            },
+            "public_keys_file": {
+              "type": "string",
+              "description": "PEM file or JWKS document with the Ed25519 or P-256 public keys. Tokens must use EdDSA or ES256."
+            }
+          }
+        },
+        "authzen": {
+          "type": "object",
+          "description": "OpenID AuthZEN Authorization API 1.0 policy decision point.",
+          "additionalProperties": false,
+          "properties": {
+            "base_url": {
+              "type": "string",
+              "description": "PDP base URL. Dagu calls <base_url>/access/v1/evaluation."
+            },
+            "timeout": {
+              "type": "string",
+              "description": "Timeout of each PDP request. Defaults to 2s."
+            },
+            "cache_ttl": {
+              "type": "string",
+              "description": "Keep PDP decisions in memory for this duration. Defaults to 0 (no cache)."
+            },
+            "token_file": {
+              "type": "string",
+              "description": "Optional file that holds a bearer token for the PDP."
+            }
+          }
         }
       }
     },
@@ -1716,6 +1796,18 @@
         "retention_days": {
           "type": "integer",
           "description": "Number of days to retain event logs. Default: 1.",
+          "minimum": 0
+        }
+      }
+    },
+    "DAGRunsDef": {
+      "type": "object",
+      "description": "Stored DAG run configuration.",
+      "additionalProperties": false,
+      "properties": {
+        "retention_days": {
+          "type": "integer",
+          "description": "Least number of days a finished DAG run is kept. A DAG keeps its runs for its own hist_retention_days when that is longer, and a DAG that keeps a number of runs is not affected. When set, the scheduler removes the runs past retention of every DAG, whether or not it runs again or is still defined. 0 leaves each DAG its own retention, applied when it starts a run. Default: 0.",
           "minimum": 0
         }
       }

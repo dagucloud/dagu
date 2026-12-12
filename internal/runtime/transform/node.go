@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 )
 
 // ToNode converts a persistence Node back to a runtime Node
@@ -35,6 +36,9 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 	var err error
 	if n.Error != "" {
 		err = errors.New(n.Error)
+		if n.Unsettled {
+			err = executor.Unsettled(err)
+		}
 	}
 	return runtime.NewNode(step, runtime.NodeState{
 		Status:                 n.Status,
@@ -52,6 +56,7 @@ func ToNodeWithStep(n *ir.Node, step ir.Step) *runtime.Node {
 		SkippedByNodeList:      n.SkippedByNodeList,
 		RetryNodeRunsDir:       n.RetryNodeRunsDir,
 		Error:                  err,
+		Unsettled:              n.Unsettled,
 		PreconditionResults:    slices.Clone(n.PreconditionResults),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), n.StatusDetails...),
 		Build:                  n.Build,
@@ -122,6 +127,7 @@ func newNode(node runtime.NodeData) *ir.Node {
 		SkippedByNodeList:      node.State.SkippedByNodeList,
 		RetryNodeRunsDir:       node.State.RetryNodeRunsDir,
 		Error:                  errText,
+		Unsettled:              node.State.Unsettled || executor.IsUnsettled(node.State.Error),
 		StatusDetails:          append([]ir.NodeStatusDetail(nil), node.State.StatusDetails...),
 		Build:                  node.State.Build,
 		SubRuns:                children,
