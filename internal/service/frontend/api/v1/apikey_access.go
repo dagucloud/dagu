@@ -89,6 +89,17 @@ func (m *apiKeyManager) manages(key *auth.APIKey) bool {
 	return true
 }
 
+// managesAccount reports whether the caller may create, see, change, or
+// delete a service account with the access of account. It applies the rule
+// of a service-account key.
+func (m *apiKeyManager) managesAccount(account *auth.ServiceAccount) bool {
+	return m.manages(&auth.APIKey{
+		AttributionClass: auth.APIKeyAttributionServiceAccount,
+		WorkspaceAccess:  account.WorkspaceAccess,
+		ProjectGrants:    account.ProjectGrants,
+	})
+}
+
 // projectGrants resolves the project names of grants. A project the caller
 // cannot see is reported as one that does not exist.
 func (m *apiKeyManager) projectGrants(grants []api.ProjectGrant) ([]auth.ProjectGrant, error) {

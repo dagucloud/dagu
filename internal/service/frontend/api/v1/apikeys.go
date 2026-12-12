@@ -128,6 +128,10 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		OwnerUserID:        valueOf(request.Body.OwnerUserId),
 		ServiceAccountName: valueOf(request.Body.ServiceAccountName),
 		ProjectGrants:      projectGrants,
+		// A delete from another process, which marks the project before it
+		// removes its grants, may have removed them since the check above,
+		// so a key that would keep a grant on such a project is not kept.
+		Admit: func(ctx context.Context) error { return a.refuseGrantsOnDeleting(ctx, projectGrants) },
 	}, currentUser.ID)
 	if err != nil {
 		if errors.Is(err, auth.ErrAPIKeyAlreadyExists) {
@@ -159,16 +163,9 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		return nil, err
 	}
 
-	// A delete from another process, which marks the project before it
-	// removes its grants, may have removed them since the check above, so
-	// a key that would keep a grant on such a project is not kept.
-	if err := a.refuseGrantsOnDeleting(ctx, projectGrants); err != nil {
-		if deleteErr := a.authService.DeleteAPIKey(ctx, result.APIKey.ID); deleteErr != nil {
-			return nil, errors.Join(err, deleteErr)
-		}
-		return nil, err
+	if result.APIKey.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		a.logServiceAccountCreate(ctx, keyServiceAccount(result.APIKey))
 	}
-
 	createDetails := map[string]any{
 		"key_id":            result.APIKey.ID,
 		"key_name":          result.APIKey.Name,
@@ -393,6 +390,14 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		updateDetails["project_grants"] = *input.ProjectGrants
 	}
 	a.logAudit(ctx, audit.CategoryAPIKey, "api_key_update", updateDetails)
+	if key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+		a.logServiceAccountUpdate(ctx, keyServiceAccount(key), authservice.UpdateServiceAccountInput{
+			Name:            input.ServiceAccountName,
+			Role:            input.Role,
+			WorkspaceAccess: input.WorkspaceAccess,
+			ProjectGrants:   input.ProjectGrants,
+		})
+	}
 
 	return api.UpdateAPIKey200JSONResponse{
 		ApiKey: manager.toAPIKey(key),
