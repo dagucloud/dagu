@@ -30,18 +30,21 @@ func (s *Service) SyncServiceAccounts(ctx context.Context) error {
 	slices.SortFunc(stored, func(a, b *auth.APIKey) int {
 		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
 	})
+	var keys []*auth.APIKey
+	for _, key := range stored {
+		if key = auth.NormalizeAPIKeyMetadata(key); key.AttributionClass == auth.APIKeyAttributionServiceAccount {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
 	accounts, err := s.serviceAccountsByID(ctx)
 	if err != nil {
 		return err
 	}
-	var keys []*auth.APIKey
 	var missing []*auth.ServiceAccount
-	for _, key := range stored {
-		key = auth.NormalizeAPIKeyMetadata(key)
-		if key.AttributionClass != auth.APIKeyAttributionServiceAccount {
-			continue
-		}
-		keys = append(keys, key)
+	for _, key := range keys {
 		if _, ok := accounts[key.ServiceAccountID]; ok {
 			continue
 		}
