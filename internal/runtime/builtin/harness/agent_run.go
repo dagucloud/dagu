@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -25,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentrun"
-	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
 	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
@@ -567,29 +565,4 @@ func endsWithLineEnd(file *os.File) (bool, error) {
 		return false, err
 	}
 	return last[0] == '\n', nil
-}
-
-// writeMCPConfig writes the MCP config of an attempt, with the server of
-// bridge when it is not nil, in a new folder of step that the CLI can read
-// and cannot change. It returns the path of the file with the func that
-// removes the folder.
-func writeMCPConfig(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error) {
-	config, err := claudeMCPConfig(bridge)
-	if err != nil {
-		return "", nil, err
-	}
-	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
-	if err != nil {
-		return "", nil, err
-	}
-	path := filepath.Join(dir, "mcp.json")
-	if err := os.WriteFile(path, config, 0o400); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	if err := step.ShareReadOnly(path); err != nil {
-		_ = remove()
-		return "", nil, err
-	}
-	return path, remove, nil
 }

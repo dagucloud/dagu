@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/untrusted"
 )
 
 // Spec 091, "Tool bridge": what an attempt of the provider claude builds
@@ -124,6 +126,31 @@ func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
 		}
 	}
 	return json.Marshal(map[string]any{"mcpServers": servers})
+}
+
+// writeMCPConfig writes the MCP config of an attempt, with the server of
+// bridge when it is not nil, in a new folder of step that the CLI can read
+// and cannot change. It returns the path of the file with the func that
+// removes the folder.
+func writeMCPConfig(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error) {
+	config, err := claudeMCPConfig(bridge)
+	if err != nil {
+		return "", nil, err
+	}
+	dir, remove, err := step.ReadOnlyDir("dagu-claude-mcp-")
+	if err != nil {
+		return "", nil, err
+	}
+	path := filepath.Join(dir, "mcp.json")
+	if err := os.WriteFile(path, config, 0o400); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	if err := step.ShareReadOnly(path); err != nil {
+		_ = remove()
+		return "", nil, err
+	}
+	return path, remove, nil
 }
 
 // bridgeAllowRules returns the allow rule of each tool of bridge, or nil when
