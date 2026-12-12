@@ -391,7 +391,11 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 
 	configFile := filepath.Join(tmpDir, "config.yaml")
 	cfg.Paths.ConfigFileUsed = configFile
-	cfg.Core.BaseEnv = config.NewBaseEnv(buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell))
+	childEnv := buildHelperChildEnv(cfg.Core.BaseEnv.AsSlice(), tmpDir, configFile, executablePath, cfg.Core.DefaultShell)
+	// The environment outranks the config file, so an inherited value must
+	// not turn connections on in a subprocess while they are off here.
+	childEnv = withEnvOverrides(childEnv, fmt.Sprintf("DAGU_EXPERIMENTAL_CONNECTIONS=%t", cfg.ConnectionsEnabled))
+	cfg.Core.BaseEnv = config.NewBaseEnv(childEnv)
 	writeHelperConfigFile(t, cfg, configFile)
 	// A child loads each path the file writes as set, which places the
 	// state of a project other than the default one; see
