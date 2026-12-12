@@ -55,7 +55,7 @@ export function useEditorConnections(
   spec: string | null
 ): EditorConnections {
   const enabled =
-    useConfig()?.connectionsEnabled === true &&
+    useConfig().connectionsEnabled === true &&
     workspace !== null &&
     remoteNode === LOCAL_NODE;
   const client = useClient();

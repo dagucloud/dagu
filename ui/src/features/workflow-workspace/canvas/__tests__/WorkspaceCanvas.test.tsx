@@ -249,12 +249,16 @@ vi.mock('@/hooks/useSSECacheSync', () => ({
   sseFallbackOptions: () => ({}),
   useSSECacheSync: vi.fn(),
 }));
-// The editor's connections follow the live connection attention, a stream
-// that these tests leave out.
-vi.mock('@/hooks/useConnectionAttention', async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  useConnectionAttentionChange: () => undefined,
-}));
+// These tests read no connections; useEditorConnections has its own suite.
+vi.mock(
+  '@/features/dags/components/dag-editor/useEditorConnections',
+  async () => {
+    const { NO_CONNECTIONS } = await import(
+      '@/features/dags/components/dag-editor/connectionSchema'
+    );
+    return { useEditorConnections: () => NO_CONNECTIONS };
+  }
+);
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => true,
   useCanExecute: () => true,
