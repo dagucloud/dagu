@@ -112,7 +112,6 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'workflow',
   '{count} option',
   '{count} options',
-  '{count} route',
   '{count} workflow',
   '{count} {type}',
   '{detail}, {live}',

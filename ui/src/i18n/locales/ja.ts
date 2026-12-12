@@ -80,8 +80,6 @@ export const baseJapanese = {
     'このサーバーはローカルコマンドを実行しません。このチャネルに送信するには permissions.write_dags と permissions.run_dags を有効にしてください。',
   'Set the rules of the selected project.':
     '選択したプロジェクトのルールを設定します。',
-  'Set Global defaults and workspace overrides.':
-    'グローバルのデフォルトとワークスペースの個別設定を設定します。',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
     'Slack、メール、Webhook、Telegram、ローカルコマンドの通知先を管理します。',
   'Channel actions for {channel}': '{channel} のチャネル操作',
@@ -114,10 +112,6 @@ export const baseJapanese = {
   'Global defaults': 'グローバルのデフォルト',
   'Used unless a workflow has its own rules.':
     'ワークフローに個別のルールがない場合に適用されます。',
-  'Used unless a workspace or workflow has its own rules.':
-    'ワークスペースやワークフローに個別のルールがない場合に適用されます。',
-  'Workspace rules apply unless a workflow has its own rules.':
-    'ワークフローに個別のルールがない場合にワークスペースのルールを適用します。',
   'Add rule': 'ルールを追加',
   'Choose a destination for this rule.':
     'このルールの通知先を選択してください。',
@@ -140,14 +134,6 @@ export const baseJapanese = {
   'Test delivered': 'テスト通知を送信しました',
   'Delivery failed': '送信に失敗しました',
   'Failed to send test notification': 'テスト通知の送信に失敗しました',
-  'Inheriting Global rules': 'グローバルのルールを継承中',
-  'Workspace override': 'ワークスペースの個別設定',
-  'Configure workspace rules to choose different events or destinations.':
-    '異なるイベントや通知先を使用するには、ワークスペースのルールを設定してください。',
-  'These rules replace Global defaults for this workspace.':
-    'このワークスペースでは、グローバルのデフォルトの代わりにこれらのルールを適用します。',
-  'Configure workspace': 'ワークスペースを設定',
-  'Use Global rules': 'グローバルのルールを使用',
   'Notification rules': '通知ルール',
   '{count} rule': '{count} 件のルール',
   '{count} rules': '{count} 件のルール',
@@ -165,9 +151,6 @@ export const baseJapanese = {
   'Rules take effect after saving.': 'ルールは保存後に適用されます。',
   'Project rules saved': 'プロジェクトのルールを保存しました',
   'Global rules saved': 'グローバルのルールを保存しました',
-  'Workspace rules saved': 'ワークスペースのルールを保存しました',
-  'Workspace now inherits Global rules':
-    'ワークスペースにグローバルのルールを適用しました',
   'Failed to resume the scheduler': 'スケジューラの再開に失敗しました',
   'Failed to update the scheduler pause state':
     'スケジューラの一時停止状態の更新に失敗しました',
@@ -305,7 +288,6 @@ export const baseJapanese = {
   'Backfill runs': 'バックフィルの実行',
   'All workflows': 'すべてのワークフロー',
   'All workflows are displayed.': 'すべてのワークフローが表示されています。',
-  'All workspaces': 'すべてのワークスペース',
   'Allow callers to select an approved profile with':
     '呼び出し元に承認済みプロファイルを選択できるようにする',
   'Allow for this Dagu session': 'このDaguセッションで許可',
@@ -336,7 +318,6 @@ export const baseJapanese = {
   'Artifacts will appear here after a run writes files into {directory}.':
     '実行が {directory} にファイルを書き込むと、成果物がここに表示されます。',
   Asc: '昇順',
-  'at sign-in.': 'サインイン時。',
   'Attach logs': 'ログを添付',
   Attempt: '試行',
   'Attempt ID': '試行 ID',
@@ -360,7 +341,6 @@ export const baseJapanese = {
   'Back to queues': 'キューに戻る',
   Backlinks: 'バックリンク',
   Base: 'ベース',
-  'Base config scope': 'ベース設定スコープ',
   'Base Configuration': '基本設定',
   'Basic Auth': 'Basic Auth',
   'Batch action': 'バッチアクション',
@@ -492,8 +472,6 @@ export const baseJapanese = {
   Connections: '接続',
   'Connections are configured once, then selected by project or workflow incident routing.':
     '接続は一度設定され、その後プロジェクトまたはワークフローのインシデントルーティングによって選択されます。',
-  'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
-    '接続は一度設定され、その後グローバル、ワークスペース、またはワークフローのインシデントルーティングによって選択されます。',
   'console.dagu.sh': 'console.dagu.sh',
   'Continue scanning': 'スキャンを続行',
   'Coordinator Service': 'コーディネーターサービス',
@@ -514,8 +492,6 @@ export const baseJapanese = {
     '通知ルートを追加する前にチャネルを作成します。',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
     'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にプロジェクトです。',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
-    'このワークフローが異なるイベントまたは宛先を必要とする場合のみ、ワークフローのオーバーライドを作成します。有効な順序はワークフロー、次にワークスペース、最後にグローバルです。',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
     'Teams で受信 Webhook ワークフローを作成し、その宛先を選択して保存し、生成された URL をコピーします。Dagu は互換性のある MessageCard 形式を自動的に送信します。',
   'Create and test notification channels before using them in routes.':
@@ -582,8 +558,6 @@ export const baseJapanese = {
   DAGs: 'DAG',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
     'Dagu は YAML で定義されたワークフローを実行します。ゼロから作成するか、ドキュメントの例から開始できます。',
-  'Dagu uses the most specific configured scope: workflow, then workspace, then Global.':
-    'Dagu は最も具体的な設定スコープを使用します：ワークフロー、次にワークスペース、最後にグローバル。',
   'Dagu v': 'Dagu v',
   'DAGU-XXXX-XXXX-XXXX-XXXX': 'DAGU-XXXX-XXXX-XXXX-XXXX',
   Data: 'データ',
@@ -593,8 +567,6 @@ export const baseJapanese = {
   'Deactivate License': 'ライセンスを無効化',
   'Deactivating...': '無効化中...',
   Default: 'デフォルト',
-  'Default for every workflow unless a workspace or workflow is configured.':
-    'ワークスペースまたはワークフローが設定されていない限り、すべてのワークフローのデフォルトです。',
   'Default Layer': 'デフォルトレイヤー',
   'Default only': 'デフォルトのみ',
   'Default profile': 'デフォルトプロファイル',
@@ -602,8 +574,6 @@ export const baseJapanese = {
   Project: 'プロジェクト',
   'Default route for workflows without workflow overrides.':
     'ワークフローのオーバーライドがないワークフローのデフォルトルートです。',
-  'Default route for workflows without workspace or workflow overrides.':
-    'ワークスペースまたはワークフローのオーバーライドがないワークフローのデフォルトルートです。',
   'Default sender': 'デフォルトの送信者',
   'Define at least one step to view the graph':
     'グラフを表示するには、少なくとも 1 つのステップを定義してください',
@@ -707,8 +677,6 @@ export const baseJapanese = {
   'Effective Inherited Routes': '有効な継承ルート',
   'Effective order is workflow, then project.':
     '有効な順序はワークフロー、プロジェクトの順です。',
-  'Effective order is workflow, workspace, then Global.':
-    '有効な順序はワークフロー、ワークスペース、グローバルの順です。',
   'Eligible steps execute and replace their materializations only after success.':
     '対象となるステップは、成功後にのみ実行され、そのマテリアライゼーションを置き換えます。',
   'Email body template': 'メール本文テンプレート',
@@ -855,8 +823,6 @@ export const baseJapanese = {
     'このシークレット参照はプロジェクト {project} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
-  'Global rules apply by default. Workspace and workflow settings override them only when configured.':
-    'グローバルルールはデフォルトで適用されます。ワークスペースとワークフローの設定は、構成されている場合のみそれらをオーバーライドします。',
   Go: '実行',
   'Google OAuth client ID': 'Google OAuth クライアント ID',
   'Google refresh token': 'Google リフレッシュトークン',
@@ -1153,7 +1119,6 @@ export const baseJapanese = {
   'No matches': '一致なし',
   'No matching Wiki pages': '一致する Wiki ページなし',
   'No messages recorded': 'メッセージが記録されていません',
-  'No named workspace grants': '名前付きワークスペース権限なし',
   'No new incidents from this scope.':
     'このスコープから新しいインシデントはありません。',
   'No outputs available': '出力が利用できません',
@@ -1256,7 +1221,6 @@ export const baseJapanese = {
   'Upgrade it to use TLS': 'TLS を使うにはアップグレード',
   'Plaintext calls in the last 10 minutes': '直近 10 分間の平文の呼び出し',
   '{count} on an older version': '{count} 台が旧バージョン',
-  'No workspaces available': '利用可能なワークスペースがありません',
   'Node.js': 'Node.js',
   None: 'なし',
   'Not available': '利用不可',
@@ -1325,8 +1289,6 @@ export const baseJapanese = {
   Outline: 'アウトライン',
   'Output:': '出力:',
   Outputs: '出力',
-  'Override Global with workspace-specific rules.':
-    'ワークスペース固有のルールでグローバルをオーバーライドします。',
   'Override off': 'オーバーライドをオフ',
   'Override on': 'オーバーライドをオン',
   Overview: '概要',
@@ -1718,8 +1680,6 @@ export const baseJapanese = {
     'このマシンからライセンスを削除し、コミュニティモードに戻ります。',
   'Remove this workflow override and inherit the project notification rules?':
     'このワークフローのオーバーライドを削除し、プロジェクトの通知ルールを継承しますか？',
-  'Remove this workflow override and inherit workspace or Global notification rules?':
-    'このワークフローのオーバーライドを削除し、ワークスペースまたはグローバルの通知ルールを継承しますか？',
   Rename: '名前の変更',
   'Rename Wiki page': 'Wiki ページの名前を変更',
   'Rename workflow': 'ワークフローの名前を変更',
@@ -1815,7 +1775,6 @@ export const baseJapanese = {
   'Revoke API Key': 'API キーを失効',
   'Right-click: Update node status': '右クリック: ノードステータスを更新',
   Role: 'ロール',
-  'Role and workspace access are': 'ロールとワークスペースアクセスは',
   root: 'ルート',
   'root:': 'ルート:',
   'Root:': 'ルート:',
@@ -1898,7 +1857,6 @@ export const baseJapanese = {
   'Searching...': '検索中...',
   Secret: 'シークレット',
   'Secret not configured': 'シークレットが設定されていません',
-  'Secret scope': 'シークレットスコープ',
   Select: '選択',
   'Select a file to preview it.':
     'プレビューするにはファイルを選択してください。',
@@ -1907,8 +1865,6 @@ export const baseJapanese = {
     '編集を続けるにはタブを選択してください。',
   'Select a Wiki page to start editing.':
     '編集を開始するには Wiki ページを選択してください。',
-  'Select a workspace to configure this.':
-    '設定するにはワークスペースを選択してください。',
   'Select all loaded': '読み込まれたすべてを選択',
   'Select all loaded queue items': '読み込まれたキュー項目をすべて選択',
   'Select all loaded workflows': '読み込まれたワークフローをすべて選択',
@@ -1920,14 +1876,11 @@ export const baseJapanese = {
   'Select attribution': '帰属を選択',
   'Select channel': 'チャネルを選択',
   'Select connection': '接続を選択',
-  'Select one workspace in the sidebar.':
-    'サイドバーからワークスペースを1つ選択してください。',
   'Select period': '期間を選択',
   'Select role': 'ロールを選択',
   'Select template...': 'テンプレートを選択...',
   selected: '選択済み',
   'selected DAG run': '選択された DAG 実行',
-  'Selected workspaces': '選択されたワークスペース',
   'Selected:': '選択済み:',
   'Send Incidents To': 'インシデントの送信先',
   'Send notifications when this workflow is':
@@ -2112,8 +2065,6 @@ export const baseJapanese = {
   'This DAG inherits': 'この DAG は継承します：',
   'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.':
     'このワークフローはデフォルトでルールを継承します。異なるイベントや宛先が必要な場合のみ、ワークフローのオーバーライドを設定してください。',
-  'This workflow is not in the selected workspace.':
-    'このワークフローは選択されたワークスペースにはありません。',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'このワークフローのオーバーライドには宛先がありません。オーバーライドが存在する間、継承されたルールは使用されません。',
   "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
@@ -2149,9 +2100,6 @@ export const baseJapanese = {
     'これにより、このマシンのライセンスが無効化され、コミュニティモードに戻ります。ライセンス機能（監査、RBAC、SSO）はすぐに無効になります。',
   'This will re-execute': 'これにより再実行されます',
   'This will remove': 'これにより削除されます',
-  'This workspace': 'このワークスペース',
-  'This workspace currently inherits Global rules. Workspace routes are ignored until Configure Workspace is selected.':
-    'このワークスペースは現在、グローバルルールを継承しています。「ワークスペースを設定」が選択されるまで、ワークスペースのルートは無視されます。',
   Timeline: 'タイムライン',
   Timestamp: 'タイムスタンプ',
   Timing: 'タイミング',
@@ -2202,7 +2150,6 @@ export const baseJapanese = {
   'Update available: v': 'アップデート利用可能: v',
   'Update status': 'ステータスを更新',
   Updated: '更新済み',
-  'updated by': '更新者:',
   Uptime: '稼働時間',
   Usage: '使用状況',
   Use: '使用',
@@ -2214,8 +2161,6 @@ export const baseJapanese = {
     '選択されたすべての DAG 実行に、元の DAG ファイルの現在の仕様を使用します。',
   'Use the current spec from the original DAG file instead of the stored YAML snapshot.':
     '保存された YAML スナップショットではなく、元の DAG ファイルの現在の仕様を使用します。',
-  'Use the Global rules for this workspace.':
-    'このワークスペースにグローバルルールを使用します。',
   'Use your webhook HMAC secret as': 'Webhook の HMAC シークレットを',
   'Used for CI/CD pipeline': 'CI/CD パイプラインで使用',
   User: 'ユーザー',
@@ -2286,11 +2231,6 @@ export const baseJapanese = {
   'Workflows page': 'ワークフローページ',
   Workspace: 'ワークスペース',
   'Project access': 'プロジェクトアクセス',
-  'Workspace Access': 'ワークスペースへのアクセス',
-  'Workspace access is': 'ワークスペースアクセスは',
-  'Workspace default profile': 'ワークスペースのデフォルトプロファイル',
-  'Workspace not currently available': 'ワークスペースは現在利用できません',
-  'Workspace:': 'ワークスペース:',
   Wrap: '折り返し',
   YAML: 'YAML',
   Year: '年',
@@ -2459,8 +2399,6 @@ export const baseJapanese = {
   '{count} issues': '{count} 件の問題',
   '{count} run': '{count} 件の実行',
   '{count} runs': '{count} 件の実行',
-  '{count} route': '{count} 件のルート',
-  '{count} routes': '{count} 件のルート',
   '{count} selectable': '{count} 件を選択可能',
   '{count} workflow': '{count} 件のワークフロー',
   '{count} workflows': '{count} 件のワークフロー',
@@ -2468,11 +2406,7 @@ export const baseJapanese = {
   '{settled} of {total} tasks settled':
     '{total} 件中 {settled} 件のタスクを処理済み',
   '{title} column': '{title}列',
-  '{workspace} overrides layered on top of global defaults':
-    '{workspace} の上書き設定をグローバル既定値に重ねて適用',
   '{project} project': '{project} プロジェクト',
-  '{workspace} workspace': '{workspace} ワークスペース',
-  '{workspace} override': '{workspace} の上書き設定',
   'Actions for {name}': '{name} のアクション',
   'after {steps}': '{steps} の後',
   Attachments: '添付ファイル',
@@ -2529,8 +2463,6 @@ export const baseJapanese = {
   Operator: 'オペレーター',
   operator: 'オペレーター',
   'Output name is not declared': '出力名が宣言されていません',
-  'Overrides Global for {workspace}.':
-    '{workspace} のグローバル設定を上書きします。',
   'Producing step is not a dependency':
     '値を生成するステップが依存関係にありません',
   'Read-only access': '読み取り専用アクセス',
@@ -2679,7 +2611,6 @@ export const baseJapanese = {
   'its folder': 'そのフォルダー',
   'This workflow uses {source} routing unless you set a workflow override.':
     'ワークフローのオーバーライドを設定しない限り、このワークフローは{source}ルーティングを使用します。',
-  'workspace {name}': 'ワークスペース {name}',
   'This will re-execute {step}. Are you sure?':
     '{step}を再実行します。よろしいですか？',
   'Supports tokens such as {dag}, {status}, {error}, and {link}.':
@@ -2728,7 +2659,6 @@ export const baseJapanese = {
   'Partial Success': '一部成功',
   '{project} project rules': '{project} プロジェクトのルール',
   'Global rules': 'グローバルルール',
-  '{workspace} workspace rules': '{workspace} のワークスペースルール',
   'No events': 'イベントなし',
   'Same as workflow events': 'ワークフローのイベントと同じ',
   'Custom events': 'カスタムイベント',
@@ -2742,12 +2672,6 @@ export const baseJapanese = {
   'Open run {dagRunId}': '実行 {dagRunId} を開く',
   'Copy link to this run': 'この実行へのリンクをコピー',
   'Show in workflow': 'ワークフローで表示',
-  'This workspace currently inherits Global rules.':
-    'このワークスペースは現在グローバルルールを継承しています。',
-  'Overrides Global for workflows in this workspace.':
-    'このワークスペース内のワークフローについてグローバルルールを上書きします。',
-  'Default for every workflow unless workspace or workflow settings are configured.':
-    'ワークスペースまたはワークフローの設定がない限り、すべてのワークフローに適用されます。',
   'Failed to stop DAG run': 'DAG 実行を停止できませんでした',
   'Failed to cancel DAG run': 'DAG 実行のキャンセルに失敗しました',
   'The DAG run may have already completed or the worker is unavailable.':
@@ -3255,18 +3179,9 @@ export const baseJapanese = {
     'Dagu Cloud のユーザーがこのサーバーで得る最も高いロールです。Dagu Cloud はこれより低いロールを付与することはあっても、高いロールは付与しません。',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     '呼び出しがターミナル、ユーザー、API キー、ライセンス、これらの設定に届くことはありません。各呼び出しには、Dagu Cloud がその呼び出しのためだけに署名した有効期間の短いアサーションが付きます。リモート MCP をオフにすると接続が閉じ、実行中の呼び出しは終了します。',
-  'Workspaces are removed in v3.0': 'ワークスペースは v3.0 で削除されます',
-  'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
-    'これらのワークスペース設定は適用されなくなり、一部のワークスペースに限定されたユーザーと API キーは閲覧者になります。',
-  'Have feedback? Comment on the GitHub issue.':
-    'ご意見は GitHub の issue にコメントしてください。',
   'Base config': 'ベース設定',
-  'Profile entry': 'プロファイルのエントリ',
   'Notification route': '通知ルート',
-  'Incident policy': 'インシデントポリシー',
-  'Config key': '設定キー',
   'API key': 'API キー',
-  'Wiki directory': 'Wiki ディレクトリ',
   'Update available: v{current} → {latest} {guideLink}':
     '更新があります：v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':

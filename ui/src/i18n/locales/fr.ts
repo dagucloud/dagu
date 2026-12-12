@@ -80,8 +80,6 @@ export const baseFrench = {
     'Ce serveur n’exécute pas de commandes locales. Activez permissions.write_dags et permissions.run_dags pour envoyer vers ce canal.',
   'Set the rules of the selected project.':
     'Définir les règles du projet sélectionné.',
-  'Set Global defaults and workspace overrides.':
-    'Définir les valeurs par défaut globales et les surcharges par espace de travail.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
     'Gérer les destinations Slack, e-mail, webhook, Telegram et commande locale.',
   'Channel actions for {channel}': 'Actions du canal {channel}',
@@ -114,10 +112,6 @@ export const baseFrench = {
   'Global defaults': 'Valeurs par défaut globales',
   'Used unless a workflow has its own rules.':
     'Utilisées sauf si un workflow a ses propres règles.',
-  'Used unless a workspace or workflow has its own rules.':
-    'Utilisées sauf si un espace de travail ou un workflow a ses propres règles.',
-  'Workspace rules apply unless a workflow has its own rules.':
-    'Les règles de l’espace de travail s’appliquent sauf si un workflow a ses propres règles.',
   'Add rule': 'Ajouter une règle',
   'Choose a destination for this rule.':
     'Choisissez une destination pour cette règle.',
@@ -141,14 +135,6 @@ export const baseFrench = {
   'Delivery failed': 'Échec de l’envoi',
   'Failed to send test notification':
     'Impossible d’envoyer la notification de test',
-  'Inheriting Global rules': 'Hérite des règles globales',
-  'Workspace override': 'Surcharge de l’espace de travail',
-  'Configure workspace rules to choose different events or destinations.':
-    'Configurez des règles pour l’espace de travail afin de choisir d’autres événements ou destinations.',
-  'These rules replace Global defaults for this workspace.':
-    'Ces règles remplacent les valeurs par défaut globales pour cet espace de travail.',
-  'Configure workspace': 'Configurer l’espace de travail',
-  'Use Global rules': 'Utiliser les règles globales',
   'Notification rules': 'Règles de notification',
   '{count} rule': '{count} règle',
   '{count} rules': 'Règles\u00a0: {count}',
@@ -167,9 +153,6 @@ export const baseFrench = {
     'Les règles s’appliquent après l’enregistrement.',
   'Project rules saved': 'Règles du projet enregistrées',
   'Global rules saved': 'Règles globales enregistrées',
-  'Workspace rules saved': 'Règles de l’espace de travail enregistrées',
-  'Workspace now inherits Global rules':
-    'L’espace de travail hérite désormais des règles globales',
   'Failed to resume the scheduler': 'Impossible de reprendre le planificateur',
   'Failed to update the scheduler pause state':
     'Impossible de modifier l’état de pause du planificateur',
@@ -311,7 +294,6 @@ export const baseFrench = {
   'Backfill runs': 'Exécutions de rattrapage',
   'All workflows': 'Tous les workflows',
   'All workflows are displayed.': 'Tous les workflows sont affichés.',
-  'All workspaces': 'Tous les espaces de travail',
   'Allow callers to select an approved profile with':
     'Permettre aux appelants de choisir un profil approuvé avec',
   'Allow for this Dagu session': 'Autoriser pour cette session Dagu',
@@ -342,7 +324,6 @@ export const baseFrench = {
   'Artifacts will appear here after a run writes files into {directory}.':
     'Les artefacts apparaîtront ici dès qu’une exécution écrira des fichiers dans {directory}.',
   Asc: 'Croiss.',
-  'at sign-in.': 'à la connexion.',
   'Attach logs': 'Joindre les journaux',
   Attempt: 'Tentative',
   'Attempt ID': 'ID de tentative',
@@ -366,7 +347,6 @@ export const baseFrench = {
   'Back to queues': 'Retour aux files d’attente',
   Backlinks: 'Rétroliens',
   Base: 'Base',
-  'Base config scope': 'Portée de la configuration de base',
   'Base Configuration': 'Configuration de base',
   'Basic Auth': 'Authentification Basic',
   'Batch action': 'Action groupée',
@@ -500,8 +480,6 @@ export const baseFrench = {
   Connections: 'Connexions',
   'Connections are configured once, then selected by project or workflow incident routing.':
     'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents du projet ou du workflow.',
-  'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
-    'Les connexions sont configurées une seule fois, puis sélectionnées par le routage des incidents global, d’espace de travail ou de workflow.',
   'console.dagu.sh': 'console.dagu.sh',
   'Continue scanning': 'Poursuivre l’analyse',
   'Coordinator Service': 'Service coordinateur',
@@ -522,8 +500,6 @@ export const baseFrench = {
     'Créez un canal avant d’ajouter des routes de notification.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then project.':
     'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis projet.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
-    'Ne créez une surcharge du workflow que si ce workflow a besoin d’autres événements ou d’autres destinations. L’ordre de priorité est\u00a0: workflow, puis espace de travail, puis Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
     'Dans Teams, créez un workflow de webhook entrant, sélectionnez sa destination, enregistrez-le et copiez l’URL générée. Dagu utilise automatiquement le format MessageCard compatible.',
   'Create and test notification channels before using them in routes.':
@@ -590,8 +566,6 @@ export const baseFrench = {
   DAGs: 'DAG',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
     'Dagu exécute des workflows définis en YAML. Créez-en un de zéro ou partez des exemples de la documentation.',
-  'Dagu uses the most specific configured scope: workflow, then workspace, then Global.':
-    'Dagu utilise la portée configurée la plus spécifique\u00a0: workflow, puis espace de travail, puis Global.',
   'Dagu v': 'Dagu v',
   'DAGU-XXXX-XXXX-XXXX-XXXX': 'DAGU-XXXX-XXXX-XXXX-XXXX',
   Data: 'Données',
@@ -601,8 +575,6 @@ export const baseFrench = {
   'Deactivate License': 'Désactiver la licence',
   'Deactivating...': 'Désactivation…',
   Default: 'Par défaut',
-  'Default for every workflow unless a workspace or workflow is configured.':
-    'Valeur par défaut pour chaque workflow, sauf si un espace de travail ou un workflow est configuré.',
   'Default Layer': 'Couche par défaut',
   'Default only': 'Par défaut uniquement',
   'Default profile': 'Profil par défaut',
@@ -610,8 +582,6 @@ export const baseFrench = {
   Project: 'Projet',
   'Default route for workflows without workflow overrides.':
     'Route par défaut des workflows sans surcharge de workflow.',
-  'Default route for workflows without workspace or workflow overrides.':
-    'Route par défaut des workflows sans surcharge d’espace de travail ni de workflow.',
   'Default sender': 'Expéditeur par défaut',
   'Define at least one step to view the graph':
     'Définissez au moins une étape pour afficher le graphe',
@@ -721,8 +691,6 @@ export const baseFrench = {
   'Effective Inherited Routes': 'Routes héritées effectives',
   'Effective order is workflow, then project.':
     'Ordre appliqué\u00a0: workflow, puis projet.',
-  'Effective order is workflow, workspace, then Global.':
-    'Ordre appliqué\u00a0: workflow, puis espace de travail, puis Global.',
   'Eligible steps execute and replace their materializations only after success.':
     'Les étapes éligibles s’exécutent et ne remplacent leurs matérialisations qu’après un succès.',
   'Email body template': 'Modèle du corps de l’e-mail',
@@ -875,8 +843,6 @@ export const baseFrench = {
     'La référence de secret appartient au projet {project}.',
   'Global defaults inherited by all workflows':
     'Valeurs par défaut globales héritées par tous les workflows',
-  'Global rules apply by default. Workspace and workflow settings override them only when configured.':
-    'Les règles globales s’appliquent par défaut. Les réglages d’espace de travail et de workflow ne les remplacent que s’ils sont configurés.',
   Go: 'Aller',
   'Google OAuth client ID': 'ID client OAuth Google',
   'Google refresh token': 'Jeton d’actualisation Google',
@@ -1174,8 +1140,6 @@ export const baseFrench = {
   'No matches': 'Aucune correspondance',
   'No matching Wiki pages': 'Aucune page du wiki correspondante',
   'No messages recorded': 'Aucun message enregistré',
-  'No named workspace grants':
-    'Aucun accès accordé à un espace de travail nommé',
   'No new incidents from this scope.':
     'Aucun nouvel incident pour cette portée.',
   'No outputs available': 'Aucune sortie disponible',
@@ -1287,7 +1251,6 @@ export const baseFrench = {
   'Plaintext calls in the last 10 minutes':
     'Appels en clair des 10 dernières minutes',
   '{count} on an older version': '{count} avec une version antérieure',
-  'No workspaces available': 'Aucun espace de travail disponible',
   'Node.js': 'Node.js',
   None: 'Aucun',
   'Not available': 'Non disponible',
@@ -1358,8 +1321,6 @@ export const baseFrench = {
   Outline: 'Plan',
   'Output:': 'Sortie\u00a0:',
   Outputs: 'Sorties',
-  'Override Global with workspace-specific rules.':
-    'Remplacer Global par des règles propres à l’espace de travail.',
   'Override off': 'Surcharge désactivée',
   'Override on': 'Surcharge activée',
   Overview: 'Vue d’ensemble',
@@ -1744,8 +1705,6 @@ export const baseFrench = {
     'Retirer la licence de cette machine et repasser en mode community.',
   'Remove this workflow override and inherit the project notification rules?':
     'Supprimer la surcharge du workflow et hériter des règles de notification du projet\u00a0?',
-  'Remove this workflow override and inherit workspace or Global notification rules?':
-    'Supprimer la surcharge du workflow et hériter des règles de notification de l’espace de travail ou de Global\u00a0?',
   Rename: 'Renommer',
   'Rename Wiki page': 'Renommer la page du wiki',
   'Rename workflow': 'Renommer le workflow',
@@ -1842,8 +1801,6 @@ export const baseFrench = {
   'Right-click: Update node status':
     'Clic droit\u00a0: modifier le statut du nœud',
   Role: 'Rôle',
-  'Role and workspace access are':
-    'Le rôle et l’accès aux espaces de travail sont',
   root: 'racine',
   'root:': 'racine\u00a0:',
   'Root:': 'Racine\u00a0:',
@@ -1927,7 +1884,6 @@ export const baseFrench = {
   'Searching...': 'Recherche…',
   Secret: 'Secret',
   'Secret not configured': 'Secret non configuré',
-  'Secret scope': 'Portée des secrets',
   Select: 'Sélection',
   'Select a file to preview it.':
     'Sélectionnez un fichier pour en afficher l’aperçu.',
@@ -1936,8 +1892,6 @@ export const baseFrench = {
     'Sélectionnez un onglet pour reprendre la modification.',
   'Select a Wiki page to start editing.':
     'Sélectionnez une page du wiki pour commencer à la modifier.',
-  'Select a workspace to configure this.':
-    'Sélectionnez un espace de travail pour configurer ce réglage.',
   'Select all loaded': 'Sélectionner toutes les exécutions chargées',
   'Select all loaded queue items':
     'Sélectionner tous les éléments chargés de la file d’attente',
@@ -1950,14 +1904,11 @@ export const baseFrench = {
   'Select attribution': 'Sélectionner l’attribution',
   'Select channel': 'Sélectionner un canal',
   'Select connection': 'Sélectionner une connexion',
-  'Select one workspace in the sidebar.':
-    'Sélectionnez un espace de travail dans la barre latérale.',
   'Select period': 'Sélectionner une période',
   'Select role': 'Sélectionner un rôle',
   'Select template...': 'Sélectionner un modèle…',
   selected: 'sélectionnés',
   'selected DAG run': 'exécution sélectionnée',
-  'Selected workspaces': 'Espaces de travail sélectionnés',
   'Selected:': 'Sélection\u00a0:',
   'Send Incidents To': 'Destinations des incidents',
   'Send notifications when this workflow is':
@@ -2142,8 +2093,6 @@ export const baseFrench = {
   'This DAG inherits': 'Ce DAG hérite de',
   'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.':
     'Par défaut, ce workflow hérite des règles. Ne configurez une surcharge du workflow que s’il a besoin d’autres événements ou d’autres destinations.',
-  'This workflow is not in the selected workspace.':
-    'Ce workflow n’est pas dans l’espace de travail sélectionné.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Cette surcharge du workflow n’a aucune destination. Les règles héritées ne s’appliquent pas tant que la surcharge existe.',
   "This workflow override replaces the project's rules for future runs. Send test verifies delivery now.":
@@ -2180,9 +2129,6 @@ export const baseFrench = {
     'La licence sera désactivée sur cette machine et Dagu repassera en mode community. Les fonctionnalités sous licence (audit, RBAC, SSO) seront désactivées immédiatement.',
   'This will re-execute': 'Cette action réexécutera',
   'This will remove': 'Cette action supprimera',
-  'This workspace': 'Cet espace de travail',
-  'This workspace currently inherits Global rules. Workspace routes are ignored until Configure Workspace is selected.':
-    'Cet espace de travail hérite actuellement des règles globales. Ses routes sont ignorées tant que «\u00a0Configurer l’espace de travail\u00a0» n’est pas sélectionné.',
   Timeline: 'Chronologie',
   Timestamp: 'Horodatage',
   Timing: 'Horodatage',
@@ -2234,7 +2180,6 @@ export const baseFrench = {
   'Update available: v': 'Mise à jour disponible\u00a0: v',
   'Update status': 'Modifier le statut',
   Updated: 'Mis à jour',
-  'updated by': 'mis à jour par',
   Uptime: 'Durée de fonctionnement',
   Usage: 'Utilisation',
   Use: 'Utiliser',
@@ -2246,8 +2191,6 @@ export const baseFrench = {
     'Utiliser la spécification actuelle du fichier DAG d’origine pour chaque exécution sélectionnée.',
   'Use the current spec from the original DAG file instead of the stored YAML snapshot.':
     'Utiliser la spécification actuelle du fichier DAG d’origine au lieu de l’instantané YAML enregistré.',
-  'Use the Global rules for this workspace.':
-    'Utiliser les règles globales pour cet espace de travail.',
   'Use your webhook HMAC secret as':
     'Utilisez le secret HMAC de votre webhook comme',
   'Used for CI/CD pipeline': 'Pour le pipeline CI/CD',
@@ -2321,12 +2264,6 @@ export const baseFrench = {
   'Workflows page': 'page Workflows',
   Workspace: 'Espace de travail',
   'Project access': 'Accès aux projets',
-  'Workspace Access': 'Accès aux espaces de travail',
-  'Workspace access is': 'L’accès aux espaces de travail est',
-  'Workspace default profile': 'Profil par défaut de l’espace de travail',
-  'Workspace not currently available':
-    'Espace de travail actuellement indisponible',
-  'Workspace:': 'Espace de travail\u00a0:',
   Wrap: 'Retour à la ligne',
   YAML: 'YAML',
   Year: 'Année',
@@ -2498,8 +2435,6 @@ export const baseFrench = {
   '{count} issues': 'Problèmes\u00a0: {count}',
   '{count} run': '{count} exécution',
   '{count} runs': 'Exécutions\u00a0: {count}',
-  '{count} route': '{count} route',
-  '{count} routes': 'Routes\u00a0: {count}',
   '{count} selectable': '{count} au choix',
   '{count} workflow': '{count} workflow',
   '{count} workflows': 'Workflows\u00a0: {count}',
@@ -2507,11 +2442,7 @@ export const baseFrench = {
   '{settled} of {total} tasks settled':
     'Tâches terminées\u00a0: {settled} sur {total}',
   '{title} column': 'Colonne {title}',
-  '{workspace} overrides layered on top of global defaults':
-    'Surcharges de l’espace de travail {workspace} appliquées par-dessus les valeurs par défaut globales',
   '{project} project': 'Projet {project}',
-  '{workspace} workspace': 'Espace de travail {workspace}',
-  '{workspace} override': 'Surcharge de l’espace de travail {workspace}',
   'Actions for {name}': 'Actions pour {name}',
   'after {steps}': 'après {steps}',
   Attachments: 'Pièces jointes',
@@ -2572,7 +2503,6 @@ export const baseFrench = {
   Operator: 'Opérateur',
   operator: 'opérateur',
   'Output name is not declared': 'Le nom de sortie n’est pas déclaré',
-  'Overrides Global for {workspace}.': 'Remplace Global pour {workspace}.',
   'Producing step is not a dependency':
     'L’étape productrice n’est pas une dépendance',
   'Read-only access': 'Accès en lecture seule',
@@ -2725,7 +2655,6 @@ export const baseFrench = {
   'its folder': 'son dossier',
   'This workflow uses {source} routing unless you set a workflow override.':
     'Ce workflow utilise le routage {source}, sauf si vous définissez une surcharge pour le workflow.',
-  'workspace {name}': 'de l’espace de travail {name}',
   'This will re-execute {step}. Are you sure?':
     'Cette action réexécutera {step}. Voulez-vous vraiment continuer\u00a0?',
   'Supports tokens such as {dag}, {status}, {error}, and {link}.':
@@ -2775,7 +2704,6 @@ export const baseFrench = {
   'Partial Success': 'Succès partiel',
   '{project} project rules': 'Règles du projet {project}',
   'Global rules': 'Règles globales',
-  '{workspace} workspace rules': 'Règles de l’espace de travail {workspace}',
   'No events': 'Aucun événement',
   'Same as workflow events': 'Identiques à ceux du workflow',
   'Custom events': 'Événements personnalisés',
@@ -2789,12 +2717,6 @@ export const baseFrench = {
   'Open run {dagRunId}': 'Ouvrir l’exécution {dagRunId}',
   'Copy link to this run': 'Copier le lien de cette exécution',
   'Show in workflow': 'Afficher dans le workflow',
-  'This workspace currently inherits Global rules.':
-    'Cet espace de travail hérite actuellement des règles globales.',
-  'Overrides Global for workflows in this workspace.':
-    'Remplace Global pour les workflows de cet espace de travail.',
-  'Default for every workflow unless workspace or workflow settings are configured.':
-    'Valeur par défaut pour chaque workflow, sauf si des réglages d’espace de travail ou de workflow sont configurés.',
   'Failed to stop DAG run': 'Impossible d’arrêter l’exécution',
   'Failed to cancel DAG run': 'Impossible d’annuler l’exécution',
   'The DAG run may have already completed or the worker is unavailable.':
@@ -3312,19 +3234,9 @@ export const baseFrench = {
     'Rôle le plus élevé qu’un utilisateur de Dagu Cloud obtient sur ce serveur. Dagu Cloud peut accorder moins, jamais plus.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Les appels n’atteignent jamais le terminal, les utilisateurs, les clés d’API, la licence ni ces réglages. Chacun porte une assertion de courte durée que Dagu Cloud signe pour ce seul appel. Désactiver le MCP distant ferme la connexion et met fin aux appels en cours.',
-  'Workspaces are removed in v3.0':
-    'Les espaces de travail sont supprimés dans la v3.0',
-  'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
-    'Ces réglages d’espace de travail cesseront de s’appliquer, et les utilisateurs et les clés d’API limités à des espaces de travail deviendront des lecteurs.',
-  'Have feedback? Comment on the GitHub issue.':
-    'Un avis\u00a0? Commentez le ticket GitHub.',
   'Base config': 'Configuration de base',
-  'Profile entry': 'Entrée de profil',
   'Notification route': 'Route de notification',
-  'Incident policy': 'Politique d’incident',
-  'Config key': 'Clé de configuration',
   'API key': 'Clé d’API',
-  'Wiki directory': 'Répertoire du wiki',
   'Update available: v{current} → {latest} {guideLink}':
     'Mise à jour disponible\u00a0: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
