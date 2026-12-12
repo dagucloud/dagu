@@ -36,6 +36,8 @@ vi.mock('@/hooks/api', () => ({
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanManageWebhooks: () => mocks.canManageWebhooks,
+  // It checks runDags as the app's hook does.
+  useCanExecuteForWorkspace: () => mocks.runDags,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ tz: 'UTC', permissions: { runDags: mocks.runDags } }),
