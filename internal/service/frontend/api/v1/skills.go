@@ -72,6 +72,15 @@ func (a *API) skillsDir() string {
 
 func (a *API) skillStore() *skill.Store { return skill.NewStore(a.skillsDir()) }
 
+// requireSkillWrite allows skill changes to whoever may change the DAGs of
+// the project a request addresses, and otherwise as a DAG write does.
+func (a *API) requireSkillWrite(ctx context.Context) error {
+	if _, ok := projectScopeFrom(ctx); ok {
+		return a.requireDAGWriteForWorkspace(ctx, "")
+	}
+	return a.requireDAGWrite(ctx)
+}
+
 // ListSkills lists the skill folders of the DAGs directory, sorted by name. The
 // list holds the skills that break the format too, with their errors.
 func (a *API) ListSkills(ctx context.Context, _ api.ListSkillsRequestObject) (api.ListSkillsResponseObject, error) {
@@ -142,7 +151,7 @@ func (a *API) GetSkill(ctx context.Context, request api.GetSkillRequestObject) (
 
 // UpdateSkill validates and saves SKILL.md. Requires developer role or above.
 func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObject) (api.UpdateSkillResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -177,7 +186,7 @@ func (a *API) UpdateSkill(ctx context.Context, request api.UpdateSkillRequestObj
 // DeleteSkill deletes the folder of a skill with every file. Requires developer
 // role or above.
 func (a *API) DeleteSkill(ctx context.Context, request api.DeleteSkillRequestObject) (api.DeleteSkillResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -248,7 +257,7 @@ func (a *API) GetSkillFile(ctx context.Context, request api.GetSkillFileRequestO
 
 // PutSkillFile writes one file of references/, assets/ or scripts/.
 func (a *API) PutSkillFile(ctx context.Context, request api.PutSkillFileRequestObject) (api.PutSkillFileResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
@@ -294,7 +303,7 @@ func (a *API) PutSkillFile(ctx context.Context, request api.PutSkillFileRequestO
 
 // DeleteSkillFile deletes one file of a skill.
 func (a *API) DeleteSkillFile(ctx context.Context, request api.DeleteSkillFileRequestObject) (api.DeleteSkillFileResponseObject, error) {
-	if err := a.requireDAGWrite(ctx); err != nil {
+	if err := a.requireSkillWrite(ctx); err != nil {
 		return nil, err
 	}
 	if !skill.IsSafeFolderName(request.Name) {
