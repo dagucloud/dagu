@@ -126,7 +126,8 @@ function ToolArguments({
     }),
     [form]
   );
-  const { ObjectField } = registry.fields;
+  // The registry always holds rjsf's own ObjectField.
+  const ObjectField = registry.fields.ObjectField!;
   const others = Object.entries(values).filter(
     ([key, value]) => value !== undefined && !hasOwn(shape.properties, key)
   );

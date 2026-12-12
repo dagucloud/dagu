@@ -115,7 +115,9 @@ export function ModeToggle<M extends string>({
   mode: M;
   disabled: boolean;
   className?: string;
-  onChange(mode: M): void;
+  // A property, not a method: a method's parameter is bivariant and lets
+  // TypeScript widen M to string at the callers.
+  onChange: (mode: M) => void;
 }): ReactElement {
   return (
     <div

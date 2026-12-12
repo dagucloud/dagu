@@ -3,11 +3,13 @@
 
 import { vi } from 'vitest';
 import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
-import type { ConnectionTool } from '@/features/dags/components/dag-editor/connectionSchema';
+import type {
+  ConnectionTool,
+  EditorConnectionTools,
+} from '@/features/dags/components/dag-editor/connectionSchema';
 import type {
   EditorConnectionHint,
   EditorConnections,
-  EditorConnectionTools,
   JSONSchema,
 } from '../../contracts';
 import { buildUiSchema } from '../widgets';
