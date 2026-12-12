@@ -34,17 +34,17 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 		return nil, err
 	}
 	mapping := a.currentOIDCMapping()
-	workspaceSync := a.oidcWorkspaceSync(mapping)
+	projectAccessSync := a.oidcProjectAccessSync(mapping)
 
 	apiUsers := make([]api.User, len(users))
 	for i, user := range users {
 		apiUsers[i] = grants.toAPIUser(user)
 	}
 	return api.ListUsers200JSONResponse{
-		Users:                           apiUsers,
-		OidcWorkspaceAccessSyncEnabled:  &workspaceSync,
-		ManagedRoleProviders:            a.managedProviders(a.oidcRoleSync(mapping)),
-		ManagedWorkspaceAccessProviders: a.managedProviders(workspaceSync),
+		Users:                         apiUsers,
+		OidcProjectAccessSyncEnabled:  &projectAccessSync,
+		ManagedRoleProviders:          a.managedProviders(a.oidcRoleSync(mapping)),
+		ManagedProjectAccessProviders: a.managedProviders(projectAccessSync),
 	}, nil
 }
 
@@ -95,7 +95,7 @@ func (a *API) currentOIDCMapping() config.OIDCRoleMapping {
 	return a.config.Server.Auth.OIDC.RoleMapping
 }
 
-func (a *API) oidcWorkspaceSync(mapping config.OIDCRoleMapping) bool {
+func (a *API) oidcProjectAccessSync(mapping config.OIDCRoleMapping) bool {
 	return a.oidcSyncEnabled(mapping) && mapping.WorkspaceAccessPolicyActive()
 }
 

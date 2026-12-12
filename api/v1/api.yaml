@@ -24593,25 +24593,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/User"
-        oidcWorkspaceAccessSyncEnabled:
+        oidcProjectAccessSyncEnabled:
           type: boolean
-          description: "Whether OIDC workspace access is synchronized by this node"
+          description: "Whether this node synchronizes the project access of OIDC users at login"
         managedRoleProviders:
           type: array
           description: "Authentication providers that synchronize user roles at login on this node"
           uniqueItems: true
           items:
             $ref: "#/components/schemas/UserAuthProvider"
-        managedWorkspaceAccessProviders:
+        managedProjectAccessProviders:
           type: array
-          description: "Authentication providers that synchronize workspace access at login on this node"
+          description: "Authentication providers that synchronize project access at login on this node"
           uniqueItems: true
           items:
             $ref: "#/components/schemas/UserAuthProvider"
       required:
         - users
         - managedRoleProviders
-        - managedWorkspaceAccessProviders
+        - managedProjectAccessProviders
 
     APIKey:
       type: object

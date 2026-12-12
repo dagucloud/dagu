@@ -35,7 +35,7 @@ type UserFormModalProps = {
   open: boolean;
   user?: User;
   managedRoleProviders?: UserAuthProvider[];
-  managedWorkspaceAccessProviders?: UserAuthProvider[];
+  managedProjectAccessProviders?: UserAuthProvider[];
   onClose: () => void;
   onSuccess: () => void;
 };
@@ -53,7 +53,7 @@ export function UserFormModal({
   open,
   user,
   managedRoleProviders = [],
-  managedWorkspaceAccessProviders = [],
+  managedProjectAccessProviders = [],
   onClose,
   onSuccess,
 }: UserFormModalProps) {
@@ -66,18 +66,18 @@ export function UserFormModal({
     isEditing &&
     !!user.authProvider &&
     managedRoleProviders.includes(user.authProvider);
-  const workspaceAccessManaged =
+  const projectAccessManaged =
     isEditing &&
     !!user.authProvider &&
-    managedWorkspaceAccessProviders.includes(user.authProvider);
-  const authorizationManaged = roleManaged || workspaceAccessManaged;
+    managedProjectAccessProviders.includes(user.authProvider);
+  const authorizationManaged = roleManaged || projectAccessManaged;
   const managedProviderLabel =
     user?.authProvider === UserAuthProvider.proxy ? 'Proxy' : 'SSO';
   let managedBadgeLabel = ts('Project access managed by {provider}', {
     provider: managedProviderLabel,
   });
   if (roleManaged) {
-    managedBadgeLabel = workspaceAccessManaged
+    managedBadgeLabel = projectAccessManaged
       ? ts('Managed by {provider}', { provider: managedProviderLabel })
       : ts('Role managed by {provider}', { provider: managedProviderLabel });
   }
@@ -118,11 +118,7 @@ export function UserFormModal({
     // An edit that leaves access as saved sends none, so needs no check.
     const changed =
       Object.keys(projectAccessPayload(projectAccess, user)).length > 0;
-    if (
-      !workspaceAccessManaged &&
-      changed &&
-      !hasProjectAccess(projectAccess)
-    ) {
+    if (!projectAccessManaged && changed && !hasProjectAccess(projectAccess)) {
       setError(t('common.needRole'));
       return;
     }
@@ -137,8 +133,7 @@ export function UserFormModal({
       // access, which a provider that manages only roles leaves to admins.
       const payload = {
         username,
-        ...(!workspaceAccessManaged &&
-          projectAccessPayload(projectAccess, user)),
+        ...(!projectAccessManaged && projectAccessPayload(projectAccess, user)),
       };
       const endpoint = user
         ? `${config.apiURL}/users/${user.id}?remoteNode=${remoteNode}`
@@ -235,9 +230,9 @@ export function UserFormModal({
             managedRole={roleManaged ? managedRole : undefined}
             roleDisabled={
               roleManaged &&
-              (workspaceAccessManaged || managedRole !== UserRole.viewer)
+              (projectAccessManaged || managedRole !== UserRole.viewer)
             }
-            grantsDisabled={workspaceAccessManaged}
+            grantsDisabled={projectAccessManaged}
           />
 
           <div className="flex justify-end gap-2 pt-2">

@@ -145,9 +145,9 @@ describe('UsersPage', () => {
           authProvider: UserAuthProvider.builtin,
         }),
       ],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedProjectAccessProviders: [UserAuthProvider.oidc],
     });
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -157,9 +157,9 @@ describe('UsersPage', () => {
   it('marks only the OIDC role as managed for role-only sync', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: false,
+      oidcProjectAccessSyncEnabled: false,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     expect(await screen.findByText('Role managed by SSO')).toBeVisible();
@@ -170,17 +170,17 @@ describe('UsersPage', () => {
     renderPage({
       users: [makeUser()],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     expect(await screen.findByText('SSO')).toBeVisible();
     expect(screen.queryByText('Managed by SSO')).not.toBeInTheDocument();
   });
 
-  it('supports older nodes that only report the OIDC sync flag', async () => {
+  it('falls back to the OIDC sync flag without provider lists', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
     } as UsersListResponse);
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -190,9 +190,9 @@ describe('UsersPage', () => {
     const user = userEvent.setup();
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcProjectAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedProjectAccessProviders: [UserAuthProvider.oidc],
     });
 
     await user.click(
@@ -217,7 +217,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [UserAuthProvider.proxy],
-      managedWorkspaceAccessProviders: [UserAuthProvider.proxy],
+      managedProjectAccessProviders: [UserAuthProvider.proxy],
     });
 
     expect(await screen.findByText('Managed by Proxy')).toBeVisible();
@@ -240,7 +240,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedProjectAccessProviders: [],
     });
 
     await user.click(
@@ -259,9 +259,9 @@ describe('UsersPage', () => {
         ok: true,
         json: async () => ({
           users: [makeUser()],
-          oidcWorkspaceAccessSyncEnabled: true,
+          oidcProjectAccessSyncEnabled: true,
           managedRoleProviders: [UserAuthProvider.oidc],
-          managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+          managedProjectAccessProviders: [UserAuthProvider.oidc],
         }),
       })
       .mockResolvedValueOnce({ ok: false });
@@ -309,7 +309,7 @@ describe('UsersPage', () => {
             open
             user={makeUser()}
             managedRoleProviders={[UserAuthProvider.oidc]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.oidc]}
+            managedProjectAccessProviders={[UserAuthProvider.oidc]}
             onClose={() => undefined}
             onSuccess={onSuccess}
           />
@@ -514,7 +514,7 @@ describe('UsersPage', () => {
                 ],
               })}
               managedRoleProviders={[UserAuthProvider.oidc]}
-              managedWorkspaceAccessProviders={[]}
+              managedProjectAccessProviders={[]}
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
@@ -552,7 +552,7 @@ describe('UsersPage', () => {
               username: 'proxy-user',
             })}
             managedRoleProviders={[UserAuthProvider.proxy]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.proxy]}
+            managedProjectAccessProviders={[UserAuthProvider.proxy]}
             onClose={() => undefined}
             onSuccess={() => undefined}
           />

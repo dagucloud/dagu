@@ -45,11 +45,11 @@ type UsersListResponse = components['schemas']['UsersListResponse'];
 function AuthProviderBadge({
   user,
   managedRoleProviders,
-  managedWorkspaceAccessProviders,
+  managedProjectAccessProviders,
 }: {
   user: User;
   managedRoleProviders: UserAuthProvider[];
-  managedWorkspaceAccessProviders: UserAuthProvider[];
+  managedProjectAccessProviders: UserAuthProvider[];
 }) {
   const { ts } = useI18n();
   const provider = user.authProvider ?? UserAuthProvider.builtin;
@@ -58,12 +58,11 @@ function AuthProviderBadge({
   }
   const providerLabel = provider === UserAuthProvider.oidc ? 'SSO' : 'Proxy';
   const roleManaged = managedRoleProviders.includes(provider);
-  const workspaceAccessManaged =
-    managedWorkspaceAccessProviders.includes(provider);
-  if (!roleManaged && !workspaceAccessManaged) {
+  const projectAccessManaged = managedProjectAccessProviders.includes(provider);
+  if (!roleManaged && !projectAccessManaged) {
     return providerLabel;
   }
-  if (roleManaged && workspaceAccessManaged) {
+  if (roleManaged && projectAccessManaged) {
     return (
       <Badge variant="info">
         {ts('Managed by {provider}', { provider: providerLabel })}
@@ -100,7 +99,7 @@ export default function UsersPage() {
   const [managedRoleProviders, setManagedRoleProviders] = useState<
     UserAuthProvider[]
   >([]);
-  const [managedWorkspaceAccessProviders, setManagedWorkspaceAccessProviders] =
+  const [managedProjectAccessProviders, setManagedProjectAccessProviders] =
     useState<UserAuthProvider[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -123,7 +122,7 @@ export default function UsersPage() {
     setError(null);
     setUsers([]);
     setManagedRoleProviders([]);
-    setManagedWorkspaceAccessProviders([]);
+    setManagedProjectAccessProviders([]);
     setShowCreateModal(false);
     setEditingUser(null);
     setResetPasswordUser(null);
@@ -150,10 +149,10 @@ export default function UsersPage() {
       setUsers(data.users || []);
       const roleProviders =
         data.managedRoleProviders ??
-        (data.oidcWorkspaceAccessSyncEnabled ? [UserAuthProvider.oidc] : []);
+        (data.oidcProjectAccessSyncEnabled ? [UserAuthProvider.oidc] : []);
       setManagedRoleProviders(roleProviders);
-      setManagedWorkspaceAccessProviders(
-        data.managedWorkspaceAccessProviders ?? roleProviders
+      setManagedProjectAccessProviders(
+        data.managedProjectAccessProviders ?? roleProviders
       );
       setError(null);
     } catch (err) {
@@ -347,8 +346,8 @@ export default function UsersPage() {
                     <AuthProviderBadge
                       user={user}
                       managedRoleProviders={managedRoleProviders}
-                      managedWorkspaceAccessProviders={
-                        managedWorkspaceAccessProviders
+                      managedProjectAccessProviders={
+                        managedProjectAccessProviders
                       }
                     />
                   </TableCell>
@@ -449,7 +448,7 @@ export default function UsersPage() {
         open={!!editingUser}
         user={editingUser || undefined}
         managedRoleProviders={managedRoleProviders}
-        managedWorkspaceAccessProviders={managedWorkspaceAccessProviders}
+        managedProjectAccessProviders={managedProjectAccessProviders}
         onClose={() => setEditingUser(null)}
         onSuccess={() => {
           setEditingUser(null);

@@ -10352,12 +10352,12 @@ export interface components {
         /** @description Response containing list of users */
         UsersListResponse: {
             users: components["schemas"]["User"][];
-            /** @description Whether OIDC workspace access is synchronized by this node */
-            oidcWorkspaceAccessSyncEnabled?: boolean;
+            /** @description Whether this node synchronizes the project access of OIDC users at login */
+            oidcProjectAccessSyncEnabled?: boolean;
             /** @description Authentication providers that synchronize user roles at login on this node */
             managedRoleProviders: components["schemas"]["UserAuthProvider"][];
-            /** @description Authentication providers that synchronize workspace access at login on this node */
-            managedWorkspaceAccessProviders: components["schemas"]["UserAuthProvider"][];
+            /** @description Authentication providers that synchronize project access at login on this node */
+            managedProjectAccessProviders: components["schemas"]["UserAuthProvider"][];
         };
         /** @description API key information */
         APIKey: {
