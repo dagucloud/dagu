@@ -2269,14 +2269,24 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. A
 // run that needs a sandbox, and that only a worker with a sandbox mode could
-// take now, gets the error of Spec 092.
+// take now, gets the error of Spec 092. A run outside the default project's
+// own DAGs whose matching workers all lack projects is told so. Neither names
+// a worker, since the run's readers need not see the worker list.
 func (h *Handler) heldDispatchError(ctx context.Context, task *dispatch.DispatchTask) string {
-	if task.NeedsSandbox {
+	if task.NeedsSandbox || task.Project != (dispatch.ProjectScope{}) {
 		workers, err := h.listHealthyWorkers(ctx)
 		current := &coordinatorv1.Task{WorkerSelector: task.WorkerSelector, TargetWorkerId: task.TargetWorkerID, Project: convert.ProjectScopeToProto(task.Project)}
-		needs := func() taskNeeds { return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: true} }
-		if err == nil && errors.Is(workerShortfall(workers, current, needs), errNoSandboxWorkers) {
-			return errNoSandboxWorkers.Error()
+		needs := func() taskNeeds {
+			return taskNeeds{connectionConsumers: task.ConnectionConsumers, sandbox: task.NeedsSandbox}
+		}
+		if err == nil {
+			switch shortfall := workerShortfall(workers, current, needs); {
+			case errors.Is(shortfall, errNoSandboxWorkers):
+				return errNoSandboxWorkers.Error()
+			case errors.Is(shortfall, errNoProjectWorkers):
+				return heldDispatchFailure(task, h.workerWaitTimeout) +
+					"; the run needs a worker that supports projects, and the matching workers do not: upgrade them"
+			}
 		}
 	}
 	return heldDispatchFailure(task, h.workerWaitTimeout)
