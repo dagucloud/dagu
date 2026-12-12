@@ -910,6 +910,41 @@ describe('ConnectionField', () => {
     expect(onChange.mock.lastCall?.[0]).toEqual({ connection: 'reports' });
   });
 
+  // A connection added under the name that the field already holds is the
+  // field's own value, so the line of the value alone offers to connect it.
+  it('shows one line for an added connection that the field names', async () => {
+    const user = userEvent.setup();
+    const server: Server = { list: [github] };
+    renderLive({ connection: 'reports' }, server);
+
+    await addReports(
+      user,
+      server,
+      reports(
+        ConnectionStatus.pending,
+        'invalid_client: The client secret is wrong.'
+      )
+    );
+
+    expect(
+      await screen.findAllByRole('button', { name: 'Connect reports' })
+    ).toHaveLength(1);
+    expect(
+      screen.getAllByText('invalid_client: The client secret is wrong.')
+    ).toHaveLength(1);
+    expect(
+      screen.queryByText('reports was added but is not connected yet.')
+    ).toBeNull();
+
+    api.routes['POST /connections/{name}/token'] = () => {
+      server.list = [github, reports(ConnectionStatus.connected)];
+      return {};
+    };
+    await user.click(screen.getByRole('button', { name: 'Connect reports' }));
+    expect(await within(trigger()).findByText('Connected')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Connect reports' })).toBeNull();
+  });
+
   // The field takes an added connection only while it keeps the value that
   // it had: a pick made while the list is read wins.
   it('keeps a connection picked while the list is read', async () => {

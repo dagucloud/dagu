@@ -464,8 +464,10 @@ function ConnectionPicker({
       </p>
     );
   }
+  // An added connection that the field already names has the line of the
+  // value, once the list names it too.
   const addedLine =
-    manages && actions.added ? (
+    manages && actions.added && actions.added !== attention?.name ? (
       <AddedLine
         name={actions.added}
         list={list}
