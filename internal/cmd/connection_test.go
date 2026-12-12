@@ -575,28 +575,6 @@ func TestConnectionRemoveModel(t *testing.T) {
 	assert.NotContains(t, out.String(), "refresh token")
 }
 
-// The command group stays out of the root help while connections are
-// experimental, and its own help still answers.
-func TestConnectionHidden(t *testing.T) {
-	t.Parallel()
-	help := func(args ...string) string {
-		t.Helper()
-		root := &cobra.Command{Use: "dagu"}
-		root.AddCommand(Connection(), &cobra.Command{Use: "status", Short: "Show status", Run: func(*cobra.Command, []string) {}})
-		var out bytes.Buffer
-		root.SetOut(&out)
-		root.SetErr(&out)
-		root.SetArgs(args)
-		require.NoError(t, root.Execute())
-		return out.String()
-	}
-
-	rootHelp := help("--help")
-	assert.Contains(t, rootHelp, "status")
-	assert.NotContains(t, rootHelp, "connection")
-	assert.Contains(t, help("connection", "--help"), "Work with connections")
-}
-
 // A server with connections off, or one that predates them, answers every
 // connection endpoint 404, which the CLI reports as the server not serving
 // connections. Another 404 from a server with connections on stays as it

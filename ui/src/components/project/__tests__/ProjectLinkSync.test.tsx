@@ -114,6 +114,18 @@ describe('ProjectLinkSync', () => {
     await waitFor(() => expect(location()).toBe('/views/v1?project=default'));
   });
 
+  // A list page that shows a saved view addresses the view, whose ID is its
+  // own project's.
+  it.each(['/dag-runs', '/dags', '/artifacts'])(
+    'names the selected project in the address of %s with a saved view',
+    async (list) => {
+      renderLink(`${list}?view=v1`);
+      await waitFor(() =>
+        expect(location()).toBe(`${list}?view=v1&project=default`)
+      );
+    }
+  );
+
   // Naming another project in its place would point the address at a page
   // of the same name there.
   it('keeps a link to a project the user cannot see', () => {
@@ -131,8 +143,8 @@ describe('ProjectLinkSync', () => {
   });
 
   it('leaves the address of a list page as it is', () => {
-    renderLink('/dags?labels=nightly');
-    expect(location()).toBe('/dags?labels=nightly');
+    renderLink('/dags?view=all&labels=nightly');
+    expect(location()).toBe('/dags?view=all&labels=nightly');
   });
 
   it('ignores a link on a node that lists no projects', () => {

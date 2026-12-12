@@ -2,12 +2,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ConnectionProviderName,
+  ConnectionStatus,
   ValidationIssueSeverity,
   ValidationIssueSource,
 } from '@/api/v1/schema';
-import type { StepView, ValidationIssue } from '../../contracts';
+import type {
+  EditorConnections,
+  JSONSchema,
+  StepView,
+  ValidationIssue,
+} from '../../contracts';
 import {
   FORM_CONTROLS,
   PARAMETERS_DEBOUNCE_MS,
@@ -19,12 +27,20 @@ import {
   routerStep,
   schemaSample,
 } from './fixtures';
+import { realSchema } from './realSchema';
+
+vi.mock('@/pages/connections/shared', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useConnectionAccess: () => ({ canTest: true, canManage: true }),
+}));
 
 function setup(
   step: StepView,
   options: {
     readOnly?: boolean;
     fieldIssues?: Record<string, ValidationIssue[]>;
+    schema?: JSONSchema;
+    connections?: EditorConnections;
   } = {}
 ) {
   const onEdit = vi.fn();
@@ -34,10 +50,12 @@ function setup(
       readOnly={options.readOnly ?? false}
       onEdit={onEdit}
       fieldIssues={options.fieldIssues ?? {}}
-      schema={schemaSample}
+      schema={options.schema ?? schemaSample}
       customActions={[]}
+      connections={options.connections}
       candidates={[]}
-    />
+    />,
+    { wrapper: MemoryRouter }
   );
   return { ...view, onEdit };
 }
@@ -195,5 +213,89 @@ describe('ParametersSection', () => {
       )
     ).toBeInTheDocument();
     expect(screen.getByTestId('ve-other-keys')).toHaveTextContent('a');
+  });
+});
+
+describe.skipIf(!realSchema)('ParametersSection connection field', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const connections: EditorConnections = {
+    state: 'ready',
+    list: [
+      {
+        name: 'github',
+        provider: ConnectionProviderName.oauth2,
+        status: ConnectionStatus.connected,
+        tools: { state: 'none' },
+      },
+      {
+        name: 'gitlab',
+        provider: ConnectionProviderName.oauth2,
+        status: ConnectionStatus.connected,
+        tools: { state: 'none' },
+      },
+    ],
+    refresh: vi.fn(),
+  };
+  const step = (connection: string): StepView => ({
+    ...httpStep,
+    value: {
+      ...httpStep.value,
+      with: { method: 'GET', url: 'https://api.github.com', connection },
+    },
+  });
+  const show = (name: string) =>
+    setup(step(name), { schema: realSchema!, connections });
+  const trigger = () => screen.getByRole('button', { name: /^connection/ });
+
+  it('sets the picked connection in the step', () => {
+    const { onEdit } = show('github');
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole('option', { name: /^gitlab/ }));
+    wait();
+
+    expect(onEdit).toHaveBeenCalledWith({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'connection'],
+      value: 'gitlab',
+    });
+  });
+
+  it('removes the key from the step when cleared', () => {
+    const { onEdit } = show('github');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Clear the connection' })
+    );
+    wait();
+
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    expect(onEdit).toHaveBeenCalledWith({
+      kind: 'setStepField',
+      step: 'steps[0]',
+      path: ['with', 'connection'],
+      value: undefined,
+    });
+  });
+
+  it('shows the issue of the connection under the field', () => {
+    const issue: ValidationIssue = {
+      severity: ValidationIssueSeverity.warning,
+      source: ValidationIssueSource.connection,
+      message: 'connection "gone" is not in project "ops"',
+      fieldPath: 'steps[0].with.connection',
+    };
+    setup(step('gone'), {
+      schema: realSchema!,
+      connections,
+      fieldIssues: { 'with.connection': [issue] },
+    });
+
+    const box = document.querySelector(
+      '[data-field-path="with.connection"]'
+    ) as HTMLElement;
+    expect(box).toHaveTextContent('Unknown connection');
+    expect(box).toHaveTextContent(issue.message);
   });
 });

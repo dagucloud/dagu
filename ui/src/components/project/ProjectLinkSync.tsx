@@ -53,7 +53,10 @@ export function ProjectLinkSync(): null {
   // project in its place would point the address at a resource of the same
   // name there.
   const unnamed =
-    loaded && !!project && !linked && showsProjectResource(location.pathname);
+    loaded &&
+    !!project &&
+    !linked &&
+    showsProjectResource(location.pathname, location.search);
   React.useEffect(() => {
     if (!unnamed) return;
     const query = new URLSearchParams(location.search);

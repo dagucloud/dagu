@@ -93,12 +93,24 @@ const RESOURCE_LISTS: Record<string, string> = {
   views: '/',
 };
 
+// A list page that shows one saved view with ?view=<id>, or all of its items
+// with ?view=all.
+const SAVED_VIEW_LIST_PAGE = /^\/(dags|dag-runs|artifacts)\/?$/i;
+const ALL_ITEMS_VIEW = 'all';
+
 /**
- * Whether the page at pathname shows one resource of a project, so that its
- * address names the project.
+ * Whether the page at pathname and search shows one resource of a project,
+ * so that its address names the project. A list page that shows a saved
+ * view does: the view is its project's.
  */
-export function showsProjectResource(pathname: string): boolean {
-  return PROJECT_RESOURCE_PAGE.test(pathname);
+export function showsProjectResource(
+  pathname: string,
+  search: string
+): boolean {
+  if (PROJECT_RESOURCE_PAGE.test(pathname)) return true;
+  if (!SAVED_VIEW_LIST_PAGE.test(pathname)) return false;
+  const view = new URLSearchParams(search).get('view')?.trim() ?? '';
+  return view !== '' && view !== ALL_ITEMS_VIEW;
 }
 
 /**

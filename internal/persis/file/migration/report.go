@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/dirlock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/project"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -48,6 +49,15 @@ type ReportProject struct {
 	// BaseConfigV2Order reports that the project reads its base config in
 	// v2's order, until its own base.yaml exists.
 	BaseConfigV2Order bool `json:"baseConfigV2Order"`
+	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
+	// Views count the workspace's own settings and saved views that move
+	// into the project. The global settings the project gets a copy of are
+	// listed apart.
+	Secrets            int `json:"secrets"`
+	ProfileDefaults    int `json:"profileDefaults"`
+	NotificationRoutes int `json:"notificationRoutes"`
+	IncidentPolicies   int `json:"incidentPolicies"`
+	Views              int `json:"views"`
 	// StateDir holds the project's state. RunsDir, LogDir, ArtifactDir, and
 	// RunWorkDir hold its runs, their logs, their artifacts, and their
 	// working directories; a path set in config.yaml places each of these
@@ -66,6 +76,9 @@ type ReportMove struct {
 	// Stays lists the directories in From that stay where they are, such as
 	// the admin logs in the log directory.
 	Stays []string `json:"stays,omitempty"`
+	// Note tells what happens to the entries after the move, as when those
+	// of a workspace move on to its project.
+	Note string `json:"note,omitempty"`
 }
 
 // AttentionGroup is a kind of item that needs an admin's attention. Kind
@@ -205,7 +218,12 @@ func (m *Migrator) logReport(ctx context.Context) {
 		logger.Info(ctx, "Made a workspace into a project",
 			slog.String("workspace", p.DisplayName),
 			slog.String("project", p.Name),
-			slog.Int("files-in-place", len(p.Files)))
+			slog.Int("files-in-place", len(p.Files)),
+			slog.Int("secrets", p.Secrets),
+			slog.Int("profile-defaults", p.ProfileDefaults),
+			slog.Int("notification-routes", p.NotificationRoutes),
+			slog.Int("incident-policies", p.IncidentPolicies),
+			slog.Int("views", p.Views))
 	}
 	for _, group := range report.Attention {
 		logger.Warn(ctx, "Needs attention after the migration to projects: "+group.Title,
@@ -261,6 +279,9 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		return nil, err
 	}
 	if report.Projects, err = reportProjects(cfg, plan); err != nil {
+		return nil, err
+	}
+	if err := countOwnSettings(ctx, cfg, report.Projects); err != nil {
 		return nil, err
 	}
 
@@ -398,12 +419,32 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 	return report, nil
 }
 
+// workspaceEntriesNote notes on the move of a store of settings that the
+// entries of each workspace then move to its project, as many as the report
+// counts with the project; the routes and policies v2 never applied are
+// dropped.
+const workspaceEntriesNote = "Each workspace's own entries then move on to its project, as counted with the project."
+
 // stateMoves returns each path of v2's state of the default project that
 // exists, with where it moves and, as the moves of its entries one by one
 // leave them, the directories in it that stay.
 func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 	moves := []ReportMove{}
 	dirs := persisfile.DefaultProjectV2StateDirs(cfg)
+	to, err := cfg.ProjectPaths(project.DefaultName)
+	if err != nil {
+		return nil, err
+	}
+	// The stores whose workspace entries move on, each in the directory of
+	// its collection's name.
+	settings := make(map[string]bool)
+	for _, name := range []string{
+		persis.CollectionSecrets, persis.CollectionProfiles,
+		persis.CollectionNotifications, persis.CollectionIncidents,
+	} {
+		settings[filepath.Join(to.SettingsDir, name)] = true
+	}
+	settings[filepath.Clean(to.ViewsDir)] = true
 	for i, dir := range dirs {
 		info, err := os.Lstat(dir.V2)
 		switch {
@@ -413,6 +454,9 @@ func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 			return nil, err
 		}
 		mv := ReportMove{From: dir.V2, To: dir.Dir}
+		if settings[filepath.Clean(dir.Dir)] {
+			mv.Note = workspaceEntriesNote
+		}
 		kept := keptPaths(cfg, dirs, i)
 		if !info.Mode().IsRegular() && (dir.Holds != nil || holdsAny(dir.V2, kept)) {
 			entries, err := os.ReadDir(dir.V2)

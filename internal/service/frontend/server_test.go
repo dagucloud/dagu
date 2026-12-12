@@ -1409,6 +1409,55 @@ func TestConnectionAttentionTopicNeedsConnections(t *testing.T) {
 	assert.Contains(t, body, topicEvent("connectionattention:all"))
 }
 
+// A change that the server's connection store reports wakes the attention
+// topic once the SSE route is set up, so the topic reads the count again.
+func TestConnectionChangeWakesAttentionTopic(t *testing.T) {
+	t.Parallel()
+	rootDir := t.TempDir()
+	srv := &Server{
+		config: &config.Config{
+			Paths: config.PathsConfig{
+				DAGsDir:         filepath.Join(rootDir, "dags"),
+				SuspendFlagsDir: filepath.Join(rootDir, "flags"),
+				DAGRunsDir:      filepath.Join(rootDir, "dag-runs"),
+				QueueDir:        filepath.Join(rootDir, "queue"),
+			},
+			ConnectionsEnabled: true,
+		},
+		apiV1:         &apiv1.API{},
+		eventService:  eventstore.New(nil),
+		connectEvents: &ConnectEvents{},
+	}
+	srv.setupSSERoute(testContext(t), chi.NewMux(), "/api/v1")
+	t.Cleanup(func() {
+		if srv.appStream != nil {
+			srv.appStream.Shutdown()
+		}
+		srv.sseMultiplexer.Shutdown()
+	})
+	srv.sseMultiplexer.SetMinInterval(sse.TopicTypeConnectionAttention, 0)
+	var fetches atomic.Int64
+	srv.sseMultiplexer.RegisterFetcher(sse.TopicTypeConnectionAttention, func(context.Context, string) (any, error) {
+		return map[string]any{"fetches": fetches.Add(1)}, nil
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/events/stream?topic="+url.QueryEscape("connectionattention:all"), nil)
+		sse.NewMultiplexHandler(srv.sseMultiplexer, nil, nil).HandleStream(httptest.NewRecorder(), req.WithContext(ctx))
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	require.Eventually(t, func() bool { return fetches.Load() == 1 }, time.Second, 10*time.Millisecond)
+
+	srv.connectEvents.Changed()
+	require.Eventually(t, func() bool { return fetches.Load() == 2 }, 3*time.Second, 10*time.Millisecond)
+}
+
 // A reset of the stream of app events tells of files, not of runs: the change
 // feed keeps its changes, so the lists do not read all their activity again.
 func TestAppStreamResetKeepsRunChanges(t *testing.T) {

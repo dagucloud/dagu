@@ -192,6 +192,9 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 			base += " (v2's order)"
 		}
 		writeWrapped(w, "    ", base)
+		if settings := ownSettings(p); settings != "" {
+			writeWrapped(w, "    ", "from the workspace: "+settings)
+		}
 		apart := func(dir string) bool {
 			return dir != "" && !strings.HasPrefix(dir, p.StateDir+string(filepath.Separator))
 		}
@@ -221,6 +224,9 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 		for _, path := range mv.Stays {
 			_, _ = fmt.Fprintf(w, "    stays where it is: %s\n", path)
 		}
+		if mv.Note != "" {
+			writeWrapped(w, "    ", mv.Note)
+		}
 	}
 
 	if len(report.Attention) == 0 {
@@ -235,6 +241,27 @@ func writeMigrationReport(w io.Writer, cfg *config.Config, report *migration.Rep
 		}
 		writeWrapped(w, "    ", "What to do: "+group.Action)
 	}
+}
+
+// ownSettings describes the settings of p's workspace that move into p, as
+// "2 secrets, 1 incident policy", or returns "" when none do.
+func ownSettings(p migration.ReportProject) string {
+	var parts []string
+	for _, setting := range []struct {
+		count     int
+		one, many string
+	}{
+		{p.Secrets, "secret", "secrets"},
+		{p.ProfileDefaults, "profile default", "profile defaults"},
+		{p.NotificationRoutes, "notification route", "notification routes"},
+		{p.IncidentPolicies, "incident policy", "incident policies"},
+		{p.Views, "saved view", "saved views"},
+	} {
+		if setting.count > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", setting.count, plural(setting.count, setting.one, setting.many)))
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeWrapped writes text indented by indent, wrapped at previewWidth

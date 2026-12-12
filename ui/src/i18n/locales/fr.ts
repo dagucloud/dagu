@@ -1504,6 +1504,16 @@ export const baseFrench = {
   'Other keys': 'Autres clés',
   'No form for the parameters of this action. Edit them in the YAML section.':
     'Aucun formulaire pour les paramètres de cette action. Modifiez-les dans la section YAML.',
+  'Choose a connection': 'Choisir une connexion',
+  'Search connections': 'Rechercher des connexions',
+  'No matching connections': 'Aucune connexion correspondante',
+  'No connection that this field can use yet.':
+    'Aucune connexion utilisable par ce champ pour l’instant.',
+  'Unknown connection': 'Connexion inconnue',
+  'Not for this field': 'Inutilisable dans ce champ',
+  'Use the name {name}': 'Utiliser le nom {name}',
+  'Clear the connection': 'Effacer la connexion',
+  'Open the connection to fix it': 'Ouvrir la connexion pour la réparer',
   'Edit the other fields in YAML': 'Modifiez les autres champs dans le YAML',
   Routes: 'Routes',
   'Add entry': 'Ajouter une entrée',
