@@ -589,14 +589,19 @@ jobs:
       # Main saves the cache before the tests run, so a commit whose tests
       # fail or run out of time still leaves its build to the next one.
       # GitHub evicts caches when the repository holds too much, and the job
-      # takes several minutes longer without this one.
+      # takes several minutes longer without this one. Neither step can fail
+      # or hold up the tests, and an untrimmed cache is not saved.
       - name: Trim Go caches
+        id: trim
         if: ${{ github.ref == 'refs/heads/main' }}
+        continue-on-error: true
         shell: bash
         run: scripts/ci/trim-go-cache.sh
 
       - name: Save Go caches
-        if: ${{ github.ref == 'refs/heads/main' }}
+        if: ${{ github.ref == 'refs/heads/main' && steps.trim.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 6
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go.outputs.cache-paths }}
