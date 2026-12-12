@@ -11,7 +11,7 @@ import {
 } from 'react';
 import { mutate as globalMutate } from 'swr';
 import { useConfig } from './ConfigContext';
-import { useProjectRole } from './ProjectContext';
+import { useProjectRole, useProjects } from './ProjectContext';
 import { components, UserRole } from '@/api/v1/schema';
 import { sseManager } from '@/hooks/SSEManager';
 import {
@@ -226,6 +226,18 @@ export function useIsAdmin(): boolean {
 }
 
 /**
+ * Whether the user can open the API keys page: an admin, or a manager of a
+ * project, who manages the keys limited to the projects they manage.
+ */
+export function useCanManageAPIKeys(): boolean {
+  const isAdmin = useIsAdmin();
+  const { projects } = useProjects();
+  return (
+    isAdmin || projects.some((project) => project.role === UserRole.manager)
+  );
+}
+
+/**
  * The user's role for what the server keeps per project, such as nodes and
  * webhooks: while requests name a project, the role in that project.
  */
@@ -288,13 +300,20 @@ export function useCanWriteCalendars(): boolean {
 export const useCanWriteForWorkspace: (workspace?: string | null) => boolean =
   useCanWrite;
 
-/** Whether the user can change saved views, which takes the developer role. */
+/**
+ * Whether the user can change saved views, which takes the developer role
+ * server-wide or in the selected project. The server checks each view.
+ */
 export function useCanManageViews(): boolean {
   const { user } = useAuth();
   const config = useConfig();
+  const projectRole = useProjectRole();
   if (config.authMode !== 'builtin') return config.permissions.writeDags;
   if (!user) return false;
-  return roleAtLeast(user.role, UserRole.developer);
+  return (
+    roleAtLeast(user.role, UserRole.developer) ||
+    roleAtLeast(projectRole, UserRole.developer)
+  );
 }
 
 /**

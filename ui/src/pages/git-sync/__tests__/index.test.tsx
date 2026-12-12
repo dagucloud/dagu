@@ -255,6 +255,11 @@ describe('GitSyncPage', () => {
       screen.getByRole('heading', { name: 'Git sync is not configured' })
     ).toBeVisible();
     expect(
+      screen.getByText(/to sync the DAGs and Wiki pages/)
+    ).toHaveTextContent(
+      'Set git_sync in the server’s config.yaml to sync the DAGs and Wiki pages of the default project with a Git repository.'
+    );
+    expect(
       screen.queryByRole('button', { name: 'Set up Git sync' })
     ).not.toBeInTheDocument();
   });

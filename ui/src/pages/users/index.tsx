@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
+import { RoleBadge } from '@/components/project/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useHasFeature } from '@/hooks/useLicense';
@@ -332,15 +333,7 @@ export default function UsersPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    {user.role ? (
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
-                        {user.role}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        <I18nText text={'None'} />
-                      </span>
-                    )}
+                    <RoleBadge role={user.role} />
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     <AuthProviderBadge

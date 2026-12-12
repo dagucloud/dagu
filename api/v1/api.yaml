@@ -7865,7 +7865,7 @@ paths:
 
     post:
       summary: "Create incident provider"
-      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Developer, manager, or admin only."
+      description: "Creates an incident provider. Secret values are accepted in the request but are never returned. Admin only, since providers serve every project."
       operationId: "createIncidentProvider"
       tags:
         - "incidents"
@@ -7946,7 +7946,7 @@ paths:
 
     put:
       summary: "Update incident provider"
-      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Developer, manager, or admin only."
+      description: "Replaces an incident provider. Existing secret values are preserved when omitted. Admin only, since providers serve every project."
       operationId: "updateIncidentProvider"
       tags:
         - "incidents"
@@ -7997,7 +7997,7 @@ paths:
 
     delete:
       summary: "Delete incident provider"
-      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted."
+      description: "Deletes an incident provider. Providers referenced by incident routing cannot be deleted. Admin only, since providers serve every project."
       operationId: "deleteIncidentProvider"
       tags:
         - "incidents"
@@ -8039,7 +8039,7 @@ paths:
   /incident-providers/{providerId}/test:
     post:
       summary: "Send a test incident"
-      description: "Sends a test trigger and resolve event to one incident provider. Developer, manager, or admin only."
+      description: "Sends a test trigger and resolve event to one incident provider. Admin only, since providers serve every project."
       operationId: "testIncidentProvider"
       tags:
         - "incidents"

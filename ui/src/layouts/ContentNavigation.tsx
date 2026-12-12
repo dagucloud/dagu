@@ -8,6 +8,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -106,7 +107,8 @@ export function getBreadcrumbItems(
   pathname: string,
   t: Translate = (key) => translate('en', key),
   search = '',
-  connectionsEnabled = false
+  connectionsEnabled = false,
+  isAdmin = true
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -250,7 +252,8 @@ export function getBreadcrumbItems(
       'git-sync',
     ].includes(segments[0] ?? '')
   ) {
-    if (normalized !== '/administration') {
+    // Administration is an admin page; others reach these pages directly.
+    if (normalized !== '/administration' && isAdmin) {
       items.push({
         label: t('navigation.administration'),
         to: '/administration',
@@ -380,7 +383,14 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
-  const items = getBreadcrumbItems(pathname, t, search, connectionsEnabled);
+  const isAdmin = useIsAdmin();
+  const items = getBreadcrumbItems(
+    pathname,
+    t,
+    search,
+    connectionsEnabled,
+    isAdmin
+  );
 
   return (
     <div className="hidden min-h-12 items-center gap-3 border-b border-border bg-background/95 px-4 md:flex">

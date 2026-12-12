@@ -251,7 +251,9 @@ func (c *Context) refuseBlocked(target string) error {
 // dagTarget returns what a command loads for target, a DAG name or the path
 // of a DAG file: for a name that the addressed project's DAG directory
 // lacks, the existing file of that name that runs in place as the
-// project's. Any other target is returned as it is.
+// project's. A name the project lacks but other projects or the library
+// have fails with a dagElsewhereError. Any other target is returned as it
+// is.
 func (c *Context) dagTarget(target string) (string, error) {
 	if c.projectStores == nil || strings.ContainsAny(target, `/\`) {
 		return target, nil
@@ -271,7 +273,101 @@ func (c *Context) dagTarget(target string) (string, error) {
 			return file, nil
 		}
 	}
-	return target, nil
+	return target, c.dagElsewhere(target)
+}
+
+// dagElsewhereError says that the addressed project has no DAG of a name
+// that other projects or the library have, and how to reach it.
+type dagElsewhereError struct{ msg string }
+
+func (e *dagElsewhereError) Error() string { return e.msg }
+
+// dagElsewhere returns a dagElsewhereError for the DAG name that the
+// addressed project lacks, naming the other projects that have a DAG of
+// that name, as the API's 404 does, and the library's file of that name.
+// It returns nil when neither has one, or when the projects cannot be read,
+// so the command fails as it would otherwise.
+func (c *Context) dagElsewhere(name string) error {
+	others := c.projectsWithDAG(name)
+	library := ""
+	if dir := c.Config.Paths.AltDAGsDir; dir != "" {
+		library = cliDAGFileIn(name, dir)
+	}
+	if len(others) == 0 && library == "" {
+		return nil
+	}
+	msg := project.DAGNotFoundMessage(name, c.project.Name, others)
+	if library != "" {
+		msg += "; the library has one, which a command reaches by its file: " + library
+	}
+	switch len(others) {
+	case 0:
+	case 1:
+		msg += ". Run the command with --" + projectFlag.name + " " + others[0]
+	default:
+		msg += ". Run the command with --" + projectFlag.name + " <name>"
+	}
+	return &dagElsewhereError{msg: msg}
+}
+
+// cliDAGFileIn returns the DAG file that a command given the DAG name
+// resolves in dir, as it resolves the name in the addressed project, or ""
+// when that file does not exist.
+func cliDAGFileIn(name, dir string) string {
+	path, err := spec.ResolveDAGFile(name, dir)
+	if err != nil || !fileutil.IsFile(path) {
+		return ""
+	}
+	return path
+}
+
+// projectsWithDAG returns the projects other than the addressed one in
+// which a command resolves the DAG name, in their DAG directory or among
+// their files that run in place, in name order with the default project
+// first.
+func (c *Context) projectsWithDAG(name string) []string {
+	registry := projectregistry.New(c.Config.Paths.DataDir)
+	projects, err := registry.List(c)
+	if err != nil {
+		return nil
+	}
+	if !slices.ContainsFunc(projects, func(p project.Project) bool { return p.Name == project.DefaultName }) {
+		projects = append(projects, defaultProject())
+	}
+	names := make([]string, len(projects))
+	for i, p := range projects {
+		names[i] = p.Name
+	}
+	inPlace, err := registry.InPlace(c.Config.Paths.ProjectsDir).InPlaceFilesOf(c, names)
+	if err != nil {
+		inPlace = nil
+	}
+	stem := fileutil.TrimYAMLFileExtension(name)
+	var others []string
+	for _, p := range projects {
+		if strings.EqualFold(p.Name, c.project.Name) {
+			continue
+		}
+		paths, err := c.Config.ProjectPaths(p.Name)
+		if err != nil {
+			continue
+		}
+		baseConfig, err := c.Config.ProjectBaseConfig(p.Name)
+		if err != nil {
+			continue
+		}
+		// The project's base config lies in its DAG directory but is no DAG.
+		file := cliDAGFileIn(name, paths.DAGsDir)
+		found := file != "" && filepath.Clean(file) != filepath.Clean(baseConfig)
+		for _, file := range inPlace[p.Name] {
+			found = found || (fileutil.TrimYAMLFileExtension(filepath.Base(file)) == stem && fileutil.IsFile(file))
+		}
+		if found {
+			others = append(others, p.Name)
+		}
+	}
+	slices.SortFunc(others, project.CompareNames)
+	return others
 }
 
 // inPlaceFiles returns the recorded paths of the files that run in place as

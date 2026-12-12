@@ -2,24 +2,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   APIKeyAllowedSurfaces,
   APIKeyAttributionClass,
+  ProjectState,
   UserRole,
   type components,
 } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
+import {
+  ProjectContext,
+  type ProjectContextValue,
+} from '@/contexts/ProjectContext';
 import APIKeysPage from '..';
 import { APIKeyFormModal } from '../APIKeyFormModal';
 import { buildMCPServerURL } from '../mcpSetupPrompt';
+import userEvent from '@/test/userEvent';
+
+const auth = vi.hoisted(() => ({ admin: true }));
 
 vi.mock('@/contexts/AuthContext', () => ({
   TOKEN_KEY: 'daguToken',
-  useIsAdmin: () => true,
+  useIsAdmin: () => auth.admin,
+  useAuth: () => ({ user: { id: 'user-mgr1', username: 'mgr1' } }),
+  useCanManageAPIKeys: () => true,
 }));
 
 type APIKey = components['schemas']['APIKey'];
@@ -119,12 +135,23 @@ function makeAPIKey(id: string): APIKey {
   };
 }
 
+const NO_PROJECTS: ProjectContextValue = {
+  projects: [],
+  loaded: false,
+  error: null,
+  project: '',
+  selectProject: () => undefined,
+  refresh: () => undefined,
+};
+
 function renderPage({
   license,
   apiKeys,
+  projects = NO_PROJECTS,
 }: {
   license?: Partial<Config['license']>;
   apiKeys: APIKey[];
+  projects?: ProjectContextValue;
 }) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -135,9 +162,11 @@ function renderPage({
   render(
     <ConfigContext.Provider value={makeConfig(license)}>
       <AppBarContext.Provider value={appBarValue}>
-        <MemoryRouter>
-          <APIKeysPage />
-        </MemoryRouter>
+        <ProjectContext.Provider value={projects}>
+          <MemoryRouter>
+            <APIKeysPage />
+          </MemoryRouter>
+        </ProjectContext.Provider>
       </AppBarContext.Provider>
     </ConfigContext.Provider>
   );
@@ -153,6 +182,97 @@ describe('APIKeysPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    auth.admin = true;
+  });
+
+  /**
+   * Opens the create dialog as a manager of weather, and a developer of
+   * infra, who is not an admin, with one key of weather listed.
+   */
+  async function openCreateAsManager() {
+    auth.admin = false;
+    const project = (name: string, displayName: string, role: UserRole) => ({
+      name,
+      displayName,
+      createdAt: '2026-01-01T00:00:00Z',
+      state: ProjectState.active,
+      role,
+    });
+    const { fetchMock } = renderPage({
+      apiKeys: [
+        {
+          ...makeAPIKey('1'),
+          role: undefined,
+          projectGrants: [{ project: 'weather', role: UserRole.operator }],
+        },
+      ],
+      projects: {
+        ...NO_PROJECTS,
+        loaded: true,
+        project: 'weather',
+        projects: [
+          project('weather', 'Weather', UserRole.manager),
+          project('infra', 'Infrastructure', UserRole.developer),
+        ],
+      },
+    });
+    expect(await screen.findByText('Project roles only')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /create api key/i }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Name'), {
+      target: { value: 'ci' },
+    });
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Weather' }));
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ key: 'dagu_secret' }),
+    });
+    return { dialog, fetchMock };
+  }
+
+  /** Creates the key in dialog and returns the body of the request. */
+  async function createKey(
+    dialog: HTMLElement,
+    fetchMock: ReturnType<typeof vi.fn>
+  ) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+    await screen.findByText('API Key Created');
+    const calls = fetchMock.mock.calls;
+    const [, init] = calls[calls.length - 1] as [string, RequestInit];
+    return JSON.parse(init.body as string);
+  }
+
+  // A manager of a project who is not an admin manages the keys limited
+  // to the projects they manage.
+  it('lets a project manager create a key for the projects they manage', async () => {
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    expect(within(dialog).getByLabelText('Server-wide role')).toBeDisabled();
+    expect(
+      within(dialog).queryByText('Infrastructure')
+    ).not.toBeInTheDocument();
+    const body = await createKey(dialog, fetchMock);
+    expect(body).toMatchObject({
+      projectGrants: [{ project: 'weather', role: UserRole.viewer }],
+    });
+    expect(body).not.toHaveProperty('role');
+  });
+
+  // The server lets a manager own only the user-owned keys they create, so
+  // the dialog fills in the manager rather than ask for a user ID.
+  it('makes a project manager the owner of a user-owned key', async () => {
+    const user = userEvent.setup();
+    const { dialog, fetchMock } = await openCreateAsManager();
+
+    await user.click(within(dialog).getByLabelText('Attribution'));
+    await user.click(screen.getByRole('option', { name: 'User owned' }));
+    const owner = within(dialog).getByLabelText('Owner User ID');
+    expect(owner).toHaveValue('user-mgr1');
+    expect(owner).toHaveAttribute('readonly');
+    expect(await createKey(dialog, fetchMock)).toMatchObject({
+      attributionClass: APIKeyAttributionClass.user_owned,
+      ownerUserId: 'user-mgr1',
+    });
   });
 
   it('warns and disables creation when a community install reaches 2 API keys', async () => {

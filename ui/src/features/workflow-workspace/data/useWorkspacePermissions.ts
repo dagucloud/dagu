@@ -24,10 +24,7 @@ export function useWorkspacePermissions(): WorkspacePermissions {
   const fileWritable = !standaloneRun;
   const canWrite = useCanWriteForWorkspace(workspaceName) && fileWritable;
   const canExecute = useCanExecute();
-  // A run without its workflow file belongs to the workspace it ran in.
-  const canExecuteForWorkspace = useCanExecuteForWorkspace(
-    standaloneRun ? standaloneRun.workspace : workspaceName
-  );
+  const canExecuteForWorkspace = useCanExecuteForWorkspace(workspaceName);
   // The server lets the operator role where the workflow belongs run it.
   const canRunDags = canExecuteForWorkspace;
   const isAdmin = useIsAdmin();

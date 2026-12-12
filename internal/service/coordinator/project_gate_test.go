@@ -88,3 +88,21 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	}
 	assert.Equal(t, map[string]bool{"older": true, "current": false}, defaultOnly)
 }
+
+// The worker list says that the coordinator serves projects, as a poll
+// does, whether it keeps worker heartbeats in memory or in a store, so a
+// worker's check reads it there.
+func TestGetWorkersSaysItServesProjects(t *testing.T) {
+	t.Parallel()
+
+	for name, cfg := range map[string]HandlerConfig{
+		"InMemory": {Projects: stubProjects{}},
+		"Store":    {Projects: stubProjects{}, WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())},
+	} {
+		h := NewHandler(cfg)
+		resp, err := h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
+		require.NoError(t, err, name)
+		assert.True(t, resp.Projects, name)
+		h.Close(context.Background())
+	}
+}

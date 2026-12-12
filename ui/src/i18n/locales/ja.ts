@@ -846,11 +846,15 @@ export const baseJapanese = {
   'Full view': '全画面表示',
   'Generate HMAC': 'HMAC を生成',
   'Git Sync': 'Git 同期',
-  'Git sync allows you to synchronize workflow definitions and Wiki pages with a remote Git repository. Configure it in your server settings.':
-    'Git 同期により、ワークフロー定義と Wiki ページをリモートの Git リポジトリと同期できます。サーバー設定で構成してください。',
   Global: 'グローバル',
   '{project} project defaults inherited by its workflows':
     '{project} プロジェクトのワークフローに継承されるデフォルト',
+  'Choose where the {project} project sends workflow updates, and when.':
+    '{project} プロジェクトがワークフローの通知を送る先とタイミングを設定します。',
+  'Manage the environment profiles and secret references that runs in the {project} project use.':
+    '{project} プロジェクトの実行で使用される環境プロファイルとシークレット参照を管理します。',
+  'The secret ref belongs to project {project}.':
+    'このシークレット参照はプロジェクト {project} に属します。',
   'Global defaults inherited by all workflows':
     'すべてのワークフローに継承されるグローバルデフォルト',
   'Global rules apply by default. Workspace and workflow settings override them only when configured.':
@@ -1034,8 +1038,6 @@ export const baseJapanese = {
   'Manage channels': 'チャネルを管理',
   'Manage connections to remote Dagu instances':
     'リモートのDaguインスタンスへの接続を管理',
-  'Manage environment profiles and individual secret references used by runs.':
-    '実行で使用される環境プロファイルと個別のシークレット参照を管理します。',
   'Manage rules': 'ルールの管理',
   'Manage user accounts and their roles':
     'ユーザーアカウントとそのロールを管理',

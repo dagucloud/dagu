@@ -21,7 +21,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useIsAdmin } from '@/contexts/AuthContext';
+import { useCanManageAPIKeys, useIsAdmin } from '@/contexts/AuthContext';
+import { RoleBadge } from '@/components/project/RoleBadge';
 import { getSessionHeaders } from '@/lib/authHeaders';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useLicense } from '@/hooks/useLicense';
@@ -62,6 +63,7 @@ export default function APIKeysPage() {
   const config = useConfig();
   const license = useLicense();
   const isAdmin = useIsAdmin();
+  const canManage = useCanManageAPIKeys();
   const appBarContext = useContext(AppBarContext);
   const [apiKeys, setApiKeys] = useState<APIKey[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -134,7 +136,7 @@ export default function APIKeysPage() {
     }
   };
 
-  if (!isAdmin) {
+  if (!canManage) {
     return (
       <div className="flex items-center justify-center h-64">
         <p className="text-muted-foreground">
@@ -277,15 +279,7 @@ export default function APIKeysPage() {
                     </div>
                   </TableCell>
                   <TableCell>
-                    {key.role ? (
-                      <span className="text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground capitalize">
-                        {key.role}
-                      </span>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">
-                        <I18nText text={'None'} />
-                      </span>
-                    )}
+                    <RoleBadge role={key.role} />
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">

@@ -56,6 +56,7 @@ import { CloudAlerts } from '@/components/CloudAlerts';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanChangeNotificationChannels } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
+import { useProjectLabel } from '@/contexts/ProjectContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useHoldUnsavedEdits } from '@/lib/unsavedEdits';
 import { useProjectSwitchGuard } from '@/components/project/useProjectSwitchGuard';
@@ -470,6 +471,8 @@ function NotificationHeader({
   activeTab?: 'rules' | 'channels';
 }) {
   const canChangeChannels = useCanChangeNotificationChannels();
+  // Rules belong to the selected project; channels serve every project.
+  const projectLabel = useProjectLabel();
   return (
     <header className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -478,11 +481,18 @@ function NotificationHeader({
             <I18nText text={'Notifications'} />
           </h1>
           <p className="text-sm text-muted-foreground">
-            <I18nText
-              text={
-                'Choose where this server sends workflow updates, and when.'
-              }
-            />
+            {activeTab === 'rules' ? (
+              <I18nText
+                text="Choose where the {project} project sends workflow updates, and when."
+                values={{ project: projectLabel }}
+              />
+            ) : (
+              <I18nText
+                text={
+                  'Choose where this server sends workflow updates, and when.'
+                }
+              />
+            )}
           </p>
         </div>
         {activeTab === 'rules' && canChangeChannels && (
