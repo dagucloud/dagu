@@ -42,7 +42,9 @@ type Context struct {
 	WorkerID            string
 	// Project names the run's project while projects are on. It is empty
 	// for a run on a worker.
-	Project      string
+	Project string
+	// Library reports that the run is a run of a library DAG of Project.
+	Library      bool
 	TriggerType  ir.TriggerType
 	TriggerActor string
 	RunStartedAt string
@@ -340,6 +342,13 @@ func WithWorkerID(workerID string) ContextOption {
 func WithProject(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Project = name
+	}
+}
+
+// WithLibrary records that the run is a run of a library DAG of its project.
+func WithLibrary(library bool) ContextOption {
+	return func(o *contextOptions) {
+		o.Library = library
 	}
 }
 
