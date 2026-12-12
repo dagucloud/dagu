@@ -1454,6 +1454,10 @@ Rules:
   queued item whose run is gone.
 - A schedule slot gets the same run ID on v3.0 as on v2, so a slot that ran
   before the upgrade does not run again after it.
+- A DAG's scheduler watermark and its saved catch-up slots move with its
+  state, and each project that migration makes gets v2's last scheduler
+  tick. Its schedules, `catchup_window` included, go on from where v2 left
+  them, as the default project's do, instead of replaying the whole window.
 - Per-DAG webhook URLs keep their paths and tokens and reach the DAG in its
   project. See [Webhooks](#webhooks).
 
