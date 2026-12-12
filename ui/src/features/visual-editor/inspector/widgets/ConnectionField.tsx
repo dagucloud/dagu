@@ -3,7 +3,15 @@
 
 import { getUiOptions, type FieldProps, type UiSchema } from '@rjsf/utils';
 import { ChevronDown, ExternalLink, Plus, PlugZap } from 'lucide-react';
-import { useId, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
@@ -585,6 +593,19 @@ export function ConnectionField(props: FieldProps): ReactElement {
   // A list that arrives while the text box has the focus waits until the
   // focus leaves, so the control does not change under the cursor.
   const [typing, setTyping] = useState(false);
+  // Try again leaves once the list that it reads loads. When it had the
+  // focus, the control takes it, rather than the page.
+  const refocus = useRef(false);
+  const onReadAgainLeave = useCallback((focused: boolean) => {
+    refocus.current = focused;
+  }, []);
+  const controlId = fieldPathId.$id;
+  useLayoutEffect(() => {
+    if (refocus.current) {
+      refocus.current = false;
+      document.getElementById(controlId)?.focus();
+    }
+  });
 
   let control: ReactElement;
   if (connections.state === 'ready' && !typing) {
@@ -631,26 +652,47 @@ export function ConnectionField(props: FieldProps): ReactElement {
       />
       {control}
       {connections.state === 'failed' && (
-        <ReadAgain refresh={connections.refresh} />
+        <ReadAgain
+          refresh={connections.refresh}
+          onLeave={onReadAgainLeave}
+        />
       )}
     </div>
   );
 }
 
-/** Says that the list failed to load, and reads it again on request. */
-function ReadAgain({ refresh }: { refresh(): Promise<void> }): ReactElement {
+/**
+ * Says that the list failed to load, and reads it again on request. While
+ * it reads, the button stays focusable, so the focus stays on it; as the
+ * line leaves, it tells onLeave whether the button had the focus.
+ */
+function ReadAgain({
+  refresh,
+  onLeave,
+}: {
+  refresh(): Promise<void>;
+  onLeave(focused: boolean): void;
+}): ReactElement {
   const [reading, setReading] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  // A layout cleanup runs while the button is still in the page.
+  useLayoutEffect(() => {
+    const element = button.current;
+    return () => onLeave(element !== null && element === document.activeElement);
+  }, [onLeave]);
   return (
     <p className={cn(LINE_CLASS, 'text-muted-foreground')}>
       <I18nText text="Couldn't load the connections." />
       <button
+        ref={button}
         type="button"
-        disabled={reading}
+        aria-disabled={reading || undefined}
         onClick={() => {
+          if (reading) return;
           setReading(true);
           void refresh().finally(() => setReading(false));
         }}
-        className={ACTION_CLASS}
+        className={cn(ACTION_CLASS, reading && 'pointer-events-none opacity-50')}
       >
         {reading && <Spinner className="size-3" />}
         <I18nText text="Try again" />

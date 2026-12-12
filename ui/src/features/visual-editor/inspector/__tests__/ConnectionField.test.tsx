@@ -786,10 +786,28 @@ describe('ConnectionField', () => {
 
     const again = screen.getByRole('button', { name: 'Try again' });
     fireEvent.click(again);
+    fireEvent.click(again);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(again).toBeDisabled();
+    expect(again).toHaveAttribute('aria-disabled', 'true');
     await act(async () => read());
-    expect(again).toBeEnabled();
+    expect(again).not.toHaveAttribute('aria-disabled');
+  });
+
+  // Try again leaves with the failed list: the picker that replaces the
+  // text box takes its focus, rather than the page.
+  it('gives the focus of Try again to the picker', async () => {
+    const user = userEvent.setup();
+    const refresh = vi.fn(async () => view.setConnections(ready([github])));
+    const view = renderField(
+      { connection: 'github' },
+      { connections: { state: 'failed', refresh } }
+    );
+
+    screen.getByRole('button', { name: 'Try again' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(trigger()).toHaveTextContent('Connected');
+    expect(trigger()).toHaveFocus();
   });
 
   it('shows the text of a read-only form without the list', () => {
