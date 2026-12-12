@@ -533,6 +533,12 @@ Rules:
 - A DAG name resolves in the addressed project: in its DAG directory, then
   among its files that run in place. A name never resolves to a library
   DAG, which a command reaches by path.
+- A command given a DAG name that the addressed project lacks fails, when
+  other projects or the library have a DAG of that name, with the text of
+  the API's `404`: it names those projects, and the error says to pass
+  `--project` with one of them, or names the library DAG's file.
+- `dagu validate` reports a `dag.run` target given by the path of another
+  project's DAG file, with the load error that the run fails with.
 - A local run starts its child process with `--project`. `DAGU_HOME` stays
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
