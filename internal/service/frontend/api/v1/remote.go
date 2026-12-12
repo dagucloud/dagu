@@ -38,6 +38,10 @@ const (
 // WithRemoteNode is a middleware that checks if the request has a "remoteNode" query parameter.
 // If it does, it proxies the request to the specified remote node.
 func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next http.Handler) http.Handler {
+	return withRemoteNode(resolver, apiBasePath, nil)
+}
+
+func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter func(*http.Request, []byte) ([]byte, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		fn := func(w http.ResponseWriter, r *http.Request) {
 			remoteNodeName := r.URL.Query().Get("remoteNode")
@@ -172,6 +176,17 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 					return
 				}
 			}
+			if resp.StatusCode >= 200 && resp.StatusCode <= 299 && filter != nil {
+				respData, err = filter(r, respData)
+				if err != nil {
+					WriteErrorResponse(w, &Error{
+						Code:       api.ErrorCodeBadGateway,
+						HTTPStatus: http.StatusBadGateway,
+						Message:    "failed to process remote node response",
+					})
+					return
+				}
+			}
 
 			w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
 			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
@@ -190,6 +205,75 @@ func WithRemoteNode(resolver *remotenode.Resolver, apiBasePath string) func(next
 
 		return http.HandlerFunc(fn)
 	}
+}
+
+// redactRemoteDAGDetails applies the local caller's env policy without dropping
+// fields returned by a newer remote node.
+func (a *API) redactRemoteDAGDetails(r *http.Request, body []byte) ([]byte, error) {
+	operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string)
+	if operation != "GetDAGDetails" || a.requireDeveloperInScope(r.Context()) == nil {
+		return body, nil
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(body, &response); err != nil {
+		return nil, err
+	}
+	if response == nil {
+		return nil, errors.New("missing DAG details response")
+	}
+	redact := func(raw json.RawMessage) (json.RawMessage, error) {
+		if len(raw) == 0 {
+			return raw, nil
+		}
+		var dag map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &dag); err != nil {
+			return nil, err
+		}
+		if dag == nil {
+			return raw, nil
+		}
+		if env, ok := dag["env"]; ok {
+			var details api.DAGDetails
+			if err := json.Unmarshal(env, &details.Env); err != nil {
+				return nil, err
+			}
+			a.redactDAGEnvValues(r.Context(), &details)
+			masked, err := json.Marshal(details.Env)
+			if err != nil {
+				return nil, err
+			}
+			dag["env"] = masked
+		}
+		return json.Marshal(dag)
+	}
+	if dag, ok := response["dag"]; ok {
+		masked, err := redact(dag)
+		if err != nil {
+			return nil, err
+		}
+		response["dag"] = masked
+	}
+	if raw, ok := response["localDags"]; ok {
+		var locals []map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &locals); err != nil {
+			return nil, err
+		}
+		for _, local := range locals {
+			if dag, ok := local["dag"]; ok {
+				masked, err := redact(dag)
+				if err != nil {
+					return nil, err
+				}
+				local["dag"] = masked
+			}
+		}
+		masked, err := json.Marshal(locals)
+		if err != nil {
+			return nil, err
+		}
+		response["localDags"] = masked
+	}
+	return json.Marshal(response)
 }
 
 // remoteNodeResponseReader returns resp's body with its Content-Encoding
