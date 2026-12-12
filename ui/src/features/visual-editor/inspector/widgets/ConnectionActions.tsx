@@ -182,12 +182,9 @@ export function useConnectionActions({
   const created = (connection: Connection) => {
     setAdded({ name: connection.name, value });
     read();
-    // A client credentials connection fetched its token as it was added,
-    // and is pending with the reason when that failed.
-    if (
-      connection.status !== ConnectionStatus.connected &&
-      connectRoute(connection) === 'sign-in'
-    ) {
+    // A client credentials connection fetched its token as it was added. If
+    // that failed, it is pending with the reason, which the field shows.
+    if (connectRoute(connection) === 'sign-in') {
       setFlow({ step: 'sign-in', connection });
     }
   };
