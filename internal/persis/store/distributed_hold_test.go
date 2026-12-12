@@ -123,28 +123,6 @@ func TestDispatchTaskStore_ExpiredHeldIsListedNotClaimed(t *testing.T) {
 	assert.False(t, outstanding)
 }
 
-// ListHeld returns the held tasks whose wait has not passed, and neither a
-// task that is not held nor one whose wait has passed.
-func TestDispatchTaskStore_ListHeld(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	s := heldStore(t, time.Hour)
-	now := time.Now()
-
-	require.NoError(t, s.Enqueue(ctx, heldTask("late", now.Add(-time.Minute))))
-	require.NoError(t, s.Enqueue(ctx, heldTask("fresh", now.Add(time.Hour))))
-	require.NoError(t, s.Enqueue(ctx, heldTask("plain", time.Time{})))
-
-	held, err := s.ListHeld(ctx, now)
-	require.NoError(t, err)
-	require.Len(t, held, 1)
-	assert.Equal(t, "fresh", held[0].DAGRunID)
-
-	held, err = s.ListHeld(ctx, now.Add(2*time.Hour))
-	require.NoError(t, err)
-	assert.Empty(t, held)
-}
-
 func TestDispatchTaskStore_DeletePendingLeavesClaimsAlone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

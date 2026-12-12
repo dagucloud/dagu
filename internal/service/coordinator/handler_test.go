@@ -1961,10 +1961,6 @@ func (s *failingDispatchTaskStore) ListExpiredHeld(context.Context, time.Time) (
 	return nil, nil
 }
 
-func (s *failingDispatchTaskStore) ListHeld(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
-	return nil, nil
-}
-
 func (s *failingDispatchTaskStore) ListStalePending(context.Context, time.Time) ([]*dispatch.DispatchTask, error) {
 	return nil, nil
 }
