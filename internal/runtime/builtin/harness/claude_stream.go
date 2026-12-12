@@ -202,26 +202,30 @@ func normalizeToolName(name string) string {
 	}
 }
 
-// claudeTranscript reads stdout, the whole stream of an attempt of claude
-// that exited with exitCode.
-func claudeTranscript(stdout io.Reader, exitCode int) (agentTranscript, error) {
+// parseClaudeStream reads stdout, the whole stream of an attempt of claude.
+func parseClaudeStream(stdout io.Reader) (agentStream, error) {
 	stream := &claudeStream{}
 	if _, err := io.Copy(stream, stdout); err != nil {
-		return agentTranscript{}, err
+		return nil, err
 	}
 	stream.Flush()
+	return stream, nil
+}
+
+// transcript implements agentStream.
+func (s *claudeStream) transcript(exitCode int) agentTranscript {
 	transcript := agentTranscript{
-		toolCalls:       stream.toolCalls,
-		outcome:         classifyClaude(exitCode, stream),
-		bridgeUnreached: stream.initSeen && !stream.bridgeConnected,
+		toolCalls:       s.toolCalls,
+		outcome:         classifyClaude(exitCode, s),
+		bridgeUnreached: s.initSeen && !s.bridgeConnected,
 	}
-	if result := stream.result; result != nil {
+	if result := s.result; result != nil {
 		if result.Result != nil {
 			transcript.text = *result.Result
 		}
 		transcript.structuredOutput = result.StructuredOutput
 	}
-	return transcript, nil
+	return transcript
 }
 
 // classifyClaude applies Spec 091, "Detection with claude", to an attempt

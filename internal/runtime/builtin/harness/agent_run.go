@@ -89,13 +89,15 @@ type agentHarness struct {
 // agent provider to another: the command of its CLI, how the CLI reaches the
 // tool bridge and the skills, and how its stdout reads.
 type agentDialect struct {
-	// args returns the arguments of the CLI for one attempt.
-	args func(in agentInvocation) []string
+	// launch returns the arguments of the CLI for one attempt, and the
+	// variables that its environment gets after those of the adapter.
+	launch func(in agentInvocation) (args, env []string)
 	// bridgeConfig writes what tells the CLI about bridge, or about no bridge
-	// when it is nil, in a new folder of step that the CLI can read and cannot
-	// change. It returns the path that args passes to the CLI, with the func
-	// that removes the folder.
-	bridgeConfig func(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error)
+	// when it is nil, either in configDir, the config directory of the
+	// attempt that the adapter made, or in a new folder of step that the CLI
+	// can read and cannot change. It returns what launch passes to the CLI,
+	// or "" for nothing, with the func that removes what it wrote.
+	bridgeConfig func(step *untrusted.Step, configDir string, bridge *agenttools.Bridge) (string, func() error, error)
 	// bridgeToolPrefix starts the name that the CLI gives a tool of the
 	// bridge, and maxToolNameLen is the longest such name that it accepts.
 	bridgeToolPrefix string
@@ -105,21 +107,21 @@ type agentDialect struct {
 	// directory, or "" when there is no skill, and the func that removes the
 	// folder, which the caller calls after a failed mount too.
 	mountSkills func(ctx context.Context, step *untrusted.Step, skillsDir string, skills []ir.SkillEntry) (string, func() error, error)
-	// transcript reads stdout, all that a CLI that exited with exitCode
-	// wrote there.
-	transcript func(stdout io.Reader, exitCode int) (agentTranscript, error)
-	// bridgeUnreached follows the file at path, the stdout of the running
-	// CLI, and reports whether the CLI tells that it did not reach the tool
-	// bridge. It returns false once exited is closed.
+	// parse reads stdout, all that the CLI wrote there.
+	parse func(stdout io.Reader) (agentStream, error)
+	// bridgeUnreached, when set, follows the file at path, the stdout of the
+	// running CLI, and reports whether the CLI tells that it did not reach
+	// the tool bridge. It returns false once exited is closed. It is nil for
+	// a CLI that tells nothing about the bridge while it runs.
 	bridgeUnreached func(path string, exited <-chan struct{}) bool
 }
 
 // agentDialects are the dialects of this version, by agent provider.
 var agentDialects = map[string]agentDialect{
 	connection.ConsumerClaude: {
-		args: claudeArgs, bridgeConfig: writeMCPConfig,
+		launch: claudeLaunch, bridgeConfig: writeMCPConfig,
 		bridgeToolPrefix: bridgeToolPrefix, maxToolNameLen: maxCLIToolNameLen,
-		mountSkills: mountSkills, transcript: claudeTranscript, bridgeUnreached: bridgeUnreached,
+		mountSkills: mountSkills, parse: parseClaudeStream, bridgeUnreached: bridgeUnreached,
 	},
 }
 
@@ -140,7 +142,7 @@ type agentInvocation struct {
 	// none.
 	tools *ir.AgentCLIConfig
 	// bridge is the tool bridge of the attempt, or nil when it has none, and
-	// bridgeConfig the path that the dialect's bridgeConfig returned.
+	// bridgeConfig what the dialect's bridgeConfig returned.
 	bridge       *agenttools.Bridge
 	bridgeConfig string
 	// agentDir is the agent directory of the mounted skills. It is empty
@@ -151,6 +153,13 @@ type agentInvocation struct {
 	// jsonSchema is the output_schema of the step as one line of JSON. It
 	// is empty when the step has none.
 	jsonSchema string
+}
+
+// agentStream is the parsed stdout of the CLI of an attempt.
+type agentStream interface {
+	// transcript returns what the attempt takes from the stream of a CLI
+	// that exited with exitCode.
+	transcript(exitCode int) agentTranscript
 }
 
 // agentTranscript is what an attempt takes from the stdout of its CLI.
@@ -319,7 +328,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 	}
 	masker := masking.NewValueMasker(secrets)
 
-	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(untrusted.FromContext(ctx), bridge)
+	bridgeConfig, removeBridgeConfig, err := a.dialect.bridgeConfig(untrusted.FromContext(ctx), conn.configDir, bridge)
 	if err != nil {
 		return executor.NewAgentError(executor.AgentKindError, 1, reasonMCPConfig, err)
 	}
@@ -352,16 +361,17 @@ func (a *agentHarness) run(ctx context.Context) error {
 	// The dialect gets the options that point the CLI at the relay, as
 	// harness.run passes them.
 	cfg.flags = conn.flags(cfg.flags)
-	args := a.dialect.args(agentInvocation{
+	args, env := a.dialect.launch(agentInvocation{
 		attempt: cfg, prompt: prompt, model: model, effort: run.Effort, system: system,
 		tools: run.CLI, bridge: bridge, bridgeConfig: bridgeConfig,
 		agentDir: agentDir, maxTurns: run.MaxToolIterations, jsonSchema: string(jsonSchema),
 	})
-	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, spool, bridge != nil, conn)
+	watchBridge := bridge != nil && a.dialect.bridgeUnreached != nil
+	exitCode, waitErr, err := a.runCLI(ctx, cfg, args, env, spool, watchBridge, conn)
 	if err != nil {
 		return err
 	}
-	transcript, err := a.parseStream(spool, exitCode)
+	stream, err := a.parseStream(spool)
 	if err != nil {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, 1, reasonStdout, err))
 	}
@@ -371,6 +381,7 @@ func (a *agentHarness) run(ctx context.Context) error {
 		return a.endAttempt(conn, executor.NewAgentError(executor.AgentKindError, exitCode, reasonInterrupted,
 			errors.Join(ctx.Err(), waitErr, saveErr)))
 	}
+	transcript := stream.transcript(exitCode)
 	outcome := transcript.outcome
 	// The stream decides the check at start, so the result does not depend
 	// on whether the early stop of runCLI came first.
@@ -516,13 +527,13 @@ func (a *agentHarness) endAttempt(conn *modelConnection, failure *executor.Agent
 	return failure
 }
 
-// runCLI runs the CLI of cfg with args on the relay of conn, with its stdout
-// in spool, and keeps the tail of its stderr in stderrTail. It returns the
+// runCLI runs the CLI of cfg with args and the variables env on the relay
+// of conn, with its stdout in spool, and keeps the tail of its stderr in stderrTail. It returns the
 // exit code and the error of the process, or err when the CLI did not
 // start. The step's timeout or cancel stops the CLI with the exit code 124.
 // With watchBridge, it also stops the CLI once it tells that it did not
 // reach the tool bridge (Spec 091, "Check at start").
-func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
+func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args, env []string, spool *os.File, watchBridge bool, conn *modelConnection) (exitCode int, waitErr, err error) {
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -537,7 +548,7 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 		a.mu.Unlock()
 		return 0, nil, err
 	}
-	cmd.Env = conn.environ(cmd.Env)
+	cmd.Env = append(conn.environ(cmd.Env), env...)
 	if cmd.Dir != "" {
 		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
 			a.mu.Unlock()
@@ -592,13 +603,12 @@ func (a *agentHarness) runCLI(ctx context.Context, cfg providerConfig, args []st
 	}
 }
 
-// parseStream reads the stream of the CLI, which exited with exitCode, from
-// spool.
-func (a *agentHarness) parseStream(spool *os.File, exitCode int) (agentTranscript, error) {
+// parseStream reads the stream of the CLI from spool.
+func (a *agentHarness) parseStream(spool *os.File) (agentStream, error) {
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {
-		return agentTranscript{}, err
+		return nil, err
 	}
-	return a.dialect.transcript(spool, exitCode)
+	return a.dialect.parse(spool)
 }
 
 // saveStream appends the stream of the CLI in spool, masked, to the stream

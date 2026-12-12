@@ -131,9 +131,9 @@ func claudeMCPConfig(bridge *agenttools.Bridge) ([]byte, error) {
 
 // writeMCPConfig writes the MCP config of an attempt, with the server of
 // bridge when it is not nil, in a new folder of step that the CLI can read
-// and cannot change. It returns the path of the file with the func that
-// removes the folder.
-func writeMCPConfig(step *untrusted.Step, bridge *agenttools.Bridge) (string, func() error, error) {
+// and cannot change, and not in the config directory of the attempt. It
+// returns the path of the file with the func that removes the folder.
+func writeMCPConfig(step *untrusted.Step, _ string, bridge *agenttools.Bridge) (string, func() error, error) {
 	config, err := claudeMCPConfig(bridge)
 	if err != nil {
 		return "", nil, err
