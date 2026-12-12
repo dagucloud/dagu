@@ -20,6 +20,8 @@ import type { SSEState } from '@/hooks/useSSE';
 import { DAGContext } from '../../../contexts/DAGContext';
 import { PanelPlacementProvider } from '../../step-details/PanelShell';
 import { NO_ID_MESSAGE } from '@/features/visual-editor/doc/issueMessages';
+import { ConnectionProviderName, ConnectionStatus } from '@/api/v1/schema';
+import { NO_CONNECTIONS, type EditorConnections } from '../connectionSchema';
 import DAGSpec from '../DAGSpec';
 
 const mocks = vi.hoisted(() => {
@@ -45,6 +47,7 @@ const mocks = vi.hoisted(() => {
     },
     editorMounts: 0,
     canWrite: true,
+    connections: null as EditorConnections | null,
   };
 });
 
@@ -53,11 +56,11 @@ vi.mock('@/hooks/api', () => ({
   useQuery: mocks.useQuery,
 }));
 
-// These tests read no connections; useEditorConnections has its own suite.
-vi.mock('../useEditorConnections', async () => {
-  const { NO_CONNECTIONS } = await import('../connectionSchema');
-  return { useEditorConnections: () => NO_CONNECTIONS };
-});
+// useEditorConnections has its own suite; here each test sets the
+// connections that the hook returns.
+vi.mock('../useEditorConnections', () => ({
+  useEditorConnections: () => mocks.connections,
+}));
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWriteForWorkspace: () => mocks.canWrite,
 }));
@@ -268,6 +271,7 @@ type VisualProps = {
   workflowPanel?: React.ReactNode;
   canvasOverlay?: React.ReactNode;
   harnesses?: string[];
+  connections?: EditorConnections;
 };
 const visual = vi.hoisted(() => ({ props: null as VisualProps | null }));
 
@@ -438,6 +442,7 @@ beforeEach(() => {
   localStorage.clear();
   mocks.editorMounts = 0;
   mocks.canWrite = true;
+  mocks.connections = NO_CONNECTIONS;
   sse.args = [];
   sse.state = {
     data: null,
@@ -1425,6 +1430,28 @@ describe('DAGSpec visual view', () => {
     await renderSpec();
 
     expect(visual.props?.harnesses).toEqual(['team-agent']);
+  });
+
+  // The step form shows a connection picker only with the editor's list.
+  it('gives the visual editor the connections of the document', async () => {
+    const connections: EditorConnections = {
+      state: 'ready',
+      workspace: 'global',
+      list: [
+        {
+          name: 'github',
+          provider: ConnectionProviderName.oauth2,
+          status: ConnectionStatus.connected,
+          tools: { state: 'none' },
+        },
+      ],
+      refresh: vi.fn(),
+    };
+    mocks.connections = connections;
+    mocks.useQuery.mockReturnValue(specData());
+    await renderSpec();
+
+    expect(visual.props?.connections).toBe(connections);
   });
 
   // An agent DAG is edited on the same canvas as every other DAG.
