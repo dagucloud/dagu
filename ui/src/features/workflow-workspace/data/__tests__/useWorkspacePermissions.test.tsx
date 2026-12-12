@@ -143,6 +143,18 @@ describe('useWorkspacePermissions', () => {
     });
   });
 
+  // A run whose workflow file is gone has no workflow to take the workspace
+  // from; the run records the one it ran in.
+  it('checks the run of a missing file in the workspace it ran in', async () => {
+    const view = renderWorkspace(() => useWorkspacePermissions(), {
+      standaloneRun: run('run-9', undefined, undefined, {
+        workspace: 'team-b',
+      }),
+    });
+    await waitFor(() => expect(view.result.current?.value).toBeDefined());
+    expect(h.workspaceArgs).toContainEqual(['execute', 'team-b']);
+  });
+
   // The webhook gate describes the local server. On a remote node the
   // webhook read can answer 401, and a 401 signs the user out.
   it('denies webhook management on a remote node', async () => {
