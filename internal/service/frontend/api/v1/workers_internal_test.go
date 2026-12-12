@@ -100,6 +100,16 @@ func (s *stubCoordinatorClient) GetDAG(_ context.Context, _ string) (string, err
 	return "", errors.New("not implemented")
 }
 
+// serveDefaultProject gives api the project access of a server whose only
+// project is the default one.
+func serveDefaultProject(t *testing.T, api *API) {
+	t.Helper()
+	registry := projectregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	api.projectRequests = projectaccess.New(registry)
+}
+
 func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 	t.Parallel()
 
@@ -115,6 +125,7 @@ func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -134,6 +145,7 @@ func TestAPIGetWorkers_ReturnsUnavailableWhenNoResults(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -153,6 +165,7 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -255,6 +268,7 @@ func TestAPIGetWorkers_ReturnsConnection(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
@@ -301,6 +315,7 @@ func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
 		},
 	}
 
+	serveDefaultProject(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)

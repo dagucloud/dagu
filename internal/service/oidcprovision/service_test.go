@@ -12,7 +12,10 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/projectregistry"
+	"github.com/dagucloud/dagu/v2/internal/project"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
+	"github.com/dagucloud/dagu/v2/internal/service/authmapping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,6 +39,12 @@ func newMockUserStore() *mockUserStore {
 		byUsername:     make(map[string]*auth.User),
 		byOIDCIdentity: make(map[string]*auth.User),
 	}
+}
+
+// newRegistry returns an empty project registry for role mappings.
+func newRegistry(t *testing.T) *projectregistry.Registry {
+	t.Helper()
+	return projectregistry.New(t.TempDir())
 }
 
 func (m *mockUserStore) Create(_ context.Context, user *auth.User) error {
@@ -209,6 +218,7 @@ func TestProcessLogin_NewUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -245,6 +255,7 @@ func TestProcessLogin_ExistingUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -280,6 +291,7 @@ func TestProcessLogin_DisabledUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -350,6 +362,7 @@ func TestProcessLogin_ErrorCases(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			store := newMockUserStore()
+			tc.config.RoleMapping.Projects = newRegistry(t)
 			svc, err := New(store, tc.config)
 			require.NoError(t, err)
 
@@ -435,6 +448,7 @@ func TestGenerateUniqueUsername(t *testing.T) {
 				Issuer:      "https://issuer.example.com",
 				AutoSignup:  true,
 				DefaultRole: auth.RoleViewer,
+				RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 			})
 			require.NoError(t, err)
 
@@ -479,6 +493,7 @@ func TestGenerateUniqueUsername_FallbackToSubject(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -605,6 +620,7 @@ func TestProcessLogin_OIDCIdentityLookupError(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -629,6 +645,7 @@ func TestProcessLogin_UserCreationError(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -673,6 +690,7 @@ func TestGenerateUniqueUsername_SanitizedToEmpty(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -693,6 +711,7 @@ func TestGenerateUniqueUsername_ShortSubject(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -726,6 +745,7 @@ func TestGenerateUniqueUsername_SSONumberedFallback(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: newRegistry(t)},
 	})
 	require.NoError(t, err)
 
@@ -739,37 +759,6 @@ func TestGenerateUniqueUsername_SSONumberedFallback(t *testing.T) {
 	assert.Equal(t, "johndoe_sso2", username) // Falls back to numbered _sso
 }
 
-func TestProcessLogin_NewUserWithWorkspaceMapping(t *testing.T) {
-	store := newMockUserStore()
-	svc, err := New(store, Config{
-		Issuer:      "https://issuer.example.com",
-		AutoSignup:  true,
-		DefaultRole: auth.RoleManager,
-		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"payments-team": {
-					{Workspace: "payments", Role: "developer"},
-				},
-			},
-			DefaultRole: auth.RoleManager,
-		},
-	})
-	require.NoError(t, err)
-
-	user, isNew, err := svc.ProcessLogin(context.Background(), OIDCClaims{
-		Subject:           "new-user",
-		Email:             "new@example.com",
-		PreferredUsername: "newuser",
-		RawClaims:         map[string]any{"groups": []any{"payments-team"}},
-	})
-	require.NoError(t, err)
-	assert.True(t, isNew)
-	assert.Equal(t, auth.RoleViewer, user.Role)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-		{Workspace: "payments", Role: auth.RoleDeveloper},
-	}}, user.WorkspaceAccess)
-}
-
 func TestProcessLogin_DefaultNoneWithoutMappings(t *testing.T) {
 	store := newMockUserStore()
 	svc, err := New(store, Config{
@@ -777,8 +766,9 @@ func TestProcessLogin_DefaultNoneWithoutMappings(t *testing.T) {
 		AutoSignup:  true,
 		DefaultRole: auth.RoleManager,
 		RoleMapping: RoleMapperConfig{
-			DefaultRole:            auth.RoleManager,
-			DefaultWorkspaceAccess: "none",
+			DefaultRole:          auth.RoleManager,
+			Projects:             newRegistry(t),
+			DefaultProjectAccess: "none",
 		},
 	})
 	require.NoError(t, err)
@@ -806,15 +796,17 @@ func TestProcessLogin_SyncsAuthorizationOnce(t *testing.T) {
 		OIDCSubject:     "subject",
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
+	registry := newRegistry(t)
+	payments, err := registry.Create(context.Background(), project.CreateInput{Name: "payments"})
+	require.NoError(t, err)
 
 	svc, err := New(store, Config{
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {
-					{Workspace: "payments", Role: "operator"},
-				},
+			Projects: registry,
+			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+				"team": {{Project: "payments", Role: auth.RoleOperator}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -830,9 +822,8 @@ func TestProcessLogin_SyncsAuthorizationOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, isNew)
 	assert.Equal(t, auth.RoleViewer, user.Role)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-		{Workspace: "payments", Role: auth.RoleOperator},
-	}}, user.WorkspaceAccess)
+	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: payments.ID, Role: auth.RoleOperator}}, user.ProjectGrants)
 	assert.Equal(t, 1, store.updateCalls)
 
 	_, _, err = svc.ProcessLogin(context.Background(), claims)
@@ -842,11 +833,13 @@ func TestProcessLogin_SyncsAuthorizationOnce(t *testing.T) {
 
 func TestProcessLoginLoadsCurrentPolicy(t *testing.T) {
 	store := newMockUserStore()
+	registry := newRegistry(t)
 	currentPolicy := Policy{
 		AutoSignup: true,
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"team": "manager"},
 			DefaultRole:   auth.RoleViewer,
+			Projects:      registry,
 		},
 	}
 	loadCalls := 0
@@ -854,6 +847,7 @@ func TestProcessLoginLoadsCurrentPolicy(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: registry},
 		LoadPolicy: func(context.Context) (Policy, error) {
 			loadCalls++
 			return currentPolicy, nil
@@ -882,11 +876,13 @@ func TestProcessLoginLoadsCurrentPolicy(t *testing.T) {
 
 func TestProcessLoginKeepsLastValidPolicyWhenReloadFails(t *testing.T) {
 	store := newMockUserStore()
+	registry := newRegistry(t)
 	validPolicy := Policy{
 		AutoSignup: true,
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"team": "manager"},
 			DefaultRole:   auth.RoleViewer,
+			Projects:      registry,
 		},
 	}
 	loadCalls := 0
@@ -895,6 +891,7 @@ func TestProcessLoginKeepsLastValidPolicyWhenReloadFails(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		AutoSignup:  true,
 		DefaultRole: auth.RoleViewer,
+		RoleMapping: RoleMapperConfig{Projects: registry},
 		LoadPolicy: func(context.Context) (Policy, error) {
 			loadCalls++
 			if loadCalls == 1 {
@@ -974,8 +971,9 @@ func TestProcessLogin_SynchronizesAgainstLatestStoredAuthorization(t *testing.T)
 		Issuer:      existing.OIDCIssuer,
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			DefaultRole:            auth.RoleViewer,
-			DefaultWorkspaceAccess: "none",
+			DefaultRole:          auth.RoleViewer,
+			Projects:             newRegistry(t),
+			DefaultProjectAccess: "none",
 		},
 	})
 	require.NoError(t, err)
@@ -995,46 +993,6 @@ func TestProcessLogin_SynchronizesAgainstLatestStoredAuthorization(t *testing.T)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, persisted.WorkspaceAccess)
 }
 
-func TestProcessLogin_SyncCanonicalComparisonAvoidsWrite(t *testing.T) {
-	store := newMockUserStore()
-	existing := &auth.User{
-		ID:       "existing-id",
-		Username: "existing",
-		Role:     auth.RoleViewer,
-		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-			{Workspace: "payments", Role: auth.RoleOperator},
-			{Workspace: "infra", Role: auth.RoleDeveloper},
-		}},
-		AuthProvider: "oidc",
-		OIDCIssuer:   "https://issuer.example.com",
-		OIDCSubject:  "subject",
-	}
-	require.NoError(t, store.Create(context.Background(), existing))
-
-	svc, err := New(store, Config{
-		Issuer:      "https://issuer.example.com",
-		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {
-					{Workspace: "infra", Role: "developer"},
-					{Workspace: "payments", Role: "operator"},
-				},
-			},
-			DefaultRole: auth.RoleViewer,
-		},
-	})
-	require.NoError(t, err)
-
-	_, _, err = svc.ProcessLogin(context.Background(), OIDCClaims{
-		Subject:   "subject",
-		Email:     "existing@example.com",
-		RawClaims: map[string]any{"groups": []any{"team"}},
-	})
-	require.NoError(t, err)
-	assert.Zero(t, store.updateCalls)
-}
-
 func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 	store := newMockUserStore()
 	existing := &auth.User{
@@ -1044,9 +1002,10 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
 			{Workspace: "payments", Role: auth.RoleDeveloper},
 		}},
-		AuthProvider: "oidc",
-		OIDCIssuer:   "https://issuer.example.com",
-		OIDCSubject:  "subject",
+		ProjectGrants: []auth.ProjectGrant{{ProjectID: "payments-id", Role: auth.RoleDeveloper}},
+		AuthProvider:  "oidc",
+		OIDCIssuer:    "https://issuer.example.com",
+		OIDCSubject:   "subject",
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
 
@@ -1054,11 +1013,12 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleManager,
 		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {{Workspace: "payments", Role: "developer"}},
+			Projects: newRegistry(t),
+			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+				"team": {{Project: "payments", Role: auth.RoleDeveloper}},
 			},
-			DefaultWorkspaceAccess: "none",
-			DefaultRole:            auth.RoleManager,
+			DefaultProjectAccess: "none",
+			DefaultRole:          auth.RoleManager,
 		},
 	})
 	require.NoError(t, err)
@@ -1071,6 +1031,7 @@ func TestProcessLogin_SyncRevokesAllWorkspaceGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, auth.RoleViewer, user.Role)
 	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}}, user.WorkspaceAccess)
+	assert.Empty(t, user.ProjectGrants)
 	assert.Equal(t, 1, store.updateCalls)
 }
 
@@ -1088,14 +1049,18 @@ func TestProcessLogin_GlobalMappingReplacesScopedAccess(t *testing.T) {
 		OIDCSubject:  "subject",
 	}
 	require.NoError(t, store.Create(context.Background(), existing))
+	registry := newRegistry(t)
+	payments, err := registry.Create(context.Background(), project.CreateInput{Name: "payments"})
+	require.NoError(t, err)
 
 	svc, err := New(store, Config{
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "developer"},
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {{Workspace: "payments", Role: "operator"}},
+			Projects:      registry,
+			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+				"team": {{Project: "payments", Role: auth.RoleOperator}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -1111,6 +1076,7 @@ func TestProcessLogin_GlobalMappingReplacesScopedAccess(t *testing.T) {
 	assert.Equal(t, auth.RoleDeveloper, user.Role)
 	assert.True(t, user.WorkspaceAccess.All)
 	assert.Empty(t, user.WorkspaceAccess.Grants)
+	assert.Equal(t, []auth.ProjectGrant{{ProjectID: payments.ID, Role: auth.RoleOperator}}, user.ProjectGrants)
 	assert.Equal(t, 1, store.updateCalls)
 }
 
@@ -1136,6 +1102,7 @@ func TestProcessLogin_RoleOnlySyncPreservesWorkspaceAccess(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
+			Projects:      newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1173,6 +1140,7 @@ func TestProcessLogin_SkipSyncFreezesRoleAndAccess(t *testing.T) {
 			RoleAttributeStrict: true,
 			SkipOrgRoleSync:     true,
 			DefaultRole:         auth.RoleViewer,
+			Projects:            newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1209,6 +1177,7 @@ func TestProcessLogin_SkipSyncStrictMissRejectsExistingUser(t *testing.T) {
 			RoleAttributeStrict: true,
 			SkipOrgRoleSync:     true,
 			DefaultRole:         auth.RoleViewer,
+			Projects:            newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1243,8 +1212,9 @@ func TestProcessLogin_StrictMissRejectsExistingUser(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {{Workspace: "payments", Role: "operator"}},
+			Projects: newRegistry(t),
+			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+				"team": {{Project: "payments", Role: auth.RoleOperator}},
 			},
 			RoleAttributeStrict: true,
 			DefaultRole:         auth.RoleViewer,
@@ -1283,8 +1253,9 @@ func TestProcessLogin_WorkspaceAccessUpdateFailureRejectsLogin(t *testing.T) {
 		Issuer:      "https://issuer.example.com",
 		DefaultRole: auth.RoleViewer,
 		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"team": {{Workspace: "payments", Role: "developer"}},
+			Projects: newRegistry(t),
+			ProjectMappings: map[string][]authmapping.ProjectGrantConfig{
+				"team": {{Project: "payments", Role: auth.RoleDeveloper}},
 			},
 			DefaultRole: auth.RoleViewer,
 		},
@@ -1329,6 +1300,7 @@ func TestProcessLogin_RoleOnlyUpdateFailurePreservesLegacyLoginBehavior(t *testi
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
+			Projects:      newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1368,6 +1340,7 @@ func TestProcessLogin_RoleOnlySyncRejectsConcurrentDisable(t *testing.T) {
 		RoleMapping: RoleMapperConfig{
 			GroupMappings: map[string]string{"staff": "operator"},
 			DefaultRole:   auth.RoleViewer,
+			Projects:      newRegistry(t),
 		},
 	})
 	require.NoError(t, err)
@@ -1381,48 +1354,4 @@ func TestProcessLogin_RoleOnlySyncRejectsConcurrentDisable(t *testing.T) {
 	assert.Nil(t, user)
 	assert.False(t, isNew)
 	assert.Equal(t, 1, store.updateCalls)
-}
-
-func TestProcessLogin_WorkspaceLookupNeverBlocksAndDeduplicatesMergedGrants(t *testing.T) {
-	store := newMockUserStore()
-	var lookedUp []string
-	svc, err := New(store, Config{
-		Issuer:      "https://issuer.example.com",
-		AutoSignup:  true,
-		DefaultRole: auth.RoleViewer,
-		RoleMapping: RoleMapperConfig{
-			WorkspaceMappings: map[string][]WorkspaceGrantConfig{
-				"operators": {
-					{Workspace: "payments", Role: "operator"},
-					{Workspace: "infra", Role: "viewer"},
-				},
-				"developers": {
-					{Workspace: "payments", Role: "developer"},
-				},
-			},
-			DefaultRole: auth.RoleViewer,
-		},
-		WorkspaceExists: func(_ context.Context, workspaceName string) (bool, error) {
-			lookedUp = append(lookedUp, workspaceName)
-			if workspaceName == "infra" {
-				return false, errors.New("lookup failed")
-			}
-			return false, nil
-		},
-	})
-	require.NoError(t, err)
-
-	user, isNew, err := svc.ProcessLogin(context.Background(), OIDCClaims{
-		Subject:           "new-user",
-		Email:             "new@example.com",
-		PreferredUsername: "newuser",
-		RawClaims:         map[string]any{"groups": []any{"operators", "developers"}},
-	})
-	require.NoError(t, err)
-	assert.True(t, isNew)
-	assert.Equal(t, []string{"infra", "payments"}, lookedUp)
-	assert.Equal(t, &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{
-		{Workspace: "infra", Role: auth.RoleViewer},
-		{Workspace: "payments", Role: auth.RoleDeveloper},
-	}}, user.WorkspaceAccess)
 }

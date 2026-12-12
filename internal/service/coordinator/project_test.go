@@ -245,11 +245,8 @@ func TestHandlerRefusesUnservedProject(t *testing.T) {
 	ctx := t.Context()
 	unknown := &coordinatorv1.ProjectScope{ProjectId: "unknown"}
 
-	_, err := NewHandler(HandlerConfig{}).GetDAG(ctx, &coordinatorv1.GetDAGRequest{Name: "forecast", Project: unknown})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-
 	h := NewHandler(HandlerConfig{Projects: stubProjects{scope: dispatch.ProjectScope{ID: "weather-id"}}})
-	_, err = h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Project: unknown})
+	_, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Project: unknown})
 	assert.Equal(t, codes.Unavailable, status.Code(err), err)
 }
 

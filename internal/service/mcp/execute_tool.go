@@ -286,7 +286,7 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 		raw = req.Params.Arguments
 	}
 
-	input, executeErr := parseExecuteToolInput(raw, svc.projectsEnabled())
+	input, executeErr := parseExecuteToolInput(raw)
 	if executeErr != nil {
 		return executeErrorResult(executeErr), nil
 	}
@@ -528,9 +528,8 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. With projects,
-// it takes project and library too.
-func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *executeToolError) {
+// parseExecuteToolInput parses the execute tool's arguments.
+func parseExecuteToolInput(raw json.RawMessage) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -612,16 +611,8 @@ func parseExecuteToolInput(raw json.RawMessage, projects bool) (executeInput, *e
 		case executeFieldAttemptID:
 			input.AttemptID, parseErr = executeStringField(field, value)
 		case fieldProject:
-			if !projects {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Project, parseErr = executeStringField(field, value)
 		case fieldLibrary:
-			if !projects {
-				parseErr = unknownFieldError(field)
-				break
-			}
 			input.Library, parseErr = executeBoolField(field, value)
 		default:
 			if isBackfillField(field) {

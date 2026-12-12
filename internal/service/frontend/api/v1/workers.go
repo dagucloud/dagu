@@ -120,12 +120,8 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 }
 
 // runningTaskProjects returns the name of each project the caller can see,
-// by the project ID that a running task records for it, or nil when the API
-// serves no projects.
+// by the project ID that a running task records for it.
 func (a *API) runningTaskProjects(ctx context.Context) (map[string]string, error) {
-	if !a.ProjectsEnabled() {
-		return nil, nil
-	}
 	user, err := a.projectCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -156,13 +152,11 @@ func transformRunningTasks(tasks []*coordinatorv1.RunningTask, projects map[stri
 			ParentDagRunName: &task.ParentDagRunName,
 			ParentDagRunId:   &task.ParentDagRunId,
 		}
-		if projects != nil {
-			name, ok := projects[task.GetProject().GetProjectId()]
-			if !ok {
-				continue
-			}
-			item.Project = &name
+		name, ok := projects[task.GetProject().GetProjectId()]
+		if !ok {
+			continue
 		}
+		item.Project = &name
 		result = append(result, item)
 	}
 	return result

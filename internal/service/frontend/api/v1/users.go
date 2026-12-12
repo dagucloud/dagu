@@ -48,17 +48,12 @@ func (a *API) ListUsers(ctx context.Context, _ api.ListUsersRequestObject) (api.
 	}, nil
 }
 
-// userGrants returns the projects in which an admin grants users roles, or
-// nil while the API surface of projects is off.
+// userGrants returns the projects in which an admin grants users roles.
 func (a *API) userGrants(ctx context.Context) (*apiKeyManager, error) {
-	if a.projectAccess == nil {
-		return nil, nil
-	}
 	return a.apiKeyManager(ctx)
 }
 
-// toAPIUser converts user, naming each project of its grants. Grants are
-// left out while the API surface of projects is off.
+// toAPIUser converts user, naming each project of its grants.
 func (m *apiKeyManager) toAPIUser(user *auth.User) api.User {
 	apiUser := toAPIUser(user)
 	apiUser.ProjectGrants = m.namedGrants(user.ProjectGrants)
@@ -150,7 +145,7 @@ func (a *API) CreateUser(ctx context.Context, request api.CreateUserRequestObjec
 		return nil, err
 	}
 	var projectGrants []auth.ProjectGrant
-	if grants != nil && request.Body.ProjectGrants != nil {
+	if request.Body.ProjectGrants != nil {
 		if projectGrants, err = grants.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
@@ -304,7 +299,7 @@ func (a *API) UpdateUser(ctx context.Context, request api.UpdateUserRequestObjec
 		currentUser = user
 		return nil
 	}
-	if grants != nil && request.Body.ProjectGrants != nil {
+	if request.Body.ProjectGrants != nil {
 		if err := loadCurrent(); err != nil {
 			return nil, err
 		}

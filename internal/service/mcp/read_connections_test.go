@@ -38,11 +38,11 @@ const (
 // tools from the saved catalog only to developers, and no secret to
 // anyone. A user without the project sees none of it.
 func TestReadConnections(t *testing.T) {
-	svc, store := newConnectionReadFixture(t)
+	svc, store, opsID := newConnectionReadFixture(t)
 	opsRole := func(role auth.Role) context.Context {
 		return auth.WithUser(context.Background(), &auth.User{
-			ID: "cloud:" + string(role), Username: string(role), Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-			WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: role}}},
+			ID: "cloud:" + string(role), Username: string(role), Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
+			ProjectGrants: []auth.ProjectGrant{{ProjectID: opsID, Role: role}},
 		})
 	}
 	viewer, developer := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper)
@@ -65,7 +65,7 @@ func TestReadConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "query": "perPage=10"})
+	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "project": "ops", "query": "perPage=10"})
 	require.False(t, failed, listed)
 	items := listed["data"].(map[string]any)["items"].([]any)
 	require.Len(t, items, 1)
@@ -79,7 +79,7 @@ func TestReadConnections(t *testing.T) {
 	assert.Equal(t, []any{}, item["boundHosts"])
 	assert.NotContains(t, item, "tools")
 
-	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "name": "work"})
+	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "project": "ops", "name": "work"})
 	require.False(t, failed, developerRead)
 	data := developerRead["data"].(map[string]any)
 	servers := data["tools"].([]any)
@@ -88,7 +88,7 @@ func TestReadConnections(t *testing.T) {
 	assert.Equal(t, "gmail", gmail["server"])
 	assert.Equal(t, "search_threads", gmail["tools"].([]any)[0].(map[string]any)["name"])
 
-	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "name": "work"})
+	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "project": "ops", "name": "work"})
 	require.False(t, failed, read)
 	data = read["data"].(map[string]any)
 	assert.NotContains(t, data, "tools")
@@ -103,13 +103,12 @@ func TestReadConnections(t *testing.T) {
 	}
 
 	outsider := auth.WithUser(context.Background(), &auth.User{
-		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "sales", Role: auth.RoleDeveloper}}},
+		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
 	})
 	// A hidden project reads as not found, so it is not revealed.
 	for _, args := range []map[string]any{
-		{"target": readTargetConnections},
-		{"target": readTargetConnection, "name": "work"},
+		{"target": readTargetConnections, "project": "ops"},
+		{"target": readTargetConnection, "project": "ops", "name": "work"},
 	} {
 		failed, output := callReadTool(t, outsider, svc, args)
 		assert.True(t, failed)
@@ -173,15 +172,17 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 }
 
 // newConnectionReadFixture returns a service over an API of project ops
-// that holds the connection work, created on a Google app.
-func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
+// that holds the connection work, created on a Google app, and the ID of
+// project ops.
+func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string) {
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
 		Paths:              config.PathsConfig{DataDir: dataDir},
 		ConnectionsEnabled: true,
 	}
-	_, err := projectregistry.New(dataDir).Create(t.Context(), project.CreateInput{Name: "ops"})
+	registry := projectregistry.New(dataDir)
+	ops, err := registry.Create(t.Context(), project.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
@@ -200,8 +201,10 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	})
 	require.NoError(t, err)
 	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerProject("ops"))
-	api := frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithConnections(store, engine, catalog))
+	var api *frontendapi.API
+	serve := func(project.Project) (*frontendapi.API, bool) { return api, true }
+	api = frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
+		frontendapi.WithConnections(store, engine, catalog), frontendapi.WithProjectAPIs(registry, serve, nil, nil))
 
 	admin := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:admin", Username: "admin", Role: auth.RoleAdmin, AuthProvider: auth.AuthProviderCloud,
@@ -221,5 +224,5 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 		},
 	})
 	require.NoError(t, err)
-	return &Service{api: api}, store
+	return &Service{api: api}, store, ops.ID
 }

@@ -87,15 +87,12 @@ func (m *a2aAdmissions) acquire(ctx context.Context, key string) (func(), error)
 	}
 }
 
-// scoped gives ctx the caller's access to the default project while projects
-// are on, as the REST routes do, so project grants decide the checks below
-// and audit entries name the project. A caller with no access to that project
-// gets no scope and is refused.
+// scoped gives ctx the caller's access to the default project, as the REST
+// routes do, so project grants decide the checks below and audit entries
+// name the project. A caller with no access to that project gets no scope
+// and is refused.
 func (b a2aBackend) scoped(ctx context.Context) (context.Context, bool) {
 	a := b.api
-	if a.projectRequests == nil {
-		return ctx, true
-	}
 	if _, ok := projectScopeFrom(ctx); ok {
 		return ctx, true
 	}

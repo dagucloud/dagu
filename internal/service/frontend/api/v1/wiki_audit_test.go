@@ -17,7 +17,7 @@ import (
 )
 
 // TestWikiAuditRecordsProject proves that a wiki change records the project
-// whose wiki it changed, and none on an API built without project access.
+// whose wiki it changed.
 func TestWikiAuditRecordsProject(t *testing.T) {
 	t.Parallel()
 
@@ -25,39 +25,23 @@ func TestWikiAuditRecordsProject(t *testing.T) {
 	defaultProject, err := registry.EnsureDefault(t.Context())
 	require.NoError(t, err)
 
-	for _, tc := range []struct {
-		name        string
-		projectsOn  bool
-		wantID      string
-		wantProject string
-	}{
-		{name: "with projects", projectsOn: true, wantID: defaultProject.ID, wantProject: "default"},
-		{name: "without projects"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	auditStore := &recordingAuditStore{}
+	setup := newWikiPageTestSetupWithStoreOptions(t, &mockWikiStore{pages: map[string]*wiki.Page{}}, nil,
+		apiv1.WithAuditService(audit.New(auditStore)),
+		apiv1.WithProjectAccess(projectaccess.New(registry)))
 
-			auditStore := &recordingAuditStore{}
-			options := []apiv1.APIOption{apiv1.WithAuditService(audit.New(auditStore))}
-			if tc.projectsOn {
-				options = append(options, apiv1.WithProjectAccess(projectaccess.New(registry)))
-			}
-			setup := newWikiPageTestSetupWithStoreOptions(t, &mockWikiStore{pages: map[string]*wiki.Page{}}, nil, options...)
+	_, err = setup.api.CreateWikiPage(adminCtx(), apigen.CreateWikiPageRequestObject{
+		Body: &apigen.CreateWikiPageJSONRequestBody{Id: "a", Content: "x"},
+	})
+	require.NoError(t, err)
+	_, err = setup.api.DeleteWikiPageBatch(adminCtx(), apigen.DeleteWikiPageBatchRequestObject{
+		Body: &apigen.DeleteWikiPageBatchJSONRequestBody{Paths: []string{"a"}},
+	})
+	require.NoError(t, err)
 
-			_, err := setup.api.CreateWikiPage(adminCtx(), apigen.CreateWikiPageRequestObject{
-				Body: &apigen.CreateWikiPageJSONRequestBody{Id: "a", Content: "x"},
-			})
-			require.NoError(t, err)
-			_, err = setup.api.DeleteWikiPageBatch(adminCtx(), apigen.DeleteWikiPageBatchRequestObject{
-				Body: &apigen.DeleteWikiPageBatchJSONRequestBody{Paths: []string{"a"}},
-			})
-			require.NoError(t, err)
-
-			require.Len(t, auditStore.entries, 2)
-			for _, entry := range auditStore.entries {
-				assert.Equal(t, tc.wantID, entry.ProjectID, entry.Action)
-				assert.Equal(t, tc.wantProject, entry.Project, entry.Action)
-			}
-		})
+	require.Len(t, auditStore.entries, 2)
+	for _, entry := range auditStore.entries {
+		assert.Equal(t, defaultProject.ID, entry.ProjectID, entry.Action)
+		assert.Equal(t, "default", entry.Project, entry.Action)
 	}
 }

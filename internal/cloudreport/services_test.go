@@ -28,14 +28,6 @@ type fakeServices struct {
 
 func (s *fakeServices) List(context.Context) ([]ServiceDAG, error) { return s.dags, nil }
 
-func (s *fakeServices) Names(context.Context) ([]string, error) {
-	var names []string
-	for _, d := range s.dags {
-		names = append(names, d.Name)
-	}
-	return names, nil
-}
-
 func (s *fakeServices) HistoryDir(name string) (string, bool) {
 	dir, ok := s.dirs[name]
 	return dir, ok
@@ -126,7 +118,7 @@ func startServiceReporter(t *testing.T, console *fakeConsole, dir *eventDir, ser
 	events := dir.events()
 	events.Services = services
 	r := newReporter(console.credentials, nil, fixedLevel(level))
-	r.events = newEventFeed(events, nil)
+	r.events = newEventFeed(events, dir.projects)
 	clock := startReporterAt(t.Context(), t, r, noJitter, start)
 	clock.wait()
 	return r, clock

@@ -423,9 +423,6 @@ var errProjectSettingsUnreadable = errors.New("the project's settings cannot be 
 // not use what it checks. A project being deleted counts, since a refused
 // delete keeps its settings.
 func (a *API) checkProjects(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
-	if a.projectRequests == nil || a.projectAPIs == nil {
-		return nil
-	}
 	ctx = persis.WithStrictReads(ctx)
 	// Every project counts, whatever the caller's role in it.
 	projects, err := a.projectRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -489,9 +486,6 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 			return nil, nil
 		}
 		return serviceWebhooks{a.authService}, nil
-	}
-	if a.webhookProjects == nil {
-		return nil, nil
 	}
 	target, err := a.webhookProjects.Get(ctx, a.dagRunMgr.Project())
 	if err != nil {

@@ -14,23 +14,13 @@ import (
 // as the REST dispatch does, so the handlers answer such a call as they
 // answer the REST request that names the same project.
 
-// ProjectsEnabled reports whether calls address projects.
-func (a *API) ProjectsEnabled() bool {
-	return a.projectAPIs != nil && a.projectRequests != nil
-}
-
 // InProject returns the API that serves the project called name, the
 // default project when name is empty, and ctx carrying the caller's access
 // to that project, so the handlers called on that API check the caller's
 // role there and record the project in audit entries. With library, the API
 // serves the library DAGs that run in the project. A project the caller
-// cannot see is not found, as one that does not exist. While
-// ProjectsEnabled is false, it returns a and ctx, and ignores name and
-// library.
+// cannot see is not found, as one that does not exist.
 func (a *API) InProject(ctx context.Context, name string, library bool) (*API, context.Context, error) {
-	if !a.ProjectsEnabled() {
-		return a, ctx, nil
-	}
 	if library && a.config.Paths.AltDAGsDir == "" {
 		return nil, ctx, errNoLibrary
 	}
@@ -68,8 +58,5 @@ func SearchAllProjects(ctx context.Context) context.Context {
 // DAG called name in the project ctx addresses, an error that also names the
 // projects the caller can see that have a DAG of that name.
 func (a *API) ExplainMissingDAG(ctx context.Context, name string, err error) error {
-	if !a.ProjectsEnabled() {
-		return err
-	}
 	return a.dagNotFoundInProject(ctx, name, err)
 }

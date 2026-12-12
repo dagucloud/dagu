@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -269,25 +268,22 @@ func TestWatchCloudAudit(t *testing.T) {
 	})
 }
 
-// The event store and the run history are prepared at every level: an
-// administrator can choose runs at any time, and a reporter below runs
-// discards where runs stopped being reported.
+// The event store is prepared at every level: an administrator can choose
+// runs at any time, and a reporter below runs discards where runs stopped
+// being reported.
 func TestCloudReportEvents(t *testing.T) {
-	runs := persis.NewDAGRunRepository(nil, nil, persis.DAGRunRepositoryOptions{})
 	newContext := func(report config.ReportLevel) *Context {
 		cfg := &config.Config{Cloud: config.CloudConfig{Report: report}}
 		cfg.Paths.DataDir = t.TempDir()
 		return &Context{
-			Context:     t.Context(),
-			Config:      cfg,
-			event:       eventstore.New(nil),
-			Persistence: Persistence{DAGRunRepository: runs},
+			Context: t.Context(),
+			Config:  cfg,
+			event:   eventstore.New(nil),
 		}
 	}
 
 	for _, level := range []config.ReportLevel{config.ReportRuns, "", config.ReportHealth, config.ReportOff} {
 		events := cloudReportEvents(newContext(level))
 		require.NotNil(t, events.Reader)
-		require.Equal(t, runs, events.Statuses)
 	}
 }

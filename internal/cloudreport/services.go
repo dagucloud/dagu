@@ -27,8 +27,6 @@ import (
 type ServiceDAGs interface {
 	// List returns the service DAGs by name, with their state.
 	List(ctx context.Context) ([]ServiceDAG, error)
-	// Names returns the names of the service DAGs.
-	Names(ctx context.Context) ([]string, error)
 	// HistoryDir returns the directory of the run history of a service DAG;
 	// false when it has none.
 	HistoryDir(name string) (string, bool)

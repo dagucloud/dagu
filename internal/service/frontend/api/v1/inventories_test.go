@@ -403,7 +403,7 @@ func TestInventoryAPI_ImportOverHTTP(t *testing.T) {
 		Auth:        config.Auth{Mode: config.AuthModeNone},
 	}}
 	api := apiv1.New(nil, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		apiv1.WithInventoryStore(newInventoryTestStore(t)))
+		apiv1.WithInventoryStore(newInventoryTestStore(t)), apiv1.WithProjectsForTest(t))
 	router := chi.NewRouter()
 	router.Route("/api/v1", func(r chi.Router) {
 		require.NoError(t, api.ConfigureRoutes(t.Context(), r, time.Second))

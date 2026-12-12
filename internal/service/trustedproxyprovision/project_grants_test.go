@@ -46,23 +46,3 @@ func TestProcessLoginMapsProjectGrants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, persisted.ProjectGrants)
 }
-
-// Without a project registry, login leaves project grants as stored.
-func TestProcessLoginKeepsProjectGrantsWithoutRegistry(t *testing.T) {
-	ctx := context.Background()
-	userStore := newTestUserStore(t)
-	grants := []auth.ProjectGrant{{ProjectID: "project-a", Role: auth.RoleManager}}
-	existing := auth.NewUser("trusted", "", auth.RoleViewer)
-	existing.AuthProvider = auth.AuthProviderProxy
-	existing.TrustedProxyUser = "opaque-user"
-	existing.ProjectGrants = grants
-	require.NoError(t, userStore.Create(ctx, existing))
-	service := newTestService(t, userStore, func(config *Config) {
-		config.RoleMapping.GroupMappings = map[string]auth.Role{"Operators": auth.RoleOperator}
-	})
-
-	user, _, err := service.ProcessLogin(ctx, "opaque-user", []string{"Operators"})
-	require.NoError(t, err)
-	assert.Equal(t, auth.RoleOperator, user.Role)
-	assert.Equal(t, grants, user.ProjectGrants)
-}

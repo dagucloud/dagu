@@ -53,35 +53,24 @@ export function calendarsPath(remoteNode: string): string {
   return withQuery('/calendars', { remoteNode });
 }
 
-/**
- * The page of a DAG on remoteNode, opened in the DAG's project or
- * workspace.
- */
+/** The page of a DAG on remoteNode, opened in the DAG's project. */
 export function dagPath(
   fileName: string,
   remoteNode: string,
-  { workspace, project }: { workspace?: string; project?: string } = {}
+  { project }: { project?: string } = {}
 ): string {
   return withQuery(`/dags/${encodeURIComponent(fileName)}`, {
     remoteNode,
-    workspace,
     project,
   });
 }
 
 function withQuery(
   path: string,
-  {
-    remoteNode,
-    workspace,
-    project,
-  }: { remoteNode: string; workspace?: string; project?: string }
+  { remoteNode, project }: { remoteNode: string; project?: string }
 ): string {
   // The node is named even when local, as the app bar may pick another.
   const params = new URLSearchParams({ remoteNode });
-  if (workspace) {
-    params.set('workspace', workspace);
-  }
   if (project) {
     params.set(PROJECT_PARAM, project);
   }

@@ -68,7 +68,7 @@ func (a *API) CreateAPIKey(ctx context.Context, request api.CreateAPIKeyRequestO
 		return nil, err
 	}
 	var projectGrants []auth.ProjectGrant
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
+	if request.Body.ProjectGrants != nil {
 		if projectGrants, err = manager.projectGrants(*request.Body.ProjectGrants); err != nil {
 			return nil, err
 		}
@@ -221,16 +221,13 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 		}
 	}
 
-	// While the API surface of projects is on, the key's current grants
-	// decide who may change it. The lock keeps the key as read here until
-	// the update writes it.
+	// The key's current grants decide who may change it. The lock keeps the
+	// key as read here until the update writes it.
 	a.apiKeyWriteMu.Lock()
 	defer a.apiKeyWriteMu.Unlock()
-	var currentKey *auth.APIKey
-	if manager.projectsOn {
-		if currentKey, err = a.managedAPIKey(ctx, manager, request.KeyId); err != nil {
-			return nil, err
-		}
+	currentKey, err := a.managedAPIKey(ctx, manager, request.KeyId)
+	if err != nil {
+		return nil, err
 	}
 
 	input := authservice.UpdateAPIKeyInput{}
@@ -243,7 +240,7 @@ func (a *API) UpdateAPIKey(ctx context.Context, request api.UpdateAPIKeyRequestO
 	if input.Role, input.WorkspaceAccess, err = updatedAccess(request.Body.Role, request.Body.ClearRole); err != nil {
 		return nil, err
 	}
-	if manager.projectsOn && request.Body.ProjectGrants != nil {
+	if request.Body.ProjectGrants != nil {
 		projectGrants, err := manager.projectGrants(*request.Body.ProjectGrants)
 		if err != nil {
 			return nil, err

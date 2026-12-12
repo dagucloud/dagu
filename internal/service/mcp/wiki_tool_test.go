@@ -32,7 +32,7 @@ func TestWikiPageResourceSupportsCanonicalAndLegacyURIs(t *testing.T) {
 	require.Contains(t, templateURIs, "dagu://wiki/{project}/{path}")
 
 	const uri = "dagu://wiki/default/operations%2Fguides%2Fdeploy"
-	input, readErr := parseReadResourceURI(uri, false)
+	input, readErr := parseReadResourceURI(uri)
 	require.Nil(t, readErr)
 	require.Equal(t, readInput{
 		Target:  readTargetWikiPage,
@@ -128,20 +128,20 @@ func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
 	for _, target := range []string{readTargetWikiSearch, legacyReadTargetDocSearch} {
 		t.Run(target+" limit type", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"`+target+`",
+				"target":"` + target + `",
 				"search":"needle",
 				"limit":"1"
-			}`), false)
+			}`))
 			require.NotNil(t, readErr)
 			require.Equal(t, readFieldLimit, readErr.Field)
 		})
 
 		t.Run(target+" limit range", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"`+target+`",
+				"target":"` + target + `",
 				"search":"needle",
 				"limit":51
-			}`), false)
+			}`))
 			require.NotNil(t, readErr)
 			require.Equal(t, readFieldLimit, readErr.Field)
 		})
@@ -150,10 +150,10 @@ func TestReadToolRejectsInvalidWikiDiscoveryInput(t *testing.T) {
 	for _, target := range []string{readTargetWiki, legacyReadTargetDocs} {
 		t.Run(target+" query", func(t *testing.T) {
 			_, readErr := parseReadToolInput(json.RawMessage(`{
-				"target":"`+target+`",
+				"target":"` + target + `",
 				"prefix":"guides",
 				"query":"page=%zz"
-			}`), false)
+			}`))
 			require.NotNil(t, readErr)
 			require.Equal(t, readErrorInvalidToolInput, readErr.Code)
 		})
@@ -294,6 +294,7 @@ func newWikiMCPTestAPIWithWritePermission(t *testing.T, writeWiki bool) (*fronte
 		prometheus.NewRegistry(),
 		nil,
 		frontendapi.WithWikiStore(store),
+		withDefaultProject(t),
 	)
 	return api, store
 }

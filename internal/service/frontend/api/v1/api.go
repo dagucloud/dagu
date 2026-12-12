@@ -538,8 +538,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 	}
 }
 
-// WithProjectAccess sets the project access checker. Setting it turns on the
-// API surface of projects, which stays off without it.
+// WithProjectAccess sets the project access checker.
 func WithProjectAccess(c *projectaccess.Checker) APIOption {
 	return func(a *API) {
 		a.projectAccess = c
@@ -780,9 +779,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
-		if a.projectAPIs != nil {
-			r.Use(refuseRemoteLibrary)
-		}
+		r.Use(refuseRemoteLibrary)
 		r.Use(WithRemoteNode(a.remoteNodeResolver, mountedAPIPath))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
@@ -804,12 +801,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			},
 			ResponseErrorHandlerFunc: a.handleError,
 		}
-		if a.projectAPIs != nil {
-			r.Mount("/", a.dispatchProjects(swagger, middlewares, options))
-			return
-		}
-		handler := api.NewStrictHandlerWithOptions(a, middlewares, options)
-		r.Mount("/", api.Handler(handler))
+		r.Mount("/", a.dispatchProjects(swagger, middlewares, options))
 	})
 
 	return nil

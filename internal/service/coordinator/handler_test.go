@@ -202,6 +202,7 @@ func TestHandlerAgentSessionCleanup(t *testing.T) {
 		DAGRunRepository:         store.repository,
 		AgentSessionCleanupQueue: queue,
 		Owner:                    dispatch.CoordinatorEndpoint{ID: "coordinator-a", Host: "127.0.0.1", Port: 50055},
+		Projects:                 &recordingProjects{},
 	})
 
 	claimed, err := handler.ClaimAgentSessionCleanup(t.Context(), &coordinatorv1.ClaimAgentSessionCleanupRequest{WorkerId: "worker-a"})
@@ -6724,7 +6725,7 @@ func TestHandler_StreamLogs_Full(t *testing.T) {
 
 		h := NewHandler(HandlerConfig{}) // No logDir
 		stream := &mockStreamLogsServer{
-			chunks: []*coordinatorv1.LogChunk{},
+			chunks: []*coordinatorv1.LogChunk{{DagName: "test-dag", DagRunId: "run-123", AttemptId: "attempt-1"}},
 			ctx:    context.Background(),
 		}
 

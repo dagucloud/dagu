@@ -80,9 +80,6 @@ func (h *Handler) inProject(ctx context.Context, scope dispatch.ProjectScope) (c
 		return ctx, nil
 	}
 	if scope != (dispatch.ProjectScope{}) {
-		if h.projects == nil {
-			return ctx, status.Error(codes.FailedPrecondition, "this coordinator serves only the default project's own DAGs")
-		}
 		stores, err := h.projects.Stores(ctx, scope)
 		if err != nil {
 			return ctx, status.Error(codes.Unavailable, err.Error())

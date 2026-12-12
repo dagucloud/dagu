@@ -427,7 +427,7 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 // empty. A name that resolves to no project is returned as given, since the
 // stream serves nothing for it.
 func (a *API) externalStreamProject(ctx context.Context, name string) string {
-	if name == "" || !a.ProjectsEnabled() {
+	if name == "" {
 		return project.DefaultName
 	}
 	if access, err := a.projectAccessFor(ctx, name); err == nil {

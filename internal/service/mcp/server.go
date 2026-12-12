@@ -199,7 +199,7 @@ func newServer(api *frontendapi.API, remote *remoteCalls) *mcpsdk.Server {
 
 	registerTools(server, svc)
 	registerResources(server, svc)
-	registerPrompts(server, svc.projectsEnabled())
+	registerPrompts(server)
 	if err := registerSkills(server, bundledSkills()); err != nil {
 		panic(err)
 	}
@@ -225,14 +225,13 @@ type changeInput struct {
 func registerTools(server *mcpsdk.Server, svc *Service) {
 	falsePtr := new(false)
 	truePtr := new(true)
-	projects := svc.projectsEnabled()
 
 	server.AddTool(&mcpsdk.Tool{
 		Meta:        runInspectorToolMeta(),
 		Name:        toolRead,
 		Title:       "Read Dagu state",
-		Description: readToolDescription(svc.connectionsEnabled()) + projectsToolDescription(projects, toolRead),
-		InputSchema: withProjectFields(readToolInputSchema(svc.connectionsEnabled()), projects, readProjectFields),
+		Description: readToolDescription(svc.connectionsEnabled()) + projectsToolDescription(toolRead),
+		InputSchema: withProjectFields(readToolInputSchema(svc.connectionsEnabled()), readProjectFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			OpenWorldHint: falsePtr,
 			ReadOnlyHint:  true,
@@ -243,8 +242,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	server.AddTool(&mcpsdk.Tool{
 		Name:        toolChange,
 		Title:       "Preview or apply Dagu changes",
-		Description: changeToolDescription(projects),
-		InputSchema: withProjectFields(changeToolInputSchema(), projects, changeProjectFields),
+		Description: changeToolDescription(),
+		InputSchema: withProjectFields(changeToolInputSchema(), changeProjectFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
@@ -256,8 +255,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + projectsToolDescription(projects, toolExecute),
-		InputSchema: withProjectFields(executeToolInputSchema(), projects, executeProjectFields),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a DAG-run; action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. Set wait=true to wait for the run result." + projectsToolDescription(toolExecute),
+		InputSchema: withProjectFields(executeToolInputSchema(), executeProjectFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
@@ -267,9 +266,9 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 }
 
 // changeToolDescription describes the change tool.
-func changeToolDescription(projects bool) string {
+func changeToolDescription() string {
 	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
-		projectsToolDescription(projects, toolChange)
+		projectsToolDescription(toolChange)
 }
 
 // readToolDescription describes the read tool, naming connections only
@@ -336,9 +335,7 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 	}, svc.readResource)
 
 	registerWikiResources(server, svc)
-	if svc.projectsEnabled() {
-		registerProjectResources(server, svc)
-	}
+	registerProjectResources(server, svc)
 
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceRunsCollectionURI,
@@ -517,19 +514,16 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts. With projects, each takes the
-// project it addresses.
-func registerPrompts(server *mcpsdk.Server, projects bool) {
+// registerPrompts registers the prompts, each of which takes the project it
+// addresses.
+func registerPrompts(server *mcpsdk.Server) {
 	project := &mcpsdk.PromptArgument{Name: fieldProject, Description: "Project name. Defaults to default."}
 	withProject := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
-		if projects {
-			return append(args, project)
-		}
-		return args
+		return append(args, project)
 	}
-	handler := func(prompt func(*mcpsdk.GetPromptRequest, bool) *mcpsdk.GetPromptResult) mcpsdk.PromptHandler {
+	handler := func(prompt func(*mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult) mcpsdk.PromptHandler {
 		return func(_ context.Context, req *mcpsdk.GetPromptRequest) (*mcpsdk.GetPromptResult, error) {
-			return prompt(req, projects), nil
+			return prompt(req), nil
 		}
 	}
 
@@ -552,14 +546,10 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 		),
 	}, handler(promptEditDAG))
 
-	wikiDescription := "Draft, preview, and create a Wiki page."
-	if projects {
-		wikiDescription = "Draft, preview, and create a Wiki page of a project."
-	}
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_create_wiki_page",
 		Title:       "Create a Dagu Wiki page",
-		Description: wikiDescription,
+		Description: "Draft, preview, and create a Wiki page of a project.",
 		Arguments: withProject(
 			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
 			&mcpsdk.PromptArgument{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
@@ -589,14 +579,9 @@ func registerPrompts(server *mcpsdk.Server, projects bool) {
 
 // listDAGs returns the normalized DAG collection model: the DAGs of the
 // project ctx addresses, and the library DAGs only when ctx addresses the
-// library, as the REST list does. While calls name no project, it includes
-// the DAGs discovered under the alternate DAGs directory.
+// library, as the REST list does.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
-	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
-	if svc.projectsEnabled() {
-		list = svc.apiIn(ctx).GetDAGsListData
-	}
-	raw, err := list(ctx, query)
+	raw, err := svc.apiIn(ctx).GetDAGsListData(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -1074,7 +1059,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 		rawSpec, _ := spec["spec"].(string)
 		return rawSpec, resourceMIMEYAML, nil
 	case "wiki", "docs":
-		input, readErr := parseReadResourceURI(rawURI, svc.projectsEnabled())
+		input, readErr := parseReadResourceURI(rawURI)
 		if readErr != nil {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
 		}

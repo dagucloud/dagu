@@ -44,7 +44,7 @@ type sharedQueueView struct {
 // sharesQueues reports whether the queues defined in config.yaml hold the
 // runs of every project.
 func (a *API) sharesQueues() bool {
-	return a.sharedQueues != nil && a.ProjectsEnabled()
+	return a.sharedQueues != nil
 }
 
 // sharedQueueView returns what the caller sees of the shared queues, or nil

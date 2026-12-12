@@ -47,7 +47,6 @@ type Config struct {
 	AutoSignup      bool
 	SkipOrgRoleSync bool
 	RoleMapping     authmapping.Config
-	WorkspaceExists func(context.Context, string) (bool, error)
 }
 
 // Service provisions and synchronizes proxy users.
@@ -58,11 +57,7 @@ type Service struct {
 	autoSignup      bool
 	requireMapping  bool
 	skipOrgRoleSync bool
-	// projects reports that the mapper selects project grants, which login
-	// then stores on the user.
-	projects        bool
 	mapper          *authmapping.Mapper
-	workspaceExists func(context.Context, string) (bool, error)
 	logger          *slog.Logger
 }
 
@@ -89,9 +84,7 @@ func New(userStore auth.UserStore, config Config) (*Service, error) {
 		autoSignup:      config.AutoSignup,
 		requireMapping:  config.RoleMapping.Strict,
 		skipOrgRoleSync: config.SkipOrgRoleSync,
-		projects:        config.RoleMapping.Projects != nil,
 		mapper:          mapper,
-		workspaceExists: config.WorkspaceExists,
 		logger:          slog.Default().With(slog.String("service", "trustedproxyprovision")),
 	}, nil
 }
@@ -169,11 +162,7 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 		return nil, false, err
 	}
 
-	var projectGrants *[]auth.ProjectGrant
-	if s.projects {
-		projectGrants = &mapping.ProjectGrants
-	}
-	syncResult, err := s.userStore.SyncAuthorization(ctx, user.ID, mapping.Role, mapping.WorkspaceAccess, projectGrants)
+	syncResult, err := s.userStore.SyncAuthorization(ctx, user.ID, mapping.Role, mapping.WorkspaceAccess, &mapping.ProjectGrants)
 	if errors.Is(err, auth.ErrUserDisabled) {
 		return nil, false, authservice.ErrUserDisabled
 	}
@@ -192,7 +181,7 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 		return updated, false, nil
 	}
 
-	attrs := []any{
+	s.logger.Info("proxy user authorization updated",
 		slog.String("user_id", updated.ID),
 		slog.String("old_role", string(syncResult.PreviousRole)),
 		slog.String("new_role", string(updated.Role)),
@@ -200,13 +189,8 @@ func (s *Service) processExisting(ctx context.Context, user *auth.User, groups [
 		slog.Any("new_workspace_access", canonicalWorkspaceAccess(updated.WorkspaceAccess)),
 		slog.Int("group_count", len(groups)),
 		slog.Int("mapping_match_count", mapping.MatchCount),
-	}
-	if s.projects {
-		attrs = append(attrs,
-			slog.Any("old_project_grants", syncResult.PreviousProjectGrants),
-			slog.Any("new_project_grants", updated.ProjectGrants))
-	}
-	s.logger.Info("proxy user authorization updated", attrs...)
+		slog.Any("old_project_grants", syncResult.PreviousProjectGrants),
+		slog.Any("new_project_grants", updated.ProjectGrants))
 	return updated, false, nil
 }
 
@@ -232,17 +216,13 @@ func (s *Service) createUser(
 			TrustedProxyUser:   identity,
 		}
 		if err := s.userStore.Create(ctx, user); err == nil {
-			attrs := []any{
+			s.logger.Info("proxy user created",
 				slog.String("user_id", user.ID),
 				slog.String("role", string(user.Role)),
 				slog.Any("workspace_access", canonicalWorkspaceAccess(user.WorkspaceAccess)),
 				slog.Int("group_count", len(groups)),
 				slog.Int("mapping_match_count", mapping.MatchCount),
-			}
-			if s.projects {
-				attrs = append(attrs, slog.Any("project_grants", user.ProjectGrants))
-			}
-			s.logger.Info("proxy user created", attrs...)
+				slog.Any("project_grants", user.ProjectGrants))
 			return user, true, nil
 		} else if !errors.Is(err, auth.ErrUserAlreadyExists) &&
 			!errors.Is(err, auth.ErrTrustedProxyIdentityAlreadyExists) {
@@ -268,34 +248,10 @@ func (s *Service) mapAccess(ctx context.Context, groups []string) (authmapping.R
 	if err != nil {
 		return authmapping.Result{}, fmt.Errorf("map proxy authorization: %w", err)
 	}
-	s.warnForDormantGrants(ctx, result.WorkspaceAccess)
 	for _, name := range result.UnknownProjects {
 		s.logger.Warn("proxy project grant references a nonexistent project", slog.String("project", name))
 	}
 	return result, nil
-}
-
-func (s *Service) warnForDormantGrants(ctx context.Context, workspaceAccess *auth.WorkspaceAccess) {
-	if s.workspaceExists == nil {
-		return
-	}
-	access := canonicalWorkspaceAccess(workspaceAccess)
-	if access.All {
-		return
-	}
-	for _, grant := range access.Grants {
-		exists, err := s.workspaceExists(ctx, grant.Workspace)
-		if err != nil {
-			s.logger.Warn("failed to check proxy workspace grant",
-				slog.String("workspace", grant.Workspace),
-				slog.String("error", err.Error()))
-			continue
-		}
-		if !exists {
-			s.logger.Warn("proxy workspace grant references a nonexistent workspace",
-				slog.String("workspace", grant.Workspace))
-		}
-	}
 }
 
 func usernameCandidates(source, identity string) []string {

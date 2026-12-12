@@ -81,10 +81,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	// The entry readers of every project share one file watcher, so the
 	// number of projects does not count against the host's limit on
 	// inotify instances.
-	var watchers *filenotify.Shared
-	if projects != nil {
-		watchers = filenotify.NewShared(newFileWatcher)
-	}
+	watchers := filenotify.NewShared(newFileWatcher)
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
 			ctx.Config.Paths.BaseConfig,
@@ -107,26 +104,22 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, projects *persisfil
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.projectStores.LibraryRuns()
-	if projects != nil {
-		deps.LibraryDAG = libraryDAG(ctx)
-	}
+	deps.LibraryDAG = libraryDAG(ctx)
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewProjectNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
-	if projects != nil {
-		deps.Projects = projects
-		deps.ServerQueues = ctx.serverStores.QueueStore
-		// Every unit shares the process's notification broker, so the
-		// process keeps one cache of the notification connection's tokens.
-		notificationConnections := deps.NotificationConnections
-		deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
-			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
-			unit.NotificationConnections = notificationConnections
-			return unit, err
-		}
-		deps.InPlace = projectregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.ProjectsDir)
+	deps.Projects = projects
+	deps.ServerQueues = ctx.serverStores.QueueStore
+	// Every unit shares the process's notification broker, so the
+	// process keeps one cache of the notification connection's tokens.
+	notificationConnections := deps.NotificationConnections
+	deps.OpenProject = func(c context.Context, p project.Project, stores *persisfile.ProjectStores) (scheduler.Dependencies, error) {
+		unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
+		unit.NotificationConnections = notificationConnections
+		return unit, err
 	}
+	deps.InPlace = projectregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.ProjectsDir)
 	return scheduler.New(ctx.Config, deps)
 }
 

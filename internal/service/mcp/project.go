@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
@@ -176,16 +177,11 @@ func (svc *Service) apiIn(ctx context.Context) *frontendapi.API {
 	return svc.api
 }
 
-// projectsEnabled reports whether calls name projects.
-func (svc *Service) projectsEnabled() bool {
-	return svc.api != nil && svc.api.ProjectsEnabled()
-}
-
 // inProject returns ctx addressing the project of ref, with the caller's
-// access to it. While calls name no project, it returns ctx.
+// access to it.
 func (svc *Service) inProject(ctx context.Context, ref projectRef) (context.Context, error) {
-	if !svc.projectsEnabled() {
-		return ctx, nil
+	if err := svc.requireAPI(); err != nil {
+		return ctx, err
 	}
 	target, scoped, err := svc.api.InProject(ctx, ref.name, ref.library)
 	if err != nil {
@@ -195,10 +191,10 @@ func (svc *Service) inProject(ctx context.Context, ref projectRef) (context.Cont
 }
 
 // resourceScope takes the project and library query parameters out of
-// parsed, a DAG or run resource URI, while calls name projects, and returns
-// them with ctx addressing their project. Any other URI is left as it is.
+// parsed, a DAG or run resource URI, and returns them with ctx addressing
+// their project. Any other URI is left as it is.
 func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (projectRef, context.Context, error) {
-	if !svc.projectsEnabled() || (parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns) {
+	if parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns {
 		return projectRef{}, ctx, nil
 	}
 	ref, rest, problem := splitProjectQuery(parsed.RawQuery)
@@ -217,9 +213,6 @@ func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (project
 // so the audit entries of its read record that project. A URI whose
 // project does not resolve leaves ctx as it is; its read fails.
 func (svc *Service) resourceAuditContext(ctx context.Context, uri string) context.Context {
-	if !svc.projectsEnabled() {
-		return ctx
-	}
 	parsed, err := url.Parse(uri)
 	if err != nil {
 		return ctx
@@ -229,7 +222,7 @@ func (svc *Service) resourceAuditContext(ctx context.Context, uri string) contex
 	case readTargetDAGs, readTargetRuns:
 		_, scoped, err = svc.resourceScope(ctx, parsed)
 	case readTargetWiki, legacyReadTargetDocs:
-		input, readErr := parseReadResourceURI(uri, true)
+		input, readErr := parseReadResourceURI(uri)
 		if readErr != nil {
 			return ctx
 		}
@@ -316,7 +309,7 @@ func acrossProjects(ctx context.Context) context.Context {
 // that have a DAG called name when err is that DAG's not-found error in the
 // project ctx addresses.
 func (svc *Service) explainMissingDAG(ctx context.Context, name string, err error) error {
-	if err == nil || name == "" || !svc.projectsEnabled() {
+	if err == nil || name == "" {
 		return err
 	}
 	return svc.apiIn(ctx).ExplainMissingDAG(ctx, name, err)
@@ -333,8 +326,7 @@ func projectFieldHint(field, what string) string {
 
 const projectFieldDescription = "Project, by name, matched without regard to case. Defaults to default. A project you cannot see is not found."
 
-// readProjectFields are the read tool's schema changes while calls name
-// projects.
+// readProjectFields are the project properties of the read tool's schema.
 var readProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type": "string",
@@ -347,22 +339,17 @@ var readProjectFields = map[string]any{
 	},
 }
 
-// changeProjectFields are the change tool's schema changes while calls
-// name projects.
+// changeProjectFields are the project properties of the change tool's
+// schema.
 var changeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
 		"description": projectFieldDescription + " Every change type takes it.",
 	},
-	changeFieldType: map[string]any{
-		"type":        "string",
-		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage},
-		"description": "Change type. Defaults to upsert_dag. mode, type, and project are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. Any other field is rejected for that change type.",
-	},
 }
 
-// executeProjectFields are the execute tool's schema changes while calls
-// name projects.
+// executeProjectFields are the project properties of the execute tool's
+// schema.
 var executeProjectFields = map[string]any{
 	fieldProject: map[string]any{
 		"type":        "string",
@@ -374,24 +361,14 @@ var executeProjectFields = map[string]any{
 	},
 }
 
-// withProjectFields returns schema with fields set as its properties when
-// projects is set; a nil field removes the property.
-func withProjectFields(schema json.RawMessage, projects bool, fields map[string]any) json.RawMessage {
-	if !projects {
-		return schema
-	}
+// withProjectFields returns schema with fields set as its properties.
+func withProjectFields(schema json.RawMessage, fields map[string]any) json.RawMessage {
 	var doc map[string]any
 	if err := json.Unmarshal(schema, &doc); err != nil {
 		panic(err)
 	}
 	properties, _ := doc["properties"].(map[string]any)
-	for name, field := range fields {
-		if field == nil {
-			delete(properties, name)
-			continue
-		}
-		properties[name] = field
-	}
+	maps.Copy(properties, fields)
 	out, err := json.Marshal(doc)
 	if err != nil {
 		panic(err)
@@ -399,12 +376,9 @@ func withProjectFields(schema json.RawMessage, projects bool, fields map[string]
 	return out
 }
 
-// projectsToolDescription is what a tool's description adds when projects
-// is set.
-func projectsToolDescription(projects bool, tool string) string {
-	if !projects {
-		return ""
-	}
+// projectsToolDescription is what the description of tool says about
+// projects.
+func projectsToolDescription(tool string) string {
 	switch tool {
 	case toolRead:
 		return " DAGs, runs, and Wiki pages belong to a project. Pass project to read one; it defaults to default. " +
@@ -427,7 +401,7 @@ func referencesTools(topic string) bool {
 	}
 }
 
-// projectsReferenceText ends the tool references while calls name projects.
+// projectsReferenceText ends the tool references.
 const projectsReferenceText = `
 
 Projects:

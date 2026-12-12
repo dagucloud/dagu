@@ -183,8 +183,8 @@ type readSteps struct {
 // stepReader reads the steps of the runs in progress, reusing a read for
 // activeStepsEvery.
 type stepReader struct {
-	// runs returns what reads the runs of the project with the given ID, ""
-	// for the server's in a report of protocol 2, or nil when none does.
+	// runs returns what reads the runs of the project with the given ID, or
+	// nil when none does.
 	runs func(projectID string) RunFinder
 	// read holds the last read of each run listed, by the run as listed, so
 	// a run whose status changed is read again.

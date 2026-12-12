@@ -74,7 +74,7 @@ type allProjectsSearchKey struct{}
 // project the caller can see.
 func (a *API) searchesAllProjects(ctx context.Context) bool {
 	all, _ := ctx.Value(allProjectsSearchKey{}).(bool)
-	return all && a.projectRequests != nil
+	return all
 }
 
 // searchProjects returns up to limit results of search in the projects the
@@ -223,7 +223,7 @@ func decodeProjectSearchCursor(scope, raw string) (projectSearchCursor, error) {
 func (a *API) projectSearchCursor(ctx context.Context, scope, raw string) (string, func(*string) *string, error) {
 	keep := func(next *string) *string { return next }
 	access, ok := projectScopeFrom(ctx)
-	if _, inner := ctx.Value(allProjectsSearchKey{}).(bool); inner || !ok || a.projectRequests == nil {
+	if _, inner := ctx.Value(allProjectsSearchKey{}).(bool); inner || !ok {
 		return raw, keep, nil
 	}
 	bind := func(next *string) *string {
@@ -351,7 +351,7 @@ func searchProject[T any](
 // that project.
 func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string) *string {
 	access, ok := projectScopeFrom(ctx)
-	if !ok || a.projectRequests == nil || next == nil || *next == "" {
+	if !ok || next == nil || *next == "" {
 		return next
 	}
 	return ptrOf(pagination.EncodeSearchCursor(projectSearchCursor{
@@ -368,7 +368,7 @@ func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string)
 // bindMatchesCursor made, and refuses one of another project.
 func (a *API) matchesCursor(ctx context.Context, scope, raw string) (string, error) {
 	access, ok := projectScopeFrom(ctx)
-	if !ok || a.projectRequests == nil || raw == "" {
+	if !ok || raw == "" {
 		return raw, nil
 	}
 	cursor, err := decodeProjectSearchCursor(scope, raw)

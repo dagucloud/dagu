@@ -19600,7 +19600,7 @@ components:
           description: "Name of the DAG"
         project:
           type: string
-          description: "Project the DAG belongs to, while projects are on"
+          description: "Project the DAG belongs to"
         via:
           type: string
           description: "The calendar the DAG names, when it uses this calendar through includes"

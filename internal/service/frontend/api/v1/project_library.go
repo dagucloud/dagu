@@ -164,7 +164,7 @@ func (a *API) loadLibraryFile(ctx context.Context, path string) (*ir.DAG, error)
 // a library run is recorded apart, and only a request with library=true
 // starts one.
 func (a *API) checkProjectDAGRun(ctx context.Context, name string, dag *ir.DAG) error {
-	if a.projectRequests == nil || inLibraryScope(ctx) || a.config.Paths.AltDAGsDir == "" ||
+	if inLibraryScope(ctx) || a.config.Paths.AltDAGsDir == "" ||
 		dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
 	}
@@ -215,7 +215,7 @@ func (a *API) inLibraryDir(path string) bool {
 // DAG is shared by every project, so a role or grant in one project does
 // not cover it.
 func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
-	if !a.ProjectsEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
+	if dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
 	}
 	if err := a.requireAdmin(ctx); err != nil {

@@ -7655,7 +7655,7 @@ export interface components {
             fileName: components["schemas"]["DAGFileName"];
             /** @description Name of the DAG */
             name: string;
-            /** @description Project the DAG belongs to, while projects are on */
+            /** @description Project the DAG belongs to */
             project?: string;
             /** @description The calendar the DAG names, when it uses this calendar through includes */
             via?: string;

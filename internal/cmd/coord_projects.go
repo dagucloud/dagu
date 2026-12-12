@@ -45,11 +45,8 @@ type openedProjectStores struct {
 }
 
 // coordinatorProjectSource returns the coordinator's source of the stores
-// that cache holds, or nil on a nil cache.
+// that cache holds.
 func coordinatorProjectSource(cfg *config.Config, cache *file.ProjectStoreCache) coordinator.ProjectSource {
-	if cache == nil {
-		return nil
-	}
 	return &coordinatorProjects{cfg: cfg, cache: cache, opened: make(map[dispatch.ProjectScope]openedProjectStores)}
 }
 
