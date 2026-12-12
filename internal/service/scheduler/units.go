@@ -57,6 +57,9 @@ type scope struct {
 	baseConfigFallback     []string // The base config while baseConfig does not exist
 	workspaceBaseConfigDir string
 	slotSeed               string
+	// displayName reads the project's display name as the registry holds
+	// it now, or is nil while projects are off.
+	displayName func() string
 }
 
 // configScope is the scope of the default project, on the configured paths.
@@ -95,7 +98,11 @@ func projectScope(p project.Project, stores *persisfile.ProjectStores) scope {
 // project found with no DAG directory, whose DAGs are the files that run
 // in place as its; its entry reader reads those alone.
 func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persisfile.ProjectStores, deps Dependencies, dirless bool) (*Scheduler, error) {
-	unit, err := newWithScope(cfg, deps, projectScope(p, stores))
+	sc := projectScope(p, stores)
+	if s.units != nil {
+		sc.displayName = projectDisplayName(s.units.stores, p.Name)
+	}
+	unit, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -118,6 +125,22 @@ func (s *Scheduler) newUnit(cfg *config.Config, p project.Project, stores *persi
 	unit.lockOwnerLost = s.lockLostError
 	unit.planner.cfg.BeforeFlush = s.renewLeaseBeforeFlush
 	return unit, nil
+}
+
+// projectDisplayName returns what reads the display name of the project
+// called name from the registry as projects last read it, or name while
+// projects hold no such project.
+func projectDisplayName(projects *persisfile.ProjectStoreCache, name string) func() string {
+	return func() string {
+		if listed, ok := projects.Projects(); ok {
+			for _, p := range listed {
+				if strings.EqualFold(p.Name, name) {
+					return p.DisplayName
+				}
+			}
+		}
+		return name
+	}
 }
 
 // projectName names the scheduler's project.

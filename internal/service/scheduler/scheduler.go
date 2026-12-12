@@ -277,7 +277,11 @@ type startupState struct {
 
 // New constructs a Scheduler from its configuration and dependencies.
 func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
-	scheduler, err := newWithScope(cfg, deps, configScope(cfg))
+	sc := configScope(cfg)
+	if deps.Projects != nil {
+		sc.displayName = projectDisplayName(deps.Projects, project.DefaultName)
+	}
+	scheduler, err := newWithScope(cfg, deps, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -337,14 +341,15 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		if deps.NotificationStore != nil {
 			scheduler.backfillNotifier = newNotificationService(cfg, deps.NotificationStore, deps.DAGRepository, deps.DAGRunRepository,
 				notificationservice.WithConnections(deps.NotificationConnections),
-				notificationservice.WithProject(scheduler.projectName()))
+				notificationservice.WithProject(scheduler.projectName()),
+				notificationservice.WithProjectDisplayName(sc.displayName))
 			scheduler.backfillSummaries = make(chan *backfill.Record, backfillSummaryQueueSize)
 			scheduler.backfills.Ended = scheduler.notifyBackfillEnded
 		}
 	}
 	scheduler.events = deps.EventService
 	if deps.EventService != nil {
-		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName())
+		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.projectName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.projectID, scheduler.projectName())
 		scheduler.restartScanner.events = deps.EventService
 		if scheduler.backfills != nil {

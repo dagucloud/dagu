@@ -459,6 +459,14 @@ Rules:
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
   account, or sender, or an OAuth tenant or client ID.
+- A notification of a run in a project other than the default project names
+  the project by its display name at the time it is sent: its default title,
+  such as an email's subject, reads `<display name> / <title>`, its default
+  text starts with `Project: <display name>`, and each run of a webhook's
+  default payload has `project`, the project's name. The templates of a
+  channel read `{{project.name}}` and `{{project.displayName}}` of every
+  project, and a command channel reads `PROJECT_NAME` and
+  `PROJECT_DISPLAY_NAME`. The default project's notifications read as on v2.
 - Changing a project's settings needs the role in that project that
   [Roles](#roles) lists.
 - A credential that every project uses belongs in a secret provider

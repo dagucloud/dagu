@@ -56,6 +56,8 @@ var commandEnvFields = []commandEnvField{
 	{"PARTIALLY_SUCCEEDED_STEPS", "run.partially_succeeded_steps"},
 	{"ABORTED_STEPS", "run.aborted_steps"},
 	{"SUCCEEDED_STEPS", "run.succeeded_steps"},
+	{"PROJECT_NAME", "project.name"},
+	{"PROJECT_DISPLAY_NAME", "project.displayName"},
 }
 
 func (s *Service) sendCommand(ctx context.Context, target notificationmodel.Target, events []chatbridge.NotificationEvent) error {
