@@ -369,11 +369,18 @@ func setEnv(env []string, key, value string) []string {
 // exists from the handoff of the work directory until a restore makes it safe.
 const handoffSuffix = ".untrusted-handoff"
 
-// handoffMarker returns the path of the marker of the work directory.
+// handoffMarker returns the path of the marker of the work directory: next to
+// it in the folder that holds it once the links resolve, where an isolated
+// step makes the marker.
 func handoffMarker(workDir string) (string, error) {
 	abs, err := filepath.Abs(workDir)
 	if err != nil {
 		return "", err
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
+	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
+		abs = filepath.Join(dir, filepath.Base(abs))
 	}
 	return abs + handoffSuffix, nil
 }

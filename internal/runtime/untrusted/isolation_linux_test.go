@@ -588,20 +588,22 @@ func assertRunFolders(t *testing.T, mode fs.FileMode, aclErr error, dirs ...stri
 }
 
 // A folder that the restricted user cannot pass fails Begin when it is above
-// paths.dag_run_work_dir or belongs to another user. The folders that got an
-// ACL before it get their modes back.
+// paths.dag_run_work_dir or belongs to another user, who could also rename it.
+// The folders that got an ACL before it get their modes back.
 func TestIsolatedStepRefusesOtherFolders(t *testing.T) {
 	requireIsolation(t)
 	for name, tc := range map[string]struct {
 		blocked func(t *testing.T, root string) string
 		mode    fs.FileMode
+		// want is the error, for a folder that is not the one of mode.
+		want string
 	}{
 		"above the root": {mode: 0o750, blocked: func(t *testing.T, root string) string {
 			base := filepath.Dir(root)
 			require.NoError(t, os.Chmod(base, 0o750))
 			return base
 		}},
-		"of another user": {mode: 0o750, blocked: func(t *testing.T, root string) string {
+		"of another user": {mode: 0o750, want: "must be a folder of root or of the user of the worker", blocked: func(t *testing.T, root string) string {
 			require.NoError(t, os.Chown(root, testUID+1, testGID+1))
 			return root
 		}},
@@ -620,7 +622,11 @@ func TestIsolatedStepRefusesOtherFolders(t *testing.T) {
 			req.ManagedRoot = root
 			_, err := beginStep(t, context.Background(), req)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), fmt.Sprintf("the folder %s has the mode %04o: the restricted user cannot pass it", blocked, tc.mode))
+			want := fmt.Sprintf("the folder %s has the mode %04o: the restricted user cannot pass it", blocked, tc.mode)
+			if tc.want != "" {
+				want = blocked + " " + tc.want
+			}
+			assert.Contains(t, err.Error(), want)
 			assert.Equal(t, tc.mode, permOf(t, blocked))
 			assertRunFolders(t, fs.FileMode(0o750), unix.ENODATA, dag)
 		})
@@ -725,6 +731,98 @@ func TestIsolatedStepRefusesAPrivateFolder(t *testing.T) {
 			assert.NoFileExists(t, workDir+handoffSuffix)
 		})
 	}
+}
+
+// A project of a run below an explicit paths.dag_run_work_dir keeps its run
+// folders in root/.projects/<project>/<dag>/<root run>/. Each folder above the
+// private folder of the run gets the grant of rule 2 during a step of the run
+// and of its child run, and is as before after End.
+func TestIsolatedStepPassesProjectFolders(t *testing.T) {
+	requireIsolation(t)
+	ctx := context.Background()
+	base, err := os.MkdirTemp("", "dagu-untrusted-project-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	require.NoError(t, os.Chmod(base, 0o755))
+	root := filepath.Join(base, "root")
+	folders := []string{root, filepath.Join(root, ".projects"), filepath.Join(root, ".projects", "team"), filepath.Join(root, ".projects", "team", "dag")}
+	tree := filepath.Join(folders[3], "tree")
+	rootWork, childWork := filepath.Join(tree, "root"), filepath.Join(tree, "child")
+	require.NoError(t, os.MkdirAll(rootWork, 0o750))
+	require.NoError(t, os.Mkdir(childWork, 0o700))
+	// The umask must not decide the modes.
+	for _, dir := range append(folders, tree, rootWork) {
+		require.NoError(t, os.Chmod(dir, 0o750))
+	}
+
+	for _, work := range []string{rootWork, childWork} {
+		req := testRequest(t, work, work)
+		req.ManagedRoot = root
+		step, err := beginStep(t, ctx, req)
+		require.NoError(t, err, work)
+		assert.Equal(t, "reached\n", runAs(t, WithStep(ctx, step), work, `touch file && echo reached`))
+		require.NoError(t, step.End(ctx))
+		assertRunFolders(t, fs.FileMode(0o750), unix.ENODATA, folders...)
+	}
+}
+
+// A private folder, or the folder of a step in the temp folder, that another
+// user could rename or replace fails the step: here, a folder above it that
+// any user can write and that is not sticky.
+func TestIsolatedStepNeedsFoldersThatStay(t *testing.T) {
+	requireIsolation(t)
+	open := func(t *testing.T) string {
+		t.Helper()
+		dir, err := os.MkdirTemp("", "dagu-untrusted-open-")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		require.NoError(t, os.Chmod(dir, 0o777)) //nolint:gosec // a folder that any user can write, without the sticky bit
+		return dir
+	}
+
+	t.Run("private folder", func(t *testing.T) {
+		base := open(t)
+		work := filepath.Join(base, "run", "work")
+		require.NoError(t, os.MkdirAll(work, 0o700))
+		_, err := beginStep(t, context.Background(), testRequest(t, work, work))
+		require.ErrorContains(t, err, "another user could rename or replace the folder "+filepath.Dir(work)+": "+base)
+		assert.NoFileExists(t, work+handoffSuffix)
+	})
+	t.Run("folder of the step", func(t *testing.T) {
+		workDir := testWorkDir(t)
+		base := open(t)
+		t.Setenv("TMPDIR", base)
+		_, err := beginStep(t, context.Background(), testRequest(t, workDir, workDir))
+		require.ErrorContains(t, err, "make the folder of the step")
+		require.ErrorContains(t, err, ": "+base+" must be")
+	})
+}
+
+// A default ACL of the temp folder that names another user does not reach the
+// folder of the step: the folder loses it before the restricted group gets it.
+func TestIsolatedStepFolderDropsInheritedACLs(t *testing.T) {
+	requireIsolation(t)
+	tmp, err := os.MkdirTemp("", "dagu-untrusted-acl-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	require.NoError(t, os.Chmod(tmp, 0o755))
+	setACL(t, tmp, aclNames[1], [3]uint32{0x01, 7, ^uint32(0)}, [3]uint32{0x02, 5, testUID + 1},
+		[3]uint32{0x04, 5, ^uint32(0)}, [3]uint32{0x10, 5, ^uint32(0)}, [3]uint32{0x20, 5, ^uint32(0)})
+	workDir := testWorkDir(t)
+	t.Setenv("TMPDIR", tmp)
+	ctx := context.Background()
+	step, err := beginStep(t, ctx, testRequest(t, workDir, workDir))
+	require.NoError(t, err)
+
+	stepDir := filepath.Dir(step.Home())
+	require.Equal(t, tmp, filepath.Dir(stepDir))
+	for _, name := range aclNames {
+		_, err := unix.Getxattr(stepDir, name, nil)
+		assert.ErrorIs(t, err, unix.ENODATA, name)
+	}
+	assert.Error(t, enterAs(stepDir, testUID+1, testGID+1), "the user of the inherited entry passed the folder of the step")
+	require.NoError(t, enterAs(stepDir, testUID, testGID))
+	require.NoError(t, step.End(ctx))
 }
 
 // A shared file, such as the script of a step, keeps the worker as owner and

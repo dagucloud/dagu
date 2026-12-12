@@ -308,19 +308,27 @@ func (iso *isolation) isGivenLink(e *fsEntry) bool {
 // the mark of a work directory that no restore made safe: the step fails and
 // the run stops.
 func (iso *isolation) markHandoff() error {
-	marker, err := handoffMarker(iso.lexicalWork)
+	marker, err := handoffMarker(iso.workDir)
 	if err != nil {
-		return stepError(iso.step, "resolve the work directory", iso.lexicalWork, err)
+		return stepError(iso.step, "resolve the work directory", iso.workDir, err)
 	}
-	file, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0o600) // #nosec G304 -- a fixed name next to the work directory.
-	if errors.Is(err, fs.ErrExist) {
+	// In the private folder that place checked, the marker is made through
+	// its descriptor, so that no path outside the folder can lead elsewhere.
+	const flags = unix.O_CREAT | unix.O_EXCL | unix.O_WRONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	var fd int
+	if iso.runFolder != nil {
+		fd, err = unix.Openat(iso.runFolder.fd, filepath.Base(marker), flags, 0o600)
+	} else {
+		fd, err = unix.Open(marker, flags, 0o600)
+	}
+	if errors.Is(err, unix.EEXIST) {
 		return fmt.Errorf("untrusted step %q: %w", iso.step, notGivenBack(iso.lexicalWork, marker))
 	}
 	if err != nil {
 		return stepError(iso.step, "make the file", marker, err)
 	}
 	iso.marker = marker
-	if err := file.Close(); err != nil {
+	if err := unix.Close(fd); err != nil {
 		return stepError(iso.step, "make the file", marker, err)
 	}
 	return nil

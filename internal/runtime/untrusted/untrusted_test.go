@@ -5,8 +5,10 @@ package untrusted
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -66,6 +68,26 @@ func TestBeginWithRestrictedUserFails(t *testing.T) {
 		assert.Nil(t, step)
 		assert.ErrorContains(t, err, `untrusted step "verify": sandbox.uid must not be 0 or an ID of the worker user`)
 	}
+}
+
+// The ID of the restricted user must be neither a user account nor a group of
+// the host, whose members would pass the folders that the restricted group
+// passes (Spec 103, "The restricted user"). An ID that no account has is free;
+// a lookup that fails otherwise fails the check.
+func TestCheckFreeID(t *testing.T) {
+	t.Parallel()
+
+	noUser := func(string) (*user.User, error) { return nil, user.UnknownUserIdError(61000) }
+	noGroup := func(id string) (*user.Group, error) { return nil, user.UnknownGroupIdError(id) }
+	assert.NoError(t, checkFreeID(61000, noUser, noGroup))
+	assert.NoError(t, checkFreeID(61000, func(string) (*user.User, error) { return nil, os.ErrNotExist }, noGroup), "a host without an accounts file")
+
+	account := func(id string) (*user.User, error) { return &user.User{Uid: id, Username: "alice"}, nil }
+	assert.EqualError(t, checkFreeID(61000, account, noGroup), `the restricted user ID 61000 (sandbox.uid) is the user account "alice" of the host`)
+	group := func(id string) (*user.Group, error) { return &user.Group{Gid: id, Name: "staff"}, nil }
+	assert.EqualError(t, checkFreeID(61000, noUser, group), `the restricted user ID 61000 (sandbox.uid) is the group "staff" of the host`)
+	broken := func(string) (*user.Group, error) { return nil, errors.New("read /etc/group: input/output error") }
+	assert.ErrorContains(t, checkFreeID(61000, noUser, broken), "look up the restricted group ID 61000 (sandbox.uid)")
 }
 
 // A trusted step and a step without isolation get an empty private folder
